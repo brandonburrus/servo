@@ -46,7 +46,7 @@ pub use agents::{
     WriteAgent,
 };
 pub use branches::{
-    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch,
+    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch, WorktreeRow,
 };
 pub use browser::{AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused, JobPort};
 pub use github::{
@@ -58,7 +58,7 @@ pub use library::{
     ArchiveSession, CardChanges, CardFrom, CardText, DeleteSession, ExportSession, ForkAnswer,
     ForkSession, ForkTaken, FoundRow, FoundSessions, KeepSession, NewFork, PinSession, ReadCard,
     ReadDeletion, ReadForkChanges, ReadForkFile, RenameSession, SearchSessions, SeeSession,
-    SessionCard, SessionExported, SessionRenamed, TakeFork, UntakeFork,
+    SessionCard, SessionExported, SessionRenamed, StartFromPull, TakeFork, UntakeFork,
 };
 pub use mcp::{
     CancelMcpSignIn, CheckMcpServer, ListMcpServers, McpArgument, McpCheckState, McpChecked,
@@ -175,6 +175,7 @@ methods! {
         KeepSession => "sessions.keep" -> EmptyResult,
         ArchiveSession => "sessions.archive" -> EmptyResult,
         PinSession => "sessions.pin" -> EmptyResult,
+        StartFromPull => "sessions.started_from" -> EmptyResult,
         ReadCard => "sessions.card" -> SessionCard,
         ReadDeletion => "sessions.deletion" -> Deletion,
         DeleteSession => "sessions.delete" -> Deleted,
@@ -452,6 +453,11 @@ pub struct SessionRow {
     /// The branch that its folder is on now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The branches that hold its work, the last one last: that of the pull request it was
+    /// started from, and those that it or an agent of it committed to, pushed, or opened a
+    /// pull request for. Their pull requests are the session's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worked: Vec<String>,
     /// What it does, when it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<Now>,
@@ -475,6 +481,7 @@ impl SessionRow {
             meta,
             root: None,
             branch: None,
+            worked: Vec::new(),
             running: None,
             archived: false,
             kept: false,
@@ -486,6 +493,7 @@ impl SessionRow {
     with_fields!(
         with_root => root: Option<PathBuf>,
         with_branch => branch: Option<String>,
+        with_worked => worked: Vec<String>,
         with_running => running: Option<Now>,
         with_archived => archived: bool,
         with_kept => kept: bool,
@@ -622,6 +630,9 @@ pub struct RunningRow {
     /// Whether it is a chat, which belongs to no project.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chat: bool,
+    /// As [`SessionRow::worked`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worked: Vec<String>,
     pub running: Now,
 }
 
@@ -634,11 +645,16 @@ impl RunningRow {
             title,
             root: None,
             chat: false,
+            worked: Vec::new(),
             running,
         }
     }
 
-    with_fields!(with_root => root: Option<PathBuf>, with_chat => chat: bool);
+    with_fields!(
+        with_root => root: Option<PathBuf>,
+        with_chat => chat: bool,
+        with_worked => worked: Vec<String>,
+    );
 }
 
 /// What changed among the sessions that run, after [`WatchSessions`].

@@ -3,7 +3,8 @@
 `model.py <script.json>` prints the port it listens on. The script is a list of replies, each with
 `text`, `thought`, `run` (commands), `pause` (seconds before each word), and `refuse` (a status).
 One with `to` is for the session whose first message has these words, such as an agent's task, and
-the others are for the sessions that none is for. Past the last one it says "Done.".
+the others are for the sessions that none is for. Past the last one it says "Done.". What it was
+asked for them is kept beside the script, one request on each line of `asked.jsonl`.
 """
 
 import json
@@ -64,6 +65,9 @@ class Model(BaseHTTPRequestHandler):
         asked = self.rfile.read(int(self.headers["Content-Length"]))
         # A session's title is asked for beside its first turn.
         titled = b"You write short titles" in asked
+        if not titled:
+            with taking, Path(sys.argv[1]).with_name("asked.jsonl").open("ab") as kept:
+                kept.write(asked + b"\n")
         reply = {"text": "The title"} if titled else next_reply(asked)
         if reply.get("refuse"):
             self.refuse(reply["refuse"])

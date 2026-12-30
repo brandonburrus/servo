@@ -3,6 +3,7 @@ import { Palette as Model } from "../model/palette";
 import type { Place } from "../model/place";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { ComingRows } from "./Coming";
 import { FileIcon } from "./FileIcon";
 import { Icon, SpaceIcon, Ui } from "./icons";
 
@@ -79,7 +80,8 @@ function Field({ palette, close, place }: { palette: Model; close: () => void; p
               </button>
             </div>
           ))}
-          {!hits.length && <p style={{ margin: 0, padding: "18px 12px", color: "var(--dim)" }}>{palette.search.isBusy ? "Searching what was said…" : "Nothing matches."}</p>}
+          {!hits.length && (palette.search.isBusy ? <ComingRows label="Searching what was said" as="hit" icon={16} end={40} rows={[180, 230, 150]} />
+          : <p style={{ margin: 0, padding: "18px 12px", color: "var(--dim)" }}>Nothing matches.</p>)}
         </div>
       </div>
     </>

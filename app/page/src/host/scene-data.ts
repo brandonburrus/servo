@@ -43,6 +43,7 @@ const row = (
 ): Servo.SessionRow => ({
   api: "messages", branch, created_at: ago(30 * DAY), cwd: root(space), id, model: "claude-opus-5-6",
   provider: "anthropic", root: root(space), servo_version: "0.0.0", status: "idle", title, updated_at: ago(minutes),
+  worked: branch && branch !== "main" ? [branch] : [],
   running: running && { agents: 0, attended: false, since: ago(minutes), state: "idle", surfaces: 0, ...running },
 });
 const event = (kind: Servo.LastEventKind) => ({ event: { at: ago(1), kind, line: "" } });
@@ -503,5 +504,7 @@ export const COMMANDS: Servo.SlashState[] = [
   ).split(" ").map((it) => slash(it)),
   slash("create-pr", "Skill", "Open a pull request with a short summary"),
   slash("release-notes", "Skill", "Write the notes from what was merged"),
+  slash("experiment-loop", "Workflow", "Try changes one by one and keep what helps"),
+  slash("improve", "Workflow", "Improve a file until its score is high enough"),
   slash("linear:triage", "MCP prompt", "Sort new issues and find duplicates"),
 ];

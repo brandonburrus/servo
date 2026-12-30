@@ -64,7 +64,7 @@ async fn each_branch_has_its_newest_pull_request() {
         pull("left", 5, "closed", true, false),
         pull("ready", 6, "open", false, false),
     ])));
-    let said = Pulling::default().of(&github).await;
+    let said = Pulling::default().of(&github, false).await;
     assert_eq!(said.repository.as_deref(), Some("you/shop"));
     assert_eq!(said.why, None);
     let pulls = said
@@ -89,13 +89,17 @@ async fn github_is_asked_again_once_the_answer_is_old() {
     let github = Said::new(Ok(json!([])));
     let pulling = Pulling::default();
     // Those that come together wait for one answer.
-    tokio::join!(pulling.of(&github), pulling.of(&github));
+    tokio::join!(pulling.of(&github, false), pulling.of(&github, false));
     tokio::time::advance(FRESH - Duration::from_secs(1)).await;
-    pulling.of(&github).await;
+    pulling.of(&github, false).await;
     assert_eq!(github.asked.load(Ordering::Relaxed), 1);
     tokio::time::advance(Duration::from_secs(1)).await;
-    pulling.of(&github).await;
+    pulling.of(&github, false).await;
     assert_eq!(github.asked.load(Ordering::Relaxed), 2);
+    // A turn that is over may have opened one.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    pulling.of(&github, true).await;
+    assert_eq!(github.asked.load(Ordering::Relaxed), 3);
 }
 
 #[tokio::test(start_paused = true)]
@@ -116,14 +120,14 @@ async fn why_there_are_none_is_said_and_soon_asked_again() {
     ] {
         let github = Said::new(Err(problem));
         let pulling = Pulling::default();
-        let said = pulling.of(&github).await;
+        let said = pulling.of(&github, false).await;
         assert_eq!((said.why, said.reason.as_deref()), (Some(why), reason));
         assert_eq!(said.pulls, []);
         tokio::time::advance(FAILED).await;
-        pulling.of(&github).await;
+        pulling.of(&github, false).await;
         assert_eq!(github.asked.load(Ordering::Relaxed), 2);
     }
     let odd = Said::new(Ok(json!({"message": "something else"})));
-    let said = Pulling::default().of(&odd).await;
+    let said = Pulling::default().of(&odd, false).await;
     assert_eq!(said.why, Some(NoPulls::Failed));
 }

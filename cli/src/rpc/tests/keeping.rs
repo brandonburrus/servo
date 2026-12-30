@@ -68,6 +68,38 @@ fn an_app_finds_names_keeps_and_archives_a_stored_session() {
     );
 }
 
+/// Whatever branch its folder is on: others work there too.
+#[test]
+fn a_session_says_which_branches_hold_its_work() {
+    at_home(
+        "rpc::tests::keeping::a_session_says_which_branches_hold_its_work",
+        |root| async move {
+            stored(&root);
+            let mut other = Other::greeting(&app(&root)).await;
+            let listed = other.call("sessions.list", json!({})).await;
+            let row = &listed["result"]["sessions"][0];
+            assert_eq!(row["branch"], "main", "{listed}");
+            assert_eq!(row.get("worked"), None, "{listed}");
+
+            let dir = root.join("home/.servo/sessions").join(STORED);
+            let plugin = dir.join("plugins/github");
+            std::fs::create_dir_all(&plugin).expect("a folder");
+            let kept = r#"{"branches": ["sheds", "shelves"]}"#;
+            std::fs::write(plugin.join("worked.json"), kept).expect("written");
+            let from = json!({"id": STORED, "branch": "doors"});
+            let said = other.call("sessions.started_from", from).await;
+            assert_eq!(said["result"], json!({}), "{said}");
+            let listed = other.call("sessions.list", json!({})).await;
+            let row = &listed["result"]["sessions"][0];
+            assert_eq!(
+                row["worked"],
+                json!(["doors", "sheds", "shelves"]),
+                "{listed}"
+            );
+        },
+    );
+}
+
 #[test]
 fn a_session_is_deleted_only_as_it_was_shown() {
     at_home(

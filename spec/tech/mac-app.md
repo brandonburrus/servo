@@ -46,15 +46,18 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, everyday work | `servo app` |
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, files and workspaces | Chats, new projects |
-| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, and `Notifications` are built, and signing in to GitHub with pull requests in the sidebar |
-| 5, outside the window | Approving a command from a notification, the menu bar, the quick window, and dictation |
-| 6, everything else | The inspector, cost and budgets, forks, storage, and what is new |
+| 3, pull requests (`S883`, `S978`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
+| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, and `GitHub` are built |
+| 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without `Chats` and without starting the app at login |
+| 5, outside the window | Approving a command from a notification, and dictation |
+| 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
+| 6, everything else | Cost and budgets, forks, storage, and what is new |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
-The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
-Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
-Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
-Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look and its folder.
+The first start has no `New project…` or `Just chat` yet. They come with what they lead to.
+Until the rest of the settings, forks, and storage have their own places, each of their commands opens its page in a dialog, and `/cost` opens the inspector at `Cost and time`. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
+Of the changes, pictures side by side are not there, nor the way from a file to the step that changed it. A file opens in the editor at its start.
+Of the pull requests, the files of one commit alone are not there. The sidebar has the bolt of Auto-Merge only for sessions that were opened since the app started. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look and its folder.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
@@ -107,7 +110,9 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   [session's budget](#cost-and-budget).
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
   where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
-- **A window appears with something in it.** Until Servo has answered, the settings show the shape of their page.
+- **A window appears with something in it.** The main one waits up to 0.7 s for its sessions and conversation, and then shows the logo. The settings wait up to
+  0.4 s, and then show the shape of their page. One whose page never draws appears after 5 s.
+  Nobody sees a window until its page is painted.
 - **Closing a window stops nothing.** Quitting while sessions work names them and asks: `Leave them
   working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
   terminal is always left. Logging out and restarting for an update leave everything without asking.
@@ -139,7 +144,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **`Chats` is the first group.** A [chat](#chats) belongs to no workspace.
 - **A row is a title with a mark on each side.** The one at the right edge says whether the session needs
   the owner, works, is finished, or has failed, and is not there when it has nothing to do. The one at the
-  left is the [pull request](#pull-requests) of its branch. A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
+  left is [its pull request](#pull-requests). A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
 - **A workspace shows its 10 latest sessions**, with one that works always among
   them, and the rest on a click. One without a session says so, and one whose only sessions are under `Needs you` says how many.
 - **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place: `Return`
@@ -189,8 +194,9 @@ A card beside a row says what the session is about without opening it. It has at
 
 ### Pull requests
 
-A session whose branch has a pull request on GitHub shows that at the left of its row, with an icon for each
-state: draft, open, merged, and closed. The newest one counts when a branch has several. The number and state are on
+A session with a pull request on GitHub shows that at the left of its row, with an icon for each
+state: draft, open, merged, and closed. It is one of a [branch that holds its work](github.md#the-branches-of-a-session): the session or an agent of it committed there, pushed it, or opened the
+pull request, or the session was started from it. The branch that its folder is on does not count, since others work there too. When several have one, the last branch counts, and the newest one of it. The number and state are on
 [the session's card](#a-card-about-a-session).
 
 Servo [asks GitHub](github.md#pull-requests-by-branch) for them, for trusted projects only, once the owner has
@@ -337,6 +343,10 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   can be interrupted, and none is longer than 280 ms, except for the logo while the app starts, the light on what was copied, and the
   [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
 
+- **A spinner says that a session works**, or something that belongs to one, such as a job or a program in a terminal. What loads has a skeleton instead: gray bars in the shape of what comes,
+  which fade a little in and out. It shows only after a quarter of a second, so what is there at once doesn't flash, and `Reduce motion` keeps it still. What is read again stays as it is
+  while the arrows of its button fade in and out, and a wait for somebody, such as GitHub's answer to a sign-in, is said in words that do. The checks of a pull request run on GitHub, so one that runs has a still icon.
+
 **While the app starts**, the window shows Servo's logo in dots with a little depth, as
 [the terminal draws it](../DESIGN.md): white, or in the text's color in light mode, fading to teal at the lower right.
 It is as large, as dim, and as slow as there: 384 points, one sway in 16 seconds, and one turn in 60. `Loading` pulses below it, until the sessions are there. With `Reduce motion` both are still.
@@ -358,8 +368,8 @@ How these pages work:
   catalog is shown whole and needs a yes before a key is asked for.
 - **[Who checks commands](provider-setup.md#who-checks-commands)** comes after the model: a model, with what 100 checks cost, or none. One whose
   provider gets no commands today says who will receive them, and asks for its key there. Nothing is written before this page is done.
-- **The last step offers GitHub**, with `Sign in to GitHub…` and `Not now` side by side as equals. It says what signing in
-  is for and that Servo can only read. The app shows a short code, copies it, and opens the page on GitHub that asks for it. Then it
+- **The last step offers GitHub**, with `Sign in to GitHub…` and `Not now` as equals. It says what signing in
+  is for, and that only [Auto-Merge](auto-merge.md) changes anything on GitHub. The app shows a short code, copies it, and opens the page on GitHub that asks for it. Then it
   says who is signed in, and whether Servo can see the chosen folder's repository. If not, `Choose repositories…` opens
   GitHub. `Start` works either way. The step is left out when `gh` is signed in already.
 - **It ends at the field for a new session**, with the folder and the model chosen.
@@ -404,6 +414,8 @@ How these pages work:
   window. It goes with the next message, and is not there when nothing came. It stays at its place while new work folds.
 - **What a copy button took lights up** for half a second: the message, the reply, or the code.
 - **A warning, an error, and a hint begin with that word**, `Warning:`, `Error:`, or `Hint:`, as [in the terminal](../DESIGN.md), and their texts stand in one column.
+- **Each text that stands by itself begins with a capital**, also one that Servo wrote for the middle of a line in the terminal. A name stays as it is, such as `gh`, a path,
+  or a branch. A warning or an error has the triangle as its icon.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
 - **A message has buttons under the pointer**, below its text: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.
@@ -438,6 +450,7 @@ How these pages work:
   sends.
 - **`@`, `#`, and `/` complete** files and agents, pull requests and issues, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
   description for each command. `Tab` completes, `Return` runs what is chosen, and `Esc` closes the list. A command that Servo has under another name, or that a plugin adds, is there too.
+  Skills, workflows, and MCP prompts come after the commands, each under a heading of their own and with the icon that the docs give them.
 - **Every slash command works**, one at a time in a session. What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
   short line stands above the field instead, until it is closed or the next message. A command that can't run gives its line back to the field. `/help`, `/copy`, `/new`, `/sessions`,
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
@@ -644,7 +657,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   and the branch. The changed files stand in a tree, each with a mark for
   new, changed, or deleted, and beside it is the chosen one with its changes, in one column or two, colored, with the name of each part of the file, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
   lines, and comments on them or attaches them. The comments go to the field as they do in the terminal, each as a mention such as `@limit.rs:24`.
-  What reviewers of the branch's pull request wrote stands under its line too, with `Ask to fix`. A menu goes back
+  What reviewers of the session's pull request wrote stands under its line too, while its folder is on that branch, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
   of views.
 - **The changes are read again** after each command, when the window gets the focus, and when the owner comes back to `Changes`. Reading them takes about a second in a repository of 60,000 files, so nothing reads them at intervals.
@@ -706,24 +719,28 @@ A click into a text file in `Files` puts the caret there. The editor is [CodeMir
 
 `Terminal` has the owner's own shells, in the session's folder. A worktree's session has them in the worktree.
 
-- **Each is a tab** with the name of what runs in it, and a mark while something does. `+` opens another. They can be renamed and put
-  in another order.
+- **Each is a tab** with the name of what runs in it, and a mark while something does. `+` opens another. A double click renames one, and dragging puts it in another place.
 - **They belong to the session**, and go on when another session is in view, the panel shows something else, or the window is closed. A
   mark on the part `Terminal` says that something runs. They end with the app, and quitting names those with something running.
-- **Closing one that has something running asks first**: `Keep`, or `Stop and close`.
+- **Closing one that has something running asks first**: `Keep`, or `Stop and close`. A shell that is left with `exit` takes its tab along. One that ends within two seconds, without a key pressed in it, stays and says so.
 - **The shell is the owner's login shell**, with their settings and [environment](#carrying-servo), in no sandbox, just as in Terminal. The app
   starts it, not Servo.
 - **Servo sees nothing of it.** No session can read a terminal, write to one, or learn that it is there. The only way is the
   owner's: they attach a command's output, or lines that they selected, to the message, where it stands as `@terminal`, like a file, and can be taken out
   again. What is attached goes [through the redactor](protocols.md) like any other message.
+- **The pointer over a command's output** lights it with its command, and a button there attaches both. Of more than 64 KB, both ends go along. Lines that are selected have the bar of [`Files`](#the-panel) beside them, and `⌘C` copies them.
 - **A command's output is known as one piece** when the shell marks where a command starts and ends (`OSC 133`). The app turns that on for zsh, bash, and
   fish, for its own shells only and without changing a file of the owner's. Without the marks, lines can still be selected.
 - **`⌃` with the backtick key** shows the terminal and puts the keyboard there, or closes the panel when it has it already. While a
   terminal has the keyboard, only shortcuts with `⌘` belong to the app, and `Esc` goes to the shell.
 - **Text that a program prints cannot act on the app**: it cannot read or write the clipboard, set the window's title, or open a
-  link by itself. A link asks as in the conversation.
+  link by itself. A link opens with a `⌘` click, and asks as in the conversation.
 - **It scrolls back 10,000 lines**, in memory only. Nothing of a terminal is stored, and after a restart there are none.
-- **The library that draws it** is chosen with the owner before this is built, since every library of others is.
+- **The libraries** are [`ghostty-web`](https://github.com/coder/ghostty-web), which draws it with the terminal of Ghostty, compiled to WebAssembly, and `portable-pty`, which runs the shell. Both are under the MIT license. The page
+  loads the first only when a terminal opens. For it the page's policy allows WebAssembly (`'wasm-unsafe-eval'`), and still no JavaScript that is made from text.
+- **Its colors are the app's**, in light and in dark. In dark they have their full strength, where the app's icons have them softened, and black is darker than the page, so that a prompt with colored grounds looks as in
+  another terminal.
+- **On a Mac, `⌥` types the characters of the keyboard**, such as `@` or `|` on a German one, and is no `Meta` key.
 
 A `!` line in the field is something else: it [runs one command](surfaces.md), and the model gets its output. `Open in Terminal`, in the
 menu of a workspace and of a session, opens the folder in the terminal app that the owner uses.
@@ -732,7 +749,7 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 
 `Pull requests` has those of the session's repository. It is there when the owner is [signed in](#github) and Servo can see the repository.
 
-- **The list has three groups**: the one of this session's branch, those that wait for the owner's review, and the others that are open. A row has the state's
+- **The list has three groups**: this session's own, those that wait for the owner's review, and the others that are open. A row has the state's
   icon, the title, the number, who opened it, when it last changed, how many comments it has, and a mark for its checks.
 - **While checks run, the mark has a count**, those that are done out of all, such as `3/5`. Under the pointer a card names the ones that failed and those
   that still run, with their time. When all are done only the mark is left.
@@ -745,13 +762,22 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
   about. Each has `Ask to fix`, and the card has it for all that are open.
 - **Reviewers, labels, and the issue that it closes** are over the text, and in a column at the side when there is room.
 - **`Checks` has the failed ones first**, then those that run and those that passed. Each opens on GitHub.
-- **`Files changed` is the view of `Changes`**, with the same tree, code, and settings. A menu chooses all commits or one.
-- **`Ask to fix`** beside a failed check writes the request into the message field, with the check's name, and sends nothing. A comment
-  is attached the same way, with its file and lines.
+- **`Files changed` is the view of `Changes`**, with the same tree, code, search, and menu, and the open comments under their lines. A comment whose lines are gone stands over the code.
+- **`Ask to fix` sends its request at once**, as a message of the owner, and what is typed in the field stays there. It is beside a failed check, a conflict, and a comment,
+  and there only for the session's own pull request, since the session has no other one's files. The request names the check, or the file and lines of the comment.
+  What the reviewer wrote goes along as outside text, never as the owner's words.
+- **Its message is a card**: a pull request's icon, a title such as `Fix 2 review comments and a failed check`, and the pull request's number, then each thing by itself. A comment has its
+  file and line, who wrote it, and up to 3 lines of it. A click on it opens its place in the panel. What went along holds all of that, and the ID of such a message starts with
+  `tauri-fix-`, so the card is there after a restart too.
+- **During a turn it waits as `Next`**, whatever is set for messages that are typed. More requests about the same pull request join the one that waits. `Take back` drops it, and
+  so does Servo when it can't be sent: nothing goes into the field, since nobody typed it.
+- **The button says `Asked`** until the turn that has the request ends, or the request is dropped, so a second click sends nothing. Then it can be asked again.
+- **Lines that the owner picks in `Files changed`** go into the field instead, with their note, and nothing is sent.
 - **`Comment in Changes`** goes to `Changes`, with the view of the branch, when it is this session's.
-- **`Start a session`** is on one that is not this session's. It is [`Create from…`](#the-sidebar) with that pull request.
+- **`Start a session`** is on one that is not this session's. It is [`Create from…`](#the-sidebar) with that pull request. Servo
+  never fetches by itself, so when this computer does not have the branch, the app says to run `git fetch`.
 - **`Auto-Merge is off`, with `Turn on…`**, is in that box for one that is this session's. It opens [the form](auto-merge.md#the-command) of `/auto-merge`,
-  and once it is on, the line says what it waits for, and has `Pause` and `Stop`. The pull request then has an icon of its own
+  and once it is on, the line says what it waits for, and has `Stop`, and `Continue` when it stopped by itself. The pull request then has an icon of its own
   wherever its state is shown, the sidebar included: the one for its state, with a bolt.
 - **It creates, changes, and merges nothing itself.** To open a pull request the owner asks Servo in the conversation. Everything else is behind `Open on GitHub`.
 - **What others wrote is data.** Titles, texts, and comments are drawn as [Markdown](#markdown) without loading pictures from elsewhere, and reach the model only when the
@@ -769,21 +795,25 @@ many run. Those that ended stay in the list. The end of the output is shown, and
 ## The inspector
 
 It is [`/inspect`](surfaces.md) as a view of the window, in the place of the conversation and the
-panel, and reads only. It shows as much as the terminal's:
+panel, and reads only. `/inspect`, `View > Inspector`, and `⌥⌘I` open it, and `Done` or `Esc` leads back to the conversation, which is where it was. It opens at the newest step, and from the conversation of an agent at that agent's steps. It shows as much as the terminal's:
 
 - **The steps**, at the left, with the time and cost of each, and the same views: `Everything`,
-  `Commands`, `Problems`, `Permissions`, and `Cost & time`. A field finds text in all of them. The
-  whole session, its system prompt, and its tool definitions are the first rows. An agent is a row
-  that can be entered.
-- **`Details`** says in words what the step was.
+  `Commands`, `Problems`, `Permissions`, and `Cost and time`, each with how many it has. A field finds text in all of them, also in what a step printed. The
+  whole session, its system prompt, and its tool definitions are the first rows. The arrow keys go through the list.
+- **`Permissions`** lists the commands themselves, each with who let it run: `You`, `Reviewer`, `Rule`, `Read only`, `Project edit`, or `Mode`. One that didn't run says why, such as `Held back`.
+- **`Cost and time`** is a table. A click on `Time` or `Cost` puts the highest first, and a second click brings back the order in which they ran.
+- **An agent** is a row that a double click, `Return`, or `Go into this agent` enters. The breadcrumb then has the inspector and each agent above it. Back, `Esc`, and a click there leave it, and the step chosen before is chosen again.
+- **`Details`** says in words what the step was, its figures first.
 - **`Sent to the model`** lists the system prompt, the tools, and each message of the request, with
   what the request before it did not have marked as new.
 - **`Raw request`** is the exact JSON body, shown only when its hash is the recorded one. Otherwise it
   says why there is none.
+- **`Reviewer`** is there for a command that a reviewer decided. It says what came of it, and has what the reviewer was sent as text and as it was kept.
 - **`Log records`** has the lines of the log behind the step.
-- **For a command that a reviewer decided**, what the reviewer was sent is there in both forms.
-- **Each can be copied.** Like `/inspect` it shows what was committed when it opened, and has a button
-  that reads again.
+- **After a compaction**, the steps that the model isn't sent any more are dim in `Everything`, with a line beside them that ends at the compaction. Each says so and leads to the summary, and the summary leads to each of them.
+- **The three forms that are code have `Copy`**, which takes the exact text. All other text can be selected.
+- **It shows what was committed when it opened.** Once the session has gone on, a button says how many steps are new and reads it again. The chosen step stays.
+- **Below 900 points beside the sidebar**, a step takes the place of the list, with a way back and to the step before and after it.
 
 ## Settings
 
@@ -860,7 +890,7 @@ One page has all that can be set for a workspace, so nothing about it has to be 
 Signed out, the page says what signing in is for and has `Sign in…`, with the code and `Copy and open GitHub` as on the
 first start. Signed in, it has:
 
-- **The account, with `Sign out`**, and that Servo can read pull requests and issues and change nothing. When Servo uses the login of
+- **The account, with `Sign out`**, and that Servo reads pull requests and issues with it, and changes something only where Auto-Merge is on. When Servo uses the login of
   `gh`, it says so, and has `Sign in…` in place of `Sign out`.
 - **The repository of each trusted workspace** that has one on GitHub, and whether its pull requests are shown. A private one that Servo
   cannot see has `Choose…`, which opens the page on GitHub where the owner picks repositories. It says that an owner of an
@@ -974,18 +1004,23 @@ switches in the settings hold for the terminal as well. Whether the text is show
 - **It is the cog of Servo's logo**: plain when nothing works, with a dot while a session does, and with
   a number when sessions need the owner. The menu has `Needs you`, with what each session asks, then `Working`, then
   `New session`, `Quick window`, `Open Servo`, `Settings…`, and `Quit Servo`.
+- **One panel shows both**, the menu and the quick window. It comes over an app that fills the screen, has the
+  keyboard without bringing Servo to the front, and gives the keyboard back when it closes. `Escape`, a click
+  elsewhere, and the same shortcut or item again close it. What was typed into the quick window stays there.
+- **The panel holds no session of its own.** The main window, which only hides when it is closed, tells it what
+  there is and sends what it is given. The draft and the session in that window stay as they are.
 - **A shortcut that works in every app** opens a small window. The owner chooses it the first time,
   because every likely default belongs to macOS, VoiceOver, or another app.
 - **The quick window always says where a line will go**: a new session in the folder used last, or a
   session picked from the list that `Down` opens. `Return` sends and closes it, and `⌘Return`
   also opens the session. When something is in the way, such as a folder that is not trusted or no
   model, it stays open with the text and says what to do. A session that waits for an approval
-  offers `Open` there, and cannot be approved from it.
+  offers `Open` there, and cannot be approved from it. Slash commands and `!` need the window of a session, and say so.
 - **The list has the sessions that need the owner or work**, then a new session in each workspace or in
   `Chats`. The shortcut is recorded in the quick window itself, which the menu opens before there is one. A shortcut that
-  macOS uses is refused with the reason, and the settings can change it later.
+  macOS uses is refused with the reason, as is one without `⌃`, `⌥`, or `⌘`, or one that most apps use themselves, such as `⌘S`. The settings can change it later.
 - **The app stays in the menu bar** when its last window closes, so both go on working. A setting
-  changes that, and another starts it at login. Neither is on by itself.
+  takes the item out of the menu bar, and another starts the app at login, which is off by itself.
 
 ## Carrying Servo
 
@@ -1101,7 +1136,7 @@ are there at first.
 | New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted; a chat made a project, with and without Git, into a folder that exists, with a `.servo.json` that the chat wrote, and stopped halfway |
 | Panel | Closed at first, opened by a first change, closed by the owner and left so, for each session; in the whole window and back, with comments under way; the tree left, right, above, and folded; a folder of 10,000 files |
 | Terminals | Two at once in two sessions; a full-screen program; 100 MB of output; closed with something running, each choice; quitting; sequences that ask for the clipboard, a title, or a link; output attached with and without the shell's marks, with a secret in it; nothing of it in a log |
-| Pull requests | Each group empty and full; both orders; rows that roll up and open; a review with every comment settled; every state of a check and a review; a comment on a line that is gone; `Ask to fix` with text in the field already; another one's pull request; signed out while it shows; GitHub slow, gone, and out of requests |
+| Pull requests | Each group empty and full; both orders; rows that roll up and open; a review with every comment settled; every state of a check and a review; a comment on a line that is gone; `Ask to fix` with text in the field, twice, several during a turn, taken back, after a restart, and when it can't be sent; another one's pull request; signed out while it shows; GitHub slow, gone, and out of requests |
 | Failed turns | Each cause and its buttons; a key fixed, then tried again; tried again after a restart; one that fails again |
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
@@ -1126,7 +1161,7 @@ are there at first.
 `task mac:test` checks the types, runs the unit tests of the page and the shell, and builds the page. What the app does with sessions runs against a real `servo rpc` with a scripted
 model, without a window, on Linux (`task mac:sessions`). `task mac:e2e` uses the built page in WebKit on Linux, with real clicks and keys and the same kind of Servo. It
 also measures each screen: icons and words in one line are level, buttons side by side have one shape, and nothing lies over a button. CI runs all three only when the app or the protocol changes, within the 10 minute cap.
-macOS itself (the windows, the menu bar, the Finder, a drop, notifications) is tried by hand in the real app, and the rest of how it looks is checked by eye, in the page's own scenes
+The browser, the item in the menu bar, and the quick window are used in the real app on a Mac in CI, when the shell or their own pages change. The rest of macOS (the windows, the menus, the Finder, a drop, notifications) is tried by hand in the real app, and the rest of how it looks is checked by eye, in the page's own scenes
 (`npm run dev` in `app/page`).
 
 ## Decisions
@@ -1141,7 +1176,7 @@ macOS itself (the windows, the menu bar, the Finder, a drop, notifications) is t
 | Full parity, voice and the inspector included, before the app is complete | The owner's choice. Nothing has to be looked up in a terminal |
 | Files can be read before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
 | Signing in to GitHub is a step the owner can leave out, and needs no `gh` | The owner's choice. Not everybody has `gh`, or uses GitHub |
-| The sign-in to GitHub can only read | The owner's choice. A login that shows an icon should not be able to write |
+| Servo writes to GitHub only for Auto-Merge | The owner's choice, in [ADR-0144](../adr/0144-servos-sign-in-can-write.md). Showing pull requests only reads |
 | Providers are global, and a project's defaults are in its `.servo.json` | The owner's choice. A key belongs to a person, and a project's defaults to everyone who works on it |
 | Sessions that need the owner are in one group on top | The owner's choice. They are the only ones that wait for a person, and were spread over the workspaces |
 | The panel is closed until something changed | The owner's choice. An empty panel takes a third of the window |

@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Attached } from "../model/attach";
+import { type Attached, FROM_GITHUB, type Remark, isTerminal } from "../model/attach";
 import type { Conversation } from "../model/conversation";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
@@ -10,9 +10,10 @@ import { FROM, readBeside, split, tagsIn } from "../model/browser/marks";
 import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { endedAs, printed } from "../model/said";
 import { output, spelled } from "../model/seen";
-import { type Part, clock, ended, took } from "../model/words";
+import { clock, ended, type Part, sentence, took } from "../model/words";
 import { Picture, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
+import { FixCard } from "./FixCard";
 import { Icon, Ui, WorkIcon } from "./icons";
 import { SaidText } from "./Mention";
 import { Grow, Pane, useCopy } from "./Parts";
@@ -84,7 +85,8 @@ function Inside({ block, level, at }: { block: Servo.Block; level: Servo.Command
   switch (block.kind) {
     case "thought": return <Thought text={block.markdown} isLive={block.state === "live"} />;
     case "agent":
-    case "outside": return <Rich text={block.kind === "agent" ? block.markdown : block.message} />;
+    case "outside": if (block.kind === "outside" && isRemark(block)) return <Remarks text={block.message} />;
+      return <Rich text={block.kind === "agent" ? block.markdown : block.message} />;
     case "hook": return <div className="out">{spelled(output(block.message))}</div>;
     case "command":
     case "shell": {
@@ -228,7 +230,7 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
 
 /** What the owner said. `sent` is on its way, and `block` is what Servo has of it. */
 export function Message({ text: whole, sent = [], block, order, pictures, undo, nameOf, open }: {
-  text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock; pictures?: Pictures; undo?: (() => void) | undefined;
+  text: string; open: (it: Mention) => void; nameOf?: ((tag: string) => string | undefined) | undefined; order?: number; sent?: Attached[]; block?: Servo.UserBlock & { beside?: ReadonlyMap<string, string> }; pictures?: Pictures; undo?: (() => void) | undefined;
 }) {
   const { text, notes } = useMemo(() => split(whole), [whole]);
   const files = block?.attachments ?? [];
@@ -282,8 +284,8 @@ function End({ it, cost, reply }: { it: Servo.TurnEndBlock; cost: string | null;
 
 const Note = ({ text, hint, order, isWarning = false }: { text: string; hint?: string | null | undefined; order?: number; isWarning?: boolean }) => (
   <div data-b={order} style={{ display: "flex", gap: 9, fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
-    {isWarning && <i className="dot" style={{ marginTop: 6 }} />}
-    {isWarning ? <Told text={text} hint={hint} /> : spelled(text)}
+    {isWarning && <span style={{ display: "flex", height: 20, alignItems: "center" }}><Ui of="triangle-alert" size={15} color="var(--need)" /></span>}
+    {isWarning ? <Told text={text} hint={hint} /> : spelled(sentence(text))}
   </div>
 );
 
@@ -291,8 +293,8 @@ const Note = ({ text, hint, order, isWarning = false }: { text: string; hint?: s
 export const Told = ({ text, hint, isError = false }: { text: string; hint?: string | null | undefined; isError?: boolean }) => (
   <span className="told">
     <b style={{ color: isError ? "var(--bad)" : "var(--need)" }}>{isError ? "Error:" : "Warning:"}</b>
-    <span>{spelled(text)}</span>
-    {hint && <><span className="hint">Hint:</span><span className="hint">{spelled(hint)}</span></>}
+    <span>{spelled(sentence(text))}</span>
+    {hint && <><span className="hint">Hint:</span><span className="hint">{spelled(sentence(hint))}</span></>}
   </span>
 );
 
@@ -304,7 +306,7 @@ function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Con
   return (
     <section className="shl in" aria-label="A command you ran" data-b={order}>
       <header>
-        <span style={{ display: "flex", color: "var(--c8)" }}><Ui of="terminal" size={15} /></span>
+        <span style={{ display: "flex", color: "var(--accent)" }}><Ui of="terminal" size={15} /></span>
         <code className="cut" title={spelled(it.command)}>{spelled(it.command)}</code>
         {said && !isLive && (
           <button type="button" className="ib sm cpy" aria-label="Copy the output" title="Copy the output" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
@@ -317,8 +319,30 @@ function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Con
   );
 }
 
+const isRemark = (it: Servo.Block) => it.kind === "outside" && it.from === FROM_GITHUB;
+
+/** What others wrote on GitHub that went beside the owner's message, one line of JSON for each. */
+function Remarks({ text }: { text: string }) {
+  const all = text.split("\n").flatMap((line) => {
+    try {
+      return [JSON.parse(line) as Partial<Remark>];
+    } catch {
+      return [];
+    }
+  });
+  if (!all.every((it) => typeof it.path === "string" && typeof it.code === "string")) return <Rich text={text} />;
+  return all.map((it, n) => (
+    <div key={n} style={{ marginTop: n ? 10 : 0 }}>
+      <span className="sm2">{spelled(`${it.path}, line ${it.last}${it.author ? `, ${it.author} on #${it.pull}` : `, #${it.pull}`}`)}</span>
+      {typeof it.text === "string" && <p style={{ margin: "2px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{spelled(it.text)}</p>}
+    </div>
+  ));
+}
+
 export const RowView = memo(
-  function RowView({ whole, at, cost, remedies, next, reply, canUndo }: {
+  function RowView({ whole, at, beside, cost, remedies, next, reply, canUndo }: {
+    /** What a terminal showed that went with this message, by its name there. */
+    beside: ReadonlyMap<string, string> | null;
     /** Whether something ran after this message that can have changed files. */
     canUndo: boolean; whole: Whole; at: Conversation; cost: string | null; remedies: Remedy[]; next: Remedy | null; reply: () => string; level: string;
   }): ReactNode {
@@ -327,7 +351,12 @@ export const RowView = memo(
     const { block } = row;
     const isLive = block.state === "live";
     switch (block.kind) {
-      case "user": return <Message text={typedIn(block.message)} open={(it) => at.opens(it)} nameOf={(tag) => at.markedAs(tag, row.order)} block={block} order={block.order} pictures={at.pictures} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
+      case "user": {
+        const request = at.requestOf(block.queue_id, row.order);
+        const undo = canUndo ? () => at.openUndo(block.message) : undefined;
+        if (request) return <FixCard request={request} at={at} order={block.order} undo={undo} />;
+        return <Message text={typedIn(block.message)} open={(it) => at.opens(it)} nameOf={(tag) => at.markedAs(tag, row.order)} block={beside ? { ...block, beside } : block} order={block.order} pictures={at.pictures} undo={undo} />;
+      }
       case "reply":
         return (
           <>
@@ -357,16 +386,17 @@ export const RowView = memo(
       case "skill":
       case "question":
       case "outside": {
-        // What a page says about the annotations of the message before it, which that names already.
-        if (block.kind === "outside" && block.from === FROM && at.isBeside(row.order) && readBeside(block.message)) return null;
+        // What a terminal showed, or a page says about its annotations, which the message before it names already.
+        if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (block.from === FROM && readBeside(block.message)))) return null;
+        if (isRemark(block) && at.isOfRequest(row.order)) return null;
         if (isLive && !(block.kind === "command" && block.ran === "job")) return <Live row={row} at={at} />;
         const can = opens(block);
-        const line = firstLine(block);
+        const line = isRemark(block) ? null : firstLine(block);
         const level = at.transcript.detail.commands;
         return (
           <div data-b={block.order} style={{ display: "flex", flexDirection: "column" }}>
             <Work
-              parts={[{ kind: kindOf(block) ?? "agent", text: nameOf(block) }]} time={tookOf(block)}
+              parts={[{ kind: kindOf(block) ?? "agent", text: isRemark(block) ? "From GitHub, with your message" : nameOf(block) }]} time={tookOf(block)}
               isOpen={can ? row.isOpen : null} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
             />
             {line && !row.isOpen && !row.isFold && level !== "description" && <code className="cmd cut line1">{line}</code>}
@@ -378,7 +408,7 @@ export const RowView = memo(
     }
   },
   (one, other) =>
-    one.canUndo === other.canUndo && one.cost === other.cost && one.level === other.level && one.at === other.at &&
+    one.canUndo === other.canUndo && one.beside?.size === other.beside?.size && one.cost === other.cost && one.level === other.level && one.at === other.at &&
     one.remedies.join() === other.remedies.join() && one.next === other.next && one.whole.row === other.whole.row &&
     ("inside" in one.whole ? one.whole.inside : []).every((it, n) => it === ("inside" in other.whole ? other.whole.inside[n] : null)) &&
     ("inside" in one.whole ? one.whole.inside.length : 0) === ("inside" in other.whole ? other.whole.inside.length : 0),
