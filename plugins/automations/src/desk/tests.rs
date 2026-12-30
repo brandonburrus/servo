@@ -10,6 +10,7 @@ use servo_agent_sdk::{
     CheckScript, Checked, DecisionRequest, Error, GitHubReader, GitHubRepository, Input,
     ModelAnswer, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest,
     RunState, RunStatus, RunTells, Runner, SeenSession, SessionId, Sha256Hex, StartRun, TurnId,
+    WorkflowOutlook,
 };
 
 use super::{Desk, Kept, Standing, start_of};
@@ -32,6 +33,8 @@ pub(crate) struct FakeHost {
     pub(crate) refuses: Mutex<Option<String>>,
     pub(crate) unpriced: Mutex<bool>,
     pub(crate) agent: Mutex<Option<Sha256Hex>>,
+    /// What the files of every workflow come to.
+    pub(crate) flow: Mutex<Option<Sha256Hex>>,
     /// The sessions of every folder.
     pub(crate) sessions: Mutex<Vec<SeenSession>>,
     /// What runs a script, how each run of one goes, the last one again and again, and those
@@ -85,13 +88,17 @@ impl RunHost for FakeHost {
 
     async fn outlook(&self, run: &RunRequest) -> Result<RunOutlook> {
         let mode = run.permissions.unwrap_or(PermissionMode::Manual);
+        let digest = self.flow.lock().expect("flow").clone();
+        let digest = digest.unwrap_or_else(|| Sha256Hex::new("one"));
+        let known = || WorkflowOutlook::new(digest.clone(), vec!["Look".to_owned()], "10m");
         Ok(RunOutlook::new(mode, "test/model")
             .with_priced(!*self.unpriced.lock().expect("unpriced"))
             .with_sandboxed(*self.sandboxed.lock().expect("sandboxed"))
             .with_title(run.session.as_ref().map(|_| "Release notes".to_owned()))
             .with_reviewer((mode == PermissionMode::Auto).then(|| "test/small".to_owned()))
             .with_small_model("test/small".to_owned())
-            .with_agent_sha256(self.agent.lock().expect("agent").clone()))
+            .with_agent_sha256(self.agent.lock().expect("agent").clone())
+            .with_workflow(run.workflow.as_ref().map(|_| known())))
     }
 
     async fn start(&self, run: StartRun) -> Result<SessionId> {
@@ -271,6 +278,7 @@ impl Office {
         let approved = Approved {
             text,
             agent_sha256: None,
+            workflow_sha256: None,
             scripts,
             gh: Some(PathBuf::from("/usr/bin/gh")),
         };

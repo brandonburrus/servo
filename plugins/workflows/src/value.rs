@@ -294,6 +294,19 @@ impl Type {
         }
     }
 
+    /// Read a value that a file has on one line, where commas part the entries of a list.
+    ///
+    /// # Errors
+    ///
+    /// Completes "`score` ...".
+    pub(crate) fn written(&self, text: &str) -> Result<Value, String> {
+        if self.is_list() {
+            let entries = text.split(',').map(|entry| entry.trim().to_owned());
+            return self.value(&entries.collect::<Vec<_>>());
+        }
+        self.value(&[text.to_owned()])
+    }
+
     fn single(&self, text: &str) -> Result<Value, String> {
         let refused = || format!("has to be {}, not \"{}\"", self.wanted(), short(text));
         match self {

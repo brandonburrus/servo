@@ -471,3 +471,43 @@ async fn a_script_goes_with_the_last_automation_that_has_it() {
     owner.automations.remove("other").await.expect("removed");
     assert!(!store.script("prices.py").exists());
 }
+
+/// `news`, which starts a workflow for each commit.
+const FLOW: &str = "---\ndescription: Look\ncwd: ~/news\non:\n  - cron: \"0 9 * * *\"\n\
+                    workflow: look\ninputs: { what: all }\n---\n";
+
+#[tokio::test]
+async fn a_workflow_is_approved_as_it_is() {
+    let owner = Owner::new();
+    let host = &owner.office.host;
+    let page = owner.propose(FLOW.to_owned()).await;
+    let page = page.text(&uncolored);
+    for line in [
+        "Starts      look.",
+        "Inputs      what = all",
+        "Its limits  10m",
+        "Its steps\n  Look",
+    ] {
+        assert!(page.contains(line), "{page}");
+    }
+    owner.turn_on(FLOW.to_owned()).await;
+    owner.office.tick("28 09:00").await;
+    let started = host.started.lock().expect("started")[0].clone();
+    let begins = started.session.workflow.expect("a workflow");
+    assert_eq!((begins.name.as_str(), started.task.as_str()), ("look", ""));
+    assert_eq!(begins.sha256, Some(servo_agent_sdk::Sha256Hex::new("one")));
+
+    host.status.lock().expect("status").clear();
+    *host.flow.lock().expect("flow") = Some(servo_agent_sdk::Sha256Hex::new("two"));
+    owner.office.tick("29 09:00").await;
+    let off = owner.office.entry().off_why;
+    let why = "the workflow it starts has changed since you turned it on";
+    assert_eq!(off.as_deref(), Some(why));
+    assert_eq!(host.count(), 1);
+    let page = owner.propose(FLOW.to_owned()).await;
+    let page = page.text(&uncolored);
+    assert!(
+        page.contains("The files of the workflow look changed."),
+        "{page}"
+    );
+}

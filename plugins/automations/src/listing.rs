@@ -1,5 +1,6 @@
 //! The automations as text and as JSON, for `servo automation` and for the model.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use jiff::{Timestamp, ZonedDateTime};
@@ -452,7 +453,11 @@ fn settings(automation: &Automation) -> Map<String, Value> {
             Tell::Problems => "problems",
             Tell::Never => "never",
         },
-        "task": automation.task,
+        "task": Some(&automation.task).filter(|_| automation.workflow.is_none()),
+        "workflow": automation.workflow.as_ref().map(|flow| json!({
+            "name": flow.name,
+            "inputs": flow.inputs.iter().cloned().collect::<BTreeMap<_, _>>(),
+        })),
     });
     match said {
         Value::Object(said) => said,

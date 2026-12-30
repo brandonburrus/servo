@@ -9,9 +9,10 @@ use std::io::{ErrorKind, Write as _};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
+use servo_agent_sdk::paths::{CACHE_DIR, PLUGIN_STATE_DIR};
 use servo_agent_sdk::{
     BashArgs, BashCall, CallId, Error, Executor, ExitStatus, HookPayload, HookPoint,
     LINE_OUTPUT_MAX, LineFile, LineOutcome, LineRan, LineTap, PermissionCause, PermissionItem,
@@ -25,6 +26,7 @@ use super::permission::{
     Asked, Gate, Permitted, Settled, Subject, checkout_of, command_env, file_access, shown,
 };
 use crate::child::LinePlace;
+use crate::exec::Offline;
 use crate::hooks::Verdict;
 use crate::permissions::{Examined, Surroundings, hardened_git_env};
 use crate::plugins::RedactionBoundary;
@@ -48,6 +50,12 @@ const ERRORS_FILE: &str = ".stderr";
 /// Runs the line `$2` with its standard error in the file `$1`.
 const WRAPPER: &str = r#"exec 2>>"$1" && exec "$0" -c "$2" bash"#;
 
+/// The same with the file `$3` as its standard input.
+const WRAPPER_WITH_INPUT: &str = r#"exec 2>>"$1" <"$3" && exec "$0" -c "$2" bash"#;
+
+/// The file in the folder of a line that has its standard input.
+const INPUT_FILE: &str = ".stdin";
+
 /// What a line of a plugin runs with, as the session set it up last.
 ///
 /// The session owns it. Whoever else finds it holds it weakly, since it holds what
@@ -61,6 +69,8 @@ pub(crate) struct LineHost {
     /// The `bash` of the session.
     pub(crate) program: String,
     pub(crate) guard_dir: Option<PathBuf>,
+    /// Whether the run at work gets no network, which the executor knows for itself.
+    pub(crate) offline: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for LineHost {
@@ -134,7 +144,8 @@ impl LineHost {
         cancel: &CancellationToken,
     ) -> Result<LineOutcome> {
         let there = Self {
-            executor: place.executor,
+            // The host made it for the folder, and does not know what holds this session.
+            executor: Arc::new(Offline::new(place.executor, Arc::clone(&self.offline))),
             ..self.clone()
         };
         let checkout = checkout_of(&place.dir, &place.dir);
@@ -205,12 +216,16 @@ impl LineHost {
         let state = self.gate.reviews.session_dir.as_ref();
         let state = state.map(|dir| dir.join(PLUGIN_STATE_DIR).join(&line.plugin));
         let state = state.and_then(|dir| dir.canonicalize().ok());
+        let cache = self.gate.permissions.servo_home();
+        let cache = cache.map(|home| home.join(CACHE_DIR).join(&line.plugin));
+        let cache = cache.and_then(|dir| dir.canonicalize().ok());
         let own = &line.own;
         // Through no link, which could lead to a folder that is not the plugin's.
         let inside = own.canonicalize().is_ok_and(|real| {
             real == *own
                 && real.is_dir()
-                && state.is_some_and(|dir| real != dir && real.starts_with(dir))
+                && (state.is_some_and(|dir| real != dir && real.starts_with(dir))
+                    || cache.is_some_and(|dir| real.parent() == Some(&dir)))
         });
         if inside {
             return Ok(());
@@ -301,13 +316,27 @@ impl LineHost {
         let into = line.file.as_ref().map(Sink::create).transpose()?;
         let path = line.own.join(ERRORS_FILE);
         let errors = Errors::create(&path)?;
-        let args = vec![
+        let input = line.input.as_ref().map(|text| {
+            let input = line.own.join(INPUT_FILE);
+            let mut file = Errors::create(&input)?;
+            file.0.write_all(text.as_bytes()).map_err(|error| {
+                Error::Process(format!("{} could not be written: {error}", input.display()))
+            })?;
+            Ok::<_, Error>(input.display().to_string())
+        });
+        let input = input.transpose()?;
+        let wrapper = match &input {
+            Some(_) => WRAPPER_WITH_INPUT,
+            None => WRAPPER,
+        };
+        let mut args = vec![
             "-c".to_owned(),
-            WRAPPER.to_owned(),
+            wrapper.to_owned(),
             self.program.clone(),
             path.display().to_string(),
             line.line.clone(),
         ];
+        args.extend(input);
         let policy = self.gate.permissions.policy();
         let spec = SpawnSpec::new(&self.program, dir)
             .with_args(args)
@@ -341,6 +370,9 @@ impl LineHost {
         };
         child.disarm();
         let _ = std::fs::remove_file(&path);
+        if line.input.is_some() {
+            let _ = std::fs::remove_file(line.own.join(INPUT_FILE));
+        }
         let status = status?;
         Ok(match end {
             End::Cancelled => LineOutcome::Cancelled,

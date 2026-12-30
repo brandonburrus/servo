@@ -1,9 +1,9 @@
 ---
 type: Technical Spec
 title: Workflows
-description: "Workflows, whose first two parts are built: a folder with a Markdown file that says which agents, commands, and questions run and in what order, typed results between steps, groups that a script grows, repairs and changes while one runs, the state that goes with the owner's messages, the `workflow` command, `/workflows` with its diagram, `servo workflow`, and the Python helper."
+description: "Workflows: a folder with a Markdown file that says which agents, commands, and questions run and in what order, typed results between steps, groups that a script grows, repairs and changes while one runs, the state that goes with the owner's messages, the `workflow` command, `/workflows` with its diagram, `servo workflow`, and the Python helper."
 tags: [spec, tech, plugins, agents, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 ---
 
@@ -19,13 +19,13 @@ what has not started.
 
 ## What is built
 
-The plan has three parts, each of which works by itself. What a part does not have yet is refused by its name.
+All of it, in three parts:
 
 | Part | What it has |
 |---|---|
 | 1, built | Agent and command steps, groups, `for each`, `repeat`, conditions, `retry`, typed results, the check, the question at a start, trust by name, `/<name>` with its form and completion, `/workflows` with preview, repair, and diagram, the state beside the owner's messages, and `servo workflow ls`, `show`, and `check` |
 | 2, built | `ask` steps, `change`, `save`, `resume`, `progress`, worktrees, one agent for all rounds, files and images as results, and `servo run --workflow` |
-| 3 | `next` and `setup` scripts with the Python helper, workflows as steps, and starts from an automation |
+| 3, built | `next` and `setup` scripts with the Python helper, workflows as steps, `servo workflow setup`, and starts from an automation |
 
 These rules came with building it:
 
@@ -434,7 +434,7 @@ else:
 | `run.keep_running(step, count, each)` | Start as many as it takes to have `count` running, and never more than `steps_left`. `each` is a list of inputs that it goes through in turn, and is left out when the step has none |
 | `run.finish(**outputs)` | End the group with its results |
 
-- **Servo carries it.** It is one file in the binary, written to a folder of its own for each version under `~/.servo/cache/`, which is put on
+- **Servo carries it.** It is one file in the binary, written into the folder of the run, which no command can change, and that is on
   `PYTHONPATH` for `next` commands. So it always fits the Servo that runs it, and nothing is installed.
 - **It uses the standard library only** and works from Python 3.9, which macOS has.
 - **A `print` cannot break the answer**: the helper sends what the script prints to standard error.
@@ -455,8 +455,9 @@ Before its first step a run needs a prepared folder: a copy of the workflow in
   sandbox can write and only until it ends. Servo writes down beside the folder, where `setup` cannot, that it is complete, and makes one
   again that is not. It is not built
   elsewhere and moved, because a Python environment has its own path written into it. What `setup` builds is therefore never written to the project, where it would change what was trusted.
-- **`servo workflow setup <name>` does it ahead of time**, so the first start does not wait for a build. It has the sandbox and rules that a session
-  would have. What they would ask about is asked in the terminal, and refused without one.
+- **`servo workflow setup <name>` does it ahead of time**, so the first start does not wait for a build. It has the sandbox and rules of a
+  [headless run](permissions.md#headless-runs), so what they would ask about is refused.
+- **A workflow without `setup` has no prepared folder.** Its scripts run from the copy that the run has.
 - **It has 30 minutes.** When it fails, no step runs, the run has failed, and the coordinator gets the end of its output.
 - **It has no more network than any command.** One that downloads packages is refused by the sandbox, and the owner is asked
   as for any [refused command](executors.md#escalation-on-denial).
@@ -1031,31 +1032,14 @@ The owner approved these additions. These are built:
 | `SlashCommandOptions::yielding_last`, `SlashCommand::inputs` | A command that gives way to skills too, and the names that are colored as its inputs |
 | `WorkflowNews` | The records in the log, which every surface words alike |
 
-The rest is as planned:
+Part 3 added these:
 
-| Addition | Purpose |
+| Item | What it is |
 |---|---|
-| A job that a plugin runs | A kind `workflow` beside commands and agents, with an ID, a stop at the session's end, and an end that is delivered as an agent's is. It keeps a headless run going. A plugin has nothing that outlives a command today |
-| An agent that answers to a plugin | Every ending goes to the run and none to the parent, recorded so that it holds after a restart. Every ending goes to the parent today |
-| A link from an agent to the run it is a step of | Each child has plugin instances of its own, so a step's `workflow finish` has no way to the run today |
-| Background commands | Standard input, standard output apart from standard error, no socket or token, and a temporary folder of its own in place of the session's, for `BackgroundProcesses` |
-| One account for several agents | Spending of a run's steps and helpers, checked before each request, and a limit on time |
-| A plugin asks the permission rules about a command | For `workflow start`, with text of its own and as an `ask` in every mode, and for each `run`, `setup`, and `next`, with the files that a yes covers handed to the command. Today only lines of `bash` are checked, and nothing asks in the mode `all` without an entry |
-| A command that may write one named folder | `setup` writes its prepared folder, which is in Servo's home, where nothing can be written today |
-| Where a value stands in a command line | The check has to refuse `{{...}}` where it would run as code, also behind `env`, `xargs`, and `find -exec`. The parser is in core |
-| Asking about a refused `setup` | The sandbox's question about a refused host is only for `bash` calls today |
-| A message to the coordinator from a run that goes on | A step that failed, how the run is going after `progress` steps, and what the owner did. Only agents and core can send one today |
-| Writing `plugin.event` | For the record in the log |
-| Granting trust to one name | At the first start of a new one, and for `save`. A plugin knows only whether the project was trusted when the session opened |
-| Rules and a sandbox without a session | For `servo workflow setup` |
-| The last line of a child's prompt | A step ends with its command and not with a request for a summary, which is fixed in core today |
-| Hooks for a command that no model ran | The owner's `tool_before` hooks see each `run`, `setup`, and `next`, and can refuse it. Today they see what goes through `bash` |
-| Who a command is offered to | The coordinator, a step, and any other agent see different parts of `workflow`, or none |
-| Definitions and skills from a folder | `agents/` and `skills/` of a workflow. Reading a definition is in the `agents` plugin today, and plugins depend only on the SDK |
-| The graph as a type | For the terminal and later apps, which draw it |
+| `RunRequest::with_workflow`, `RunWorkflow`, `RunInput` | The workflow that an automation has a run start, with its inputs, which of them came from an item, and the digest that was approved |
+| `RunOutlook::with_workflow`, `WorkflowOutlook` | Its digest, its steps as an outline, its limits, and how often the session looks in, for the page that the owner approves |
 
-Core also changes how names are settled. Today two slash commands that both give way to others, a skill and a workflow of the same name, stop
-Servo from starting. The skill is kept and the workflow is named in a warning.
+When a skill and a workflow have one name, the skill is kept and the workflow is named in a warning.
 
 ## Security
 
@@ -1076,7 +1060,8 @@ Servo from starting. The skill is kept and the workflow is named in a warning.
 
 | What happens | What Servo does |
 |---|---|
-| `python3` is missing, or does not run, as on a Mac without the developer tools | The start is refused and says so |
+| `python3` is not on the `PATH` | The check says so, and the start is refused |
+| `python3` is there and does not run, as on a Mac without the developer tools | The step has failed with what it printed |
 | A script never ends | It is stopped at its time limit, and the step has failed |
 | The disk is full while preparing | The run has failed before its first step, and the unfinished copy is removed |
 | The coordinator's session is closed | The run stops with it, as every job does, is `interrupted`, and can be resumed |

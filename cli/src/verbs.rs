@@ -61,6 +61,7 @@ pub(crate) enum Denial {
     McpAdmin,
     Voice,
     Memory,
+    WorkflowSetup,
     GitHub,
     Completions,
     Rpc,
@@ -207,6 +208,10 @@ impl Denial {
             Self::Memory => Fail::new(
                 "servo memory is not available from a bash tool call",
                 "the memory command is: memory --help",
+            ),
+            Self::WorkflowSetup => Fail::new(
+                "servo workflow setup is not available from a bash tool call",
+                "start the workflow with workflow start, which sets it up first",
             ),
             Self::GitHub => Fail::new(
                 "servo github is not available from a bash tool call",
@@ -1854,6 +1859,18 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: CATALOG,
         plugin: WORKFLOWS,
         takes: takes(&[Value::Workflow], &[JSON]),
+    },
+    Verb {
+        parent: HelpTopic::Workflow,
+        name: "setup",
+        aliases: &[],
+        topic: HelpTopic::WorkflowSetup,
+        access: denied(Denial::WorkflowSetup),
+        parse: args::workflow_setup,
+        help: args::WORKFLOW_SETUP_HELP,
+        needs: RUN,
+        plugin: WORKFLOWS,
+        takes: takes(&[Value::Workflow], &[]),
     },
     Verb {
         parent: HelpTopic::GitHub,

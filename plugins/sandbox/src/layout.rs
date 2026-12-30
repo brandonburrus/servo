@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::ahead::Followed;
 use crate::caches::Caches;
 use servo_agent_sdk::{
-    AUTOMATIONS_CHECKS, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
+    AUTOMATIONS_CHECKS, CACHE_DIR, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
     HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope,
     Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_STATE_DIRS,
     SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE, TURN_LOCK_FILE,
@@ -28,6 +28,8 @@ pub(crate) struct Layout {
     pub(crate) caches: Caches,
     pub(crate) read_deny: Vec<PathBuf>,
     pub(crate) own_session: Option<PathBuf>,
+    /// Where plugins keep what they make for every session.
+    pub(crate) plugin_caches: Option<PathBuf>,
     /// Where the workspace leads, when a link someone made is on the way to it.
     /// No executor is created then.
     pub(crate) redirected: Option<PathBuf>,
@@ -416,6 +418,9 @@ impl Layout {
             links.extend(on_the_way);
             path
         };
+        let plugin_caches = servo_home
+            .as_ref()
+            .map(|home| follow(&home.join(CACHE_DIR)));
         let mut protected = Vec::new();
         let mut readable = Vec::new();
         let mut readable_locks = Vec::new();
@@ -650,6 +655,7 @@ impl Layout {
             caches,
             read_deny,
             own_session,
+            plugin_caches,
             redirected,
             own_folder,
             write_denied,
@@ -665,14 +671,22 @@ impl Layout {
 }
 
 impl Layout {
-    /// `own`, when it is a folder inside the state folder of one of this session's plugins
-    /// and no link is on the way to it.
+    /// `own`, when it is a folder inside the state folder of one of this session's plugins, or
+    /// one directly in the cache of a plugin, and no link is on the way to it.
     pub(crate) fn plugin_state(&self, own: &Path) -> Result<PathBuf> {
-        self.own_session
+        let state = self
+            .own_session
             .as_ref()
             .and_then(|session| own.strip_prefix(session.join(PLUGIN_STATE_DIR)).ok())
             // The plugin's own folder comes first, and is never open as a whole.
-            .filter(|below| below.components().count() > 1)
+            .filter(|below| below.components().count() > 1);
+        let cached = self
+            .plugin_caches
+            .as_ref()
+            .and_then(|caches| own.strip_prefix(caches).ok())
+            .filter(|below| below.components().count() == 2);
+        state
+            .or(cached)
             .filter(|_| own.is_dir() && normalized(own) == own)
             .map(|_| own.to_path_buf())
             .ok_or_else(|| {

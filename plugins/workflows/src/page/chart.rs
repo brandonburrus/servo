@@ -166,7 +166,7 @@ impl Chart<'_> {
             None => Vec::new(),
         };
         self.has_many |= lanes.len() > 1;
-        let is_group = matches!(step.kind, Kind::Group { .. });
+        let is_group = matches!(step.kind, Kind::Group { .. } | Kind::Uses { .. });
         let is_apart = !self.folds && lanes.len() > 1;
         if !is_group && !is_apart {
             return self.leaf(step, stages, &lanes, inside);
@@ -261,6 +261,7 @@ impl Chart<'_> {
                 let what = match &step.kind {
                     Kind::Command { line } => show::brief(line, KIND_MAX),
                     Kind::Ask { .. } => "asks you".to_owned(),
+                    Kind::Uses { name, .. } => format!("{} workflow", workflow_title(name)),
                     _ => "agent".to_owned(),
                 };
                 let notes = notes(step).into_iter().next();
@@ -298,7 +299,7 @@ impl Chart<'_> {
             Kind::Agent { task, .. } => task,
             Kind::Command { line } => line,
             Kind::Ask { question, .. } => question,
-            Kind::Group { .. } => return String::new(),
+            Kind::Group { .. } | Kind::Uses { .. } => return String::new(),
         };
         self.screen.clean(&show::brief(text, 200))
     }

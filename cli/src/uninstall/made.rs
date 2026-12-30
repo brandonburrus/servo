@@ -67,7 +67,7 @@ const FOLDERS: &[Folder] = &[
             "update.json",
             TOLD_FILE,
         ];
-        matches!(name, "models" | "mcp") || of_any(name, &files)
+        matches!(name, "models" | "mcp" | "workflows") || of_any(name, &files)
     }),
     (LOGS_DIR, |name| {
         name == ".servo.log.lock"

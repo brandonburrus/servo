@@ -25,7 +25,9 @@ use crate::manage::{Automations, Listed, NotStarted, last, next};
 use crate::schedule::Schedule;
 use crate::state::{Day, Fix};
 use crate::trial::short;
-use crate::words::{clock, commands, field, goes_to, own, past, times, trusts, uncolored};
+use crate::words::{
+    clock, commands, field, goes_to, own, past, starting, steps, times, trusts, uncolored,
+};
 
 const SUMMARY: &str = "Show the tasks that start by themselves, and turn one on or off.";
 const DETAILS: &str = "Lists your automations: when each runs next, how its last run ended, and \
@@ -345,8 +347,23 @@ impl Shown {
         let Some(automation) = automation else {
             return parts;
         };
-        parts.push(PagePart::heading("Task"));
-        parts.push(PagePart::text(self.redacted(&automation.task)));
+        let known = self.outlooks.get(&listed.name);
+        let outlook =
+            known.and_then(|(asked, outlook)| outlook.as_ref().filter(|_| asked == automation));
+        match &automation.workflow {
+            Some(flow) => {
+                parts.push(PagePart::heading("Workflow"));
+                parts.extend(self.fields(starting(flow, outlook)));
+                if let Some(steps) = steps(outlook) {
+                    parts.push(PagePart::heading("Its steps"));
+                    parts.push(PagePart::text(self.redacted(&steps)));
+                }
+            }
+            None => {
+                parts.push(PagePart::heading("Task"));
+                parts.push(PagePart::text(self.redacted(&automation.task)));
+            }
+        }
         for script in &listed.scripts {
             parts.push(PagePart::heading(format!("Script: {}", script.file)));
             parts.push(PagePart::code(
@@ -355,9 +372,6 @@ impl Shown {
             ));
         }
         parts.push(PagePart::heading("Settings"));
-        let known = self.outlooks.get(&listed.name);
-        let outlook =
-            known.and_then(|(asked, outlook)| outlook.as_ref().filter(|_| asked == automation));
         let mut settings = vec![
             field("Folder", shown_path(&automation.cwd, self.home.as_deref())),
             commands(automation, outlook),
@@ -366,15 +380,20 @@ impl Shown {
         settings.extend(trusts(automation, outlook));
         settings.extend(goes_to(automation, outlook));
         settings.extend(own(automation, outlook));
-        parts.extend(settings.into_iter().filter_map(|line| match line {
+        parts.extend(self.fields(settings));
+        parts
+    }
+
+    /// The fields among `lines`.
+    fn fields(&self, lines: Vec<QuestionLine>) -> impl Iterator<Item = PagePart> {
+        lines.into_iter().filter_map(|line| match line {
             QuestionLine::Field { name, value, warns } => Some(PagePart::Field {
                 name,
                 value: self.redacted(&value),
                 tone: if warns { Role::Warn } else { Role::Prose },
             }),
             _ => None,
-        }));
-        parts
+        })
     }
 
     /// The runs that have not ended, and then the last ones that have.

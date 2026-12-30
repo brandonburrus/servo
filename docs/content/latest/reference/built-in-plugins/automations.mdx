@@ -38,13 +38,43 @@ Read the issues that were opened since yesterday. Say which ones need me.
 | `model` | The model, as `provider/model` | Your default |
 | `effort` | The model's reasoning level | Your default |
 | `agent` | The [agent definition](/reference/built-in-plugins/agents/) a run works as | None |
+| `workflow` | A [workflow](#starting-a-workflow) to start in place of a task | None |
+| `inputs` | What that workflow is given | None |
 | `permissions` | `manual`, `auto`, or `all` | Your mode, with `manual` in place of `auto`, so `manual` when you set none |
 | `limits` | See [Limits](#limits) | See there |
 | `missed` | `once` or `skip`, for times at which the computer was off or asleep | `once` |
 | `tell` | `always`, `problems`, or `never`. A question always notifies you, and so does a branch that is [given up on](#when-a-fix-fails-too) | `problems` |
 
-The text below the settings is the task. An unknown setting or a value that cannot be read turns the
+The text below the settings is the task. With `workflow` there is none. An unknown setting or a value that cannot be read turns the
 automation off, and `servo automation show` names it.
+
+## Starting a workflow
+
+An automation can start a [workflow](/reference/built-in-plugins/workflows/) without asking a model first:
+
+```markdown title="~/.servo/automations/review.md"
+---
+description: Review each pull request that asks for me
+cwd: ~/news
+on:
+  - github: { repo: ada/news, event: review_requested }
+workflow: review
+inputs: { url: "{{item.url}}" }
+---
+```
+
+- `{{item.title}}`, `{{item.text}}`, `{{item.url}}`, and `{{item.id}}` are what a check found. They can fill
+  an input that is a text, a number, a `yes/no`, or a choice, and never a file. A run fails when what was found
+  has no such field.
+- The page that you approve shows its steps and limits. When a file of the workflow changes, the automation
+  is turned off until you approve it again.
+- The workflow has to be one of yours, or one of the project in `cwd` that you trust.
+- When it has ended, the session gets its results and answers. `agent`, `model`, and `effort` are for that
+  session and not for the steps.
+- The limits of the automation and those of the workflow both hold. A step with `ask` waits for you as
+  `on_ask` says.
+- A workflow that does not finish makes the run a failed one, and you are told.
+- `goes_to` can only be `new`.
 
 ## Times
 

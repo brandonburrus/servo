@@ -317,3 +317,38 @@ fn a_worktree_does_not_stand_in_another() {
         "{wrong:?}"
     );
 }
+
+#[test]
+fn a_script_gives_names_to_its_steps_only() {
+    let group = |step: &str, after: &str| {
+        format!(
+            "# Try\n- next: next.py\n- at most: {{{{rounds}}}} steps\n- outputs: best (text)\n\
+             ## One\n- inputs: start (text)\n- outputs: commit (text)\n{step}\n{after}"
+        )
+    };
+    fits(&group(
+        "From {{start}} for {{topic}}.",
+        "# End\n{{Try.best}}\n",
+    ));
+    fits(
+        &group("From {{One.commit}}.", "")
+            .replace("- outputs: commit", "- repeat: 2 times\n- outputs: commit"),
+    );
+    wrong(&group("Go.", "# End\n{{start}}\n"), "`start` is neither");
+    wrong(
+        &group("Go.", "# End\n{{One.commit}}\n"),
+        "only the script of `Try` gets `One.commit`",
+    );
+    wrong(
+        &group("Go.", "## Two\n{{One.commit}}\n"),
+        "only the script of `Try` gets `One.commit`",
+    );
+    wrong(
+        &group("Go.", "").replace("start (text)", "topic (text)"),
+        "`topic` needs a name that nothing around it has",
+    );
+    wrong(
+        &group("Go.", "").replace("next.py", "next.py {{topic}}"),
+        "`next`",
+    );
+}

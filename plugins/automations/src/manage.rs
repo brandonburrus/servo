@@ -281,6 +281,11 @@ impl Automations {
         let agent = approved.is_some_and(|approved| {
             approved.agent_sha256.is_some() && approved.agent_sha256 != outlook.agent_sha256
         });
+        let digest = outlook.workflow.as_ref().map(|workflow| &workflow.sha256);
+        let workflow = approved.is_some_and(|approved| {
+            let was = approved.workflow_sha256.as_ref();
+            was.is_some() && was != digest
+        });
         let was = approved.map(|approved| &approved.scripts);
         let same_scripts = was.is_some_and(|was| {
             let is = |(file, script): (&String, &script::Approved)| {
@@ -288,7 +293,7 @@ impl Automations {
             };
             scripts.iter().all(is)
         });
-        if runs_on && same && same_scripts && !agent {
+        if runs_on && same && same_scripts && !agent && !workflow {
             return Err(format!("{name} is on already, exactly as it is here"));
         }
         let saved = self.store().text(&self.store().file(name)).unwrap_or(None);
@@ -318,6 +323,10 @@ impl Automations {
         }
         if let Some(name) = automation.agent.as_ref().filter(|_| agent) {
             different.push(note(format!("The definition of the agent {name} changed.")));
+        }
+        if let Some(flow) = automation.workflow.as_ref().filter(|_| workflow) {
+            let name = &flow.name;
+            different.push(note(format!("The files of the workflow {name} changed.")));
         }
         let what = match before {
             None => "Proposed automation",
@@ -481,6 +490,11 @@ impl Automations {
         let approved = Approved {
             text: proposal.text.clone(),
             agent_sha256: proposal.outlook.agent_sha256.clone(),
+            workflow_sha256: proposal
+                .outlook
+                .workflow
+                .as_ref()
+                .map(|workflow| workflow.sha256.clone()),
             scripts: proposal.scripts.clone(),
             gh: proposal.gh.clone(),
         };

@@ -25,6 +25,8 @@ pub struct StepAgent {
     pub skills: Vec<String>,
     /// The folder of the workflow. Its `agents/` and `skills/` come before all others.
     pub folder: Option<PathBuf>,
+    /// The folder of the workflow that has that one in its own, if one does. Its come next.
+    pub holder: Option<PathBuf>,
 }
 
 impl StepAgent {
@@ -40,6 +42,7 @@ impl StepAgent {
         with_read_only => read_only: bool,
         with_skills => skills: Vec<String>,
         with_folder => folder: Option<PathBuf>,
+        with_holder => holder: Option<PathBuf>,
     );
 }
 

@@ -43,7 +43,9 @@ Fix these problems in {{file}}: {{Evaluate.findings}}
 - `limits`: what the run may use: `cost` in US dollars, `tokens`, `requests`, `time` as `2h`.
 - `progress`: how often you are told how a run is going that needs nothing, as `10 steps`. Without
   it, never. For long runs only.
-- `uses`: agent definitions and skills from outside the folder: `{ agents: [a], skills: [b] }`.
+- `uses`: what is outside the folder: `{ agents: [a], skills: [b], workflows: [c] }`.
+- `setup`: a command that prepares the folder once, as `setup: npm ci`. `run` and `next` scripts can use
+  what it made. Leave it out when there is nothing to build or install.
 
 Types: `text`, `file`, `image`, `number`, `yes/no`, `one of bug, feature`, `list`, and
 `list of title, risk (one of low, high)`, whose entries have fields. A result
@@ -62,6 +64,27 @@ they can only read. An agent also sees an image, if its model takes images.
   user typed beside it. Its only other setting is `if`. The steps after it wait for the answer.
   It is the only way to ask during a run: an agent cannot ask the user anything.
 - A group: headings below it. It gives the results of its steps.
+- Another workflow: `workflow: write-docs`, with `with: topic = {{topic}}, count = 3` for its inputs. It is
+  in `workflows/write-docs/` of this folder, or named under `uses`. It gives what its last step gives.
+- A group that a script grows: `next: next.py`, with `at most: 40 steps` and `outputs`. Use it only when
+  loops and conditions are not enough. A step below it can have `inputs: from (text)`, which the
+  script gives it. The script is `scripts/next.py` of this folder. It is asked at the start and
+  whenever one of them ends:
+
+  ```python
+  from servo_workflow import run
+
+  if run.steps_left == 0:
+      run.finish(best=run.highest("Try", by="score")[0].score)
+  else:
+      run.keep_running("Try", 4, each=[{"from": step.commit} for step in run.done("Try")])
+  ```
+
+  `run.inputs`, `run.done(step)`, `run.running(step)`, and `run.failed(step)` say how it stands.
+  `run.highest` and `run.lowest` take `count=3` for more than one. `run.start(step, **inputs)` starts one.
+
+  `servo_workflow` is Servo's own Python helper, so there is nothing to install. Only a `next` script
+  can import it, while the workflow runs: in `bash` and in a `run` script, the import fails.
 
 ## Settings
 

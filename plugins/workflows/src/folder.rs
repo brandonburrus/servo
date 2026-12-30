@@ -16,8 +16,10 @@ use nix::fcntl::{OFlag, open, openat, renameat};
 use nix::sys::stat::{Mode, mkdirat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
 use servo_agent_sdk::{HostContext, SESSION_TMP_DIR, SessionRef};
+use sha2::{Digest as _, Sha256};
 
-use crate::file::{Kind, Problem, Step, Workflow, parse};
+use crate::file::{Flow, Kind, Problem, Step, Workflow, parse};
+use crate::flows::{each_step, resolve};
 use crate::task::links;
 
 /// The file that makes a folder a workflow.
@@ -95,6 +97,14 @@ impl Place {
     /// The folder `below` in `root`, which need not be there yet.
     pub(crate) fn new(root: PathBuf, below: PathBuf) -> Self {
         Self { root, below }
+    }
+
+    /// What is called `name` in it.
+    pub(crate) fn join(&self, name: &str) -> Self {
+        Self {
+            root: self.root.clone(),
+            below: self.below.join(name),
+        }
     }
 
     pub(crate) fn path(&self) -> PathBuf {
@@ -221,7 +231,21 @@ impl Shelves {
         })
     }
 
+    /// The workflow `name` that another one uses: whose it is, and where.
+    pub(crate) fn used(&self, name: &str) -> Option<(Scope, Place)> {
+        let mut scopes = [Scope::Project, Scope::User].into_iter();
+        scopes.find_map(|scope| {
+            let at = self.at(scope, name)?;
+            there(&at).then_some((scope, at))
+        })
+    }
+
     fn on(&self, scope: Scope, name: &str) -> Option<Found> {
+        Found::at(self.at(scope, name)?, name, scope, self)
+    }
+
+    /// Where the folder of `name` would be.
+    fn at(&self, scope: Scope, name: &str) -> Option<Place> {
         // A name is one folder, and never a way out of the shelf.
         let mut parts = Path::new(name).components();
         if !matches!(
@@ -231,7 +255,7 @@ impl Shelves {
             return None;
         }
         let shelf = self.shelf(scope)?;
-        let at = match scope {
+        Some(match scope {
             // Files of a repository can be links to anywhere.
             Scope::Project => Place {
                 root: self.project.clone()?,
@@ -242,19 +266,27 @@ impl Shelves {
                 root: fs::canonicalize(shelf.join(name)).ok()?,
                 below: PathBuf::new(),
             },
-        };
-        Found::at(at, name, scope)
+        })
     }
 }
 
+/// Whether there is a workflow at `at`.
+pub(crate) fn there(at: &Place) -> bool {
+    fs::symlink_metadata(at.path().join(FILE)).is_ok()
+}
+
 impl Found {
-    /// The workflow in `at`, or `None` where there is no `WORKFLOW.md`.
-    fn at(at: Place, name: &str, scope: Scope) -> Option<Self> {
-        if fs::symlink_metadata(at.path().join(FILE)).is_err() {
+    /// The workflow in `at`, or `None` where there is no `WORKFLOW.md`. Those that it uses are
+    /// on `shelves`.
+    fn at(at: Place, name: &str, scope: Scope, shelves: &Shelves) -> Option<Self> {
+        if !there(&at) {
             return None;
         }
+        let elsewhere = |name: &str| shelves.used(name).map(|(_, at)| at);
         let read = match read_text(&at) {
-            Ok(text) => parse(&text).and_then(|workflow| fits(workflow, name)),
+            Ok(text) => parse(&text)
+                .and_then(|workflow| fits(workflow, name))
+                .and_then(|workflow| resolve(workflow, &at, &elsewhere)),
             Err(error) => Err(vec![problem(error)]),
         };
         Some(Self {
@@ -270,7 +302,7 @@ impl Found {
     /// # Errors
     ///
     /// Says why there is none, as a sentence.
-    pub(crate) fn folder(path: &Path) -> Result<Self, String> {
+    pub(crate) fn folder(path: &Path, shelves: &Shelves) -> Result<Self, String> {
         let root = fs::canonicalize(path)
             .map_err(|error| format!("{} cannot be opened: {error}", path.display()))?;
         let name = root.file_name().unwrap_or_default().to_string_lossy();
@@ -279,7 +311,8 @@ impl Found {
             root,
             below: PathBuf::new(),
         };
-        Self::at(at, &name, Scope::User).ok_or_else(|| format!("{} has no {FILE}", path.display()))
+        Self::at(at, &name, Scope::User, shelves)
+            .ok_or_else(|| format!("{} has no {FILE}", path.display()))
     }
 
     /// The workflow that the session wrote to the folder at `path`, which has to be in `tmp`,
@@ -288,7 +321,7 @@ impl Found {
     /// # Errors
     ///
     /// Says why there is none, as a sentence.
-    pub(crate) fn written(path: &Path, tmp: &Path) -> Result<Self, String> {
+    pub(crate) fn written(path: &Path, tmp: &Path, shelves: &Shelves) -> Result<Self, String> {
         let shown = path.display();
         let none = |error: io::Error| format!("{shown} cannot be read: {error}");
         let (path, tmp) = (
@@ -306,7 +339,7 @@ impl Found {
         })?;
         let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
         let at = Place { root: tmp, below };
-        Self::at(at, name, Scope::Session).ok_or_else(|| format!("{shown} has no {FILE}"))
+        Self::at(at, name, Scope::Session, shelves).ok_or_else(|| format!("{shown} has no {FILE}"))
     }
 }
 
@@ -315,10 +348,11 @@ fn problem(text: impl ToString) -> Problem {
         line: 1,
         step: None,
         text: text.to_string(),
+        of: None,
     }
 }
 
-fn fits(workflow: Workflow, folder: &str) -> Result<Workflow, Vec<Problem>> {
+pub(crate) fn fits(workflow: Workflow, folder: &str) -> Result<Workflow, Vec<Problem>> {
     if workflow.name == folder {
         return Ok(workflow);
     }
@@ -328,7 +362,7 @@ fn fits(workflow: Workflow, folder: &str) -> Result<Workflow, Vec<Problem>> {
     ))])
 }
 
-fn read_text(at: &Place) -> io::Result<String> {
+pub(crate) fn read_text(at: &Place) -> io::Result<String> {
     let folder = opened(at)?;
     let file = file_in(&folder, OsStr::new(FILE))?;
     if file.metadata()?.len() > FILE_MAX {
@@ -657,6 +691,44 @@ pub(crate) fn shown(at: &Place) -> io::Result<(Vec<Shown>, usize)> {
     Ok((shown.collect(), left_out))
 }
 
+/// The path of every file in `at`, in order.
+pub(crate) fn names(at: &Place) -> io::Result<Vec<PathBuf>> {
+    let mut names = Vec::new();
+    names_in(&opened(at)?, Path::new(""), &mut names)?;
+    names.sort();
+    Ok(names)
+}
+
+/// Add every file in `at` to `digest`: its path, whether it can be run, and what is in it.
+pub(crate) fn digest(at: &Place, digest: &mut Sha256) -> io::Result<()> {
+    for name in names(at)? {
+        let folder = Place {
+            root: at.root.clone(),
+            below: at.below.join(name.parent().unwrap_or(Path::new(""))),
+        };
+        let file = file_in(&opened(&folder)?, name.file_name().unwrap_or_default())?;
+        add(digest, name.as_os_str().as_encoded_bytes());
+        let mode = file.metadata()?.permissions().mode();
+        add(digest, &[u8::from(mode & 0o111 != 0)]);
+        let mut bytes = Vec::new();
+        file.take(FOLDER_MAX).read_to_end(&mut bytes)?;
+        add(digest, &bytes);
+    }
+    Ok(())
+}
+
+/// Add `bytes` to `digest` with their length, so that two are never the same as one.
+pub(crate) fn add(digest: &mut Sha256, bytes: &[u8]) {
+    digest.update((bytes.len() as u64).to_le_bytes());
+    digest.update(bytes);
+}
+
+/// What `digest` came to, as text.
+pub(crate) fn hex(digest: Sha256) -> String {
+    let digest = digest.finalize();
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Every file in `at` with a number for what is in it, to tell which ones differ.
 pub(crate) fn marks(at: &Place) -> io::Result<BTreeMap<String, u64>> {
     let mut names = Vec::new();
@@ -738,44 +810,72 @@ fn everything(folder: &OwnedFd) -> io::Result<Vec<(OsString, Option<Type>)>> {
     Ok(entries)
 }
 
-/// Everything that `workflow` names in its own `folder` and that is not there.
+/// Everything that `workflow` and those that it runs name in their own folders and that is not
+/// there. That of `workflow` is `folder`.
 pub(crate) fn missing(workflow: &Workflow, folder: &Path) -> Vec<Problem> {
-    fn each(steps: &[Step], folder: &Path, problems: &mut Vec<Problem>) {
-        for step in steps {
-            let mut wrong = |line: u32, text: String| {
-                problems.push(Problem {
-                    line,
-                    step: Some(step.name.clone()),
-                    text,
-                });
-            };
-            match &step.kind {
-                Kind::Agent {
-                    task, task_line, ..
-                } => {
-                    for link in links(task) {
-                        let is_inside = Path::new(link)
-                            .components()
-                            .all(|part| matches!(part, Component::Normal(_)));
-                        if !is_inside || !folder.join(link).exists() {
-                            wrong(*task_line, format!("there is no `{link}` in its folder"));
-                        }
-                    }
-                }
-                Kind::Command { line } => {
-                    if let Some(script) = script(line)
-                        && !folder.join("scripts").join(script).is_file()
-                    {
-                        wrong(step.line, format!("there is no `scripts/{script}`"));
-                    }
-                }
-                Kind::Ask { .. } => {}
-                Kind::Group { steps, .. } => each(steps, folder, problems),
-            }
-        }
-    }
+    missing_with(workflow, folder, crate::python::is_there())
+}
+
+/// The same, with whether there is a `python3` for the scripts.
+fn missing_with(workflow: &Workflow, folder: &Path, has_python: bool) -> Vec<Problem> {
     let mut problems = Vec::new();
-    each(&workflow.steps, folder, &mut problems);
+    let mut wrong = |flow: Option<&Flow>, line: u32, step: Option<&Step>, text: String| {
+        problems.push(Problem {
+            line,
+            step: step.map(|step| step.heading().to_owned()),
+            text,
+            of: flow.map(|flow| flow.shown.clone()),
+        });
+    };
+    // That there is no Python is said once.
+    let is_told = std::cell::Cell::new(has_python);
+    let no_script = |line: &str, folder: &Path| {
+        let script = script(line)?;
+        if !folder.join("scripts").join(script).is_file() {
+            return Some(format!("there is no `scripts/{script}`"));
+        }
+        let no_python = "needs `python3`, and there is none on the PATH";
+        (!is_told.replace(true)).then(|| format!("`{script}` {no_python}"))
+    };
+    if let Some((line, at)) = &workflow.setup
+        && let Some(text) = no_script(line, folder)
+    {
+        wrong(None, *at, None, text);
+    }
+    each_step(workflow, folder, &mut |step, folders, flow| {
+        let folder = &folders.own;
+        let line = match &step.kind {
+            Kind::Agent {
+                task, task_line, ..
+            } => {
+                for link in links(task) {
+                    let is_inside = Path::new(link)
+                        .components()
+                        .all(|part| matches!(part, Component::Normal(_)));
+                    if !is_inside || !folder.join(link).exists() {
+                        let text = format!("there is no `{link}` in its folder");
+                        wrong(flow, *task_line, Some(step), text);
+                    }
+                }
+                None
+            }
+            Kind::Command { line } => Some(line),
+            Kind::Group { next, .. } => next.as_ref().map(|next| &next.line),
+            Kind::Uses { flow, .. } => {
+                if let Some(flow) = flow
+                    && let Some((line, at)) = &flow.workflow.setup
+                    && let Some(text) = no_script(line, &flow.folder)
+                {
+                    wrong(Some(flow), *at, None, text);
+                }
+                None
+            }
+            Kind::Ask { .. } => None,
+        };
+        if let Some(text) = line.and_then(|line| no_script(line, folder)) {
+            wrong(flow, step.line, Some(step), text);
+        }
+    });
     problems
 }
 

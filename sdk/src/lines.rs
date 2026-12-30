@@ -41,6 +41,8 @@ pub struct PluginLine {
     /// The worktree that it runs in, in the sandbox of a session that works there. `dir` is
     /// then a folder in it.
     pub worktree: Option<AgentWorktree>,
+    /// What it reads from standard input, which is empty otherwise.
+    pub input: Option<String>,
 }
 
 /// A file that takes what a line prints.
@@ -86,6 +88,7 @@ impl PluginLine {
             tap: None,
             file: None,
             worktree: None,
+            input: None,
         }
     }
 
@@ -95,6 +98,7 @@ impl PluginLine {
         with_tap => tap: Option<LineTap>,
         with_file => file: Option<LineFile>,
         with_worktree => worktree: Option<AgentWorktree>,
+        with_input => input: Option<String>,
     );
 }
 

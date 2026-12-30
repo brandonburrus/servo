@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 
 use servo_agent_sdk::{
     ApprovalBy, PermissionAnswer, PermissionDecision, PermissionMode, RegisteredHook,
@@ -225,6 +226,40 @@ async fn a_line_only_gets_a_folder_of_its_own_plugin() {
     let mut line = bench.line("true");
     line.plugin = "jobs".to_owned();
     assert!(bench.run(line).await.is_err());
+}
+
+#[tokio::test]
+async fn a_line_gets_a_folder_in_the_cache_of_its_plugin() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let home = tempfile::tempdir().expect("a home");
+    let home = home.path().canonicalize().expect("a real path");
+    let cached = home.join("cache/workflows/a");
+    std::fs::create_dir_all(cached.join("files")).expect("folders");
+    std::fs::create_dir_all(home.join("cache/mcp/a")).expect("folders");
+    bench
+        .session
+        .permissions()
+        .configure_grants(Some(&home), None);
+    for (own, is_its) in [
+        (cached.clone(), true),
+        (cached.join("files"), false),
+        (home.join("cache/workflows"), false),
+        (home.join("cache/mcp/a"), false),
+    ] {
+        let mut line = bench.line("true");
+        line.own = own;
+        assert_eq!(bench.run(line).await.is_ok(), is_its);
+    }
+}
+
+#[tokio::test]
+async fn a_line_reads_the_input_it_was_given() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let input = "a \"b\"\n$HOME\n";
+    let line = bench.line("cat; echo c >&2");
+    let ran = bench.ran(line.with_input(Some(input.to_owned()))).await;
+    assert_eq!((ran.stdout.as_str(), ran.stderr.as_str()), (input, "c\n"));
+    assert!(!bench.own.join(INPUT_FILE).exists());
 }
 
 #[tokio::test]
@@ -460,4 +495,42 @@ async fn a_line_runs_in_the_place_that_its_host_gives() {
         panic!("it did not run");
     };
     assert_eq!(ran.stdout.trim_end(), bench.own.display().to_string());
+}
+
+/// Keeps whether what it was to start may have a network, and starts nothing.
+struct Told(Mutex<Vec<bool>>);
+
+impl Executor for Told {
+    fn id(&self) -> &'static str {
+        "told"
+    }
+
+    fn info(&self) -> servo_agent_sdk::ExecutorInfo {
+        servo_agent_sdk::ExecutorInfo::new(true, "test")
+    }
+
+    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn servo_agent_sdk::ExecChild>> {
+        self.0.lock().unwrap().push(spec.offline);
+        Err(Error::Invalid("a test".to_owned()))
+    }
+}
+
+/// The host makes the sandbox of such a place, and what holds the run holds there as well.
+#[tokio::test]
+async fn a_run_without_a_network_has_none_in_another_place_either() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let (lines, around) = bench.context.lines().expect("the session runs");
+    let told = Arc::new(Told(Mutex::default()));
+    let cancel = CancellationToken::new();
+    for offline in [false, true] {
+        lines.offline.store(offline, Ordering::SeqCst);
+        let place = LinePlace {
+            dir: bench.own.clone(),
+            executor: told.clone(),
+        };
+        let line = bench.line("true");
+        let ran = lines.run_in(place, line, around.clone(), &cancel).await;
+        ran.expect_err("it starts nothing");
+    }
+    assert_eq!(*told.0.lock().unwrap(), [false, true]);
 }

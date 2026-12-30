@@ -598,3 +598,58 @@ fn a_group_works_in_a_worktree_and_an_image_is_handed_on() {
     // Its commits are on the branch, so the worktree has gone.
     assert!(!workspace.worktree("fix-work").exists());
 }
+
+/// A script decides how often a step runs, `setup` made a file that it reads, and what it
+/// chose goes on to a workflow of this one's own folder.
+#[test]
+fn a_script_decides_and_a_workflow_is_a_step() {
+    let workspace = workspace();
+    let folder = workspace.home.join("workflows/search");
+    let write = |name: &str, text: &str| {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
+        std::fs::write(file, text).expect("a file");
+    };
+    write(
+        "WORKFLOW.md",
+        "---\nname: search\ndescription: Look for the best\nsetup: printf 2 > rounds.txt\n---\n\
+         # Search\n- next: next.py\n- at most: 5 steps\n- outputs: best (number)\n\n\
+         ## Try\n- inputs: number (number)\n- outputs: score (number)\n\
+         - run: score.py {{number}}\n\n\
+         # Report\n- workflow: tell\n- with: best = {{Search.best}}\n",
+    );
+    write(
+        "scripts/score.py",
+        "import sys\nprint('{\"score\": %s}' % sys.argv[1])\n",
+    );
+    write(
+        "scripts/next.py",
+        "from servo_workflow import run\n\
+         print('asked')\n\
+         done = run.done('Try')\n\
+         rounds = int(open('rounds.txt').read())\n\
+         if len(done) < rounds:\n    run.start('Try', number=len(done) + 7)\n\
+         else:\n    run.finish(best=run.highest('Try', by='score')[0].score)\n",
+    );
+    write(
+        "workflows/tell/WORKFLOW.md",
+        "---\nname: tell\ndescription: Tell it\ninputs:\n  best (number): The best\n---\n\
+         # Say\n\nReport that {{best}} was the best.\n",
+    );
+    let nobody = Mock::start(Vec::new());
+    let shown = workspace.succeeds(&nobody, &["workflow", "check", "search"]);
+    assert!(shown.status.success(), "{shown:?}");
+    let ready = workspace.succeeds(&nobody, &["workflow", "setup", "search"]);
+    assert!(stderr(&ready).contains("search is prepared."), "{ready:?}");
+    let cache = workspace.home.join("cache/workflows");
+    let prepared = || std::fs::read_dir(&cache).expect("a cache").count();
+    let before = prepared();
+
+    let mock = Mock::start(vec![
+        to("Report that 8 was the best.", says("it is told")),
+        after(1, says("the best is 8")),
+    ]);
+    let output = workspace.succeeds(&mock, &["run", "--workflow", "search"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "the best is 8\n");
+    assert_eq!(prepared(), before, "it was prepared once");
+}

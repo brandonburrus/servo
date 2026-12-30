@@ -268,7 +268,7 @@ fn failure(live: &Live, held: &Held, work: usize) -> JobNews {
         ways = vec![format!(
             "`workflow finish {quoted}` to take its last round as it is"
         )];
-    } else if run.record.works[work].stages.is_empty() {
+    } else if run.record.works[work].is_leaf() || run.record.works[work].grows.is_some() {
         ways.push(format!("`workflow finish {quoted} name=value...`"));
     }
     ways.push(format!("`workflow skip {quoted}`"));
@@ -310,7 +310,8 @@ fn ended(live: &Live, held: &Held) -> JobNews {
     }
     facts.extend(held.stored.left.iter().cloned());
     facts.push("`workflow show` has every step and its results.".to_owned());
-    JobNews::new(facts).with_words(show::result(run).as_deref().map(cut))
+    let words = held.stored.setup_said.clone().or_else(|| show::result(run));
+    JobNews::new(facts).with_words(words.as_deref().map(cut))
 }
 
 /// `text`, or its beginning with a line that says so.

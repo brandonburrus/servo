@@ -172,3 +172,68 @@ fn the_sandbox_is_turned_on_in_the_owners_own_config() {
     }
     assert!(!dir.path().join("repo/.servo/servo.json").exists());
 }
+
+fn logged(news: &WorkflowNews) -> EventPayload {
+    let (kind, data) = news.event();
+    EventPayload::PluginEvent {
+        plugin: "workflows".to_owned(),
+        kind,
+        data,
+    }
+}
+
+fn turn() -> EventPayload {
+    EventPayload::TurnStarted {
+        turn_id: servo_agent_sdk::TurnId::new("turn-1"),
+    }
+}
+
+/// What a run comes to after each of `events`.
+fn failures(events: &[EventPayload]) -> Vec<Option<String>> {
+    let mut begun = Begun::default();
+    let told = events.iter().map(|event| {
+        begun.follow(event);
+        begun.failure()
+    });
+    told.collect()
+}
+
+#[test]
+fn a_run_that_began_with_a_workflow_fails_until_that_has_finished() {
+    let unfinished = |why: &str| Some(format!("the workflow fix did not finish{why}"));
+    let events = [
+        WorkflowNews::started("fix", 1, vec!["Test".to_owned()]),
+        WorkflowNews::step_failed("fix", 1, "Test", None, "it exited with 1"),
+        WorkflowNews::repaired("fix", 1, "Test", servo_agent_sdk::WorkflowRepair::Redo),
+        WorkflowNews::paused("fix", 1, WorkflowState::Limited, "3 of 3 requests"),
+        WorkflowNews::resumed("fix", 1, true),
+        WorkflowNews::ended("fix", 1, WorkflowState::Stopped, 9),
+        WorkflowNews::ended("fix", 1, WorkflowState::Finished, 9),
+    ];
+    let events: Vec<EventPayload> = events.iter().map(logged).collect();
+    assert_eq!(
+        failures(&events),
+        [
+            unfinished(""),
+            unfinished(": Test: it exited with 1"),
+            unfinished(""),
+            unfinished(": 3 of 3 requests"),
+            unfinished(""),
+            unfinished(""),
+            None,
+        ]
+    );
+}
+
+/// The model may start one in a run that was given a message, and that run did what it was for.
+#[test]
+fn a_workflow_that_the_model_started_does_not_fail_the_run() {
+    let started = logged(&WorkflowNews::started("fix", 1, Vec::new()));
+    assert_eq!(failures(&[turn(), started.clone()]), [None, None]);
+
+    let mut known = Begun::known();
+    assert_eq!(known.unfinished(), None);
+    known.follow(&turn());
+    known.follow(&started);
+    assert_eq!(known.unfinished(), Some("fix"));
+}

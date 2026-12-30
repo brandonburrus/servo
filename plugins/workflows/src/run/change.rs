@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::discriminant;
 
-use crate::file::{Kind, Repeat, Step, Workflow};
+use crate::file::{Input, Kind, Next, Repeat, Step, Workflow};
 use crate::plan::{Plan, in_turn};
 
 use super::{Progress, Record, Run, Stage, together, with_defaults};
@@ -31,7 +31,7 @@ impl Changes {
         let mut changes = Self::default();
         for node in &after.nodes {
             let name = &node.step.name;
-            let Ok(was) = before.named(name) else {
+            let Some(was) = before.called(name) else {
                 changes.added.push(name.clone());
                 continue;
             };
@@ -48,12 +48,19 @@ impl Changes {
             }
         }
         let gone = before.nodes.iter().map(|node| &node.step.name);
-        let gone = gone.filter(|name| after.named(name).is_err());
+        let gone = gone.filter(|name| after.called(name).is_none());
         changes.removed = gone.cloned().collect();
+        let line = |workflow: &'_ Workflow| workflow.setup.as_ref().map(|(line, _)| line.clone());
         let front = [
             ("description", old.description != new.description),
             ("inputs", !same_inputs(old, new)),
-            ("uses", old.agents != new.agents || old.skills != new.skills),
+            (
+                "uses",
+                old.agents != new.agents
+                    || old.skills != new.skills
+                    || old.workflows != new.workflows,
+            ),
+            ("setup", line(old) != line(new)),
             ("limits", old.limits != new.limits),
             ("progress", old.progress != new.progress),
         ];
@@ -76,17 +83,16 @@ fn parent<'a>(plan: &Plan<'a>, at: usize) -> Option<&'a str> {
 }
 
 fn same_inputs(old: &Workflow, new: &Workflow) -> bool {
-    let without_line = |workflow: &Workflow| {
+    fn without_line(workflow: &Workflow) -> Vec<Input> {
         let mut inputs = workflow.inputs.clone();
         for input in &mut inputs {
             input.line = 0;
         }
         inputs
-    };
+    }
     without_line(old) == without_line(new)
 }
 
-/// The settings of a step that differ, as its file names them.
 /// The settings that differ between two versions of a step, by name.
 pub(crate) fn settings(old: &Step, new: &Step) -> Vec<&'static str> {
     let mut differs = Vec::new();
@@ -140,11 +146,34 @@ pub(crate) fn settings(old: &Step, new: &Step) -> Vec<&'static str> {
             look("text", question != new_question);
             look("ask", choices != new_choices);
         }
-        (Kind::Group { parallel, .. }, Kind::Group { parallel: new, .. }) => {
-            look("steps", parallel != new);
+        (
+            Kind::Group { parallel, next, .. },
+            Kind::Group {
+                parallel: new_parallel,
+                next: new_next,
+                ..
+            },
+        ) => {
+            look("steps", parallel != new_parallel);
+            let line = |next: &Option<Next>| next.as_ref().map(|next| next.line.clone());
+            let most = |next: &Option<Next>| next.as_ref().map(|next| next.most.clone());
+            look("next", line(next) != line(new_next));
+            look("at most", most(next) != most(new_next));
+        }
+        (
+            Kind::Uses { name, with, .. },
+            Kind::Uses {
+                name: new_name,
+                with: new_with,
+                ..
+            },
+        ) => {
+            look("workflow", name != new_name);
+            look("with", with != new_with);
         }
         _ => look("what it does", true),
     }
+    look("inputs", old.takes != new.takes);
     look("outputs", old.outputs != new.outputs);
     look("for each", old.each != new.each);
     look("repeat", old.repeat != new.repeat);
@@ -235,7 +264,8 @@ impl Run {
             workflow: new.clone(),
             inputs,
             record,
-            actions: Vec::new(),
+            actions: self.actions.clone(),
+            is_preparing: self.is_preparing,
         })
     }
 }
@@ -249,11 +279,12 @@ struct Remap<'a> {
 impl Remap<'_> {
     /// Whether a stage has begun, or was passed over, so that it stays in the run.
     fn stays(&self, stage: usize) -> bool {
-        self.record.stages[stage].state != Progress::Waiting
+        // One that a script started belongs to the run, although it waits for its place.
+        self.record.stages[stage].state != Progress::Waiting || self.record.is_grown(stage)
     }
 
     fn to(&self, step: usize) -> Option<usize> {
-        self.after.named(&self.before.nodes[step].step.name).ok()
+        self.after.called(&self.before.nodes[step].step.name)
     }
 
     /// Why what has started does not fit the new version.
@@ -284,12 +315,26 @@ impl Remap<'_> {
                 .any(|at| in_turn(self.before.nodes[at].step));
             let is_group = !old.steps().is_empty();
             let same_kind = discriminant(&old.kind) == discriminant(&new.kind);
-            if is_group == new.steps().is_empty() || (!comes_again && !same_kind) {
+            let same_kind = same_kind && old.next().is_some() == new.next().is_some();
+            if is_group == new.steps().is_empty() || ((!comes_again || is_going) && !same_kind) {
                 wrong.push(format!("{name} has started, so it stays what it is"));
             } else if is_going && !same_shape(old, new) {
                 wrong.push(format!(
                     "{name} has started, so its `for each` and `repeat` can only get other values"
                 ));
+            }
+            let flows = (self.before.flow(step), self.after.flow(to));
+            let same_flow = match flows {
+                (Some(old), Some(new)) => same_inputs(&old.workflow, &new.workflow),
+                _ => true,
+            };
+            if is_going && !same_flow {
+                wrong.push(format!(
+                    "{name} has started, so the workflow that it runs keeps its `inputs`"
+                ));
+            }
+            if is_going && old.takes != new.takes {
+                wrong.push(format!("{name} has started, so it keeps its `inputs`"));
             }
             if old.worktree != new.worktree {
                 wrong.push(format!(
@@ -331,6 +376,11 @@ impl Remap<'_> {
         }
     }
 
+    /// Whether a script says which steps of the group run, and when.
+    fn is_grown(&self, group: Option<usize>) -> bool {
+        group.is_some_and(|work| self.record.works[work].grows.is_some())
+    }
+
     fn is_together(&self, group: Option<usize>) -> bool {
         group.is_some_and(|work| {
             let step = self.record.stages[self.record.works[work].stage].step;
@@ -350,6 +400,9 @@ impl Remap<'_> {
     /// The new steps of a group: those that this round still runs, and those that come too
     /// late for it, as places among the steps of the new version.
     fn fresh(&self, group: Option<usize>) -> (Vec<usize>, Vec<usize>) {
+        if self.is_grown(group) {
+            return (Vec::new(), Vec::new());
+        }
         let begun = self.inside(group).iter().filter(|at| self.stays(**at));
         let begun: Vec<usize> = begun
             .filter_map(|at| self.to(self.record.stages[*at].step))
@@ -365,7 +418,7 @@ impl Remap<'_> {
     }
 
     fn order(&self, group: Option<usize>) -> Vec<String> {
-        if self.is_together(group) {
+        if self.is_together(group) || self.is_grown(group) {
             return Vec::new();
         }
         let mut wrong = Vec::new();
@@ -416,6 +469,10 @@ impl Remap<'_> {
         }
         for work in &mut record.works {
             work.stage = places.get(&work.stage).copied().unwrap_or_default();
+            // A script that is another one now has not said anything yet.
+            if let Some(grows) = &mut work.grows {
+                grows.heard = None;
+            }
         }
         let works = 0..record.works.len();
         for group in std::iter::once(None).chain(works.map(Some)) {

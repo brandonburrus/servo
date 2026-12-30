@@ -119,6 +119,26 @@ it asks for, and a sandbox keeps it to those. The
 [reference](/reference/built-in-plugins/automations/#check-scripts) says what a script prints and what
 it can use.
 
+## Start a workflow
+
+When the work always takes the same steps, write them down as a [workflow](/docs/customize/workflows/) and
+have the automation start that. This one runs your `improve` workflow each Monday:
+
+```markdown title="~/.servo/automations/weekly-polish.md"
+---
+description: Improve the checkout page
+cwd: ~/project
+on:
+  - cron: "0 9 * * 1"
+workflow: improve
+inputs: { file: src/cart.ts, score: 9 }
+---
+```
+
+There is no text below the settings, because the workflow has the tasks. The page that Servo shows
+you before it is turned on lists the steps. When you change the workflow later, the automation stops until
+you have seen the new steps and turned it on again.
+
 ## Fix a failed check on GitHub
 
 Say you want somebody to look when a check fails on one of your pull requests:

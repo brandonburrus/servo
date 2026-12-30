@@ -32,8 +32,8 @@ Fix {{what}}.
   `/<name>`.
 - Colors for a valid workflow that a reply shows in a block of code.
 
-[`servo workflow`](/reference/commands/workflow/) lists, shows, and checks workflows from the
-command line.
+[`servo workflow`](/reference/commands/workflow/) lists, shows, checks, and prepares workflows
+from the command line.
 
 ## Where workflows are found
 
@@ -55,7 +55,8 @@ a project's workflow are not followed. A `WORKFLOW.md` is at most 1 MiB, and a f
 | `inputs` | What a run is given, one line each: `name (type): what it is`. After the type, `optional` or `default <value>` lets it be left out. |
 | `limits` | What a run may use: `cost` in US dollars, `tokens`, `requests`, and `time` such as `2h`. |
 | `progress` | How often the session looks in on a run that goes well, such as `10 steps`. Without it, never. |
-| `uses` | Agent definitions and skills from outside the folder: `{ agents: [a], skills: [b] }`. |
+| `uses` | What is outside the folder: `{ agents: [a], skills: [b], workflows: [c] }`. |
+| `setup` | A command that prepares the folder before the first run, such as `npm ci`. See [Setup](#setup). |
 
 ### Types
 
@@ -82,6 +83,7 @@ Each heading is a step. It is one of these:
 - A question to you, with `ask`. The text is the question. It gives `answer`, one of the choices,
   and `comment`, what you typed beside it. Its only other setting is `if`.
 - A group, when there are headings below it.
+- Another workflow, with `workflow`. It gives the results of that workflow's last step.
 
 Steps run one after another. A step in a group cannot be named like another step of the file.
 
@@ -92,6 +94,11 @@ Steps run one after another. A step in a group cannot be named like another step
 | `outputs: score (number), findings (list)` | The results of the step. |
 | `run: npm test` | Run a command. |
 | `ask: go ahead, change it` | Ask the user, with 2 to 20 choices. |
+| `workflow: write-docs` | Run [another workflow](#workflows-as-steps) as this step. |
+| `with: topic = {{topic}}, count = 3` | The inputs of that workflow. |
+| `next: next.py` | On a group: a [script decides](#groups-that-a-script-grows) which of its steps start. |
+| `at most: 40 steps` | With `next`: how many it may start. |
+| `inputs: from (text)` | On a step of such a group: what the script gives it. |
 | `agent: reviewer` | Use an [agent definition](/docs/customize/agents/). |
 | `model: openai/gpt-6.2-sol`, `effort: high` | The model and its reasoning effort. |
 | `skills: a, b` | Skills that the agent has read when it starts. |
@@ -149,10 +156,61 @@ several with `and` or with `or`, and not with both. A result with many entries n
 
 ### Other files
 
-- `scripts/check.py` is run by `run: check.py --fast`, with `python3`.
+- `scripts/check.py` is run by `run: check.py --fast`, with `python3`. Without `python3` on the `PATH`, the
+  check refuses the workflow.
 - `agents/<name>.md` and `skills/<name>/SKILL.md` belong to this workflow only.
 - A link to a file in `references/` or `assets/`, such as `[the rules](references/rules.md)`,
   becomes its path in the task.
+
+## Workflows as steps
+
+A step with `workflow: write-docs` runs the one in `workflows/write-docs/` of the same folder, or one
+of yours or the project's that is named under `uses`.
+
+- Its steps count toward the limits of the run and are listed as `Docs/Draft`.
+- At most three levels go into each other: the workflow you start, one that it uses, and one in the
+  `workflows/` folder of that. Only the one you start can name others under `uses`.
+- One that leads back to itself is refused.
+
+## Groups that a script grows
+
+`next` names a command that is asked when the group starts and each time one of its steps ends. It
+gets how things stand as JSON on standard input, and prints one JSON object:
+
+| Answer | Effect |
+|---|---|
+| `{"add": [{"step": "Try", "inputs": {"from": "4ac477c"}}]}` | Start these steps. |
+| `{"finish": {"best": "91b0e2d"}}` | End the group with these `outputs`. |
+
+- It can only start steps below the group's heading.
+- A failed step does not hold the group up. The script finds it under `failed` and decides.
+- It has 60 seconds. An error code, an answer that cannot be read, or nothing to do while no step runs
+  fails the group.
+
+A Python script can import `servo_workflow`, which comes with Servo:
+
+| Name | Meaning |
+|---|---|
+| `run.inputs` | The inputs of the workflow, as attributes. |
+| `run.steps_left` | How many steps the group may still start. |
+| `run.done(step)` | The steps that finished, with their inputs and results as attributes. |
+| `run.running(step)`, `run.failed(step)`, `run.skipped(step)` | Those steps, with their inputs. |
+| `run.lowest(step, by, count=1)`, `run.highest(...)` | The finished steps with the lowest or highest value, the best first. |
+| `run.start(step, **inputs)` | Start one. |
+| `run.keep_running(step, count, each)` | Start as many as it takes to have `count` running, with the inputs in `each` in turn. |
+| `run.finish(**outputs)` | End the group. |
+
+What the script prints goes to standard error, so it cannot spoil the answer.
+
+## Setup
+
+`setup` runs once in a copy of the workflow's folder, before the first step of the first run. `run` and `next`
+scripts of the workflow are in that copy, with what `setup` made.
+
+- It runs again when a file of the workflow changes and after an update of Servo.
+- It has 30 minutes, and the sandbox and permissions of any command. When it fails, no step runs.
+- Nothing can change the copy afterwards. It is removed when no run has used it for 30 days.
+- [`servo workflow setup`](/reference/commands/workflow/#servo-workflow-setup-name) does it ahead of time.
 
 ## The `workflow` command
 
@@ -198,7 +256,8 @@ or cannot be read, and 1 for any other failure and for a check that found someth
   resume it. After 1,000 steps a run ends as failed.
 - Exiting Servo interrupts the run. Finished steps keep their results, and `workflow resume` or
   `/workflows resume` starts those again that were cut off.
-- [`servo run --workflow`](/reference/commands/run/#run-a-workflow) runs one without a terminal.
+- [`servo run --workflow`](/reference/commands/run/#run-a-workflow) runs one without a terminal, and an
+  [automation](/reference/built-in-plugins/automations/#starting-a-workflow) can start one by itself.
 
 ## Trust
 

@@ -805,6 +805,26 @@ fn workflow_names_one_or_lists_them() {
     assert_eq!(topic, Command::Help(HelpTopic::WorkflowCheck));
 }
 
+#[test]
+fn workflow_setup_is_a_run_that_only_prepares_one_workflow() {
+    let Command::Run(run) = parse_args(&["workflow", "setup", "fix"]).unwrap() else {
+        panic!("it is a run");
+    };
+    assert_eq!(run.workflow.as_deref(), Some("fix"));
+    assert!(run.sets_up && run.no_session);
+    assert_eq!(run.worktree, WorktreeChoice::Off);
+    for (argv, said) in [
+        (&["workflow", "setup"][..], "needs a workflow name"),
+        (&["workflow", "setup", "a", "b"][..], "only one workflow"),
+        (&["workflow", "setup", "--bogus", "a"][..], "--bogus"),
+    ] {
+        let fail = parse_args(argv).unwrap_err();
+        assert!(fail.to_string().contains(said), "{fail:?}");
+    }
+    let topic = parse_args(&["workflow", "setup", "-h"]).unwrap();
+    assert_eq!(topic, Command::Help(HelpTopic::WorkflowSetup));
+}
+
 fn usage(session: Option<&str>, since: Option<&str>, json: bool) -> Command {
     Command::Usage(UsageArgs {
         session: session.map(str::to_owned),
@@ -1105,6 +1125,7 @@ fn run_takes_a_task_and_its_flags_in_any_order() {
             commands: None,
             agent: None,
             workflow: None,
+            sets_up: false,
             inputs: Vec::new(),
             model: Some("local/llama".to_owned()),
             effort: None,

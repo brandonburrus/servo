@@ -2,7 +2,7 @@ use super::*;
 use crate::run::Changes;
 
 impl Held {
-    fn to(&mut self, body: &str) -> Result<Changes, Vec<String>> {
+    pub(super) fn to(&mut self, body: &str) -> Result<Changes, Vec<String>> {
         let new = parse(&format!("{FRONT}{body}")).unwrap_or_else(|wrong| panic!("{wrong:?}"));
         assert_eq!(check(&new), []);
         let changes = Changes::between(self.run.workflow(), &new);
@@ -13,7 +13,7 @@ impl Held {
     }
 
     #[track_caller]
-    fn refuses(&mut self, body: &str, why: &str) -> &mut Self {
+    pub(super) fn refuses(&mut self, body: &str, why: &str) -> &mut Self {
         let before = self.run.record.clone();
         let wrong = self.to(body).expect_err("it does not fit").join("\n");
         assert!(wrong.contains(why), "{wrong}");
