@@ -92,6 +92,10 @@ starts the rest, which runs on GitHub:
   deployment. The comment has `pull-requests: write`. Every action is pinned to a commit.
 - **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
   under Rosetta. Each Linux file on a runner of its own processor.
+- **The macOS files load five frameworks only when they are used**: Security for the keychain, and AudioToolbox,
+  CoreAudio, Foundation, and CoreFoundation for voice. The release workflow passes `-delay_framework` to the linker for each,
+  which saves each start 1 to 2 ms on an M1 Pro. A build from source does not, because older linkers refuse the option.
+  macOS before 15 is expected to ignore it and load them at the start (not tested).
 - **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, because
   a hosted Mac takes about 10 minutes for it. A build job, and the one that compiles the crates, may take 15, the owner's
   exception to the 10 minute cap of [quality](quality.md). Each group was built from nothing on one machine:

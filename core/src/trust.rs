@@ -23,7 +23,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
@@ -428,23 +428,7 @@ pub struct ProjectWalk {
     /// Whether an earlier start found it. It then lacks what was added since where a start
     /// opens nothing, so it can only say that a project is trusted ([`TrustReview::is_settled`]).
     is_kept: bool,
-    /// When the folders where a start opens files were last looked through for others.
-    #[serde(default)]
-    looked: Option<Looked>,
 }
-
-/// A look for files that are not in what was found, made by the process that began a start.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Looked {
-    /// Before it began.
-    at: SystemTime,
-    /// The folders that it was made for a start in.
-    from: BTreeSet<PathBuf>,
-}
-
-/// How long the next process of a start goes by such a look. Between looking and opening
-/// what was found, any process leaves some time in which a file can be added.
-const LOOK_STAYS: Duration = Duration::from_secs(1);
 
 impl ProjectWalk {
     /// The walk of the project at `root` that failed with `error`.
@@ -452,27 +436,7 @@ impl ProjectWalk {
         Self {
             found: BTreeMap::from([(root.0.clone(), Err(error))]),
             is_kept: false,
-            looked: None,
         }
-    }
-
-    /// The same, looked through at `at` for a start in `cwd`. That covers one in the root too,
-    /// and in the main checkout of a worktree.
-    pub(crate) fn looked(mut self, at: SystemTime, cwd: &Path) -> Self {
-        let checkouts = self.found.keys().cloned();
-        // The next process can be told of the folder by its real path.
-        let real = fs::canonicalize(cwd).ok();
-        let from = checkouts.chain([cwd.to_path_buf()]).chain(real).collect();
-        self.looked = Some(Looked { at, from });
-        self
-    }
-
-    /// When a look for a start in `cwd` was made that still counts, which makes one of its own
-    /// needless.
-    pub(crate) fn just_looked(&self, cwd: &Path) -> Option<SystemTime> {
-        let looked = self.looked.as_ref()?;
-        let is_new = looked.at.elapsed().is_ok_and(|since| since < LOOK_STAYS);
-        (is_new && looked.from.contains(cwd)).then_some(looked.at)
     }
 
     /// The same, as found by an earlier start when `is_kept`.
@@ -499,15 +463,9 @@ impl ProjectWalk {
             None => None,
         };
         let still = found.and_then(|files| {
-            let is_found = |file: &String| files.binary_search(file).is_ok();
-            // Config can name hooks and servers, so a new one is looked for in any case.
-            let known = if self.just_looked(cwd).is_some() {
-                let configs = opened_configs(root.as_path(), cwd).ok()?;
-                configs.iter().all(is_found)
-            } else {
-                let opened = opened_files(root.as_path(), cwd).ok()?;
-                opened.iter().all(is_found) && knows_linked_skills(root.as_path(), files)
-            };
+            let opened = opened_files(root.as_path(), cwd).ok()?;
+            let known = opened.iter().all(|file| files.binary_search(file).is_ok())
+                && knows_linked_skills(root.as_path(), files);
             // One that is gone, or cannot be read, is for the walk to judge.
             known.then(|| project_digest(root.as_path(), files.clone()).ok())?
         });
@@ -538,7 +496,6 @@ impl From<&TrustReview> for ProjectWalk {
         Self {
             found: found.collect(),
             is_kept: false,
-            looked: None,
         }
     }
 }
@@ -564,17 +521,6 @@ fn project_files_within(
     files_below(root, limit, threads, &|directory, files| {
         read_directory(root, directory, &worktrees, files)
     })
-}
-
-/// The config files that a start in `cwd` opens in the project at `root`.
-fn opened_configs(root: &Path, cwd: &Path) -> Result<Vec<String>, TrustError> {
-    let cwd = fs::canonicalize(cwd).map_err(|error| content_error(cwd, error))?;
-    let cwd = cwd.strip_prefix(root).unwrap_or(Path::new(""));
-    let mut files = Vec::new();
-    for folder in cwd.ancestors() {
-        add_file(root, &folder.join(PROJECT_FILE), &mut files)?;
-    }
-    Ok(files)
 }
 
 /// The trust files in the directories below `root` where a start in `cwd` opens files.

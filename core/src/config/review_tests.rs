@@ -3,7 +3,6 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
-use std::time::{Duration, SystemTime};
 
 use super::*;
 use crate::trust::{Standing, project_walks};
@@ -425,8 +424,7 @@ fn a_file_that_is_new_since_the_walk_has_the_project_walked_again() {
         fs::write(old.join("SKILL.md"), "a skill").expect("skill");
         fs::write(old.join("scripts/run.sh"), "a script").expect("script");
         checkouts.grant(&main);
-        let long_ago = SystemTime::now() - Duration::from_secs(2);
-        let walk = handed(&checkouts, &cwd).looked(long_ago, &cwd);
+        let walk = handed(&checkouts, &cwd);
         let (walks, review) = started(&checkouts, &cwd, walk.clone());
         assert_eq!((walks, review.is_trusted()), ((0, 0), true));
 
@@ -438,58 +436,6 @@ fn a_file_that_is_new_since_the_walk_has_the_project_walked_again() {
         assert!(!review.is_trusted(), "{new}");
         assert_eq!(walks, (1, 0), "{new}");
     }
-}
-
-/// The process that begins a start looks for new files, and the one it hands that to goes by
-/// it for a moment, only for the folder that was looked at, and never for what a file holds.
-#[test]
-fn a_look_for_new_files_counts_for_a_moment_and_for_one_folder() {
-    let checkouts = Checkouts::trusted();
-    let main = checkouts.main();
-    let below = main.join("deep");
-    fs::create_dir_all(&below).expect("a folder to work in");
-    checkouts.grant(&main);
-    let walk = handed(&checkouts, &main).looked(SystemTime::now(), &main);
-    let ahead = SystemTime::now() + Duration::from_secs(60);
-    let of_the_future = walk.clone().looked(ahead, &main);
-    let in_below = walk.clone().looked(SystemTime::now(), &below);
-    fs::write(below.join(".servo.json"), "{}").expect("a new config file");
-    let (walks, review) = started(&checkouts, &below, in_below);
-    assert_eq!(
-        (walks, review.is_trusted()),
-        ((1, 0), false),
-        "it can name a hook"
-    );
-    fs::remove_file(below.join(".servo.json")).expect("removed");
-    let added = main.join(".agents/skills/new/SKILL.md");
-    fs::create_dir_all(added.parent().expect("a folder")).expect("folders");
-    fs::write(added, "a skill").expect("a new file");
-
-    let (walks, review) = started(&checkouts, &main, walk.clone());
-    assert_eq!((walks, review.is_trusted()), ((0, 0), true));
-
-    let (walks, review) = started(&checkouts, &below, walk.clone());
-    assert_eq!((walks, review.is_trusted()), ((1, 0), false));
-    // A clock that was set back says nothing of how old a look is.
-    let (walks, review) = started(&checkouts, &main, of_the_future);
-    assert_eq!((walks, review.is_trusted()), ((1, 0), false));
-
-    checkouts.rewrite_config();
-    let (_, review) = started(&checkouts, &main, walk);
-    assert!(!review.is_trusted(), "what is in the files is always read");
-}
-
-/// Handing a look on doesn't make it newer.
-#[test]
-fn a_look_that_was_handed_on_keeps_its_time() {
-    let checkouts = Checkouts::trusted();
-    let main = checkouts.main();
-    let at = SystemTime::now() - Duration::from_millis(300);
-    let walk = handed(&checkouts, &main).looked(at, &main);
-
-    let next = checkouts.sources(&main).with_walk(walk).reviewed().walk();
-
-    assert_eq!(next.just_looked(&main), Some(at));
 }
 
 #[test]

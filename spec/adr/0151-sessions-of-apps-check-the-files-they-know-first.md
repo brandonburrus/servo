@@ -13,7 +13,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 **Date**: 2026-12-28
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0134](0134-a-start-checks-the-files-it-knows-first.md)
-**Amended by**: [ADR-0153](0153-a-host-goes-by-the-terminals-look.md)
 
 ## Context
 

@@ -687,6 +687,23 @@ fn a_nested_linked_worktree_is_left_out_of_the_fingerprint() {
     }
 }
 
+/// So many that several threads read which there are.
+#[test]
+fn each_of_many_linked_worktrees_is_known() {
+    let project = tempfile::tempdir().expect("project");
+    let root = canonical(project.path());
+    let count = WORKTREES_PER_THREAD * (MAX_WALK_THREADS + 1) + 1;
+    let all: BTreeSet<PathBuf> = (0..count)
+        .map(|index| {
+            let at = root.as_path().join(format!(".worktrees/{index}"));
+            linked_worktree(&root.as_path().join(".git"), &at, &index.to_string());
+            at
+        })
+        .collect();
+
+    assert_eq!(linked_worktrees(root.as_path()), all);
+}
+
 #[test]
 fn a_worktree_registered_by_a_relative_path_is_left_out() {
     let project = repo();

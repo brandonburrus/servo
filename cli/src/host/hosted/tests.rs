@@ -398,11 +398,8 @@ fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
                     let told = std::fs::read(&told).expect("it was told");
                     let start: Start = serde_json::from_slice(&told).expect("what to open");
                     assert_eq!(start.project, policy);
-                    let mut walk = serde_json::to_value(start.walk).expect("JSON");
-                    let looked = walk["looked"].take();
-                    assert_eq!(looked.is_null(), found == json!({}), "{looked}");
-                    let expected = json!({"found": found, "is_kept": false, "looked": null});
-                    assert_eq!(walk, expected);
+                    let walk = json!({"found": found, "is_kept": false});
+                    assert_eq!(serde_json::to_value(start.walk).expect("JSON"), walk);
                 }
             }
         },
