@@ -250,7 +250,7 @@ fn no_walk_is_given_where_config_names_directories_of_its_own() {
                     false,
                 ),
                 ("agents", r#"{"project_dirs": [".github/agents"]}"#, true),
-                ("skills", r#"{"global_dirs": []}"#, true),
+                ("skills", r#"{"project_dirs": [".agents/skills"]}"#, true),
             ] {
                 place.project("project", &format!(r#"{{"{id}": {dirs}}}"#));
                 place.trust("project");

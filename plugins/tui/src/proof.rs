@@ -210,13 +210,9 @@ impl Proof {
         found.into_iter().map(|at| (at, Doubt::Unknown)).collect()
     }
 
-    /// Whether the file that `mention` names is there, or it may name something else that
-    /// only the session knows, such as a resource of a server.
+    /// Whether the file that `mention` names is there.
     fn is_there(&self, mention: &str, folder: &Path) -> bool {
         crate::mention::paths(mention).iter().any(|path| {
-            if path.contains(':') {
-                return true;
-            }
             let path = match path.strip_prefix("~/") {
                 Some(rest) => std::env::home_dir().unwrap_or_default().join(rest),
                 None => folder.join(path),

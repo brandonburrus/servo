@@ -316,3 +316,54 @@ fn a_report_walks_the_project_once() {
 
     assert_eq!(walks, (1, 0));
 }
+
+/// What `script` prints in what the programs of a project run in, and how it ends.
+fn ran_bare(sources: &Sources, script: &str, sensitive: &[String]) -> (String, Option<i32>) {
+    use servo_agent_sdk::SpawnSpec;
+    use tokio::io::AsyncReadExt;
+
+    let sandbox = load_sandbox_config(sources).expect("loads").sandbox;
+    let paths = SandboxPaths::of(sources).expect("the paths");
+    let (_, _, set) =
+        crate::app::load_from(sources, crate::verbs::Load::Full).expect("the plugins load");
+    let bare = Bare::new(&set, &sandbox, &paths, &sources.env, sensitive).expect("is made");
+    crate::blocking::block_on(async {
+        let args = vec!["-c".to_owned(), script.to_owned()];
+        let spec = SpawnSpec::new("/bin/sh", &sources.cwd).with_args(args);
+        let mut child = bare.confinement.spawn(spec).await.expect("starts");
+        let mut said = String::new();
+        let mut output = child.output();
+        output.read_to_string(&mut said).await.expect("is read");
+        (said, child.wait().await.expect("ends").code)
+    })
+}
+
+#[test]
+fn a_projects_programs_get_the_environment_of_commands_outside_a_session() {
+    let (_dir, sources) = setup(r#"{"sandbox": {"mode": "none", "env_allow": ["CI_*"]}}"#);
+    let sources = sources
+        .with_env("PATH", "/usr/bin:/bin")
+        .with_env("CI_JOB", "7")
+        .with_env("CI_LOGIN", "hunter22-hunter22")
+        .with_env("OPENAI_API_KEY", "sk-not-for-it");
+    let script =
+        r#"touch "$TMPDIR/x" && echo "${CI_JOB-} ${CI_LOGIN-none} ${OPENAI_API_KEY-none}""#;
+
+    let ran = ran_bare(&sources, script, &["hunter22-hunter22".to_owned()]);
+
+    assert_eq!(ran, ("7 none none\n".to_owned(), Some(0)));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_keeps_a_projects_programs_in_the_project_outside_a_session() {
+    let (dir, sources) = setup(r#"{"sandbox": {"mode": "macos"}}"#);
+    let sources = sources.with_env("PATH", "/usr/bin:/bin");
+    let script = r#"echo a > "$TMPDIR/x" && echo a > inside && ! echo a > "$HOME/outside""#;
+
+    let (said, code) = ran_bare(&sources, script, &[]);
+
+    assert_eq!(code, Some(0), "{said}");
+    assert!(dir.path().join("work/inside").exists());
+    assert!(!dir.path().join("user/outside").exists());
+}

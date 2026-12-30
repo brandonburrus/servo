@@ -530,10 +530,15 @@ impl Check<'_> {
             return Some((PermissionVerdict::Deny, PermissionCause::guard(SERVO_ENV)));
         }
         let name = Name::of(command.name());
+        let without_options = past_options(words);
         let entry = |verdict| {
             self.entries
                 .about(&name, verdict)
-                .find(|rule| rule.glob.touches(words))
+                .find(|rule| {
+                    let mut written =
+                        std::iter::once(words).chain(without_options.iter().map(Vec::as_slice));
+                    written.any(|words| rule.glob.touches(words))
+                })
                 .map(|rule| {
                     (
                         verdict,
@@ -693,4 +698,30 @@ impl Check<'_> {
             .then(|| item.words[1..].iter().cloned().collect())
             .flatten()
     }
+}
+
+/// The command without the options that stand right after its name, for an entry that asks
+/// about a subcommand or refuses it: `git push` is in `git -C x push` too. Which option takes
+/// the next word as its value is not known here, so there is one reading for each way that it
+/// can be. Reading too much asks or refuses once too often, so it is never used to allow.
+fn past_options(words: &[Option<String>]) -> Vec<Vec<Option<String>>> {
+    let is_option = |at: usize| match words.get(at) {
+        Some(Some(word)) => word.starts_with(['-', '+']),
+        _ => false,
+    };
+    let mut readings = Vec::new();
+    let mut at = 1;
+    while is_option(at) {
+        at += 1;
+        // A word after an option is its value, or already the subcommand.
+        if !is_option(at) && at < words.len() {
+            let rest = |from: usize| words[..1].iter().chain(&words[from..]).cloned().collect();
+            readings.push(rest(at));
+            if at + 1 < words.len() {
+                readings.push(rest(at + 1));
+            }
+            at += 1;
+        }
+    }
+    readings
 }

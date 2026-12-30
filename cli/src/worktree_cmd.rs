@@ -9,12 +9,14 @@ use servo_agent_sdk::json::sorted;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use servo_agent_core::{ConfigOverride, SessionStore};
+use servo_agent_core::{ConfigOverride, SessionStore, load_sandbox_config};
 use servo_agent_plugin_worktree::{assess, counts_of, git, removed_message};
 
 use crate::args::{Fail, WorktreeArgs};
 use crate::bare_hooks::{BareHooks, Removal, Said};
+use crate::sandbox::SandboxPaths;
 use crate::table::{Gives, column};
 use crate::verbs::Verb;
 use crate::worktree::Worktrees;
@@ -34,6 +36,9 @@ impl Context {
     fn load(verb: &Verb, overrides: &[ConfigOverride]) -> Result<Self, Fail> {
         let sources = app::sources_for(verb.needs, overrides)?;
         let (setup, set) = app::load(verb, &sources)?;
+        let sandbox = load_sandbox_config(&sources)
+            .map_err(app::fail_from)?
+            .sandbox;
         let servo_home = sources
             .servo_home()
             .map(|home| sessions::absolute_home(&home).unwrap_or(home));
@@ -42,7 +47,13 @@ impl Context {
             home: app::user_home(&sources.env),
             worktrees: Worktrees::read(&setup.plugins, true, &sources.env, servo_home)?,
             store: sessions::store_in(&sources)?.0,
-            hooks: BareHooks::of(&setup, &set),
+            hooks: BareHooks::of(
+                &setup,
+                &Arc::new(set),
+                sandbox,
+                SandboxPaths::of(&sources)?,
+                sources.env.clone(),
+            ),
         })
     }
 

@@ -122,6 +122,7 @@ fn entry(package: &Package, server: &PackageServer, name: &str) -> Result<Entry,
         approved: true,
         given: None,
         fixed: true,
+        outside: true,
     })
 }
 

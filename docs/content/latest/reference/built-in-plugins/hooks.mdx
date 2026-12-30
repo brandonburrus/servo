@@ -56,7 +56,7 @@ a configuration error naming the file and key.
 | `command` | string | An absolute program path, run directly and never through a shell. Required for `command`. |
 | `args` | array of strings | Arguments passed unchanged. Default `[]`. Command only. |
 | `url` | string | An `https` URL or a loopback `http` URL (`localhost`, `127.0.0.1`, `::1`) with no user name or password. Required for `http`. |
-| `headers` | object | Extra request headers. Each value is a literal string or `{ "secret": "<name>" }`, resolved through the secret store under the same name rules as MCP headers. HTTP only. |
+| `headers` | object | Extra request headers. Each value is a literal string or `{ "secret": "<name>" }`, resolved through the secret store under the same name rules as MCP headers. In a project's config, the name must start with `hooks-` or `hooks/`. HTTP only. |
 | `matcher` | string | A regular expression matched against the event's subject. Absent matches every subject. |
 | `timeout_s` | integer | Seconds from 1 through 600. Default `30`. |
 
@@ -64,8 +64,15 @@ A project `.servo.json` may set `hooks` only when the project root is
 [trusted](/docs/customize/configuration-and-trust/#trust-a-project). User handlers
 and trusted project handlers are concatenated in that order; an untrusted
 project's whole `hooks` block is skipped and the user handlers still run.
-`hooks.disabled` and `hooks.hook_timeout_s` are user-only, so a project file
-that sets either is refused naming the file and key.
+`hooks.disabled`, `hooks.hook_timeout_s`, and `hooks.outside_sandbox` are user-only, so
+a project file that sets one is refused naming the file and key.
+
+A command handler of a project runs with the session's
+[sandbox](/reference/built-in-plugins/sandbox/), in the session's directory. With no
+sandbox executor to run it in, it fails without running. `outside_sandbox` lets a program
+out: an object of lists of `command` paths by project folder, such as
+`{ "~/work/api": ["/usr/local/bin/audit"] }`. A folder is absolute or starts with `~/`, and
+a linked git worktree counts as its main checkout.
 
 Handler ids are `command#<index>` or `http#<index>`, numbered across the merged
 handler list.

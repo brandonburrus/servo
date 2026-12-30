@@ -36,7 +36,7 @@ async fn what_a_server_offers_is_listed_when_it_connects() {
     assert_eq!(offers.resources[0].label(), "Money and rounding");
     assert_eq!(offers.resources[1].label(), "logo");
     assert!(offers.resources[2].template);
-    assert_eq!(offers.resources[2].fixed_part(), "api://");
+    assert_eq!(offers.resources[2].uri, "api://{name}");
 }
 
 #[tokio::test]

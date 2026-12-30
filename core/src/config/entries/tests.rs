@@ -233,7 +233,7 @@ fn the_settings_of_a_plugin_are_written_together_where_they_work() {
     assert!(text(&sources).contains("// mine"), "{}", text(&sources));
     let written = json!({"strategy": "searxng", "searxng": {"url": "https://a.com"}});
     let settings = read_user_config(&sources).expect("reads").settings;
-    assert_eq!(settings["experimental"]["search"], written);
+    assert_eq!(settings["search"], written);
 }
 
 #[test]

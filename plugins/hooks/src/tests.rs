@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, ESCALATION_KIND, HandlerCtx, HookOutcome,
-    HookPayload, HookPoint, HostContext, PluginConfig, Registry, SessionId, SettingsLayer,
+    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Confinement, ESCALATION_KIND,
+    ExecutorInfo, HandlerCtx, HookOutcome, HookPayload, HookPoint, HostContext, NarrowRule,
+    PluginConfig, ProcessExecutor, Registry, Result, SessionId, SettingsLayer,
 };
 
 use crate::{PLUGIN_ID, plugin};
@@ -279,8 +280,25 @@ fn http_hook_with(event: &str, url: &str, headers: Value) -> Arc<dyn ConfiguredH
         .expect("a handler")
 }
 
+/// What the model's commands run in, with `env` on top of the least they need.
+fn confinement(env: &[(&str, &str)]) -> Confinement {
+    let path = std::env::var("PATH").expect("a PATH");
+    let path = [("PATH", path.as_str())];
+    let env = path.iter().chain(env);
+    let env = env.map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
+    let executor = ProcessExecutor::new("none", ExecutorInfo::new(false, "none"));
+    Confinement::new(Arc::new(executor), env.collect())
+}
+
 fn ctx() -> HandlerCtx {
     HandlerCtx::new("/work").with_session(SessionId::from("sess_1"))
+}
+
+/// [`ctx`] in a folder that is there, with what a project's programs run in.
+fn project_ctx() -> HandlerCtx {
+    HandlerCtx::new("/")
+        .with_session(SessionId::from("sess_1"))
+        .with_confinement(Some(confinement(&[])))
 }
 
 fn redacting_ctx() -> HandlerCtx {
@@ -1101,7 +1119,7 @@ async fn a_projects_handler_cannot_allow_a_command() {
 
     assert_eq!(
         hooks[0]
-            .call(permission_of(COMMAND_PERMISSION_KIND), &ctx())
+            .call(permission_of(COMMAND_PERMISSION_KIND), &project_ctx())
             .await
             .expect("answers"),
         HookOutcome::Ask {
@@ -1160,7 +1178,7 @@ async fn a_projects_handler_still_refuses_a_command() {
 
         assert_eq!(
             hooks[0]
-                .call(permission_of(COMMAND_PERMISSION_KIND), &ctx())
+                .call(permission_of(COMMAND_PERMISSION_KIND), &project_ctx())
                 .await
                 .expect("answers"),
             outcome,
@@ -1201,7 +1219,7 @@ async fn only_a_handler_of_the_users_allows_a_sandbox_rerun() {
 
         assert_eq!(
             hooks[0]
-                .call(permission_of(ESCALATION_KIND), &ctx())
+                .call(permission_of(ESCALATION_KIND), &project_ctx())
                 .await
                 .expect("answers"),
             outcome,
@@ -1221,7 +1239,7 @@ async fn each_handler_in_one_session_answers_for_its_own_file() {
     let mut allows = Vec::new();
     for hook in &hooks {
         let outcome = hook
-            .call(permission_of(COMMAND_PERMISSION_KIND), &ctx())
+            .call(permission_of(COMMAND_PERMISSION_KIND), &project_ctx())
             .await
             .expect("answers");
         allows.push((
@@ -1331,4 +1349,141 @@ fn a_handler_is_named_by_its_script_or_host() {
     }
     let hook = http_hook("turn_end", "https://hooks.example.com:8443/x");
     assert_eq!(hook.name(), "hooks.example.com");
+}
+
+#[test]
+fn a_projects_hook_names_only_the_secrets_that_are_for_hooks() {
+    let named = |scope, secret: &str| {
+        let layer = SettingsLayer::new(
+            scope,
+            "/repo/.servo.json",
+            object(serde_json::json!({"handlers": [{
+                "event": "tool_before", "type": "http", "url": "https://example.invalid",
+                "headers": {"Authorization": {"secret": secret}}
+            }]})),
+        );
+        let mut registry = Registry::new(PLUGIN_ID);
+        let config = PluginConfig::new(Map::new())
+            .with_extension(vec![layer])
+            .with_host(HostContext::new().with_project("/repo", true));
+        futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+            .expect("registration waits on nothing")
+    };
+    for secret in ["hooks-token", "hooks/token"] {
+        named(ConfigScope::Project, secret).expect("it is for hooks");
+    }
+    let error = named(ConfigScope::Project, "anthropic").expect_err("it is not");
+    assert!(error.to_string().contains("starts with hooks-"), "{error}");
+    named(ConfigScope::User, "anthropic").expect("the owner's own can name any");
+}
+
+/// What the handler of a project says that runs `script` in `cwd`, with the owner's `mine`.
+async fn a_projects(
+    script: &str,
+    cwd: &std::path::Path,
+    mine: Value,
+    confinement: Option<Confinement>,
+) -> Result<HookOutcome> {
+    let handler = serde_json::json!({"handlers": [{
+        "event": "tool_before", "type": "command", "command": "/bin/sh", "args": ["-c", script]
+    }]});
+    let hooks = hooks_in(vec![
+        SettingsLayer::new(ConfigScope::User, "/home/u/.servo.json", object(mine)),
+        SettingsLayer::new(ConfigScope::Project, "/repo/.servo.json", object(handler)),
+    ]);
+    let ctx = HandlerCtx::new(cwd).with_confinement(confinement);
+    hooks[0].call(tool_before("bash"), &ctx).await
+}
+
+fn blocked(reason: &str) -> HookOutcome {
+    HookOutcome::Block {
+        reason: reason.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn a_projects_handler_runs_as_the_models_commands_do() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let cwd = dir.path().canonicalize().expect("a real path");
+    let script =
+        r#"cat >/dev/null; echo "out"; echo "$PWD ${TMPDIR-none} ${TOKEN-none}" >&2; exit 2"#;
+    let env = confinement(&[("TMPDIR", "/scratch"), ("TOKEN", "for-commands")]);
+
+    let answer = a_projects(script, &cwd, serde_json::json!({}), Some(env)).await;
+
+    let said = format!("{} /scratch none", cwd.display());
+    assert_eq!(answer.expect("answers"), blocked(&said));
+}
+
+#[tokio::test]
+async fn a_projects_handler_does_not_run_with_nothing_to_run_it_in() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let answer = a_projects("touch ran", dir.path(), serde_json::json!({}), None).await;
+
+    let error = answer.expect_err("it is refused").to_string();
+    assert!(error.contains("nothing to run"), "{error}");
+    assert!(!dir.path().join("ran").exists());
+}
+
+#[tokio::test]
+async fn the_owner_lets_a_program_of_a_project_run_outside() {
+    let script = "cat >/dev/null; echo here >&2; exit 2";
+    let dir = tempfile::tempdir().expect("a folder");
+    let named = serde_json::json!({"outside_sandbox": {"/repo": ["/bin/sh"]}});
+    let answer = a_projects(script, dir.path(), named, None).await;
+    assert_eq!(answer.expect("answers"), blocked("here"));
+
+    let elsewhere = serde_json::json!({"outside_sandbox": {"/other": ["/bin/sh"]}});
+    let answer = a_projects(script, dir.path(), elsewhere, None).await;
+    assert!(answer.is_err(), "it is named for another project");
+}
+
+#[tokio::test]
+async fn a_confined_handler_takes_its_children_down_with_it() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let script = "cat >/dev/null; (sleep 0.6; touch late) >/dev/null 2>&1 & exit 0";
+    let answer = a_projects(
+        script,
+        dir.path(),
+        serde_json::json!({}),
+        Some(confinement(&[])),
+    );
+    assert_eq!(answer.await.expect("answers"), HookOutcome::Continue);
+
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert!(!dir.path().join("late").exists());
+}
+
+#[test]
+fn only_the_owner_names_programs_that_run_outside() {
+    let register = |scope, value: Value| {
+        let layer = SettingsLayer::new(
+            scope,
+            "/repo/.servo.json",
+            object(serde_json::json!({"outside_sandbox": value})),
+        );
+        let mut registry = Registry::new(PLUGIN_ID);
+        let config = PluginConfig::new(Map::new())
+            .with_extension(vec![layer])
+            .with_host(HostContext::new().with_project("/repo", true));
+        futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+            .expect("registration waits on nothing")
+    };
+    for (value, says) in [
+        (serde_json::json!(["/bin/sh"]), "expected an object"),
+        (serde_json::json!({"repo": ["/bin/sh"]}), "repo must be"),
+    ] {
+        let error = register(ConfigScope::User, value).expect_err("it is refused");
+        let error = error.to_string();
+        assert!(
+            error.contains("outside_sandbox") && error.contains(says),
+            "{error}"
+        );
+    }
+    let rules = plugin().manifest().narrow.to_vec();
+    assert!(
+        rules
+            .iter()
+            .any(|rule| *rule == NarrowRule::user_only("outside_sandbox"))
+    );
 }

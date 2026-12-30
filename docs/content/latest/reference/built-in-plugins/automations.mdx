@@ -235,7 +235,8 @@ wait, no other starts.
 ## What a run gets
 
 - The task, as if you had typed it.
-- The last answer of the run before it, up to 4 KiB, marked as something you did not write.
+- The last answer of the run before it, up to 4 KiB, marked as something you did not write. When a stranger had a say in that run, only a run without the
+  network gets it.
 - What a check found, marked in the same way.
 - With `permissions: auto`, a [reviewer](/docs/use/permissions/) for the commands that no rule decides. It does
   not take what a check found for something you asked for. What the reviews cost counts toward the run.
@@ -244,8 +245,9 @@ wait, no other starts.
 - Your permission rules and sandbox. A project can make the mode stricter, never looser.
 - No network for its commands, whatever your config allows, when the check has `by: anyone` or a
   script with `hosts`, or when what it found is by somebody who cannot write to the repository. The
-  sandbox enforces this, so it does not hold where there is none. The network is back once the run
-  ends and you go on in its session.
+  sandbox enforces this, so it does not hold where there is none. MCP servers cannot be called either.
+  Later runs in the same session have no network, whatever they are about. The network is back once
+  the run ends and you go on in its session.
 - The environment of your login shell.
 - The [`notify`](#the-notify-command) command.
 

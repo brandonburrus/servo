@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::AgentWorktree;
 
+use super::guard::OFFLINE;
 use super::take::is_protected;
 use super::turns::Snapshot;
 use super::{
@@ -69,10 +70,6 @@ const UNFINISHED: &str = "is in the middle of a merge or a rebase";
 const NESTED: &str = "holds a repository of its own, which no commit covers";
 const IGNORED: &str = "holds a file that git ignores";
 const STUCK: &str = "could not be removed";
-
-/// What keeps git from fetching an object that is missing. An agent can delete one, and
-/// what fetches it can be a program its project names.
-const OFFLINE: [(&str, &str); 2] = [("GIT_ALLOW_PROTOCOL", ""), ("GIT_NO_LAZY_FETCH", "1")];
 
 /// Runs a `bash` command line where the session's own commands run, and gives what it
 /// printed, whether it worked or not.

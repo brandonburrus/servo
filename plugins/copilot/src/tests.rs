@@ -619,6 +619,18 @@ async fn the_setup_is_servos_own_and_nothing_of_the_runtimes() {
 }
 
 #[tokio::test]
+async fn a_request_without_tools_names_a_filter_that_no_tool_matches() {
+    let standin = Standin::new().await;
+    standin.then(answers("Ok."));
+    let mut request = asks(vec![Message::user("Go")]);
+    request.tools = Vec::new();
+    read(standin.reply(body_of("claude-opus-5.6", &request)).await);
+    let made = standin.asked("session.create");
+    let available = &made[0]["tools"]["availableTools"];
+    assert_eq!(available, &json!([crate::live::NO_TOOL]));
+}
+
+#[tokio::test]
 async fn a_runtime_of_another_protocol_is_refused_with_what_to_update() {
     for (version, told) in [(3, "copilot update"), (5, "update Servo")] {
         let hello = json!({ "ok": true, "protocolVersion": version, "version": "9.9.9" });
