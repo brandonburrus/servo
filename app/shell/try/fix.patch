@@ -12,7 +12,7 @@ index cc7dbd0a..7695ddd9 100644
      await this.host.close();
      await this.host.gone;
 diff --git a/app/page/e2e/shell.ts b/app/page/e2e/shell.ts
-index 5760afb0..1c78201a 100644
+index 5760afb0..355e70a2 100644
 --- a/app/page/e2e/shell.ts
 +++ b/app/page/e2e/shell.ts
 @@ -56,6 +56,8 @@ function inPage() {
@@ -20,7 +20,7 @@ index 5760afb0..1c78201a 100644
        unregisterCallback: (id: number) => calls.delete(id),
        invoke: async (name: string, args: object) => {
 +        // The window shows itself now, with what is in it.
-+        if (name === "drawn") Object.assign(window, { opened: document.body.innerText });
++        if (name === "drawn" && !(args as { isPainted: boolean }).isPainted) Object.assign(window, { opened: document.body.innerText });
          const answer = await fetch("/invoke", { method: "POST", body: JSON.stringify({ name, args }) });
          const it = (await answer.json()) as { is?: unknown; refused?: string };
          if (it.refused !== undefined) throw it.refused;
@@ -50,6 +50,21 @@ index aa5eebec..afa12881 100644
  for (const panel of [false, true]) {
    test(`every button in view can be clicked, at each size of the window${panel ? " with the panel" : ""}`, () =>
      inApp({ replies: [{ run: ["echo hello"] }, { text: "Hello." }], files: { "a.md": "# A\n" } }, async (app) => {
+diff --git a/app/page/src/host/tauri.ts b/app/page/src/host/tauri.ts
+index add13429..c6b9f8f5 100644
+--- a/app/page/src/host/tauri.ts
++++ b/app/page/src/host/tauri.ts
+@@ -131,8 +131,8 @@ export class TauriHost implements Host {
+   show() {
+     void invoke("show");
+   }
+-  drawn() {
+-    void invoke("drawn");
++  drawn(isPainted: boolean) {
++    void invoke("drawn", { isPainted });
+   }
+   settingsChanged() {
+     void invoke("settings_changed");
 diff --git a/app/page/src/main.tsx b/app/page/src/main.tsx
 index defae0ac..bb7e7cda 100644
 --- a/app/page/src/main.tsx
@@ -98,8 +113,21 @@ index 15870e5f..9e17447c 100644
    async start() {
      const read = async <T>(file: StoreFile, or: T): Promise<T> => {
        try {
+diff --git a/app/page/src/model/host.ts b/app/page/src/model/host.ts
+index 736dcce9..3c858b9f 100644
+--- a/app/page/src/model/host.ts
++++ b/app/page/src/model/host.ts
+@@ -53,7 +53,7 @@ export interface Host {
+   /** Hear whether the window is in front, now and whenever that changes. */
+   fronts(heard: (isFront: boolean) => void): void;
+   /** The page has something to show, so its window appears. */
+-  drawn(): void;
++  drawn(isPainted: boolean): void;
+   /** Bring the window to the front. */
+   show(): void;
+   /** Servo's settings are not what they were, so what shows sessions reads them again. */
 diff --git a/app/page/src/ui/App.tsx b/app/page/src/ui/App.tsx
-index c19d0bc0..30dc48db 100644
+index c19d0bc0..e1759d6c 100644
 --- a/app/page/src/ui/App.tsx
 +++ b/app/page/src/ui/App.tsx
 @@ -7,6 +7,7 @@ import { QUESTION, roomFor } from "../model/room";
@@ -118,7 +146,7 @@ index c19d0bc0..30dc48db 100644
 +  // A conversation comes a moment after the list of them.
 +  const isThere = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at && (at.isNew || at.isLoaded));
 +  const hasNone = !at && !desk.lists.groups.length;
-+  useDrawn(() => desk.host.drawn(), !desk.isLoading && (isStarting || isThere || hasNone || !!desk.problem || server.state.is === "failed"), 700);
++  useDrawn((isPainted) => desk.host.drawn(isPainted), !desk.isLoading && (isStarting || isThere || hasNone || !!desk.problem || server.state.is === "failed"), 700);
    const root = rootOf(look, isLight);
    return (
      <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
@@ -141,7 +169,7 @@ index c19d0bc0..30dc48db 100644
          {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
          {at && <UndoDialog key={keyOf(at)} at={at} />}
 diff --git a/app/page/src/ui/Settings.tsx b/app/page/src/ui/Settings.tsx
-index 1c0c31bf..fabc0c83 100644
+index 1c0c31bf..eb9830c6 100644
 --- a/app/page/src/ui/Settings.tsx
 +++ b/app/page/src/ui/Settings.tsx
 @@ -4,6 +4,7 @@ import { type Adding, type Choice, type Control, type Group, type Listed, type N
@@ -156,20 +184,54 @@ index 1c0c31bf..fabc0c83 100644
    const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
    const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
    const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
-+  useDrawn(() => settings.host.drawn(), settings.isRead || !!problem, 400);
++  useDrawn((isPainted) => settings.host.drawn(isPainted), settings.isRead || !!problem, 400);
    // How the app looks is known before anything is drawn.
    const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");
  
+diff --git a/app/page/src/ui/Web.tsx b/app/page/src/ui/Web.tsx
+index 50117cfc..83b55df1 100644
+--- a/app/page/src/ui/Web.tsx
++++ b/app/page/src/ui/Web.tsx
+@@ -7,6 +7,7 @@ import { spelled } from "../model/seen";
+ import { useStore } from "../model/store";
+ import type icons from "../design/ui.json";
+ import { MarkList, Marking, Picture, Tools, countOf } from "./Annotate";
++import { afterPaint } from "./drawn";
+ import { Icon, Ui } from "./icons";
+ import { Tabs } from "./Tabs";
+ import { zoomAt } from "./zoom";
+@@ -177,12 +178,6 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
+   return null;
+ }
+ 
+-/** What a picture takes from its frame to the screen, since WebKit draws it in a process of its own, in milliseconds. */
+-const PAINTS_FOR = 60;
+-
+-/** Once what was drawn last is on the screen. */
+-const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(then, PAINTS_FOR)));
+-
+ /**
+  * The place of the page. Its view lies over the app, so while something else is to be seen there a picture of
+  * the page is here and the page itself is drawn where nobody sees it. One of the two is always on the screen:
 diff --git a/app/page/src/ui/drawn.ts b/app/page/src/ui/drawn.ts
 new file mode 100644
-index 00000000..33183503
+index 00000000..98aa0be6
 --- /dev/null
 +++ b/app/page/src/ui/drawn.ts
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,26 @@
 +import { useEffect, useLayoutEffect, useRef, useState } from "react";
 +
-+/** Have the window appear once `isIn` says that what it shows is there, or after so many milliseconds with a sign that it loads. */
-+export function useDrawn(tell: () => void, isIn: boolean, waits: number) {
++/** What a picture takes from its frame to the screen, since WebKit draws it in a process of its own, in milliseconds. */
++const PAINTS_FOR = 60;
++
++/** Once what was drawn last is on the screen. */
++export const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(then, PAINTS_FOR)));
++
++/**
++ * Have the window appear once `isIn` says that what it shows is there, or after so many milliseconds with a sign that it loads.
++ * WebKit paints nothing in a hidden window, so it is first shown see-through, and seen once `tell` hears that it is painted.
++ */
++export function useDrawn(tell: (isPainted: boolean) => void, isIn: boolean, waits: number) {
 +  const [isLate, setLate] = useState(false);
 +  const isOpen = useRef(false);
 +  useEffect(() => {
@@ -179,7 +241,8 @@ index 00000000..33183503
 +  useLayoutEffect(() => {
 +    if (isOpen.current || !(isIn || isLate)) return;
 +    isOpen.current = true;
-+    tell();
++    tell(false);
++    void document.fonts.ready.then(() => afterPaint(() => tell(true)));
 +  });
 +}
 diff --git a/app/page/test/commands.test.ts b/app/page/test/commands.test.ts
@@ -249,19 +312,27 @@ index 00000000..8a04c405
 +description = "Denies the drawn command without any pre-configured scope."
 +commands.deny = ["drawn"]
 diff --git a/app/shell/src/commands.rs b/app/shell/src/commands.rs
-index 32198e1f..b81f6e59 100644
+index 32198e1f..5971fcf1 100644
 --- a/app/shell/src/commands.rs
 +++ b/app/shell/src/commands.rs
-@@ -277,6 +277,7 @@ pub async fn show(app: AppHandle) {
- /// The page has drawn something, so its window can be seen.
- #[tauri::command]
- pub async fn drawn(window: WebviewWindow) -> Answer<()> {
-+    look::tells(&format!("{} has drawn", window.label()));
-     look::open(&window).map_err(|error| error.to_string())
+@@ -274,10 +274,12 @@ pub async fn show(app: AppHandle) {
+     look::front(&app);
  }
  
+-/// The page has drawn something, so its window can be seen.
++/// The page has something to show, and later that it is painted, so its window can be seen.
+ #[tauri::command]
+-pub async fn drawn(window: WebviewWindow) -> Answer<()> {
+-    look::open(&window).map_err(|error| error.to_string())
++pub async fn drawn(window: WebviewWindow, is_painted: bool) -> Answer<()> {
++    look::tells(&format!("{} is painted: {is_painted}", window.label()));
++    let opens = if is_painted { look::reveal } else { look::open };
++    opens(&window).map_err(|error| error.to_string())
+ }
+ 
+ /// Open the place where macOS keeps whether the app may show notices.
 diff --git a/app/shell/src/look.rs b/app/shell/src/look.rs
-index 701b7ea2..f283a271 100644
+index 701b7ea2..5c647f6b 100644
 --- a/app/shell/src/look.rs
 +++ b/app/shell/src/look.rs
 @@ -39,8 +39,15 @@ const LEAST_BLUR: f64 = 0.06;
@@ -282,51 +353,125 @@ index 701b7ea2..f283a271 100644
  
  /// The names of the windows.
  pub const MAIN: &str = "main";
-@@ -284,6 +291,7 @@ fn main_window(main: MainThreadMarker) -> Option<Retained<NSWindow>> {
+@@ -270,40 +277,56 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+         // The page is its own and never leaves for another one.
+         .on_navigation(|url| url.scheme() == "tauri")
+         .build()?;
++    tells("main was made");
+     open_anyway(&window);
+     Ok(window)
+ }
+ 
+-/// The window's `NSWindow`, on the main thread.
+-fn main_window(main: MainThreadMarker) -> Option<Retained<NSWindow>> {
+-    let windows = NSApplication::sharedApplication(main).windows();
+-    windows.iter().find(|it| it.title().to_string() == TITLE)
++/// The `NSWindow` with this title, on the main thread.
++fn native(title: &str) -> Option<Retained<NSWindow>> {
++    let windows = NSApplication::sharedApplication(MainThreadMarker::new()?).windows();
++    windows.iter().find(|it| it.title().to_string() == title)
++}
++
++fn title(label: &str) -> &'static str {
++    if label == MAIN { TITLE } else { SETTINGS_TITLE }
+ }
+ 
+-/// Show a window for the first time, once its page has something to show or takes too long for that.
++/// Nobody sees a window that is as faint as this, but macOS counts it as one on the screen, so its page is painted.
++const FAINT: f64 = 0.01;
++
++/// Put a window on the screen for the first time, once its page has something to show or takes too long for
++/// that. WebKit paints nothing while a window is hidden, so it is faint until [`reveal`].
  pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
-     if window.label() != MAIN {
-         if !window.is_visible()? {
-+            tells("settings show");
-             window.show()?;
-             window.set_focus()?;
+-    if window.label() != MAIN {
+-        if !window.is_visible()? {
+-            window.show()?;
+-            window.set_focus()?;
+-        }
+-        return Ok(());
+-    }
+     static IS_OPEN: AtomicBool = AtomicBool::new(false);
+-    if IS_OPEN.swap(true, Ordering::Relaxed) {
++    let is_main = window.label() == MAIN;
++    if (is_main && IS_OPEN.swap(true, Ordering::Relaxed)) || (!is_main && window.is_visible()?) {
+         return Ok(());
+     }
+-    let app = window.app_handle().clone();
++    let it = window.clone();
+     window.run_on_main_thread(move || {
+-        // It gets its size while it is hidden, since macOS would show how it grows. Its button brings back
+-        // the size it was made with.
+-        if let Some(window) = MainThreadMarker::new().and_then(main_window)
+-            && !window.setFrameUsingName(&NSString::from_str(MAIN))
+-            && !window.isZoomed()
+-        {
+-            window.zoom(None);
++        if let Some(window) = native(title(it.label())) {
++            window.setAlphaValue(FAINT);
++            // It gets its size while it is hidden, since macOS would show how it grows. Its button brings
++            // back the size it was made with.
++            if is_main && !window.setFrameUsingName(&NSString::from_str(MAIN)) && !window.isZoomed()
++            {
++                window.zoom(None);
++            }
++        }
++        let _ = it.show();
++        let _ = it.set_focus();
++    })
++}
++
++/// Have a window that is on the screen seen, once its page is painted.
++pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
++    let label = window.label().to_owned();
++    window.run_on_main_thread(move || {
++        if let Some(window) = native(title(&label)) {
++            window.setAlphaValue(1.0);
++            tells(&format!("{label} is revealed"));
          }
-@@ -312,6 +320,7 @@ fn open_anyway(window: &WebviewWindow) {
-     let window = window.clone();
+-        front(&app);
+     })
+ }
+ 
+@@ -313,6 +336,7 @@ fn open_anyway(window: &WebviewWindow) {
      std::thread::spawn(move || {
          std::thread::sleep(DRAWS);
-+        tells(&format!("{} waited long enough", window.label()));
          let _ = open(&window);
++        let _ = reveal(&window);
      });
  }
-@@ -341,6 +350,7 @@ pub fn remember(app: &AppHandle) -> tauri::Result<()> {
- /// Bring the main window to the front, also when it was closed.
- pub fn front(app: &AppHandle) {
-     if let Some(window) = app.get_webview_window(MAIN) {
-+        tells("main shows");
-         let _ = window.unminimize();
-         let _ = window.show();
-         let _ = window.set_focus();
+ 
+@@ -323,7 +347,7 @@ pub fn remember(app: &AppHandle) -> tauri::Result<()> {
+         let Some(main) = MainThreadMarker::new() else {
+             return;
+         };
+-        let Some(window) = main_window(main) else {
++        let Some(window) = native(TITLE) else {
+             return;
+         };
+         if !window.isVisible() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
 diff --git a/spec/log/2026-12-30-mac-app-windows-open.md b/spec/log/2026-12-30-mac-app-windows-open.md
-index be2634d5..b4693e8e 100644
+index be2634d5..492ecac3 100644
 --- a/spec/log/2026-12-30-mac-app-windows-open.md
 +++ b/spec/log/2026-12-30-mac-app-windows-open.md
-@@ -3,3 +3,5 @@ type: Log Entry
+@@ -3,3 +3,6 @@ type: Log Entry
  ---
  
  - In the [Mac app](../tech/mac-app.md), the main window opens as large as the screen lets it be, or as the owner left it. Every window appears with what is in it, and the settings show the shape of their page while they load.
 +- A window waits a moment for its content, so that it does not open empty: the main one for the sessions and the conversation, for 0.7 s at most, and the settings for 0.4 s at most.
 +- The shell now lets the page say that it is drawn. Before, that was refused without a word, so every window opened only after its 2 s of waiting. A test holds that the page may use each command of the shell.
++- WebKit paints nothing in a hidden window, so a window that opened showed an old picture of its page for a moment. It is now on the screen but too faint to see until the page is painted.
 diff --git a/spec/tech/mac-app.md b/spec/tech/mac-app.md
-index f31d5bd8..b23ea37e 100644
+index f31d5bd8..b7e059bc 100644
 --- a/spec/tech/mac-app.md
 +++ b/spec/tech/mac-app.md
-@@ -107,7 +107,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
+@@ -107,7 +107,9 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
    [session's budget](#cost-and-budget).
  - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
    where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
 -- **A window appears with something in it.** Until Servo has answered, the settings show the shape of their page.
 +- **A window appears with something in it.** The main one waits up to 0.7 s for its sessions and conversation, and then shows the logo. The settings wait up to
 +  0.4 s, and then show the shape of their page. One whose page never draws appears after 5 s.
++  Nobody sees a window until its page is painted.
  - **Closing a window stops nothing.** Quitting while sessions work names them and asks: `Leave them
    working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
    terminal is always left. Logging out and restarting for an update leave everything without asking.

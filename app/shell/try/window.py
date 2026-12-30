@@ -38,7 +38,7 @@ def windows(pid: int) -> dict[int, tuple[float, ...]]:
     found = {}
     for it in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
         at = it["kCGWindowBounds"]
-        if it["kCGWindowOwnerPID"] == pid and it["kCGWindowLayer"] == 0 and at["Width"] > 200 and at["Height"] > 200:
+        if it["kCGWindowOwnerPID"] == pid and it["kCGWindowLayer"] == 0 and at["Width"] > 200 and at["Height"] > 200 and it.get("kCGWindowAlpha", 1) > 0.5:
             found[it["kCGWindowNumber"]] = (at["X"], at["Y"], at["Width"], at["Height"], round(it.get("kCGWindowAlpha", 1), 2))
     return found
 

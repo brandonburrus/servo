@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: fdae6f8c85f564eff527b78fa495aaa68aee6cf356f93f336290d147ea66aa4c
+          ref: 804d47385edeaa6d5fd87cc9dc5467469027cea2b5984070e16dccaf9c9d50bc
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
