@@ -5,6 +5,7 @@ import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { filesSource, numbersSource } from "../model/mentions";
 import { Finder } from "../model/offers";
+import type { Notices } from "../model/notices";
 import type { Place } from "../model/place";
 import { firstNewer } from "../model/rows";
 import { spelled } from "../model/seen";
@@ -69,6 +70,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
             {need ? <NeedCard at={home} need={need} />
             : ask && <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />}
           </Grow>
+          <NoticesOffer at={desk.notices} />
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
           {home !== at && home.notice && <Notice problem={home.notice} act="Close" press={() => home.say(null)} />}
           {at.notice && <Notice problem={at.notice} act="Close" press={() => at.say(null)} />}
@@ -110,6 +112,23 @@ const Notice = ({ problem, act, press }: { problem: Problem; act: string; press:
     </div>
   );
 };
+
+/** Says why before macOS asks, since that asks only once. */
+function NoticesOffer({ at }: { at: Notices }) {
+  useStore(at);
+  if (!at.isOffered) return null;
+  return (
+    <div className="notice in" role="status">
+      <Ui of="bell" color="var(--dim)" />
+      <span style={{ flex: 1, minWidth: 0 }}>
+        Servo can tell you when a session needs you or finishes
+        <span style={{ display: "block", color: "var(--dim)" }}>macOS asks you once. You can change it in Settings.</span>
+      </span>
+      <button type="button" className="tx" onClick={() => at.decline()}>Not now</button>
+      <button type="button" className="tx tink" onClick={() => void at.allow()}>Turn on</button>
+    </div>
+  );
+}
 
 /** What a command said, or what it is busy with. */
 function SaidLine({ at }: { at: Conversation }) {

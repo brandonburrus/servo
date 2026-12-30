@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import type { Host, StoreFile } from "../model/host";
+import type { Host, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import { agents } from "./scene-agents";
 import { changes } from "./scene-changes";
@@ -180,6 +180,20 @@ export class SceneHost implements Host {
   openSettings(page = "") {
     open(`?settings=${encodeURIComponent(page)}`, "settings", "width=940,height=780");
   }
+  async notifying() {
+    return (this.at.get("notices") ?? "on") as Standing;
+  }
+  async allowNotices() {
+    return "on" as const;
+  }
+  noticeSettings() {}
+  notify() {}
+  withdraw() {}
+  acted() {}
+  fronts(heard: (isFront: boolean) => void) {
+    heard(true);
+  }
+  show() {}
   settingsChanged() {}
   quit() {}
 }

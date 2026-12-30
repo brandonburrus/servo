@@ -11155,6 +11155,18 @@
       ],
       "type": "object"
     },
+    "TellOwner": {
+      "description": "Say whether this app tells the owner what the sessions want of them while they look elsewhere.\nWhile any app does, no session shows a notification of the system.",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
     "TestProvider": {
       "description": "Ask a configured provider for its models, for free.",
       "properties": {
@@ -12988,6 +13000,15 @@
       },
       "reply": {
         "$ref": "#/$defs/ForkTaken"
+      }
+    },
+    "sessions.tell": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TellOwner"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "sessions.untake": {

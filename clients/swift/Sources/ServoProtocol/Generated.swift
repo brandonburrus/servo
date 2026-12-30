@@ -26499,6 +26499,22 @@ extension Servo {
         }
     }
 
+    /// Say whether this app tells the owner what the sessions want of them while they look elsewhere.
+    /// While any app does, no session shows a notification of the system.
+    public struct TellOwner: Codable, Hashable, Sendable {
+        public var on: Swift.Bool
+
+        public init(
+            on: Swift.Bool
+        ) {
+            self.on = on
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case on
+        }
+    }
+
     /// Ask a configured provider for its models, for free.
     public struct TestProvider: Codable, Hashable, Sendable {
         public var name: Swift.String
@@ -28842,6 +28858,11 @@ extension Servo.StopSession: ServoCall {
 extension Servo.TakeFork: ServoCall {
     public static let method = "sessions.take"
     public typealias Reply = Servo.ForkTaken
+}
+
+extension Servo.TellOwner: ServoCall {
+    public static let method = "sessions.tell"
+    public typealias Reply = Servo.EmptyResult
 }
 
 extension Servo.UntakeFork: ServoCall {

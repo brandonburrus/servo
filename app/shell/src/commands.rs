@@ -270,7 +270,20 @@ pub async fn settings_changed(app: AppHandle) -> Answer<()> {
 }
 
 #[tauri::command]
+pub async fn show(app: AppHandle) {
+    look::front(&app);
+}
+
+/// Open the place where macOS keeps whether the app may show notices.
+#[tauri::command]
+pub async fn notice_settings() -> Answer<()> {
+    open(&["x-apple.systempreferences:com.apple.Notifications-Settings.extension"])
+}
+
+#[tauri::command]
 pub async fn quit(app: AppHandle) {
+    // Taking them away needs a moment, which the app would not have after this.
+    let _ = tauri::async_runtime::spawn_blocking(crate::notices::clear).await;
     app.exit(0);
 }
 

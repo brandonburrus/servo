@@ -9291,6 +9291,14 @@ export interface Taken {
   text: string;
 }
 
+/**
+ * Say whether this app tells the owner what the sessions want of them while they look elsewhere.
+ * While any app does, no session shows a notification of the system.
+ */
+export interface TellOwner {
+  on: boolean;
+}
+
 /** Ask a configured provider for its models, for free. */
 export interface TestProvider {
   name: string;
@@ -10034,6 +10042,7 @@ export interface AppCalls {
   "sessions.seen": { params: SeeSession; reply: EmptyResult };
   "sessions.stop": { params: StopSession; reply: EmptyResult };
   "sessions.take": { params: TakeFork; reply: ForkTaken };
+  "sessions.tell": { params: TellOwner; reply: EmptyResult };
   "sessions.untake": { params: UntakeFork; reply: ForkTaken };
   "sessions.watch": { params: WatchSessions; reply: RunningSessions };
   "storage": { params: ReadStorage; reply: StorageReport };

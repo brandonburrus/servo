@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { Conversation } from "./conversation";
 import type { Host, StoreFile } from "./host";
+import { Notices } from "./notices";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
 import { type Listener, Problem, Server } from "./server";
@@ -38,6 +39,7 @@ const MOST_KEPT = 6;
 /** All that the app knows: the sessions there are, and those it has open. */
 export class Desk extends Store implements Listener {
   readonly server: Server;
+  readonly notices: Notices;
   /** What the owner does with sessions beside working in them. */
   readonly manage: Manage;
   lists: Lists = { waiting: [], pinned: [], groups: [], sections: [] };
@@ -71,6 +73,7 @@ export class Desk extends Store implements Listener {
     super();
     this.server = new Server(host);
     this.server.listener = this;
+    this.notices = new Notices(this, host);
     this.manage = new Manage(this);
   }
 
@@ -85,12 +88,16 @@ export class Desk extends Store implements Listener {
     this.drafts = await read("drafts", {});
     this.own = await read("workspaces", this.own);
     this.asksFirst();
+    void this.notices.start();
     await this.server.start();
   }
 
   async leave() {
-    await Promise.all([...this.saving.keys()].map((file) => this.save(file)));
+    this.notices.leave();
+    await this.saveAll();
     await this.server.leave();
+    // A message that was not sent comes back as a draft meanwhile.
+    await this.saveAll();
   }
 
   // The first start
@@ -131,6 +138,10 @@ export class Desk extends Store implements Listener {
 
   // What the app keeps
 
+  private saveAll() {
+    return Promise.all([...this.saving.keys()].map((file) => this.save(file)));
+  }
+
   private keep(file: StoreFile) {
     if (!this.saving.has(file)) this.saving.set(file, setTimeout(() => void this.save(file), 300));
   }
@@ -160,6 +171,7 @@ export class Desk extends Store implements Listener {
 
   isReady() {
     if (this.server.state.is === "ready") setHome(this.server.state.welcome.user_home ?? "");
+    this.notices.takeOver();
     void this.list();
     this.readSettings();
     for (const it of this.recent) {
@@ -284,7 +296,7 @@ export class Desk extends Store implements Listener {
       const updated_at = row.updated_at > since ? row.updated_at : since;
       // What it came to is told until the owner has seen it.
       const event = row.running?.event;
-      const isSeen = !event || Date.parse(event.at) <= (this.seen.get(id) ?? -Infinity) || this.isInView(id);
+      const isSeen = !event || Date.parse(event.at) <= (this.seen.get(id) ?? -Infinity) || this.isShown(id);
       this.rows.set(id, { ...row, updated_at, running: null, ended: isSeen ? null : event });
     }
     if (isAllKnown) this.regroupSoon();
@@ -326,11 +338,11 @@ export class Desk extends Store implements Listener {
     );
     this.lists = this.holds ? heldAs(next, this.lists) : next;
     this.changed();
+    this.notices.look();
   }
 
-  private isInView = (id: string) => (this.conversations.get(id)?.viewers ?? 0) > 0;
   private get known() {
-    const inView = new Set([...this.conversations.keys()].filter(this.isInView));
+    const inView = new Set([...this.conversations.keys()].filter(this.isShown));
     return { seen: this.seen, inView, own: new Set(this.own.sessions) };
   }
 
@@ -444,6 +456,16 @@ export class Desk extends Store implements Listener {
     this.owns({ showsTerminal: !this.own.showsTerminal });
   }
 
+  get all() {
+    return [...this.rows.values()];
+  }
+  isOwn = (row: Servo.SessionRow) => ownLists(this.own, row);
+  /** Whether this window shows the session. */
+  isShown = (id: string) => (this.conversations.get(id)?.viewers ?? 0) > 0;
+  /** Whether the app counts as one of those that have the session open. */
+  hasOpen = (id: string) => this.conversations.get(id)?.handle != null;
+  leftAt = (id: string) => this.conversations.get(id)?.leftAt ?? -Infinity;
+
   isRunning = (id: string) => this.rows.get(id)?.running != null;
   nameOf = (root: string) => this.space(root).name;
 
@@ -549,6 +571,26 @@ export class Desk extends Store implements Listener {
     if (this.rows.get(it.session)?.ended) return this.read(it.session);
     this.seen.set(it.session, Date.now());
     this.regroupSoon();
+    this.views();
+  }
+
+  /** Tell each open session whether the owner has it in view, which decides if they are to be told of it. */
+  views() {
+    for (const [id, it] of this.conversations) it.isInView(this.notices.sees(id));
+  }
+
+  /** Do something in a session that the owner is not in front of. */
+  async within<T>(id: string, run: (handle: string) => Promise<T>): Promise<T> {
+    const open = this.conversations.get(id)?.handle;
+    if (open) return run(open);
+    const opening = await this.server.ask("sessions.open", { id, as: "preview" });
+    if (!("opened" in opening)) throw new Problem("Open the session first");
+    const { handle } = opening.opened;
+    try {
+      return await run(handle);
+    } finally {
+      this.server.call("sessions.close", { handle }, () => {});
+    }
   }
 
   opened(it: Conversation, id: string) {

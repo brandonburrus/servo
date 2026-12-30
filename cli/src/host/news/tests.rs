@@ -56,6 +56,8 @@ fn a_session_that_a_surface_shows_or_that_has_no_news_has_no_line() {
         told.look(vec![shown, host("b", HostState::Working)], None),
         [""; 0]
     );
+    // That surface told the owner, so it is old news once it is closed.
+    assert_eq!(told.look(vec![with_news("a", "1")], None), [""; 0]);
 }
 
 #[test]

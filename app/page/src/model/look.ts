@@ -18,6 +18,10 @@ export interface Look {
   icons?: boolean;
   /** How a Markdown file opens in the side panel. */
   markdown?: "formatted" | "source";
+  /** Whether a notice shows the question or the command. */
+  previews?: boolean;
+  /** Set to `false` once the owner said no when the app offered to tell them. */
+  tells?: boolean;
   /** What the app opens with. */
   opens?: "last" | "new";
 }

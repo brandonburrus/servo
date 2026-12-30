@@ -164,6 +164,7 @@ methods! {
         ReadSessionBlob => "sessions.blob" -> BlobPart,
         OpenSession => "sessions.open" -> Opening,
         PresentSession => "sessions.present" -> EmptyResult,
+        TellOwner => "sessions.tell" -> EmptyResult,
         CloseSession => "sessions.close" -> EmptyResult,
         StopSession => "sessions.stop" -> EmptyResult,
         SearchSessions => "sessions.search" -> FoundSessions,
@@ -794,6 +795,22 @@ impl PresentSession {
             shown,
             in_view,
         }
+    }
+}
+
+/// Say whether this app tells the owner what the sessions want of them while they look elsewhere.
+/// While any app does, no session shows a notification of the system.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TellOwner {
+    pub on: bool,
+}
+
+impl TellOwner {
+    #[must_use]
+    pub fn new(on: bool) -> Self {
+        Self { on }
     }
 }
 

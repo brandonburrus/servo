@@ -4,6 +4,7 @@
 mod commands;
 mod look;
 mod menu;
+mod notices;
 mod servo;
 mod shell_env;
 
@@ -33,9 +34,16 @@ fn main() {
             commands::fonts,
             commands::open_settings,
             commands::settings_changed,
+            commands::show,
+            commands::notice_settings,
+            notices::notifying,
+            notices::allow_notices,
+            notices::notify,
+            notices::withdraw,
             commands::quit,
         ])
         .setup(|app| {
+            std::thread::spawn(notices::clear);
             let look = look::Look::load(app.handle());
             menu::set(app.handle(), &look)?;
             let window = look::window(app.handle())?;
@@ -61,11 +69,8 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("the app starts")
         .run(|app, event| {
-            if let RunEvent::Reopen { .. } = event
-                && let Some(window) = app.get_webview_window(look::MAIN)
-            {
-                let _ = window.show();
-                let _ = window.set_focus();
+            if let RunEvent::Reopen { .. } = event {
+                look::front(app);
             }
         });
 }

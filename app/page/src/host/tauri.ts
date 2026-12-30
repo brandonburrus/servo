@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import type { Host, StoreFile } from "../model/host";
+import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import { Problem } from "../model/server";
 
@@ -92,6 +92,33 @@ export class TauriHost implements Host {
   }
   openSettings(page?: string) {
     void invoke("open_settings", { page });
+  }
+  notifying() {
+    return invoke<Standing | null>("notifying");
+  }
+  allowNotices() {
+    return invoke<Standing | null>("allow_notices");
+  }
+  noticeSettings() {
+    void invoke("notice_settings");
+  }
+  notify(notice: Notice) {
+    void invoke("notify", { notice });
+  }
+  withdraw(id: string) {
+    void invoke("withdraw", { id });
+  }
+  acted(heard: (id: string, act: string | null, text?: string) => void) {
+    void getCurrentWebviewWindow().listen<{ id: string; act: string | null; text?: string }>("acted", ({ payload: it }) => heard(it.id, it.act, it.text));
+  }
+  fronts(heard: (isFront: boolean) => void) {
+    const at = getCurrentWebviewWindow();
+    void at.listen("tauri://focus", () => heard(true));
+    void at.listen("tauri://blur", () => heard(false));
+    heard(document.hasFocus());
+  }
+  show() {
+    void invoke("show");
   }
   settingsChanged() {
     void invoke("settings_changed");

@@ -609,6 +609,7 @@ let everyType: [String: any Codable.Type] = [
     "TakeFork": Servo.TakeFork.self,
     "TakeQueued": Servo.TakeQueued.self,
     "Taken": Servo.Taken.self,
+    "TellOwner": Servo.TellOwner.self,
     "TestProvider": Servo.TestProvider.self,
     "TextBlock": Servo.TextBlock.self,
     "ThinkingVerbosity": Servo.ThinkingVerbosity.self,

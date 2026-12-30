@@ -40,12 +40,13 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
 | 2, files in a message (`S188`, built) | Files, folders, agents, issues, and pull requests after `@` and `#`; files that are dropped, pasted, or chosen; pictures in sent messages |
 | 2, files and branches (`S870`, built) | The files of a workspace, with lines of one attached; the branch menu, new sessions in a worktree, and moving one there |
+| 2, notifications (`S724`, built but for approving) | What the owner is told and with which words and answers, their settings, and the offer in the window. |
 | 3, finding and managing sessions (`S1022`, `S979`, `S872`, built) | Pinning, renaming, archiving, exporting, and deleting a session, how the sidebar is grouped, sorted, and filtered, the card beside a row, the page with all sessions, `⌘K`, and a workspace's name, icon, and color |
-| 2, everyday work | A command's full output, notifications, `servo app` |
+| 2, everyday work | A command's full output, `servo app` |
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, files and workspaces | Chats, new projects |
-| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, and `Budgets` are built, and signing in to GitHub with pull requests in the sidebar |
-| 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
+| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, and `Notifications` are built, and signing in to GitHub with pull requests in the sidebar |
+| 5, outside the window | Approving a command from a notification, the menu bar, the quick window, and dictation |
 | 6, everything else | The inspector, cost and budgets, forks, side questions, storage, what is new, and diagrams |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
@@ -837,6 +838,11 @@ sessions it does not have in front: the same events and delays, and one for each
 A new one is posted after the old one is withdrawn, and never changes in place. Each belongs to one
 question, is withdrawn when that is answered anywhere, and takes no answer in its first second.
 
+The page decides all of this from [`sessions.watch`](rpc.md), and tells Servo with `sessions.tell` that the
+hosts need not say it too. It does so only while macOS lets the app show notifications. A session that a
+terminal has open is that terminal's to tell. Which events are told is `tui.notifications.on`, so the
+switches in the settings hold for the terminal as well. Whether the text is shown is a choice of the app alone.
+
 | Notification | What can be done from it |
 |---|---|
 | A question with choices, or one that wants text | Answer it |
@@ -846,17 +852,26 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
 
 - **What fits is measured**, not assumed: the text is laid out as macOS 26 and 27 draw a closed
   banner, and a prototype has to show that the two agree before this ships. If they do not,
-  approving is left to the app.
+  approving is left to the app. Until that is shown, no command can be approved from one, and
+  the settings have no row for it.
 - **Approving needs an unlocked Mac.** macOS asks for that first. A longer-lived answer is never
   offered here.
-- **When previews are hidden**, the text is only the session's title and the fixed line that the
+- **When the app's previews are off**, the text is only the session's title and the fixed line that the
   terminal would show, and `Yes, once` is not offered. With previews on, the command is in the
   notification, which the terminal's never are. That is a change to
   [visibility](visibility.md#notifications) for this app only.
 - **The answers are in the notification's `Options` menu**, where macOS puts more than one. A question shows its
   choices there with `Something else…`, which opens a field in the notification, as `Reply…` does.
+- **When macOS hides previews**, it shows a text of its own in place of the app's, because the package that the app sends
+  them with (`mac-usernotifications`) can't set another.
+- **The app takes all of its notifications away** when it quits and when it starts, since nothing hears an answer to one
+  of an app that is gone. macOS shows them only for the bundled and signed app, not under `npm run dev`.
 - **An answer that comes too late**, because the question was answered elsewhere or the turn was
   stopped, changes nothing, and the app says so.
+- **What it can't show whole is answered in the app**: a question with several answers to pick, more than six choices, a
+  long one, or a warning. Its notification has only `Open`.
+- **`Reply` sends a message** and leaves the draft in the window alone. When Servo has to ask something before
+  it can, such as whether to trust the folder, the window comes to the front with that question.
 
 ### The menu bar and the quick window
 

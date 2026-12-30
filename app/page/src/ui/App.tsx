@@ -102,6 +102,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       },
     };
     place.quits = acts.quit!;
+    desk.notices.opens = (session) => place.open(session);
     menu.current = acts;
     desk.host.picks((name) => {
       if (name === "undo" || name === "redo") {
