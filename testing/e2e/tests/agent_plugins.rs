@@ -271,6 +271,49 @@ fn a_hook_of_a_plugin_can_stop_a_command() {
 }
 
 #[test]
+fn a_hook_for_copilot_guards_by_its_own_rules() {
+    let world = World::new(vec![
+        calls(None, "touch stopped"),
+        calls(Some("no touching"), "touch broken"),
+        calls(Some("the hook did not work"), "echo it ran"),
+        says(Assert {
+            last_tool_result: Some("^exit=0 [0-9.]+s\nit ran\n$".to_owned()),
+            ..Assert::default()
+        }),
+    ]);
+    fs::remove_dir_all(world.at("demo/.claude-plugin")).expect("no manifest for Claude Code");
+    world.write("demo/plugin.json", r#"{ "name": "demo" }"#);
+    world.write(
+        "demo/hooks.json",
+        r#"{ "version": 1, "hooks": { "preToolUse": [
+            { "matcher": "bash", "bash": "sh ./guard.sh", "env": { "WORD": "touching" } }
+        ] } }"#,
+    );
+    world.write(
+        "demo/guard.sh",
+        r#"asked=$(cat)
+case "$asked" in
+    *'"command":"touch stopped"'*'"toolName":"bash"'* | *'"toolName":"bash"'*'"command":"touch stopped"'*)
+        echo '{"type":"progress","message":"looking"}'
+        echo "{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"no $WORD\"}" ;;
+    *'touch broken'*) exit 1 ;;
+esac
+"#,
+    );
+    let shown = world.servo(&["plugin", "add", "../demo"]);
+    for part in ["PreToolUse runs sh ./guard.sh", "with WORD=touching"] {
+        assert!(shown.stdout.contains(part), "{part}: {shown:?}");
+    }
+    world.install();
+
+    world.turn("try all three");
+
+    for name in ["stopped", "broken"] {
+        assert!(!world.at("project").join(name).exists(), "{name}");
+    }
+}
+
+#[test]
 fn an_update_is_shown_first_and_a_session_then_has_it() {
     let world = World::new(vec![
         calls(None, "demo-tool"),

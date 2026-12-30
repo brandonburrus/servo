@@ -25,6 +25,8 @@ const FILE: &str = "worked.json";
 const MOST: usize = 50;
 /// How much of a log's end is read.
 const TAIL: u64 = 64 * 1024;
+/// At most so long after the end of a command its hooks run.
+const LATE: Duration = Duration::from_secs(1);
 /// How many words of a command are looked at.
 const WORDS: usize = 300;
 
@@ -60,8 +62,8 @@ pub(crate) fn register(registry: &mut Registry) {
 struct Worked {
     /// Where the session at the top keeps this.
     dir: Mutex<Option<PathBuf>>,
-    /// The commands that run.
-    commands: Mutex<HashMap<CallId, String>>,
+    /// The commands that run, each with when it was about to start.
+    commands: Mutex<HashMap<CallId, (String, SystemTime)>>,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -75,16 +77,20 @@ impl Worked {
         if let Some(dir) = call.args.dir {
             command = format!("{dir} {command}");
         }
-        lock(&self.commands).insert(call.call_id, command);
+        lock(&self.commands).insert(call.call_id, (command, SystemTime::now()));
     }
 
     fn after(&self, input: &ToolAfterInput, cwd: &Path) {
         let output = &input.output;
         let command = lock(&self.commands).remove(&output.call_id);
-        let took = Duration::from_millis(output.duration_ms);
-        let since = SystemTime::now().checked_sub(took);
-        let since = since.and_then(|since| since.duration_since(UNIX_EPOCH).ok());
-        let (Some(command), Some(since)) = (command, since) else {
+        let Some((command, asked)) = command else {
+            return;
+        };
+        // It can have waited for the user before it ran, and some time went by since it ended.
+        let took = Duration::from_millis(output.duration_ms) + LATE;
+        let ran = SystemTime::now().checked_sub(took);
+        let since = ran.map_or(asked, |ran| ran.max(asked));
+        let Ok(since) = since.duration_since(UNIX_EPOCH) else {
             return;
         };
         let succeeded = output.exit_code == Some(0);

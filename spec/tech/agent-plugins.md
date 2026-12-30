@@ -23,11 +23,11 @@ its own.
 |---|---|---|
 | [Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec) 1.0.0 and 1.1.0 | `plugin.json` in the root, with a `$schema` of that standard | `skills/`, `mcp.json`, `hooks.json` |
 | Claude Code | `.claude-plugin/plugin.json`, the plugin's entry in a list, or none | `skills/`, `.mcp.json`, `hooks/hooks.json`, `agents/`, `commands/`, `bin/`, and the paths that the manifest gives for them |
-| GitHub Copilot | `.plugin/plugin.json`, a root `plugin.json` without that `$schema`, or `.github/plugin/plugin.json` | `skills/`, `agents/`, `.mcp.json` or `.github/mcp.json`, and the paths that the manifest gives for them or for `commands` |
+| GitHub Copilot | `.plugin/plugin.json`, a root `plugin.json` without that `$schema`, or `.github/plugin/plugin.json` | `skills/`, `agents/`, `.mcp.json` or `.github/mcp.json`, `hooks.json` or `hooks/hooks.json`, and the paths that the manifest gives for them or for `commands` |
 
 - **The first that is there is read, in this order, and only that one.** A root `plugin.json` of an unknown version of the standard
   is passed over with a warning when the folder has Claude Code's manifest too, and is refused when it has not.
-- **A package of the standard can have parts for Copilot** in `com.github.copilot/`. Its `agents/` and `commands/` load, and its rules,
+- **A package of the standard can have parts for Copilot** in `com.github.copilot/`. Its `agents/`, `commands/`, and `hooks/hooks.json` load, and its rules,
   language servers, and extensions are named and skipped.
 - **A path that Copilot's manifest gives replaces the usual place**, and may leave out the `./`. Claude Code's manifest adds skills to
   those in `skills/`.
@@ -203,13 +203,13 @@ in the sandbox as any command does.
 
 **Hooks** become [configured handlers](plugin-system.md#hooks) after the owner's own, in the order the packages were installed.
 
-| Servo | Agent Plugins | Claude Code |
-|---|---|---|
-| `session_start` | `SessionStart`, for a new session of the owner's only | `SessionStart`; the matcher sees `startup` or `resume`, and a reload does not fire it |
-| `user_message` | `UserPromptSubmit` | `UserPromptSubmit`, whose plain output is context too, as at `SessionStart` |
-| `tool_before` | `PreToolUse`: `bash`, with the profile `shell` | `PreToolUse`: `Bash`, with `command` and `description` |
-| `tool_after` | `PostToolUse` | `PostToolUse` when the command worked, else `PostToolUseFailure` |
-| `pre_turn_end` | `Stop` | `Stop` |
+| Servo | Agent Plugins | Claude Code | GitHub Copilot |
+|---|---|---|---|
+| `session_start` | `SessionStart`, for a new session of the owner's only | `SessionStart`; the matcher sees `startup` or `resume`, and a reload does not fire it | `sessionStart`; no matcher |
+| `user_message` | `UserPromptSubmit` | `UserPromptSubmit`, whose plain output is context too, as at `SessionStart` | `userPromptSubmitted` |
+| `tool_before` | `PreToolUse`: `bash`, with the profile `shell` | `PreToolUse`: `Bash`, with `command` and `description` | `preToolUse`: `bash`, with `command` and `description` |
+| `tool_after` | `PostToolUse` | `PostToolUse` when the command worked, else `PostToolUseFailure` | `postToolUse` when the command worked, else `postToolUseFailure` |
+| `pre_turn_end` | `Stop` | `Stop` | `agentStop` |
 
 - **Each handler gets the input of its own format, and its answer is read by the rules of its format.** Exit code 2 blocks for Claude Code
   and is a failure for the standard. A Claude Code command line runs through `bash -c`, and one with `args`, or of the standard, directly.
@@ -223,9 +223,19 @@ in the sandbox as any command does.
 - **Where it runs.** A hook of the standard runs in the package's folder. One of Claude Code's runs in the session's folder when the
   project is trusted, else in the package's.
 - **Agents have them too**, but for `session_start`, `user_message`, and `pre_turn_end`, which are for the owner's session.
-- **A failing hook lets things go on**, as the owner's own does. `onFailure: "block"` is not followed, and the approval says so.
+- **A failing hook lets things go on**, as the owner's own does, but for one of Copilot's before a command. `onFailure: "block"` is not followed, and the approval says so.
 - **A matcher that can only match tools that Servo lacks**, such as `Edit|Write`, is named at approval as a hook that never fires.
-- The hooks of Copilot's format are named and skipped.
+- **Copilot's hooks** follow [its reference](https://docs.github.com/en/copilot/reference/hooks-reference), with these choices:
+  - An event may also have Claude Code's name for it. Its hook is then told in `snake_case` and about `Bash`, and its matcher is
+    compared with either name. A matcher has to fit all of the name. A file may group hooks below a matcher, as Claude Code's do.
+  - **Before a command, a hook that fails or cannot start refuses it**, whatever its answer says. One that takes too long lets it go on.
+    At other events a failure lets things go on.
+  - Of the lines for a shell, `osx` or `linux` goes first, then `bash`, then `command`. `exec` runs directly.
+  - It runs in the package's folder, or in the one below it that `cwd` names. Copilot's reference has the root of the repository, but
+    published plugins name their scripts from their own folder, and a project could put a program where the hook looks for its own.
+  - What `env` sets is shown at approval. A hook is skipped when that needs a variable that is not a folder of the package.
+  - Lines of its output that only report progress are left out. An answer that would change a command's output is a failure, which
+    the owner sees.
 - Other events, and the handler types `http`, `prompt`, `agent`, and `mcp_tool`, are skipped. So is a hook for PowerShell, or with `${user_config.…}`. There is no `transcript_path`.
 
 ## Environment and secrets
@@ -284,7 +294,7 @@ End-to-end tests cover each row, with repositories made in the test and no netwo
 | Approval | Yes, no, nobody to ask, `--yes`; a file changed after it; a hook that never fires; under `SERVO_BASH` |
 | In a session | `add` while idle and in a turn; `rm` of a package whose server runs |
 | Updates | Off, on, too young, removed, pinned, `--latest`; one that changes a program; an override; a session open across one |
-| Hooks | Each event in each format; `allow`, `ask`, changed input, exit 2, a failure |
+| Hooks | Each event in each format; `allow`, `ask`, changed input, exit 2, a failure, a program that is not there |
 | Commands | Arguments, none, positions; a line that would run a command; a name that does not fit |
 | npm and Bun | No, `--yes`, `--install-packages`; no lockfile, one of another tool, an entry from elsewhere; an install that fails or hangs |
 | Environment | A variable that was not granted stays out, also with `--yes`; a secret; a missing one; a server started in a repository with its own `node_modules` |

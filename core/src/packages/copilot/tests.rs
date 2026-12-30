@@ -1,4 +1,5 @@
 use serde_json::json;
+use servo_agent_sdk::packages::PackageDialect;
 use tempfile::TempDir;
 
 use super::super::contents::read as read_package;
@@ -7,6 +8,8 @@ use super::*;
 
 const AGENT: &str = "---\nname: Code Review Expert\ndescription: d\nmodel: GPT-5\n\
                      mcp-servers: {}\nhooks: {}\n---\nx";
+
+const HOOKS: &str = r#"{"version":1,"hooks":{"preToolUse":[{"bash":"x"}]}}"#;
 
 fn package(files: &[(&str, &str)]) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -42,7 +45,7 @@ fn a_package_without_paths_has_the_usual_places() {
             ("agents/reviewer.agent.md", AGENT),
             ("commands/unnamed.md", "not named, so not a command"),
             (".github/mcp.json", r#"{"mcpServers":{"db":{"type":"local","command":"db","args":["${PLUGIN_ROOT}"],"tools":["*"]}}}"#),
-            ("hooks/hooks.json", r#"{"version":1,"hooks":{}}"#),
+            ("hooks/hooks.json", HOOKS),
             ("lsp.json", "{}"),
             ("bin/tool*", ""),
         ])
@@ -54,6 +57,7 @@ fn a_package_without_paths_has_the_usual_places() {
                 "skill dev-tools:plan",
                 "agent dev-tools:reviewer",
                 "mcp mcp-dev-tools-db",
+                "hook PreToolUse 1",
             ]
         );
         assert!(contents.agents[0].for_copilot);
@@ -61,7 +65,6 @@ fn a_package_without_paths_has_the_usual_places() {
         assert_eq!(
             skipped(&contents),
             [
-                "the hooks",
                 "model of the agent dev-tools:reviewer",
                 "mcp-servers of the agent dev-tools:reviewer",
                 "hooks of the agent dev-tools:reviewer",
@@ -174,15 +177,22 @@ fn a_package_of_the_standard_has_the_parts_for_copilot_too() {
         ("agents/not-of-the-format.md", AGENT),
         ("com.github.copilot/agents/reviewer.md", AGENT),
         ("com.github.copilot/commands/go.md", "Go"),
-        ("com.github.copilot/hooks/hooks.json", "{}"),
+        (
+            "hooks.json",
+            "not one of this version, so a file like any other",
+        ),
+        ("com.github.copilot/hooks/hooks.json", HOOKS),
         ("com.github.copilot/rules/r.md", ""),
         ("com.github.copilot/lsp.json", "{}"),
         ("com.github.copilot/extensions/canvas/extension.mjs", ""),
     ])
     .unwrap();
     assert_eq!(contents.format, Format::Standard);
-    assert_eq!(names(&contents), ["agent p:reviewer", "command p:go"]);
-    assert_eq!(skipped(&contents)[0], "the hooks for GitHub Copilot");
+    assert_eq!(
+        names(&contents),
+        ["agent p:reviewer", "command p:go", "hook PreToolUse 1"]
+    );
+    assert_eq!(contents.hooks[0].dialect, PackageDialect::Copilot);
     for what in [
         "the rules",
         "the language servers",
@@ -190,4 +200,50 @@ fn a_package_of_the_standard_has_the_parts_for_copilot_too() {
     ] {
         assert!(skipped(&contents).contains(&what), "{what}");
     }
+}
+
+#[test]
+fn hooks_are_found_where_the_manifest_says() {
+    let events = json!({ "preToolUse": [{ "bash": "inline" }] });
+    for (hooks, found, skips) in [
+        (json!("more/h.json"), 1, None),
+        (json!(["more/h.json", events]), 2, None),
+        (json!({ "version": 1, "hooks": events }), 1, None),
+        (json!("gone.json"), 0, Some("gone.json")),
+        (json!("../out.json"), 0, Some("../out.json")),
+        (json!("broken.json"), 0, Some("broken.json")),
+    ] {
+        let manifest = manifest_of(&json!({ "name": "p", "hooks": hooks }));
+        let contents = read_all(&[
+            ("plugin.json", manifest.as_str()),
+            ("hooks.json", HOOKS),
+            ("more/h.json", HOOKS),
+            ("broken.json", "{"),
+        ])
+        .unwrap();
+        assert_eq!(contents.hooks.len(), found, "{hooks}");
+        assert_eq!(skipped(&contents).first().copied(), skips, "{hooks}");
+    }
+}
+
+#[test]
+fn hooks_for_copilot_come_after_those_of_the_format() {
+    let schema = |of: &str| format!("https://agent-plugins.org/schemas/1.1.0/{of}.schema.json");
+    let manifest = json!({ "$schema": schema("plugin"), "name": "p" }).to_string();
+    let own = json!({
+        "$schema": schema("hooks"), "hooks": { "PreToolUse": [{ "command": "own" }] },
+    });
+    let contents = read_all(&[
+        ("plugin.json", &manifest),
+        ("hooks.json", &own.to_string()),
+        ("com.github.copilot/hooks/hooks.json", HOOKS),
+    ])
+    .unwrap();
+    let dialects: Vec<PackageDialect> = contents.hooks.iter().map(|it| it.dialect).collect();
+    assert_eq!(
+        dialects,
+        [PackageDialect::Standard, PackageDialect::Copilot],
+        "{:?}",
+        contents.skipped
+    );
 }

@@ -101,8 +101,13 @@ export function App({ desk, place, looks, shellAnswered }: {
   const hasBegun = useRef(false);
 
   useEffect(() => {
+    if (desk.handed.length && (hasBegun.current || desk.first)) void place.startsOpened();
     if (!desk.isListed || desk.first || hasBegun.current) return;
     hasBegun.current = true;
+    if (desk.handed.length) void place.startsOpened().then((is) => is || begin());
+    else begin();
+  });
+  const begin = () => {
     const last = localStorage.getItem(LAST);
     const root = desk.lists.groups[0]?.root;
     // The first start leads to a session by itself.
@@ -112,13 +117,18 @@ export function App({ desk, place, looks, shellAnswered }: {
     else if (!isThere && root) place.new(root);
     if (!shellAnswered())
       place.conversation?.say(SILENT);
-  });
+  };
 
   useEffect(() => {
     const leave = () => void desk.leave().finally(() => desk.host.quit());
     const acts: Record<string, () => void> = {
-      new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(), back: () => place.move(-1),
-      forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
+      new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(),
+      opened: () => {
+        // While the app starts, its window comes once there is something in it.
+        if (desk.isRead) desk.host.show();
+        void desk.readHanded();
+      },
+      back: () => place.move(-1), forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!!place.inspector || !place.conversation?.isPanelOpen), inspector: () => (place.inspector ? place.leaveInspector() : place.inspect()),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       pulls: () => place.conversation?.repository.isShown && panelIs(true, "Pull requests"),
