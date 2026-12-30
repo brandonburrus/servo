@@ -19,7 +19,11 @@ export class Chromium {
   private last = 1_000_000_000;
 
   constructor(program: string) {
-    const args = ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${this.folder}`, "--no-first-run", "--window-size=1000,700", "about:blank"];
+    const args = [
+      "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${this.folder}`, "--no-first-run", "--window-size=1000,700",
+      // No test needs its own services or the keychain, and both can hold up its start.
+      "--disable-background-networking", "--disable-component-update", "--disable-sync", "--password-store=basic", "--use-mock-keychain", "about:blank",
+    ];
     // A container has no user namespace for Chromium's own sandbox. These pages are the test's.
     if (process.platform === "linux") args.unshift("--no-sandbox");
     this.child = spawn(program, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true });

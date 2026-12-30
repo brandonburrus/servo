@@ -231,6 +231,10 @@ jobs:
           build-warnings: ""
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Its first start on a new machine reads all of it from a cold disk, which took more than the 10 s
+      # that a test's setup has.
+      - name: Start Chromium once
+        run: time timeout 90 google-chrome --headless=new --no-sandbox --user-data-dir="$RUNNER_TEMP/chromium" --dump-dom about:blank
       - name: Build servo and run the page's tests
         run: task mac:sessions
 
