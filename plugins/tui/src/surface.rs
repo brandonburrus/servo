@@ -151,7 +151,7 @@ impl Drop for Raised<'_> {
 
 /// Takes down what a command has up once the command waits for it no longer, however that
 /// came about: answered, cancelled, or in a panic.
-struct Down<'a>(&'a Shared);
+struct Down<'a>(&'a Board);
 
 impl Drop for Down<'_> {
     fn drop(&mut self) {
@@ -1135,7 +1135,7 @@ impl Shared {
     pub(crate) async fn wait_at<T>(&self, shown: Shown, answer: impl Future<Output = T>) -> T {
         // Declared first, so it goes last: what is up counts as abandoned once `answer`
         // has let go of its end of the channel.
-        let _down = Down(self);
+        let _down = Down(&self.board);
         self.app().show_modal(shown);
         self.ask_for_frame();
         answer.await

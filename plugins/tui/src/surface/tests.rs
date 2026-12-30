@@ -1097,7 +1097,6 @@ async fn what_comes_over_a_page_gives_it_back() {
     assert!(asks.as_mut().now_or_never().is_none());
     assert!(sees(&shared).contains("Sure?"));
     drop(asks);
-    shared.app().close_abandoned();
     assert!(!sees(&shared).contains("Sure?"));
     shared.app().hang_up();
     assert_eq!(first.next().await, None);
