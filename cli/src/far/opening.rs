@@ -314,6 +314,10 @@ impl Far {
         tokio::spawn(async move {
             // What cannot be read has no branch, as in a folder of this machine.
             let found = link.call(&ListBranches::new(cwd.clone())).await;
+            // One that is not heard of now is what it was.
+            if link.is_lost() {
+                return;
+            }
             let name = found.ok().and_then(|found| found.current);
             held(&branches).entry(cwd).or_default().name = name;
         });
