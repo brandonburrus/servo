@@ -1,0 +1,275 @@
+---
+title: Terminal
+description: "The tui and theme keys: what the terminal interface shows, its title line and status line, notifications, and the theme."
+order: 18
+---
+
+These keys of [config.json](/reference/configuration/config-json/) set how Servo looks and
+behaves in the terminal.
+
+Where a table has an **Applies** column, it says when a change reaches a running
+`servo`: after `/reload`, in the next session, or after a restart.
+
+## `tui`
+
+The `tui` block is shared by the terminal surface and the `servo run` stream.
+
+{/* config:tui */}
+
+| Key | User-only | Type | Default | Meaning | Applies |
+|---|---|---|---|---|---|
+| `bash_verbosity` | No | `description` \| `command` \| `output` | `"command"` | How much of a command block is shown by default. A failed command shows its output at every level. `servo run --bash-verbosity LEVEL` overrides it for one run. | next session |
+| `transcript_verbosity` | No | `full` \| `condensed` | `"condensed"` | How the interactive transcript groups work. In `condensed`, contiguous pure thoughts, working or succeeded commands, loaded skills, MCP tool calls, and the agents that were started or completed fold into one summary row, keeping the current action visible until the next arrives; `full` draws every block normally. Prose, notes, failures, and user turns always stay visible. | next session |
+| `submit_while_running` | Yes | `steer` \| `queue` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, which reads it at its next step; `queue` holds it for the next turn. `Ctrl+Enter` (or `Alt+Enter`) does the other one. Read when a session opens. | next session |
+| `editing_mode` | Yes | `default` \| `vim` | `"default"` | How keys edit the line in the prompt field. `vim` gives it an INSERT and a NORMAL mode, where plain characters are commands. Read when a session opens. | next session |
+| `diff_tint` | Yes | boolean | `true` | Whether `/diff` fills added and removed lines with a color. It does only where the terminal has full color. Read when a session opens. | next session |
+| `start` | Yes | `new` \| `sessions` | `"new"` | What `servo` with nothing after it opens: `new` starts a session, and `sessions` shows the list of sessions, where `Ctrl+N` starts one. It opens a new session when an option or a prompt comes with it. | next session |
+| `thinking_verbosity` | No | `line` \| `block` | `"line"` | How much of a thought shows while the model has it. `line` keeps to one row and shows the start of the thought's newest line; `block` shows the thought as it arrives, in at most half the height of the terminal. | after `/reload` |
+| `max_width` | Yes | any | `120` | The most columns the conversation takes, 60 or more. In a wider terminal it sits in the middle. `"full"` takes the whole width. A screen that a command opens, such as `/diff`, always takes the whole width. | after `/reload` |
+| `tips` | Yes | boolean | `true` | Whether a new session shows a tip above the prompt until the first message. | after `/reload` |
+| `motion` | Yes | boolean | `true` | Whether the terminal fades new text in and old news out, and keeps a short step on screen long enough to read. A terminal without 24-bit color never fades. | after `/reload` |
+| `tab_status` | Yes | boolean | `true` | Whether the terminal's tab shows the session's name and whether Servo works (`●`), needs you (`?`) or is done (`✓`), with the terminal's own progress bar where it has one. | after `/reload` |
+| `spelling` | Yes | boolean | `true` | Whether misspelled English words in a message are underlined while you write it. The check runs on your computer, and leaves out what looks like code. | after `/reload` |
+| `prompt_lights` | Yes | `none` \| `monotone` \| `rainbow` | `"monotone"` | The two lights that go around the border of the prompt. `monotone` gives them a trail of their own color while Servo works, `rainbow` one of many colors, and `none` leaves the border plain. They need 24-bit color. | after `/reload` |
+| `logo` | Yes | `moving` \| `still` \| `off` | `"moving"` | What a new session shows behind the empty conversation until the first message. `moving` is the Servo mark, swaying and turning. `still` is the mark in one pose. `off` is nothing. | after `/reload` |
+| `key_names` | Yes | `auto` \| `symbols` \| `words` | `"auto"` | How the terminal names the keys it teaches, in `/keybinds` and under the prompt. `symbols` draws Ctrl and Option as `⌃` and `⌥`, as in `⌃O`, and writes a key held with Shift in words. `words` writes `Ctrl+O`. `auto` is `symbols` on a Mac and `words` elsewhere. | after `/reload` |
+| `max_completions` | Yes | integer | `8` | The most options the list over the prompt shows at once while you type a command, a skill, or a file, up to 32. The rest scroll. `0` turns the list off. | after `/reload` |
+| `components.titleline.left` | No | any | `["{cwd} {branch}"]` | Templates at the left edge, such as `"{model}"`, or programs. | after `/reload` |
+| `components.titleline.center` | No | any | `[]` | Templates in the middle, or programs. | after `/reload` |
+| `components.titleline.right` | No | any | `["{context.percent} context", "{cost}"]` | Templates at the right edge, or programs. | after `/reload` |
+| `components.titleline.command` | Yes | string | none | The absolute path of a program that prints the whole line, in place of the three lists. | after `/reload` |
+| `components.titleline.args` | Yes | array of strings | none | The arguments of that program. | after `/reload` |
+| `components.titleline.refresh_s` | Yes | integer | none | The fewest seconds between two runs, 1 to 3600. 5 when left out. | after `/reload` |
+| `components.titleline.every_s` | Yes | integer | none | Run it again after this many seconds though nothing it reads has changed, 1 to 3600. | after `/reload` |
+| `components.titleline.timeout_s` | Yes | integer | none | The seconds after which a run is stopped, 1 to 30. 2 when left out. | after `/reload` |
+| `components.statusline.left` | No | any | `["{vim}", "{model}", "{effort}"]` | Templates at the left edge, such as `"{model}"`, or programs. | after `/reload` |
+| `components.statusline.center` | No | any | `[]` | Templates in the middle, or programs. | after `/reload` |
+| `components.statusline.right` | No | any | `["{hints}"]` | Templates at the right edge, or programs. | after `/reload` |
+| `components.statusline.command` | Yes | string | none | The absolute path of a program that prints the whole line, in place of the three lists. | after `/reload` |
+| `components.statusline.args` | Yes | array of strings | none | The arguments of that program. | after `/reload` |
+| `components.statusline.refresh_s` | Yes | integer | none | The fewest seconds between two runs, 1 to 3600. 5 when left out. | after `/reload` |
+| `components.statusline.every_s` | Yes | integer | none | Run it again after this many seconds though nothing it reads has changed, 1 to 3600. | after `/reload` |
+| `components.statusline.timeout_s` | Yes | integer | none | The seconds after which a run is stopped, 1 to 30. 2 when left out. | after `/reload` |
+| `notifications.method` | Yes | `auto` \| `bell` \| `off` | `"auto"` | How the terminal tells you while it is not in front. `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2, and rings the bell in any other; `bell` always rings the bell; `off` does nothing. | next session |
+| `notifications.on` | Yes | array of strings | `["needs_you", "error", "finished"]` | What you are told of: that something waits for your answer, that a turn failed or was stopped, or that the work is done. | next session |
+| `notifications.min_work_s` | Yes | integer | `30` | Seconds the work has to take for `finished` to tell you. Work in which an agent ran always does. | next session |
+| `notifications.detached` | Yes | `system` \| `off` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished. `system` shows a notification of the system, with `osascript` on macOS and `notify-send` on Linux; `off` shows none. | next session |
+| `disabled` | Yes | boolean | `false` | Turns off the `tui` plugin. Host-owned key stripped before the plugin reads its settings. | next session |
+| `hook_timeout_s` | Yes | integer | `5` | Seconds a hook may run before it is disabled for the session. | after `/reload` |
+
+{/* /config */}
+
+Core reads all of these but `disabled` and `hook_timeout_s`, and accepts them even in a
+build without the TUI plugin linked.
+`disabled` and `hook_timeout_s` are host-owned plugin keys and require the TUI
+plugin. An invalid value names the accepted ones. Unknown `tui` keys are errors
+naming the key. [Vim editing](/reference/configuration/keybinds/#vim-editing)
+lists what `"editing_mode": "vim"` adds.
+
+### Title line and status line
+
+`components` arranges the first and the last line of the terminal interface. These are
+the defaults:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "components": {
+      "titleline": {
+        "left": ["{cwd} {branch}"],
+        "center": [],
+        "right": ["{context.percent} context", "{cost}"]
+      },
+      "statusline": {
+        "left": ["{vim}", "{model}", "{effort}"],
+        "center": [],
+        "right": ["{hints}"]
+      }
+    }
+  }
+}
+```
+
+A list that you set replaces that list alone, and holds at most 8 entries. An entry is a
+template or a [program](#a-program-on-a-line). `/reload` applies a change.
+
+#### Templates
+
+A template is text with values in braces. `{{` writes a brace. A template whose values
+are all empty is left out with its text.
+
+| Value | Shows | Empty when |
+|---|---|---|
+| `{cwd}` | The session's folder, with your home folder as `~` | |
+| `{branch}` | `⤷` and the branch | The folder is on no branch |
+| `{title}` | The session's title, at most 40 cells | It has none yet |
+| `{session}` | The session's ID | No session is open |
+| `{vim}` | `INSERT` or `NORMAL` | Vim editing is off |
+| `{model}` | The model's name, after its provider's when two models you can use have the same name | No session is open |
+| `{model.id}` | The model as config writes it, such as `anthropic/claude-opus-5-6` | No session is open |
+| `{provider}` | The provider's name | No session is open |
+| `{effort}` | The reasoning effort, such as `High` | None is in force |
+| `{permission_mode}` | `All`, `Manual`, or `Auto` | |
+| `{context.percent}` | How full the context is. Amber from 80% | The window is not known, or no reply has come since the context changed |
+| `{context.used}`, `{context.window}` | Tokens in the context, and how many it can hold | Not known |
+| `{cost}` | What the session and its agents cost. Amber from 80% of a cost limit | A price is not known |
+| `{diff.added}`, `{diff.removed}`, `{diff.files}` | Lines added, lines removed, and files changed in the session | Nothing changed, or it is not known |
+| `{tokens.in}`, `{tokens.out}`, `{tokens.reasoning}` | The tokens of the last reply | None were reported |
+| `{jobs}`, `{agents}` | `2 jobs`, `1 agent` | None is running |
+| `{sandbox}` | `macOS sandbox`, `Linux sandbox`, or `No sandbox` | The session cannot say |
+| `{hints}` | The keys that work now. It has to be an entry of its own | |
+
+`{name:color}` sets the color: `bright`, `dim`, `faint`, `green`, `red`, `amber`, `blue`,
+or `cyan`, each in the tone of the [theme](/reference/configuration/themes/).
+
+When a line has too little room, entries are left out whole: the center first, then the
+right from its first entry, then the left from its last. The title line first shortens the
+last entry on its left, down to 40 cells, before it leaves out anything on the right.
+
+#### A program on a line
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "components": {
+      "titleline": { "right": [{ "command": "/usr/local/bin/git-state", "args": ["--short"] }] },
+      "statusline": { "command": "/usr/local/bin/my-status" }
+    }
+  }
+}
+```
+
+An entry that is an object runs a program and shows the first line it prints. With `command`
+in place of the three lists, one program prints the whole line. The two lines run at most 4
+programs together. Only user config can name one.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `command` | | The absolute path. It runs with no shell, in the session's folder, outside the sandbox. |
+| `args` | `[]` | Its arguments. |
+| `refresh_s` | `5` | The fewest seconds between two runs, 1 to 3600. |
+| `every_s` | | Also run it after this many seconds when nothing changed, 1 to 3600. |
+| `timeout_s` | `2` | The seconds after which a run is stopped, 1 to 30. |
+
+It reads the values from its environment. The name is `SERVO_LINE_` and the value's name in
+capitals, with `_` for `.`: `SERVO_LINE_CONTEXT_PERCENT`, `SERVO_LINE_DIFF_ADDED`. Numbers have no
+unit, and what is not known is an empty string.
+
+| Variable | Differs from the template |
+|---|---|
+| `SERVO_LINE_CWD` | The whole path |
+| `SERVO_LINE_COST` | Dollars with four decimals and no `$` |
+| `SERVO_LINE_SANDBOX` | `macOS`, `Linux`, or `none` |
+| `SERVO_LINE_ROW` | `titleline` or `statusline` |
+| `SERVO_LINE_COLUMNS` | The width of the line |
+| `SERVO_LINE_BUSY` | `1` while a turn runs, else `0` |
+
+Of Servo's own environment it gets only `PATH`, `HOME`, `USER`, `TZ`, the locale, and the
+temporary folder, so no key reaches it.
+
+It prints UTF-8, of which 200 characters are shown, or 500 for a whole line. The 16 basic ANSI
+colors and bold work, and every other escape sequence is dropped. A run that fails leaves the
+last good line. After three failures in a row the program is off until `/reload`, a warning
+says why, and a whole line shows its default.
+
+### Notifications
+
+`notifications` says how Servo tells you that a session wants you while you look elsewhere. It
+is user-only.
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": {
+    "notifications": {
+      "method": "auto",
+      "on": ["needs_you", "error", "finished"],
+      "min_work_s": 30,
+      "detached": "system"
+    }
+  }
+}
+```
+
+The title is that of the session, or `Servo` when it has none. The text is one of these lines,
+and never quotes the conversation:
+
+| Line | In `on` | When |
+|---|---|---|
+| `Needs you: permission` | `needs_you` | A command of the session or of an agent waits for your permission. |
+| `Needs you: question` | `needs_you` | The model asks you something. |
+| `Needs you: keychain` | `needs_you` | The OS keychain waits to be unlocked. |
+| `Needs you: Auto-Merge is paused` | `needs_you` | [Auto-Merge](/docs/use/auto-merge/) does nothing more until you have looked. |
+| `Needs you: the goal needs input` | `needs_you` | A [goal](/docs/use/goals/) waits for your answer. |
+| `Stopped: error` | `error` | A turn failed, or a limit or a failed hook stopped it. |
+| `Finished in 4m 12s` | `finished` | The work is done, when it took at least `min_work_s` seconds or an agent worked. |
+| `Auto-Merge merged a pull request` | `finished` | It is merged, after your yes or by itself. |
+
+A session is finished once no turn, agent, or `wake` is left, so agents that work side by
+side give one notification at the end. An empty `on` turns every notification off, including the
+lines about other sessions.
+
+Two notifications of a session are at least 5 seconds apart. What happens in between becomes one,
+which names what needs you if anything does.
+
+#### While a terminal shows the session
+
+That terminal tells you, and only while it is not in front. With `"method": "auto"` it does what
+the terminal is known to support:
+
+| Terminal | What you get |
+|---|---|
+| Ghostty, kitty, WezTerm | A notification with the title and the text |
+| iTerm2 | A notification on one line |
+| tmux, or any other | The terminal bell |
+
+`"bell"` rings the bell in every terminal, and `"off"` does nothing. Servo recognizes a terminal
+by `TERM` and `TERM_PROGRAM`. Over SSH most systems pass on only `TERM`, which is enough for
+Ghostty and kitty.
+
+Servo asks the terminal to report when it comes to the front and when it leaves. Not every
+terminal does, so in any other than those four Servo takes you to be away after 30 seconds
+without a key, until a report arrives.
+
+#### While no terminal shows the session
+
+With `"detached": "system"`, the default, you get a notification of the system: with `osascript`
+on macOS, where it appears under the name Script Editor, and with `notify-send` on a Linux
+desktop. `"off"` shows none. Other open Servo terminals show a line about the session with either
+value.
+
+## `theme`
+
+A string, the name of the theme Servo draws with, or an object with one for a dark
+terminal and one for a light one. It is user-only, so a project
+`.servo.json` that sets it is refused with the standard error naming the file
+and key.
+
+```jsonc title="~/.servo/config.json"
+{ "theme": "light" }
+```
+
+| Value | Meaning |
+|---|---|
+| `auto` | The default: `dark` or `light`, whichever the terminal's background is. |
+| `{ "dark": <name>, "light": <name> }` | The same with two themes you name. A side you leave out is `dark` or `light`. |
+| `dark`, `light`, `dark-high-contrast`, `light-high-contrast`, `ansi` | One theme on every background. |
+| any other name | The theme file `~/.servo/themes/<name>.json` (`$SERVO_HOME/themes/<name>.json` when `SERVO_HOME` is set). |
+
+A name is lower-case letters, digits, `-`, and `_`, starts with a letter or
+digit, and is at most 64 characters. The `SERVO_THEME` environment variable
+overrides the file, and `-c theme=<name>` overrides both. A name that matches no
+built-in theme and no readable file is a configuration error that lists the
+themes available.
+
+Servo reads the theme once at startup, so `servo config set theme <name>`
+reports `Applies: restart`. `/theme` applies a theme to the running terminal
+interface and saves the key. Themes, the theme file format, and what a theme
+looks like on a terminal with 16 colors are on the
+[Themes](/reference/configuration/themes/) page.
+
+## Related
+
+- [config.json](/reference/configuration/config-json/)
+- [`tui` plugin](/reference/built-in-plugins/tui/)
+- [Keybinds](/reference/configuration/keybinds/)
+- [Themes](/reference/configuration/themes/)
