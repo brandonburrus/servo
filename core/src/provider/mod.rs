@@ -25,7 +25,7 @@ use futures::future::{BoxFuture, Shared};
 use futures::stream::{BoxStream, StreamExt};
 use servo_agent_sdk::{
     ContentPart, DecisionFactory, Error, ListedModel, ModelDelta, ModelListFormat, ModelOffers,
-    Provider, ProviderEndpoint, ProviderError, ProviderFactory, ProviderOpaque, Result,
+    OwnChoice, Provider, ProviderEndpoint, ProviderError, ProviderFactory, ProviderOpaque, Result,
     SecretError, SecretStore, SecretValue,
 };
 
@@ -35,6 +35,7 @@ use crate::config::{
     SYSTEMONE_API,
 };
 use crate::decision::{Judge, JudgeKind};
+use crate::own_model::OwnServed;
 use crate::plugins::RedactionBoundary;
 use crate::retry::RetryPolicy;
 use crate::session::{
@@ -1422,6 +1423,51 @@ impl Providers for ConfiguredProviders {
 
     fn offers(&self, asked: OffersAsked) -> BoxFuture<'_, Result<ModelOffers>> {
         Box::pin(self.offer(asked))
+    }
+
+    fn home(&self) -> Option<std::path::PathBuf> {
+        ConfiguredProviders::home(self)
+    }
+
+    fn own_model(&self, choice: &OwnChoice) -> Result<OwnServed> {
+        let model = match choice {
+            OwnChoice::Named(spec) => {
+                let resolved = self.config.resolve_again(spec, &self.env, "the setting");
+                resolved
+                    .map_err(|error| Error::Invalid(error.to_string()))?
+                    .0
+            }
+            OwnChoice::Beside(session) => {
+                let of = ResolvedModel {
+                    provider: session.provider.clone(),
+                    id: session.model.clone(),
+                };
+                self.config.beside(of, &self.env)
+            }
+            _ => return Err(Error::Invalid("this model cannot be chosen".to_owned())),
+        };
+        if self.decides(&model) {
+            return Err(Error::Invalid(format!(
+                "{}/{} is a decision model, which cannot write",
+                model.provider, model.id
+            )));
+        }
+        // Without what a project adds to the requests of a provider, as for the reviewer.
+        let as_owner = ReviewerModel {
+            model: model.clone(),
+            chosen_by: String::new(),
+            stands_in_for: None,
+        };
+        let endpoint = self
+            .config
+            .resolve_reviewer(&as_owner, &self.env)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        Ok(OwnServed {
+            price: self.config.price_table().get(&model.provider, &model.id),
+            structured: self.config.structured_output(&model) == Some(true),
+            home: ConfiguredProviders::home(self),
+            served: self.lazy_side_model(model, endpoint)?,
+        })
     }
 
     fn summarizer_window(&self) -> Option<u64> {

@@ -498,6 +498,7 @@ impl Fold {
                 msg_id,
                 content,
                 typed,
+                keyed: _,
                 steered,
                 queue_id,
             } => {
@@ -849,6 +850,7 @@ impl Fold {
                 answer,
                 by,
                 reason,
+                keyed: _,
             } => {
                 if let Some((order, _)) = self.permissions.remove(permission_id) {
                     self.change(order, |block| {

@@ -811,6 +811,7 @@ impl<'a> Observation<'a> {
                 answer,
                 by,
                 reason,
+                keyed: _,
             } => new("permission.resolved", LogLevel::Info)
                 .log("permission_id", permission_id.as_str())
                 .log("answer", answer.as_str())

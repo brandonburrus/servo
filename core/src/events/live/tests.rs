@@ -238,6 +238,7 @@ fn a_permission_question_waits_until_it_is_answered() {
     commit(
         &mut live,
         CommittedPayload::PermissionResolved {
+            keyed: Vec::new(),
             permission_id: PermissionId::new("per_1"),
             answer: PermissionDecision::Once,
             by: ApprovalBy::User,

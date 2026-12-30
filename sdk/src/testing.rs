@@ -194,8 +194,10 @@ impl Permissions {
         answer: PermissionAnswer,
     ) -> Result<Vec<CommittedPayload>> {
         self.check(id, &answer)?;
+        let mut typed = Vec::new();
         let (decision, reason, patterns) = match &answer {
-            PermissionAnswer::Deny { reason } => {
+            PermissionAnswer::Deny { reason, keyed } => {
+                typed.clone_from(keyed);
                 (PermissionDecision::Deny, reason.clone(), &[][..])
             }
             PermissionAnswer::Once => (PermissionDecision::Once, None, &[][..]),
@@ -209,6 +211,7 @@ impl Permissions {
             answer: decision,
             by: ApprovalBy::User,
             reason,
+            keyed: typed,
         }];
         for pattern in patterns {
             if decision == PermissionDecision::Always {
@@ -1049,6 +1052,7 @@ impl SessionDriver for FakeSession {
         // session records it, so a subscriber sees the prompt and a folded
         // transcript holds both sides of the conversation.
         self.commit(CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from(format!("msg-user-{}", turn_id.as_str())),
             content: vec![ContentPart::Text {

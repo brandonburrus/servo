@@ -216,6 +216,10 @@ pub struct Manifest {
     /// What the plugin keeps for a session that can go while the conversation stays.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extras: Vec<Extra>,
+    /// The plugin reads what was said in the owner's other sessions, which `servo plugin ls`
+    /// and `/plugin` say of it. It informs, and does not confine a plugin.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_sessions: bool,
 }
 
 /// Files a plugin keeps for a session, which the host may remove to free disk space.
@@ -348,6 +352,7 @@ impl Manifest {
             hook_timeout_s: None,
             narrow: Cow::Borrowed(&[]),
             extras: Vec::new(),
+            reads_sessions: false,
         }
     }
 
@@ -374,6 +379,13 @@ impl Manifest {
     #[must_use]
     pub fn with_narrow(mut self, narrow: &'static [NarrowRule]) -> Self {
         self.narrow = Cow::Borrowed(narrow);
+        self
+    }
+
+    /// The same manifest, of a plugin that reads the owner's other sessions.
+    #[must_use]
+    pub fn with_reads_sessions(mut self) -> Self {
+        self.reads_sessions = true;
         self
     }
 

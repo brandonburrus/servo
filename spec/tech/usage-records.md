@@ -157,7 +157,7 @@ One line for each session in `<servo home>/usage/kept.jsonl`, mode `0600`, which
 - **Every try has its own entry**, because a price can depend on the size of one request, and prices are applied
   [when a report is made](config.md).
 - **What a fork copied is left out**, as in every report. The session it was copied from has it.
-- **A probe has a line without `session`, `folder`, and `root`**, and its requests the purpose `probe`. It
+- **What belongs to no session has a line without `session`, `folder`, and `root`**: the requests of [reflection](reflection.md), with the purpose `reflection`, and a probe, with the purpose `probe`. A probe
   hangs up after the first words, so they are estimates.
 
 ### When it is written

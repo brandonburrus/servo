@@ -17,7 +17,8 @@ use servo_agent_sdk::{
 
 use crate::command::MemoryCommand;
 use crate::page::{ToApprove, Waits};
-use crate::settings::{Approve, Raw};
+use crate::serves::Serves;
+use crate::settings::Raw;
 use crate::slash::MemorySlash;
 use crate::state::Sessions;
 use crate::store::Store;
@@ -32,6 +33,7 @@ mod note;
 mod page;
 mod pages;
 mod remind;
+mod serves;
 mod settings;
 mod shell;
 mod slash;
@@ -94,13 +96,17 @@ impl Plugin for MemoryPlugin {
         let memory = Arc::new(Memory {
             store: Store::new(home, Some(project)),
             sessions: Sessions::default(),
-            approve: settings.approve == Approve::Model,
+            approve: settings.approve.models(),
             waiting: Waits::default(),
         });
         memory.waiting.count(&memory.store);
         registry.slash_command(Arc::new(MemorySlash::On(Arc::clone(&memory))));
         registry.prompt_adornment(Arc::new(ToApprove(Arc::clone(&memory))));
         registry.command(Arc::new(MemoryCommand(Arc::clone(&memory))));
+        registry.memory_store(Arc::new(Serves {
+            memory: Arc::clone(&memory),
+            approve: settings.approve.reflections(),
+        }));
         registry.opening_text(Arc::new(Opening(Arc::clone(&memory))));
         if settings.remind {
             let reminds = Arc::new(remind::Reminds(Arc::clone(&memory)));

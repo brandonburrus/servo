@@ -36,6 +36,8 @@ pub(crate) struct Handle {
     pub(crate) busy: AtomicBool,
     /// The plugin whose hooks the session has turned off, if any.
     pub(crate) hooks_off: Mutex<Option<String>>,
+    /// The events that were logged, each with its kind.
+    pub(crate) logged: Mutex<Vec<(String, serde_json::Value)>>,
 }
 
 #[async_trait]
@@ -67,6 +69,11 @@ impl SessionRef for Handle {
 
 #[async_trait]
 impl SessionOps for Handle {
+    fn log_event(&self, _: &str, kind: &str, data: serde_json::Value) -> Result<()> {
+        self.logged.lock().unwrap().push((kind.to_owned(), data));
+        Ok(())
+    }
+
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid("not here".to_owned()))
     }
@@ -361,6 +368,7 @@ impl Project {
             cwd: Mutex::new(root.clone()),
             busy: AtomicBool::new(false),
             hooks_off: Mutex::new(None),
+            logged: Mutex::default(),
         });
         let state = SessionState::new();
         if shape.dir {

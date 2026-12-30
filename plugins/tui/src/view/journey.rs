@@ -52,6 +52,7 @@ fn delta(app: &mut App, reasoning: Option<&str>, text: Option<&str>, call: Optio
 
 fn said(n: usize, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from(format!("u{n}")),
         content: vec![ContentPart::Text {

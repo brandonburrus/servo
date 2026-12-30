@@ -207,12 +207,13 @@ and a time limit does not run out on a question that is on the screen.
 
 - **`Ctrl+X`** stops a running session. It asks first. The one that is open in
   this terminal ends with `/quit`, and the screen says so.
+- **`x`** [deletes](session-library.md#deleting) a session that does not run. It asks first.
 - **`Ctrl+K`** opens a list with the rest: stop, all projects, rename, and mark as seen. The features that archive, export,
   keep, and [delete](session-library.md#deleting) sessions add their own entries. What does not fit the
   session's state is left out.
 
 The keys are a `sessions` context in the keybinds file, where a plain letter can be bound. The actions
-keep a `Ctrl` key by default, so that they work in a search too.
+have a `Ctrl` key by default, so that they work in a search too, except `x`, which is text there.
 
 ## How it knows
 

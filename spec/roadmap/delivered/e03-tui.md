@@ -163,6 +163,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S582** — Switch to a session chosen in the screen, and bring unsent text back with its session after any switch.
   - [x] **S583** — Preview a session without changing it, and from there send it a message, answer its question, and approve its command, never with a part of the command out of view.
   - [x] **S584** — Start a session in the background from the screen, in this folder or another, and open the screen from plain `servo` when `tui.start` says so.
+  - [x] **S1031** — Delete a session with `x`, after a question on one line when there is nothing to weigh, with the cursor on the next one ([spec](../../tech/session-library.md#deleting)).
 - [x] **F155 — Configurable title line and status line** (M12) (P3) ([spec](../../tech/title-and-status-rows.md))
   - [x] **S706** — Lay out the title line and the status line from `tui.components.titleline` and `tui.components.statusline`, each with `left`, `center`, and `right` lists of templates such as `{context.percent} context`.
   - [x] **S707** — Give templates the session, its title and models, the context, the sandbox, the jobs and agents, the permission mode, and the vim mode, each empty when there is nothing to show.

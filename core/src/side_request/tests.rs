@@ -17,13 +17,13 @@ use crate::events::Emitter;
 use crate::session::{ModelChoice, ResolvedProvider};
 
 /// One scripted attempt: the request is refused, or the stream says these.
-enum Attempt {
+pub(crate) enum Attempt {
     Refused(Error),
     Says(Vec<Result<ModelDelta>>),
     Never,
 }
 
-struct Scripted {
+pub(crate) struct Scripted {
     attempts: Mutex<VecDeque<Attempt>>,
     asked: Mutex<Vec<ModelRequest>>,
     cancelled: Arc<AtomicBool>,
@@ -32,7 +32,7 @@ struct Scripted {
 }
 
 impl Scripted {
-    fn new(attempts: impl IntoIterator<Item = Attempt>) -> Arc<Self> {
+    pub(crate) fn new(attempts: impl IntoIterator<Item = Attempt>) -> Arc<Self> {
         Arc::new(Self {
             attempts: Mutex::new(attempts.into_iter().collect()),
             asked: Mutex::new(Vec::new()),
@@ -41,7 +41,7 @@ impl Scripted {
         })
     }
 
-    fn asked(&self) -> Vec<ModelRequest> {
+    pub(crate) fn asked(&self) -> Vec<ModelRequest> {
         self.asked.lock().unwrap().clone()
     }
 }
@@ -143,7 +143,7 @@ impl EventSink for Log {
     }
 }
 
-struct Hides;
+pub(crate) struct Hides;
 
 impl servo_agent_sdk::Redactor for Hides {
     fn id(&self) -> &str {
@@ -169,11 +169,11 @@ fn finish(reason: &str) -> Result<ModelDelta> {
     })
 }
 
-fn says(said: &str, reason: &str) -> Attempt {
+pub(crate) fn says(said: &str, reason: &str) -> Attempt {
     Attempt::Says(vec![text(said), finish(reason)])
 }
 
-fn unavailable() -> Attempt {
+pub(crate) fn unavailable() -> Attempt {
     Attempt::Refused(Error::Connect("connection refused".to_owned()))
 }
 
