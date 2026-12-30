@@ -29212,9 +29212,10 @@ extension Servo.Open: SessionCall, AgentCall {
     public typealias AgentReply = Servo.Moment
 }
 
-extension Servo.ReadOutput: SessionCall {
+extension Servo.ReadOutput: SessionCall, AgentCall {
     public static let method = "output.read"
     public typealias Reply = Servo.OutputPart
+    public typealias AgentReply = Servo.OutputPart
 }
 
 extension Servo.ActOnPage: SessionCall {

@@ -93,7 +93,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.view?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
-      changes: () => place.toTab("Changes"), files: () => place.toTab("Files"),
+      changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
       find: () => findText(place.view), "find-next": () => place.view?.find.go(1), "find-previous": () => place.view?.find.go(-1),
