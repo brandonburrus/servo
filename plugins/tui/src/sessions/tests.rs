@@ -15,6 +15,7 @@ use crate::view::View;
 mod archiving;
 mod compose;
 mod deleting;
+mod elsewhere;
 mod preview;
 mod searching;
 

@@ -10,15 +10,15 @@ use servo_agent_core::connection::{Client, RemoteSession};
 use servo_agent_sdk::protocol::PermissionMode;
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
 use servo_agent_sdk::protocol::rpc::{
-    Answers, ListBranches, Need, OpenSession, OpenedSession, StartSession, TrustAnswer, TrustNeed,
-    Which,
+    Answers, ListBranches, Need, OpenSession, OpenedSession, StartSession, TrustAnswer,
+    TrustFolder, TrustNeed, Which,
 };
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, ModelNames, Opened,
     Placed, Presentation, PromptAdornment, Reconnected, Result, ResumeOpts, ResumeTarget,
-    SessionControl, SessionDriver as _, SessionHandle, SessionId, SessionOps as _, SessionRef as _,
-    SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupQuestion, StartupStep,
-    StatusContribution, Warning, display_safe,
+    SessionControl, SessionDriver as _, SessionHandle, SessionId, SessionLibrary as _,
+    SessionOps as _, SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer,
+    StartupQuestion, StartupStep, StatusContribution, Warning, display_safe,
 };
 use tokio::io::DuplexStream;
 
@@ -68,6 +68,8 @@ pub(super) struct Far {
     first: Mutex<First>,
     /// What the owner said of the project, for the next session in it.
     trust: Mutex<Option<TrustAnswer>>,
+    /// What was asked last about the project of a session that was picked from the list.
+    picked: Mutex<Option<TrustNeed>>,
     open: OpenHere,
     branches: Arc<Mutex<HashMap<PathBuf, Branch>>>,
     own: Own,
@@ -80,16 +82,18 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Far {
-    /// Opens `asked` first, as `terminal` says.
+    /// Opens `asked` first, as `terminal` says, unless the person is to pick a session.
     pub(super) fn new(
         link: Link,
         machine: &str,
-        asked: OpenSession,
+        asked: Option<OpenSession>,
         terminal: &TerminalArgs,
     ) -> Self {
-        let stored = matches!(asked.which, Which::Id(_));
+        let stored = asked
+            .iter()
+            .any(|asked| matches!(asked.which, Which::Id(_)));
         let first = First {
-            asked: Some(asked),
+            asked,
             name: terminal.name.clone(),
             mode: terminal.permissions.filter(|_| stored),
             ..First::default()
@@ -99,6 +103,7 @@ impl Far {
             machine: machine.to_owned(),
             first: Mutex::new(first),
             trust: Mutex::default(),
+            picked: Mutex::default(),
             open: OpenHere::default(),
             branches: Arc::default(),
             own: Own::default(),
@@ -124,6 +129,34 @@ impl Far {
         Arc::clone(&self.link)
     }
 
+    /// The folder that the session on screen works in.
+    pub(super) fn folder(&self) -> Option<PathBuf> {
+        self.open.newest().and_then(|session| session.cwd())
+    }
+
+    pub(super) fn link(&self) -> Arc<Link> {
+        self.link.now()
+    }
+
+    /// Connect again without asking anybody for anything.
+    pub(super) async fn connects_quietly(&self) -> Result<()> {
+        let machine = &self.machine;
+        match ssh::connect_again(machine, false).await {
+            Ok(Again::Connected(link)) => {
+                self.link.is(link);
+                Ok(())
+            }
+            Ok(Again::NotYet) => Err(Error::Other(format!(
+                "Lost the connection to {machine}. Trying again"
+            ))),
+            Ok(Again::Asks) => Err(Error::Other(format!(
+                "Lost the connection to {machine}. Leave, and run servo --on {machine} to give SSH \
+                 your passphrase"
+            ))),
+            Err(fail) => Err(failed(fail)),
+        }
+    }
+
     /// Open what was asked for first, or say what has to be asked about it.
     async fn open_first(&self) -> Result<Option<TrustNeed>> {
         let asked = held(&self.first).asked.clone();
@@ -146,7 +179,7 @@ impl Far {
         }
     }
 
-    fn answers(&self) -> Answers {
+    pub(super) fn answers(&self) -> Answers {
         Answers::default().with_trust(held(&self.trust).clone())
     }
 
@@ -160,7 +193,7 @@ impl Far {
     }
 
     /// Why a session was not opened, and what its owner can do about it there.
-    fn refused(&self, need: &Need, which: &Which) -> Error {
+    pub(super) fn refused(&self, need: &Need, which: &Which) -> Error {
         let machine = &self.machine;
         let session = match which {
             Which::Id(id) => format!("session {id}"),
@@ -316,8 +349,7 @@ impl Sessions for Far {
         if let Some(first) = self.first().await? {
             return Ok(first);
         }
-        let folder = self.open.newest().and_then(|session| session.cwd());
-        let new = StartSession::new(folder.unwrap_or_default())
+        let new = StartSession::new(self.folder().unwrap_or_default())
             .with_model(opts.model)
             .with_effort(opts.open.effort)
             .with_worktree(opts.worktree);
@@ -349,8 +381,9 @@ impl Sessions for Far {
         Ok(opened)
     }
 
+    /// All of them, since the one who asks looks for a name.
     async fn list(&self, _: ListFilter) -> Result<Listing> {
-        Err(self.not_here("its sessions cannot be listed"))
+        Ok(self.stored().await?.listing)
     }
 
     async fn fork(&self, _: ForkOpts) -> Result<Forked> {
@@ -414,7 +447,25 @@ impl SessionControl for Far {
         })
     }
 
+    async fn startup_in(&self, dir: &Path) -> Result<StartupStep> {
+        let settled = self.link().call(&TrustFolder::new(dir.to_owned())).await?;
+        *held(&self.picked) = settled.needs.clone();
+        Ok(match settled.needs {
+            Some(need) => StartupStep::Ask(question(&need)),
+            None => StartupStep::ready(StartupAnswer::proceed()),
+        })
+    }
+
     async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
+        let picked = held(&self.picked).take();
+        if let Some(need) = picked {
+            if !accept && !need.opens_without {
+                return Ok(StartupAnswer::stop());
+            }
+            // It is said when the session is opened, which is what the answer is for.
+            *held(&self.trust) = Some(TrustAnswer::new(accept, need.digest));
+            return Ok(StartupAnswer::proceed());
+        }
         let Some(need) = held(&self.first).needs.take() else {
             return Ok(StartupAnswer::proceed());
         };
@@ -528,4 +579,4 @@ impl SessionSurfaces for Far {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -179,9 +179,9 @@ fn a_command_that_would_act_on_this_machine_says_so() {
         .zip(&kept)
         .map(|(now, was)| Arc::ptr_eq(now, was))
         .collect();
-    assert_eq!(same, [true, false, false, false]);
-    assert!(commands[1..].iter().all(|command| command.is_for_surface()));
-    assert_eq!(commands[1].summary(), "sessions, as ever");
+    assert_eq!(same, [true, true, false, false]);
+    assert!(commands[2..].iter().all(|command| command.is_for_surface()));
+    assert_eq!(commands[2].summary(), "provider");
 }
 
 /// A command that is only a name.

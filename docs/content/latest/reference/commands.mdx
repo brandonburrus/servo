@@ -16,7 +16,7 @@ through the interactive terminal session surface.
 |---|---|
 | `-c <key>=<value>` | Set a config key for this invocation only; repeatable, and placed before the command. Never written to a file. See [one-run overrides](/reference/commands/config/#one-run-overrides-with--c). |
 | `--cwd <dir>` | Run as if Servo had been started in `<dir>`. See [Run in another folder](#run-in-another-folder). |
-| `--on <machine>` | With no command, open a session on another machine over SSH. Needs `-r` or `--cwd`. See [Open a session on another machine](#open-a-session-on-another-machine). |
+| `--on <machine>` | With no command, open the list of sessions on another machine over SSH, or one of them with `-r` or `--cwd`. See [Open a session on another machine](#open-a-session-on-another-machine). |
 | `-r`, `--resume [<session>]` | With no command, open a session that is running or saved in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, a session running in this checkout or [another worktree](/reference/commands/session/#which-sessions-are-here) of the repository, else the latest one you started. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
 | `-s`, `--sessions` | With no command, open the list of sessions instead of a new one. Only `--cwd` and `-c` go with it. See [Open the list of sessions](#open-the-list-of-sessions). |
 | `-p`, `--prompt <text>` | With no command, open the terminal and send `<text>` as if you had typed it there. See [Open with a first message](#open-with-a-first-message). |
@@ -148,6 +148,7 @@ back to normal. From a `bash` call in a session it is refused.
 ## Open a session on another machine
 
 ```sh
+servo --on mini                         # the list of sessions there
 servo --on mini -r                      # the latest session there
 servo --on mini -r "login test"         # one by its id or title
 servo --on mini --cwd ~/code/app        # a new one in that folder
@@ -162,7 +163,7 @@ machines. See [Working on Another Machine](/docs/use/ssh/) for what happens wher
   as they do without `--on`. `--attach` takes files of this machine.
 - `-c` takes only `theme` and `tui` keys, since every other setting is the other machine's.
 
-It exits `2` with `--fork`, `--agent`, `--read-only`, `--simple`, `--sessions`, or a command after it, and
+It exits `2` with `--fork`, `--agent`, `--read-only`, `--simple`, or a command after it, and
 `1` when the machine cannot be reached, has no Servo, has one that this one cannot attach to, or
 has no session to resume.
 

@@ -59,14 +59,14 @@ use servo_agent_sdk::protocol::rpc::{
     ListFolders, ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts,
     ListProviders, ListPulls, ListReviewers, ListSessions, ListSettings, ListWorkspaces,
     MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
-    PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
-    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadSessionBlob,
-    ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider,
-    RenameSession, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
-    SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub,
-    SignOutOfMcp, StartFromPull, StopSession, SwitchBranch, TakeFork, TellOwner, TestProvider,
-    TrustFolder, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent,
-    WriteFile,
+    PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadEvents,
+    ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession,
+    ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage,
+    RemoveProvider, RenameSession, RunDoctor, SaveMcpServer, SearchSessions, SeeSession,
+    SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub, SignInToMcp,
+    SignOutOfGitHub, SignOutOfMcp, StartFromPull, StopSession, SwitchBranch, TakeFork, TellOwner,
+    TestProvider, TrustFolder, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
+    WriteAgent, WriteFile,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -361,6 +361,7 @@ impl App {
             ReadSession::METHOD => self.run(id, params, |app, asked: ReadSession| async move {
                 app.reading.page(asked).await.map_err(refusal)
             }),
+            ReadEvents::METHOD => self.run(id, params, keeping::events),
             ReadSessionBlob::METHOD => {
                 self.run(id, params, |app, asked: ReadSessionBlob| async move {
                     app.reading.blob(asked).await.map_err(refusal)

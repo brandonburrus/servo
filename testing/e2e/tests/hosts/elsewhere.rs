@@ -117,7 +117,9 @@ fn a_connection_that_is_lost_is_made_again() {
     both.cut("ssh: connect to host mini port 22: Operation timed out\n");
     terminal.wait_for(lost);
     // What is typed stays, and `Enter` only hurries the next try.
-    terminal.type_at("two\r");
+    terminal.type_at("two");
+    terminal.wait_for("two");
+    terminal.type_at("\r");
     terminal.wait_for("Trying again in");
     assert!(terminal.text().contains("two"), "{}", terminal.text());
     both.connects_again();
@@ -144,11 +146,11 @@ fn a_connection_that_is_lost_is_made_again() {
     terminal.type_at("/detach\r");
     assert_eq!(terminal.wait_for_exit(), 0);
     let said = terminal.last_words();
-    let again = format!(
-        "Detached. Come back with: servo --on mini -r {}",
-        host.session
+    let again = format!("servo --on mini -r {}", host.session);
+    assert!(
+        said.contains("Detached. Come back with:") && said.contains(&again),
+        "{said}"
     );
-    assert!(said.contains(&again), "{said}");
     both.mini.stop_all();
 }
 
@@ -185,4 +187,51 @@ fn a_machine_that_cannot_be_used_says_why_before_anything_is_drawn() {
     let mut terminal = both.open(&mock, &[]);
     assert_eq!(terminal.wait_for_exit(), 2);
     terminal.wait_for("--on mini needs a session or a folder");
+}
+
+#[test]
+fn the_sessions_there_are_listed_opened_and_printed_here() {
+    let both = Both::new();
+    let mock = Mock::start(vec![says("Tidied."), says("Swept.")]);
+    let mut terminal = both.open(&mock, &["--cwd", "app"]);
+    terminal.wait_until_ready();
+    terminal.type_at("tidy the shed\r");
+    terminal.wait_for("Tidied.");
+    terminal.wait_until_idle();
+    let id = both.mini.host().session;
+    terminal.type_at("/detach\r");
+    assert_eq!(terminal.wait_for_exit(), 0);
+
+    let mut list = both.open(&mock, &[]);
+    list.wait_for("Sessions on mini");
+    list.wait_for("tidy the shed");
+    list.wait_for("mini:~/app");
+    // It connects again by itself with no session on screen either.
+    both.cut("ssh: connect to host mini port 22: Operation timed out\n");
+    list.wait_for("Lost the connection to mini. Trying again");
+    both.connects_again();
+    list.until("came back", |text| !text.contains("Lost the connection"));
+    list.type_at("\r");
+    list.wait_for("Tidied.");
+    list.wait_until_ready();
+    list.type_at("/sessions\r");
+    list.wait_for("Sessions on mini");
+    list.wait_for("Open in this terminal");
+    list.type_at("\u{e}");
+    list.wait_for("What should it do?");
+    list.type_at("sweep it\r");
+    list.wait_for("Started sweep it");
+    list.type_at("\u{1b}");
+    list.wait_until_ready();
+    list.type_at("/detach\r");
+    assert_eq!(list.wait_for_exit(), 0);
+    assert!(both.here.never_had_a_host());
+    assert_eq!(both.mini.hosts().len(), 2);
+
+    let printed = both.run(&mock, &["session", "ls", "--json", "--on", "mini"]);
+    assert!(
+        printed.contains(id.as_str()) && printed.contains("sweep it"),
+        "{printed}"
+    );
+    both.mini.stop_all();
 }

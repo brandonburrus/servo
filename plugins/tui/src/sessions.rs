@@ -24,11 +24,11 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 use servo_agent_sdk::{
-    Deletion, Ended, Error, FoundSession, PickItem, Result, RunningSession, SearchItem, SessionId,
-    SessionMeta,
+    Deletion, Ended, Error, FoundSession, Machine, PickItem, Result, RunningSession, SearchItem,
+    SessionId, SessionMeta,
 };
 
-use crate::app::{App, notch, plain, shorten};
+use crate::app::{App, notch, plain, shorten_on};
 use crate::clicks::{Clicked, Clicks, Zone};
 use crate::input::Input;
 use crate::keymap::{Context, Key, KeyAction, Keymap};
@@ -243,6 +243,8 @@ impl Found {
 
 pub(crate) struct Saved {
     pub(crate) meta: SessionMeta,
+    /// The folder of its project, when only the machine that it is on can say it.
+    pub(crate) root: Option<PathBuf>,
     pub(crate) here: bool,
     pub(crate) archived: bool,
     pub(crate) kept: bool,
@@ -301,6 +303,7 @@ impl Screen {
         current: Option<SessionId>,
         drafts: Drafts,
     ) -> Self {
+        let is_first = current.is_none();
         Self {
             current,
             project,
@@ -310,7 +313,8 @@ impl Screen {
             searching: false,
             only: false,
             found: Found::default(),
-            everywhere: false,
+            // What is behind the list says which project is meant.
+            everywhere: app.machine.is_some() && is_first,
             rows: Vec::new(),
             picked: 0,
             first: Cell::default(),
@@ -332,6 +336,16 @@ impl Screen {
 
     pub(crate) fn project(&self) -> &Path {
         &self.project
+    }
+
+    /// The machine that the sessions are on, when it is not this one.
+    pub(crate) fn machine(&self) -> Option<&Arc<Machine>> {
+        self.look.machine()
+    }
+
+    /// `path` as the person knows it, on the machine that the sessions are on.
+    fn shorten(&self, path: &Path) -> String {
+        shorten_on(path, self.machine().map(|machine| &**machine))
     }
 
     pub(crate) fn mode(&self) -> Mode {
@@ -379,7 +393,7 @@ impl Screen {
     /// The folder of the session under the cursor, for the status row.
     pub(crate) fn folder(&self) -> String {
         if let Some(compose) = &self.compose {
-            return shorten(&compose.dir);
+            return self.shorten(&compose.dir);
         }
         if let Some(preview) = &self.preview {
             return preview.place.clone();
@@ -658,11 +672,31 @@ impl Screen {
 
     /// Write a new session in place of the list.
     fn composes(&mut self) {
-        // Where the terminal was opened, unless a session of another project is on screen.
-        let here = std::env::current_dir().ok();
-        let here = here.filter(|here| Project::of(&self.project).has(&here.to_string_lossy()));
-        let dir = here.unwrap_or_else(|| compose::main_of(&self.project));
+        let dir = match self.machine() {
+            // The folder of the session under the cursor is where the person looks at.
+            Some(_) => self.other_dir(),
+            // Where the terminal was opened, unless a session of another project is on screen.
+            None => {
+                let here = std::env::current_dir().ok();
+                let here =
+                    here.filter(|here| Project::of(&self.project).has(&here.to_string_lossy()));
+                here.unwrap_or_else(|| compose::main_of(&self.project))
+            }
+        };
         self.compose = Some(Compose::new(dir, &self.look, self.drafts.clone()));
+    }
+
+    /// The folder of a new session on another machine, where nothing here can look around: the
+    /// project of the session behind the list, or else of the one under the cursor.
+    fn other_dir(&self) -> PathBuf {
+        let cwd = match (&self.current, self.selected()) {
+            (None, Some(row)) => row.cwd.clone(),
+            _ => self.project.clone(),
+        };
+        let stored = self.stored.iter().flat_map(|stored| &stored.sessions);
+        let mut same = stored.filter(|saved| Path::new(&saved.meta.cwd) == cwd);
+        let root = same.find_map(|saved| saved.root.clone());
+        root.unwrap_or(cwd)
     }
 
     fn key_compose(&mut self, key: &KeyEvent) -> Outcome {
@@ -676,7 +710,10 @@ impl Screen {
             compose::Did::Back => self.compose = None,
             compose::Did::Refuse(why) => self.refuse(&why),
             compose::Did::Start(starting) => {
-                self.say(format!("Starting in {}", shorten(&starting.dir)));
+                self.say(format!(
+                    "Starting in {}",
+                    shorten_on(&starting.dir, self.look.machine().map(|it| &**it))
+                ));
                 return Outcome::Ask(Ask::Start(Box::new(starting)));
             }
         }
@@ -1167,7 +1204,9 @@ impl Screen {
             Told::Kept(_, Err(error)) => {
                 self.refuse(&format!("That could not be changed: {}", why(&error)));
             }
-            Told::Exported(Ok(path)) => self.say(exported(&path)),
+            Told::Exported(Ok(path)) => {
+                self.say(exported(&path, self.look.machine().map(|it| &**it)))
+            }
             Told::Exported(Err(error)) => {
                 self.refuse(&format!("It was not exported: {}", why(&error)));
             }
@@ -1268,11 +1307,13 @@ impl Screen {
     }
 }
 
-/// Where a session was written down, and what whoever shares it has to know.
-pub(crate) fn exported(path: &Path) -> String {
+/// Where a session was written down, which is on the `machine` that it is on, and what whoever shares it has to know.
+pub(crate) fn exported(path: &Path, machine: Option<&Machine>) -> String {
+    let on = machine.map(|machine| format!(" on {}", plain(&machine.name)));
     format!(
-        "Exported to {}. It can still hold secrets Servo doesn't know",
-        plain(&shorten(path))
+        "Exported to {}{}. It can still hold secrets Servo doesn't know",
+        plain(&shorten_on(path, machine)),
+        on.unwrap_or_default()
     )
 }
 

@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use servo_agent_core::host::{HostError, HostFiles, HostRecord, HostState};
+use servo_agent_sdk::protocol::rpc::{self, RunState};
 use servo_agent_sdk::{SessionId, SessionMeta, SessionStatus};
 
 use super::status_text;
@@ -68,9 +69,7 @@ impl Running {
     /// left when that was not in order.
     pub(super) fn status(&self, meta: &SessionMeta) -> &'static str {
         match self.of(&meta.id).map(|host| host.state) {
-            Some(HostState::Working) => "working",
-            Some(HostState::NeedsYou) => "needs you",
-            Some(HostState::Idle | HostState::Ending) => "idle",
+            Some(state) => said(state),
             None => match meta.status {
                 SessionStatus::Idle | SessionStatus::Active if self.hosted => "",
                 status => status_text(status),
@@ -131,6 +130,36 @@ pub(super) struct Now<'a> {
     line: Option<&'a str>,
     agents: u32,
     surfaces: u32,
+}
+
+impl<'a> Now<'a> {
+    /// What another machine says of a session that runs there.
+    pub(super) fn there(now: &'a rpc::Now) -> Self {
+        Self {
+            state: match now.state {
+                RunState::NeedsYou => HostState::NeedsYou,
+                RunState::Working => HostState::Working,
+                _ => HostState::Idle,
+            },
+            since: &now.since,
+            line: now.line.as_deref(),
+            agents: now.agents,
+            surfaces: now.surfaces,
+        }
+    }
+
+    pub(super) fn status(&self) -> &'static str {
+        said(self.state)
+    }
+}
+
+/// What a listing calls the state of a session that runs.
+fn said(state: HostState) -> &'static str {
+    match state {
+        HostState::Working => "working",
+        HostState::NeedsYou => "needs you",
+        HostState::Idle | HostState::Ending => "idle",
+    }
 }
 
 #[cfg(test)]
