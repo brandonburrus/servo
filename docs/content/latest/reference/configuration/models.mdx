@@ -239,8 +239,9 @@ host you did not configure.
   a conversation. `openrouter`, `opencode`, and `opencode-go` serve Jev too, and ask it
   over [`systemone`](/reference/configuration/provider-apis/#the-systemone-api) without `api_by_model`.
 - **`opencode-go` is the OpenCode Go subscription**, and `opencode` is billed by use.
-  OpenCode Go wants to know which session a request belongs to, so Servo sends the
-  session's ID in `x-opencode-session`. A value under `headers` replaces it.
+  Both use the session a request belongs to for routing and caching, so Servo sends the
+  session's ID in `x-opencode-session`. A fork sends the ID of the session it was forked
+  from, to use the same cache. A value under `headers` replaces it.
 - **`copilot` needs no key.** It uses the sign-in of the
   [Copilot CLI](/reference/built-in-plugins/copilot/), which has to be installed. A key the
   entry names is used in its place.
@@ -315,7 +316,7 @@ marked.
 | Mode | What Servo sends |
 |---|---|
 | `prefix` | Nothing extra. For providers that cache the longest shared prefix by themselves, which is most of them. |
-| `markers` | The same request with `cache_control` breakpoints on the system message, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude, directly or behind OpenRouter or LiteLLM. |
+| `markers` | The same request with `cache_control` breakpoints on the system message, the part of it that other worktrees share, the end of the previous request, and the last message. For providers that cache only where they are told to, such as Claude, directly or behind OpenRouter or LiteLLM. |
 | `none` | The same bytes as `prefix`, and none of the notices Servo prints when something invalidates the cache. For endpoints with no cache worth hearing about. |
 
 ```jsonc
@@ -342,7 +343,10 @@ document markers on system and user text, and do not say whether a tool result
 can carry one, so `markers` is opt-in on `chat_completions`.
 
 `caching.ttl` is how long the `messages` API keeps what a marker wrote: `"5m"` or
-`"1h"`. Left unset, Anthropic keeps it for five minutes. A write that lasts an hour
+`"1h"`. Left unset, Anthropic keeps it for five minutes, and Servo asks for an hour once it
+is likely to save money: at Anthropic itself, from the first pause of more than five minutes
+in a session with at least 20,000 input tokens. By then the cache is gone in any case. Agents
+stay with five minutes. Set `"5m"` to never ask for an hour. A write that lasts an hour
 costs more, and Servo counts it at twice the input price, which is what Anthropic charges. If
 your provider charges something else, set [`caching.write_per_mtok`](#cache-rates). `ttl` is refused on any other `api`, and `markers` on `responses`,
 `generate_content`, and `interactions`, which have none.

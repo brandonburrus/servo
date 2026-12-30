@@ -7325,6 +7325,10 @@ extension Servo {
                 /// The effort the request asked for, when one was in force.
                 public var reasoningEffort: Servo.ReasoningEffort?
                 public var reqId: Servo.ReqId
+                /// How many bytes of the system prompt were marked to be cached on their
+                /// own, since sessions in other folders send them too. Recorded only with
+                /// `cache_markers`.
+                public var sharedPrompt: Swift.UInt64?
                 public var systemPromptSha256: Servo.Sha256Hex
                 /// A digest of the conversation as sent: the system prompt, the tools,
                 /// every message, and which reasoning went back. A later request sends
@@ -7359,6 +7363,7 @@ extension Servo {
                     provider: Swift.String,
                     reasoningEffort: Servo.ReasoningEffort? = nil,
                     reqId: Servo.ReqId,
+                    sharedPrompt: Swift.UInt64? = nil,
                     systemPromptSha256: Servo.Sha256Hex,
                     thinkingDigest: Servo.Sha256Hex? = nil,
                     toolsBlob: Servo.BlobRef? = nil,
@@ -7385,6 +7390,7 @@ extension Servo {
                     self.provider = provider
                     self.reasoningEffort = reasoningEffort
                     self.reqId = reqId
+                    self.sharedPrompt = sharedPrompt
                     self.systemPromptSha256 = systemPromptSha256
                     self.thinkingDigest = thinkingDigest
                     self.toolsBlob = toolsBlob
@@ -7413,6 +7419,7 @@ extension Servo {
                     case provider
                     case reasoningEffort = "reasoning_effort"
                     case reqId = "req_id"
+                    case sharedPrompt = "shared_prompt"
                     case systemPromptSha256 = "system_prompt_sha256"
                     case thinkingDigest = "thinking_digest"
                     case toolsBlob = "tools_blob"
@@ -7442,6 +7449,7 @@ extension Servo {
                     provider = try box.decode(Swift.String.self, forKey: .provider)
                     reasoningEffort = try box.decodeIfPresent(Servo.ReasoningEffort.self, forKey: .reasoningEffort)
                     reqId = try box.decode(Servo.ReqId.self, forKey: .reqId)
+                    sharedPrompt = try box.decodeIfPresent(Swift.UInt64.self, forKey: .sharedPrompt)
                     systemPromptSha256 = try box.decode(Servo.Sha256Hex.self, forKey: .systemPromptSha256)
                     thinkingDigest = try box.decodeIfPresent(Servo.Sha256Hex.self, forKey: .thinkingDigest)
                     toolsBlob = try box.decodeIfPresent(Servo.BlobRef.self, forKey: .toolsBlob)
@@ -7471,6 +7479,7 @@ extension Servo {
                     try box.encode(provider, forKey: .provider)
                     try box.encodeIfPresent(reasoningEffort, forKey: .reasoningEffort)
                     try box.encode(reqId, forKey: .reqId)
+                    try box.encodeIfPresent(sharedPrompt, forKey: .sharedPrompt)
                     try box.encode(systemPromptSha256, forKey: .systemPromptSha256)
                     try box.encodeIfPresent(thinkingDigest, forKey: .thinkingDigest)
                     try box.encodeIfPresent(toolsBlob, forKey: .toolsBlob)
@@ -10816,6 +10825,8 @@ extension Servo {
     /// to show a person, not a reference a resume follows: a fork whose source is
     /// gone still resumes.
     public struct ForkedFrom: Codable, Hashable, Sendable {
+        /// The session the whole line of forks began with, when the source is a fork too.
+        public var first: Servo.SessionId?
         /// The `seq` of the last record copied from the source.
         public var seq: Swift.UInt64
         /// The session the fork was copied from.
@@ -10827,11 +10838,13 @@ extension Servo {
         public var workspace: Servo.ForkWorkspace?
 
         public init(
+            first: Servo.SessionId? = nil,
             seq: Swift.UInt64,
             sessionId: Servo.SessionId,
             turn: Swift.Int,
             workspace: Servo.ForkWorkspace? = nil
         ) {
+            self.first = first
             self.seq = seq
             self.sessionId = sessionId
             self.turn = turn
@@ -10839,6 +10852,7 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case first
             case seq
             case sessionId = "session_id"
             case turn

@@ -802,6 +802,7 @@ fn reasoning_events_record_the_effort_they_use() {
     handle.observe(
         &session(),
         &EventPayload::ModelRequest {
+            shared_prompt: None,
             cache_ttl: None,
             cache_key: None,
             max_output_tokens: None,

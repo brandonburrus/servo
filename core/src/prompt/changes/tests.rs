@@ -126,6 +126,20 @@ fn a_block_of_one_piece_is_told_whole_and_named_by_how_it_begins() {
     assert!(gone.ends_with("begins \"Read #12 so.\""), "{gone}");
 }
 
+#[test]
+fn a_move_is_told_first_and_with_both_folders() {
+    let before = [Piece::folder("/repo"), skill("a", "one")];
+    let now = [Piece::folder("/trees/otter"), skill("a", "two")];
+    assert_eq!(
+        told(&before, &now).expect("two things changed"),
+        format!(
+            "{OPENING}\n\nYou now work in /trees/otter. Commands start there. You no longer work in \
+             /repo: for a path you know below it, use the same path below /trees/otter.\n\n\
+             Changed skill:\n- a: two"
+        )
+    );
+}
+
 /// What was told last counts, and what came before it does not.
 #[test]
 fn a_later_message_takes_the_place_of_an_earlier_one() {

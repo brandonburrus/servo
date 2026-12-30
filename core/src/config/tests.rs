@@ -871,6 +871,21 @@ fn a_model_overrides_its_endpoints_cache_lifetime() {
     );
 }
 
+/// Only Anthropic itself is known to keep an entry for an hour when asked, and a set
+/// lifetime wins.
+#[test]
+fn a_session_decides_the_lifetime_at_anthropic_when_the_config_does_not() {
+    let adapts = |provider: serde_json::Value| {
+        let config = caching_config(provider, json!({}));
+        config.reasoning_profile(&config.model).adapts_cache_ttl
+    };
+    let at = |url: &str, caching: serde_json::Value| json!({"api": "messages", "base_url": url, "caching": caching});
+    let anthropic = "https://api.anthropic.com/v1";
+    assert!(adapts(at(anthropic, json!({}))));
+    assert!(!adapts(at(anthropic, json!({"ttl": "5m"}))));
+    assert!(!adapts(at("https://gateway.example/v1", json!({}))));
+}
+
 #[test]
 fn a_cache_lifetime_that_cannot_be_used_names_its_key() {
     for (provider, model, said) in [

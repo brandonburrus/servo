@@ -4816,6 +4816,15 @@
             "req_id": {
               "$ref": "#/$defs/ReqId"
             },
+            "shared_prompt": {
+              "description": "How many bytes of the system prompt were marked to be cached on their\nown, since sessions in other folders send them too. Recorded only with\n`cache_markers`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "system_prompt_sha256": {
               "$ref": "#/$defs/Sha256Hex"
             },
@@ -7684,6 +7693,17 @@
     "ForkedFrom": {
       "description": "Where a fork was cut from: the session it copied and the turn it ends on.\n\nThe fork holds its own copy of everything before the cut, so this is lineage\nto show a person, not a reference a resume follows: a fork whose source is\ngone still resumes.",
       "properties": {
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session the whole line of forks began with, when the source is a fork too."
+        },
         "seq": {
           "description": "The `seq` of the last record copied from the source.",
           "format": "uint64",

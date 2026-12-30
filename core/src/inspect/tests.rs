@@ -431,6 +431,7 @@ fn reasoning_is_counted_as_the_last_request_sent_it() {
         reply
     };
     let asking = |api: &str, echo| CommittedPayload::ModelRequest {
+        shared_prompt: None,
         turn_id: TurnId::from("turn_1"),
         req_id: ReqId::from("req_1"),
         attempt: 1,
