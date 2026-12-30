@@ -121,7 +121,7 @@ def opens(app: Path, home: Path, env: dict, what: str) -> tuple[App, tuple]:
     print(f"[t] {time.time():.3f} {what}", flush=True)
     running = App(app, home, env)
     film.pid = running.process.pid
-    film.runs(6)
+    film.runs(9)
     film.is_calm(what, set())
     return running, next(iter(film.frames[-1][1].values()), (0, 0, 0, 0))
 

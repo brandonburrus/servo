@@ -51,17 +51,25 @@ index aa5eebec..afa12881 100644
    test(`every button in view can be clicked, at each size of the window${panel ? " with the panel" : ""}`, () =>
      inApp({ replies: [{ run: ["echo hello"] }, { text: "Hello." }], files: { "a.md": "# A\n" } }, async (app) => {
 diff --git a/app/page/src/host/tauri.ts b/app/page/src/host/tauri.ts
-index add13429..c6b9f8f5 100644
+index add13429..a443cb0e 100644
 --- a/app/page/src/host/tauri.ts
 +++ b/app/page/src/host/tauri.ts
-@@ -131,8 +131,8 @@ export class TauriHost implements Host {
+@@ -8,6 +8,7 @@ import { Problem } from "../model/server";
+ type Said = { lines: string[] } | { over: string };
+ 
+ /** The Tauri shell, which runs `servo rpc` and keeps the files. */
++import { notes } from "../ui/drawn";
+ export class TauriHost implements Host {
+   /** Whether the login shell gave its environment. */
+   shellAnswered = true;
+@@ -131,8 +132,8 @@ export class TauriHost implements Host {
    show() {
      void invoke("show");
    }
 -  drawn() {
 -    void invoke("drawn");
 +  drawn(isPainted: boolean) {
-+    void invoke("drawn", { isPainted });
++    void invoke("drawn", { isPainted, note: notes.join(", ") });
    }
    settingsChanged() {
      void invoke("settings_changed");
@@ -215,11 +223,16 @@ index 50117cfc..83b55df1 100644
   * the page is here and the page itself is drawn where nobody sees it. One of the two is always on the screen:
 diff --git a/app/page/src/ui/drawn.ts b/app/page/src/ui/drawn.ts
 new file mode 100644
-index 00000000..98aa0be6
+index 00000000..a9047539
 --- /dev/null
 +++ b/app/page/src/ui/drawn.ts
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,35 @@
 +import { useEffect, useLayoutEffect, useRef, useState } from "react";
++
++export const notes: string[] = [];
++const noted = (what: string) => void notes.push(`${what} ${Math.round(performance.now())}`);
++document.addEventListener("visibilitychange", () => noted(document.visibilityState));
++noted("start " + document.visibilityState);
 +
 +/** What a picture takes from its frame to the screen, since WebKit draws it in a process of its own, in milliseconds. */
 +const PAINTS_FOR = 60;
@@ -242,7 +255,11 @@ index 00000000..98aa0be6
 +    if (isOpen.current || !(isIn || isLate)) return;
 +    isOpen.current = true;
 +    tell(false);
-+    void document.fonts.ready.then(() => afterPaint(() => tell(true)));
++    noted("shown " + document.visibilityState + " " + document.fonts.status);
++    requestAnimationFrame(() => { noted("frame"); requestAnimationFrame(() => noted("frame 2")); });
++    setTimeout(() => noted("timer 1"), 1);
++    setTimeout(() => noted("timer 60"), 60);
++    void document.fonts.ready.then(() => { noted("fonts"); afterPaint(() => { noted("painted"); tell(true); }); });
 +  });
 +}
 diff --git a/app/page/test/commands.test.ts b/app/page/test/commands.test.ts
@@ -312,7 +329,7 @@ index 00000000..8a04c405
 +description = "Denies the drawn command without any pre-configured scope."
 +commands.deny = ["drawn"]
 diff --git a/app/shell/src/commands.rs b/app/shell/src/commands.rs
-index 32198e1f..5971fcf1 100644
+index 32198e1f..e8f5ff6a 100644
 --- a/app/shell/src/commands.rs
 +++ b/app/shell/src/commands.rs
 @@ -274,10 +274,12 @@ pub async fn show(app: AppHandle) {
@@ -324,18 +341,18 @@ index 32198e1f..5971fcf1 100644
  #[tauri::command]
 -pub async fn drawn(window: WebviewWindow) -> Answer<()> {
 -    look::open(&window).map_err(|error| error.to_string())
-+pub async fn drawn(window: WebviewWindow, is_painted: bool) -> Answer<()> {
-+    look::tells(&format!("{} is painted: {is_painted}", window.label()));
++pub async fn drawn(window: WebviewWindow, is_painted: bool, note: String) -> Answer<()> {
++    look::tells(&format!("{} is painted: {is_painted} {note}", window.label()));
 +    let opens = if is_painted { look::reveal } else { look::open };
 +    opens(&window).map_err(|error| error.to_string())
  }
  
  /// Open the place where macOS keeps whether the app may show notices.
 diff --git a/app/shell/src/look.rs b/app/shell/src/look.rs
-index 701b7ea2..5c647f6b 100644
+index 701b7ea2..3d044fa2 100644
 --- a/app/shell/src/look.rs
 +++ b/app/shell/src/look.rs
-@@ -39,8 +39,15 @@ const LEAST_BLUR: f64 = 0.06;
+@@ -39,8 +39,24 @@ const LEAST_BLUR: f64 = 0.06;
  /// How far the windows can be zoomed. The page has the steps between.
  const ZOOM: (f64, f64) = (0.75, 2.0);
  
@@ -350,15 +367,27 @@ index 701b7ea2..5c647f6b 100644
 +    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
 +    eprintln!("[t] {:.3} {what}", now.as_secs_f64());
 +}
++
++fn tries(it: &str) -> bool {
++    std::env::var("SERVO_TRY").is_ok_and(|now| now == it)
++}
++
++fn policy() -> tauri::utils::config::BackgroundThrottlingPolicy {
++    use tauri::utils::config::BackgroundThrottlingPolicy as It;
++    if tries("awake") { It::Disabled } else { It::Suspend }
++}
  
  /// The names of the windows.
  pub const MAIN: &str = "main";
-@@ -270,40 +277,56 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+@@ -267,6 +283,7 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+         .traffic_light_position(BUTTONS)
+         .transparent(true)
+         .visible(false)
++        .background_throttling(policy())
          // The page is its own and never leaves for another one.
          .on_navigation(|url| url.scheme() == "tauri")
          .build()?;
-+    tells("main was made");
-     open_anyway(&window);
+@@ -274,36 +291,53 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
      Ok(window)
  }
  
@@ -370,13 +399,13 @@ index 701b7ea2..5c647f6b 100644
 +fn native(title: &str) -> Option<Retained<NSWindow>> {
 +    let windows = NSApplication::sharedApplication(MainThreadMarker::new()?).windows();
 +    windows.iter().find(|it| it.title().to_string() == title)
-+}
-+
-+fn title(label: &str) -> &'static str {
-+    if label == MAIN { TITLE } else { SETTINGS_TITLE }
  }
  
 -/// Show a window for the first time, once its page has something to show or takes too long for that.
++fn title(label: &str) -> &'static str {
++    if label == MAIN { TITLE } else { SETTINGS_TITLE }
++}
++
 +/// Nobody sees a window that is as faint as this, but macOS counts it as one on the screen, so its page is painted.
 +const FAINT: f64 = 0.01;
 +
@@ -407,7 +436,7 @@ index 701b7ea2..5c647f6b 100644
 -        {
 -            window.zoom(None);
 +        if let Some(window) = native(title(it.label())) {
-+            window.setAlphaValue(FAINT);
++            window.setAlphaValue(if tries("solid") { 1.0 } else { FAINT });
 +            // It gets its size while it is hidden, since macOS would show how it grows. Its button brings
 +            // back the size it was made with.
 +            if is_main && !window.setFrameUsingName(&NSString::from_str(MAIN)) && !window.isZoomed()
@@ -415,7 +444,9 @@ index 701b7ea2..5c647f6b 100644
 +                window.zoom(None);
 +            }
 +        }
++        tells("it shows");
 +        let _ = it.show();
++        tells("it is shown");
 +        let _ = it.set_focus();
 +    })
 +}
@@ -432,7 +463,7 @@ index 701b7ea2..5c647f6b 100644
      })
  }
  
-@@ -313,6 +336,7 @@ fn open_anyway(window: &WebviewWindow) {
+@@ -313,6 +347,7 @@ fn open_anyway(window: &WebviewWindow) {
      std::thread::spawn(move || {
          std::thread::sleep(DRAWS);
          let _ = open(&window);
@@ -440,7 +471,7 @@ index 701b7ea2..5c647f6b 100644
      });
  }
  
-@@ -323,7 +347,7 @@ pub fn remember(app: &AppHandle) -> tauri::Result<()> {
+@@ -323,7 +358,7 @@ pub fn remember(app: &AppHandle) -> tauri::Result<()> {
          let Some(main) = MainThreadMarker::new() else {
              return;
          };
@@ -449,6 +480,14 @@ index 701b7ea2..5c647f6b 100644
              return;
          };
          if !window.isVisible() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+@@ -372,6 +407,7 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
+     .traffic_light_position(BUTTONS)
+     .transparent(true)
+     .visible(false)
++        .background_throttling(policy())
+     .on_navigation(|url| url.scheme() == "tauri")
+     .build()?;
+     corners(app)?;
 diff --git a/spec/log/2026-12-30-mac-app-windows-open.md b/spec/log/2026-12-30-mac-app-windows-open.md
 index be2634d5..492ecac3 100644
 --- a/spec/log/2026-12-30-mac-app-windows-open.md
