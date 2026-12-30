@@ -128,6 +128,7 @@ export class Palette extends Store {
     return [
       does("new", "New session", "", "⌘N"),
       does("sessions", "All sessions", "Everything that runs or ran", "⇧⌘A"),
+      does("project", "New project…", "Makes an empty folder", "⇧⌘N"),
       does("folder", "Open folder…", "Adds a workspace", "⌘O"),
       ...(own ? [
         does("changes", "Show changes", "", "⌘1"),

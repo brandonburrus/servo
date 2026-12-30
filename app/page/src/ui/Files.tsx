@@ -69,7 +69,7 @@ function File({ at, host, hasTree, opensFormatted, status }: {
   // A file stands until the next one is read, for the moment that takes.
   const last = useRef<{ path: string; content: typeof content } | null>(null);
   if (path !== null && content && files.contentPath === path) last.current = { path, content };
-  if (path === null) return <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: 12, display: "flex" }}><p className="none" style={{ padding: 20 }}>Choose a file.</p></div>;
+  if (path === null) return <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}><p className="none" style={{ padding: 20 }}>Choose a file.</p></div>;
   const shown = last.current?.content ?? null;
   const shownPath = last.current?.path ?? path;
   const canFormat = isMarkdown(path);
@@ -105,7 +105,7 @@ function File({ at, host, hasTree, opensFormatted, status }: {
         <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(whole)}><Icon of="OUT" /></button>
       </div>
       {text && isDoc ? (
-        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: 12, position: "relative", overflow: "hidden" }}>
+        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", position: "relative", overflow: "hidden" }}>
           <div key={shownPath} className="scroll md doc" style={{ position: "absolute", inset: 0, overflow: "auto", padding: "18px 14px 64px", boxSizing: "border-box" }}>
             <Doc
               text={text.text} picked={picked}
@@ -123,7 +123,7 @@ function File({ at, host, hasTree, opensFormatted, status }: {
           {bar}
         </Lines>
       ) : (
-        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: 12, display: "flex", overflow: "hidden" }}>
+        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex", overflow: "hidden" }}>
           {shown?.is === "picture" ? (
             <img src={shown.url} alt={spelled(shownPath.split("/").at(-1)!)} style={{ margin: "auto", maxWidth: "calc(100% - 32px)", maxHeight: "calc(100% - 32px)", objectFit: "contain" }} />
           ) : shown && <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.is === "failed" ? spelled(shown.problem.message) : ""}</p>}

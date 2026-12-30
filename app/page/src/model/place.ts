@@ -2,6 +2,7 @@ import type { Conversation } from "./conversation";
 import type { Desk } from "./desk";
 import { Hall } from "./hall";
 import { runsHere } from "./own";
+import { NewProject } from "./project";
 import { Problem } from "./server";
 import { itemsOf } from "./sidebar";
 import { Store } from "./store";
@@ -32,6 +33,8 @@ export class Place extends Store {
   menu: { kind: "Model" | "Effort"; calls: number } | null = null;
   /** Changes when the menu of the branch button should open. */
   branchCalls = 0;
+  /** The new project that the owner is asked about. */
+  project: NewProject | null = null;
   quits: () => void = () => {};
   private past: Spot[] = [];
   private at = -1;
@@ -176,13 +179,26 @@ export class Place extends Store {
     try {
       const folder = await this.desk.host.chooseFolder();
       if (!folder) return;
-      const root = await this.desk.add(folder);
-      const now = this.conversation;
-      // What was typed for a new session goes along.
-      if (now?.isNew && now.draft) now.chooseRoot(root);
-      else this.new(root);
+      await this.starts(folder);
     } catch (error) {
       this.conversation?.say(Problem.of(error));
     }
+  }
+
+  /** Take the folder into the sidebar, with a new session there. */
+  async starts(folder: string) {
+    const root = await this.desk.add(folder);
+    const now = this.conversation;
+    // What was typed for a new session goes along.
+    if (now?.isNew && now.draft) now.chooseRoot(root);
+    else this.new(root);
+  }
+
+  /** Ask about a new project, or stop asking. */
+  projects(asks: boolean) {
+    // The first start shows its own page.
+    if (asks && (this.project || this.desk.first)) return;
+    this.project = asks ? new NewProject(this) : null;
+    this.changed();
   }
 }

@@ -31,7 +31,7 @@ export interface Host {
   /** How the app looks now, and from then on whenever that changes. */
   look(heard: (look: Look) => void): Promise<Look>;
   /** Keep a change of it, where `null` takes a value back to what it is by itself. */
-  prefer(change: LookChange): void;
+  prefer(change: LookChange): Promise<void>;
   /** The font families there are, for text and for code. */
   fonts(): Promise<{ text: string[]; code: string[] }>;
   /** Open the settings, on `page` if there is one. */

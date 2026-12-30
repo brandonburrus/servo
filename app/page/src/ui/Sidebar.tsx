@@ -10,6 +10,7 @@ import { Icon, SpaceIcon, Ui } from "./icons";
 import { NameField } from "./NameField";
 import { MenuItem, RowMenu } from "./RowMenu";
 import { measure, slide, unslide } from "./slide";
+import { NewMenu } from "./NewMenu";
 import { ViewMenu } from "./ViewMenu";
 
 export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
@@ -104,7 +105,7 @@ export function Sidebar({ desk, place, hide, search }: {
   useStore(place);
   const manage = useStore(desk.manage);
   const { view } = desk;
-  const [menu, setMenu] = useState<Menu | "view" | null>(null);
+  const [menu, setMenu] = useState<Menu | "view" | "new" | null>(null);
   const [row] = useState(rowHeight);
   const list = useRef<HTMLDivElement>(null);
   const [, tick] = useState(0);
@@ -140,7 +141,7 @@ export function Sidebar({ desk, place, hide, search }: {
       className="glass" aria-label="Sessions"
       style={{
         position: "absolute", top: 8, bottom: 8, left: 8, width: 264, boxSizing: "border-box",
-        borderRadius: 18, padding: "8px 8px 12px", display: "flex", flexDirection: "column", gap: 18,
+        borderRadius: "var(--corner)", padding: "8px 8px 12px", display: "flex", flexDirection: "column", gap: 18,
       }}
     >
       <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: 28, padding: "0 2px 0 10px" }}>
@@ -152,7 +153,10 @@ export function Sidebar({ desk, place, hide, search }: {
         <button type="button" className="ib" aria-label="Search" title="Search  ⌘K" onClick={search}>
           <Icon of="FINDT" />
         </button>
-        <button type="button" className="ib" aria-label="New session" title="New session  ⌘N" onClick={() => place.newHere()}>
+        <button
+          type="button" className={`ib ${menu === "new" ? "on" : ""}`} aria-label="New" title="New session or project"
+          aria-haspopup="menu" aria-expanded={menu === "new"} onClick={() => { hover.hide(); setMenu(menu === "new" ? null : "new"); }}
+        >
           <Icon of="PLUS" />
         </button>
       </div>
@@ -233,8 +237,9 @@ export function Sidebar({ desk, place, hide, search }: {
       )}
     </nav>
     {menu && <button type="button" className="veil" aria-label="Close" onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
+    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} className="tr" style={{ top: 48, left: 64 }} />
     <ViewMenu desk={desk} isOpen={menu === "view"} close={closeMenu} />
-    {menu && menu !== "view" && ("item" in menu
+    {menu && typeof menu !== "string" && ("item" in menu
       ? <RowMenu desk={desk} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
       : <SpaceMenu menu={menu} close={closeMenu} desk={desk} place={place} />)}
     {hover.card(desk)}
@@ -382,7 +387,7 @@ function SpaceMenu({ menu, close, desk, place }: {
   return (
     <div
       className="glass pop tl2 on" role="menu" aria-label={name}
-      style={{ position: "absolute", left: menu.x, top: Math.min(menu.y, innerHeight - 170), width: 196, boxSizing: "border-box", borderRadius: 14, padding: 6 }}
+      style={{ position: "absolute", left: menu.x, top: Math.min(menu.y, innerHeight - 170), width: 196, boxSizing: "border-box", borderRadius: 16, padding: 6 }}
     >
       {!isMissing && act("New Session", "plus", () => place.new(root))}
       {!isMissing && act("Workspace Settings…", "settings", () => desk.host.openSettings(`workspace/${root}`))}

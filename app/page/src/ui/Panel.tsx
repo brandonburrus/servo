@@ -48,7 +48,7 @@ export function Panel({ at, host, isOpen, isWide, hasSide, opensFormatted, flipW
       <aside
         className="pane" aria-label="Side panel" inert={!isOpen}
         style={{
-          position: "absolute", top: 8, bottom: 8, right: 8, boxSizing: "border-box", borderRadius: 18,
+          position: "absolute", top: 8, bottom: 8, right: 8, boxSizing: "border-box", borderRadius: "var(--corner)",
           width: isWide ? `calc(100vw - ${hasSide ? 288 : 16}px)` : "calc(var(--pw) - 8px)", display: "flex", flexDirection: "column", overflow: "hidden",
         }}
       >
