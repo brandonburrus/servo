@@ -37,12 +37,12 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 1, sessions (`S967`, built) | The sidebar with the sessions of the workspaces that the owner opened in the app, and those of the terminal when asked for. Starting, opening, steering, stopping, and leaving one. The conversation with its Markdown and colored code. Drafts and waiting messages. Permissions, sandbox reruns, and questions on cards. Model, effort, and mode, with cost and context shown |
 | 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
 | 2, changes (`S323`, built) | The panel with `Changes`: the tree, one or two columns, the whole window, lines that are attached or commented on, and undo |
-| 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
+| 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, side questions in a panel, and shell commands with `!` |
 | 2, everyday work | `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
 | 3, files and workspaces | The files of a workspace, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
 | 4, settings | The settings window, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
-| 6, everything else | The inspector, cost and budgets, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
+| 6, everything else | The inspector, cost and budgets, forks, archive, export, delete, storage, what is new, and diagrams |
 
 Until the setup is there, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds. A provider is set up in a terminal.
 Until the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog, and so do `/branch` and `/worktree`.
@@ -472,8 +472,10 @@ For [forks in a worktree of their own](fork-worktrees.md):
 
 ### A side question
 
-`/btw` opens a panel over the right side of the window. Its answer is not part of the conversation. Hiding the panel
-keeps the answer, and `Put in message` copies it to the field. It can be asked while a turn runs.
+`/btw` opens a panel over the right side of the window. It covers the [side panel](#the-panel) at the same width, or comes in where that would be,
+and in a narrow window it stands over the conversation. Its answer is not part of the conversation. Hiding the panel, also with `Esc`,
+keeps the answer, and `Put in message` copies it to the field. It can be asked while a turn runs. The panel has a field for the next question,
+whose answer takes the place of the last one. `/btw` alone and `+` open it with the keyboard in that field.
 
 ### Markdown
 
