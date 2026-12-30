@@ -5,7 +5,7 @@
 //! desk, the hooks, and the log.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -689,10 +689,15 @@ fn redacted_item(
     match &mut item.cause {
         PermissionCause::Entry { entry, .. } => scrub(entry),
         PermissionCause::Start {
-            question, about, ..
+            question,
+            about,
+            workflow,
+            ..
         } => {
             scrub(question);
             about.iter_mut().for_each(scrub);
+            let parts = workflow.iter_mut();
+            parts.for_each(|parts| parts.texts().for_each(scrub));
         }
         _ => {}
     }
@@ -719,6 +724,8 @@ pub(crate) struct Checkpoint {
     /// Where the session runs. The directory is the caller's.
     pub(crate) around: Surroundings,
     pub(crate) clocks: Arc<CallClocks>,
+    /// Whether a run is at work that gets no network.
+    pub(crate) offline: Arc<AtomicBool>,
 }
 
 impl Checkpoint {
@@ -738,6 +745,13 @@ impl Checkpoint {
         if let Some(name) = argv.first()
             && let Some(command) = self.around.hosted.get(name)
         {
+            let is_the_owners = live && caller.origin == Origin::Owner;
+            if command.has_network() && !is_the_owners && self.offline.load(Ordering::SeqCst) {
+                return Err(format!(
+                    "`{name}` can use the network, which this run does not get because a \
+                     stranger can have a say in it"
+                ));
+            }
             let words: Vec<Option<String>> = argv[1..].iter().cloned().map(Some).collect();
             if command.model_only(&words) {
                 caller

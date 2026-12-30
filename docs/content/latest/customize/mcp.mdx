@@ -226,6 +226,27 @@ A tool call is cut off after 120 seconds. For a slow server, raise `timeout_s`
 on its entry. A command that takes longer than 120 seconds goes on as a
 [background job](/docs/use/background-jobs/), so there is nothing else to raise.
 
+## A project's servers run in the sandbox
+
+A server that a project defines, in `.servo.json` or `.mcp.json`, is a program
+you did not choose yourself. So Servo starts it with the limits of the commands
+the model runs: the same [sandbox](/docs/use/sandbox/) and the same environment.
+If the server needs a variable from your shell, name it in the entry's `env`.
+
+Some servers need more, such as Docker or a file outside the project. When one
+fails to start, the error says that it runs in the sandbox. To let it out, name
+the project's folder and the server in your user config:
+
+```json
+{
+  "mcp": {
+    "outside_sandbox": { "~/work/api": ["db"] }
+  }
+}
+```
+
+That server then has all of your rights. A project cannot set this itself.
+
 ## Answering a server question
 
 Servo lets an MCP server ask for input instead of failing. A form request asks
@@ -246,8 +267,8 @@ A pending request is canceled when its connection drops or the session ends.
   subcommands.
 - Add stdio servers with `servo mcp add` and keep tokens in the secret store.
 - Remote servers may need `servo mcp login` before they show `ready`.
-- Server programs run outside the sandbox. A project's server needs trust and
-  its own approval.
+- Your own server programs run outside the sandbox. A project's server needs trust
+  and its own approval, and runs in the sandbox.
 - Permission entries such as `"mcp-linear": "ask"` decide which tool calls ask
   you first.
 - `/mcp` manages servers in a session, and its changes apply without `/reload`.

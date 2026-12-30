@@ -36,8 +36,8 @@ use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL, SurfaceEnv};
 use servo_agent_sdk::redaction::PatternRedactor;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Input, OpenOptions, Opened, OwnerNeed, SessionHandle,
-    SessionSurfaces as _, Sessions as _, StatusContribution,
+    CreateOpts, EndReason, OpenOptions, Opened, OwnerNeed, SessionHandle, SessionSurfaces as _,
+    Sessions as _, StatusContribution,
 };
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -57,6 +57,7 @@ use moving::{Mover, Next};
 use notify::{Notify, Program, Telling};
 pub(crate) use notify::{by_name as notify_by_name, is_by_name, notify};
 pub(crate) use open::{CHECK_IT, Hosts, Joining};
+use run::First as Begins;
 pub(crate) use run::{Run, StartedBy};
 use start::{Answer, Ready};
 pub(crate) use start::{Asked, Start};
@@ -264,7 +265,9 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let what = "the session's process could not keep its program";
     let runs = Runs::from(&home, program, what).await?;
     let copies = ProgramCopies::new(&home);
-    let started_by = start.run.as_ref().and_then(|run| run.started_by.clone());
+    let run = start.run.as_ref();
+    let started_by = run.and_then(|run| run.started_by.clone());
+    let has_workflow = run.is_some_and(|run| run.workflow.is_some());
     let Some((manager, opened, task)) = open(start).await? else {
         return Ok(Some(Answer::Locked));
     };
@@ -285,6 +288,7 @@ async fn host(start: Start) -> Result<Option<Answer>, Fail> {
         manager,
         stop,
         started_by,
+        has_workflow,
     });
     let mut serving = match host.announce(opened, task).await {
         Ok(serving) => serving,
@@ -323,10 +327,18 @@ pub(crate) fn surface_env() -> SurfaceEnv {
 
 /// Open the session `start` asks for, with the task it has for it, or `None` when another
 /// process has it.
-async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input>)>, Fail> {
+async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Begins>)>, Fail> {
     let source = start.source();
     let run = start.run.as_ref();
     let by = run.and_then(|run| run.started_by.as_ref());
+    // Before there is a session for it.
+    let flow = match (run.and_then(|run| run.workflow.as_ref()), &start.session) {
+        (Some(flow), Asked::New { cwd: Some(cwd), .. }) => {
+            let begins = crate::run::begins_with(flow, cwd, start.project, &start.given);
+            Some(begins.await?.0)
+        }
+        _ => None,
+    };
     let mut manager = Manager::new(start.project, start.given)
         .starting_with(First {
             permissions: StartPermissions {
@@ -352,7 +364,10 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input
         // There is a task already, so what it changes can go to a worktree at once.
         manager = manager.placing_at_once();
         as_asked = run.options(as_asked)?;
-        task = Some(run.input(&as_asked));
+        task = Some(match flow {
+            Some(flow) => Begins::Workflow(Box::new(flow)),
+            None => Begins::Task(run.input(&as_asked)),
+        });
     }
     let opened = match start.session {
         Asked::New {
@@ -423,6 +438,8 @@ struct Host {
     stop: CancellationToken,
     /// The automation whose run this process is for.
     started_by: Option<StartedBy>,
+    /// Whether that begins with a workflow.
+    has_workflow: bool,
 }
 
 /// A session that clients can find, and nobody answers yet.
@@ -456,7 +473,7 @@ impl Host {
     async fn announce(
         self: &Arc<Self>,
         opened: Opened,
-        task: Option<Input>,
+        task: Option<Begins>,
     ) -> Result<Serving, Fail> {
         let published = self.publish(&opened.session).await?;
         published.server().started_with(opened.warnings.clone());
@@ -477,7 +494,7 @@ impl Host {
         // Before the task, whose commands run where this process is.
         let serving = self.serve(published);
         if let Some(task) = task {
-            run::begin(&*serving.session, task).await?;
+            run::begin(&serving.session, task).await?;
         }
         answer_with(&ready).map_err(unanswered)?;
         dup2_stdout(&nowhere).map_err(|error| unanswered(error.into()))?;
@@ -622,7 +639,11 @@ impl Host {
             Some(automation) => notify::told_of(tui.notifications, automation.tells),
             None => tui.notifications,
         };
-        Telling::new(by, of, &self.home)
+        let telling = Telling::new(by, of, &self.home);
+        match self.has_workflow {
+            true => telling.with_workflow(),
+            false => telling,
+        }
     }
 }
 

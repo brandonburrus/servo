@@ -1,15 +1,19 @@
 //! A step that is a command.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{LineOutcome, LineRan, PluginLine, Result, SessionOps};
+use servo_agent_sdk::{Invocation, LineOutcome, LineRan, PluginLine, Result, SessionOps};
 
 use super::{Live, Worker, end_of, kept, script_line};
-use crate::given;
+use crate::file::Step;
+use crate::files;
+use crate::given::{self, Given};
 use crate::run::Ended;
 use crate::shell::fill;
+use crate::task;
 use crate::value::{LIST_BYTES, LIST_MAX, Value};
 
 /// How long a command may take when its step does not say.
@@ -29,26 +33,58 @@ impl Live {
         let Some(session) = self.session() else {
             return;
         };
-        let line = {
+        let (line, named, folder) = {
             let held = self.held();
-            fill(&held.run.pieces(work))
+            let pieces = held.run.pieces(work);
+            let named = task::files(&pieces);
+            let gone = named.iter().map(Value::text).find(|path| {
+                files::is_copy(&self.dir, Path::new(path)) && !Path::new(path).is_file()
+            });
+            let line = match gone {
+                Some(path) => Err(files::gone(&path)),
+                None => fill(&pieces),
+            };
+            (line, named, self.folders(&held, work).own)
         };
         let line = match line {
-            Ok(line) => script_line(&line, &self.folder()),
+            Ok(line) => script_line(&line, &folder),
             Err(why) => return self.ended(work, Ended::Failed(why), None),
         };
-        let ran = self.line(work, line, worker, session.as_ref()).await;
-        drop(slot);
+        let tree = match self.tree(work, &named, &session).await {
+            Ok(tree) => tree,
+            Err(why) => return self.ended(work, Ended::Failed(why), None),
+        };
+        let own = match self.made_own(work) {
+            Ok(own) => own,
+            Err(why) => return self.ended(work, Ended::Failed(why), None),
+        };
+        let from = files::From {
+            session: session.as_ref(),
+            own: &own,
+            dir: tree.as_ref().map(|tree| tree.dir.clone()),
+            worktree: tree.map(|tree| tree.worktree),
+            cancel: &worker.cancel,
+        };
+        let ran = self.line(work, line, &from).await;
         let (ended, said) = match ran {
             Err(error) => (Ended::Failed(error.message().to_owned()), None),
-            Ok(LineOutcome::Cancelled) => return,
+            Ok(LineOutcome::Cancelled) => {
+                let _ = std::fs::remove_dir_all(own);
+                return;
+            }
             Ok(LineOutcome::Refused(why)) => (
                 Ended::Failed("it was not allowed to run".to_owned()),
                 Some(why),
             ),
-            Ok(LineOutcome::Ran(ran)) => self.gave(work, &ran),
+            Ok(LineOutcome::Ran(ran)) => self.gave(work, &ran, &from).await,
             Ok(_) => (Ended::Failed("it did not run".to_owned()), None),
         };
+        // What it left there was only ever for itself.
+        let _ = std::fs::remove_dir_all(own);
+        drop(slot);
+        if worker.cancel.is_cancelled() {
+            return;
+        }
         self.ended(work, ended, said);
     }
 
@@ -56,18 +92,12 @@ impl Live {
         self: &Arc<Self>,
         work: usize,
         line: String,
-        worker: &Worker,
-        session: &dyn SessionOps,
+        from: &files::From<'_>,
     ) -> Result<LineOutcome> {
-        let own = self.own(work);
-        let made = std::fs::create_dir_all(&own).and_then(|()| std::fs::canonicalize(&own));
-        let own = made.map_err(|error| {
-            servo_agent_sdk::Error::Other(format!("its folder could not be made: {error}"))
-        })?;
         let (description, limit) = {
             let mut held = self.held();
             if let Some(told) = held.stored.steps.get_mut(&work) {
-                told.line = Some(session.redact_text(&line));
+                told.line = Some(from.session.redact_text(&line));
             }
             let name = held.run.name(work);
             (
@@ -83,36 +113,49 @@ impl Live {
                 worker.tail = end_of(text, TAIL_MAX).to_owned();
             }
         };
-        let line = PluginLine::new(crate::ID, line, description, own.clone(), limit)
+        let line = PluginLine::new(crate::ID, line, description, from.own, limit)
             .with_tap(Some(Arc::new(tap)));
-        let ran = session.run_line(line, &worker.cancel).await;
-        // What it left there was only ever for itself.
-        let _ = std::fs::remove_dir_all(own);
-        ran
+        let line = line
+            .with_dir(from.dir.clone())
+            .with_worktree(from.worktree.clone());
+        from.session.run_line(line, from.cancel).await
     }
 
     /// What a command that ran gave its step.
-    fn gave(&self, work: usize, ran: &LineRan) -> (Ended, Option<String>) {
+    async fn gave(
+        &self,
+        work: usize,
+        ran: &LineRan,
+        from: &files::From<'_>,
+    ) -> (Ended, Option<String>) {
         let said = said(ran);
         let failed = |why: String| (Ended::Failed(why), said.clone());
         if let Some(why) = &ran.stopped {
             return failed(why.clone());
         }
-        let held = self.held();
-        let run = &held.run;
+        let (step, reads_passed, reads_lines) = {
+            let held = self.held();
+            let run = &held.run;
+            let reads = |result: &str| run.is_read(work, result);
+            (run.step(work).clone(), reads("passed"), reads("lines"))
+        };
         let passed = ran.status.success();
-        if !passed && !run.is_read(work, "passed") {
+        if !passed && !reads_passed {
             return failed(match (ran.status.code, ran.status.signal) {
                 (Some(code), _) => format!("it exited with code {code}"),
                 (None, Some(signal)) => format!("signal {signal} ended it"),
                 (None, None) => "it did not end by itself".to_owned(),
             });
         }
-        let step = run.step(work);
         let mut results = BTreeMap::new();
         if passed && !step.outputs.is_empty() {
-            let read = given::printed(&ran.stdout)
-                .and_then(|given| step.results(&given).map_err(|wrong| wrong.join("; ")));
+            let read = match given::printed(&ran.stdout) {
+                Ok(given) => {
+                    let handed = self.handed(&step, given, from).await;
+                    handed.map_err(|wrong| wrong.join("; "))
+                }
+                Err(why) => Err(why),
+            };
             match read {
                 Ok(read) => results = read,
                 // The reason can have some of what it printed in it.
@@ -125,7 +168,7 @@ impl Live {
                 }
             }
         }
-        if run.is_read(work, "lines") {
+        if reads_lines {
             let lines = ran.stdout.lines().filter(|line| !line.trim().is_empty());
             let lines: Vec<String> = lines.map(str::to_owned).collect();
             let bytes: usize = lines.iter().map(String::len).sum();
@@ -140,6 +183,46 @@ impl Live {
         results.insert("passed".to_owned(), Value::YesNo(passed));
         results.insert("output".to_owned(), Value::Text(output(ran)));
         (Ended::Finished(results), said)
+    }
+}
+
+impl Live {
+    /// The results of `step` that `given` has, once the files among them are copied into the
+    /// folder of the run.
+    ///
+    /// # Errors
+    ///
+    /// Everything that is wrong with them.
+    pub(super) async fn handed(
+        &self,
+        step: &Step,
+        mut given: Given,
+        from: &files::From<'_>,
+    ) -> std::result::Result<BTreeMap<String, Value>, Vec<String>> {
+        // Looked at first, so no file is copied for something that is refused anyway.
+        step.results(&given)?;
+        files::take(&step.outputs, &mut given, from, &self.dir).await?;
+        step.results(&given)
+    }
+
+    /// What somebody gives by hand for the failed step `name`, once the files among it are
+    /// copied into the folder of the run.
+    ///
+    /// # Errors
+    ///
+    /// Every file that cannot be handed on.
+    pub(crate) async fn handed_by_hand(
+        &self,
+        name: &str,
+        mut given: Given,
+        session: &dyn SessionOps,
+        call: &Invocation,
+    ) -> std::result::Result<Given, Vec<String>> {
+        let fields = self.held().run.owed(name).to_vec();
+        let own = files::Own::of(session).map_err(|why| vec![why])?;
+        let from = own.from(session, call);
+        files::take(&fields, &mut given, &from, &self.dir).await?;
+        Ok(given)
     }
 }
 

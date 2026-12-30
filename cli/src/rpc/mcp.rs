@@ -270,7 +270,17 @@ pub(super) async fn check(app: Arc<App>, asked: CheckMcpServer) -> Result<McpChe
         Ok((known, name, def.transpose()?, given))
     });
     let (known, name, def, given) = read.await?;
-    let checked = servers::checked(&known.resolved, &name, def, &known.secrets, &runs_in).await;
+    let (known, bare) = {
+        let runs_in = runs_in.clone();
+        beside(move || {
+            let bare = known.confines(&runs_in).map_err(|fail| failure(&fail))?;
+            Ok((known, bare))
+        })
+        .await?
+    };
+    let confinement = bare.as_ref().map(|bare| bare.confinement.clone());
+    let (resolved, secrets) = (&known.resolved, &known.secrets);
+    let checked = servers::checked(resolved, &name, def, secrets, &runs_in, confinement).await;
     let mut checked = checked.map_err(|error| refused(&error))?;
     if let Some(problem) = &mut checked.problem {
         // A server can repeat what it was given.

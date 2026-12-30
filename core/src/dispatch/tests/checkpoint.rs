@@ -42,6 +42,10 @@ impl Command for Tool {
         true
     }
 
+    fn has_network(&self) -> bool {
+        true
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let said = format!(
             "ran {} for {}",
@@ -61,6 +65,7 @@ struct World {
     permissions: Arc<Permissions>,
     owner: Arc<OwnerRequests>,
     clocks: Arc<CallClocks>,
+    offline: Arc<AtomicBool>,
     log: QuestionLog,
 }
 
@@ -84,6 +89,7 @@ impl World {
             ApprovalReport::new(ApprovalPolicy::Never).with_asks(asks),
         ));
         let clocks = Arc::new(CallClocks::default());
+        let offline = Arc::new(AtomicBool::new(false));
         dispatcher.install_checkpoint(Checkpoint {
             gate: Gate {
                 permissions: Arc::clone(&permissions),
@@ -119,6 +125,7 @@ impl World {
                 ..Surroundings::default()
             },
             clocks: Arc::clone(&clocks),
+            offline: Arc::clone(&offline),
         });
         Self {
             _home: home,
@@ -126,6 +133,7 @@ impl World {
             permissions,
             owner,
             clocks,
+            offline,
             log,
         }
     }
@@ -135,7 +143,7 @@ impl World {
     }
 
     fn model_call_with(&self, settled: &[&str], model_only: Vec<ModelOnlyPlace>) -> CallScope {
-        CallScope::for_model(
+        let scope = CallScope::for_model(
             &self.dispatcher,
             &CallId::from("call_1"),
             &CancellationToken::new(),
@@ -146,7 +154,9 @@ impl World {
                 .collect(),
             model_only,
             Vec::new(),
-        )
+        );
+        scope.root().started(None);
+        scope
     }
 
     /// What the shim is told: the command's output, or the refusal.
@@ -336,6 +346,7 @@ async fn what_the_owner_typed_is_never_checked_while_it_runs() {
         &CallId::from("shell_1"),
         &CancellationToken::new(),
     );
+    scope.root().started(None);
     let held = token(scope.env());
     assert_eq!(
         world.invoke("tool act", &held).await.as_deref(),
@@ -425,6 +436,7 @@ async fn a_job_speaks_for_itself_until_it_ends() {
     };
     let scope = world.model_call(&["tool act"]);
     let job = passes.issue(Some(&CallId::from("call_1")));
+    job.pass.as_ref().expect("a pass").root.started(None);
     let held = token(&job.env);
     assert_ne!(held, token(scope.env()), "it is not the call's token");
     assert!(
@@ -662,6 +674,7 @@ async fn a_model_only_command_is_refused_for_an_owner_or_a_job_or_unknown_argume
         &CallId::from("shell_1"),
         &CancellationToken::new(),
     );
+    own.root().started(None);
     let refused = world.invoke("tool port", &token(own.env())).await;
     assert!(
         refused
@@ -672,4 +685,29 @@ async fn a_model_only_command_is_refused_for_an_owner_or_a_job_or_unknown_argume
     let job = world.model_call_with(&[], vec![port_place(false)]);
     let refused = world.invoke("tool port", &token(job.env())).await;
     assert!(refused.expect_err("unknown").contains("write it out"));
+}
+
+#[tokio::test]
+async fn a_run_without_a_network_is_refused_a_command_that_has_one() {
+    let world = World::new(&config(PermissionMode::All, &[]), true);
+    let scope = world.model_call(&["tool act"]);
+    let given = token(scope.env());
+    assert!(world.invoke("tool act", &given).await.is_ok());
+
+    world.offline.store(true, Ordering::SeqCst);
+    let refused = world.invoke("tool act", &given).await.expect_err("refused");
+    assert!(refused.contains("can use the network"), "{refused}");
+    assert_eq!(world.questions(), 0);
+}
+
+#[tokio::test]
+async fn a_process_of_a_plugin_does_not_speak_for_the_call_that_runs() {
+    let world = World::new(&config(PermissionMode::Manual, &[]), true);
+    let _scope = world.model_call(&["tool act"]);
+
+    let given = token(&world.dispatcher.shell_env());
+    assert_ne!(given, world.dispatcher.token());
+    let refused = world.invoke("tool act", &given).await.expect_err("refused");
+    assert!(refused.contains("needs the user's permission"), "{refused}");
+    assert_eq!(world.questions(), 0);
 }

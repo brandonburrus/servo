@@ -3494,6 +3494,14 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.25.0",
         include_bytes!("../../tests/fixtures/logs/0.25.0.jsonl"),
     ),
+    (
+        "0.26.0",
+        include_bytes!("../../tests/fixtures/logs/0.26.0.jsonl"),
+    ),
+    (
+        "0.26.1",
+        include_bytes!("../../tests/fixtures/logs/0.26.1.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -4642,6 +4650,21 @@ fn a_fork_is_refused_when_a_persons_command_lost_its_saved_output() {
             ..
         })
     ));
+}
+
+/// However often a conversation is forked, each copy can say where it began.
+#[test]
+fn a_fork_of_a_fork_names_the_session_that_the_conversation_began_in() {
+    let (_home, store) = store();
+    let (source, _) = forkable(&store);
+    let fork = store.fork(&source, None).expect("a fork");
+    let second = store.fork(&fork.id, None).expect("a fork of it");
+    let third = store.fork(&second.id, None).expect("a fork of that");
+    assert_eq!(fork.from.first, None);
+    for of in [&fork, &second, &third] {
+        assert_eq!(of.from.began_in(), &source);
+    }
+    assert_eq!(third.from.session_id, second.id);
 }
 
 #[test]

@@ -43,12 +43,12 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
 - **Releases go through `/release`**, never by hand: no `cargo publish`, release
   tag, or GitHub Release outside it. crates.io versions are immutable. Merging the
   release pull request starts the release, and the owner approves the publish. crates.io
-  trusts `release.yml` and the environment `release` by name, so rename neither.
+  and PyPI trust `release.yml` and the environment `release` by name, so rename neither.
 - **Manifests define the published set** (`publish = []` opts out). Never hardcode a
   crate list or count
   ([ADR-0042](spec/adr/0042-published-set-from-manifests.md)).
 - `unsafe_code` is forbidden workspace-wide. The one exception is `app/shell/object`, which is never published
-  ([ADR-0153](spec/adr/0153-the-mac-app-has-one-crate-with-unsafe-code.md)).
+  ([ADR-0157](spec/adr/0157-the-mac-app-has-one-crate-with-unsafe-code.md)).
 
 ## Skills
 

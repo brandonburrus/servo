@@ -5,27 +5,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::WorkflowNews;
+use servo_agent_sdk::protocol::{Sha256Hex, WorkflowGiven, WorkflowNews, WorkflowStart};
 use servo_agent_sdk::{
-    CallId, CancellationToken, Error, HostedJob, Result, SessionOps, StartRequest, StepAgent,
-    WorkflowSupport, format_count, format_usd,
+    CallId, CancellationToken, Error, HostedJob, JobSpent, Result, SessionOps, StartRequest,
+    WorkflowState, WorkflowSupport, format_count, format_usd,
 };
 
+use sha2::{Digest as _, Sha256};
+
 use crate::ask::{self, Allowed, Answer, Findings};
+use crate::change::lay_out;
 use crate::check::check;
 use crate::file::{Count, Entries, Kind, Limits, Parallel, Problem, Repeat, Step, Workflow, parse};
+use crate::files;
+use crate::flows::{beside, counted, each_step, file_of, prepares, read_copy};
 use crate::folder::{
     self, Closed, FILE, Found, Listed, Place, Scope, Shelves, Shown, copy, missing,
 };
 use crate::given::Given;
-use crate::live::{self, Begin, Hosted, Live, wanted};
+use crate::live::{self, Begin, Hosted, Live, Moment, wanted};
+use crate::prepare::Preparing;
 use crate::run::{Run, whole, with_defaults};
-use crate::store;
-use crate::value::{Type, Value};
+use crate::store::{self, Stored};
+use crate::value::Value;
 use crate::{ID, show};
-
-/// The largest file that an input can name.
-const INPUT_FILE_MAX: u64 = 100 * 1024 * 1024;
 
 /// The most characters of an input in the question at a start.
 const SHOWN_MAX: usize = 200;
@@ -49,6 +52,15 @@ pub(crate) enum Who<'a> {
         /// Whether the log has yet to say it. A line for the shell is in there already.
         is_news: bool,
     },
+    /// An automation, which its owner approved with this workflow in it. Nobody is there to
+    /// be asked anything about the start.
+    Automation {
+        line: &'a str,
+        /// What the files came to that were approved.
+        sha256: Option<&'a Sha256Hex>,
+        /// The inputs that are from outside.
+        outside: &'a BTreeSet<String>,
+    },
     /// The model. Its owner says yes first.
     Model {
         call: Option<&'a CallId>,
@@ -59,15 +71,17 @@ pub(crate) enum Who<'a> {
 impl Who<'_> {
     /// Have the conversation show the line that asked for `workflow`.
     fn log(&self, session: &dyn SessionOps, workflow: &str) {
-        if let Self::Person {
-            line,
-            is_news: true,
-        } = self
-        {
-            let (kind, data) = WorkflowNews::asked(workflow, line.trim_end()).event();
-            // The start does not depend on it.
-            let _ = session.log_event(ID, &kind, data);
-        }
+        let line = match self {
+            Self::Person {
+                line,
+                is_news: true,
+            }
+            | Self::Automation { line, .. } => line,
+            _ => return,
+        };
+        let (kind, data) = WorkflowNews::asked(workflow, line.trim_end()).event();
+        // The start does not depend on it.
+        let _ = session.log_event(ID, &kind, data);
     }
 }
 
@@ -80,6 +94,25 @@ impl Workflows {
             host,
             starting: tokio::sync::Mutex::new(()),
         }
+    }
+
+    pub(crate) fn shelves(&self) -> &Shelves {
+        &self.shelves
+    }
+
+    pub(crate) fn host(&self) -> Result<&WorkflowSupport> {
+        self.host.as_ref().ok_or_else(no_host)
+    }
+
+    /// Hold off every other start and change until the guard is gone.
+    ///
+    /// # Errors
+    ///
+    /// When there is one just now.
+    pub(crate) fn is_alone(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+        self.starting.try_lock().map_err(|_| {
+            Error::Invalid("a workflow is just being started or changed in this session".to_owned())
+        })
     }
 
     /// Every workflow as its file is now.
@@ -98,25 +131,24 @@ impl Workflows {
         at: &Place,
         workflow: Option<&Workflow>,
     ) -> std::io::Result<(Vec<Shown>, Vec<Shown>, usize)> {
-        fn agents(steps: &[Step], folder: &Path, all: &mut Vec<StepAgent>) {
-            for step in steps {
-                if matches!(step.kind, Kind::Agent { .. }) {
-                    all.push(wanted(step, folder.to_path_buf()));
-                }
-                agents(step.steps(), folder, all);
-            }
-        }
         let (own, left_out) = folder::shown(at)?;
         let root = at.path();
-        let mut all = Vec::new();
-        agents(
-            workflow.map_or(&[], |workflow| &workflow.steps),
-            &root,
-            &mut all,
-        );
-        let host = self.host.iter();
-        let paths = host.flat_map(|host| all.iter().flat_map(|step| host.files(step)));
-        let paths: BTreeSet<PathBuf> = paths.filter(|path| !path.starts_with(&root)).collect();
+        let mut paths = BTreeSet::new();
+        if let Some(workflow) = workflow {
+            each_step(workflow, &root, &mut |step, folders, _| match &step.kind {
+                Kind::Agent { .. } => {
+                    let host = self.host.iter();
+                    paths.extend(host.flat_map(|host| host.files(&wanted(step, folders))));
+                }
+                Kind::Uses {
+                    flow: Some(flow), ..
+                } => {
+                    paths.insert(flow.folder.join(FILE));
+                }
+                _ => {}
+            });
+        }
+        paths.retain(|path| !path.starts_with(&root));
         let others = paths
             .iter()
             .map(|path| folder::shown_outside(path, self.shelves.called(path)));
@@ -137,7 +169,7 @@ impl Workflows {
             let tmp = tmp.ok_or_else(|| {
                 Error::Invalid("a workflow can only be named by its path in a session".to_owned())
             })?;
-            return Found::written(Path::new(name), &tmp).map_err(Error::Invalid);
+            return Found::written(Path::new(name), &tmp, &self.shelves).map_err(Error::Invalid);
         }
         self.shelves.find(name).ok_or_else(|| {
             let listed = self.list().found;
@@ -191,7 +223,8 @@ impl Workflows {
         session: &dyn SessionOps,
     ) -> Vec<Wrong> {
         let closed = Closed::of(session);
-        inputs(workflow, given, session, &closed)
+        let base = session.cwd().unwrap_or_default();
+        inputs(workflow, given, &base, &closed)
             .err()
             .unwrap_or_default()
     }
@@ -202,6 +235,32 @@ impl Workflows {
         problems.extend(self.around(workflow, folder).await.wrong);
         problems.sort();
         problems
+    }
+
+    /// What the files of `found` come to, with those of the workflows that it uses, or that one
+    /// of them is not trusted here.
+    pub(crate) fn approvable(&self, found: &Found) -> Result<Sha256Hex> {
+        let host = self.host()?;
+        if found.scope == Scope::Project && !host.is_trusted(&found.name) {
+            return Err(untrusted(&found.name));
+        }
+        let used = found.read.as_ref().map(|workflow| &workflow.workflows);
+        for name in used.into_iter().flatten() {
+            let scope = self.shelves.used(name).map(|(scope, _)| scope);
+            if scope == Some(Scope::Project) && !host.is_trusted(name) {
+                return Err(untrusted(name));
+            }
+        }
+        let used = |name: &str| self.shelves.used(name).map(|(_, at)| at);
+        files_digest(&found.name, &found.at, &used)
+    }
+
+    /// The steps that should only read, with nothing that keeps them to it by itself.
+    pub(crate) async fn loose(&self, workflow: &Workflow, folder: &Path) -> Findings {
+        Findings {
+            wrong: Vec::new(),
+            ..self.around(workflow, folder).await
+        }
     }
 
     /// What is wrong around a workflow that is right by itself: what its steps name and is not
@@ -215,21 +274,23 @@ impl Workflows {
             return found;
         };
         found.has_sandbox = host.sandbox().is_some();
-        let mut steps: Vec<&Step> = workflow.steps.iter().rev().collect();
-        while let Some(step) = steps.pop() {
-            steps.extend(step.steps().iter().rev());
-            if !matches!(step.kind, Kind::Agent { .. }) {
-                continue;
+        let mut steps = Vec::new();
+        each_step(workflow, folder, &mut |step, folders, flow| {
+            if matches!(step.kind, Kind::Agent { .. }) {
+                steps.push((step, folders.clone(), flow.map(|flow| flow.shown.clone())));
             }
-            match host.agent(&wanted(step, folder.to_path_buf())).await {
+        });
+        for (step, folders, of) in steps {
+            match host.agent(&wanted(step, &folders)).await {
                 Ok(spec) if spec.read_only && !spec.allow_unenforced_read_only => {
                     found.loose.push(step.name.clone());
                 }
                 Ok(_) => {}
                 Err(error) => found.wrong.push(Problem {
                     line: step.line,
-                    step: Some(step.name.clone()),
+                    step: Some(step.heading().to_owned()),
                     text: error.message().to_owned(),
+                    of,
                 }),
             }
         }
@@ -251,15 +312,17 @@ impl Workflows {
     ) -> Result<Begun> {
         let host = self.host.clone().ok_or_else(no_host)?;
         self.can_start(session.as_ref())?;
-        let Ok(_starting) = self.starting.try_lock() else {
-            return Err(Error::Invalid(
-                "another workflow is just being started in this session".to_owned(),
-            ));
-        };
+        let _starting = self.is_alone()?;
         let found = self.find(name, Some(session.as_ref()))?;
         let state = session.plugin_dir(ID).ok_or_else(|| {
             Error::Invalid("this session has no folder to keep a run in".to_owned())
         })?;
+        if live::of(session.as_ref()).is_none()
+            && let Some((dir, mut last)) = store::last(&store::runs(&state))
+        {
+            // Servo may have exited before it was done with these.
+            live::end_all(&dir, &mut last, session.as_ref()).await;
+        }
         let (number, dir) = store::next(&store::runs(&state))
             .map_err(|error| Error::Other(format!("the run has no folder: {error}")))?;
         let new = New {
@@ -284,6 +347,152 @@ impl Workflows {
         begun
     }
 
+    /// Have the `setup` of the workflow `name` run, and those of the ones that it runs, unless
+    /// they are prepared, and say so.
+    ///
+    /// # Errors
+    ///
+    /// Why one of them is not prepared, with what its `setup` printed.
+    pub(crate) async fn set_up(
+        &self,
+        name: &str,
+        session: &dyn SessionOps,
+        cancel: &CancellationToken,
+    ) -> Result<String> {
+        let host = self.host()?;
+        let found = self.find(name, Some(session))?;
+        let state = session.plugin_dir(ID).ok_or_else(|| {
+            Error::Invalid("this session has no folder to copy a workflow to".to_owned())
+        })?;
+        // By a copy, as at a start, and in the same way, so that the start finds it.
+        let (_, dir) = store::next(&state.join("setup"))
+            .map_err(|error| Error::Other(format!("{name} cannot be copied: {error}")))?;
+        let folder = store::folder(&dir, 0);
+        let closed = Closed::of(session);
+        copy(&found.at, &Place::of_new(&folder), &closed).map_err(Error::Invalid)?;
+        let mut unknown = self.bring(&folder, &closed, host)?;
+        if found.scope == Scope::Project && !host.is_trusted(&found.name) {
+            unknown.push(found.name.clone());
+        }
+        let workflow = read(&folder)?.map_err(|wrong| refused(name, &wrong))?;
+        for name in &unknown {
+            host.trust(name)?;
+        }
+        let on = Preparing {
+            session,
+            home: self.shelves.home.as_deref(),
+            cancel,
+        };
+        let mut said = Vec::new();
+        for wanted in prepares(&workflow, &folder) {
+            let shown = &wanted.shown;
+            match on.one(&wanted).await {
+                Ok((_, None)) => said.push(format!("{shown} is prepared already.")),
+                Ok((_, Some(printed))) => {
+                    said.extend(Some(printed).filter(|printed| !printed.is_empty()));
+                    said.push(format!("{shown} is prepared."));
+                }
+                Err(failed) => {
+                    said.extend(failed.said);
+                    said.push(failed.why);
+                    return Err(Error::Invalid(said.join("\n")));
+                }
+            }
+        }
+        if said.is_empty() {
+            said.push(format!("{name} has no setup, so it is ready as it is."));
+        }
+        Ok(said.join("\n"))
+    }
+
+    /// Go on with the run of `session` that was interrupted, also when another process began it.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot go on.
+    pub(crate) async fn resume(
+        &self,
+        session: Arc<dyn SessionOps>,
+        by_owner: bool,
+    ) -> Result<Arc<Live>> {
+        let host = self.host.clone().ok_or_else(no_host)?;
+        if session.read_only() {
+            return Err(Error::Invalid(
+                "a read-only session cannot resume a workflow".to_owned(),
+            ));
+        }
+        let _starting = self.is_alone()?;
+        let live = match live::of(session.as_ref()).filter(|live| live.has_session()) {
+            Some(live) => live,
+            None => {
+                let (moment, dir) = interrupted(session.as_ref()).ok_or_else(|| {
+                    Error::Invalid("no workflow of this session is interrupted".to_owned())
+                })?;
+                let Moment { run, stored, .. } = moment;
+                let limits = run.workflow().limits.spend;
+                let title = run.workflow().name.clone();
+                let before = JobSpent::new(stored.requests, stored.tokens, stored.cost_micros);
+                let live = Live::new(Begin {
+                    run,
+                    stored,
+                    dir,
+                    host,
+                    session: Arc::clone(&session),
+                    home: self.shelves.home.clone(),
+                });
+                let job = HostedJob::new(ID, title, Arc::new(Hosted(Arc::clone(&live))))
+                    .with_limits(limits)
+                    .with_before(before);
+                live.hosted_as(session.host_job(job).await?);
+                live
+            }
+        };
+        live.resume()
+            .await
+            .map_err(|why| Error::Invalid(format!("{}: {why}", live.name)))?;
+        live.told_resumed(by_owner);
+        Ok(live)
+    }
+
+    /// End the run of `session`, whether it goes on or was interrupted, and get its name.
+    ///
+    /// # Errors
+    ///
+    /// When there is none.
+    pub(crate) async fn stop(&self, session: &dyn SessionOps, by_owner: bool) -> Result<String> {
+        let live = live::of(session).filter(|live| live.has_session());
+        if let Some(live) = live.filter(|live| !live.is_over()) {
+            match by_owner {
+                true => live.stop_for_owner().await,
+                false => live.stop("it was stopped").await,
+            }
+            return Ok(live.name.clone());
+        }
+        let Some((mut moment, dir)) = interrupted(session) else {
+            return Err(none_runs());
+        };
+        moment.run.stop("it was stopped");
+        let Moment { run, stored, .. } = &mut moment;
+        stored.record = run.record.clone();
+        stored.unpause();
+        stored.ended_ms = Some(store::now_ms());
+        store::save(&dir, stored)
+            .map_err(|error| Error::Other(format!("the run could not be written: {error}")))?;
+        live::end_all(&dir, stored, session).await;
+        let name = run.workflow().name.clone();
+        let ms = stored.lasted_ms(0);
+        let mut news = WorkflowNews::ended(&name, stored.number, WorkflowState::Stopped, ms);
+        if let WorkflowNews::Ended { by_owner: who, .. } = &mut news {
+            *who = by_owner;
+        }
+        let (kind, data) = news.event();
+        session.log_event(ID, &kind, data)?;
+        if by_owner {
+            session.leave_note(&format!("The user stopped the workflow {name}."))?;
+        }
+        Ok(name)
+    }
+
     async fn begin(
         &self,
         session: &Arc<dyn SessionOps>,
@@ -292,9 +501,27 @@ impl Workflows {
     ) -> Result<Begun> {
         let New { found, given, .. } = new;
         // Everything from here on goes by the copy, so what is checked and shown is what runs.
-        let folder = store::folder(new.dir);
+        let folder = store::folder(new.dir, 0);
         let closed = Closed::of(session.as_ref());
-        copy(&found.at, &folder, &closed).map_err(Error::Invalid)?;
+        copy(&found.at, &Place::of_new(&folder), &closed).map_err(Error::Invalid)?;
+        let mut unknown = self.bring(&folder, &closed, &new.host)?;
+        if found.scope == Scope::Project && !new.host.is_trusted(&found.name) {
+            unknown.insert(0, found.name.clone());
+        }
+        if let Who::Automation {
+            sha256: Some(approved),
+            ..
+        } = who
+            && copy_digest(&found.name, &folder)? != *approved
+        {
+            return Err(Error::Invalid(format!(
+                "the workflow {} is not the one that was approved",
+                found.name
+            )));
+        }
+        if let (Who::Automation { .. }, Some(name)) = (&who, unknown.first()) {
+            return Err(untrusted(name));
+        }
         let workflow = match read(&folder)? {
             Ok(workflow) => workflow,
             Err(wrong) => {
@@ -311,21 +538,26 @@ impl Workflows {
         if holds {
             findings.loose.clear();
         }
+        if let Who::Automation { .. } = who
+            && !(findings.wrong.is_empty() && findings.loose.is_empty())
+        {
+            return Err(match findings.wrong.is_empty() {
+                true => Error::Invalid(findings.said()),
+                false => refused(&found.name, &findings.wrong),
+            });
+        }
         if let Who::Model { .. } = who
             && !findings.wrong.is_empty()
         {
             // It can repair that by itself, and the owner need not hear of it.
             return Err(refused(&found.name, &findings.wrong));
         }
-        let inputs = inputs(&workflow, given, session.as_ref(), &closed).map_err(|wrong| {
-            let wrong = wrong.into_iter().map(|wrong| wrong.text);
-            Error::Invalid(wrong.collect::<Vec<_>>().join("\n"))
-        })?;
-        let is_new = found.scope == Scope::Project && !new.host.is_trusted(&found.name);
+        let base = session.cwd().unwrap_or_default();
+        let inputs = inputs(&workflow, given, &base, &closed).map_err(misfits)?;
         if let Who::Model { call, cancel } = who
             && !Allowed::covers(new.state, &found.name, given)
         {
-            let request = question(&workflow, &inputs, found, is_new);
+            let request = question(&workflow, &inputs, found, &unknown);
             session.allow_start(request, call, cancel).await?;
         }
         let only_told = !findings.loose.is_empty();
@@ -337,19 +569,28 @@ impl Workflows {
                 other => return Ok(other),
             }
         }
-        if is_new {
-            new.host.trust(&found.name)?;
+        for name in &unknown {
+            new.host.trust(name)?;
         }
         is_free(session.as_ref())?;
         let limits = workflow.limits.spend;
         let title = workflow.name.clone();
+        let outside = match who {
+            Who::Automation { outside, .. } => outside.clone(),
+            _ => BTreeSet::new(),
+        };
+        let run = Run::new(workflow, inputs).with_outside(outside);
+        let mut stored = Stored::new(new.number, &run);
+        stored.only_told = only_told;
+        stored.from = Some(found.at.path());
+        lay_out(session.as_ref(), &stored, &found.name, new.dir);
         let live = Live::new(Begin {
-            run: Run::new(workflow, inputs),
-            number: new.number,
+            run,
+            stored,
             dir: new.dir.to_path_buf(),
             host: new.host,
             session: Arc::clone(session),
-            only_told,
+            home: self.shelves.home.clone(),
         });
         let job = HostedJob::new(ID, title, Arc::new(Hosted(Arc::clone(&live))));
         let post = session.host_job(job.with_limits(limits)).await?;
@@ -358,6 +599,32 @@ impl Workflows {
         }
         live.go(post);
         Ok(Begun::Runs(live))
+    }
+
+    /// Copy the workflows that the one in `folder` uses to beside it, and get the names of those
+    /// that are new in this project. One that is not there is told of when they are read.
+    pub(crate) fn bring(
+        &self,
+        folder: &Path,
+        closed: &Closed,
+        host: &WorkflowSupport,
+    ) -> Result<Vec<String>> {
+        let text = fs::read_to_string(folder.join(FILE)).unwrap_or_default();
+        let used = parse(&text).map(|workflow| workflow.workflows);
+        let mut unknown = Vec::new();
+        for name in used.unwrap_or_default() {
+            let Some((scope, at)) = self.shelves.used(&name) else {
+                continue;
+            };
+            let beside = beside(folder);
+            fs::create_dir_all(&beside)
+                .map_err(|error| Error::Other(format!("{name} cannot be copied: {error}")))?;
+            copy(&at, &Place::of_new(&beside.join(&name)), closed).map_err(Error::Invalid)?;
+            if scope == Scope::Project && !host.is_trusted(&name) {
+                unknown.push(name);
+            }
+        }
+        Ok(unknown)
     }
 
     /// Ask the owner what to do about the `findings`, and see to it.
@@ -372,6 +639,7 @@ impl Workflows {
         let name = &new.found.name;
         let (line, cancel) = match who {
             Who::Person { line, .. } => (Some(*line), None),
+            Who::Automation { .. } => return Err(refused(name, &findings.wrong)),
             Who::Model { .. } if findings.is_broken => return Err(refused(name, &findings.wrong)),
             Who::Model { cancel, .. } => (None, Some(*cancel)),
         };
@@ -460,10 +728,10 @@ pub(crate) enum Begun {
 }
 
 /// The workflow in `folder`, or what is wrong with its file.
-fn read(folder: &Path) -> Result<std::result::Result<Workflow, Vec<Problem>>> {
-    let text = fs::read_to_string(folder.join(FILE))
+pub(crate) fn read(folder: &Path) -> Result<std::result::Result<Workflow, Vec<Problem>>> {
+    let read = read_copy(folder)
         .map_err(|error| Error::Invalid(format!("{FILE} cannot be read: {error}")))?;
-    Ok(parse(&text).and_then(|workflow| {
+    Ok(read.and_then(|workflow| {
         let wrong = check(&workflow);
         if wrong.is_empty() {
             Ok(workflow)
@@ -473,28 +741,81 @@ fn read(folder: &Path) -> Result<std::result::Result<Workflow, Vec<Problem>>> {
     }))
 }
 
+/// What stands for the files of the workflow `name` in `at` and of those that it uses, which
+/// are where `used` says.
+fn files_digest(name: &str, at: &Place, used: &dyn Fn(&str) -> Option<Place>) -> Result<Sha256Hex> {
+    let failed = |error: std::io::Error| Error::Invalid(format!("{name} cannot be read: {error}"));
+    let mut digest = Sha256::new();
+    folder::add(&mut digest, name.as_bytes());
+    folder::digest(at, &mut digest).map_err(failed)?;
+    let text = folder::read_text(at).map_err(failed)?;
+    let workflows = parse(&text).map(|workflow| workflow.workflows);
+    for name in workflows.unwrap_or_default() {
+        folder::add(&mut digest, name.as_bytes());
+        if let Some(at) = used(&name) {
+            folder::digest(&at, &mut digest).map_err(failed)?;
+        }
+    }
+    Ok(Sha256Hex::new(folder::hex(digest)))
+}
+
+/// The same for the copy in `folder` that a run has.
+fn copy_digest(name: &str, folder: &Path) -> Result<Sha256Hex> {
+    let at = Place::of_run(folder)
+        .map_err(|error| Error::Invalid(format!("{name} cannot be read: {error}")))?;
+    let beside = Place::of_run(&beside(folder)).ok();
+    let used = |name: &str| Some(beside.as_ref()?.join(name)).filter(folder::there);
+    files_digest(name, &at, &used)
+}
+
+fn untrusted(name: &str) -> Error {
+    Error::Invalid(format!(
+        "the workflow {name} is new in this project and not trusted yet; start it once yourself \
+         with /{name}, which trusts it"
+    ))
+}
+
 fn no_host() -> Error {
     Error::Invalid("no workflow can run here: the host has no agents".to_owned())
 }
 
-/// Whether `session` can start a run, because the last one is over.
-fn is_free(session: &dyn SessionOps) -> Result<()> {
-    match live::of(session) {
-        Some(live) if !live.is_over() => {
-            let moment = live.moment();
-            Err(Error::Invalid(format!(
-                "{} is still {}, with {}\nhint: a session runs one workflow at a time; stop it \
-                 with `workflow stop`, or start one workflow that does both",
-                live.name,
-                live::standing(moment.run.state()),
-                show::progress(&moment.run)
-            )))
-        }
-        _ => Ok(()),
-    }
+/// The run that `session` has stopped working on and can go on with, with its folder.
+pub(crate) fn interrupted(session: &dyn SessionOps) -> Option<(Moment, PathBuf)> {
+    let runs = store::runs(&session.plugin_dir(ID)?);
+    let (moment, _) = store::interrupted(&runs)?;
+    let dir = runs.join(moment.stored.number.to_string());
+    // Real, because the sandbox knows a folder by its real path.
+    Some((moment, fs::canonicalize(dir).ok()?))
 }
 
-fn refused(name: &str, problems: &[Problem]) -> Error {
+pub(crate) fn none_runs() -> Error {
+    Error::Invalid("no workflow is running in this session".to_owned())
+}
+
+/// Whether `session` can start a run, because the last one is over.
+fn is_free(session: &dyn SessionOps) -> Result<()> {
+    let moment = match live::of(session) {
+        Some(live) if live.is_over() => return Ok(()),
+        Some(live) => live.moment(),
+        None => match interrupted(session) {
+            Some((moment, _)) => moment,
+            None => return Ok(()),
+        },
+    };
+    let state = moment.run.state();
+    let hint = match state.is_paused() {
+        true => "go on with it by `workflow resume`, or end it with `workflow stop`",
+        false => "stop it with `workflow stop`, or start one workflow that does both",
+    };
+    Err(Error::Invalid(format!(
+        "{} is still {}, with {}\nhint: a session runs one workflow at a time; {hint}",
+        moment.run.workflow().name,
+        live::standing(state),
+        show::progress(&moment.run)
+    )))
+}
+
+pub(crate) fn refused(name: &str, problems: &[Problem]) -> Error {
     Error::Invalid(told(name, problems))
 }
 
@@ -503,7 +824,8 @@ pub(crate) fn told(name: &str, problems: &[Problem]) -> String {
     let lines = problems.iter().map(|problem| {
         let step = problem.step.as_ref();
         let step = step.map_or_else(String::new, |step| format!(" ({step})"));
-        format!("{name}/{FILE}:{}{step}: {}", problem.line, problem.text)
+        let file = file_of(name, problem);
+        format!("{file}:{}{step}: {}", problem.line, problem.text)
     });
     lines.collect::<Vec<_>>().join("\n")
 }
@@ -517,15 +839,20 @@ pub(crate) struct Wrong {
     pub(crate) missing: bool,
 }
 
-/// The value of each input, from what was given.
+pub(crate) fn misfits(wrong: Vec<Wrong>) -> Error {
+    let wrong = wrong.into_iter().map(|wrong| wrong.text);
+    Error::Invalid(wrong.collect::<Vec<_>>().join("\n"))
+}
+
+/// The value of each input, from what was given. A file is looked for from `base`.
 ///
 /// # Errors
 ///
 /// Every one that is missing, unknown, or does not fit.
-fn inputs(
+pub(crate) fn inputs(
     workflow: &Workflow,
     given: &Given,
-    session: &dyn SessionOps,
+    base: &Path,
     closed: &Closed,
 ) -> std::result::Result<BTreeMap<String, Value>, Vec<Wrong>> {
     let mut wrong: Vec<Wrong> = Vec::new();
@@ -550,11 +877,16 @@ fn inputs(
             say(name, text, false);
             continue;
         };
-        let value = input.field.ty.value(given).and_then(|value| {
-            if input.field.ty == Type::File {
-                return file(&value.text(), session, closed);
+        let value = input.field.ty.value(given).and_then(|value| match value {
+            Value::File(given) => file(&given, base, closed).map(Value::File),
+            Value::Image(given) => {
+                let path = file(&given, base, closed)?;
+                match files::image(&base.join(&path)) {
+                    Some(_) => Ok(Value::Image(path)),
+                    None => Err(files::not_an_image(&given)),
+                }
             }
-            Ok(value)
+            other => Ok(other),
         });
         match value {
             Ok(value) => {
@@ -572,22 +904,11 @@ fn inputs(
             BTreeMap::new()
         }
     };
-    let mut steps: Vec<&Step> = workflow.steps.iter().collect();
-    while let Some(step) = steps.pop() {
-        steps.extend(step.steps());
-        let repeat = step.repeat.as_ref().map(|repeat| match repeat {
-            Repeat::Times { count, .. } => count,
-            Repeat::Until { most, .. } => most,
-        });
-        for count in [step.at_once.as_ref(), repeat].into_iter().flatten() {
-            if let Count::Input(name) = count
-                && let Some(value) = values.get(name)
-                && whole(value).is_none()
-            {
-                let value = value.text();
-                let text = format!("{name} has to be a whole number from 1, not {value}");
-                say(name, text, false);
-            }
+    for name in counted(workflow) {
+        if let Some(value) = values.get(name).filter(|value| whole(value).is_none()) {
+            let value = value.text();
+            let text = format!("{name} has to be a whole number from 1, not {value}");
+            say(name, text, false);
         }
     }
     if wrong.is_empty() {
@@ -597,22 +918,17 @@ fn inputs(
     }
 }
 
-/// The path of a file that somebody named, from the folder of the session when it is there.
-fn file(
-    given: &str,
-    session: &dyn SessionOps,
-    closed: &Closed,
-) -> std::result::Result<Value, String> {
+/// The path of a file that somebody named, from `base` when it is in there.
+fn file(given: &str, base: &Path, closed: &Closed) -> std::result::Result<String, String> {
     let given = given.trim();
     let given = given.strip_prefix('@').unwrap_or(given);
-    let base = session.cwd().unwrap_or_default();
     let none = |error: std::io::Error| format!("is a file that cannot be read: {given}: {error}");
     let at = fs::canonicalize(base.join(given)).map_err(none)?;
     let about = fs::metadata(&at).map_err(none)?;
     if !about.is_file() {
         return Err(format!("has to be a file, and {given} is none"));
     }
-    if about.len() > INPUT_FILE_MAX {
+    if about.len() > files::FILE_MAX {
         return Err(format!("is {given}, which has more than 100 MiB"));
     }
     if closed.has(&at) {
@@ -620,10 +936,31 @@ fn file(
             "is {given}, which this session's commands may not read"
         ));
     }
-    let base = fs::canonicalize(&base).unwrap_or(base);
+    let base = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
     let path = at.strip_prefix(&base).unwrap_or(&at);
     let path = path.to_str().ok_or("has a name that is not UTF-8")?;
-    Ok(Value::Text(path.to_owned()))
+    Ok(path.to_owned())
+}
+
+/// What a yes to the workflow `name` says about those that are new in the project.
+pub(crate) fn trusts(name: &str, unknown: &[String]) -> Option<String> {
+    let (what, them) = match unknown {
+        [] => return None,
+        [one] if one == name => {
+            return Some(
+                "This workflow is new in this project. Starting it also trusts it from here on."
+                    .to_owned(),
+            );
+        }
+        [one] => (format!("The workflow {one} is"), "it, by its name,"),
+        many => (
+            format!("The workflows {} are", many.join(" and ")),
+            "them, by their names,",
+        ),
+    };
+    Some(format!(
+        "{what} new in this project. A yes also trusts {them} from here on."
+    ))
 }
 
 /// What the owner is asked before the model starts one.
@@ -631,37 +968,62 @@ fn question(
     workflow: &Workflow,
     inputs: &BTreeMap<String, Value>,
     found: &Found,
-    is_new: bool,
+    unknown: &[String],
 ) -> StartRequest {
-    let mut about = vec![workflow.description.clone()];
-    if is_new {
-        about.push(
-            "It is new in this project. A yes also trusts it, by its name, from here on."
-                .to_owned(),
-        );
-    }
-    for input in &workflow.inputs {
+    let given = workflow.inputs.iter().filter_map(|input| {
         let name = &input.field.name;
-        if let Some(value) = inputs.get(name) {
-            let value = value.entries().join(", ");
-            about.push(format!("{name} = {}", show::brief(&value, SHOWN_MAX)));
-        }
-    }
-    about.push(String::new());
-    outline(&workflow.steps, 0, &mut about);
-    about.push(format!("Limits: {}", limits(&workflow.limits)));
+        let value = inputs.get(name)?;
+        let is_file = value.is_file();
+        let at = if is_file { "@" } else { "" };
+        let entries = value.entries().into_iter();
+        let entries: Vec<String> = entries.map(|entry| format!("{at}{entry}")).collect();
+        let value = show::brief(&entries.join(", "), SHOWN_MAX);
+        Some(WorkflowGiven::new(name, value, is_file))
+    });
+    let mut steps = Vec::new();
+    outline(&workflow.steps, 0, &mut steps);
+    let updates = looks_in(workflow).map(|when| format!("Servo looks in {when}"));
+    let start = WorkflowStart::new(&workflow.name, &workflow.description)
+        .with_warning(trusts(&found.name, unknown))
+        .with_inputs(given.collect())
+        .with_steps(steps)
+        .with_diagram(crate::page::plan(workflow).mermaid())
+        .with_limits(stops_at(&workflow.limits))
+        .with_updates(updates);
     let argv = vec![
         "workflow".to_owned(),
         "start".to_owned(),
         found.name.clone(),
     ];
-    StartRequest::new(argv, format!("Start the workflow {}?", workflow.name))
-        .with_about(about)
-        .with_keeps(found.scope != Scope::Session && !is_new)
+    // One that is new here is asked about whatever was said to its name in other projects.
+    StartRequest::of_workflow(argv, start)
+        .with_keeps(found.scope != Scope::Session)
+        .with_asks(!unknown.is_empty())
 }
 
-/// What a run may use, or that it has no limits of its own.
-pub(crate) fn limits(limits: &Limits) -> String {
+/// When the session looks in while `workflow` runs.
+pub(crate) fn looks_in(workflow: &Workflow) -> Option<String> {
+    let every = show::steps(workflow.progress?);
+    Some(format!(
+        "after every {every}, which the limits do not count"
+    ))
+}
+
+/// What ends a run early, as the question at a start says it.
+fn stops_at(limits: &Limits) -> String {
+    let spent = spent(limits);
+    let time = limits.time.map(servo_agent_sdk::protocol::time_taken);
+    let time = time.map(|time| format!("after {time}"));
+    let spent = (!spent.is_empty()).then(|| format!("at {}", spent.join(", ")));
+    let parts: Vec<String> = [spent, time].into_iter().flatten().collect();
+    match parts.is_empty() {
+        true => "No limit on cost or time".to_owned(),
+        false => format!("Stops {}", parts.join(" or ")),
+    }
+}
+
+/// What a run may spend, a part for each kind of limit.
+fn spent(limits: &Limits) -> Vec<String> {
     let spend = &limits.spend;
     // Exact enough for a limit that a person wrote.
     #[allow(clippy::cast_precision_loss)]
@@ -670,11 +1032,13 @@ pub(crate) fn limits(limits: &Limits) -> String {
         .tokens
         .map(|it| format!("{} tokens", format_count(it)));
     let requests = spend.requests.map(|it| format!("{it} requests"));
-    let time = limits.time.map(servo_agent_sdk::protocol::time_taken);
-    let parts: Vec<String> = [cost, tokens, requests, time]
-        .into_iter()
-        .flatten()
-        .collect();
+    [cost, tokens, requests].into_iter().flatten().collect()
+}
+
+/// What a run may use, or that it has no limits of its own.
+pub(crate) fn limits(limits: &Limits) -> String {
+    let mut parts = spent(limits);
+    parts.extend(limits.time.map(servo_agent_sdk::protocol::time_taken));
     if parts.is_empty() {
         return "none of its own".to_owned();
     }
@@ -701,11 +1065,20 @@ pub(crate) fn notes(step: &Step) -> Vec<String> {
         None => {}
     }
     match &step.kind {
+        Kind::Ask { .. } => notes.push("asks you".to_owned()),
         Kind::Command { line } => notes.push(format!("runs {}", show::brief(line, 60))),
         Kind::Group {
             parallel: Parallel::Yes,
             ..
         } => notes.push("in parallel".to_owned()),
+        Kind::Group {
+            next: Some(next), ..
+        } => notes.push(format!(
+            "{} starts up to {} steps",
+            show::brief(&next.line, 60),
+            count(&next.most)
+        )),
+        Kind::Uses { name, .. } => notes.push(format!("the workflow {name}")),
         _ => {}
     }
     if step.when.is_some() {
@@ -722,7 +1095,7 @@ pub(crate) fn outline(steps: &[Step], depth: usize, lines: &mut Vec<String>) {
             true => String::new(),
             false => format!(": {}", notes.join(", ")),
         };
-        lines.push(format!("{}{}{notes}", "  ".repeat(depth), step.name));
+        lines.push(format!("{}{}{notes}", "  ".repeat(depth), step.heading()));
         outline(step.steps(), depth + 1, lines);
     }
 }

@@ -316,6 +316,13 @@ impl SessionStore {
 
         let now = Some(point.cwd.clone()).filter(|cwd| !cwd.is_empty());
         let place = place(&id, &point)?;
+        let first = kept.iter().find_map(|event| match &event.payload {
+            EventPayload::SessionCreated { forked_from, .. } => Some(forked_from),
+            _ => None,
+        });
+        let first = first
+            .and_then(Option::as_ref)
+            .map(|from| from.began_in().clone());
         let from = ForkedFrom::new(
             source.clone(),
             cut.turn,
@@ -323,6 +330,7 @@ impl SessionStore {
                 .and_then(|event| event.seq())
                 .unwrap_or_default(),
         )
+        .with_first(first)
         .with_workspace(place.as_ref().map(|place| place.workspace.clone()));
         let mut copied = Vec::with_capacity(kept.len());
         let mut rewritten = Vec::with_capacity(kept.len());

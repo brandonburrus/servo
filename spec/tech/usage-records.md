@@ -120,7 +120,7 @@ Figures include estimates and look the same. A note under the table says how muc
 
 ## One-hour cache writes
 
-`caching.ttl` can be `1h` on the `messages` API. Anthropic
+`caching.ttl` can be `1h` on the `messages` API, and a session [can choose it](provider-apis.md#messages). Anthropic
 [charges](https://docs.anthropic.com/en/docs/about-claude/pricing) twice the input price for such a write, and 1.25 times for five minutes. The models.dev
 catalog has only the second.
 

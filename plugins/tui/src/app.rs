@@ -472,6 +472,8 @@ pub(crate) struct Tool {
     /// How many MCP tools this call ran cleanly, counted as
     /// [`Tool::background_jobs`] is.
     pub(crate) mcp_calls: usize,
+    /// How many web pages this call read, counted as [`Tool::background_jobs`] is.
+    pub(crate) web_pages: usize,
     /// How many agents this call started, counted as [`Tool::background_jobs`] is.
     pub(crate) agents_started: usize,
     /// What this call did to memories.
@@ -523,6 +525,7 @@ impl Tool {
             questions: 0,
             background_jobs: 0,
             mcp_calls: 0,
+            web_pages: 0,
             agents_started: 0,
             memories: Vec::new(),
         }
@@ -806,6 +809,8 @@ pub(crate) struct Summary {
     pub(crate) skills: usize,
     /// How many MCP tools were called cleanly.
     pub(crate) mcp_calls: usize,
+    /// How many web pages were read.
+    pub(crate) web_pages: usize,
     /// How many agents were started cleanly and left to work.
     pub(crate) agents_started: usize,
     /// How many agents finished and gave their answer.
@@ -823,6 +828,7 @@ impl Summary {
             || self.background_jobs > 0
             || self.skills > 0
             || self.mcp_calls > 0
+            || self.web_pages > 0
             || self.agents_started > 0
             || self.agents_completed > 0
             || !self.memories.is_empty()
@@ -886,6 +892,10 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 }
                 if tool.mcp_calls > 0 {
                     summary.mcp_calls += tool.mcp_calls;
+                    ordinary = false;
+                }
+                if tool.web_pages > 0 {
+                    summary.web_pages += tool.web_pages;
                     ordinary = false;
                 }
                 if tool.agents_started > 0 {
@@ -1261,8 +1271,11 @@ fn cut(text: String, most: usize) -> String {
     format!("{head}\u{2026}{tail}")
 }
 
+/// A path or a host that a question is about, with what a reader could not see spelled out.
 fn path(text: &str) -> String {
-    elided(text, PATH_CELLS)
+    let mut text = text.to_owned();
+    permission::spell::spell(&mut text);
+    elided(&text, PATH_CELLS)
 }
 
 /// An approval request waiting in the prompt slot.
@@ -1277,7 +1290,7 @@ pub(crate) struct Approval {
     /// How many choices the last draw showed. Until one has, only the first,
     /// which refuses: a choice nobody could read is not one to take.
     pub(crate) shown: std::cell::Cell<usize>,
-    /// The whole command, with nothing in it a terminal would act on.
+    /// The whole command, with what a reader could not see spelled out.
     command: Option<String>,
     scroll: std::cell::Cell<usize>,
     viewport: std::cell::Cell<usize>,
@@ -1295,10 +1308,10 @@ impl Approval {
     /// are named so that the choices stay on screen.
     fn new(id: ApprovalId, detail: &Escalation, command: Option<&str>) -> Self {
         let command = command.map(|command| {
-            display_safe(command)
-                .replace('\t', "    ")
-                .trim_end_matches('\n')
-                .to_owned()
+            let mut command = command.replace('\t', "    ");
+            command.truncate(command.trim_end_matches('\n').len());
+            permission::spell::spell_lines(&mut command);
+            command
         });
         let mut denied: Vec<String> = detail
             .denials
@@ -3737,7 +3750,7 @@ impl App {
     /// reported shows as stopped, which is the one thing that is known.
     ///
     /// `open` says that the turn's end never arrived. A turn that did end took its questions
-    /// with it, so one that is up now was asked after it, by a plugin, and still waits.
+    /// with it.
     fn abandoned(&mut self, open: bool) {
         if let Some(at) = self.reply.take() {
             self.mark(at);
@@ -3763,7 +3776,7 @@ impl App {
         }
         self.drop_call_permissions();
         if open {
-            self.clear_questions();
+            self.drop_turn_questions();
         }
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has

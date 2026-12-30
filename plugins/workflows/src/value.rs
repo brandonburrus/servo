@@ -23,6 +23,8 @@ pub enum Type {
     Text,
     /// The path of a file.
     File,
+    /// The path of a PNG, JPEG, GIF, or WebP.
+    Image,
     /// A finite number.
     Number,
     /// `yes` or `no`.
@@ -52,6 +54,10 @@ pub enum Value {
     Text(String),
     /// One of the choices that the file has, as it writes them.
     Choice(String),
+    /// The path of a file.
+    File(String),
+    /// The path of an image.
+    Image(String),
     /// A number.
     Number(f64),
     /// `yes` is true.
@@ -67,11 +73,19 @@ impl Value {
     #[must_use]
     pub fn text(&self) -> String {
         match self {
-            Self::Text(text) | Self::Choice(text) => text.clone(),
+            Self::Text(text) | Self::Choice(text) | Self::File(text) | Self::Image(text) => {
+                text.clone()
+            }
             Self::Number(number) => number.to_string(),
             Self::YesNo(yes) => if *yes { "yes" } else { "no" }.to_owned(),
             Self::List(_) | Self::ListOf(_) => self.entries().join("\n"),
         }
+    }
+
+    /// Whether it is the path of a file or an image.
+    #[must_use]
+    pub fn is_file(&self) -> bool {
+        matches!(self, Self::File(_) | Self::Image(_))
     }
 
     /// The entries of a list, and the one text of anything else. An entry with fields is a
@@ -95,7 +109,9 @@ impl Value {
                 .collect::<Map<_, _>>()
         };
         match self {
-            Self::Text(text) | Self::Choice(text) => text.as_str().into(),
+            Self::Text(text) | Self::Choice(text) | Self::File(text) | Self::Image(text) => {
+                text.as_str().into()
+            }
             // A whole number is written as one.
             #[allow(clippy::cast_possible_truncation)]
             Self::Number(number) if number.fract() == 0.0 && number.abs() < 1e15 => {
@@ -123,6 +139,7 @@ impl std::fmt::Display for Type {
         match self {
             Self::Text => f.write_str("text"),
             Self::File => f.write_str("file"),
+            Self::Image => f.write_str("image"),
             Self::Number => f.write_str("number"),
             Self::YesNo => f.write_str("yes/no"),
             Self::OneOf(choices) => write!(f, "one of {}", choices.join(", ")),
@@ -158,16 +175,16 @@ impl Type {
             "yes/no" => Ok(Self::YesNo),
             "list" => Ok(Self::List),
             "file" => Ok(Self::File),
-            "image" => Err("the type `image` does not work in this version; use `file`".to_owned()),
+            "image" => Ok(Self::Image),
             _ => {
                 let known = [
-                    "text", "file", "number", "yes/no", "one of", "list", "list of",
+                    "text", "file", "image", "number", "yes/no", "one of", "list", "list of",
                 ];
                 let meant = nearest(text, known).map(|name| format!("; did you mean `{name}`?"));
                 Err(format!(
                     "`{text}` is not a type{}",
                     meant.unwrap_or_else(|| {
-                        "; the types are text, file, number, yes/no, one of ..., list, and list of ..."
+                        "; the types are text, file, image, number, yes/no, one of ..., list, and list of ..."
                             .to_owned()
                     })
                 ))
@@ -203,16 +220,24 @@ impl Type {
 
     fn fields(text: &str) -> Result<Self, String> {
         let fields = named(text)?;
-        match fields
-            .iter()
-            .find(|field| matches!(field.ty, Self::List | Self::ListOf(_)))
-        {
-            Some(field) => Err(format!(
-                "the field `{}` cannot be a list, because it is inside one",
-                field.name
-            )),
-            None => Ok(Self::ListOf(fields)),
+        for field in &fields {
+            let name = &field.name;
+            match field.ty {
+                Self::List | Self::ListOf(_) => {
+                    return Err(format!(
+                        "the field `{name}` cannot be a list, because it is inside one"
+                    ));
+                }
+                Self::File | Self::Image => {
+                    return Err(format!(
+                        "the field `{name}` cannot be {}; a step gives one as a result of its own",
+                        field.ty.wanted()
+                    ));
+                }
+                _ => {}
+            }
         }
+        Ok(Self::ListOf(fields))
     }
 
     /// What this type is called in an error.
@@ -220,6 +245,7 @@ impl Type {
         match self {
             Self::Text => "a text".to_owned(),
             Self::File => "a file".to_owned(),
+            Self::Image => "an image".to_owned(),
             Self::Number => "a number".to_owned(),
             Self::YesNo => "yes or no".to_owned(),
             Self::OneOf(choices) => format!("one of {}", choices.join(", ")),
@@ -229,6 +255,11 @@ impl Type {
                 format!("a list of {}", names.join(", "))
             }
         }
+    }
+
+    /// Whether it is the path of something.
+    pub(crate) fn is_file(&self) -> bool {
+        matches!(self, Self::File | Self::Image)
     }
 
     /// Whether it has entries.
@@ -263,6 +294,19 @@ impl Type {
         }
     }
 
+    /// Read a value that a file has on one line, where commas part the entries of a list.
+    ///
+    /// # Errors
+    ///
+    /// Completes "`score` ...".
+    pub(crate) fn written(&self, text: &str) -> Result<Value, String> {
+        if self.is_list() {
+            let entries = text.split(',').map(|entry| entry.trim().to_owned());
+            return self.value(&entries.collect::<Vec<_>>());
+        }
+        self.value(&[text.to_owned()])
+    }
+
     fn single(&self, text: &str) -> Result<Value, String> {
         let refused = || format!("has to be {}, not \"{}\"", self.wanted(), short(text));
         match self {
@@ -271,8 +315,11 @@ impl Type {
                 text.len()
             )),
             Self::Text => Ok(Value::Text(text.to_owned())),
-            Self::File if text.trim().is_empty() || text.contains(['\n', '\0']) => Err(refused()),
-            Self::File => Ok(Value::Text(text.to_owned())),
+            Self::File | Self::Image if text.trim().is_empty() || text.contains(['\n', '\0']) => {
+                Err(refused())
+            }
+            Self::File => Ok(Value::File(text.to_owned())),
+            Self::Image => Ok(Value::Image(text.to_owned())),
             Self::Number => match text.trim().parse::<f64>() {
                 Ok(number) if number.is_finite() => Ok(Value::Number(number)),
                 _ => Err(refused()),
@@ -311,12 +358,6 @@ pub(crate) fn named(text: &str) -> Result<Vec<Field>, String> {
             }
             None => (part, Type::Text),
         };
-        if ty == Type::File {
-            return Err(format!(
-                "`{name}` cannot be a file in this version, only an input of the workflow can; \
-                 give its path as a text"
-            ));
-        }
         if !is_name(name) {
             return Err(format!(
                 "`{name}` cannot be a name; use lowercase letters, digits, and `_`"
@@ -427,7 +468,8 @@ mod tests {
             ("one of -a, b", "cannot begin with"),
             ("list of notes (list)", "cannot be a list"),
             ("list of Title", "cannot be a name"),
-            ("image", "does not work in this version"),
+            ("list of shot (image)", "cannot be an image"),
+            ("list of plan (file)", "gives one as a result of its own"),
         ] {
             let error = Type::read(text).expect_err(text);
             assert!(error.contains(why), "{text}: {error}");

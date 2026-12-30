@@ -8,9 +8,9 @@ use servo_agent_sdk::{
     ReasoningEffort, Result, SessionOps, SpendLimits, StepAgent,
 };
 
-use crate::catalog::{Catalog, discover};
+use crate::catalog::{Catalog, discover, in_folder};
 use crate::definition::Definition;
-use crate::settings::{Dirs, Settings};
+use crate::settings::Settings;
 
 /// The options of a start, as they were typed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -277,11 +277,9 @@ impl Agents {
                 spec
             }
             Some(name) => {
-                if let Some(folder) = &step.folder {
-                    let own = discover(&Dirs::only(folder.join("agents")));
-                    if own.find(name).is_some() || own.ignored(name).is_some() {
-                        self.catalog = own;
-                    }
+                let mut folders = [&step.folder, &step.holder].into_iter().flatten();
+                if let Some(own) = folders.find_map(|folder| in_folder(folder, name)) {
+                    self.catalog = own;
                 }
                 self.defined(name, model)?
             }

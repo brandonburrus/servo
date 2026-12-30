@@ -467,12 +467,12 @@ impl App {
     /// Take a click on what the last draw showed at `hit`. Says whether anything changed.
     pub(super) fn click_transcript(&mut self, hit: Hit) -> bool {
         match hit {
-            Hit::Item(item) => {
+            Hit::Item(item) | Hit::Words(item) => {
                 let on = self.browse.is_some() && self.cursor != Some(item);
                 if on {
                     self.goes_on(item, Reveal::Start);
                 }
-                let opens = self.opens(item);
+                let opens = matches!(hit, Hit::Item(_)) && self.opens(item);
                 if opens {
                     let open = self.is_open(item);
                     self.sets_open(item, !open);

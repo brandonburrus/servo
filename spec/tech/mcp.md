@@ -197,7 +197,7 @@ names the server, its transport, and the tool count, and a usage block follows
 `--help`. The listing needs a live connection; `--help` is answered by the
 plugin through `Command::help` rather than the static `CommandSpec::help`.
 
-**Read-only agents.** A command runs outside the sandbox, so in a session with no write
+**Read-only agents.** The sandbox does not hold every server, so in a session with no write
 access to its project ([read-only agents](subagents.md#read-only-agents)) the tool's
 tags decide. Before a call Servo asks the server for its tools again, because a server
 need not say that a tag changed, and calls the tool on the connection that listed it. If that
@@ -530,7 +530,8 @@ servo mcp approve <name>
   login for each request, so a running session loses it without `/reload`. The grant at the service
   stays, and the output says so.
 - **`approve <name>`** records an exact-definition approval for one project
-  server in the trust store, as approving it in [`/mcp`](#the-page) does. It refuses an untrusted project (with the
+  server in the trust store, as approving it in [`/mcp`](#the-page) does. It prints the definition that it
+  approved, and the page shows all of one before the approval, plain header values included. It refuses an untrusted project (with the
   `servo trust grant` hint), an unknown name, and a user-scope server (always
   approved), naming the problem. Success says the server starts with the next
   session or after `/reload`.
@@ -578,15 +579,26 @@ trusted again, as [always](#scopes-and-precedence), `servo mcp` in a terminal in
 
 **Agent access.** Under `SERVO_BASH`, `servo mcp add`, `add-json`, `rm`, `login`, `logout`,
 `approve`, `enable`, and `disable` (and their help) are refused with exit 2 and omitted from help: adding
-or approving a server is host code execution outside the sandbox, and login is
+a server can be host code execution outside the sandbox, approving one is the owner's to do, and login is
 interactive. `servo mcp ls` and `tools` stay available.
 
 ## Containment
 
-Servers run outside the executor ([ADR-0025](../adr/0025-mcp-client.md)): a
-stdio server can do anything its user can, and remote traffic leaves from the
+**A project's stdio server runs as the model's commands do** ([ADR-0153](../adr/0153-a-projects-programs-run-as-commands-do.md)):
+
+- Servo starts it with the session's executor, so it can write, read, and reach what a command of that session can. A read-only session holds it too.
+- Its environment is that of commands, without `SERVO_*`, and with what `env` in its definition adds. A variable that commands do not get has to be named there.
+- `servo mcp ls`, `servo mcp tools`, and the checks of an app start it in the same sandbox, with a temporary folder that is deleted afterwards.
+- With no executor to run it in, it does not start.
+- When it fails to start in a sandbox, the error says so and names the setting below.
+
+The owner can let one out, in the user config only: `mcp.outside_sandbox` is an object of lists of server names by project folder, such as
+`{ "~/work/api": ["db"] }`. A linked worktree counts as its main checkout. The definition still needs its approval.
+
+**Every other server runs outside the executor** ([ADR-0025](../adr/0025-mcp-client.md)): a
+stdio server of the owner's can do anything its user can, and remote traffic leaves from the
 host rather than through the egress broker, so `sandbox.network` does not
-apply to it. A stdio server also inherits Servo's environment, as any program a
+apply to it. Such a stdio server also inherits Servo's environment, as any program a
 person starts from a shell does. A server of an [Agent Plugin](agent-plugins.md#environment-and-secrets) gets a cleared one. The boundary is configuration:
 
 - Read-only is decided by the tags a server puts on its own tools, so it stops an honest
@@ -606,7 +618,7 @@ person starts from a shell does. A server of an [Agent Plugin](agent-plugins.md#
 - The `macos` executor write-protects every `.servo.json` under the working
   directory and from the project root down to it, and the project root's
   `.mcp.json`, so a sandboxed command cannot ordinarily plant a server in a
-  trusted project and have it run unsandboxed after the next reload. The
+  trusted project and have it run after the next reload. The
   protection has a known limit: Seatbelt checks the path being created, so a
   command that builds a directory tree outside the workspace and renames it in
   can place a `.servo.json` or `.mcp.json` inside it. The `.git` protections

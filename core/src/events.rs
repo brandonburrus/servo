@@ -108,6 +108,8 @@ struct EmitterInner {
     /// take (via [`Emitter::failure`]) while it is being written to.
     commit_gate: Mutex<()>,
     failed: Mutex<Option<SinkError>>,
+    /// What `failed` was when the sink was let go of.
+    closed: OnceLock<Option<SinkError>>,
     trace: Mutex<Option<TraceAttachment>>,
     logging: Mutex<Option<LogAttachment>>,
     /// The history of what has been committed. Kept here because every writer
@@ -171,6 +173,7 @@ impl Emitter {
                 clock: Arc::new(clock),
                 commit_gate: Mutex::new(()),
                 failed: Mutex::new(None),
+                closed: OnceLock::new(),
                 trace: Mutex::new(None),
                 logging: Mutex::new(None),
                 history: Mutex::new(SessionSnapshot::default()),
@@ -594,6 +597,7 @@ impl Emitter {
         {
             self.latch(SinkError::from(error));
         }
+        let _ = self.inner.closed.set(self.failure());
         after();
         drop(sink);
     }
@@ -609,6 +613,15 @@ impl Emitter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The first event that the log lost while it was open.
+    ///
+    /// [`failure`](Self::failure) also names a write that came after the
+    /// [`release`](Self::release), for whoever tried it. The log is whole all the same.
+    pub(crate) fn log_failure(&self) -> Option<SinkError> {
+        let closed = self.inner.closed.get().cloned();
+        closed.unwrap_or_else(|| self.failure())
     }
 
     fn latch(&self, error: SinkError) {

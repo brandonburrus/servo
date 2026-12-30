@@ -17,6 +17,35 @@ const READ_AGAIN: [&str; 9] = [
     "eval", "source", ".", "trap", "alias", "ssh", "su", "watch", "parallel",
 ];
 
+/// Commands that read more into their arguments than text, where they are the command.
+const READS_MORE: [&str; 17] = [
+    "make",
+    "gmake",
+    "let",
+    "unset",
+    "declare",
+    "typeset",
+    "local",
+    "export",
+    "readonly",
+    "read",
+    "mapfile",
+    "readarray",
+    "getopts",
+    "compgen",
+    "complete",
+    "bind",
+    "enable",
+];
+
+/// Commands that do so with one of these flags.
+const READS_MORE_WITH: [(&str, &[&str]); 4] = [
+    ("test", &["-v", "-R"]),
+    ("[", &["-v", "-R"]),
+    ("printf", &["-v"]),
+    ("wait", &["-p"]),
+];
+
 /// Programs that take code after a flag.
 const INTERPRETERS: [&str; 18] = [
     "sh",
@@ -124,8 +153,16 @@ impl Reader {
         }
         let mut quote = Quote::None;
         let mut before = ' ';
+        // How many `${` are open, in quotes or not.
+        let mut open = 0_u32;
         let mut chars = line.chars().peekable();
         while let Some(c) = chars.next() {
+            match c {
+                '{' if before == '$' && quote != Quote::Single => open += 1,
+                '}' if quote != Quote::Single => open = open.saturating_sub(1),
+                HERE if open > 0 => return Err("a value cannot be inside `${ }`".to_owned()),
+                _ => {}
+            }
             match (quote, c) {
                 (Quote::None, HERE) if before == '\\' || before == '$' => {
                     return Err(format!("a value cannot follow `{before}`"));
@@ -144,6 +181,9 @@ impl Reader {
                     }
                 }
                 (Quote::Single | Quote::Double, c) => self.word().text.push(c),
+                (Quote::None, '\'') if before == '$' => {
+                    return Err("a value cannot be used in a command with `$'...'`".to_owned());
+                }
                 (Quote::None, '\'' | '"') => {
                     quote = if c == '\'' {
                         Quote::Single
@@ -226,7 +266,8 @@ impl Reader {
         // Whether a command is still to come after one of the wrappers. What follows an option
         // may be its value, so it does not count as the command.
         let (mut wrapped, mut option) = (false, false);
-        for word in &words {
+        for (at, word) in words.iter().enumerate() {
+            let was_wrapped = wrapped;
             let name = word.text.rsplit('/').next().unwrap_or_default();
             if has(word) {
                 if wrapped && !word.text.starts_with('-') && !is_assignment(&word.text) {
@@ -252,7 +293,8 @@ impl Reader {
                 wrapped = false;
             }
             option = flag;
-            if READ_AGAIN.contains(&name) {
+            let is_command = at == 0 || was_wrapped;
+            if READ_AGAIN.contains(&name) || (is_command && reads_more(name, &words)) {
                 code = Some(name);
             } else if PROGRAM_FIRST.contains(&name) {
                 first_is_code = Some(name);
@@ -281,6 +323,15 @@ fn is_assignment(word: &str) -> bool {
 fn is_interpreter(name: &str) -> bool {
     let name = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     INTERPRETERS.contains(&name)
+}
+
+/// Whether the command `name` takes one of its arguments for more than text.
+fn reads_more(name: &str, words: &[Word]) -> bool {
+    let has = |flag: &&str| words.iter().any(|word| word.text.starts_with(flag));
+    READS_MORE.contains(&name)
+        || READS_MORE_WITH
+            .iter()
+            .any(|(command, flags)| *command == name && flags.iter().any(has))
 }
 
 /// Whether a flag can be the one that has code after it: `-c`, `-ec`, `-e`, `--eval`.
@@ -327,9 +378,8 @@ pub(crate) fn fill(pieces: &[(Piece, Option<Seen>)]) -> Result<String, String> {
         let entries = given.map(|given| given.value.entries()).unwrap_or_default();
         let mut quoted = Vec::new();
         for entry in entries {
-            // A number below zero is one that the author asked for as a number.
-            let is_text = entry.parse::<f64>().is_err();
-            if begins && is_text && entry.starts_with('-') {
+            // A number below zero is no option.
+            if begins && entry.starts_with('-') && !is_number(&entry[1..]) {
                 return Err(format!(
                     "{} begins with `-`, and the command would read it as an option",
                     named(piece)
@@ -349,6 +399,15 @@ pub(crate) fn fill(pieces: &[(Piece, Option<Seen>)]) -> Result<String, String> {
         }
     }
     Ok(line)
+}
+
+/// Whether `text` is digits, with a point and an exponent at most. `inf` and `nan` are words.
+fn is_number(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_digit())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_digit() || "+-.eE".contains(c))
+        && text.parse::<f64>().is_ok()
 }
 
 /// A name as the file has it.

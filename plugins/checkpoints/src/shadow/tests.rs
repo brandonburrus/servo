@@ -500,6 +500,26 @@ fn the_checkouts_info_exclude_is_copied_into_the_shadow_on_every_open() {
 }
 
 #[test]
+fn a_link_in_the_place_of_the_checkouts_ignore_rules_is_not_followed() {
+    let fx = Fixture::new();
+    let other = fx.root.join("other");
+    fs::create_dir(&other).expect("other");
+    fs::write(other.join("exclude"), "words\n").expect("exclude");
+    let info = fx.root.join(".git/info");
+    let _ = fs::remove_dir_all(&info);
+    let copied = || fs::read_to_string(fx.plugin_dir.join("repo/info/exclude")).expect("copy");
+
+    std::os::unix::fs::symlink(&other, &info).expect("link");
+    fx.open(100);
+    assert_eq!(copied(), "");
+    fs::remove_file(&info).expect("unlink");
+    fs::create_dir(&info).expect("info");
+    std::os::unix::fs::symlink(other.join("exclude"), info.join("exclude")).expect("link");
+    fx.open(100);
+    assert_eq!(copied(), "");
+}
+
+#[test]
 fn opening_a_checkout_with_the_real_environment_finds_it() {
     let fx = Fixture::new();
     let opened = Shadow::open(&fx.plugin_dir, &fx.root, None).expect("opens");

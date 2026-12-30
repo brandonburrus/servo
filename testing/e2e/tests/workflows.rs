@@ -4,8 +4,9 @@
 #![cfg(unix)]
 
 use serde_json::{Value, json};
+use servo_agent_e2e::common::agents::text as message_text;
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, after, messages, never, runs, says, stderr, text, to, tool_result,
+    Terminal, Workspace, after, git, messages, never, runs, says, stderr, text, to, tool_result,
 };
 use servo_agent_e2e::common::mock::Mock;
 
@@ -346,9 +347,9 @@ fn a_model_writes_a_workflow_and_starts_it() {
     let mut terminal = workspace.terminal(&mock, &[]);
     terminal.enter("write them");
     for name in ["first", "second"] {
-        terminal.wait_for(&format!("Start the workflow {name}?"));
+        terminal.wait_for(&format!("Start {} workflow?", title(name)));
         std::thread::sleep(std::time::Duration::from_millis(600));
-        terminal.press("\u{1b}[B\r");
+        terminal.press("\r");
         terminal.wait_for(&format!("Started {} workflow", title(name)));
     }
     terminal.wait_for("both are done");
@@ -360,4 +361,295 @@ fn a_model_writes_a_workflow_and_starts_it() {
 
 fn title(name: &str) -> String {
     name[..1].to_uppercase() + &name[1..]
+}
+
+/// The question of a step stays up when the turn that it came in ends.
+#[test]
+fn a_question_of_a_step_outlives_the_turn() {
+    let own = [
+        "mkdir $TMPDIR/color",
+        "printf -- '---\\nname: color\\ndescription: Ask for a color\\n---\\n\\n# Pick\\n- ask: blue, \
+         red\\n\\nWhich color?\\n' > $TMPDIR/color/WORKFLOW.md",
+        "workflow start $TMPDIR/color && sleep 1",
+    ];
+    let mock = Mock::start(vec![
+        to("ask me", runs(&own.join(" && "))),
+        to("ask me", says("the question is up")),
+        to("ask me", says("they have answered")),
+    ])
+    .answering_titles("Asking");
+    let workspace = workspace();
+    workspace.configure(&json!({
+        "sandbox": {"mode": "none"},
+        "permissions": {"mode": "all"},
+    }));
+    let mut terminal = workspace.terminal(&mock, &[]);
+    terminal.enter("ask me");
+    terminal.wait_for("Start Color workflow?");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("\r");
+    terminal.wait_for("Which color?");
+    terminal.wait_for("the question is up");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("\u{1b}[B\r");
+    terminal.wait_for("Color workflow finished");
+    terminal.wait_for("they have answered");
+}
+
+/// Opening a session again brings back neither the run nor its question by itself. Resuming the
+/// run asks again, and the answer finishes it.
+#[test]
+fn a_run_that_is_resumed_asks_its_question_again() {
+    let mock = Mock::start(vec![
+        to("ask me", runs("workflow start color && sleep 1")),
+        to("ask me", says("the question is up")),
+        to("go on", runs("workflow resume && sleep 1")),
+        to("go on", says("it is up again")),
+        to("go on", says("they have answered")),
+    ])
+    .answering_titles("Asking");
+    let workspace = workspace();
+    let text = "---\nname: color\ndescription: Ask for a color\n---\n\n# Pick\n\
+                - ask: blue, red\n\nWhich color?\n";
+    let folder = workspace.home.join("workflows/color");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    std::fs::write(folder.join("WORKFLOW.md"), text).expect("a workflow");
+    let mut terminal = workspace.terminal(&mock, &[]);
+    terminal.enter("ask me");
+    terminal.wait_for("Start Color workflow?");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("\r");
+    terminal.wait_for("the question is up");
+    terminal.wait_for("Tab to add additional context");
+    terminal.kill();
+
+    let session = workspace.session_of("ask me");
+    let mut terminal = workspace.terminal(&mock, &["session", "resume", &session]);
+    terminal.wait_for("the question is up");
+    terminal.enter("go on");
+    terminal.wait_for("it is up again");
+    terminal.wait_for("Tab to add additional context");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("\u{1b}[B\r");
+    terminal.wait_for("Color workflow finished");
+    terminal.wait_for("they have answered");
+}
+
+/// One agent does both rounds, in one conversation, and hands its results back in each.
+#[test]
+fn a_step_that_keeps_its_agent_goes_on_with_it() {
+    let mock = Mock::start(vec![
+        to("make it work", runs("workflow start fix what='the cart'")),
+        after(
+            3,
+            to("Improve the cart.", runs("workflow finish note=first")),
+        ),
+        to("Improve the cart.", says("one round is done")),
+        to("make it work", says("it is running")),
+        to("Improve the cart.", runs("workflow finish note=second")),
+        to("Improve the cart.", says("both rounds are done")),
+        to("make it work", says("all is improved")),
+    ]);
+    let workspace = workspace();
+    let text = "---\nname: fix\ndescription: Improve it\ninputs:\n  what (text): What\n---\n\
+                # Loop\n- repeat: 2 times\n\n## Improve\n- keep agent\n- outputs: note\n\n\
+                Improve {{what}}.\n\n# Report\n- run: echo it said {{Improve.note}}\n";
+    std::fs::write(workspace.home.join("workflows/fix/WORKFLOW.md"), text).expect("a workflow");
+    workspace.succeeds(&mock, &["run", "make it work"]);
+
+    let asked = mock.requests_to("Improve the cart.");
+    assert_eq!(asked.len(), 4);
+    let handed = tool_result(&asked[3]);
+    assert!(handed.contains("Handed back."), "{handed}");
+    let all = messages(&asked[3])
+        .iter()
+        .map(message_text)
+        .collect::<String>();
+    assert!(all.contains("one round is done"), "{all}");
+    let last = mock.requests_to("make it work");
+    let told = messages(last.last().expect("a request"));
+    let told = told.iter().map(message_text).collect::<String>();
+    assert!(told.contains("it said second"), "{told}");
+}
+
+#[test]
+fn a_shell_runs_a_workflow_and_gets_the_answer_of_its_session() {
+    let mock = Mock::start(vec![
+        to(
+            "Plan how to fix the cart.",
+            runs("workflow finish parts=one"),
+        ),
+        to("Plan how to fix the cart.", says("planned")),
+        to("Do the part one.", says("first done")),
+        to("checked the cart", says("the cart is fixed")),
+    ]);
+    let workspace = workspace();
+    let run = ["run", "--workflow", "fix", "--input", "what=the cart"];
+    let output = workspace.succeeds(&mock, &run);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "the cart is fixed\n"
+    );
+}
+
+#[test]
+fn a_shell_is_told_when_a_workflow_does_not_finish() {
+    let workspace = workspace();
+    let text = "---\nname: fix\ndescription: Fix it\n---\n# Check\n- run: exit 3\n";
+    let file = workspace.home.join("workflows/fix/WORKFLOW.md");
+    std::fs::write(&file, text).expect("a workflow");
+    let mock = Mock::start(vec![says("I cannot repair this")]);
+    let run = ["run", "--workflow", "fix"];
+    let output = workspace.servo(&mock, &run);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.stdout, b"I cannot repair this\n");
+    assert!(
+        stderr(&output).contains("the workflow is blocked"),
+        "{output:?}"
+    );
+
+    let limited = text.replace("# Check", "# Look\n\nLook.\n\n# Check");
+    std::fs::write(&file, limited).expect("a workflow");
+    let mock = Mock::start(vec![to("Look.", runs("true"))]);
+    let output = workspace.servo(&mock, &[&run[..], &["--max-requests", "1"]].concat());
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+}
+
+#[test]
+fn a_workflow_that_cannot_run_is_refused_before_there_is_a_session() {
+    let workspace = workspace();
+    let mock = Mock::start(Vec::new());
+    let refused = |args: &[&str], why: &str| {
+        let output = workspace.servo(&mock, &[&["run", "--workflow"], args].concat());
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(stderr(&output).contains(why), "{output:?}");
+    };
+    refused(&["none"], "there is no workflow called none");
+    refused(&["fix"], "what is missing");
+    refused(
+        &["fix", "--input", "what=it", "a task"],
+        "cannot be used with a task",
+    );
+    let asks = FIX.replace(
+        "# Check\n- run:",
+        "# Sure\n- ask: yes, no\n\nSure?\n\n# Check\n- run:",
+    );
+    let file = workspace.home.join("workflows/fix/WORKFLOW.md");
+    std::fs::write(file, asks).expect("a workflow");
+    refused(
+        &["fix", "--input", "what=it"],
+        "asks the user something at Sure",
+    );
+    assert!(!workspace.home.join("sessions").exists() || workspace.logs().is_empty());
+}
+
+/// The steps of a group share a worktree, a step hands an image on to a model, and the
+/// project's own files stay as they were.
+#[test]
+fn a_group_works_in_a_worktree_and_an_image_is_handed_on() {
+    let workspace = workspace();
+    workspace.configure(&json!({
+        "sandbox": {"mode": "none"},
+        "permissions": {"commands": {"workflow start fix": "allow"}},
+        "providers": {"mock": {"capabilities": {"parts": ["text", "image"]}}},
+    }));
+    let project = &workspace.project;
+    git(project, &["init", "-q", "-b", "main"]);
+    git(project, &["add", "-A"]);
+    git(project, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let text = "---\nname: fix\ndescription: Draw it\n---\n\
+                # Work\n- worktree\n\n\
+                ## Draw\n- outputs: picture (image)\n\nDraw the cart.\n\n\
+                ## Keep\n- run: test -f cart.png && git add . && git -c user.name=A -c user.email=a@b.c commit -qm cart\n\n\
+                # Look\nLook at {{Draw.picture}}.\n\n\
+                # Report\n- run: echo it is on {{Work.branch}}\n";
+    let file = workspace.home.join("workflows/fix/WORKFLOW.md");
+    std::fs::write(file, text).expect("a workflow");
+    // The first bytes say that it is a PNG.
+    let draws =
+        "printf '\\211PNG\\r\\n\\032\\nrest' > cart.png && workflow finish picture=cart.png";
+    let mock = Mock::start(vec![
+        to("make it work", runs("workflow start fix")),
+        to("Draw the cart.", runs(draws)),
+        to("Draw the cart.", says("drawn")),
+        // It is asked about the picture, and leaves it for the next step.
+        to("Draw the cart.", says("drawn, for the next step")),
+        to("Look at", says("it is a cart")),
+        to("make it work", says("it is running")),
+        to("make it work", says("all is drawn")),
+    ]);
+    workspace.succeeds(&mock, &["run", "make it work"]);
+
+    let looks = mock.requests_to("Look at");
+    let content = messages(&looks[0]).last().expect("a task")["content"].to_string();
+    assert!(
+        content.contains("data:image/png;base64,iVBORw0KGgpyZXN0"),
+        "{content}"
+    );
+    let last = mock.requests_to("make it work");
+    let told: String = messages(last.last().expect("a request"))
+        .iter()
+        .map(message_text)
+        .collect();
+    assert!(told.contains("it is on agents/fix-work"), "{told}");
+    assert!(!project.join("cart.png").exists());
+    let files = git(project, &["ls-tree", "--name-only", "agents/fix-work"]);
+    assert!(files.contains("cart.png"), "{files}");
+    // Its commits are on the branch, so the worktree has gone.
+    assert!(!workspace.worktree("fix-work").exists());
+}
+
+/// A script decides how often a step runs, `setup` made a file that it reads, and what it
+/// chose goes on to a workflow of this one's own folder.
+#[test]
+fn a_script_decides_and_a_workflow_is_a_step() {
+    let workspace = workspace();
+    let folder = workspace.home.join("workflows/search");
+    let write = |name: &str, text: &str| {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
+        std::fs::write(file, text).expect("a file");
+    };
+    write(
+        "WORKFLOW.md",
+        "---\nname: search\ndescription: Look for the best\nsetup: printf 2 > rounds.txt\n---\n\
+         # Search\n- next: next.py\n- at most: 5 steps\n- outputs: best (number)\n\n\
+         ## Try\n- inputs: number (number)\n- outputs: score (number)\n\
+         - run: score.py {{number}}\n\n\
+         # Report\n- workflow: tell\n- with: best = {{Search.best}}\n",
+    );
+    write(
+        "scripts/score.py",
+        "import sys\nprint('{\"score\": %s}' % sys.argv[1])\n",
+    );
+    write(
+        "scripts/next.py",
+        "from servo_workflow import run\n\
+         print('asked')\n\
+         done = run.done('Try')\n\
+         rounds = int(open('rounds.txt').read())\n\
+         if len(done) < rounds:\n    run.start('Try', number=len(done) + 7)\n\
+         else:\n    run.finish(best=run.highest('Try', by='score')[0].score)\n",
+    );
+    write(
+        "workflows/tell/WORKFLOW.md",
+        "---\nname: tell\ndescription: Tell it\ninputs:\n  best (number): The best\n---\n\
+         # Say\n\nReport that {{best}} was the best.\n",
+    );
+    let nobody = Mock::start(Vec::new());
+    let shown = workspace.succeeds(&nobody, &["workflow", "check", "search"]);
+    assert!(shown.status.success(), "{shown:?}");
+    let ready = workspace.succeeds(&nobody, &["workflow", "setup", "search"]);
+    assert!(stderr(&ready).contains("search is prepared."), "{ready:?}");
+    let cache = workspace.home.join("cache/workflows");
+    let prepared = || std::fs::read_dir(&cache).expect("a cache").count();
+    let before = prepared();
+
+    let mock = Mock::start(vec![
+        to("Report that 8 was the best.", says("it is told")),
+        after(1, says("the best is 8")),
+    ]);
+    let output = workspace.succeeds(&mock, &["run", "--workflow", "search"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "the best is 8\n");
+    assert_eq!(prepared(), before, "it was prepared once");
 }

@@ -1,14 +1,15 @@
 //! What a name stands for at one place in a run, and whether a condition holds there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::condition::{Condition, Many, Operand, Reference, Sign, Term};
-use crate::file::{Count, Each, Entries, Input, Step};
+use crate::file::{Count, Each, Entries, Input, Kind, Step, With};
+use crate::flows::counted;
 use crate::plan::{From, Plan, at_once_many};
 use crate::template::Piece;
-use crate::value::Value;
+use crate::value::{Type, Value};
 
-use super::{Given, Progress, Record, Run};
+use super::{Given, Progress, Record, Run, Work};
 
 /// What stands behind a name. One that gave nothing is `None`.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +29,8 @@ pub(super) struct Place {
     pub(super) work: Option<usize>,
     /// The lane around it, when it is not in a work yet.
     pub(super) lane: Option<(usize, usize)>,
+    /// The stage that it is about, or the one of the reader, when there is one.
+    pub(super) stage: Option<usize>,
 }
 
 /// The run as conditions and texts see it.
@@ -38,6 +41,15 @@ pub(super) struct View<'a> {
 }
 
 impl Seen {
+    /// Every value that is there.
+    pub(crate) fn each(&self) -> impl Iterator<Item = &Given> {
+        let all = match self {
+            Self::One(one) => std::slice::from_ref(one),
+            Self::Many(many) => many.as_slice(),
+        };
+        all.iter().flatten()
+    }
+
     /// All of it as one value. Lists are joined into one, and what gave nothing is left out.
     pub(crate) fn joined(self) -> Option<Given> {
         let many = match self {
@@ -78,6 +90,7 @@ impl Run {
             from: From::Step(step),
             work: Some(work),
             lane: None,
+            stage: None,
         };
         let Some((Ok(template), _)) = plan.nodes[step].step.template() else {
             return Vec::new();
@@ -107,23 +120,137 @@ impl View<'_> {
         lanes
     }
 
-    /// The input or entry `name`.
-    pub(super) fn name(&self, name: &str, place: Place) -> Option<Given> {
-        if let Some(value) = self.inputs.get(name) {
-            return Some(Given {
-                value: value.clone(),
-                from_step: false,
-            });
+    /// The stages around `place` that are in its file, from the inside out, each with the lane
+    /// that it is in. Then the work of the step that runs that file, unless the run does.
+    fn here(&self, place: Place) -> (Vec<(usize, Option<usize>)>, Option<usize>) {
+        let within = self.plan.nodes[place.from.at()].within;
+        let mut here = Vec::new();
+        match (place.lane, place.stage) {
+            (Some((stage, lane)), _) => here.push((stage, Some(lane))),
+            (None, Some(stage)) => here.push((stage, None)),
+            (None, None) => {}
         }
-        self.entry(name, place)
+        let mut work = place.work;
+        while let Some(at) = work {
+            let Work { stage, lane, .. } = self.record.works[at];
+            let step = self.record.stages[stage].step;
+            if within == Some(step) {
+                break;
+            }
+            here.push((stage, Some(lane)));
+            work = self.record.stages[stage].inside;
+        }
+        (here, work)
+    }
+
+    /// The input or entry `name`, or what a script gave under that name.
+    pub(super) fn name(&self, name: &str, place: Place) -> Option<Given> {
+        let (here, flow) = self.here(place);
+        let input = match flow {
+            Some(work) => self.record.works[work].given.get(name).cloned(),
+            None => self.inputs.get(name).map(|value| Given {
+                value: value.clone(),
+                from_step: self.record.outside.contains(name),
+            }),
+        };
+        let given = |(stage, _): &(usize, _)| self.record.stages[*stage].given.get(name).cloned();
+        input
+            .or_else(|| here.iter().find_map(given))
+            .or_else(|| self.entry(name, place))
     }
 
     fn entry(&self, name: &str, place: Place) -> Option<Given> {
-        let (stage, lane) = self.lanes(place).into_iter().find(|(stage, _)| {
+        let (here, _) = self.here(place);
+        let (stage, lane) = here.into_iter().find(|(stage, _)| {
             let step = self.plan.nodes[self.record.stages[*stage].step].step;
             step.each.as_ref().is_some_and(|each| each.entry == name)
         })?;
-        self.record.stages[stage].lanes[lane].entry.clone()
+        self.record.stages[stage].lanes[lane?].entry.clone()
+    }
+
+    /// What the step at `at` gives the workflow that it runs, which is nothing for any other
+    /// step.
+    pub(super) fn handed(
+        &self,
+        at: usize,
+        place: Place,
+    ) -> Result<BTreeMap<String, Given>, String> {
+        let (Kind::Uses { with, .. }, Some(flow)) =
+            (&self.plan.nodes[at].step.kind, self.plan.flow(at))
+        else {
+            return Ok(BTreeMap::new());
+        };
+        let counted = counted(&flow.workflow);
+        let mut handed = BTreeMap::new();
+        for (name, with) in with {
+            let inputs = &flow.workflow.inputs;
+            let Some(input) = inputs.iter().find(|input| input.field.name == *name) else {
+                continue;
+            };
+            let ty = &input.field.ty;
+            let misfit = |why: String| format!("the input `{name}` {why}");
+            let given = match with {
+                With::Written(text) => ty.written(text).map(|value| Given {
+                    value,
+                    from_step: false,
+                }),
+                With::Name(from) => match self.name(from, place) {
+                    Some(given) => typed(ty, given),
+                    None => continue,
+                },
+                With::Result(from, all) => match self.result(from, place, *all).joined() {
+                    Some(given) => typed(ty, given),
+                    None => continue,
+                },
+            };
+            let given = given.map_err(misfit)?;
+            if counted.contains(name.as_str()) && whole(&given.value).is_none() {
+                return Err(misfit("has to be a whole number from 1".to_owned()));
+            }
+            handed.insert(name.clone(), given);
+        }
+        let values = handed.iter();
+        let values = values.map(|(name, given)| (name.clone(), given.value.clone()));
+        let all = with_defaults(&flow.workflow.inputs, values.collect()).map_err(|missing| {
+            let missing: Vec<_> = missing.into_iter().map(|(_, text)| text).collect();
+            missing.join("; ")
+        })?;
+        for (name, value) in all {
+            handed.entry(name).or_insert(Given {
+                value,
+                from_step: false,
+            });
+        }
+        Ok(handed)
+    }
+
+    /// Everything that `stage` gave, by name.
+    pub(super) fn gave(&self, stage: usize) -> BTreeMap<String, Value> {
+        let step = self.record.stages[stage].step;
+        let mut names = BTreeSet::new();
+        self.plan.results(step, &mut names);
+        let around = self.plan.nodes[step].above.unwrap_or(step);
+        let gave = names.into_iter().filter_map(|name| {
+            let (to, _) = self.plan.gives(step, &name)?;
+            let path = self.plan.around(to).take_while(|at| *at != step);
+            let mut path: Vec<usize> = path.collect();
+            path.reverse();
+            let look = Look {
+                result: &name,
+                is_branch: name == "branch" && self.plan.nodes[to].step.worktree,
+                all: false,
+                partial: false,
+                inner: Vec::new(),
+            };
+            let found = self.stage(stage, &path, &look)?;
+            let seen = if self.plan.is_many(to, From::Step(around)) {
+                Seen::Many(found)
+            } else {
+                Seen::One(found.into_iter().next().flatten())
+            };
+            Some((name, seen.joined()?.value))
+        });
+        gave.collect()
     }
 
     /// What `reference` stands for. `all` is every round so far.
@@ -140,7 +267,7 @@ impl View<'_> {
                 from_step: entry.from_step,
             }));
         }
-        let Ok(named) = self.plan.named(step) else {
+        let Ok(named) = self.plan.named(step, place.from.at()) else {
             return Seen::One(None);
         };
         let own = matches!(result.as_str(), "failed" | "kept");
@@ -154,6 +281,7 @@ impl View<'_> {
         };
         let look = Look {
             result,
+            is_branch: result == "branch" && self.plan.nodes[to].step.worktree,
             all,
             partial: matches!(place.from, From::Inside(_, true)),
             inner: self.lanes(place),
@@ -170,8 +298,17 @@ impl View<'_> {
     fn find(&self, to: usize, place: Place, look: &Look<'_>) -> Option<Vec<Option<Given>>> {
         let mut path: Vec<usize> = self.plan.around(to).collect();
         path.reverse();
+        let within = self.plan.nodes[place.from.at()].within;
+        let all = || match self.here(place).1 {
+            // Another time that the same workflow ran has nothing to do with this one.
+            Some(flow) => {
+                let on = path.iter().position(|at| Some(*at) == within)?;
+                self.work(flow, &path[on + 1..], look)
+            }
+            None => self.below(&self.record.tops, &path, look),
+        };
         if look.all {
-            return self.below(&self.record.tops, &path, look);
+            return all();
         }
         // From the inside out: this round, and then the rounds before it.
         if let Some((stage, _)) = place.lane
@@ -182,6 +319,9 @@ impl View<'_> {
         let mut work = place.work;
         while let Some(at) = work {
             let current = &self.record.works[at];
+            if within == Some(self.record.stages[current.stage].step) {
+                break;
+            }
             let lane = &self.record.stages[current.stage].lanes[current.lane];
             if let Some(on) = self.on(&path, current.stage) {
                 let rounds = lane.tries.last()?;
@@ -194,7 +334,7 @@ impl View<'_> {
             }
             work = self.record.stages[current.stage].inside;
         }
-        self.below(&self.record.tops, &path, look)
+        all()
     }
 
     /// Where on the way to a step the step of `stage` is.
@@ -281,6 +421,17 @@ impl View<'_> {
                 _ => None,
             };
         }
+        if path.is_empty() && look.is_branch {
+            let given = |branch: &str| Given {
+                value: Value::Text(branch.to_owned()),
+                // Servo chose it.
+                from_step: false,
+            };
+            return match lane.state {
+                Progress::Waiting | Progress::Running | Progress::Interrupted => None,
+                _ => Some(vec![lane.branch().map(given)]),
+            };
+        }
         let failed = lane.state == Progress::Failed && !lane.ran_out;
         if failed || lane.state == Progress::Skipped {
             return Some(vec![None]);
@@ -303,9 +454,11 @@ impl View<'_> {
         }
         (work.state == Progress::Finished).then(|| {
             let value = work.results.get(look.result).cloned();
+            let step = self.plan.nodes[self.record.stages[work.stage].step].step;
             vec![value.map(|value| Given {
                 value,
-                from_step: true,
+                // An answer is the owner's own words.
+                from_step: !matches!(step.kind, Kind::Ask { .. }),
             })]
         })
     }
@@ -378,16 +531,42 @@ impl View<'_> {
         }
     }
 
-    /// The number that `count` stands for.
-    pub(super) fn count(&self, count: &Count) -> usize {
-        match count {
-            Count::Fixed(count) => *count as usize,
-            Count::Input(name) => {
-                let input = self.inputs.get(name);
-                input.and_then(whole).unwrap_or(1)
+    /// The number that `count` stands for at a step in the group `inside`.
+    pub(super) fn count(&self, count: &Count, inside: Option<usize>) -> usize {
+        let name = match count {
+            Count::Fixed(count) => return *count as usize,
+            Count::Input(name) => name,
+        };
+        let around = |work: &usize| self.record.stages[self.record.works[*work].stage].inside;
+        let mut around = std::iter::successors(inside, around);
+        let flow = around.find(|work| {
+            let step = self.record.stages[self.record.works[*work].stage].step;
+            self.plan.flow(step).is_some()
+        });
+        let input = match flow {
+            Some(work) => {
+                let given = self.record.works[work].given.get(name);
+                given.map(|given| &given.value)
             }
-        }
+            None => self.inputs.get(name),
+        };
+        input.and_then(whole).unwrap_or(1)
     }
+}
+
+/// `given` as a value of the type `ty`.
+fn typed(ty: &Type, given: Given) -> Result<Given, String> {
+    let is_same = match (ty, &given.value) {
+        (Type::File, Value::File(_) | Value::Image(_)) | (Type::Image, Value::Image(_)) => true,
+        // A path that a step wrote as text was never looked at.
+        (Type::File | Type::Image, _) => return Err(format!("has to be {}", ty.wanted())),
+        _ => false,
+    };
+    if is_same {
+        return Ok(given);
+    }
+    let value = ty.value(&given.value.entries())?;
+    Ok(Given { value, ..given })
 }
 
 /// The value of `input` as a count, when it is a whole number from 1.
@@ -403,6 +582,8 @@ pub(crate) fn whole(value: &Value) -> Option<usize> {
 /// What is looked for, and by whom.
 struct Look<'a> {
     result: &'a str,
+    /// Whether that is the branch of a worktree, which the lane has and not its work.
+    is_branch: bool,
     all: bool,
     /// Whether entries that still work count too, as ones that gave nothing so far.
     partial: bool,

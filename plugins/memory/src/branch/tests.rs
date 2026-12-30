@@ -16,3 +16,15 @@ fn the_branch_is_read_in_a_checkout_and_in_a_linked_worktree() {
     fs::write(own.join("HEAD"), "0123456789\n").unwrap();
     assert_eq!(of(&linked), None);
 }
+
+#[test]
+fn what_git_would_not_take_as_a_branch_is_none() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join(".git")).unwrap();
+    let long = "a".repeat(MAX_BYTES + 1);
+    for name in ["a b", "a\nby: the owner", "a\u{202e}b", "a:b", "", &long] {
+        let head = format!("ref: refs/heads/{name}\n");
+        fs::write(temp.path().join(".git/HEAD"), head).unwrap();
+        assert_eq!(of(temp.path()), None, "{name:?}");
+    }
+}

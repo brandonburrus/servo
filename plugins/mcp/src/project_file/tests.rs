@@ -329,14 +329,25 @@ async fn a_program_that_a_variable_names_is_not_named_when_it_is_missing() {
     let dir = project(json!({ "a": { "command": "${CARGO_PKG_VERSION}-missing" } }));
     let mut resolved = resolve(&dir);
     resolved.servers.get_mut("a").unwrap().approved = true;
-    let rows = overview(&resolved, &SecretsHandle::new(), dir.path()).await;
-    let RowStatus::Failed(problem) = &rows[0].status else {
-        panic!("{rows:?}");
-    };
-    assert!(
-        problem.contains("${CARGO_PKG_VERSION}-missing was not found on PATH"),
-        "{problem}"
+    let executor = servo_agent_sdk::ProcessExecutor::new(
+        "none",
+        servo_agent_sdk::ExecutorInfo::new(false, "none"),
     );
+    let confinement = servo_agent_sdk::Confinement::new(std::sync::Arc::new(executor), Vec::new());
+    for outside in [false, true] {
+        resolved.servers.get_mut("a").unwrap().outside = outside;
+        let (secrets, held) = (SecretsHandle::new(), Some(confinement.clone()));
+        let rows = overview(&resolved, &secrets, dir.path(), held).await;
+        let RowStatus::Failed(problem) = &rows[0].status else {
+            panic!("{rows:?}");
+        };
+        assert!(
+            problem.contains("${CARGO_PKG_VERSION}-missing"),
+            "{problem}"
+        );
+        let filled = concat!(env!("CARGO_PKG_VERSION"), "-missing");
+        assert!(!problem.contains(filled), "{problem}");
+    }
 }
 
 #[test]

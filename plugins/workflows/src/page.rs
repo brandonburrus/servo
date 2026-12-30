@@ -38,6 +38,7 @@ const OPEN: &str = "open";
 const REDO: &str = "redo";
 const SKIP: &str = "skip";
 const STOP: &str = "stop";
+const RESUME: &str = "resume";
 const DIAGRAM: &str = "diagram";
 const FOLD: &str = "fold";
 const DEFINITION: &str = "definition";
@@ -72,12 +73,41 @@ pub(crate) struct Screen {
     about: Vec<About>,
 }
 
+/// Who does a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Does {
+    Agent,
+    Command,
+    /// The owner, by an answer.
+    Owner,
+}
+
+impl Does {
+    fn of(kind: &Kind) -> Self {
+        match kind {
+            Kind::Command { .. } => Self::Command,
+            Kind::Ask { .. } => Self::Owner,
+            Kind::Agent { .. } | Kind::Group { .. } | Kind::Uses { .. } => Self::Agent,
+        }
+    }
+
+    /// What a second try is called.
+    fn redo(self) -> &'static str {
+        match self {
+            Self::Owner => "Ask again",
+            Self::Agent | Self::Command => "Run again",
+        }
+    }
+}
+
 /// How a step or a run stands: the sign in front of it, and the word.
-fn mark(state: Progress, is_command: bool) -> (BrowserCell, &'static str) {
+fn mark(state: Progress, does: Does) -> (BrowserCell, &'static str) {
     let (sign, tone, word) = match state {
         Progress::Waiting => ("○", Role::Faint, "Waiting for its turn"),
-        Progress::Running if is_command => ("●", Role::User, "Running"),
+        Progress::Running if does == Does::Command => ("●", Role::User, "Running"),
+        Progress::Running if does == Does::Owner => ("?", Role::Warn, "Waits for your answer"),
         Progress::Running => ("◆", Role::Agent, "Running"),
+        Progress::Interrupted => ("○", Role::Warn, "Interrupted"),
         Progress::Finished => ("✓", Role::User, "Finished"),
         Progress::Failed => ("✕", Role::Alert, "Failed"),
         Progress::Skipped => ("–", Role::Faint, "Skipped"),
@@ -89,7 +119,9 @@ fn mark(state: Progress, is_command: bool) -> (BrowserCell, &'static str) {
 fn run_mark(state: WorkflowState) -> BrowserCell {
     let (sign, tone) = match state {
         WorkflowState::Finished => ("✓", Role::User),
-        WorkflowState::Blocked => ("▲", Role::Warn),
+        WorkflowState::Blocked | WorkflowState::Interrupted | WorkflowState::Limited => {
+            ("▲", Role::Warn)
+        }
         WorkflowState::Failed => ("✕", Role::Alert),
         WorkflowState::Stopped => ("–", Role::Faint),
         _ => ("◆", Role::Workflow),
@@ -195,6 +227,9 @@ impl Screen {
             true if state == WorkflowState::Blocked => {
                 format!("needs your input, {}", show::progress(&moment.run))
             }
+            true if moment.run.state().is_paused() => {
+                format!("{state}, {}", show::progress(&moment.run))
+            }
             true => show::progress(&moment.run),
             false => format!("{state}, {}", self.lasted(moment)),
         };
@@ -215,7 +250,9 @@ impl Screen {
         let moment = &runs[at];
         let run = &moment.run;
         let kind = step.work.map(|work| &run.step(work).kind);
-        let is_command = matches!(kind, Some(Kind::Command { .. }));
+        let does = kind.map_or(Does::Agent, Does::of);
+        let is_command = does == Does::Command;
+        let asks = does == Does::Owner && step.state == Progress::Running;
         let title = self.clean(&match step.many {
             Some(many) => format!("{many} {}", show::state(step.state)),
             None => step.title(),
@@ -225,7 +262,7 @@ impl Screen {
         let waits = step.work.is_some_and(|work| failed.contains(&work));
         let time = step.work.and_then(|work| self.took(moment, work));
         let (says, tone) = match (step.state, time) {
-            _ if waits => ("needs your input".to_owned(), Role::Warn),
+            _ if waits || asks => ("needs your input".to_owned(), Role::Warn),
             (Progress::Failed, _) => ("failed".to_owned(), Role::Alert),
             (Progress::Running | Progress::Finished, Some(time)) => (time, Role::Dim),
             _ => (String::new(), Role::Dim),
@@ -233,7 +270,7 @@ impl Screen {
         let letter = |id, letter, label| PageAction::new(id, Some(PageKey::Letter(letter)), label);
         let mut actions = Vec::new();
         if waits {
-            actions.push(letter(REDO, 'r', "Run again"));
+            actions.push(letter(REDO, 'r', does.redo()));
             actions.push(letter(SKIP, 's', "Skip"));
         }
         let mut sheets = vec![Sheet::Details];
@@ -244,7 +281,7 @@ impl Screen {
             sheets.push(Sheet::Whole);
         }
         let text = format!("{}{title}", "  ".repeat(step.depth));
-        let row = BrowserRow::new(text, mark(step.state, is_command).0, vec![0])
+        let row = BrowserRow::new(text, mark(step.state, does).0, vec![0])
             .with_id(
                 step.work
                     .map(|work| id(moment, Some(work)))
@@ -275,8 +312,7 @@ impl Screen {
     }
 
     fn lasted(&self, moment: &Moment) -> String {
-        let end = moment.stored.ended_ms.unwrap_or(self.now);
-        show::lasted_ms(end.saturating_sub(moment.stored.started_ms))
+        show::lasted_ms(moment.stored.lasted_ms(self.now))
     }
 
     /// The row to begin with: the step of the current run that most likely brought the
@@ -286,7 +322,8 @@ impl Screen {
             return 0;
         };
         let moment = &self.runs[at];
-        let failed = moment.repairs();
+        let mut waiting = moment.repairs();
+        waiting.extend(moment.run.questions());
         let steps = || {
             self.about
                 .iter()
@@ -299,9 +336,9 @@ impl Screen {
         // A group runs because of what is in it, so that is where to look.
         let works = |work: usize| {
             let work = &moment.run.record.works[work];
-            work.state == Progress::Running && work.stages.is_empty()
+            work.state == Progress::Running && work.is_leaf()
         };
-        let mut waits = steps().filter(|(_, work)| failed.contains(work));
+        let mut waits = steps().filter(|(_, work)| waiting.contains(work));
         let mut going = steps().filter(|(_, work)| works(*work));
         let first = waits
             .next()
@@ -322,6 +359,11 @@ impl Screen {
 
     fn page_at(&self, start: usize) -> Page {
         let mut actions = Vec::new();
+        let mut going = self.runs.iter().filter(|run| run.goes_on());
+        if going.next().is_some_and(|it| it.run.state().is_paused()) {
+            let key = Some(PageKey::Letter('r'));
+            actions.push(PageAction::new(RESUME, key, "Resume the run"));
+        }
         if self.runs.iter().any(Moment::goes_on) {
             let key = Some(PageKey::Letter('x'));
             actions.push(PageAction::new(STOP, key, "Stop the run"));
@@ -418,7 +460,7 @@ impl Screen {
         let record = &run.record.works[work];
         let kind = &run.step(work).kind;
         let told = moment.stored.steps.get(&work);
-        let (sign, word) = mark(record.state, matches!(kind, Kind::Command { .. }));
+        let (sign, word) = mark(record.state, Does::of(kind));
         let took = self.took(moment, work);
         let word = match record.state {
             Progress::LeftOut if took.is_some() => "Stopped",
@@ -442,13 +484,25 @@ impl Screen {
             parts.push(PagePart::text(self.clean(&why)));
         }
         if moment.repairs().contains(&work) {
-            parts.push(PagePart::note(
-                "The session was told and can repair it. You can too: r runs it again, s goes on \
-                 without it. The others don't wait.",
-            ));
+            parts.push(PagePart::note(match kind {
+                Kind::Ask { .. } => {
+                    "It has no answer. r asks you again, s goes on without one. The others don't \
+                     wait."
+                }
+                _ => {
+                    "The session was told and can repair it. You can too: r runs it again, s goes \
+                     on without it. The others don't wait."
+                }
+            }));
         }
         match kind {
-            Kind::Group { .. } => {
+            Kind::Group { .. } | Kind::Uses { .. } => {
+                if let Some(line) = told.and_then(|told| told.line.as_deref()) {
+                    parts.push(PagePart::text(""));
+                    parts.push(PagePart::Command {
+                        text: self.clean(line),
+                    });
+                }
                 let inside = show::rows_in(run, work);
                 parts.push(PagePart::heading("Steps"));
                 parts.extend(inside.into_iter().map(|row| {
@@ -462,6 +516,13 @@ impl Screen {
                     parts.push(PagePart::Command {
                         text: self.clean(line),
                     });
+                }
+            }
+            Kind::Ask { choices, .. } => {
+                if let Some(question) = told.and_then(|told| told.task.as_deref()) {
+                    parts.push(PagePart::heading("Question"));
+                    parts.push(PagePart::text(self.clean(&show::brief_lines(question, 20))));
+                    parts.push(PagePart::field("Choices", choices.join(", ")));
                 }
             }
             Kind::Agent { .. } => {
@@ -485,8 +546,15 @@ impl Screen {
         let is_live = moment.goes_on();
         let heard = self.heard.get(&work).filter(|_| is_live);
         let (title, text) = match (&moment.run.step(work).kind, heard) {
-            (Kind::Group { .. }, _) => return Vec::new(),
-            (Kind::Command { .. }, _) => ("Output", printed(moment, work, told)),
+            (Kind::Group { next: None, .. } | Kind::Uses { .. } | Kind::Ask { .. }, _) => {
+                return Vec::new();
+            }
+            (Kind::Group { .. }, _) if told.is_none_or(|told| told.said.is_none()) => {
+                return Vec::new();
+            }
+            (Kind::Command { .. } | Kind::Group { .. }, _) => {
+                ("Output", printed(moment, work, told))
+            }
             (Kind::Agent { .. }, Some(heard)) => ("Transcript", heard.as_str()),
             (Kind::Agent { .. }, None) => {
                 let said = told.and_then(|told| told.said.as_deref());
@@ -604,7 +672,7 @@ impl BrowserSource for Screen {
                 _ => self.work_details(&self.runs[*run], *work),
             },
             Some(About::Step(_, step)) => {
-                let (sign, word) = mark(step.state, false);
+                let (sign, word) = mark(step.state, Does::Agent);
                 vec![PagePart::Field {
                     name: "State".to_owned(),
                     value: word.to_owned(),

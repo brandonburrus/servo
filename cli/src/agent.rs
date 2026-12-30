@@ -24,9 +24,9 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
 use servo_agent_sdk::{
-    ChildSpawnSpec, ChildSpec, Command, CommandEffect, CommandFilter, CommandIo, CommandSpec,
-    Error, Event, EventPayload, Invocation, RegisteredCommand, Result as PluginResult, SessionId,
-    Warning,
+    AgentWorktree, ChildSpawnSpec, ChildSpec, Command, CommandEffect, CommandFilter, CommandIo,
+    CommandSpec, Error, Event, EventPayload, Invocation, PromptLayout, RegisteredCommand,
+    Result as PluginResult, SessionId, Warning,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -67,8 +67,9 @@ pub(crate) struct AgentPrompt {
     pub(crate) about: Option<String>,
     /// How it hands back what it found, for a step of a workflow that has to.
     pub(crate) closing: Option<String>,
-    /// The whole prompt, for one that keeps its parent's byte for byte.
-    pub(crate) verbatim: Option<String>,
+    /// The whole prompt and what it is made of, for one that keeps its parent's byte for
+    /// byte.
+    pub(crate) verbatim: Option<(String, Option<PromptLayout>)>,
 }
 
 impl AgentPrompt {
@@ -198,13 +199,7 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> S
                 worktree.source
             )
         });
-        lines.push(format!(
-            "You work in a git worktree of your own at {}, on branch {}.{copied} Commit your work \
-             there before you end. That session takes it from the branch, and nobody commits it \
-             for you.",
-            dir.display(),
-            worktree.branch
-        ));
+        lines.push(worktree_note(worktree, dir, &copied, spec.read_only));
     } else if forked {
         lines.push(format!("You work in {}.", dir.display()));
     }
@@ -212,6 +207,30 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> S
         lines.push(read_only_note(spec.unenforced).to_owned());
     }
     lines.join("\n")
+}
+
+/// What an agent is told of the worktree that it works in. `copied` is what its branch
+/// starts with.
+fn worktree_note(worktree: &AgentWorktree, dir: &Path, copied: &str, read_only: bool) -> String {
+    let (dir, branch) = (dir.display(), &worktree.branch);
+    if !worktree.shared {
+        return format!(
+            "You work in a git worktree of your own at {dir}, on branch {branch}.{copied} Commit \
+             your work there before you end. That session takes it from the branch, and nobody \
+             commits it for you."
+        );
+    }
+    let commits = match read_only {
+        true => "",
+        false => {
+            " Commit your work there before you end, because nobody commits it for you. The steps \
+             after you find the files as you leave them."
+        }
+    };
+    format!(
+        "You work in a git worktree of this run at {dir}, on branch {branch}.{copied} Other steps \
+         can work in it before and after you.{commits}"
+    )
 }
 
 /// What a session that may not write to its project is told. One that nothing keeps
@@ -311,7 +330,9 @@ impl ChildSessions {
         // The files a worktree lacks can cost it the trust its source has. It then goes
         // on without what trust allows, where a person's own run would stop to say so.
         let policy = match self.policy {
-            ProjectConfigPolicy::RequireTrust if request.spec.worktree => {
+            ProjectConfigPolicy::RequireTrust
+                if request.spec.worktree || request.spec.shared_worktree.is_some() =>
+            {
                 ProjectConfigPolicy::SkipUntrusted
             }
             policy => policy,
@@ -359,6 +380,7 @@ impl ChildSessions {
         if spec.read_only {
             setup.unenforced = check_read_only(&prepared, spec.allow_unenforced_read_only)?;
         }
+        setup.worktree.clone_from(&spec.shared_worktree);
         // Last, because it leaves something behind.
         if spec.worktree {
             let label = spec
@@ -694,39 +716,58 @@ pub(crate) fn lock(store: &SessionStore, session: &SessionId) -> Result<LockedDi
     }
 }
 
-/// The system prompt the last run of `open`'s session sent.
-fn sent_prompt(open: &OpenSession, events: &[Event]) -> Result<String, Fail> {
-    let blob = events
-        .iter()
-        .rev()
-        .find_map(|event| match &event.payload {
+/// The system prompt the last run of `open`'s session sent, and what it is made of where
+/// the log says.
+fn sent_prompt(
+    open: &OpenSession,
+    events: &[Event],
+) -> Result<(String, Option<PromptLayout>), Fail> {
+    let mut sent = None;
+    let mut known = None;
+    for event in events {
+        let (blob, layout) = match &event.payload {
             EventPayload::SessionCreated {
-                system_prompt_blob, ..
+                system_prompt_blob,
+                system_prompt_layout,
+                ..
             }
             | EventPayload::SessionResumed {
-                system_prompt_blob, ..
+                system_prompt_blob,
+                system_prompt_layout,
+                ..
             }
             | EventPayload::SessionReloaded {
-                system_prompt_blob, ..
-            }
-            | EventPayload::PromptRenewed {
-                system_prompt_blob, ..
-            } => Some(system_prompt_blob),
-            _ => None,
-        })
-        .ok_or_else(|| {
-            Fail::new(
-                "the conversation to copy records no system prompt",
-                "start the agent without --fork",
-            )
-        })?;
+                system_prompt_blob,
+                system_prompt_layout,
+                ..
+            } => (system_prompt_blob, system_prompt_layout.as_ref()),
+            EventPayload::PromptRenewed {
+                system_prompt_blob,
+                system_prompt_layout,
+                ..
+            } => (system_prompt_blob, Some(system_prompt_layout)),
+            _ => continue,
+        };
+        // One that says nothing goes on with the prompt before it, or has another.
+        known = layout
+            .map(|layout| (blob, layout))
+            .or(known.filter(|(of, _)| *of == blob));
+        sent = Some(blob);
+    }
+    let blob = sent.ok_or_else(|| {
+        Fail::new(
+            "the conversation to copy records no system prompt",
+            "start the agent without --fork",
+        )
+    })?;
     let bytes = open.read_blob(blob).map_err(sessions::fail)?;
-    String::from_utf8(bytes).map_err(|_| {
+    let text = String::from_utf8(bytes).map_err(|_| {
         Fail::new(
             "the system prompt of the conversation to copy is not UTF-8",
             "start the agent without --fork",
         )
-    })
+    })?;
+    Ok((text, known.map(|(_, layout)| layout.clone())))
 }
 
 /// Run work that waits on files or processes off the threads that drive sessions.

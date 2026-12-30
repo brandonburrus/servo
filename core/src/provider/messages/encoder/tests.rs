@@ -486,6 +486,38 @@ fn markers_go_after_the_system_prompt_at_the_end_and_before_the_newest_reply() {
     assert_eq!(marked.to_string().matches(r#""ttl":"1h""#).count(), 3);
 }
 
+/// What sessions in other folders send as well ends at a marker of its own, so that
+/// the first request of one finds what another wrote.
+#[test]
+fn a_shared_part_of_the_system_prompt_has_a_marker_of_its_own() {
+    let mut req = request(vec![user("one"), assistant(Vec::new()), user("two")]);
+    req.system_prompt = "Shared.\n\nMine.".to_owned();
+    req.cache_markers = true;
+    let whole = body(&req);
+    let at = "Shared.\n\n".len();
+    req.shared_prompt = Some(at as u64);
+    let split = body(&req);
+
+    let marker = json!({"type": "ephemeral"});
+    let text = split["system"][1]["text"].as_str().expect("the rest");
+    assert_eq!(split["system"][0]["text"], "Shared.\n\n");
+    assert_eq!(split["system"][0]["cache_control"], marker);
+    assert_eq!(split["system"][1]["cache_control"], marker);
+    assert_eq!(whole["system"][0]["text"], format!("Shared.\n\n{text}"));
+    assert_eq!(whole["messages"], split["messages"]);
+    assert!(split.to_string().matches("ephemeral").count() <= 4);
+
+    // Nothing to mark apart: no markers, or no such place in the text.
+    for nowhere in [Some(0), Some(10_000), None] {
+        req.shared_prompt = nowhere;
+        assert_eq!(body(&req), whole, "{nowhere:?}");
+    }
+    req.cache_markers = false;
+    let plain = body(&req);
+    req.shared_prompt = Some(at as u64);
+    assert_eq!(body(&req), plain);
+}
+
 #[test]
 fn a_first_turn_marks_only_the_system_prompt_and_the_end() {
     let mut req = request(vec![user("one")]);

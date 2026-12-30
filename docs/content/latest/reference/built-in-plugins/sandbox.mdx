@@ -488,8 +488,9 @@ session was granted. File entries do not hold for hosted commands.
   `network.mode` limits it. It is
   not a file confidentiality boundary for the rest of the home directory, and in the
   default `open` mode a command can send what it reads to any address.
-- MCP servers run on the host, outside the sandbox. A stdio server runs with your user's
-  rights and environment, and requests to a remote server leave from the host instead of
+- A project's stdio MCP servers and command hooks run in the sandbox, unless your user
+  config lets one out. Your own MCP servers and hooks run on the host with your user's
+  rights, and requests to a remote server leave from the host instead of
   through the proxy, so `sandbox.network` governs neither.
 - `SERVO_BASH`, which hides `servo secret` from commands the model starts and not from
   one you run with `!`, is a guardrail rather than a security boundary. The executor's

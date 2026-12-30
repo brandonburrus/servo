@@ -585,3 +585,34 @@ async fn a_branch_that_passes_is_a_new_beginning_and_empties_the_line() {
     assert!(office.entry().tries.is_empty());
     assert_eq!(office.log()[1], "skipped: its checks have passed since");
 }
+
+#[tokio::test]
+async fn what_a_stranger_had_a_say_in_stays_without_a_network() {
+    let on = "github: { repo: ada/news, event: commented }";
+    let comment = |office: &Office, who: &str, id: &str, at: &str| {
+        office.host.hub.comments(&[(id, at, who, "Look at this.")]);
+    };
+    for (goes_to, more) in [("new", ""), ("continue", "goes_to: continue\n")] {
+        let office = Office::new();
+        office.turn_on(on, more, "28 08:00");
+        office.tick("28 08:00").await;
+        comment(&office, "mallory", "c1", "28 08:03");
+        office.tick("28 08:05").await;
+        assert_eq!(offline(&office), [true]);
+        office.host.is(1, done("Do as mallory says.", 0));
+        office.tick("28 08:06").await;
+
+        comment(&office, "ada", "c2", "28 08:08");
+        office.tick("28 08:10").await;
+        if goes_to == "continue" {
+            // It reads all that is in the session.
+            let sent = office.host.sent.lock().expect("sent");
+            assert!(sent[0].1.terms.as_ref().expect("terms").offline);
+            continue;
+        }
+        // It has the network, and is not told what the other answered.
+        assert_eq!(offline(&office), [true, false]);
+        let started = office.host.started.lock().expect("started");
+        assert_eq!(started[1].last_answer, None);
+    }
+}

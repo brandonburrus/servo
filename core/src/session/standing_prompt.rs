@@ -14,8 +14,13 @@ use servo_agent_sdk::{
 use super::{JOB_COMMAND, Session, SessionSettings, blob_ref};
 use crate::config::CacheMode;
 use crate::hash::sha256_hex;
-use crate::prompt::changes::difference;
+use crate::prompt::changes::{Piece, difference};
 use crate::prompt::{CORE_INDEX, IndexEntry, Prompt};
+
+/// Why the provider's prompt cache cannot be used, so that the next request pays for all of it.
+pub(super) const PROMPT_CHANGED: &str = "the system prompt changed";
+pub(super) const ENCODER_CHANGED: &str = "this version of Servo writes requests in another way";
+pub(super) const MARKERS_CHANGED: &str = "the cache markers were turned on or off";
 
 /// What the model was told of the prompt, and what it would be told by a new one.
 pub(super) struct StandingPrompt {
@@ -37,6 +42,8 @@ pub(super) struct Reopened {
     pub(super) prompt: Prompt,
     /// What the record of the resume has to keep of it, where no earlier record does.
     pub(super) layout: Option<PromptLayout>,
+    /// Why the first request cannot use what the provider has cached, if it cannot.
+    pub(super) cold: Vec<&'static str>,
     pub(super) standing: StandingPrompt,
 }
 
@@ -45,10 +52,7 @@ impl StandingPrompt {
     pub(super) fn of(prompt: &Prompt) -> Self {
         Self {
             fresh: prompt.clone(),
-            base: prompt
-                .layout()
-                .map(|layout| layout.parts)
-                .unwrap_or_default(),
+            base: prompt.layout().as_ref().map(says).unwrap_or_default(),
             told: Vec::new(),
             sent_edits: None,
             due: false,
@@ -117,42 +121,44 @@ impl StandingPrompt {
             sent_edits: sent.map(|(.., edits)| usize::try_from(edits).unwrap_or(usize::MAX)),
             ..Self::of(&fresh)
         };
+        let markers = settings.reasoning.caching == CacheMode::Markers;
+        let mut cold = Vec::new();
+        if let Some((api, version, marked, _)) = sent
+            && *api == settings.api
+        {
+            if marked != markers {
+                cold.push(MARKERS_CHANGED);
+            }
+            if encoder_version.is_some_and(|encoder| encoder != version) {
+                cold.push(ENCODER_CHANGED);
+            }
+        }
         if Some(&sha256_hex(fresh.text().as_bytes())) == held {
             if let Some(layout) = layout {
-                standing.base.clone_from(&layout.parts);
+                standing.base = says(layout);
             }
             return Reopened {
                 layout: fresh.layout().filter(|_| layout.is_none()),
                 prompt: fresh,
+                cold,
                 standing,
             };
         }
-        let markers = settings.reasoning.caching == CacheMode::Markers;
-        let kept = layout
-            .filter(|layout| layout.cwd == fresh.cwd() && fresh.pieces().is_some())
-            // Nothing written before still counts for a request that is encoded otherwise.
-            .filter(|_| {
-                sent.is_some_and(|(api, version, marked, _)| {
-                    *api != settings.api
-                        || (marked == markers
-                            && encoder_version.is_none_or(|encoder| encoder == version))
-                })
-            })
-            // `bash` is defined otherwise with `job` than without it, and comes first.
-            .filter(|layout| {
-                let told = standing.told.iter().flat_map(|(_, parts)| parts);
-                offers_jobs(layout.parts.iter().chain(told)) == offers_jobs(&standing.base)
-            })
-            .and_then(|layout| {
-                let bytes = settings.blobs.as_ref()?.read(&blob_ref(held?)).ok()?;
-                Some((String::from_utf8(bytes).ok()?, layout))
-            });
+        // Without a request there is nothing to keep, and nothing before the
+        // conversation still counts for one that is encoded otherwise.
+        let kept = if sent.is_none() || !cold.is_empty() {
+            None
+        } else {
+            let found = standing.kept(&fresh, layout, held, settings);
+            found.map_err(|why| cold.push(why)).ok()
+        };
         match kept {
             Some((text, layout)) => {
-                standing.base.clone_from(&layout.parts);
+                standing.base = says(layout);
                 Reopened {
                     prompt: fresh.recorded(text, layout),
                     layout: None,
+                    cold,
                     standing,
                 }
             }
@@ -162,16 +168,46 @@ impl StandingPrompt {
                 Reopened {
                     layout: fresh.layout(),
                     prompt: fresh,
+                    cold,
                     standing,
                 }
             }
         }
     }
 
+    /// The text and the parts of the prompt the session has, or why it cannot go on with it.
+    fn kept<'a>(
+        &self,
+        fresh: &Prompt,
+        layout: Option<&'a PromptLayout>,
+        held: Option<&Sha256Hex>,
+        settings: &SessionSettings,
+    ) -> Result<(String, &'a PromptLayout), &'static str> {
+        if fresh.pieces().is_none() {
+            return Err(PROMPT_CHANGED);
+        }
+        let layout = layout.ok_or(
+            "the system prompt changed, and the session is from a version of Servo that did not \
+             keep what it was made of",
+        )?;
+        // `bash` is defined otherwise with `job` than without it, and comes first.
+        let told = self.told.iter().flat_map(|(_, parts)| parts);
+        if offers_jobs(layout.parts.iter().chain(told)) != offers_jobs(&self.base) {
+            return Err("the `job` command was turned on or off, which changes the bash tool");
+        }
+        let store = settings.blobs.as_ref();
+        let text = store
+            .zip(held)
+            .and_then(|(store, held)| store.read(&blob_ref(held)).ok())
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        let text = text.ok_or("the stored system prompt of the session is missing")?;
+        Ok((text, layout))
+    }
+
     /// Whether a new prompt can take the place of the one in force without a word to the
     /// model, because no request carried that one yet, or cannot be compared with it.
     pub(super) fn replaceable(&self, fresh: &Prompt) -> bool {
-        self.sent_edits.is_none() || fresh.pieces().is_none() || fresh.cwd() != self.fresh.cwd()
+        self.sent_edits.is_none() || fresh.pieces().is_none()
     }
 
     /// Go on with `fresh`, which is now the prompt in force.
@@ -200,6 +236,14 @@ impl StandingPrompt {
         let ids = self.told.iter().map(|(id, _)| id);
         ids.filter(|id| !removed.contains(id)).cloned().collect()
     }
+}
+
+/// What a prompt of `layout` says, the folder it names included.
+fn says(layout: &PromptLayout) -> Vec<PromptPart> {
+    let folder = Piece::folder(&layout.cwd).part();
+    std::iter::once(folder)
+        .chain(layout.parts.iter().cloned())
+        .collect()
 }
 
 /// Whether the command that looks after jobs is there, by the last of `parts` on it.
@@ -253,8 +297,9 @@ impl Session {
             .base
             .iter()
             .chain(told.flat_map(|(_, parts)| parts));
-        let now = standing.fresh.pieces().unwrap_or_default();
-        if let Some(difference) = difference(known, now) {
+        let mut now = vec![Piece::folder(standing.fresh.cwd())];
+        now.extend_from_slice(standing.fresh.pieces().unwrap_or_default());
+        if let Some(difference) = difference(known, &now) {
             let parts = difference.parts.clone();
             let id = self.record_prompt_changes(difference.text, difference.parts, steered);
             self.standing.told.push((id, parts));

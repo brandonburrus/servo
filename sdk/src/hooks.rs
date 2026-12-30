@@ -254,6 +254,12 @@ impl SessionState {
         *lock(&self.cells.runner) = runner.map(Runner);
     }
 
+    /// What the session's commands run in now, as [`SessionCtx::confinement`] has it.
+    #[must_use]
+    pub fn confinement(&self) -> Option<Confinement> {
+        lock(&self.cells.confinement).clone()
+    }
+
     /// `text` with what the host would scrub from it removed. Without a
     /// redactor the text comes back unchanged.
     #[must_use]
@@ -278,7 +284,7 @@ impl SessionState {
     /// The host sets it again when a reload replaces either.
     #[cfg(any(feature = "host", test))]
     pub fn set_confinement(&self, executor: Arc<dyn Executor>, env: Vec<(String, String)>) {
-        *lock(&self.cells.confinement) = Some(Confinement { executor, env });
+        *lock(&self.cells.confinement) = Some(Confinement::new(executor, env));
     }
 
     /// Say where a plugin's warnings go: called with the plugin's id and warning.
@@ -457,12 +463,7 @@ impl SessionCtx {
     ///
     /// The host has no executor to give, `own_state` is not a folder of this plugin's state,
     /// or the process could not start.
-    pub async fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-        if !spec.listen.is_empty() {
-            return Err(Error::Invalid(
-                "a plugin's own process cannot be given local ports to listen on".to_owned(),
-            ));
-        }
+    pub async fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
         if let Some(own) = &spec.own_state {
             let plugin = self.plugin_dir().and_then(|dir| dir.canonicalize().ok());
             // Through no link, which could lead to a folder that is not the plugin's.
@@ -479,20 +480,19 @@ impl SessionCtx {
                 )));
             }
         }
-        let confinement = lock(&self.state.confinement).clone();
-        let Some(Confinement { executor, env }) = confinement else {
+        let Some(confinement) = self.confinement() else {
             return Err(Error::Invalid(
                 "this session has nothing to run a process in".to_owned(),
             ));
         };
-        let own = std::mem::take(&mut spec.env);
-        spec.env = env
-            .into_iter()
-            .filter(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name))
-            .chain(own.iter().cloned())
-            .collect();
-        executor.prepare().await;
-        executor.spawn(spec)
+        confinement.start(spec).await
+    }
+
+    /// What the session's commands run in now. A reload can replace it, so a plugin asks
+    /// each time it starts something. `None` when the host has no executor to give.
+    #[must_use]
+    pub fn confinement(&self) -> Option<Confinement> {
+        lock(&self.state.confinement).clone()
     }
 
     /// What this plugin may do about the files it lists as [`Extra`](crate::Extra)s and
@@ -709,10 +709,68 @@ impl StateMap {
 }
 
 /// The executor of a session's commands, and the environment those have.
+///
+/// What a project brings runs in it, so that it can do no more than a command of the model.
 #[derive(Clone)]
-struct Confinement {
+pub struct Confinement {
     executor: Arc<dyn Executor>,
     env: Vec<(String, String)>,
+}
+
+impl Confinement {
+    /// What starts programs with `executor`, in the environment `env`.
+    #[must_use]
+    pub fn new(executor: Arc<dyn Executor>, env: Vec<(String, String)>) -> Self {
+        Self { executor, env }
+    }
+
+    /// The same, with only the variables of the environment that `keep` says yes to. What
+    /// a [`SpawnSpec`] adds is not asked about.
+    #[must_use]
+    pub fn with_env_of(mut self, keep: impl Fn(&str) -> bool) -> Self {
+        self.env.retain(|(name, _)| keep(name));
+        self
+    }
+
+    /// Whether a sandbox holds what this starts.
+    #[must_use]
+    pub fn is_sandboxed(&self) -> bool {
+        self.executor.info().sandboxed
+    }
+
+    /// Start a process as the session's commands are, with the environment of those and
+    /// what `spec` says on top. Nothing ends it but the caller.
+    ///
+    /// # Errors
+    ///
+    /// `spec` asks for a folder of a plugin's state, which only [`SessionCtx::spawn`] can
+    /// give, or for ports, or the process could not start.
+    pub async fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+        if spec.own_state.is_some() {
+            return Err(Error::Invalid(
+                "only a session gives a process a folder of a plugin's state".to_owned(),
+            ));
+        }
+        self.start(spec).await
+    }
+
+    async fn start(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+        if !spec.listen.is_empty() {
+            return Err(Error::Invalid(
+                "a plugin's own process cannot be given local ports to listen on".to_owned(),
+            ));
+        }
+        let own = std::mem::take(&mut spec.env);
+        spec.env = self
+            .env
+            .iter()
+            .filter(|(name, _)| !own.iter().any(|(replaced, _)| replaced == name))
+            .chain(own.iter())
+            .cloned()
+            .collect();
+        self.executor.prepare().await;
+        self.executor.spawn(spec)
+    }
 }
 
 impl fmt::Debug for Confinement {
@@ -1274,6 +1332,10 @@ pub struct UserMessageInput {
     /// words. It is then never evidence that the owner asked for something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// What the owner typed. `input` can hold more, such as a file they mentioned or the text
+    /// of a skill, which somebody else may have written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
 }
 
 impl UserMessageInput {
@@ -1282,7 +1344,15 @@ impl UserMessageInput {
         Self {
             input: input.into(),
             from: None,
+            typed: None,
         }
+    }
+
+    /// The same input, for which the owner typed `typed`.
+    #[must_use]
+    pub fn with_typed(mut self, typed: impl Into<String>) -> Self {
+        self.typed = Some(typed.into());
+        self
     }
 
     /// The same input, which came `from` somewhere else than its owner.
@@ -1827,6 +1897,7 @@ pub struct HandlerCtx {
     session: Option<SessionId>,
     cwd: PathBuf,
     redactor: Option<Scrubber>,
+    confinement: Option<Confinement>,
 }
 
 impl HandlerCtx {
@@ -1837,7 +1908,22 @@ impl HandlerCtx {
             session: None,
             cwd: cwd.into(),
             redactor: None,
+            confinement: None,
         }
+    }
+
+    /// The same context, whose handlers can start programs as commands of the model run.
+    #[must_use]
+    pub fn with_confinement(mut self, confinement: Option<Confinement>) -> Self {
+        self.confinement = confinement;
+        self
+    }
+
+    /// What the model's commands run in here. `None` when the host has nothing to give, and
+    /// then a program that belongs in it does not run.
+    #[must_use]
+    pub fn confinement(&self) -> Option<&Confinement> {
+        self.confinement.as_ref()
     }
 
     /// The same context in the session `session`.

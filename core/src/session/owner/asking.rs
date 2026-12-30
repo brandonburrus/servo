@@ -30,7 +30,7 @@ pub(crate) async fn ask(
     request: QuestionRequest,
 ) -> Asked {
     let question_id = QuestionId::new(ids.next("q"));
-    let (mut receiver, mut attempt) = match owner.begin_question_with_choices(
+    let (mut receiver, attempt) = match owner.begin_question_with_choices(
         question_id.clone(),
         call_id.clone(),
         &request,
@@ -45,7 +45,7 @@ pub(crate) async fn ask(
     if emitter.failure().is_some() {
         return Asked::Cancelled("the session log cannot record a question".to_owned());
     }
-    emitter.commit(CommittedPayload::QuestionRequested {
+    let requested = attempt.request(CommittedPayload::QuestionRequested {
         question_id: question_id.clone(),
         call_id: call_id.clone(),
         question: request.question,
@@ -57,10 +57,9 @@ pub(crate) async fn ask(
         look: request.look,
         page: request.page,
     });
-    if emitter.failure().is_some() {
+    if !requested {
         return Asked::Cancelled("the session log cannot record a question".to_owned());
     }
-    attempt.mark_requested();
     let request = Waiting::Question(&question_id);
     match owner.wait(request, &mut receiver).await {
         Ok(Ok(reply @ (QuestionReply::Answered(_) | QuestionReply::AnsweredChoices { .. }))) => {

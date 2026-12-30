@@ -16,8 +16,8 @@ use tokio::time::{Interval, MissedTickBehavior};
 use super::chart::title;
 use super::files::Files;
 use super::{
-    DEFINITION, DIAGRAM, FOLD, OPEN, PAST_MAX, PREVIEW_LINES, REDO, RUN, Redact, SKIP, STOP,
-    Screen, WORKFLOW, end_of,
+    DEFINITION, DIAGRAM, FOLD, OPEN, PAST_MAX, PREVIEW_LINES, REDO, RESUME, RUN, Redact, SKIP,
+    STOP, Screen, WORKFLOW, end_of,
 };
 use crate::command::{current, runs_of};
 use crate::file::Workflow;
@@ -155,7 +155,8 @@ async fn look(workflows: &Workflows, session: &Arc<dyn SessionHandle>, past: &[M
     let live = live::of(session.as_ref());
     let mut runs = Vec::new();
     let mut heard = BTreeMap::new();
-    if let Some(live) = live.filter(|live| past.iter().all(|it| it.stored.number != live.number)) {
+    let number = live.as_ref().map(|live| live.number);
+    if let Some(live) = live {
         let moment = live.moment();
         let working = moment.run.working().into_iter();
         let agents = working.filter_map(|work| Some((work, live.agent(work)?)));
@@ -163,7 +164,9 @@ async fn look(workflows: &Workflows, session: &Arc<dyn SessionHandle>, past: &[M
         heard = join_all(said).await.into_iter().collect();
         runs.push(moment);
     }
-    runs.extend(past.iter().cloned());
+    // One of them goes on again.
+    let past = past.iter().filter(|it| Some(it.stored.number) != number);
+    runs.extend(past.cloned());
     let session = Arc::clone(session);
     let redact: Arc<Redact> = Arc::new(move |text: &str| session.redact_text(text));
     Screen::new(runs, workflows.list().found, heard, redact)
@@ -329,7 +332,10 @@ impl<'a> Up<'a> {
             return Ok(None);
         };
         // What it runs by, also when the workflow has changed since.
-        let folder = store::folder(&runs.join(moment.stored.number.to_string()));
+        let folder = store::folder(
+            &runs.join(moment.stored.number.to_string()),
+            moment.stored.copy,
+        );
         let at = Place::of_run(&folder).map_err(unread)?;
         let workflow = moment.run.workflow();
         let files = self.workflows.files(&at, Some(workflow)).map_err(unread)?;
@@ -344,8 +350,12 @@ impl<'a> Up<'a> {
             REDO => self.repair(row, WorkflowRepair::Redo),
             SKIP => self.repair(row, WorkflowRepair::Skip),
             STOP => self.stop(page).await,
+            RESUME => self.resume().await,
             _ => return,
         };
+        if matches!(act.action.as_str(), STOP | RESUME) {
+            self.past = past(self.session.as_ref());
+        }
         let said = done.unwrap_or_else(|error| self.session.redact_text(error.message()));
         if !said.is_empty() {
             page.say(&said);
@@ -388,8 +398,15 @@ impl<'a> Up<'a> {
         })
     }
 
+    async fn resume(&self) -> Result<String> {
+        self.workflows
+            .resume(Arc::clone(&self.session) as _, true)
+            .await?;
+        Ok("The workflow goes on".to_owned())
+    }
+
     async fn stop(&self, page: &dyn OpenPage) -> Result<String> {
-        let live = current(self.session.as_ref())?;
+        let live = current(self.session.as_ref()).ok();
         let question = PageQuestion::new("Stop the workflow?")
             .with_text(vec![PagePart::note(
                 "This stops the whole run, with every agent and command in it.",
@@ -403,10 +420,10 @@ impl<'a> Up<'a> {
         }
         page.say("Stopping the workflow");
         // It can have ended while the question was up, or another one can have started.
-        if live.is_over() {
+        if live.is_some_and(|live| live.is_over()) {
             return Ok("The workflow ended by itself".to_owned());
         }
-        live.stop_for_owner().await;
+        self.workflows.stop(self.session.as_ref(), true).await?;
         Ok("Stopped the workflow".to_owned())
     }
 }
