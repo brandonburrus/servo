@@ -1,0 +1,163 @@
+---
+title: Background Jobs
+description: "Keep tests, builds, and servers running while you and the model go on working."
+order: 29
+---
+
+Some commands take minutes, and some never finish by themselves: a full test run, a
+release build, a dev server. Run one as a background job and nobody has to wait for it.
+The model goes on with other work and reads the output when it needs to.
+
+## Ask for a background job
+
+Say what to run in the background and what to do in the meantime:
+
+<Prompt>
+  Run the full test suite in the background and fix the typos in README.md
+</Prompt>
+
+The model can also decide by itself that a command belongs in the background. Asking
+for it makes sure.
+
+A command that turns out to be slow becomes a job without anyone asking. After two minutes
+its row in the terminal ends with `→ Job 3 · 2m`, and the command goes on where it was. The
+model gets the output so far, and a new turn when the job ends. To have this happen sooner,
+set a shorter time in seconds:
+
+```sh
+servo config set bash.default_timeout_s 60
+```
+
+A command you run yourself with `!` is stopped at that time instead. So is one that the
+model gave a time limit of its own.
+
+## Say what happens when it ends
+
+A job that ends does not call the model back unless it was asked to watch the job. If
+the result matters, put the next step in your prompt:
+
+<Prompt>
+  Run the full test suite in the background. When it finishes, fix what fails
+</Prompt>
+
+You can leave the session alone after that. When the tests end, the model reads the
+output and starts on the failures without another message from you.
+
+With several jobs, say whether to wait for all of them or to start with the first one
+that ends.
+
+A job that hangs would leave you waiting. Give a limit, and the model gets a turn when the
+time is up while the job goes on:
+
+<Prompt>
+  Run the full test suite in the background. If it is not done in 20 minutes, tell me how
+  far it got
+</Prompt>
+
+Some things have no command that waits for them, such as a colleague's review. The model
+can then set itself a time and look again:
+
+<Prompt>
+  Look at the pull request every 10 minutes, and answer the review once it is there
+</Prompt>
+
+`Wake: 10m` above the prompt field says how long it still waits. Each look is a turn that
+you pay for.
+
+## Run a server
+
+A server is a good fit, because it has to stay up while the model changes the code
+behind it:
+
+<Prompt>
+  Start the dev server in the background, then add a search box to the home page
+</Prompt>
+
+The model can also go on as soon as the server is ready, without waiting for it to end:
+
+<Prompt>
+  Start the dev server in the background, and once it prints "ready", run the smoke test
+</Prompt>
+
+A wait for all your jobs leaves a server out when the model started it as one that runs
+until it is stopped.
+
+If you [limited the network](/docs/use/sandbox/#limit-network-access) on macOS, an ordinary
+command cannot open a network port. Ask for a job with a port,
+`job start --port 5173 -- npm run dev`: the first time, Servo asks whether this job may
+listen there. A port in `sandbox.network.listen`, in your own config, needs no question.
+
+Servo ends a job at once if its server listens somewhere other than loopback,
+because other computers on your network could reach it. [Sandbox](/docs/use/sandbox/#local-servers)
+explains the rules.
+
+## When a job needs your permission
+
+A [permission entry](/docs/use/permissions/#ask-before-a-command-runs) holds
+for a command in the background too. With `"npm install": "ask"`, Servo asks you before
+a job runs `npm install`. A file you already allowed for the session is open to the job.
+
+On macOS, a job that runs into a file you guard with an `ask` entry fails there. Asking
+would mean running the job a second time, which Servo does not do.
+
+## Check on a job
+
+`/jobs` opens a list of your jobs. The ones that are still running come first, and the
+last lines each one printed are beside the list.
+
+| Press this | To do this |
+|---|---|
+| `Enter` | Read the whole log, which grows while the job runs |
+| `x` | Stop the job, after a question |
+| `/` | Find a job by its name, its command, or what it printed |
+
+A job that ended by itself is `Finished`, or `Failed` with its exit code. One that was
+stopped is `Stopped`.
+
+Each job also has a number. When you know it, `/jobs logs 2` prints the last 200 lines of
+job 2, and `/jobs kill 2` stops it. `/jobs list` prints the numbers.
+
+You can also ask in your own words, such as "Why did the build fail?", and the model
+looks at the log for you.
+
+[Agents](/docs/use/agents/) work in the background too, and have a screen of their own.
+Use `/agents` to see what each one is doing.
+
+## Stop every job at once
+
+Press `Esc` while the model is not working. Servo asks before it stops anything:
+`Enter` stops all running jobs, and any other key leaves them alone.
+
+## Know when jobs stop
+
+Jobs belong to your session. They go on when you [leave it running](/docs/use/detach/)
+with `/detach` or close the terminal, and a job that is still going keeps the session
+going. If you quit, Servo asks whether to leave the session or stop everything.
+
+When the session ends, its jobs stop. Opening it again does not start them again, so ask
+the model to start the ones you still need. A fork of the session starts without any.
+
+## If it does not work
+
+| What you see | Why, and what to do |
+|---|---|
+| A server ends as soon as it starts | The sandbox may have refused its port. See [Run a server](#run-a-server). |
+| A job ended and nothing happened | The model was not watching it. Ask for the result now, and next time say what to do when the job ends. |
+| A job is stuck on a question | A job has no keyboard input, so nobody can answer it. Ask for a form of the command that does not ask, such as one with a `--yes` flag. |
+| A log says it reached its size limit | A log keeps the first 50 MiB, and later output is lost. Start the job again for a fresh log, or raise [`jobs.max_log_bytes`](/reference/built-in-plugins/jobs/#settings) first. |
+| A job is `Unknown` | Servo cannot tell whether the job is still running, and does not guess. The line under it says why. |
+
+## Recap
+
+- Ask for a background job when a command is slow or never finishes by itself.
+- Say in the same prompt what should happen when the job ends.
+- Use `/jobs` to list jobs, read what they printed, or stop one.
+- On macOS, start a server as a job with `--port`; a port you allow in config needs no question.
+- Jobs go on while the session runs, with or without a terminal, and stop when it ends.
+
+## Next
+
+- [Agents](/docs/use/agents/)
+- [Permissions](/docs/use/permissions/)
+- [Sandbox](/docs/use/sandbox/)
+- [Jobs reference](/reference/built-in-plugins/jobs/)
