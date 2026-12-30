@@ -7,6 +7,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-30
+
+### Fixed
+
+- **Replies no longer light up under the mouse.** Only the row of a thought, and the thought
+  when it is open, light up and take a click. Before, the mouse over a reply that had a thought
+  lit up all of it.
+- **The allowlist covers private IPv6 addresses.** With `sandbox.network.mode` set to
+  `allowlist`, a host you allowed that leads to a device on your own network needs a rule with
+  its address. That now holds for every private IPv6 address too. The default mode, `open`,
+  does not change.
+
+## [0.26.0] - 2026-12-30
+
+### Added
+
+- **Search the web.** The model can look things up while it works. The first search asks
+  whether to use Exa's free trial, which needs no account, or a service of your own: Tavily,
+  Firecrawl, Exa, or your SearXNG server. Nothing is sent before you choose. The trial allows
+  only a few searches, and Exa may train on them. At its limit Servo offers to set up a
+  service, then runs the search that was waiting.
+- **Read web pages.** Name an address and the model reads the page, without a key. Addresses
+  that you typed or that a search found open without a question, and any other goes through
+  your permission mode. A page that needs a browser comes through your search service, if you
+  have set one up. To turn that off, set `search.page_service` to `false`.
+
+### Changed
+
+- **Breaking: a project's MCP servers are sandboxed.** On macOS, an MCP server that a project
+  starts as a program has the limits of the model's commands. To let one out, name it in your
+  own config, such as `"mcp": { "outside_sandbox": { "~/work/api": ["db"] } }`. On every
+  platform such a server no longer gets the variables of your shell, so name the ones it needs
+  in its `env`. Your own servers, and those of Agent Plugins, do not change.
+- **Breaking: a project's hooks are sandboxed.** The same holds for the commands of a project's
+  hooks. To let one out, name its program in your own config, such as
+  `"hooks": { "outside_sandbox": { "~/work/api": ["/usr/local/bin/audit"] } }`.
+- **Breaking: secrets in a project's hooks.** An HTTP hook of a project can name only a stored
+  secret that starts with `hooks-` or `hooks/`.
+- **Breaking: only you set `skills.global_dirs`.** It works in your own config and no longer in
+  a project's.
+- **Breaking: Servo's own Git commands are stricter.** When Servo creates a worktree or
+  switches a branch, Git runs no hooks and updates no submodules. Servo refuses when the
+  repository's own Git config sets a filter, other than the usual one of Git LFS. This needs
+  Git 2.26.
+- **Breaking: limits for runs strangers can start.** An automation's run that somebody
+  else had a say in can't call MCP servers, and later runs in the same session have no network
+  either. An item of a `git` trigger names commits only by their hashes.
+- **Breaking: `@` lists only files and agents.** The resources of MCP servers are for the model,
+  which still finds and reads them by itself. `@<server>:<address>` attaches nothing, and `v`
+  in `/mcp` shows what a resource holds.
+- **Breaking: restart sessions that still run.** This version can't join a session that an older
+  one still runs. End it with `servo session stop <id>`, then open it again.
+- **Breaking: plugins must be rebuilt for 0.26.** Plugins and applications built against
+  `servo-agent-sdk` 0.25 need to depend on 0.26 and be rebuilt to work with this release. A
+  command that asks a question now gets every way it can end as an `Asked`.
+- **`ask` and `deny` rules cover more spellings.** A rule for `git push` now also applies when
+  options come first, as in `git -C api push`.
+- **Questions show more.** The command in a permission question spells out characters that
+  can't be seen. `/mcp` shows a project's server in full before you approve it, and
+  `servo mcp approve` prints what it approved.
+- **More files stay closed to commands.** The default `sandbox.read_deny` covers more
+  credential files, histories, and browser folders. Your own list still replaces it.
+- **GitHub Copilot gets fewer variables.** Its program no longer gets your whole environment,
+  only a short list.
+- **Local models cost `$0`.** Models of Ollama, LM Studio, and llama.cpp count as free in
+  `/cost`, `/usage`, and `servo usage`, and run with a cost limit. A price in your config still
+  wins.
+- **Sessions open a little faster.** On an M1 Pro, a session in a small repository was ready
+  after 53 milliseconds instead of 57, and in a large one after 65 instead of 73.
+
+### Fixed
+
+- **Stopping a session at a goal's limit.** `servo session stop` could fail and say that the
+  session's log could not be written.
+- **Goals say when they were paused.** The line about a goal that was paused because its session
+  closed could come too early or too late.
+- **Unknown names with a colon are marked.** A name after an `@` that has a `:` in it now gets
+  the red line too when no file has that name.
+
 ## [0.25.0] - 2026-12-29
 
 ### Added
@@ -2377,7 +2456,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.26.1...HEAD
+[0.26.1]: https://github.com/brandonburrus/servo/compare/v0.26.0...v0.26.1
+[0.26.0]: https://github.com/brandonburrus/servo/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/brandonburrus/servo/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/brandonburrus/servo/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/brandonburrus/servo/compare/v0.23.0...v0.24.0

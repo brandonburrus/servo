@@ -1,11 +1,28 @@
 ---
 title: Web Search
-description: "Let the model search the web, with Exa's free trial or through Tavily, Firecrawl, Exa, or your own SearXNG server."
+description: "Let the model search the web, with Exa's free trial or through Tavily, Firecrawl, Exa, or your own SearXNG server, and read web pages."
 order: 38
 ---
 
 The model can look things up on the web while it works, such as the current version of a library or an error message
 nobody on your team has seen. You can start without an account, and choose a service of your own when you need more.
+Reading a page needs no service.
+
+## Have it read a page
+
+Name the address, and the model reads the page:
+
+```text
+Follow https://docs.rs/tokio/latest/tokio/macro.select.html and fix the select! in worker.rs.
+```
+
+An address that you type opens without a question, and so does one that a search found. For any other, such as a link on
+a page, the [permission mode](/docs/use/permissions/) decides, because an address can carry your data to its site.
+
+A long page is saved for the session. The model gets its headings and reads the parts it needs.
+
+`fetch` is never signed in. For a private page, paste the text, or have the model use a tool that is signed in, such as
+`gh`.
 
 ## Search for the first time
 
@@ -56,13 +73,17 @@ refusing some 20 minutes later, and another time it allowed four.
 Press `Esc` at the first question. The model is told to go on without the web and to say what it could not look up.
 Web search then stays off for that session, and a new session asks again.
 
-To remove the command from every session, run `servo plugin disable search`.
+To remove `search` and `fetch` from every session, run `servo plugin disable search`.
 
 ## Know what leaves your computer
 
 The words of the search go to the service you chose, or to Exa in the trial, with nothing else about you or the project. Servo refuses a search
 that holds a secret it knows, such as a stored key. It can't recognize a private name or a line of your code, so choose
 a server of your own if searches must stay with you.
+
+Some pages have no text until a browser opens them. Servo then asks your search service for the page, unless it is
+SearXNG or the trial, and a line in the conversation says so. The service gets the address. To turn this off, set `page_service` to
+`false` beside `strategy`.
 
 What comes back was written by strangers. A page can hold text meant to mislead the model, so keep the
 [permissions](/docs/use/permissions/) and the [sandbox](/docs/use/sandbox/) you would want for that.
@@ -73,11 +94,9 @@ On a machine without a keychain, such as a CI runner, name a variable that holds
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "search": {
-      "strategy": "tavily",
-      "tavily": { "api_key_env": "TAVILY_API_KEY" }
-    }
+  "search": {
+    "strategy": "tavily",
+    "tavily": { "api_key_env": "TAVILY_API_KEY" }
   }
 }
 ```
@@ -87,6 +106,8 @@ On a machine without a keychain, such as a CI runner, name a variable that holds
 
 ## If it does not work
 
+- **"this page has no text without a browser"**: no service that can open the page is set up, or your network settings have
+  a limit. Paste the text, or [set up a service](#set-up-a-service).
 - **"has not chosen a web search service"**: the search ran where nobody can answer, such as `servo run`. Search once in
   a session in the terminal, or set the service as above.
 - **"the free search limit was reached"**: the trial ran out where nobody can answer. Set up a service in a session in the

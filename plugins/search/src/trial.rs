@@ -46,6 +46,7 @@ pub(crate) fn request(query: &Query) -> Request {
             "method": "tools/call",
             "params": { "name": name, "arguments": arguments },
         })),
+        is_page: false,
     }
 }
 

@@ -58,6 +58,9 @@ pub struct SpawnSpec {
     /// A file that gets what the child writes to its standard error, in place of what was in
     /// it. Without one that comes with the output.
     pub stderr: Option<PathBuf>,
+    /// Whether its standard error comes apart from its output, as
+    /// [`ExecChild::errors`]. A file for it in `stderr` goes first.
+    pub errors_apart: bool,
     /// Whether it gets no network, whatever the executor's policy allows. An executor that
     /// confines nothing ignores it.
     pub offline: bool,
@@ -79,6 +82,7 @@ impl SpawnSpec {
             own_state: None,
             listen: Vec::new(),
             stderr: None,
+            errors_apart: false,
             offline: false,
         }
     }
@@ -88,6 +92,7 @@ impl SpawnSpec {
         with_env => env: Vec<(String, String)>,
         with_stdin => stdin: Stdin,
         with_stderr => stderr: Option<PathBuf>,
+        with_errors_apart => errors_apart: bool,
         with_command_id => command_id: Option<String>,
         with_grant => grant: Option<Grant>,
         with_files => files: FileAccess,
@@ -370,6 +375,13 @@ pub trait ExecChild: Send {
 
     /// The merged output stream, read to end of file.
     fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin>;
+
+    /// Its standard error, when the spec asked for it apart. Given once.
+    ///
+    /// The default has none, so what the child says there is in its output.
+    fn errors(&mut self) -> Option<Box<dyn AsyncRead + Send + Unpin>> {
+        None
+    }
 
     /// Signal the whole group, so a shell's children go too.
     fn signal_group(&self, sig: Signal) -> Result<()>;

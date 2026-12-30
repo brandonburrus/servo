@@ -2,7 +2,7 @@ name: Release
 
 # tag-release.yml creates a draft release and its tag, and starts this on the tag. It
 # builds the binaries, puts them in the draft, and checks it. Once the owner approves,
-# it publishes the crates and then the release. The same builds run on a release
+# it publishes the crates and the Python package, and then the release. The same builds run on a release
 # branch, and on a pull request that changes this file or the install script, and
 # upload nothing: a tag is never moved, so a fault is best found before there is one.
 on:
@@ -163,6 +163,40 @@ jobs:
       - name: Compile
         run: scripts/publish-crates.sh --preflight
 
+  # The module that workflow scripts import, which Servo also carries itself.
+  wheel:
+    name: Build the Python package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Build
+        run: uv build plugins/workflows --out-dir python
+      # Outside the checkout, so that it is the package that answers.
+      - name: Run a script with it
+        run: |
+          wheel="$(ls "$PWD"/python/*.whl)"
+          cd "$RUNNER_TEMP"
+          state='{"inputs": {}, "steps_left": 1, "steps": ["Try"], "finished": [], "running": [], "failed": [], "skipped": []}'
+          answer="$(uv run --isolated --no-project --with "$wheel" \
+            python -c 'from servo_workflow import run; run.start("Try")' <<< "$state")"
+          echo "$answer"
+          test "$answer" = '{"add": [{"step": "Try", "inputs": {}}]}'
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: python
+          path: python/servo_workflow-*
+          if-no-files-found: error
+          retention-days: 30
+
   # The jobs that can write to the repository compile nothing.
   upload:
     name: Upload to the draft release
@@ -187,6 +221,7 @@ jobs:
       - name: Fetch the archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          pattern: "*-{darwin,musl}"
           path: dist
           merge-multiple: true
       - name: Write the checksums
@@ -237,6 +272,34 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
         run: scripts/publish-crates.sh --ci
 
+  # PyPI trusts this file and the environment by name too. It waits for the same approval as
+  # the crates. The release does not wait for it, since Servo does not need the package.
+  pypi:
+    name: Publish the Python package
+    needs: [upload, packages, wheel]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    # For the sign-in alone. There is no checkout.
+    permissions:
+      id-token: write
+    steps:
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Fetch the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: python
+          path: python
+      # Run again, it skips what PyPI has already.
+      - name: Publish
+        run: |
+          uv publish --trusted-publishing always --check-url https://pypi.org/simple/ python/*
+
   # Past the approval, because it needs the crates.
   publish:
     name: Publish the release
@@ -260,7 +323,7 @@ jobs:
   # GitHub tells whoever started a run how it ended, and here that is a bot.
   report:
     name: Report on the pull request
-    needs: [build, packages, upload, crates, publish]
+    needs: [build, packages, wheel, upload, crates, pypi, publish]
     if: always() && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

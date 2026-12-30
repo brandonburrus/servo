@@ -124,6 +124,7 @@ fn entry(
         approved,
         given: Some(server),
         fixed: true,
+        outside: false,
     })
 }
 

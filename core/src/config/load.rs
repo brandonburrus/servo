@@ -473,6 +473,16 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
         let root = trust.root().clone();
         if trust.is_trusted() {
             for layer in &project_layers {
+                // The trust is in what the review read, which was read after the config.
+                if let Some(text) = &layer.text
+                    && !trust.content().has(&layer.path, text)
+                {
+                    return Err(ConfigError::file(
+                        &layer.path,
+                        "changed while it was read",
+                        "try again",
+                    ));
+                }
                 schema::check_trusted_project(&layer.value, &layer.path, &layer.gated)?;
             }
         } else if ignore_all {

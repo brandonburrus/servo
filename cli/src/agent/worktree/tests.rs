@@ -1025,3 +1025,56 @@ fn a_link_among_the_git_files_lifts_no_entry() {
     assert!(!lifted(&objects), "it leads to the whole checkout");
     assert!(!lifted(&branch), "it leads out of the git folder");
 }
+
+#[test]
+fn a_worktree_of_a_run_is_shared_and_ends_when_the_run_says_so() {
+    in_world(
+        "a_worktree_of_a_run_is_shared_and_ends_when_the_run_says_so",
+        "none",
+        |world| {
+            let id = world.parent.meta().id;
+            let wait = |cwd: &Path| {
+                let made = world.host.start_shared(&id, cwd, "convert Work");
+                world.runtime.block_on(made)
+            };
+            let made = wait(&world.project).expect("a worktree");
+            assert!(made.worktree.shared);
+            let path = made.dir.clone();
+            assert!(path.join(".git").exists() && made.notes.is_empty());
+
+            // An agent works in it, and does not end it.
+            let mut recorded = ChildSpawnSpec::new("go");
+            recorded.worktree = Some(made.worktree.clone());
+            let (_, cwd, _) = world.open(&recorded, None).expect("opened");
+            assert_eq!(Path::new(&cwd), path);
+            put(&path, "work", "w\n");
+            assert_eq!(world.close(&recorded).facts, Vec::<String>::new());
+            world.runtime.block_on(world.host.forget_agent(&recorded));
+            assert!(path.join("work").exists());
+
+            let place = world.host.line_place(&made.worktree, &world.project, None);
+            let place = world.runtime.block_on(place).expect("a line runs there");
+            assert_eq!(place.dir, path);
+
+            let end = || {
+                world
+                    .runtime
+                    .block_on(world.host.end_shared(&made.worktree))
+            };
+            let left = end();
+            assert_eq!(
+                (left.committed, left.uncommitted),
+                (false, vec!["work".to_owned()])
+            );
+            assert!(left.facts[0].contains("stays at"), "{:?}", left.facts);
+            commit(&path, "work", "w\n");
+            let left = end();
+            assert!(left.committed && left.uncommitted.is_empty(), "{left:?}");
+            assert_eq!(end(), left, "asking again changes nothing");
+
+            let folder = world.home.join("no-repository");
+            std::fs::create_dir_all(&folder).expect("a folder");
+            assert!(wait(&folder).is_err());
+        },
+    );
+}

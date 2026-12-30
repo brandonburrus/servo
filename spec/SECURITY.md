@@ -33,7 +33,7 @@ So strong limits run quietly, and a question is saved for the moment when only t
 | The owner, their user config, flags, and what they type | The model's output, commands included |
 | The operating system and the owner's account | Text that the model reads: files, command output, issues, web pages, MCP results |
 | Servo and its compiled-in plugins | A project's `.servo.json`, skills, and agent definitions, until the owner trusts them |
-| Programs the owner approved to run outside the sandbox: hooks and MCP servers | What a model provider or another server sends back |
+| Programs the owner runs outside the sandbox: their own hooks and MCP servers, those of an Agent Plugin they installed, and those of a project that their config names | What a model provider or another server sends back |
 
 **Servo assumes that the model can be talked into anything.** Prompt injection has no reliable fix, so no promise below depends on the model noticing it.
 
@@ -50,21 +50,25 @@ Breaking one of these is a vulnerability.
 - **A project's hooks, MCP servers, skills, and agent definitions do nothing before the owner trusts the project.** An MCP server also needs a yes
   for its exact definition. Context files such as `AGENTS.md` load without trust, because the model could read them anyway.
 - **Provider keys are not written in plain text by Servo**, and are removed from the environment of the model's commands and
-  of hooks. An approved MCP server inherits Servo's environment.
+  of hooks and a project's MCP servers. The owner's own MCP server inherits Servo's environment.
 - **Nobody to ask never means yes.** `servo run` refuses what would need an answer, unless the owner allowed it in advance. A detached session waits.
 - **Servo sends no usage data to its makers.** Tracing is off until the owner names a collector. By itself Servo only asks GitHub for a newer
   version and models.dev for model facts, and both can be turned off.
 
-**With the sandbox, which is the default on macOS**, for every program that a command of the model starts:
+**With the sandbox, which is the default on macOS**, for every program that a command of the model starts, and for a trusted
+project's hooks and approved MCP servers ([ADR-0153](adr/0153-a-projects-programs-run-as-commands-do.md)):
 
 - **It writes only** in the project, its own temporary folder, the git data that a linked worktree needs, and, while the network is open,
   [package caches](tech/executors.md#macos-containment) that nothing outside the sandbox uses.
 - **It cannot read** private SSH and GPG keys, keychains, the common credential stores, browser data, shell histories, the secrets that Servo stores, or the environment of other programs.
 - **It cannot change Servo's config**, trust records, or anything else in Servo's home that Servo acts on, though it can read most of it.
 - **It reaches no more of the network than the owner or the project allows.** The network is open by default ([ADR-0149](adr/0149-commands-read-servos-files-and-use-the-network.md)).
-  Servo's own commands, such as a call to an approved MCP server, run outside the sandbox.
+  Servo's own commands, such as a call to a remote MCP server, run outside the sandbox.
+  `fetch` does too, and keeps the same [network policy](tech/web-pages.md#what-is-never-opened).
 - **A run that a stranger can have a say in has no network**, whatever the owner allows for the rest: an [automation](tech/automations.md#security) that
   reads what anyone wrote, or that somebody without write access to the repository started.
+- **`fetch` connects to no private address**, and an address that the model made up needs the owner's rule, their answer, or the reviewer. Behind a
+  proxy, the proxy decides where a name leads.
 - **More access is for one run**, and only with the owner's approval, given then or in advance.
 
 **Without a sandbox**, which today means every platform but macOS, a command can do whatever the owner's account can. Permission rules still catch
@@ -113,7 +117,7 @@ A new one is added here, with what it protects:
 | Question | What it protects | How often |
 |---|---|---|
 | Trust this project? | Programs and instructions that a repository brings | Once for each repository, again when its config or an agent definition changes or it has a skill with a new name, and at each start after a no |
-| Approve this MCP server? | A program that runs outside the sandbox | Once for each definition |
+| Approve this MCP server? | What a project's program is given, and where there is no sandbox, the owner's account | Once for each definition |
 | Run again with more access? | The sandbox's limits | When a command was refused and failed |
 | Let this job listen on a port? | The sandbox's limits: other programs of this computer can reach the job | Once for each port in a session or a project, and never for a port in the owner's config. Never in an open network, which is the default |
 | Run this line without the sandbox? | A stored secret that a `!` line reads | Each time the owner types such a line |
@@ -138,7 +142,9 @@ A new one is added here, with what it protects:
 - **Reading is broad, and the network is open.** Apart from the places listed above, a command can read the owner's files, other sessions and memory included.
   What it prints goes to the model provider, and a misled command can send what it reads to anyone. A folder in `sandbox.read_deny` is closed,
   and `sandbox.network.mode` set to `off` or `allowlist` keeps files from leaving that way.
-- **Hooks and MCP servers have the owner's full rights** once approved, network included.
+- **The owner's own hooks and MCP servers have their full rights**, network included. So do those of an installed Agent Plugin, and those of a
+  project that the owner's config lets [outside the sandbox](tech/mcp.md#containment).
+- **What a project's server is given.** A secret in its definition is within its reach, and it shares the limits of the model's commands.
 - **Choosing less protection.** `sandbox.mode: "none"`, a shorter `sandbox.read_deny`, and broad approval lists do what they say.
 
 ## What counts as a vulnerability

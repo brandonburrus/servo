@@ -519,6 +519,11 @@ fn a_question_suggests_a_glob_that_covers_its_command() {
         ("rm notes", Some("rm")),
         ("ssh host uptime", Some("ssh")),
         ("curl example", Some("curl")),
+        ("fetch 'https://a.com/x?q=1'", Some("fetch https://a.com/*")),
+        ("fetch --new a.com/", Some("fetch --new a.com/*")),
+        ("fetch a.com", None),
+        ("fetch 'https://a.com?x/y'", None),
+        ("fetch --help", None),
         ("mcp-github create_issue x", Some("mcp-github create_issue")),
         ("git $X", Some("git")),
         ("git 'a b'", Some("git")),
@@ -592,4 +597,32 @@ fn a_command_with_no_path_to_search_is_still_decided() {
     let policy = manual(&[("cargo", ALLOW)]);
     assert_eq!(examine("cargo test", &policy, &around).verdict(), ALLOW);
     assert_eq!(examine("./cargo test", &policy, &around).verdict(), ASK);
+}
+
+#[test]
+fn an_entry_about_a_subcommand_is_met_behind_options_too() {
+    let policy = guarding(&[
+        ("git push", DENY),
+        ("kubectl delete", ASK),
+        ("git log", ALLOW),
+    ]);
+    for line in [
+        "git push",
+        "git -C x push origin",
+        "git -c a=b --no-pager push",
+        "git --git-dir=x push",
+        "git -C \"$X\" push",
+    ] {
+        assert_eq!(decided(line, &policy).verdict(), DENY, "{line}");
+    }
+    assert_eq!(
+        decided("kubectl -n prod delete pod", &policy).verdict(),
+        ASK
+    );
+    for line in ["git log push", "git -C x status", "git commit -m push"] {
+        assert_eq!(decided(line, &policy).verdict(), ALLOW, "{line}");
+    }
+    // Only a refusal or a question is read that widely.
+    let manual = manual(&[("git log", ALLOW)]);
+    assert_eq!(decided("git -c a=b log", &manual).verdict(), ASK);
 }

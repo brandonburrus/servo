@@ -79,6 +79,7 @@ fn request_params_serialize_sorted() {
     params.insert("effort".to_owned(), Value::from("high"));
     let request = ModelRequest {
         cache_ttl: None,
+        shared_prompt: None,
         cache_key: None,
         max_output_tokens: None,
         replay_thinking: std::collections::BTreeSet::new(),
@@ -184,6 +185,7 @@ fn usage_omits_unreported_cache_counts_and_keeps_a_reported_zero() {
 fn cache_markers_are_absent_when_off_and_default_to_off() {
     let mut request = ModelRequest {
         cache_ttl: None,
+        shared_prompt: None,
         cache_key: None,
         max_output_tokens: None,
         replay_thinking: std::collections::BTreeSet::new(),
@@ -217,6 +219,7 @@ fn cache_markers_are_absent_when_off_and_default_to_off() {
 fn request_effort_is_optional_and_round_trips() {
     let mut request = ModelRequest {
         cache_ttl: None,
+        shared_prompt: None,
         cache_key: None,
         max_output_tokens: None,
         replay_thinking: std::collections::BTreeSet::new(),
@@ -356,6 +359,7 @@ fn request_media_is_never_serialized() {
     media.insert(BlobRef::new("sha256:abc"), vec![1u8, 2, 3]);
     let request = ModelRequest {
         cache_ttl: None,
+        shared_prompt: None,
         cache_key: None,
         max_output_tokens: None,
         replay_thinking: std::collections::BTreeSet::new(),
@@ -698,6 +702,7 @@ fn a_dialect_uses_snake_case_names_and_fills_in_what_is_missing() {
 fn a_request_skips_a_default_dialect_and_keeps_any_other() {
     let mut request = ModelRequest {
         cache_ttl: None,
+        shared_prompt: None,
         cache_key: None,
         max_output_tokens: None,
         replay_thinking: std::collections::BTreeSet::new(),

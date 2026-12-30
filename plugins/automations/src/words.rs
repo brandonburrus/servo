@@ -15,7 +15,7 @@ use crate::check::Check;
 use crate::check::github::Event;
 use crate::check::script::Script;
 use crate::desk::upcoming;
-use crate::file::{Asking, Automation, GoesTo, Missed, Tell};
+use crate::file::{Asking, Automation, Flow, GoesTo, Missed, Tell};
 use crate::limits::dollars;
 use crate::manage::Shown;
 use crate::schedule::{Schedule, spelled};
@@ -345,6 +345,31 @@ pub(crate) fn goes_to(automation: &Automation, outlook: Option<&RunOutlook>) -> 
     }
 }
 
+/// The workflow that a run starts, with its limits when they are known.
+pub(crate) fn starting(flow: &Flow, outlook: Option<&RunOutlook>) -> Vec<QuestionLine> {
+    let mut lines = vec![field(
+        "Starts",
+        format!("{}. When its files change, the automation stops", flow.name),
+    )];
+    if !flow.inputs.is_empty() {
+        lines.push(field("Inputs", flow.given()));
+    }
+    let Some(known) = outlook.and_then(|outlook| outlook.workflow.as_ref()) else {
+        return lines;
+    };
+    lines.push(field("Its limits", known.limits.as_str()));
+    if let Some(progress) = &known.progress {
+        lines.push(field("Looks in", progress.as_str()));
+    }
+    lines
+}
+
+/// The steps of the workflow that a run starts, when they are known.
+pub(crate) fn steps(outlook: Option<&RunOutlook>) -> Option<String> {
+    let known = outlook?.workflow.as_ref()?;
+    Some(known.steps.join("\n"))
+}
+
 /// Who reviews the commands of its runs, and whose text those get.
 pub(crate) fn trusts(automation: &Automation, outlook: Option<&RunOutlook>) -> Vec<QuestionLine> {
     let mut lines = Vec::new();
@@ -464,8 +489,12 @@ pub(crate) fn sections(
         starts.push(field(
             "If it fails",
             format!(
-                "After a run pushed a fix, the same session gets {} more tries. Then it leaves \
-                 the branch alone and tells you",
+                "After a run pushed a fix, {} gets {} more tries. Then it leaves the branch alone \
+                 and tells you",
+                match automation.workflow {
+                    Some(_) => "it",
+                    None => "the same session",
+                },
                 match TRIES - 1 {
                     2 => "two".to_owned(),
                     more => more.to_string(),
@@ -476,8 +505,15 @@ pub(crate) fn sections(
 
     let mut sections = vec![
         QuestionSection::new("When", starts),
-        QuestionSection::new("Task", vec![QuestionLine::text(&automation.task)]),
+        match &automation.workflow {
+            Some(flow) => QuestionSection::new("Workflow", starting(flow, outlook)),
+            None => QuestionSection::new("Task", vec![QuestionLine::text(&automation.task)]),
+        },
     ];
+    if let Some(steps) = steps(outlook) {
+        let text = vec![QuestionLine::text(steps)];
+        sections.push(QuestionSection::new("Its steps", text));
+    }
     for script in automation.checks.iter().filter_map(Check::script) {
         let shown = scripts.iter().find(|shown| shown.file == script.file);
         let text = shown.map(|shown| shown.text.clone()).unwrap_or_default();

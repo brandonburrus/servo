@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::ahead::Followed;
 use crate::caches::Caches;
 use servo_agent_sdk::{
-    AUTOMATIONS_CHECKS, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
+    AUTOMATIONS_CHECKS, CACHE_DIR, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
     HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope,
     Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_STATE_DIRS,
     SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE, TURN_LOCK_FILE,
@@ -28,6 +28,8 @@ pub(crate) struct Layout {
     pub(crate) caches: Caches,
     pub(crate) read_deny: Vec<PathBuf>,
     pub(crate) own_session: Option<PathBuf>,
+    /// Where plugins keep what they make for every session.
+    pub(crate) plugin_caches: Option<PathBuf>,
     /// Where the workspace leads, when a link someone made is on the way to it.
     /// No executor is created then.
     pub(crate) redirected: Option<PathBuf>,
@@ -274,7 +276,9 @@ fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
 /// limit.
 pub(crate) fn project_file_pattern(workspace: &Path) -> Option<String> {
     let workspace = regex_escape(workspace.to_str()?.trim_end_matches('/'));
-    let names = PROJECT_FILES.map(regex_escape).join("|");
+    let names = PROJECT_FILES
+        .map(|name| any_case(&regex_escape(name)))
+        .join("|");
     Some(format!("^{workspace}/(.*/)?({names})$"))
 }
 
@@ -311,42 +315,54 @@ pub(crate) fn regex_escape(value: &str) -> String {
     escaped
 }
 
+/// `pattern` for any case of its letters: on most Macs, a file can be made under one case and
+/// opened under another.
+pub(crate) fn any_case(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len() * 4);
+    for letter in pattern.chars() {
+        if letter.is_ascii_alphabetic() {
+            let (upper, lower) = (letter.to_ascii_uppercase(), letter.to_ascii_lowercase());
+            out.extend(['[', upper, lower, ']']);
+        } else {
+            out.push(letter);
+        }
+    }
+    out
+}
+
 pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
     let Some(workspace_text) = workspace.to_str() else {
         return Vec::new();
     };
     let escaped_workspace = regex_escape(workspace_text.trim_end_matches('/'));
+    // Only what Servo writes here has its letters doubled: a folder that is there is always
+    // checked under the name it has on the disk.
+    let git = format!("(.*/)?[^/]*{}", any_case("\\.git"));
+    let steers = any_case("(config\\.worktree|config|hooks|commondir)");
+    let modules = any_case("modules");
     let mut patterns = vec![
-        format!("^{escaped_workspace}/(.*/)?[^/]*\\.git$"),
-        format!(
-            "^{escaped_workspace}/(.*/)?[^/]*\\.git/(config\\.worktree|config|hooks|commondir)(/.*)?$"
-        ),
-        format!(
-            "^{escaped_workspace}/(.*/)?[^/]*\\.git/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
-        ),
+        format!("^{escaped_workspace}/{git}$"),
+        format!("^{escaped_workspace}/{git}/{steers}(/.*)?$"),
+        format!("^{escaped_workspace}/{git}/{modules}/(.*/)?{steers}(/.*)?$"),
     ];
     // Another worktree's configuration and pointers decide what git runs there,
     // and moving its directory would take them out from under these rules.
+    let folder = any_case("worktrees");
+    let pointers = any_case("(config\\.worktree|config|hooks|commondir|gitdir|locked)");
     let worktrees = |dir: &str| {
         [
-            format!("^{dir}/worktrees(/[^/]+)?$"),
-            format!(
-                "^{dir}/worktrees/[^/]+/(config\\.worktree|config|hooks|commondir|gitdir|locked)(/.*)?$"
-            ),
+            format!("^{dir}/{folder}(/[^/]+)?$"),
+            format!("^{dir}/{folder}/[^/]+/{pointers}(/.*)?$"),
         ]
     };
-    patterns.extend(worktrees(&format!("{escaped_workspace}/(.*/)?[^/]*\\.git")));
+    patterns.extend(worktrees(&format!("{escaped_workspace}/{git}")));
     for dir in git_write_roots(workspace) {
         let Some(dir) = dir.to_str() else {
             continue;
         };
         let dir = regex_escape(dir.trim_end_matches('/'));
-        patterns.push(format!(
-            "^{dir}/(config\\.worktree|config|hooks|commondir)(/.*)?$"
-        ));
-        patterns.push(format!(
-            "^{dir}/modules/(.*/)?(config\\.worktree|config|hooks|commondir)(/.*)?$"
-        ));
+        patterns.push(format!("^{dir}/{steers}(/.*)?$"));
+        patterns.push(format!("^{dir}/{modules}/(.*/)?{steers}(/.*)?$"));
         patterns.extend(worktrees(&dir));
     }
     patterns.sort();
@@ -402,6 +418,9 @@ impl Layout {
             links.extend(on_the_way);
             path
         };
+        let plugin_caches = servo_home
+            .as_ref()
+            .map(|home| follow(&home.join(CACHE_DIR)));
         let mut protected = Vec::new();
         let mut readable = Vec::new();
         let mut readable_locks = Vec::new();
@@ -636,6 +655,7 @@ impl Layout {
             caches,
             read_deny,
             own_session,
+            plugin_caches,
             redirected,
             own_folder,
             write_denied,
@@ -651,14 +671,22 @@ impl Layout {
 }
 
 impl Layout {
-    /// `own`, when it is a folder inside the state folder of one of this session's plugins
-    /// and no link is on the way to it.
+    /// `own`, when it is a folder inside the state folder of one of this session's plugins, or
+    /// one directly in the cache of a plugin, and no link is on the way to it.
     pub(crate) fn plugin_state(&self, own: &Path) -> Result<PathBuf> {
-        self.own_session
+        let state = self
+            .own_session
             .as_ref()
             .and_then(|session| own.strip_prefix(session.join(PLUGIN_STATE_DIR)).ok())
             // The plugin's own folder comes first, and is never open as a whole.
-            .filter(|below| below.components().count() > 1)
+            .filter(|below| below.components().count() > 1);
+        let cached = self
+            .plugin_caches
+            .as_ref()
+            .and_then(|caches| own.strip_prefix(caches).ok())
+            .filter(|below| below.components().count() == 2);
+        state
+            .or(cached)
             .filter(|_| own.is_dir() && normalized(own) == own)
             .map(|_| own.to_path_buf())
             .ok_or_else(|| {

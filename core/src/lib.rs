@@ -97,8 +97,8 @@ pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use changes::ChangeSources;
 pub use child::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, ChildSession, Children, CurrentSession,
-    Hosting, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext, commands_from,
-    granted_from, taken,
+    Hosting, LinePlace, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext,
+    commands_from, granted_from, taken,
 };
 pub use clock::rfc3339_millis;
 pub use config::{
@@ -160,9 +160,9 @@ pub use plugins::{
     PluginSettings, RedactionBoundary, SUMMARY_MAX_WORDS, diagnose_plugins, plugin_config,
 };
 pub use prompt::{
-    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, HostBlock, INDEX_ORDER, IndexEntry, Prompt,
-    SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Said, Size, estimate_tokens, render,
-    render_with, render_with_blocks,
+    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_ENVIRONMENT, CORE_INDEX, HostBlock, INDEX_ORDER,
+    IndexEntry, Prompt, SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Said, Size,
+    estimate_tokens, render, render_with, render_with_blocks,
 };
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,

@@ -1,5 +1,5 @@
 {
-  "current": "0.25.0",
+  "current": "0.26.1",
   "releases": [
     {
       "version": "0.1.0",
@@ -202,6 +202,18 @@
     {
       "version": "0.25.0",
       "released": "2026-12-29",
+      "archived": true,
+      "cratesPublished": true
+    },
+    {
+      "version": "0.26.0",
+      "released": "2026-12-30",
+      "archived": true,
+      "cratesPublished": true
+    },
+    {
+      "version": "0.26.1",
+      "released": "2026-12-30",
       "archived": false,
       "cratesPublished": true
     }

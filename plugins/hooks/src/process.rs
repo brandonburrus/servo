@@ -5,8 +5,10 @@ use std::io::ErrorKind;
 use std::process::Stdio;
 
 use serde_json::Value;
-use servo_agent_sdk::{BASE_ENV, Error, Result};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use servo_agent_sdk::{
+    BASE_ENV, Confinement, Error, ExecChild, ProcessSignal, Result, Signal, SpawnSpec, Stdin,
+};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::Command;
 
 pub(crate) const OUTPUT_CAP: usize = 1024 * 1024;
@@ -68,11 +70,67 @@ pub(crate) async fn ask(mut command: Command, body: &Value) -> Result<Ran> {
     let _process_group = child.id().map(|pid| ProcessGroup {
         pgid: nix::unistd::Pid::from_raw(pid as i32),
     });
-    let bytes = serde_json::to_vec(body)
-        .map_err(|error| Error::Invalid(format!("payload failed: {error}")))?;
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
+    let ended = async {
+        let status = child.wait().await;
+        let status = status.map_err(|error| Error::Invalid(format!("process failed: {error}")))?;
+        Ok(status.code())
+    };
+    converse(body, stdin, stdout, stderr, ended).await
+}
+
+/// Ends a confined program and what it started, when nobody waits for it any more.
+struct Confined {
+    child: Box<dyn ExecChild>,
+    signal: Option<std::sync::Arc<dyn ProcessSignal>>,
+}
+
+impl Drop for Confined {
+    fn drop(&mut self) {
+        let _ = match &self.signal {
+            Some(signal) => signal.signal_group(Signal::Kill),
+            None => self.child.signal_group(Signal::Kill),
+        };
+    }
+}
+
+/// As [`ask`], with the program held to what the model's commands may do.
+pub(crate) async fn ask_confined(
+    confinement: &Confinement,
+    spec: SpawnSpec,
+    body: &Value,
+) -> Result<Ran> {
+    let started = confinement
+        .clone()
+        .with_env_of(|name| BASE_ENV.contains(&name))
+        .spawn(spec.with_stdin(Stdin::Piped).with_errors_apart(true))
+        .await;
+    let child = started.map_err(|error| Error::Invalid(format!("spawn failed: {error}")))?;
+    let signal = child.signal_handle();
+    let mut confined = Confined { child, signal };
+    let stdin = confined.child.stdin();
+    let stdout = confined.child.output();
+    let stderr = confined.child.errors();
+    let ended = async {
+        let status = confined.child.wait().await;
+        let status = status.map_err(|error| Error::Invalid(format!("process failed: {error}")))?;
+        Ok(status.code)
+    };
+    converse(body, stdin, Some(stdout), stderr, ended).await
+}
+
+/// Write `body` to a program and take in what it says until it has ended.
+async fn converse(
+    body: &Value,
+    stdin: Option<impl AsyncWrite + Unpin>,
+    stdout: Option<impl AsyncRead + Unpin>,
+    stderr: Option<impl AsyncRead + Unpin>,
+    ended: impl Future<Output = Result<Option<i32>>>,
+) -> Result<Ran> {
+    let bytes = serde_json::to_vec(body)
+        .map_err(|error| Error::Invalid(format!("payload failed: {error}")))?;
     let written = async {
         let Some(mut stdin) = stdin else {
             return Ok(());
@@ -90,15 +148,10 @@ pub(crate) async fn ask(mut command: Command, body: &Value) -> Result<Ran> {
             _ => Ok(()),
         }
     };
-    let (written, stdout, stderr, status) = tokio::join!(
-        written,
-        read_capped(stdout),
-        read_capped(stderr),
-        child.wait()
-    );
-    let status = status.map_err(|error| Error::Invalid(format!("process failed: {error}")))?;
+    let (written, stdout, stderr, code) =
+        tokio::join!(written, read_capped(stdout), read_capped(stderr), ended);
     Ok(Ran {
-        code: status.code(),
+        code: code?,
         written,
         stdout,
         stderr,

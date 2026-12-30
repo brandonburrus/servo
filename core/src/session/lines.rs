@@ -5,16 +5,17 @@
 //! command finds it: the owner's rules, the hooks, and the shell with its sandbox.
 
 use std::fs::File;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
+use servo_agent_sdk::paths::{CACHE_DIR, PLUGIN_STATE_DIR};
 use servo_agent_sdk::{
     BashArgs, BashCall, CallId, Error, Executor, ExitStatus, HookPayload, HookPoint,
-    LINE_OUTPUT_MAX, LineOutcome, LineRan, LineTap, PermissionCause, PermissionItem,
+    LINE_OUTPUT_MAX, LineFile, LineOutcome, LineRan, LineTap, PermissionCause, PermissionItem,
     PermissionVerdict, PluginLine, Result, SpawnSpec, StartRequest, ToolBeforeInput,
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -24,6 +25,8 @@ use tokio_util::sync::CancellationToken;
 use super::permission::{
     Asked, Gate, Permitted, Settled, Subject, checkout_of, command_env, file_access, shown,
 };
+use crate::child::LinePlace;
+use crate::exec::Offline;
 use crate::hooks::Verdict;
 use crate::permissions::{Examined, Surroundings, hardened_git_env};
 use crate::plugins::RedactionBoundary;
@@ -47,6 +50,12 @@ const ERRORS_FILE: &str = ".stderr";
 /// Runs the line `$2` with its standard error in the file `$1`.
 const WRAPPER: &str = r#"exec 2>>"$1" && exec "$0" -c "$2" bash"#;
 
+/// The same with the file `$3` as its standard input.
+const WRAPPER_WITH_INPUT: &str = r#"exec 2>>"$1" <"$3" && exec "$0" -c "$2" bash"#;
+
+/// The file in the folder of a line that has its standard input.
+const INPUT_FILE: &str = ".stdin";
+
 /// What a line of a plugin runs with, as the session set it up last.
 ///
 /// The session owns it. Whoever else finds it holds it weakly, since it holds what
@@ -60,6 +69,8 @@ pub(crate) struct LineHost {
     /// The `bash` of the session.
     pub(crate) program: String,
     pub(crate) guard_dir: Option<PathBuf>,
+    /// Whether the run at work gets no network, which the executor knows for itself.
+    pub(crate) offline: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for LineHost {
@@ -123,6 +134,30 @@ impl LineHost {
         }
     }
 
+    /// [`run`](Self::run) it at `place`, in the sandbox there. The rules and the hooks are
+    /// those of this session.
+    pub(crate) async fn run_in(
+        &self,
+        place: LinePlace,
+        line: PluginLine,
+        around: Surroundings,
+        cancel: &CancellationToken,
+    ) -> Result<LineOutcome> {
+        let there = Self {
+            // The host made it for the folder, and does not know what holds this session.
+            executor: Arc::new(Offline::new(place.executor, Arc::clone(&self.offline))),
+            ..self.clone()
+        };
+        let checkout = checkout_of(&place.dir, &place.dir);
+        let around = Surroundings {
+            workspace: checkout.clone(),
+            checkout,
+            dir: place.dir,
+            ..around
+        };
+        there.run(line, around, cancel).await
+    }
+
     /// Have the owner say yes to `start`, unless their rules or an earlier answer do.
     pub(crate) async fn allow_start(
         &self,
@@ -134,7 +169,7 @@ impl LineHost {
         let answers = self.gate.permissions.follow_answers();
         let shown = shown(&start.argv);
         let verdict = match self.gate.permissions.policy().start(&start.argv) {
-            PermissionVerdict::Allow if start.keeps => return Ok(()),
+            PermissionVerdict::Allow if start.keeps && !start.asks => return Ok(()),
             PermissionVerdict::Deny => {
                 return Err(Error::Invalid(format!(
                     "`{}` is refused by the user's permission rules",
@@ -144,7 +179,7 @@ impl LineHost {
             _ => PermissionVerdict::Ask,
         };
         let words = start.argv.iter().cloned().map(Some).collect();
-        let cause = PermissionCause::start(start.question, start.about);
+        let cause = PermissionCause::start_workflow(start.question, start.about, start.workflow);
         let mut item = PermissionItem::command(words, verdict, cause);
         // A name with a space or a wildcard in it would be read as something else.
         item.suggested = Some(start.argv.join(" "))
@@ -157,7 +192,7 @@ impl LineHost {
             examined,
             rerun: false,
             around,
-            subject: if start.keeps {
+            subject: if start.keeps && !start.asks {
                 Subject::Start(start.argv)
             } else {
                 Subject::Once
@@ -181,12 +216,16 @@ impl LineHost {
         let state = self.gate.reviews.session_dir.as_ref();
         let state = state.map(|dir| dir.join(PLUGIN_STATE_DIR).join(&line.plugin));
         let state = state.and_then(|dir| dir.canonicalize().ok());
+        let cache = self.gate.permissions.servo_home();
+        let cache = cache.map(|home| home.join(CACHE_DIR).join(&line.plugin));
+        let cache = cache.and_then(|dir| dir.canonicalize().ok());
         let own = &line.own;
         // Through no link, which could lead to a folder that is not the plugin's.
         let inside = own.canonicalize().is_ok_and(|real| {
             real == *own
                 && real.is_dir()
-                && state.is_some_and(|dir| real != dir && real.starts_with(dir))
+                && (state.is_some_and(|dir| real != dir && real.starts_with(dir))
+                    || cache.is_some_and(|dir| real.parent() == Some(&dir)))
         });
         if inside {
             return Ok(());
@@ -274,15 +313,30 @@ impl LineHost {
         permitted: &Permitted,
         cancel: &CancellationToken,
     ) -> Result<LineOutcome> {
+        let into = line.file.as_ref().map(Sink::create).transpose()?;
         let path = line.own.join(ERRORS_FILE);
         let errors = Errors::create(&path)?;
-        let args = vec![
+        let input = line.input.as_ref().map(|text| {
+            let input = line.own.join(INPUT_FILE);
+            let mut file = Errors::create(&input)?;
+            file.0.write_all(text.as_bytes()).map_err(|error| {
+                Error::Process(format!("{} could not be written: {error}", input.display()))
+            })?;
+            Ok::<_, Error>(input.display().to_string())
+        });
+        let input = input.transpose()?;
+        let wrapper = match &input {
+            Some(_) => WRAPPER_WITH_INPUT,
+            None => WRAPPER,
+        };
+        let mut args = vec![
             "-c".to_owned(),
-            WRAPPER.to_owned(),
+            wrapper.to_owned(),
             self.program.clone(),
             path.display().to_string(),
             line.line.clone(),
         ];
+        args.extend(input);
         let policy = self.gate.permissions.policy();
         let spec = SpawnSpec::new(&self.program, dir)
             .with_args(args)
@@ -299,7 +353,7 @@ impl LineHost {
                     failure.path.display()
                 ))
             })?;
-        let mut stdout = Printed::new(child.output());
+        let mut stdout = Printed::new(child.output(), into);
         let end = self
             .follow(&mut child, &mut stdout, &errors, line, cancel)
             .await;
@@ -310,8 +364,15 @@ impl LineHost {
         // Nothing that it left running outlives the step it was for.
         let _ = child.signal_group(servo_agent_sdk::Signal::Kill);
         stdout.rest().await;
+        let end = match (end, stdout.lost()) {
+            (End::Exited, Some(why)) => End::Stopped(why),
+            (end, _) => end,
+        };
         child.disarm();
         let _ = std::fs::remove_file(&path);
+        if line.input.is_some() {
+            let _ = std::fs::remove_file(line.own.join(INPUT_FILE));
+        }
         let status = status?;
         Ok(match end {
             End::Cancelled => LineOutcome::Cancelled,
@@ -355,7 +416,11 @@ impl LineHost {
                         self.show(tap, stdout, errors, &mut told);
                     }
                 }
-                () = stdout.read(), if stdout.open => {}
+                () = stdout.read(), if stdout.open => {
+                    if let Some(why) = stdout.lost() {
+                        return End::Stopped(why);
+                    }
+                }
             }
         }
     }
@@ -417,10 +482,51 @@ struct Printed {
     tail: Vec<u8>,
     cut: bool,
     buf: Box<[u8]>,
+    /// Takes everything in place of `kept`.
+    into: Option<Sink>,
+}
+
+/// The file that a line's standard output goes to.
+struct Sink {
+    file: File,
+    /// How many bytes it still takes.
+    left: u64,
+    most: u64,
+    failed: Option<std::io::Error>,
+}
+
+impl Sink {
+    fn create(to: &LineFile) -> Result<Self> {
+        let made = File::options().write(true).create_new(true).open(&to.path);
+        let file = made.map_err(|error| {
+            Error::Process(format!(
+                "{} could not be written: {error}",
+                to.path.display()
+            ))
+        })?;
+        Ok(Self {
+            file,
+            left: to.most,
+            most: to.most,
+            failed: None,
+        })
+    }
+
+    /// Whether all of `read` fits. What does not is left out.
+    fn write(&mut self, read: &[u8]) -> bool {
+        let fits = read
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        self.left -= fits as u64;
+        if self.failed.is_none() {
+            self.failed = self.file.write_all(&read[..fits]).err();
+        }
+        fits == read.len()
+    }
 }
 
 impl Printed {
-    fn new(pipe: Box<dyn AsyncRead + Send + Unpin>) -> Self {
+    fn new(pipe: Box<dyn AsyncRead + Send + Unpin>, into: Option<Sink>) -> Self {
         Self {
             pipe,
             open: true,
@@ -428,6 +534,7 @@ impl Printed {
             tail: Vec::new(),
             cut: false,
             buf: vec![0; TAIL].into_boxed_slice(),
+            into,
         }
     }
 
@@ -435,12 +542,27 @@ impl Printed {
         let count = self.pipe.read(&mut self.buf).await.unwrap_or(0);
         self.open = count > 0;
         let read = &self.buf[..count];
+        if let Some(into) = &mut self.into {
+            self.cut |= !into.write(read);
+            return;
+        }
         let room = LINE_OUTPUT_MAX - self.kept.len();
         self.kept.extend_from_slice(&read[..count.min(room)]);
         self.cut |= count > room;
         self.tail.extend_from_slice(read);
         let over = self.tail.len().saturating_sub(TAIL);
         self.tail.drain(..over);
+    }
+
+    /// Why the file that takes it does not have all of it.
+    fn lost(&self) -> Option<String> {
+        let into = self.into.as_ref()?;
+        match &into.failed {
+            Some(error) => Some(format!("what it printed could not be written: {error}")),
+            None => self
+                .cut
+                .then(|| format!("it printed more than {} bytes", into.most)),
+        }
     }
 
     /// Read what an ended line left in the pipe. Something that got away from it may

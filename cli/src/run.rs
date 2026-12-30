@@ -15,11 +15,13 @@ use std::time::Duration;
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{Inherited, LastReply, ProjectContent, RunTrust, TuiConfig};
 use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
-use servo_agent_sdk::protocol::{AnswerError, AnswerResult};
+use servo_agent_plugin_workflows::Ready;
+use servo_agent_sdk::protocol::{AnswerError, AnswerResult, WorkflowState};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel, grouped, joined};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
+use servo_agent_sdk::{HostContext, RunWorkflow, WorkflowOutlook};
 use servo_agent_sdk::{Reaped, SessionSource, SessionSurfaces as _, Warning};
 use servo_agent_sdk::{ReasoningEffort, SpendLimits, StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -78,6 +80,9 @@ pub(crate) async fn run(
         quiet,
         commands,
         agent,
+        workflow,
+        sets_up,
+        inputs,
         model,
         effort,
         resume,
@@ -154,12 +159,22 @@ pub(crate) async fn run(
         given.trust = Some(trusted_for_this_run(stored)?);
     }
     let from_stdin = output_schema == Some(SchemaSource::Stdin);
-    let task = read_text(task, "task", !from_stdin)?;
+    let policy = verb.needs.policy()?;
+    let workflow = match &workflow {
+        Some(name) => {
+            let inputs = (!sets_up).then_some(inputs.as_slice());
+            Some(ready(name, inputs, policy, &given).await?)
+        }
+        None => None,
+    };
+    let task = match &workflow {
+        Some(_) => None,
+        None => Some(read_text(task, "task", !from_stdin)?),
+    };
     let schema = output_schema.as_ref().map(AnswerSchema::read).transpose()?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
-    let policy = verb.needs.policy()?;
     let mut chosen = Chosen {
         model,
         effort,
@@ -291,15 +306,34 @@ pub(crate) async fn run(
     let clock = max_time
         .as_ref()
         .map(|limit| Clock::start(limit.after, cancel.clone()));
-    let mut finished = conversation
-        .hold(
-            Input::new(task)
-                .with_attachments(attachments)
-                .with_from(from),
-            &mut hears,
-            waiting,
-        )
-        .await;
+    let task = task.map(|task| {
+        Input::new(task)
+            .with_attachments(attachments)
+            .with_from(from)
+    });
+    let begun = match &workflow {
+        Some(workflow) if sets_up => {
+            let done = workflow.set_up(session.as_ref(), &cancel).await;
+            done.map(style::say)
+        }
+        Some(workflow) => workflow.start(Arc::clone(&session) as _).await,
+        None => Ok(()),
+    };
+    let mut finished = match begun {
+        Ok(()) if sets_up => Finished {
+            code: 0,
+            reason: EndReason::Completed,
+            named: false,
+        },
+        Ok(()) => conversation.hold(task, &mut hears, waiting).await,
+        Err(error) => conversation.failed(Some(error)),
+    };
+    if finished.code == 0
+        && let Some((code, line)) = workflow.as_ref().and_then(|_| unfinished(session.as_ref()))
+    {
+        finished.code = code;
+        style::say(line);
+    }
     let expired = clock.is_some_and(Clock::stop);
     // A run that was done when the time came up keeps what it earned.
     if let Some(limit) = &max_time
@@ -388,6 +422,68 @@ pub(crate) async fn run(
         finished.named && log_failure.is_some(),
         finished.code,
     ))
+}
+
+/// The workflow `name`, checked before there is a session for it. Without `inputs` only its
+/// `setup` is to run.
+async fn ready(
+    name: &str,
+    inputs: Option<&[String]>,
+    policy: ProjectConfigPolicy,
+    given: &Given,
+) -> Result<Ready, Fail> {
+    let (host, cwd) = workflow_host(None, policy, given)?;
+    let ready = match inputs {
+        Some(inputs) => Ready::new(&host, &cwd, name, inputs).await,
+        None => Ready::to_set_up(&host, name).await,
+    };
+    ready.map_err(|error| unready(name, &error))
+}
+
+fn unready(name: &str, error: &servo_agent_sdk::Error) -> Fail {
+    Fail::new(
+        error.message(),
+        format!("servo workflow show {name} has its inputs, and servo workflow ls lists all"),
+    )
+}
+
+/// What finds the workflows for a session in `cwd`, and that folder.
+fn workflow_host(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+    given: &Given,
+) -> Result<(HostContext, PathBuf), Fail> {
+    let (sources, setup, plugins) = app::load_at(cwd, policy, Load::Listing, given)?;
+    app::require_plugin(&plugins, Some(WORKFLOWS))?;
+    let host = app::host_context(&sources);
+    let support = crate::workflows::support(&setup.plugins, &host, &sources);
+    Ok((host.with_extension(support), sources.cwd))
+}
+
+/// The workflow that the run of an automation in `cwd` begins with, checked before there is a
+/// session for it, and what is known of it.
+pub(crate) async fn begins_with(
+    run: &RunWorkflow,
+    cwd: &Path,
+    policy: ProjectConfigPolicy,
+    given: &Given,
+) -> Result<(Ready, WorkflowOutlook), Fail> {
+    let (host, cwd) = workflow_host(Some(cwd), policy, given)?;
+    let ready = Ready::of_run(&host, &cwd, run).await;
+    ready.map_err(|error| unready(&run.name, &error))
+}
+
+/// The exit code of a workflow that has not finished, and what to say about it.
+fn unfinished(session: &dyn SessionHandle) -> Option<(u8, String)> {
+    let (state, reason) = servo_agent_plugin_workflows::stands(session)?;
+    let code = match state {
+        WorkflowState::Finished => return None,
+        WorkflowState::Limited => LIMITED,
+        _ => 1,
+    };
+    let reason = reason.map_or_else(String::new, |reason| format!(": {reason}"));
+    let line = format_args!("servo: the workflow is {state}{reason}").to_string();
+    Some((code, style::stderr(line)))
 }
 
 /// The copy of the session `target` names that a `--fork` goes on in. It is `left` until the
@@ -547,6 +643,12 @@ impl Chosen {
     }
 }
 
+/// What `servo run --workflow` says while nothing runs them.
+const WORKFLOWS: Owner = Owner {
+    id: servo_agent_plugin_workflows::ID,
+    off: Some("the workflows plugin is disabled, so no workflow can run"),
+};
+
 /// What `servo run --agent` says while nothing reads definitions.
 const DEFINITIONS: Owner = Owner {
     id: servo_agent_plugin_agents::PLUGIN_ID,
@@ -636,16 +738,16 @@ const LIMITED: u8 = 4;
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
 
 impl Conversation<'_> {
-    /// Hold the task's turn, then a developer turn for each settled job and each agent's
+    /// Hold the task's turn, when there is one, then a developer turn for each settled job and each agent's
     /// answer that `hears` brings, until a turn does not finish of its own accord or
     /// nothing the session started is `waiting` to be heard.
     async fn hold(
         &self,
-        task: Input,
+        task: Option<Input>,
         hears: &mut UnboundedReceiver<Heard>,
         waiting: impl Fn() -> bool,
     ) -> Finished {
-        let mut next = Some(task);
+        let mut next = task;
         let mut finished = Finished {
             code: 0,
             reason: EndReason::Completed,
