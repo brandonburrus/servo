@@ -6,6 +6,7 @@ import type { Look, LookChange } from "../model/look";
 import { agents } from "./scene-agents";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
+import { inspected } from "./scene-inspect";
 import { manage } from "./scene-manage";
 import { commands } from "./scene-commands";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene } from "./scene-data";
@@ -72,6 +73,8 @@ export class SceneHost implements Host {
     const inSession = (params as { params?: { agent?: string } }).params ?? {};
     const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
     if (other) return other;
+    const steps = inspected(method, params as Parameters<typeof inspected>[1]);
+    if (steps) return steps;
     const managed = manage(method, params as Record<string, unknown>);
     if (managed) return managed;
     switch (method) {

@@ -134,15 +134,23 @@ impl<'a> Outcome<'a> {
 
     /// Whether it was let through, for the view of permissions.
     pub(super) fn allowed(&self) -> BrowserCell {
-        match self {
-            Self::Refused
-            | Self::Hooked
-            | Self::Blocked
-            | Self::Held
-            | Self::Waiting
-            | Self::NotRun => self.cell(),
-            _ => BrowserCell::new("Allowed", Role::User),
+        match self.ran() {
+            true => BrowserCell::new("Allowed", Role::User),
+            false => self.cell(),
         }
+    }
+
+    /// Whether it began.
+    pub(super) fn ran(&self) -> bool {
+        !matches!(
+            self,
+            Self::Refused
+                | Self::Hooked
+                | Self::Blocked
+                | Self::Held
+                | Self::Waiting
+                | Self::NotRun
+        )
     }
 }
 

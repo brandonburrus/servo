@@ -280,6 +280,37 @@ test("the tabs of open files, and the list of all", async () => {
   await isLevel("the list of all files", true);
 });
 
+test("the inspector, in each view, form and width", async () => {
+  await open("scene=thought");
+  await click('[aria-label="Message"]');
+  await page.type("/inspect");
+  await wait(200);
+  await page.press("Enter");
+  for (const form of ["Details", "Sent to the model", "Raw request", "Reviewer", "Log records"]) {
+    await click(".iph .sg", form);
+    await isLevel(form);
+  }
+  await click(".iph .sg", "Details");
+  for (const view of ["Commands", "Problems", "Permissions", "Cost and time", "Everything"]) {
+    await click(".itb .sg", view);
+    await isLevel(view);
+  }
+  for (const row of ["Whole session", "Compacted", "Restart the staging"]) {
+    await click(".ilist .cut", row);
+    await isLevel(row);
+  }
+  await click(".ilist .cut", "Review", 2);
+  await isLevel("an agent");
+  for (const width of [1100, 860, 780]) {
+    await page.size(width, 900);
+    await isLevel(`the list at ${width}`);
+    await click(".ilist .cut", "Read src/limit.rs");
+    await isLevel(`a step at ${width}`);
+    await click(".ibk");
+  }
+  await page.size(1440, 900);
+});
+
 test("each page of the settings", async () => {
   for (const name of ["general", "look", "models", "providers", "permissions", "budgets", "provider/", "provider/anthropic"]) {
     await open(`settings=${name}`);

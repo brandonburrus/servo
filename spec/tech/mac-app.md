@@ -48,11 +48,12 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 3, files and workspaces | Chats, new projects |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, and `Notifications` are built, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Approving a command from a notification, the menu bar, the quick window, and dictation |
-| 6, everything else | The inspector, cost and budgets, forks, storage, and what is new |
+| 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
+| 6, everything else | Cost and budgets, forks, storage, and what is new |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
 The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
-Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
+Until the rest of the settings, forks, and storage have their own places, each of their commands opens its page in a dialog, and `/cost` opens the inspector at `Cost and time`. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
 Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
 Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look and its folder.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
@@ -771,21 +772,25 @@ many run. Those that ended stay in the list. The end of the output is shown, and
 ## The inspector
 
 It is [`/inspect`](surfaces.md) as a view of the window, in the place of the conversation and the
-panel, and reads only. It shows as much as the terminal's:
+panel, and reads only. `/inspect`, `View > Inspector`, and `⌥⌘I` open it, and `Done` or `Esc` leads back to the conversation, which is where it was. It opens at the newest step, and from the conversation of an agent at that agent's steps. It shows as much as the terminal's:
 
 - **The steps**, at the left, with the time and cost of each, and the same views: `Everything`,
-  `Commands`, `Problems`, `Permissions`, and `Cost & time`. A field finds text in all of them. The
-  whole session, its system prompt, and its tool definitions are the first rows. An agent is a row
-  that can be entered.
-- **`Details`** says in words what the step was.
+  `Commands`, `Problems`, `Permissions`, and `Cost and time`, each with how many it has. A field finds text in all of them, also in what a step printed. The
+  whole session, its system prompt, and its tool definitions are the first rows. The arrow keys go through the list.
+- **`Permissions`** lists the commands themselves, each with who let it run: `You`, `Reviewer`, `Rule`, `Read only`, `Project edit`, or `Mode`. One that didn't run says why, such as `Held back`.
+- **`Cost and time`** is a table. A click on `Time` or `Cost` puts the highest first, and a second click brings back the order in which they ran.
+- **An agent** is a row that a double click, `Return`, or `Go into this agent` enters. The breadcrumb then has the inspector and each agent above it. Back, `Esc`, and a click there leave it, and the step chosen before is chosen again.
+- **`Details`** says in words what the step was, its figures first.
 - **`Sent to the model`** lists the system prompt, the tools, and each message of the request, with
   what the request before it did not have marked as new.
 - **`Raw request`** is the exact JSON body, shown only when its hash is the recorded one. Otherwise it
   says why there is none.
+- **`Reviewer`** is there for a command that a reviewer decided. It says what came of it, and has what the reviewer was sent as text and as it was kept.
 - **`Log records`** has the lines of the log behind the step.
-- **For a command that a reviewer decided**, what the reviewer was sent is there in both forms.
-- **Each can be copied.** Like `/inspect` it shows what was committed when it opened, and has a button
-  that reads again.
+- **After a compaction**, the steps that the model isn't sent any more are dim in `Everything`, with a line beside them that ends at the compaction. Each says so and leads to the summary, and the summary leads to each of them.
+- **The three forms that are code have `Copy`**, which takes the exact text. All other text can be selected.
+- **It shows what was committed when it opened.** Once the session has gone on, a button says how many steps are new and reads it again. The chosen step stays.
+- **Below 900 points beside the sidebar**, a step takes the place of the list, with a way back and to the step before and after it.
 
 ## Settings
 

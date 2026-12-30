@@ -43,7 +43,7 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "jobs", icon: "monitor-cog", note: "Look through background jobs" },
     { name: "agents", icon: "bot", note: "Watch the agents at work" },
     { name: "workflows", icon: "workflow", note: "Look through workflows, or start one" },
-    { name: "inspect", icon: "list-tree", note: "Look through every step" },
+    { name: "inspect", icon: "list-tree", note: "Look through every step", keys: "⌥⌘I" },
   ]],
   ["Set up", [
     { name: "memory", icon: "brain", note: "See what Servo remembers" },
