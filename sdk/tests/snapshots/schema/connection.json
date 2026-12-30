@@ -7130,7 +7130,7 @@
       "type": "string"
     },
     "ForAgent": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "after": {
           "description": "The [`Moment::position`] or last `seq` of a client that was here before: it\ngets the committed events since, instead of a page. Where those are more than\none message holds it gets the newest, and asks for the others with [`History`].",
@@ -7160,8 +7160,70 @@
       ],
       "type": "object"
     },
+    "ForAgent10": {
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
+      "oneOf": [
+        {
+          "description": "A committed or transient event, in the order the session wrote it.",
+          "properties": {
+            "event": {
+              "$ref": "#/$defs/Event",
+              "description": "The event itself. Boxed because an event is mostly payload: a stream\ncarries hundreds of them and they are read one at a time."
+            },
+            "queued_at_unix_us": {
+              "description": "When the session handed this to the stream, in microseconds since the\nUnix epoch, or `None` for one read back out of the log.\n\nA surface measures arrival to render from this, so an event that\nwaited in a queue is timed with the wait in it. An event replayed from\nthe log never waited anywhere, and a surface that timed one as if it\nhad would report a number about the replay rather than the session.\nThe wall clock can step backwards, so a reader treats a wait that\ncomes out negative as zero.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "event",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The reader fell behind and this many transient events were dropped.\n\nOnly events that are not in the log can be dropped: a committed event a\nsubscriber missed is replayed from the log rather than skipped, so a\nfrontend that reconnects with [`subscribe`](SessionHandle::subscribe) and\na `since` loses nothing it could have recorded.",
+          "properties": {
+            "dropped": {
+              "description": "How many events never reached the reader.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "lagged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "dropped"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "agent": {
+          "description": "As the session names it, which is [`AgentInfo::id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
     "ForAgent2": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7183,7 +7245,7 @@
       "type": "object"
     },
     "ForAgent3": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "after": {
           "anyOf": [
@@ -7236,7 +7298,7 @@
       "type": "object"
     },
     "ForAgent4": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7249,7 +7311,7 @@
       "type": "object"
     },
     "ForAgent5": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7277,7 +7339,7 @@
       "type": "object"
     },
     "ForAgent6": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7362,7 +7424,7 @@
       "type": "object"
     },
     "ForAgent7": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7425,7 +7487,7 @@
       "type": "object"
     },
     "ForAgent8": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
@@ -7443,64 +7505,38 @@
       "type": "object"
     },
     "ForAgent9": {
-      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has.",
-      "oneOf": [
-        {
-          "description": "A committed or transient event, in the order the session wrote it.",
-          "properties": {
-            "event": {
-              "$ref": "#/$defs/Event",
-              "description": "The event itself. Boxed because an event is mostly payload: a stream\ncarries hundreds of them and they are read one at a time."
-            },
-            "queued_at_unix_us": {
-              "description": "When the session handed this to the stream, in microseconds since the\nUnix epoch, or `None` for one read back out of the log.\n\nA surface measures arrival to render from this, so an event that\nwaited in a queue is timed with the wait in it. An event replayed from\nthe log never waited anywhere, and a surface that timed one as if it\nhad would report a number about the replay rather than the session.\nThe wall clock can step backwards, so a reader treats a wait that\ncomes out negative as zero.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "type": {
-              "const": "event",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "The reader fell behind and this many transient events were dropped.\n\nOnly events that are not in the log can be dropped: a committed event a\nsubscriber missed is replayed from the log rather than skipped, so a\nfrontend that reconnects with [`subscribe`](SessionHandle::subscribe) and\na `since` loses nothing it could have recorded.",
-          "properties": {
-            "dropped": {
-              "description": "How many events never reached the reader.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": {
-              "const": "lagged",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "dropped"
-          ],
-          "type": "object"
-        }
-      ],
+      "description": "A call about one of the session's agents, or an event of one: the message as it is\nfor the session, with the agent named beside it.\n\n[`Open`] watches the agent's session, beside this session and any other agent the\nclient has open, until [`AgentClosed`]. [`History`] reads it whether or not it is\nopen. [`ViewOpen`] gives its conversation as blocks, of an agent that has ended too: its\nchanges come as [`AgentViewed`] until [`AgentClosed`], and [`ReadBlocks`] goes on until\n[`ViewClose`]. [`SendInput`] and [`SteerInput`] do the same thing: a working agent reads the\nmessage before its next model request, and one that has ended goes on with it. They\ncarry no attachments, name nothing to read, and are the sender's own words. [`Interrupt`] ends the agent, with its\njobs and everything it started, and is answered when it has. [`ReadOutput`] reads what one of\nits commands printed, whether or not it is open.",
       "properties": {
         "agent": {
           "description": "As the session names it, which is [`AgentInfo::id`].",
           "type": "string"
+        },
+        "limit": {
+          "description": "The most bytes to read. There is a default and a most of 256 KiB.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "description": "The event that the command ended with:\n[`CommandOutput::saved`](super::view::CommandOutput::saved).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
-        "agent"
+        "agent",
+        "seq"
       ],
       "type": "object"
     },
@@ -16739,7 +16775,7 @@
     "event": {
       "for_agent": {
         "params": {
-          "$ref": "#/$defs/ForAgent9"
+          "$ref": "#/$defs/ForAgent10"
         }
       },
       "from": "host",
@@ -16844,6 +16880,14 @@
       }
     },
     "output.read": {
+      "for_agent": {
+        "params": {
+          "$ref": "#/$defs/ForAgent9"
+        },
+        "reply": {
+          "$ref": "#/$defs/OutputPart"
+        }
+      },
       "from": "client",
       "params": {
         "$ref": "#/$defs/ReadOutput"

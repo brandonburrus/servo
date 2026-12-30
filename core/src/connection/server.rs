@@ -1489,6 +1489,13 @@ impl Served {
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {
                 agents::stop(shared, agent)
             }),
+            ReadOutput::METHOD => self.run(id, params, |asked: ForAgent<ReadOutput>| async move {
+                let agent = agents::find(shared, agent).await?;
+                let ReadOutput {
+                    seq, offset, limit, ..
+                } = asked.call;
+                agent.read_output(seq, offset, limit).await
+            }),
             // Not done to the session instead, which is not what was asked.
             _ => Some(refused(
                 id,

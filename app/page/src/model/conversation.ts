@@ -398,7 +398,8 @@ export class Conversation extends Store {
     const handle = await of.open();
     this.handle = handle;
     await this.view(handle);
-    this.stands({ is: "open" });
+    // That nothing follows can come with the answer, and is heard before this goes on.
+    if (this.hasView) this.stands({ is: "open" });
     return handle;
   }
 

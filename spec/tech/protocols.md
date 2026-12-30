@@ -389,7 +389,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `ui.page.ask` | asked | `page_id`, `previews?`, and `question`: `title?`, `text?` as parts, `field?` {`text?`, `hint?`, `secret?`}, `choices?` [{`label`, `note?`}], `start`, `path?`, `error?`, and `verb?`. Answered with `answer?`: `{"chosen": n}` or `{"typed": text}`, and with nothing when the person went back |
 | `ui.switch` | asked | a stored session's ID, or a new session's folder and worktree. Answered with the `id` and `cwd` it opened. A client that runs no slash command is asked once when the session [has moved](#where-a-session-goes-on) |
 
-**Agents.** `open`, `history`, `view.open`, `view.history`, `view.close`, `send`, `steer`, and `interrupt` take an optional `agent`, the name the session has for it:
+**Agents.** `open`, `history`, `view.open`, `view.history`, `view.close`, `send`, `steer`, `interrupt`, and `output.read` take an optional `agent`, the name the session has for it:
 `3`, or `3.1` for one that agent 3 started. A client can have the session and any number of its agents open at once. Every
 other method, `hello` and `stop` among them, is refused when it names an agent, rather than done to the session. So is an
 agent the session does not have, and one spelled in another way than `state` spells it, such as `03`.
@@ -398,6 +398,7 @@ agent the session does not have, and one spelled in another way than `state` spe
 |---|---|---|
 | `open` | Follows the agent's session, with the same moment and order as the session's own, until `agent.closed`. Refused while the agent is not at work: it waits for a slot, is closing, or has ended. A `send` answered with `continued` can leave it waiting too. A client opens it once `state.agents` lists it as `running` | As for the session |
 | `view.open`, `view.history`, `view.close` | The agent's conversation as blocks, also after it ended. Its changes come as `view.agent`, until `agent.closed`. What is open can be read until it is closed | As for the session |
+| `output.read` | All that a command of the agent printed, also after it ended. `seq` is an event of its own log | As for the session |
 | `history` | Reads it, also after it ended. `before` above every `seq` reads the newest page | As for the session |
 | `send`, `steer` | Both do the same: a working agent reads the message before its next model request, and one that has ended goes on with it. One that is closing is waited for. They carry no files and name none, and `front` changes nothing | `delivery` (`queued`\|`delivered`\|`continued`) |
 | `interrupt` | Ends the agent, with its jobs and everything it started. Refused for one that has ended | The agent as `state` lists it, once it has ended |

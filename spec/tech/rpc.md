@@ -444,6 +444,7 @@ shows the same conversation.
   has ended is read from its log. `session.agent.closed` says that nothing more changes, right after the answer for one that has
   ended. Its blocks can be read until the app closes them, and it is opened again when it is put back to work.
   A `user` block there is its task or a message to it, from the session that started it or from the owner.
+  `session.output.read` takes the `agent` too, since `saved` is an event of that agent's log.
 - **A change to an agent's blocks has a notification of its own**, since a block of the session can name an `agent` itself.
 - **A change to a block that a client has not loaded is ignored** by the client: its `order` is
   before the oldest it has. The block arrives as it is then when the client pages back.

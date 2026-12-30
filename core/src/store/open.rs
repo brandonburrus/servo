@@ -177,12 +177,7 @@ impl OpenSession {
 
     /// Open the saved output that a result says is at `path`, which only counts for its name.
     pub(crate) fn open_output(&self, path: &str) -> Result<File, StoreError> {
-        let name = codec::spill_file(path, &self.meta().id).ok_or_else(|| {
-            let error = io::Error::new(io::ErrorKind::NotFound, "this session did not save it");
-            StoreError::io(Path::new(path), error)
-        })?;
-        let path = self.outputs_dir().join(name);
-        files::open_log(&path).map_err(|error| StoreError::io(&path, error))
+        output_in(&self.dir, &self.meta().id, path)
     }
 
     /// Where full command output goes: `outputs/bash-<n>.txt`.
@@ -481,4 +476,14 @@ impl EventSink for LogSink {
             None => Ok(()),
         }
     }
+}
+
+/// Open the saved output of the session `id` in `dir` that a result says is at `path`.
+pub(super) fn output_in(dir: &Path, id: &SessionId, path: &str) -> Result<File, StoreError> {
+    let name = codec::spill_file(path, id).ok_or_else(|| {
+        let error = io::Error::new(io::ErrorKind::NotFound, "this session did not save it");
+        StoreError::io(Path::new(path), error)
+    })?;
+    let path = dir.join(OUTPUTS_DIR).join(name);
+    files::open_log(&path).map_err(|error| StoreError::io(&path, error))
 }

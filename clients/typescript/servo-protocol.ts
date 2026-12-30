@@ -10139,6 +10139,7 @@ export interface AgentCalls {
   "history": { params: ForAgent<History>; reply: HistoryPage };
   "interrupt": { params: ForAgent<Interrupt>; reply: AgentInfo };
   "open": { params: ForAgent<Open>; reply: Moment };
+  "output.read": { params: ForAgent<ReadOutput>; reply: OutputPart };
   "send": { params: ForAgent<SendInput>; reply: AgentTold };
   "steer": { params: ForAgent<SteerInput>; reply: AgentTold };
   "view.close": { params: ForAgent<ViewClose>; reply: EmptyResult };
