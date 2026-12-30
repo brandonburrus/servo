@@ -1,0 +1,67 @@
+name: Update
+
+# Publishes the action of each new Servo release under the same version. The action is
+# written in https://github.com/brandonburrus/servo, in the folder action/.
+#
+# The source of this file is action/repository/update.yml there. Copy a change over by
+# hand, since a workflow may not change its own repository's workflows.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update
+
+jobs:
+  update:
+    # While the repository is private, only a run started by hand costs nothing by surprise.
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SERVO: brandonburrus/servo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Look for a new release
+        id: look
+        run: |
+          # The latest release is never a candidate.
+          gh api "repos/$SERVO/releases/latest" > "$RUNNER_TEMP/release.json"
+          tag="$(jq -r .tag_name "$RUNNER_TEMP/release.json")"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # Nobody can move the tag or change the files of an immutable release.
+          test "$(jq -r .immutable "$RUNNER_TEMP/release.json")" = true
+          if git rev-parse --quiet --verify "refs/tags/$tag"; then
+            echo "$tag is published already."
+          else
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish it
+        if: steps.look.outputs.tag != ''
+        env:
+          TAG: ${{ steps.look.outputs.tag }}
+        run: |
+          git clone --quiet --depth 1 --branch "$TAG" "https://github.com/$SERVO.git" "$RUNNER_TEMP/servo"
+          if [ ! -f "$RUNNER_TEMP/servo/scripts/action-repository.py" ]; then
+            echo "$TAG is from before the action."
+            exit 0
+          fi
+          version="$(python3 "$RUNNER_TEMP/servo/scripts/action-repository.py" .)"
+          test "v$version" = "$TAG"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          git commit --quiet --allow-empty -m "Servo $version"
+          # The tag of the major version always names the newest release.
+          git tag "$TAG"
+          git tag --force "${TAG%%.*}"
+          git push --quiet --atomic origin HEAD:main "refs/tags/$TAG" "+refs/tags/${TAG%%.*}"
+          gh release create "$TAG" --verify-tag --title "$TAG" \
+            --notes "Runs Servo $version. What changed: https://getservo.dev/changelog/"

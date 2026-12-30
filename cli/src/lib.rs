@@ -139,8 +139,21 @@ pub fn releases_from(base: String, release: bool) {
     update::stand_in(base, release);
 }
 
+/// Keep other programs of the user from reading this process: its memory, and the
+/// variables that it was started with, which can hold a provider's key.
+///
+/// Servo leaves the key out of what a command is given, and without this a command could
+/// read it from `/proc`. A program that Servo starts is open again, as any other is. On
+/// macOS the sandbox does this.
+fn close_to_other_programs() {
+    // Linux refuses it to no process, and Servo works without it.
+    #[cfg(target_os = "linux")]
+    let _ = nix::sys::prctl::set_dumpable(false);
+}
+
 /// [`run`] over a command line the caller supplies, argv0 first.
 fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    close_to_other_programs();
     let argv0 = args.next();
     if argv0.as_deref().is_some_and(host::invoked_as) {
         return host::run();
@@ -179,6 +192,16 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         .or_else(|| access.denies_env_overrides(&invocation.command))
     {
         return usage(fail);
+    }
+    // Before anything is started, so that nothing finds the file.
+    if access == Access::Human
+        && let Some(path) = std::env::var_os("SERVO_API_KEY_FILE").filter(|path| !path.is_empty())
+        && let Err(error) = servo_agent_core::hold_key(std::path::Path::new(&path))
+    {
+        return usage(Fail::new(
+            format!("could not take the key from $SERVO_API_KEY_FILE: {error}"),
+            "name a file that servo can read and remove",
+        ));
     }
     // These write the user file, and what they check a write against would
     // include the override: `-c sandbox.mode=none plugin disable sandbox` would

@@ -51,6 +51,7 @@ Breaking one of these is a vulnerability.
   for its exact definition. Context files such as `AGENTS.md` load without trust, because the model could read them anyway.
 - **Provider keys are not written in plain text by Servo**, and are removed from the environment of the model's commands and
   of hooks and a project's MCP servers. The owner's own MCP server inherits Servo's environment.
+  On Linux Servo also closes its own process, so that a program of the same user cannot read a key from it.
 - **Nobody to ask never means yes.** `servo run` refuses what would need an answer, unless the owner allowed it in advance. A detached session waits.
 - **Servo sends no usage data to its makers.** Tracing is off until the owner names a collector. By itself Servo only asks GitHub for a newer
   version and models.dev for model facts, and both can be turned off.

@@ -1,0 +1,49 @@
+name: Publish the work of Servo Agent
+description: Post the answer of an earlier job as a comment, or open a draft pull request with its changes
+
+inputs:
+  artifact:
+    description: The output artifact of the job that ran Servo
+    required: true
+  as:
+    description: comment or pull-request
+    required: true
+  title:
+    description: The title of the pull request
+    default: Changes by Servo
+  branch:
+    description: The branch of the pull request. The default is servo/ and the number of the run
+  commit:
+    description: The commit that Servo worked on. The default is the workflow's own
+  github-token:
+    description: Posts the comment, or pushes the branch and opens the pull request
+    default: ${{ github.token }}
+
+outputs:
+  url:
+    description: The address of the comment or the pull request
+    value: ${{ steps.publish.outputs.url }}
+
+runs:
+  using: composite
+  steps:
+    - id: folder
+      shell: bash
+      run: echo "path=$(mktemp -d "$RUNNER_TEMP/servo-artifact.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ steps.folder.outputs.path }}
+
+    - id: publish
+      shell: bash
+      env:
+        IN_AS: ${{ inputs.as }}
+        IN_TITLE: ${{ inputs.title }}
+        IN_BRANCH: ${{ inputs.branch }}
+        IN_COMMIT: ${{ inputs.commit }}
+        IN_FOLDER: ${{ steps.folder.outputs.path }}
+        IN_GITHUB_TOKEN: ${{ inputs.github-token }}
+        IN_WORKFLOW_TOKEN: ${{ github.token }}
+      run: exec python3 -IB "$GITHUB_ACTION_PATH/../lib/publish.py"

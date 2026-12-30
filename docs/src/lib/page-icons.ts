@@ -10,6 +10,7 @@ export const pageIcons: Record<string, IconName> = {
   'use/steering-and-questions': 'message-circle-dashed-check',
   'use/voice': 'mic',
   'use/scripting': 'file-terminal',
+  'use/github-action': 'brand-github',
   'use/sessions': 'history',
   'use/detach': 'log-out',
   'use/editors': 'square-code',

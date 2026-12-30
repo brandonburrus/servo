@@ -241,6 +241,8 @@ settings of your config.
 
 ## Run it in CI
 
+On GitHub, use the [GitHub Action](/docs/use/github-action/), which does all of this for you.
+
 A CI checkout is usually not a trusted project yet. If its `.servo.json` sets
 anything that needs trust, the run exits `2`. The project's skills and custom
 agents also stay out until you trust it. Add `--trust` to trust it for that run and
