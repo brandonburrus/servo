@@ -1,7 +1,7 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { type Attached, isTerminal } from "../model/attach";
+import { type Attached, FROM_GITHUB, type Remark, isTerminal } from "../model/attach";
 import type { Conversation } from "../model/conversation";
 import { type Remedy, remedyName } from "../model/failed";
 import { type Mention, type Said, saidIn } from "../model/mention";
@@ -84,7 +84,8 @@ function Inside({ block, level, at }: { block: Servo.Block; level: Servo.Command
   switch (block.kind) {
     case "thought": return <Thought text={block.markdown} isLive={block.state === "live"} />;
     case "agent":
-    case "outside": return <Rich text={block.kind === "agent" ? block.markdown : block.message} />;
+    case "outside": if (block.kind === "outside" && isRemark(block)) return <Remarks text={block.message} />;
+      return <Rich text={block.kind === "agent" ? block.markdown : block.message} />;
     case "hook": return <div className="out">{spelled(output(block.message))}</div>;
     case "command":
     case "shell": {
@@ -317,6 +318,26 @@ function Ran({ it, at, order, isLive, since }: { it: Servo.CommandBlock; at: Con
   );
 }
 
+const isRemark = (it: Servo.Block) => it.kind === "outside" && it.from === FROM_GITHUB;
+
+/** What others wrote on GitHub that went beside the owner's message, one line of JSON for each. */
+function Remarks({ text }: { text: string }) {
+  const all = text.split("\n").flatMap((line) => {
+    try {
+      return [JSON.parse(line) as Partial<Remark>];
+    } catch {
+      return [];
+    }
+  });
+  if (!all.every((it) => typeof it.path === "string" && typeof it.code === "string")) return <Rich text={text} />;
+  return all.map((it, n) => (
+    <div key={n} style={{ marginTop: n ? 10 : 0 }}>
+      <span className="sm2">{spelled(`${it.path}, line ${it.last}${it.author ? `, ${it.author} on #${it.pull}` : `, #${it.pull}`}`)}</span>
+      {typeof it.text === "string" && <p style={{ margin: "2px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{spelled(it.text)}</p>}
+    </div>
+  ));
+}
+
 export const RowView = memo(
   function RowView({ whole, at, beside, cost, remedies, next, reply, canUndo }: {
     /** What a terminal showed that went with this message, by its name there. */
@@ -363,12 +384,12 @@ export const RowView = memo(
         if (block.kind === "outside" && at.isBeside(row.order) && (isTerminal(block.from) || (block.from === FROM && readBeside(block.message)))) return null;
         if (isLive && !(block.kind === "command" && block.ran === "job")) return <Live row={row} at={at} />;
         const can = opens(block);
-        const line = firstLine(block);
+        const line = isRemark(block) ? null : firstLine(block);
         const level = at.transcript.detail.commands;
         return (
           <div data-b={block.order} style={{ display: "flex", flexDirection: "column" }}>
             <Work
-              parts={[{ kind: kindOf(block) ?? "agent", text: nameOf(block) }]} time={tookOf(block)}
+              parts={[{ kind: kindOf(block) ?? "agent", text: isRemark(block) ? "From GitHub, with your message" : nameOf(block) }]} time={tookOf(block)}
               isOpen={can ? row.isOpen : null} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
             />
             {line && !row.isOpen && !row.isFold && level !== "description" && <code className="cmd cut line1">{line}</code>}

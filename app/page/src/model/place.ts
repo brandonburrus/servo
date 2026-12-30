@@ -4,8 +4,10 @@ import { Hall } from "./hall";
 import { Inspector } from "./inspector";
 import { runsHere } from "./own";
 import { NewProject } from "./project";
+import type * as Servo from "servo-protocol";
 import { Problem } from "./server";
 import { itemsOf } from "./sidebar";
+import { type From, fromPull } from "./starts";
 import { Store } from "./store";
 
 /**
@@ -141,6 +143,24 @@ export class Place extends Store {
   }
   new(root: string) {
     this.go({ root });
+  }
+
+  /** A new session in `root` that goes on from what is there: a branch, a pull request, or a worktree. */
+  newFrom(root: string, at: From) {
+    this.new(root);
+    this.conversation?.startsFrom(at);
+    this.toField();
+  }
+  /** The same from the branch of a pull request, when this computer has it. */
+  async newFromPull(root: string, pull: Servo.OpenPull) {
+    const { desk } = this;
+    try {
+      const from = fromPull(await desk.server.ask("workspaces.branches", { folder: root }), pull);
+      if ("why" in from) desk.manage.tell(from.why);
+      else this.newFrom(root, from);
+    } catch (error) {
+      desk.manage.fails(error);
+    }
   }
 
   /** A new session in the workspace that is in view, or else in the one used last. */

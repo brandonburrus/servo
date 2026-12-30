@@ -204,7 +204,7 @@ A workspace is such a `root` with what the owner calls it.
   Without `git` it refuses a path inside a repository, since the trust would be for that repository.
 - **`workspaces.branches`** takes `folder` and `changes`. It answers the `root` that the calls [about files](#about-files) take, whether there is a `repository`,
   whether the checkout is a `linked` worktree, the `current` branch, and the other `branches`, the newest commit first, each with its `name`, `age`, and whether it
-  is only `remote`. One that another worktree is on is left out. With `changes` it also has how many files are `changed`, for a trusted project.
+  is only `remote`. One that another worktree is on is left out, and `worktrees` has the `path` and `branch` of each such worktree that is there. With `changes` it also has how many files are `changed`, for a trusted project.
 - **`workspaces.switch`** takes `folder` and `branch`, and `new` to make it first. It answers what `workspaces.branches` does. A new branch keeps what is not committed, and a switch is refused
   when something is not. It is refused with `untrusted` for a project that is not trusted, since its hooks run, and with `busy` while a session is at work in that checkout.
 - **`workspaces.references`** takes `root` and the `typed` digits, and answers what `complete` does in a session for a `#`, for a message that starts one. It answers at once with

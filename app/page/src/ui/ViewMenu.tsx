@@ -3,6 +3,7 @@ import type { Desk } from "../model/desk";
 import { type From, STATES, type State, type View, isFiltered } from "../model/sidebar";
 import type icons from "../design/ui.json";
 import { Icon, Ui } from "./icons";
+import { STATES as PULLS } from "../model/pulls";
 import { useMenuKeys } from "./RowMenu";
 
 interface Pick {
@@ -54,15 +55,20 @@ export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean;
     [["app", "App"], ...(desk.showsTerminal ? [["terminal", "Terminal"] as [From, string]] : []), ["automation", "Automation"]],
     view.from, (all) => desk.arrange({ from: all }),
   );
+  // Without a sign-in there are none to look at.
+  const hasPulls = (!!desk.github && desk.github.via !== "none") || view.sort === "pull" || view.pulls.length > 0;
+  const sorts = hasPulls ? [...SORTS, ["pull", "Pull request"] as [View["sort"], string]] : SORTS;
+  const pulls = several<View["pulls"][number]>([...PULLS, ["none", "None"]], view.pulls, (all) => desk.arrange({ pulls: all }));
   const subs: Sub[] = [
     { id: "group", name: "Group by", icon: "layers", says: GROUPS.find(([it]) => it === view.group)![1], picks: one(GROUPS, view.group, (group) => desk.arrange({ group })) },
-    { id: "sort", name: "Sort by", icon: "arrow-up-down", says: SORTS.find(([it]) => it === view.sort)![1], picks: one(SORTS, view.sort, (sort) => desk.arrange({ sort })) },
+    { id: "sort", name: "Sort by", icon: "arrow-up-down", says: sorts.find(([it]) => it === view.sort)![1], picks: one(sorts, view.sort, (sort) => desk.arrange({ sort })) },
     {
       id: "show", name: "Show", icon: "eye", says: "",
       picks: SHOWS.map(([key, name]): Pick => ({ name, isOn: view[key], pick: () => desk.arrange({ [key]: !view[key] }) })),
     },
     { id: "status", name: "Status", icon: "message-circle", says: says(states), picks: states },
     { id: "branch", name: "Branch", icon: "git-branch", says: says(branches), picks: branches },
+    ...(hasPulls ? [{ id: "pull", name: "Pull request", icon: "git-pull-request", says: says(pulls), picks: pulls } as Sub] : []),
     { id: "from", name: "Started in", icon: "square-terminal", says: says(from), picks: from },
   ];
   const now = subs.find((it) => it.id === open);
@@ -115,7 +121,7 @@ export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean;
         <h3 className="mh">Filters</h3>
         {subs.slice(3).map(row)}
         <div className="sepl" />
-        {act("Reset filters", "rotate-ccw", () => desk.arrange({ states: [], branches: [], from: [] }), !isFiltered(view))}
+        {act("Reset filters", "rotate-ccw", () => desk.arrange({ states: [], branches: [], from: [], pulls: [] }), !isFiltered(view))}
         <div className="sepl" />
         {act(desk.areClosed ? "Expand all" : "Collapse all", "chevrons-down-up", () => desk.toggleAll(), view.group !== "workspace")}
         {act("Mark all as read", "check-check", () => { close(); desk.manage.readAll(); })}

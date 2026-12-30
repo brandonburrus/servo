@@ -3,6 +3,7 @@ import { type Attached, isTerminal } from "./attach";
 import type { Content } from "./files";
 import { type Name, namesOf } from "./names";
 import { type Pictures, urlOf } from "./pictures";
+import { spelled } from "./seen";
 
 /** A file or a folder that a message names, which is shown by its icon and its name. */
 export interface Mention {
@@ -37,9 +38,9 @@ export function placed(path: string, lines: [number, number] | null, isPart = fa
 
 /** What `it` is in the text, which has attached it. */
 export function mentionOf(it: Attached): Mention {
-  const { path, name, excerpt } = it;
-  const lines: Mention["lines"] = excerpt && it.is === "lines" ? [excerpt.first, excerpt.last] : null;
-  const own = { isFolder: it.is === "folder", path, lines, name, tip: placed(path ?? name, lines, !!excerpt?.part) };
+  const { path, name, excerpt, remark } = it;
+  const lines: Mention["lines"] = excerpt && it.is === "lines" ? [excerpt.first, excerpt.last] : remark ? [remark.first, remark.last] : null;
+  const own = { isFolder: it.is === "folder", path, lines, name, tip: placed(path ?? name, lines, !!excerpt?.part) + (remark ? `, from #${remark.pull}${remark.author ? `. ${spelled(remark.author)}: ${spelled(remark.text ?? "")}` : ""}` : "") };
   if (path !== null) return own;
   if (it.shown !== undefined) return shownBy(it.tag.slice(1), it, it.shown);
   const read = async (): Promise<Content> => {

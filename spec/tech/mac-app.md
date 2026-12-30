@@ -46,16 +46,17 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, everyday work | `servo app` |
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, files and workspaces | Chats, new projects |
-| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, and `Notifications` are built, and signing in to GitHub with pull requests in the sidebar |
+| 3, pull requests (`S883`, `S978`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
+| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, and `GitHub` are built |
 | 5, outside the window | Approving a command from a notification, the menu bar, the quick window, and dictation |
 | 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
 | 6, everything else | Cost and budgets, forks, storage, and what is new |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
-The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
+The first start has no `New project…` or `Just chat` yet. They come with what they lead to.
 Until the rest of the settings, forks, and storage have their own places, each of their commands opens its page in a dialog, and `/cost` opens the inspector at `Cost and time`. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
-Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
-Of the sidebar, `Create from…` is not there, nor anything about pull requests: no icon, order, filter, or entry in the context menu. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look and its folder.
+Of the changes, pictures side by side are not there, nor the way from a file to the step that changed it. A file opens in the editor at its start.
+Of the pull requests, the files of one commit alone are not there. The sidebar has the bolt of Auto-Merge only for sessions that were opened since the app started. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look and its folder.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
@@ -359,8 +360,8 @@ How these pages work:
   catalog is shown whole and needs a yes before a key is asked for.
 - **[Who checks commands](provider-setup.md#who-checks-commands)** comes after the model: a model, with what 100 checks cost, or none. One whose
   provider gets no commands today says who will receive them, and asks for its key there. Nothing is written before this page is done.
-- **The last step offers GitHub**, with `Sign in to GitHub…` and `Not now` side by side as equals. It says what signing in
-  is for and that Servo can only read. The app shows a short code, copies it, and opens the page on GitHub that asks for it. Then it
+- **The last step offers GitHub**, with `Sign in to GitHub…` and `Not now` as equals. It says what signing in
+  is for, and that only [Auto-Merge](auto-merge.md) changes anything on GitHub. The app shows a short code, copies it, and opens the page on GitHub that asks for it. Then it
   says who is signed in, and whether Servo can see the chosen folder's repository. If not, `Choose repositories…` opens
   GitHub. `Start` works either way. The step is left out when `gh` is signed in already.
 - **It ends at the field for a new session**, with the folder and the model chosen.
@@ -748,13 +749,14 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
   about. Each has `Ask to fix`, and the card has it for all that are open.
 - **Reviewers, labels, and the issue that it closes** are over the text, and in a column at the side when there is room.
 - **`Checks` has the failed ones first**, then those that run and those that passed. Each opens on GitHub.
-- **`Files changed` is the view of `Changes`**, with the same tree, code, and settings. A menu chooses all commits or one.
+- **`Files changed` is the view of `Changes`**, with the same tree, code, search, and menu, and the open comments under their lines. A comment whose lines are gone stands over the code.
 - **`Ask to fix`** beside a failed check writes the request into the message field, with the check's name, and sends nothing. A comment
-  is attached the same way, with its file and lines.
+  is attached the same way, with its file and lines. Both are there only for the pull request of the session's branch, since the session has no other one's files.
 - **`Comment in Changes`** goes to `Changes`, with the view of the branch, when it is this session's.
-- **`Start a session`** is on one that is not this session's. It is [`Create from…`](#the-sidebar) with that pull request.
+- **`Start a session`** is on one that is not this session's. It is [`Create from…`](#the-sidebar) with that pull request. Servo
+  never fetches by itself, so when this computer does not have the branch, the app says to run `git fetch`.
 - **`Auto-Merge is off`, with `Turn on…`**, is in that box for one that is this session's. It opens [the form](auto-merge.md#the-command) of `/auto-merge`,
-  and once it is on, the line says what it waits for, and has `Pause` and `Stop`. The pull request then has an icon of its own
+  and once it is on, the line says what it waits for, and has `Stop`, and `Continue` when it stopped by itself. The pull request then has an icon of its own
   wherever its state is shown, the sidebar included: the one for its state, with a bolt.
 - **It creates, changes, and merges nothing itself.** To open a pull request the owner asks Servo in the conversation. Everything else is behind `Open on GitHub`.
 - **What others wrote is data.** Titles, texts, and comments are drawn as [Markdown](#markdown) without loading pictures from elsewhere, and reach the model only when the
@@ -867,7 +869,7 @@ One page has all that can be set for a workspace, so nothing about it has to be 
 Signed out, the page says what signing in is for and has `Sign in…`, with the code and `Copy and open GitHub` as on the
 first start. Signed in, it has:
 
-- **The account, with `Sign out`**, and that Servo can read pull requests and issues and change nothing. When Servo uses the login of
+- **The account, with `Sign out`**, and that Servo reads pull requests and issues with it, and changes something only where Auto-Merge is on. When Servo uses the login of
   `gh`, it says so, and has `Sign in…` in place of `Sign out`.
 - **The repository of each trusted workspace** that has one on GitHub, and whether its pull requests are shown. A private one that Servo
   cannot see has `Choose…`, which opens the page on GitHub where the owner picks repositories. It says that an owner of an
@@ -1148,7 +1150,7 @@ macOS itself (the windows, the menu bar, the Finder, a drop, notifications) is t
 | Full parity, voice and the inspector included, before the app is complete | The owner's choice. Nothing has to be looked up in a terminal |
 | Files can be read before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
 | Signing in to GitHub is a step the owner can leave out, and needs no `gh` | The owner's choice. Not everybody has `gh`, or uses GitHub |
-| The sign-in to GitHub can only read | The owner's choice. A login that shows an icon should not be able to write |
+| Servo writes to GitHub only for Auto-Merge | The owner's choice, in [ADR-0144](../adr/0144-servos-sign-in-can-write.md). Showing pull requests only reads |
 | Providers are global, and a project's defaults are in its `.servo.json` | The owner's choice. A key belongs to a person, and a project's defaults to everyone who works on it |
 | Sessions that need the owner are in one group on top | The owner's choice. They are the only ones that wait for a person, and were spread over the workspaces |
 | The panel is closed until something changed | The owner's choice. An empty panel takes a third of the window |

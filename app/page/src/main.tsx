@@ -7,6 +7,7 @@ import "./design/sheets.css";
 import "./design/manage.css";
 import "./design/reading.css";
 import "./design/web.css";
+import "./design/pulls.css";
 import "./design/inspector.css";
 import { Desk } from "./model/desk";
 import type { Host } from "./model/host";
