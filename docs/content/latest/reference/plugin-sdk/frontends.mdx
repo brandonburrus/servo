@@ -803,6 +803,8 @@ pub trait SessionOps: SessionRef {
     async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()>;
     async fn context_text(&self, ids: &[MsgId]) -> Result<String>;
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
+    fn own_model(&self, choice: &OwnChoice) -> Result<Arc<dyn OwnModel>>;
+    fn past_sessions(&self) -> Result<Arc<dyn PastSessions>>;
     async fn complete(&self, typed: &str) -> Result<Completions>;
     async fn complete_reference(&self, typed: &str) -> Result<Completions>;
     fn plugin_ctx(&self, plugin: &str) -> Option<SessionCtx>;
@@ -1150,6 +1152,9 @@ let reply = session
 - A failure worth retrying is retried. Several requests may be out at once, and
   dropping the future abandons its request.
 - The default returns an error, and so does a child's handle.
+
+`own_model` and `past_sessions` are for a plugin that works on finished sessions. See
+[Other sessions and memories](/reference/plugin-sdk/sessions/).
 
 `ephemeral_fork` returns a handle on a copy of the session that lives only in
 memory, for a question that must leave nothing behind (`/btw` uses it). The copy

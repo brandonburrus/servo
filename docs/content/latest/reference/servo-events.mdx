@@ -194,6 +194,7 @@ A message from the person.
 | `msg_id` | The message. |
 | `content` | A list of [content parts](#content-parts). |
 | `typed?` | What the person typed, when hooks, skills, or files they named made `content` differ from it. |
+| `keyed?` | A list of `{start, end}`: the byte ranges of `typed`, or of the text without it, that came from the keyboard or from `/voice`. Pasted and recalled text is left out. |
 | `steered?` | `true` when it reached a turn that was already running. Absent for the message that opens a turn. |
 | `queue_id?` | The [`message.queued`](#messagequeued) that recorded it earlier and no longer waits. |
 
@@ -260,6 +261,7 @@ unless it came from another process.
 | `front?` | `true` when it goes ahead of the messages already queued. |
 | `expand?` | A list of `{start, end}`: the byte ranges of `text` that name a file with `@` or a skill with `/`. |
 | `typed?` | The line the person typed, when a command such as a skill's made `text` differ from it. |
+| `keyed?` | As in [`user.message`](#usermessage). |
 | `from?` | Where the text came from, when it is not the sender's own. It then becomes an `outside.message`. |
 | `excerpts?` | A list of `{path, first, last, text, old?}`: lines of files that go with it, as the person saw them. `old` marks lines that a change had removed. |
 
@@ -931,6 +933,7 @@ which may be none. The only answers are then `deny` and `once`.
 | `answer` | `deny`, `once`, `session`, or `always`. |
 | `by` | `user` when a person answered, including by interrupting. `hook` when a `permission_request` handler did. `policy` when nobody could be asked, or a resume or fork closed a question that was never answered. |
 | `reason?` | The refuser's own words. |
+| `keyed?` | The byte ranges of `reason` that came from the keyboard, as in [`user.message`](#usermessage). |
 
 #### `permission.remembered`
 
@@ -1186,6 +1189,9 @@ The `auto_merge` plugin writes what it did, for the pull request in `number`:
 | `auto_merge.paused`, `auto_merge.stopped` | The `reason` |
 | `auto_merge.merged` | The commit, the merge commit, the method, and in `by` who said yes |
 | `auto_merge.refused` | The commit and the reason GitHub gave |
+
+The `checkpoints` plugin writes `undone` after an `/undo`. Its `data` has `files`, the names of up to 200 files it
+put back, and `of_undo`, `true` when it took back an earlier undo.
 
 The `macos` executor of the `sandbox` plugin emits `network.denied`, whose `data` has the
 redacted `host`, `reason`, `command_id`, `port`, `ts_ms`, and `session_id?`. It never holds
