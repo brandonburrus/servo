@@ -24,7 +24,7 @@ from pathlib import Path
 import ApplicationServices as Ax
 import Quartz
 from browser import give_a_keychain
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 
 PAGE = b"""<!doctype html><meta charset=utf-8><title>Colors</title>
 <style>body{margin:0;height:3000px;background:#ff00c8}button{position:absolute;left:60px;top:60px;width:120px;height:40px}</style>
@@ -82,7 +82,9 @@ class Screen:
             for part, (low, high) in zip(self.image.split(), shades, strict=True)
         ]
         mask = functools.reduce(ImageChops.darker, parts)
-        return mask.histogram()[255], mask.getbbox() or (0, 0, 0, 0)
+        # Icons in the Dock have a few points of any color, which are no part of what is looked for.
+        left, top, right, bottom = mask.filter(ImageFilter.MinFilter(9)).getbbox() or (4, 4, -4, -4)
+        return mask.histogram()[255], (left - 4, top - 4, right + 4, bottom + 4)
 
     def show(self, name: str) -> None:
         small = self.image.resize((self.image.width * 2 // 3, self.image.height * 2 // 3))
@@ -244,7 +246,10 @@ def goes_through(app: App, theme: str, address: str) -> None:
     app.press("Address", "AXTextField")
     write(address)
     key(RETURN)
-    page = seen(says("the page is there"), is_whole, 40)
+    seen(says("the page is there"), is_whole, 40)
+    # The row under it comes with the page, and what the page scrolls with.
+    time.sleep(1)
+    page = seen(says("the page has its place"), is_whole)
     if page[2] - page[0] < 200:
         print(app.says()[:3000], flush=True)
         return
