@@ -184,6 +184,14 @@ class PublishTest(WorkflowTest):
         self.publish()
         self.assertEqual(self.github.posted("POST", "pulls")[0]["base"], "trunk")
 
+    def test_a_run_that_is_started_again_has_a_branch_of_its_own(self) -> None:
+        self.made(self.change("echo 'total = 2' > cart.py"))
+        self.publish()
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.publish()
+        heads = [entry["head"] for entry in self.github.posted("POST", "pulls")]
+        self.assertEqual(heads, ["servo/77", "servo/77-2"])
+
     def test_from_the_job_that_ran_the_model(self) -> None:
         """The checkout is the model's, so nothing in it counts: not even Git's own objects."""
         git(self.server, "config", "uploadpack.allowAnySHA1InWant", "true")

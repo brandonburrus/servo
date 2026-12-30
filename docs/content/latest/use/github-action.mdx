@@ -203,7 +203,7 @@ Put these lines below `with`. Commands that only read still run. `permissions: a
 | `task` or `task-file` | What to do, as text or as a file in the checkout. Give one of them | |
 | `input` | Text that the task is about, up to 1 MiB | |
 | `model` | The model, as `provider/model` | The variable `SERVO_MODEL` |
-| `api-key` | The provider's key | |
+| `api-key` | The provider's key. Required without `config` | |
 | `base-url` | The address of a provider that is not [built in](/reference/configuration/models/#built-in-providers) and speaks the chat completions API | |
 | `config` | A [config file](/docs/customize/configuration-and-trust/) as text, for any other setup. `api-key` still gives the key | |
 | `permissions` | `auto`, `manual`, or `all` | `auto` |
@@ -260,6 +260,7 @@ A model wrote `answer`, so treat it as a stranger's text. Written into a `run` s
 | What you see | What to do |
 |---|---|
 | `Someone without write access can steer this run` | The message says who or what. See [who can start a run](#who-can-start-a-run). |
+| `api-key is empty` | The secret's name is wrong, or it is a secret of the organization that this repository may not use. |
 | `the job runs as root` | Remove `container:` from the job. |
 | `there is no checkout` | Add a step with `actions/checkout` before the action. |
 | `not permitted to create or approve pull requests` | Turn on the setting that the message names. The changes are on the branch already. |

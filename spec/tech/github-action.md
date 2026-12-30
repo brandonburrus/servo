@@ -208,7 +208,7 @@ as text someone else wrote:
 - **The patch** is applied to the index, and the result is checked, with renames counted as a
   removal and an addition. It is refused when it touches `.github/`, a submodule, or `.gitmodules`,
   adds a symbolic link, or is over 10 MiB.
-- **A pull request** gets the branch `servo/<run id>`, one commit, and the answer as its
+- **A pull request** gets the branch `servo/<run id>`, with the attempt behind it from the second on, one commit, and the answer as its
   description. It is opened as a draft. Its description lists first what a reviewer could miss:
   files that became executable, and changes to `.gitattributes`, which can hide a file from the
   diff, and to `CODEOWNERS`. A branch that exists is never overwritten. The repository's setting
@@ -223,7 +223,7 @@ as text someone else wrote:
 
 ### Directly: `result: comment` or `pull-request`
 
-The action does the same in one job, after Servo has ended. The job then needs write permissions,
+The action does the same in one job, after Servo has completed the task. The job then needs write permissions,
 and the token is on the
 same machine while the model runs. It is refused with `allow-untrusted`. The docs put this form second and say
 why. The commit comes
@@ -269,7 +269,7 @@ the docs say what that means before they show how.
 | The run is not trusted | Stops with `usage` and the reason |
 | The binary cannot be downloaded, or its checksum differs | Fails with the message of the [install script](distribution.md#the-install-script) |
 | No model | Fails before Servo is installed |
-| No key | Fails with Servo's own message, `status` `usage` |
+| `api-key` is empty, as a secret that is missing is | Fails before Servo is installed, unless there is a `config` |
 | A limit is reached | `status` `limit`. The answer so far and the patch are still there |
 | The patch no longer applies in `publish` | Fails and names the first file. The artifact stays |
 | Nothing changed and `result` is `pull-request` | No pull request. The answer is in the summary |

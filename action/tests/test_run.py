@@ -177,6 +177,7 @@ class RunTest(WorkflowTest):
             ({"allow_untrusted": "yes"}, "has to be true or false"),
             ({"allow_untrusted": "true", "result": "comment"}, "cannot be used with"),
             ({"output_schema": "none.json"}, "no file none.json"),
+            ({"api_key": ""}, "api-key is empty"),
         ):
             with self.subTest(why), mock.patch.dict(os.environ):
                 self.given(**inputs)

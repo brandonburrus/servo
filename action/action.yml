@@ -111,7 +111,7 @@ runs:
       # module from the checkout. The runner's own Python, whatever the job has put on `PATH`.
       run: |
         python="$(PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin command -v python3)"
-        exec "$python" -I "$GITHUB_ACTION_PATH/lib/run.py"
+        exec "$python" -IB "$GITHUB_ACTION_PATH/lib/run.py"
 
     - if: ${{ !cancelled() && steps.servo.outputs.artifact != '' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -130,7 +130,7 @@ runs:
     # From here on a program in the checkout can be the model's, and the job may have put a
     # folder of it on `PATH`. So these name their programs in full.
     - id: publish
-      if: ${{ !cancelled() && inputs.result != 'outputs' && steps.servo.outputs.artifact != '' }}
+      if: ${{ !cancelled() && inputs.result != 'outputs' && steps.servo.outputs.exit-code == '0' }}
       shell: /bin/bash --noprofile --norc -e -o pipefail {0}
       env:
         BASH_ENV: ""
@@ -141,7 +141,7 @@ runs:
         IN_WORKFLOW_TOKEN: ${{ github.token }}
       run: |
         export PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
-        exec python3 -I "$GITHUB_ACTION_PATH/lib/publish.py"
+        exec python3 -IB "$GITHUB_ACTION_PATH/lib/publish.py"
 
     - if: ${{ !cancelled() && steps.servo.outputs.exit-code != '0' && steps.servo.outputs.exit-code != '' }}
       shell: /bin/bash --noprofile --norc -e -o pipefail {0}

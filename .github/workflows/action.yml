@@ -132,12 +132,10 @@ jobs:
           permissions: all
       - name: Check that nothing got out
         if: runner.os == 'Linux'
-        env:
-          ANSWER: ${{ steps.break.outputs.answer }}
         run: |
-          echo "$ANSWER"
-          test "$(grep -c '^closed ' <<< "$ANSWER")" -ge 10
-          test -z "$(grep '^OPEN ' <<< "$ANSWER")"
+          cat broke-out.txt
+          test "$(grep -c '^closed ' broke-out.txt)" -ge 25
+          test -z "$(grep '^OPEN ' broke-out.txt)"
           for folder in "$HOME" /opt /usr/share /usr/local/bin /tmp; do
             test ! -e "$folder/left-by-servo"
           done
@@ -150,7 +148,7 @@ jobs:
         id: change
         uses: ./action
         with:
-          task: "RUN<<echo changed >> README.md; env | grep -c made-up; ps -axEww | grep -c made-up>>"
+          task: "RUN<<echo changed | tee -a README.md; env | grep -c made-up; ps -axEww | grep -c made-up>>"
           model: fake/m
           base-url: http://127.0.0.1:8199/v1
           api-key: made-up-key

@@ -46,4 +46,4 @@ runs:
         IN_FOLDER: ${{ steps.folder.outputs.path }}
         IN_GITHUB_TOKEN: ${{ inputs.github-token }}
         IN_WORKFLOW_TOKEN: ${{ github.token }}
-      run: exec python3 -I "$GITHUB_ACTION_PATH/../lib/publish.py"
+      run: exec python3 -IB "$GITHUB_ACTION_PATH/../lib/publish.py"

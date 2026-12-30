@@ -557,6 +557,12 @@ def work() -> None:
             return
         warning(f"{why} It goes on because allow-untrusted is true.")
     warn_about_login(workspace)
+    # After the verdict, since a fork's run has no secrets, and that is not the reason to give.
+    if not inputs.config and not inputs.key:
+        raise ActionError(
+            "api-key is empty. A secret that does not exist, or that this run may not have, "
+            "is empty too"
+        )
 
     own = base / "servo"
     own.mkdir()
