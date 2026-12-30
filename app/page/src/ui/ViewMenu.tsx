@@ -110,7 +110,7 @@ export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean;
     <>
       <div
         {...keys} className={`glass pop tr ${isOpen ? "on" : ""}`} role="group" aria-label="Group, sort and filter" inert={!isOpen}
-        style={{ position: "absolute", top: 76, left: 34, width: 236, boxSizing: "border-box", borderRadius: 14, padding: 6, outline: "none" }}
+        style={{ position: "absolute", top: 76, left: 34, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, outline: "none" }}
       >
         {subs.slice(0, 3).map(row)}
         <div className="sepl" />
@@ -133,7 +133,7 @@ export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean;
           event.preventDefault();
           event.stopPropagation();
         }}
-        style={{ position: "absolute", top, left: 274, width: 196, boxSizing: "border-box", borderRadius: 14, padding: 6, zIndex: 5 }}
+        style={{ position: "absolute", top, left: 274, width: 196, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5 }}
       >
         <div className="scroll" style={{ maxHeight: "min(330px,60vh)", overflowY: "auto" }}>
           {shown?.picks.map((it) => (

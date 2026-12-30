@@ -154,7 +154,7 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
           {changes.picked && <PickedBar key={`${changes.picked.a}`} at={at} canAttach={!!inside} of={excerptOf(shown.diff, changes.picked, inside ?? file.path)} clear={() => changes.pick(null)} />}
         </Lines>
       ) : (
-        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: 12, display: "flex" }}>
+        <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)", display: "flex" }}>
           {shown && <p className="none" style={{ padding: 20 }}>{shown.is === "words" ? shown.text : shown.problem.message}</p>}
         </div>
       )}

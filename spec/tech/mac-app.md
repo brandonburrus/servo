@@ -124,6 +124,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
+- **The `+` at the top opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
+  The `+` of a workspace starts a session there at once.
 - **`Needs you` is first**, with every shown session that waits for the owner, whatever its workspace and however the rest is
   grouped. The one that waits longest is on top. A row has its workspace's icon and the line of what it asks. The session is
   only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. Without such a session the
@@ -234,7 +236,7 @@ empty folder of its own under `~/.servo/app/chats/`, without Git, which Servo ma
 and is in [search](#search-everything) too.
 
 - **It asks for three things**, each with a default, so `Return` is enough: the name, which starts as the
-  chat's title; the folder, which starts as that name in the folder last used for a project, or `~/Projects`; and
+  chat's title; the folder, which starts as that name in the folder last used for a project, or `~/Projects`, or beside the workspace in view when there is neither; and
   `Set up git`, which is on.
 - **The chat goes on in the new project** with its whole conversation, and the files that it made. Its row
   moves from `Chats` to the new workspace, and the panel opens on its files.
@@ -243,9 +245,9 @@ and is in [search](#search-everything) too.
 
 ### A new project
 
-`New project…` stands in the menu that picks a workspace, below those there are. It asks for the same three things as a
+`New project…` (`⇧⌘N`) stands in the menu of the `+` over the sidebar, in the one that picks a workspace, below those there are, in [search](#search-everything), and in the menu `File`. It opens a dialog, which asks for the same three things as a
 chat that becomes a project, with the same defaults, and the name is empty. The folder is new and stays empty, and the
-session that is being written starts there. [`workspaces.create`](rpc.md#about-workspaces) makes it.
+session that is being written starts there, or else a new one opens. [`workspaces.create`](rpc.md#about-workspaces) makes it.
 
 ### The light of the message field
 
@@ -310,6 +312,8 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
 - **Menus have an icon for each entry**, and a model has the logo of its provider, in the menu, under the field, and
   in the settings.
+- **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds the window by 16, so the
+  sidebar and the panel, 8 inside it, have 8. A menu has 16, and its rows, 6 inside it, have 10.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
@@ -716,6 +720,12 @@ once, in open sessions too, and after its turn in one that works. One that waits
 refuses goes back to what it was, with the reason below it.
 
 What is on the pages below comes with the part of the app that it is about, so a setting without an effect is never shown.
+
+- **The window has the same ground as the main one**, glass included. How solid they are goes from 0, where the desktop
+  shows through nearly unchanged, to 100. The blur goes away together with the ground.
+- **Amounts and sizes are typed**, as in `$25`, `2.5m`, or 16 points. An empty limit means none.
+- **Every menu of models has all that a provider offers**, the newest first, with a line that opens the rest and a
+  search over all of them. The themes are shown as small windows in the app's own colors.
 
 The pages:
 
