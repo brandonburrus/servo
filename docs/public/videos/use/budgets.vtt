@@ -1,0 +1,40 @@
+WEBVTT
+
+00:00.400 --> 00:03.450
+Want to be sure a session doesn't cost more than you planned?
+
+00:03.450 --> 00:04.387
+Give it a budget.
+
+00:05.040 --> 00:07.530
+Servo has no limit until you set one.
+
+00:07.530 --> 00:11.319
+You can limit the cost, the tokens, the requests, or the turns.
+
+00:11.920 --> 00:14.636
+This one stops a session at about five dollars.
+
+00:15.430 --> 00:18.060
+It counts the whole session, with its agents,
+
+00:18.060 --> 00:20.092
+even if you close it and come back later.
+
+00:20.690 --> 00:24.100
+When a limit is reached, Servo stops, and tells you which one.
+
+00:24.100 --> 00:25.814
+Your work so far is saved.
+
+00:26.520 --> 00:29.050
+To keep an eye on it, type /cost.
+
+00:29.050 --> 00:30.272
+You see what the money went to.
+
+00:31.370 --> 00:34.160
+For a single run in a script, add a limit right there.
+
+00:35.770 --> 00:37.978
+Set it once, and stop worrying about it.

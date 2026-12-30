@@ -1,0 +1,52 @@
+WEBVTT
+
+00:00.400 --> 00:02.790
+Some things you ask for again and again.
+
+00:02.790 --> 00:04.835
+Servo can start those by itself.
+
+00:05.480 --> 00:06.450
+Just ask.
+
+00:06.450 --> 00:10.621
+Every weekday at nine, tell me which issues opened since yesterday need me.
+
+00:11.130 --> 00:13.100
+Servo shows you the whole plan.
+
+00:13.100 --> 00:16.109
+When it runs, what it does, and what it may cost in a day.
+
+00:16.810 --> 00:19.800
+Read it through, then choose "Save and turn on".
+
+00:19.800 --> 00:21.402
+Nothing starts before you do.
+
+00:22.000 --> 00:23.730
+It doesn't have to be a time.
+
+00:23.730 --> 00:26.830
+A run can also start when a branch gets new commits,
+
+00:26.830 --> 00:28.549
+or a check fails on GitHub.
+
+00:29.050 --> 00:32.220
+Type /automation to see what each one did.
+
+00:32.220 --> 00:34.182
+Every run is a session you can open.
+
+00:34.880 --> 00:38.710
+If a run needs your answer, it waits, and Servo lets you know.
+
+00:38.710 --> 00:40.932
+After a day without one, the answer is no.
+
+00:41.630 --> 00:44.200
+Your computer has to be on, and awake.
+
+00:44.200 --> 00:46.831
+If it misses a time, it catches up with one run.

@@ -1,0 +1,40 @@
+WEBVTT
+
+00:00.400 --> 00:02.830
+Your issues, your docs, your designs.
+
+00:02.830 --> 00:06.191
+With MCP servers, Servo can work with those, too.
+
+00:06.840 --> 00:08.690
+Many services offer one.
+
+00:08.690 --> 00:12.129
+Type /mcp, press A, and enter its address.
+
+00:14.740 --> 00:17.070
+If it needs you to sign in, press Enter.
+
+00:17.070 --> 00:19.061
+Your browser opens, and that's it.
+
+00:20.940 --> 00:22.110
+Then just ask.
+
+00:22.110 --> 00:24.860
+Find the open bugs, and tell me which to fix first.
+
+00:28.840 --> 00:32.781
+Go back to /mcp to see your servers, or to turn one off.
+
+00:33.480 --> 00:36.909
+Want to be asked before Servo uses one? Add a rule for it.
+
+00:37.610 --> 00:40.440
+A server is a program with access to your things.
+
+00:40.440 --> 00:42.142
+So add only the ones you trust.
+
+00:42.840 --> 00:46.528
+And if a project brings its own, it doesn't start until you approve it.

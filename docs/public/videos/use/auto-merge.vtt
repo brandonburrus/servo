@@ -1,0 +1,49 @@
+WEBVTT
+
+00:00.400 --> 00:04.090
+Your work is done, but the pull request still needs attention.
+
+00:04.090 --> 00:06.910
+A check fails, or a reviewer has a comment.
+
+00:06.910 --> 00:08.313
+Let Servo look after it.
+
+00:08.810 --> 00:10.380
+First, connect GitHub.
+
+00:10.380 --> 00:13.413
+Type /github, and choose "Sign in with a code".
+
+00:13.920 --> 00:18.497
+Enter the code on GitHub, and choose the repositories that Servo may use.
+
+00:20.490 --> 00:23.091
+Now, on your branch, type /auto-merge.
+
+00:23.490 --> 00:26.080
+The first time, you choose what the model may do.
+
+00:26.080 --> 00:28.947
+Fix failed checks, answer comments, and so on.
+
+00:29.550 --> 00:31.120
+No pull request yet?
+
+00:31.120 --> 00:34.809
+The model writes the title and the description, and Servo opens it.
+
+00:35.410 --> 00:37.440
+From then on, Servo watches it.
+
+00:37.440 --> 00:40.369
+When something comes up, the model fixes it and pushes.
+
+00:41.070 --> 00:44.540
+When everything is ready, Servo asks if it should merge.
+
+00:44.540 --> 00:46.773
+Take a look at the changes, and say yes.
+
+00:47.470 --> 00:51.096
+You can keep working in the meantime, or detach and come back later.
