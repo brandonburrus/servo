@@ -22,6 +22,8 @@ export interface Rules {
   ask(question: Question): Promise<Answer>;
   /** Whether the pages of `address` are kept apart from what this tab shows. */
   isElsewhere?(address: string): boolean;
+  /** How many short names were given in every tab of the browser. None is given again, as the model can remember it. */
+  names?: { last: number };
   /** A way to a new view, when they are. The old view is gone then. */
   elsewhere?(address: string): Promise<Wire | null>;
 }
@@ -104,7 +106,7 @@ export class Tab {
   /** By element, and the other way round. A name is never used for something else. */
   private refs = new Map<number, string>();
   private named = new Map<string, Row>();
-  private last = 0;
+  private readonly names: { last: number };
   private entries: Entry[] = [];
   private requests = new Map<string, Request>();
   private requested = 0;
@@ -118,6 +120,7 @@ export class Tab {
 
   constructor(wire: Wire, private readonly rules: Rules, private readonly changed: () => void = () => {}) {
     this.cdp = new Cdp(wire);
+    this.names = rules.names ?? { last: 0 };
   }
 
   /** Go on in another view, with nothing of the old one but what was recorded. */
@@ -614,6 +617,30 @@ export class Tab {
     await this.mouse("mouseWheel", at, { deltaX, deltaY }).catch(() => {});
   }
 
+  // Resting
+
+  isFrozen = false;
+
+  /** Stop what the page does by itself. One that plays something goes on. */
+  async freezes() {
+    if (this.isFrozen || this.dialog || (await this.anyIs("isPlaying"))) return;
+    this.isFrozen = true;
+    await this.cdp.send("Page.setWebLifecycleState", { state: "frozen" }).catch(() => {});
+  }
+  async wakes() {
+    if (!this.isFrozen) return;
+    this.isFrozen = false;
+    await this.cdp.send("Page.setWebLifecycleState", { state: "active" }).catch(() => {});
+  }
+  /** Whether something is lost when the page is closed and loaded again later. */
+  async holdsWork(): Promise<boolean> {
+    return !!this.dialog || (await this.anyIs("hasInput")) || this.anyIs("isPlaying");
+  }
+  private async anyIs(name: "hasInput" | "isPlaying"): Promise<boolean> {
+    const all = await Promise.all([...this.worlds.keys()].map((it) => this.callIn<boolean>(it, name).catch(() => false)));
+    return all.some(Boolean);
+  }
+
   /** What the model asked to see, and what to say of it. */
   async shows({ ref, full }: { ref?: string; full: boolean }): Promise<{ shot: Shot; said: string }> {
     await this.ready();
@@ -853,7 +880,7 @@ export class Tab {
     const gone = () => new Failed(`${ref} is not on the page any more. Read it again with \`browser read\`.`);
     const row = this.named.get(ref);
     if (!row) {
-      if (/^e\d+$/.test(ref) && Number(ref.slice(1)) <= this.last) throw gone();
+      if (/^e\d+$/.test(ref) && Number(ref.slice(1)) <= this.names.last) throw gone();
       throw new Failed(`There is no ${JSON.stringify(ref)} on the page. \`browser read\` gives each thing a name such as e1.`);
     }
     try {
@@ -1101,7 +1128,7 @@ export class Tab {
   private refOf(it: Row): string {
     const known = this.refs.get(it.node);
     if (known) return known;
-    const ref = `e${++this.last}`;
+    const ref = `e${++this.names.last}`;
     this.refs.set(it.node, ref);
     return ref;
   }

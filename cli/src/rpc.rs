@@ -55,17 +55,18 @@ use servo_agent_sdk::protocol::rpc::{
     CancelGitHubSignIn, CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider,
     CloseRecords, CloseSession, CreateWorkspace, DeleteAgent, DeleteSession, ExportSession,
     FindFiles, FindPackage, FindPackageUpdate, FindRecords, FindReferences, ForkSession, Hello,
-    IN_SESSION, InSession, KeepSession, ListAgents, ListBranches, ListChoices, ListFiles,
-    ListFolders, ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts,
+    IN_SESSION, InSession, KeepBrowserTabs, KeepSession, ListAgents, ListBranches, ListChoices,
+    ListFiles, ListFolders, ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts,
     ListProviders, ListPulls, ListReviewers, ListSessions, ListSettings, ListWorkspaces,
     MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
-    PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
-    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadSessionBlob,
-    ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider,
-    RenameSession, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
-    SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub,
-    SignOutOfMcp, StopSession, SwitchBranch, TakeFork, TellOwner, TestProvider, TrustFolder,
-    UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
+    PresentSession, ReadAgent, ReadAppSettings, ReadBrowserTabs, ReadCard, ReadChangelog,
+    ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords,
+    ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
+    RemovePackage, RemoveProvider, RenameSession, RunDoctor, SaveMcpServer, SearchSessions,
+    SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub,
+    SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, SwitchBranch, TakeFork, TellOwner,
+    TestProvider, TrustFolder, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
+    WriteAgent, WriteFile,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -471,6 +472,8 @@ impl App {
                 );
             }
             AdmitBrowser::METHOD => self.run(id, params, browsing::admit),
+            ReadBrowserTabs::METHOD => self.run(id, params, browsing::tabs::read),
+            KeepBrowserTabs::METHOD => self.run(id, params, browsing::tabs::keep),
             ListAgents::METHOD => self.run(id, params, agents::list),
             ReadAgent::METHOD => self.run(id, params, agents::read),
             WriteAgent::METHOD => self.run(id, params, agents::write),

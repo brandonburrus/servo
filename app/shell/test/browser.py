@@ -285,11 +285,24 @@ def main() -> None:
         while not (inside := place()) and time.monotonic() < until:
             time.sleep(0.3)
         x, y = inside or (0, 0)
-        for kind in ("mousePressed", "mouseReleased"):
-            app.cdp("a", "Input.dispatchMouseEvent", type=kind, x=x + 50, y=y + 200, button="left", clickCount=1)
-        time.sleep(1)
-        said = app.cdp("a", "Runtime.evaluate", frame, expression="document.title", returnByValue=True)
-        check(f"and a click gets there: {said}", said.get("result", {}).get("value") == "pressed true")
+        listens = "['mousemove','mousedown','click'].forEach((it) => addEventListener(it, (e) => (window.got ??= []).push([it, e.clientX, e.clientY])))"
+        app.cdp("a", "Runtime.evaluate", frame, expression=listens)
+        app.script("a", listens)
+
+        def clicks() -> object:
+            for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+                button = {} if kind == "mouseMoved" else {"button": "left", "clickCount": 1}
+                app.cdp("a", "Input.dispatchMouseEvent", type=kind, x=x + 50, y=y + 200, **button)
+            time.sleep(1)
+            said = app.cdp("a", "Runtime.evaluate", frame, expression="document.title", returnByValue=True)
+            return said.get("result", {}).get("value")
+
+        titles = [clicks()]
+        check(f"and a click gets there: {titles}", titles[0] == "pressed true")
+        if titles[0] != "pressed true":
+            titles += [clicks(), clicks()]
+            got = app.cdp("a", "Runtime.evaluate", frame, expression="JSON.stringify([innerWidth, innerHeight, window.got])", returnByValue=True)
+            print(f"      after more clicks at {x}, {y}: {titles}, the frame got {got}, the page {app.script('a', 'JSON.stringify([scrollY, window.got])')}")
     app.script("a", "f.remove()")
 
     check("a tab of another profile opens", app.open("b", page, "two", shown=False))

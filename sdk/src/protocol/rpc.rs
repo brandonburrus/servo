@@ -48,7 +48,10 @@ pub use agents::{
 pub use branches::{
     BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch,
 };
-pub use browser::{AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused, JobPort};
+pub use browser::{
+    AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused, BrowserTab, BrowserTabs,
+    JobPort, KeepBrowserTabs, ReadBrowserTabs,
+};
 pub use github::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
     ReadGitHub, SignInToGitHub, SignOutOfGitHub,
@@ -240,6 +243,8 @@ methods! {
         StopVoice => "voice.stop" -> EmptyResult,
         CancelVoice => "voice.cancel" -> EmptyResult,
         AdmitBrowser => "browser.proxy" -> BrowserAdmitted,
+        ReadBrowserTabs => "browser.tabs" -> BrowserTabs,
+        KeepBrowserTabs => "browser.keep" -> EmptyResult,
         ListAgents => "agents.list" -> DefinedAgents,
         ReadAgent => "agents.read" -> AgentText,
         WriteAgent => "agents.write" -> AgentWritten,

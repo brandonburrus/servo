@@ -34,8 +34,7 @@ Everything on this page but these is built:
 - In the settings: turning it off, and the list of projects with their size, cookies, and sites. A tab's menu clears the
   cookies and sign-ins of its profile.
 - Opening a session as a preview when the model uses the browser. The command works while the app has the session open.
-- Freezing tabs that are out of view, keeping tabs over a restart of the app, and every
-  [performance target](#performance-targets).
+- Every [performance target](#performance-targets) is still to be measured.
 
 ## What the owner sees
 
@@ -245,6 +244,18 @@ The question about the site is where that is decided, so it says so.
 - **The model never moves the keyboard's focus** in the app. Its typing goes to the page, wherever the
   owner is typing.
 
+### Tabs that rest
+
+- **A tab that nobody looked at or used for 5 minutes stops**, and after 30 its page is closed. It stays in the row with
+  its name, and loads again when the owner looks at it or the model uses it.
+- **One that would lose something goes on**: where something was typed and not sent, where something plays, or which the
+  owner took over from the model.
+- **After a restart of the app all tabs are there like that.** `servo rpc` keeps [their addresses](rpc.md#the-browser)
+  below `~/.servo/browser`, which no command can read, since the model does not see a tab that was not shared with it.
+  They go with the session.
+- **No short name is given twice in a session**, in any of its tabs and also after a restart. What the model remembers of
+  a page that was closed is gone, and never something else.
+
 ### What lies over the page
 
 The page is a view of Chromium's over the app, so a menu of the app would be under it. While something of the app covers
@@ -414,7 +425,7 @@ browser's own tests by hand (`S187`) repeat typing in Japanese and VoiceOver.
 
 | What happens | What is seen |
 |---|---|
-| The Mac app is not running, or quits | The command fails and says so. The tabs come back with their addresses, and load when they are shown |
+| The Mac app is not running, or quits | The command fails and says so. The tabs [come back](#tabs-that-rest) with their addresses, and load when they are shown or used |
 | A page's process crashes | The tab says so with a button, and the step fails. Other tabs go on |
 | Chromium itself crashes | The app may go with it. Sessions go on in their hosts, and the app opens again where it was |
 | A page never finishes loading | A step waits up to 10 seconds, then answers with what is there and says that it still loads |
@@ -434,7 +445,7 @@ None of these is measured yet.
 | `read` of a page with 2,000 elements | p95 at most 300 ms, at most 4,000 tokens | The same |
 | Added to a request by the proxy | p95 at most 5 ms, and 60 ms for the first to a local port | Criterion bench |
 | Memory with no tab open | None: Chromium is not started | Interface test |
-| A tab that is not in view for 5 minutes | Frozen, and unloaded after 30 | Interface test |
+| A tab that is not in view for 5 minutes | [Frozen, and unloaded after 30](#tabs-that-rest) | Interface test |
 
 At most 8 tabs are open for each session.
 

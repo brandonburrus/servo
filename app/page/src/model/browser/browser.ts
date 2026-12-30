@@ -11,6 +11,11 @@ import { type Answer, Failed, type Question, type Rules, Tab } from "./tab";
 import type { Views } from "./views";
 
 const MOST_TABS = 8;
+/** A tab that nobody looks at or uses for so long stops, and after so long it is closed until somebody does. */
+const FREEZES_AFTER = 5 * 60_000;
+const SLEEPS_AFTER = 30 * 60_000;
+/** What changed is kept a moment later, so that a page that goes on by itself is kept once. */
+const KEEPS_AFTER = 500;
 export const PHONE: [number, number] = [390, 844];
 
 /** What a session is to its browser. */
@@ -49,8 +54,16 @@ export class Leaf {
   folder = "";
   /** The sites that the page wanted to load from and may not. */
   blocked: string[] = [];
-  /** Where it was before Servo started again, which took its view. */
+  /** Where it was when its view was closed. */
   was = "";
+  /** It has no view, and gets one when somebody looks at it or uses it. */
+  isAsleep = false;
+  /** What its page was called. */
+  title = "";
+  /** The owner sees it now. */
+  isInView = false;
+  /** When it was looked at or used last. */
+  usedAt = Date.now();
   problem: string | null = null;
   /** What came of asking. */
   answers: ((isTaken: boolean) => void) | null = null;
@@ -63,7 +76,7 @@ export class Leaf {
     return address && address !== "about:blank" ? address : this.was;
   }
   get name() {
-    return this.tab?.title || siteOf(this.address) || "New tab";
+    return this.tab?.title || this.title || siteOf(this.address) || "New tab";
   }
 }
 
@@ -97,6 +110,104 @@ export class Browser extends Store {
   protected override changed() {
     super.changed();
     this.pins();
+    this.keeps();
+    if (!this.isUsed) {
+      clearInterval(this.resting);
+      this.resting = undefined;
+    } else this.resting ??= setInterval(() => void this.rests(), 60_000);
+  }
+
+  // Resting, and being there again
+
+  private resting: ReturnType<typeof setInterval> | undefined;
+  /** The short names that were given in every tab. */
+  private readonly given = { last: 0 };
+  private recalling: Promise<void> | null = null;
+  private isRecalled = false;
+  private keeping: ReturnType<typeof setTimeout> | undefined;
+  private kept = "";
+
+  /** Whether a page is loaded, and not only remembered. */
+  get isUsed() {
+    return this.leaves.some((it) => it.tab);
+  }
+
+  /** Have the tabs again that the session had when the app was closed. */
+  recalls(): Promise<void> {
+    const { session } = this.at;
+    if (!session) return Promise.resolve();
+    return (this.recalling ??= this.server().ask("browser.tabs", { id: session }).then(({ tabs = [], names = 0, opened = 0 }) => {
+      this.isRecalled = true;
+      this.given.last = Math.max(this.given.last, names);
+      const free = tabs.filter((it) => addressOf(it.address) && !this.leaves.some((one) => one.id === it.id)).slice(0, MOST_TABS - this.leaves.length);
+      this.last = Math.max(this.last, opened);
+      const all = free.map((it) => {
+        const leaf = new Leaf(it.id, !!it.is_shared);
+        Object.assign(leaf, { was: it.address, title: it.title ?? "", isAsleep: true });
+        if (it.is_shown) this.shown ??= leaf;
+        if (it.is_driven) this.driven ??= leaf;
+        return leaf;
+      });
+      this.leaves = [...all, ...this.leaves];
+      this.shown ??= all[0] ?? null;
+      this.changed();
+    }, () => {
+      // Asked again with the next look at it.
+      this.recalling = null;
+    }));
+  }
+
+  /** Keep where the tabs are, for the next start of the app. */
+  private keeps() {
+    if (!this.isRecalled) return;
+    this.keeping ??= setTimeout(() => {
+      this.keeping = undefined;
+      const { session } = this.at;
+      if (!session) return;
+      const tabs = this.leaves.filter((it) => it.address).map((it): Servo.BrowserTab => ({
+        id: it.id, address: it.address, title: it.tab?.title || it.title, is_shared: it.isShared, is_driven: it === this.driven, is_shown: it === this.shown,
+      }));
+      const kept: Servo.BrowserTabs = { tabs, names: this.given.last, opened: this.last };
+      const now = JSON.stringify(kept);
+      if (now === this.kept) return;
+      this.kept = now;
+      this.server().ask("browser.keep", { id: session, kept }).catch(() => {
+        this.kept = "";
+      });
+    }, KEEPS_AFTER);
+  }
+
+  /** Let the pages rest that nobody looked at or used for a while. */
+  async rests(now = Date.now()) {
+    await Promise.all(this.leaves.map(async (leaf) => {
+      const { tab } = leaf;
+      if (!tab) return;
+      const isInUse = () => leaf.isInView || !!leaf.wish || leaf.hasCrashed || (!!this.now && leaf === this.driven)
+        // The owner signs in, perhaps with something of another app.
+        || (leaf.isShared && tab.holder === "owner");
+      if (isInUse()) leaf.usedAt = now;
+      const idle = now - leaf.usedAt;
+      if (idle >= SLEEPS_AFTER && !(await tab.holdsWork())) {
+        if (leaf.tab === tab && !isInUse()) this.sleeps(leaf, tab.address);
+      } else if (idle >= FREEZES_AFTER) await tab.freezes();
+    }));
+  }
+
+  private sleeps(leaf: Leaf, address: string) {
+    leaf.title = leaf.tab?.title || leaf.title;
+    leaf.was = address;
+    this.shuts(leaf);
+    leaf.tab = null;
+    leaf.isAsleep = true;
+    this.changed();
+  }
+
+  /** The owner sees a tab that was asleep. */
+  async stirs(leaf: Leaf) {
+    if (!leaf.isAsleep) return;
+    await this.goes(leaf.was, leaf);
+    // They only looked at it, so what the model had stays the model's.
+    if (leaf.isShared) this.giveBack(leaf);
   }
 
   // Marking
@@ -160,6 +271,7 @@ export class Browser extends Store {
     this.views.letGo(this);
     for (const it of this.leaves) {
       it.was = it.address;
+      if (it.isAsleep) continue;
       this.shuts(it);
       it.tab = null;
     }
@@ -200,10 +312,11 @@ export class Browser extends Store {
     this.runs.set(id, run);
     const does = async (): Promise<Servo.BrowserDone> => {
       try {
+        await this.recalls();
         const step = stepOf(args);
         // The owner may take as long as they want, and the next step says that they have it.
         if (step.do === "picture") {
-          const { shot, said } = await this.inTurn(run, () => this.driving().shows(step));
+          const { shot, said } = await this.inTurn(run, async () => (await this.driving()).shows(step));
           return { exit: 0, stdout: `${said}\n`, stderr: "", picture: await this.covers(shot) };
         }
         const said = step.do === "hand-over" ? await this.handOver(step.why, run) : await this.inTurn(run, () => this.does(step, cwd));
@@ -262,7 +375,7 @@ export class Browser extends Store {
         throw error;
       }
     }
-    const tab = this.driving();
+    const tab = await this.driving();
     if (step.do === "upload") {
       const files = step.files.map((it) => (it.startsWith("/") ? it : `${cwd}/${it}`));
       return tab.run({ ...step, files }, isStopped);
@@ -271,8 +384,19 @@ export class Browser extends Store {
   }
 
   /** The tab that the model uses. */
-  private driving(): Tab {
+  private async driving(): Promise<Tab> {
     const leaf = this.driven;
+    if (leaf?.isAsleep) {
+      const { was } = leaf;
+      try {
+        await (await this.tabOf(leaf, was)).run({ do: "open", address: was, isNew: false }, () => !!this.now?.isStopped);
+      } catch (error) {
+        this.sleeps(leaf, was);
+        throw error;
+      }
+    }
+    if (leaf) leaf.usedAt = Date.now();
+    await leaf?.tab?.wakes();
     if (!leaf?.tab) throw new Failed(leaf?.was ? `The page was closed when Servo started again. Open it once more: ${leaf.was}` : "No page is open. Open one with `browser open <address>`.");
     if (leaf.hasCrashed) throw new Failed("The page crashed. Load it again with `browser reload`.");
     return leaf.tab;
@@ -323,6 +447,7 @@ export class Browser extends Store {
       isOwn: (address) => this.sites.own(address) !== null,
       isAllowed: (address) => this.sites.isAllowed(address),
       ask: (question) => this.asks(question),
+      names: this.given,
       isElsewhere: (address) => this.profileOf(address) !== leaf.profile,
       elsewhere: async (address) => {
         // The owner went there, or the model may.
@@ -430,8 +555,10 @@ export class Browser extends Store {
     if (leaf.tab) return leaf.tab;
     const tab = new Tab(await this.opens(leaf, address), this.rules(leaf), () => this.changed());
     await tab.start();
+    // Where it was stays its address until the new view is there too.
     leaf.tab = tab;
-    leaf.was = "";
+    leaf.isAsleep = false;
+    leaf.usedAt = Date.now();
     return tab;
   }
 
@@ -545,6 +672,9 @@ export class Browser extends Store {
   }
 
   place(leaf: Leaf, place: { x: number; y: number; width: number; height: number; is_shown: boolean }) {
+    if (leaf.isInView !== place.is_shown) leaf.usedAt = Date.now();
+    leaf.isInView = place.is_shown;
+    if (place.is_shown) void leaf.tab?.wakes();
     if (leaf.view) this.views.place(leaf.view, place);
   }
 }

@@ -49,6 +49,74 @@ impl AdmitBrowser {
     }
 }
 
+/// Read the tabs that a session had, for when the app was started again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadBrowserTabs {
+    pub id: SessionId,
+}
+
+impl ReadBrowserTabs {
+    #[must_use]
+    pub fn new(id: SessionId) -> Self {
+        Self { id }
+    }
+}
+
+/// Keep the tabs that a session has, in place of those before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct KeepBrowserTabs {
+    pub id: SessionId,
+    pub kept: BrowserTabs,
+}
+
+impl KeepBrowserTabs {
+    #[must_use]
+    pub fn new(id: SessionId, kept: BrowserTabs) -> Self {
+        Self { id, kept }
+    }
+}
+
+/// The tabs of a session's browser.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct BrowserTabs {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tabs: Vec<BrowserTab>,
+    /// How many short names the things on its pages had. None of them is given again, so that one
+    /// that the model remembers never means something else.
+    #[serde(default)]
+    pub names: u64,
+    /// How many tabs it had.
+    #[serde(default)]
+    pub opened: u64,
+}
+
+/// One tab of a session's browser.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct BrowserTab {
+    /// What the model calls it, such as `t1`.
+    pub id: String,
+    pub address: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Whether the model may see it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_shared: bool,
+    /// Whether the steps of the model go to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_driven: bool,
+    /// Whether the owner looked at it last.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_shown: bool,
+}
+
 /// A port of this computer that a job of the session was allowed to listen on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
