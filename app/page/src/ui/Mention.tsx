@@ -6,7 +6,6 @@ import { spelled } from "../model/seen";
 import { Store, useStore } from "../model/store";
 import { iconUrlsOf } from "./FileIcon";
 import { Ui } from "./icons";
-import { zoomAt } from "./zoom";
 
 /** Longer names may go on in the next line. */
 const LONG = 40;
@@ -35,9 +34,8 @@ export function Tip() {
     if (!over) return;
     const root = own.current!.offsetParent!;
     const [box, name] = [root.getBoundingClientRect(), over.it.getBoundingClientRect()];
-    const zoom = zoomAt(over.it);
-    const left = Math.min((name.left - box.left) / zoom - 9, box.width / zoom - own.current!.offsetWidth - 8);
-    setAt({ left: Math.max(8, left), top: (name.top - box.top) / zoom - 7 });
+    const left = Math.min(name.left - box.left - 9, box.width - own.current!.offsetWidth - 8);
+    setAt({ left: Math.max(8, left), top: name.top - box.top - 7 });
     window.addEventListener("scroll", hide, true);
     return () => window.removeEventListener("scroll", hide, true);
   }, [over]);
