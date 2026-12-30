@@ -1,8 +1,14 @@
 name: Mac app browser
 # Chromium inside of the Mac app, on a Mac: it starts, stays in its sandbox, and asks nobody for anything
 # that no page wanted. A new Chromium can bring a new service to switch off.
+#
+# GitHub runs five Mac jobs at a time for the whole account, and this takes two for up to half an hour. So it
+# runs once for a pull request, when that is ready to merge, and not for each push. After a later push that
+# could break the browser, start it by hand on the branch.
 on:
   pull_request:
+    # Dependabot opens its pull requests ready, so one with a new Chromium runs as it is opened.
+    types: [opened, ready_for_review]
     paths:
       - app/shell/**
       - app/page/src/ui/Web.tsx
@@ -24,6 +30,7 @@ concurrency:
 jobs:
   browser:
     name: Browser in the app
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -61,6 +68,7 @@ jobs:
   # Chromium's views shows only here.
   app:
     name: Browser in Servo.app
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-26
     timeout-minutes: 30
     env:
