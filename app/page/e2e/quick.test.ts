@@ -23,7 +23,7 @@ test("the quick window starts a session, and the menu shows it", () =>
     expect(app.shell.bar).toBe("");
     await panel.click(".bmenu .opt", "Open Servo");
     await panel.gone(".bmenu");
-    expect(app.shell.asked).toContain("show");
+    await until("the window shows", () => app.shell.asked.includes("show"));
     // Nothing of it is left for a moment when it opens next.
     await until("the panel is hidden", () => panel.shell.asked.at(-1) === "quick_hide");
     expect(panel.shell.asked.at(-2)).toBe("no glass");
