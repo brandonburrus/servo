@@ -93,7 +93,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
   the context is are at its right. Each opens its choices.
-- **A model is named without its provider**, whose logo stands beside it, or a plain server for one without a logo. Once a session has messages, the menu
+- **A model is named without its provider.** In a menu, models stand under the name of their provider, and its logo is beside that name, not
+  beside each model. Under the field it is beside the model in use. A provider without a logo has a plain server. Once a session has messages, the menu
   says for each other model what reading the conversation again costs, once. A provider's name is beside the model
   only when two usable models read the same.
 - **These menus are Servo's own**, with an icon that is on the line of each name and says something, such as the bars of an effort. The arrows, `Return`, and `Esc`
@@ -125,6 +126,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
 - **The `+` at the top opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once.
+- **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
 - **`Needs you` is first**, with every shown session that waits for the owner, whatever its workspace and however the rest is
   grouped. The one that waits longest is on top. A row has its workspace's icon and the line of what it asks. The session is
   only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. Without such a session the
@@ -307,12 +309,14 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   those of macOS.
 - **The app's icon is `docs/brand/servo.icon`**, which the project uses from there, so there is one of it.
 - **The title bar has no ground of its own**: no band and no line. The conversation fades out below it.
+- **`⌘+` and `⌘-` zoom every window as a browser does**, from 75% to 200%, and `⌘0` goes back. `⌘=` zooms in too. The
+  app remembers it. The window's own buttons keep their size, so what is beside them stays clear of them at any zoom.
 - **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
   edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
-- **Menus have an icon for each entry**, and a model has the logo of its provider, in the menu, under the field, and
-  in the settings.
-- **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds the window by 16, so the
-  sidebar and the panel, 8 inside it, have 8. A menu has 16, and its rows, 6 inside it, have 10.
+- **Menus have an icon for each entry**, except for models, whose provider has its logo where it is named.
+- **One row of a menu is lit**, the one that the mouse or the keyboard came to last.
+- **Nested corners have one center.** The outer radius is the inner one and the gap between them. macOS rounds a window with a toolbar by 26, so Servo's
+  windows have an empty one, and the sidebar and the panel, 8 inside them, have 18. In full screen it is gone. A menu has 16, and its rows, 6 inside it, have 10.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.

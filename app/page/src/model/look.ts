@@ -14,6 +14,8 @@ export interface Look {
   codeSize?: number;
   /** How solid the window is, in percent. At 0 there is nearly nothing before the desktop. */
   solid?: number;
+  /** How large everything in the windows is, beside what it is by itself. The shell zooms them. */
+  zoom?: number;
   /** Whether workspaces have their icons and colors. */
   icons?: boolean;
   /** How a Markdown file opens in the side panel. */
@@ -25,6 +27,9 @@ export type LookChange = { [Name in keyof Look]?: Look[Name] | null | undefined 
 
 /** The points that text, and code in the panel, have by themselves. */
 export const POINTS = { size: 16, codeSize: 12 } as const;
+
+/** Where the window zooms to, one step after the other. The shell has the same ends. */
+export const ZOOMS = [0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
 
 /** The families that come with the app, and those of macOS that have no name of their own in its list. */
 export const OWN_FONT = { text: "Geist", code: "JetBrains Mono" } as const;
@@ -55,6 +60,7 @@ export function rootOf(look: Look, isLight: boolean) {
       "--ui": faceOf(look.font ?? OWN_FONT.text, "text"),
       "--code": faceOf(look.mono ?? OWN_FONT.code, "code"),
       "--tz": look.size ?? 1, "--cz": look.codeSize ?? 1,
+      "--zoom": look.zoom ?? 1,
     },
   };
 }
@@ -99,6 +105,19 @@ export class Looks extends Store {
     this.waiting = { ...this.waiting, ...change };
     this.changed();
     if (!this.isSending) void this.send();
+  }
+
+  /** Do what `name` of the menu or its shortcut says, when it is about the zoom. */
+  zoom(name: string) {
+    const now = this.now.zoom ?? 1;
+    const to = {
+      "zoom-none": 1,
+      "zoom-in": ZOOMS.find((it) => it > now) ?? now,
+      "zoom-out": ZOOMS.findLast((it) => it < now) ?? now,
+    }[name];
+    if (to === undefined) return false;
+    if (to !== now) this.set({ zoom: to === 1 ? null : to });
+    return true;
   }
 
   /** One change at a time, with all that came together meanwhile. */

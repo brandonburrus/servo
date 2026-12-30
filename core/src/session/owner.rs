@@ -153,6 +153,8 @@ pub(crate) struct PendingQuestion {
     multiple: bool,
     allow_blank: bool,
     own_words: bool,
+    /// Whether the answer is a secret.
+    secret: bool,
     answer: oneshot::Sender<Answer<QuestionReply>>,
     /// The outcome the owner resolved with, recorded before the waiter wakes so
     /// a waiter that disappears just after a resolution still records it.
@@ -254,7 +256,7 @@ impl OwnerRequests {
     }
 
     /// Whether the run at work has no question wait for anybody.
-    fn never_waits(&self) -> bool {
+    pub(crate) fn never_waits(&self) -> bool {
         !matches!(self.run_says().on_ask, None | Some(OnAsk::Wait))
     }
 
@@ -535,6 +537,7 @@ impl OwnerRequests {
             multiple: asked.multiple,
             allow_blank: asked.allow_blank,
             own_words: asked.own_words,
+            secret: asked.look.secret,
             answer,
             outcome: Arc::clone(&outcome),
         };
@@ -576,7 +579,26 @@ impl OwnerRequests {
                 }
                 other => other,
             };
+            let refuses = matches!(reply, QuestionReply::Declined | QuestionReply::Unavailable);
+            let is_secret = matches!(reply, QuestionReply::Secret(_));
+            if !refuses && is_secret != request.secret {
+                return Err(Error::Invalid(
+                    match request.secret {
+                        true => "a question for a secret takes a secret answer",
+                        false => "only a question for a secret takes a secret answer",
+                    }
+                    .to_owned(),
+                ));
+            }
             let outcome = match &reply {
+                QuestionReply::Secret(secret) => {
+                    if secret.expose_secret().trim().is_empty() {
+                        return Err(Error::Invalid(
+                            "a question answer cannot be blank".to_owned(),
+                        ));
+                    }
+                    QuestionOutcome::Answered
+                }
                 QuestionReply::Answered(answer) => {
                     if !request.choices.is_empty() {
                         return Err(Error::Invalid(

@@ -614,3 +614,14 @@ fn a_set_keeps_spend_limits_only_when_a_plugin_says_so() {
         "with no limit in the config it still keeps the ones a session is given"
     );
 }
+
+#[test]
+fn the_variables_of_every_plugin_are_kept_together() {
+    let mut contributions = Contributions::default();
+    for (plugin, name) in [("a", "A_KEY"), ("b", "B_KEY")] {
+        let mut registry = Registry::new(plugin);
+        registry.secret_env(name);
+        contributions.add(registry);
+    }
+    assert_eq!(contributions.secret_env(), ["A_KEY", "B_KEY"]);
+}
