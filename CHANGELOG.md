@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-30
+
+### Fixed
+
+- **Replies no longer light up under the mouse.** Only the row of a thought, and the thought
+  when it is open, light up and take a click. Before, the mouse over a reply that had a thought
+  lit up all of it.
+- **The allowlist covers private IPv6 addresses.** With `sandbox.network.mode` set to
+  `allowlist`, a host you allowed that leads to a device on your own network needs a rule with
+  its address. That now holds for every private IPv6 address too. The default mode, `open`,
+  does not change.
+
 ## [0.26.0] - 2026-12-30
 
 ### Added
@@ -2444,7 +2456,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.26.1...HEAD
+[0.26.1]: https://github.com/brandonburrus/servo/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/brandonburrus/servo/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/brandonburrus/servo/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/brandonburrus/servo/compare/v0.24.0...v0.24.1
