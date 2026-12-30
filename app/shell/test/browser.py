@@ -277,8 +277,9 @@ def main() -> None:
     if attached:
         frame = json.loads(attached["said"]["message"])["params"]["sessionId"]
 
+        # It is loaded a moment before it has a size, and all of it is at 0, 0 until then.
         def place() -> object:
-            said = app.cdp("a", "Runtime.evaluate", frame, expression=f"window.b && {middle}", returnByValue=True)
+            said = app.cdp("a", "Runtime.evaluate", frame, expression=f"window.b && b.offsetWidth && {middle}", returnByValue=True)
             return said.get("result", {}).get("value")
 
         until = time.monotonic() + 10
