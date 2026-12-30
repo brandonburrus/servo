@@ -7,6 +7,7 @@ import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import type icons from "../design/ui.json";
 import { MarkList, Marking, Picture, Tools, countOf } from "./Annotate";
+import { afterPaint } from "./drawn";
 import { Icon, Ui } from "./icons";
 import { Tabs } from "./Tabs";
 import { zoomAt } from "./zoom";
@@ -176,12 +177,6 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
   }
   return null;
 }
-
-/** What a picture takes from its frame to the screen, since WebKit draws it in a process of its own, in milliseconds. */
-const PAINTS_FOR = 60;
-
-/** Once what was drawn last is on the screen. */
-const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(then, PAINTS_FOR)));
 
 /**
  * The place of the page. Its view lies over the app, so while something else is to be seen there a picture of
