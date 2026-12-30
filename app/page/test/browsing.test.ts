@@ -156,6 +156,13 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     expect(played.opened).toHaveLength(1);
   });
 
+  it("gives a picture with what it says of it", async () => {
+    await run("open", own());
+    browser.covers = async ({ covers }) => `covered ${covers.length}`;
+    expect(await run("picture")).toMatchObject({ exit: 0, stderr: "", picture: "covered 0", stdout: expect.stringContaining("what the tab shows") });
+    expect(await run("picture", "e1", "--full")).toMatchObject({ exit: 2, stdout: "" });
+  });
+
   it("answers a wrong line and one that has no page", async () => {
     expect(await run("clack")).toMatchObject({ exit: 2 });
     expect((await run("read")).stderr).toContain("browser open <address>");

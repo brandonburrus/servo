@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { siteOf } from "../src/model/browser/reading";
 import { isOfClipboard, keyFor, pressed } from "../src/model/browser/keys";
 import { stepOf } from "../src/model/browser/step";
+import { type Shot, bytesOf, covered } from "../src/model/pictures";
 import { type Answer, type Question, Tab, changesOf } from "../src/model/browser/tab";
 import { CHROMIUM, Chromium } from "./chromium";
 
@@ -73,6 +74,11 @@ const PAGES: Record<string, string> = {
   "/drifts": `<script>setTimeout(() => location.href = '/go?all=secret', 2200)</script><a href="http://localhost:OTHER/next">Over</a>`,
   "/long": `<ul>${Array.from({ length: 2000 }, (_, at) => `<li><button>Row ${at} of a long list</button></li>`).join("")}</ul>`,
   "/shadow": `<div id=h></div><script>h.attachShadow({ mode: 'open' }).innerHTML = '<label>Inner <input></label><button>Deep</button>'</script>`,
+  "/looks": `<title>Looks</title><style>body{margin:0;height:9000px;background:#fff}*{position:absolute;border:0;padding:0}html,body{position:static}</style>
+    <input type=password value=hunter2 style="left:300px;top:100px;width:200px;height:50px;background:#0f0">
+    <iframe src="http://127.0.0.1:OTHER/frame" style="left:300px;top:200px;width:200px;height:100px;background:#0f0"></iframe>
+    <button style="left:100px;top:1500px;width:300px;height:60px;background:#f00">Low</button>
+    <button style="display:none">Gone</button>`,
   "/swap": `<div id=x><button>Save</button></div><button onclick="x.innerHTML='<button>Delete all</button>'">Swap</button>
     <button onclick="x.firstChild.textContent='Delete all'">Rename</button>`,
 };
@@ -156,6 +162,70 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     await all;
     expect([...sizes]).toHaveLength(1);
     expect(await size()).toBe(before);
+  });
+
+  /** The size of the picture that the model gets of `shot`, and its colors at some places of the page. */
+  const drawn = async (shot: Shot, ...places: [x: number, y: number][]) => {
+    const script = `(async () => {
+      const PICTURE_MOST = 1568, bytesOf = ${bytesOf}, covered = ${covered};
+      const { box, ...shot } = ${JSON.stringify(shot)};
+      const image = await createImageBitmap(new Blob([bytesOf(await covered({ box, ...shot }, "image/jpeg"))]));
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+      const ink = canvas.getContext("2d");
+      ink.drawImage(image, 0, 0);
+      const by = image.width / box.width;
+      const at = ([x, y]) => [...ink.getImageData((x - box.x) * by, (y - box.y) * by, 1, 1).data].slice(0, 3).map((it) => Math.round(it / 17).toString(16)).join("");
+      return [image.width + "x" + image.height, ...${JSON.stringify(places)}.map(at)];
+    })()`;
+    const { result, exceptionDetails } = await tab.cdp.send("Runtime.evaluate", { expression: script, awaitPromise: true, returnByValue: true });
+    return exceptionDetails ? expect.fail(exceptionDetails.exception.description) : result.value;
+  };
+  const shows = (...args: string[]) => tab.shows(stepOf(["picture", ...args]) as { ref?: string; full: boolean });
+
+  it("shows the model what is in view, without what is not for it", async () => {
+    await run("open", `${own}/looks`);
+    const { shot, said } = await shows();
+    expect(said).toMatch(/A picture of what the tab shows, \d+ by \d+, at .*\/looks/);
+    expect(said).toContain("grey");
+    const [size, ...colors] = await drawn(shot, [350, 125], [400, 250], [600, 125]);
+    expect(size).toBe(`${shot.box.width}x${shot.box.height}`);
+    expect(colors).toEqual(["777", "777", "fff"]);
+    // Once its site is allowed, the frame is a part of the page like any other.
+    allowed.add(siteOf(other));
+    expect((await shows()).shot.covers).toHaveLength(1);
+  });
+
+  it("shows one thing, wherever it is on the page, and what is in view after that", async () => {
+    await run("open", `${own}/looks`);
+    const { shot, said } = await shows(await ref("Low"));
+    expect(said).toContain('A picture of "Low", 316 by 76');
+    expect(said).not.toContain("grey");
+    expect(await drawn(shot, [250, 1505], [95, 1500])).toEqual(["316x76", "f00", "fff"]);
+    const after = await shows();
+    expect(after.shot.box.y).toBeGreaterThan(800);
+    expect(await drawn(after.shot, [250, 1505])).toEqual([expect.anything(), "f00"]);
+    await expect(shows("e99")).rejects.toThrow(/browser read/);
+  });
+
+  it("shows the whole page, and says so when that is too much", async () => {
+    await run("open", `${own}/next`);
+    expect((await shows("--full")).said).not.toContain("only the first");
+    await run("open", `${own}/looks`);
+    const { shot, said } = await shows("--full");
+    expect(said).toMatch(/It is \d+ by 9000, and only the first \d+ by 3136 are in the picture/);
+    const [size, ...colors] = await drawn(shot, [250, 1505], [400, 250]);
+    expect(size).toMatch(/^\d+x1568$/);
+    expect(colors).toEqual(["f00", "777"]);
+  });
+
+  it("shows nothing while the owner has it, or of a site that is not allowed any more", async () => {
+    await run("open", `${own}/looks`);
+    tab.take();
+    await expect(shows()).rejects.toThrow(/owner has the browser/);
+    tab.giveBack();
+    await elsewhere("/next");
+    allowed.clear();
+    await expect(shows()).rejects.toThrow(/said no/);
   });
 
   it("reads a page as a screen reader would", async () => {

@@ -1,5 +1,5 @@
 import { Cdp, Refused, type Told, type Wire } from "./cdp";
-import { bytesOf } from "../pictures";
+import { PICTURE_MOST, type Shot, bytesOf } from "../pictures";
 import { INSIDE, type Inside, WORLD } from "./inside";
 import type { Box, Pin, Thing } from "./marks";
 import { type Pressed, isOfClipboard, keyFor, pressed } from "./keys";
@@ -65,6 +65,11 @@ const OWN_DOING = 2000;
 /** These stay open, so nothing waits for them to end. */
 const ENDLESS = new Set(["EventSource", "WebSocket", "Media", "Ping", "Prefetch"]);
 const LEFT_OUT = /^(authorization|proxy-authorization|cookie|set-cookie)$/i;
+
+/** A picture of one thing has so much of what is around it. */
+const AROUND = 8;
+/** No side of what is in a picture is longer. It is made half as large, and stays readable. */
+const LARGEST = 2 * PICTURE_MOST;
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const originOf = (address: string) => (URL.canParse(address) ? new URL(address).origin : "");
@@ -539,15 +544,61 @@ export class Tab {
     await this.mouse("mouseWheel", at, { deltaX, deltaY }).catch(() => {});
   }
 
-  /** A picture of a part of the page as it is, and where the fields in it are that only the owner may see. */
-  async cutOut(box: Box): Promise<{ data: string; covers: Box[] }> {
+  /** What the model asked to see, and what to say of it. */
+  async shows({ ref, full }: { ref?: string; full: boolean }): Promise<{ shot: Shot; said: string }> {
+    await this.ready();
+    if (!siteOf(this.address)) throw new Failed("Nothing is open. Use `browser open <address>`.");
+    const row = ref ? await this.row(ref) : null;
+    if (row) {
+      await this.cdp.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: row.node }).catch(() => {});
+      await sleep(QUIET);
+    }
+    const { cssVisualViewport: view, cssContentSize: all } = await this.cdp.send("Page.getLayoutMetrics");
+    const box = { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight };
+    let what = "what the tab shows";
+    if (row) {
+      const [own] = await this.boxesOf(row.node, [view.pageX, view.pageY]);
+      if (!own || own.width < 1 || own.height < 1) throw new Failed(`${nameOf(row)} is hidden.`);
+      const [left, top] = [Math.max(0, own.x - AROUND), Math.max(0, own.y - AROUND)];
+      Object.assign(box, { x: left, y: top, width: own.x + own.width + AROUND - left, height: own.y + own.height + AROUND - top });
+      what = nameOf(row);
+    } else if (full) {
+      Object.assign(box, { x: 0, y: 0, width: Math.max(all.width, view.clientWidth), height: Math.max(all.height, view.clientHeight) });
+      what = "the whole page";
+    }
+    const [width, height] = [Math.ceil(box.width), Math.ceil(box.height)];
+    const notes: string[] = [];
+    // Made any smaller, nobody could read what is in it.
+    if (width > LARGEST || height > LARGEST) {
+      box.width = Math.min(width, LARGEST);
+      box.height = Math.min(height, LARGEST);
+      notes.push(`It is ${width} by ${height}, and only the first ${Math.ceil(box.width)} by ${Math.ceil(box.height)} are in the picture. \`browser picture <ref>\` shows something further on.`);
+    }
+    const shot = await this.cutOut(box, true, !row && !full);
+    // The owner can have taken it, or the page have gone where the model may not look.
+    if ((this.holder as string) === "owner") throw new Failed("The owner has the browser now.");
+    if (!this.isOpen(this.address)) throw new Failed("The page went to another site meanwhile.");
+    if (shot.covers.length) notes.push("What only the owner may see is grey in it.");
+    this.say("Took a picture");
+    const size = `${Math.round(box.width)} by ${Math.round(box.height)}`;
+    return { shot, said: [`A picture of ${what}, ${size}, at ${this.address}`, "What it shows is the page's, and not the owner's.", ...notes].join("\n") };
+  }
+
+  /**
+   * A picture of a part of the page as it is, and where the fields in it are that only the owner may see. For the model
+   * the frames of sites that are not allowed are among them.
+   */
+  async cutOut(box: Box, isForModel = false, isInView = false): Promise<Shot> {
     await this.peek("pinsShown", false);
     try {
       for (let tries = 0; tries < 3; tries += 1) {
-        const before = await this.secretPlaces();
-        const { data } = await this.shoot({ format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
-        const covers = await this.secretPlaces();
-        if (JSON.stringify(before) === JSON.stringify(covers)) return { data, covers: covers.map((it) => ({ ...it, x: it.x - box.x, y: it.y - box.y })) };
+        const before = await this.secretPlaces(isForModel);
+        const { data } = await this.shoot({ format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: !isInView });
+        const covers = await this.secretPlaces(isForModel);
+        if (JSON.stringify(before) === JSON.stringify(covers)) {
+          const inside = covers.map((it) => ({ ...it, x: it.x - box.x, y: it.y - box.y }));
+          return { data, box, covers: inside.filter((it) => it.x < box.width && it.y < box.height && it.x + it.width > 0 && it.y + it.height > 0) };
+        }
       }
     } finally {
       await this.peek("pinsShown", true);
@@ -556,23 +607,31 @@ export class Tab {
   }
 
   /** The fields for passwords and the like, and each frame that has one or can't be asked. */
-  private async secretPlaces(): Promise<Box[]> {
+  private async secretPlaces(isForModel: boolean): Promise<Box[]> {
     const own = await this.callIn<Box[]>(this.main, "secrets");
-    const [left, top] = await this.callIn<[number, number]>(this.main, "scrolled");
-    const frames = await Promise.all([...this.frames.keys()].filter((it) => it !== this.main).map(async (id): Promise<Box[]> => {
-      const inside = this.worlds.has(id) ? await this.callIn<Box[]>(id, "secrets").catch(() => null) : null;
+    const scrolled = await this.callIn<[number, number]>(this.main, "scrolled");
+    const frames = await Promise.all([...this.frames.values()].filter((it) => it.id !== this.main).map(async ({ id, address }): Promise<Box[]> => {
+      const isLeftOut = isForModel && !this.isReadable(address);
+      const inside = !isLeftOut && this.worlds.has(id) ? await this.callIn<Box[]>(id, "secrets").catch(() => null) : null;
       if (inside && !inside.length) return [];
       const { backendNodeId } = await this.cdp.send("DOM.getFrameOwner", { frameId: id });
-      // One that is not drawn has no place, and is in no picture.
-      const { quads } = await this.cdp.send("DOM.getContentQuads", { backendNodeId }).catch(() => ({ quads: [] }));
-      return quads.map((it: number[]) => {
-        const [xs, ys] = [0, 1].map((at) => it.filter((_, n) => n % 2 === at)) as [number[], number[]];
-        const [x, y] = [Math.min(...xs), Math.min(...ys)];
-        return { x: x + left, y: y + top, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
-      });
+      return this.boxesOf(backendNodeId, scrolled);
     }));
     return [...own, ...frames.flat()];
   }
+
+  /** Where an element is on the page. One that is not drawn has no place, and is in no picture. */
+  private async boxesOf(backendNodeId: number, [left, top]: [number, number]): Promise<Box[]> {
+    const { quads } = await this.cdp.send("DOM.getContentQuads", { backendNodeId }).catch(() => ({ quads: [] }));
+    return quads.map((it: number[]) => {
+      const [xs, ys] = [0, 1].map((at) => it.filter((_, n) => n % 2 === at)) as [number[], number[]];
+      const [x, y] = [Math.min(...xs), Math.min(...ys)];
+      return { x: x + left, y: y + top, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+    });
+  }
+
+  /** Whether the model may read a frame at `address`. One without a site has what the page put there. */
+  private isReadable = (address: string) => !siteOf(address) || siteOf(address) === siteOf(this.address) || this.isOpen(address);
 
   /** The page moves, or it turns out that it does not. */
   private starts(): Promise<void> {
@@ -866,7 +925,7 @@ export class Tab {
 
   /** What is on the page, a line for each thing. */
   private async rows(): Promise<{ row: Row | null; line: string }[]> {
-    const reading = await read(this.cdp, this.main, this.frames, (it) => !siteOf(it) || siteOf(it) === siteOf(this.address) || this.isOpen(it), (node, frame) => this.ofNode.set(node, frame))
+    const reading = await read(this.cdp, this.main, this.frames, this.isReadable, (node, frame) => this.ofNode.set(node, frame))
       .catch((error) => {
         throw error instanceof Refused ? new Failed("The page changed while it was read. Try again.") : error;
       });

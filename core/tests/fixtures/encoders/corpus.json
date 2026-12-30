@@ -471,7 +471,7 @@
       }
     },
     {
-      "name": "a tool result image is refused by the current encoder",
+      "name": "a tool result image follows the results since version 9, and was refused before",
       "request": {
         "system_prompt": "System prompt.",
         "messages": [
@@ -547,7 +547,7 @@
           "error": "Invalid: this encoder writes a tool result's text parts only"
         },
         "9": {
-          "error": "Invalid: this encoder writes a tool result's text parts only"
+          "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"show it\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"see \",\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":[{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgo=\"},\"type\":\"image_url\"},{\"text\":\"[Servo: this came with the output of your last commands, not from the user]\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         }
       }
     },

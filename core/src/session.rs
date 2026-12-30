@@ -4412,6 +4412,32 @@ impl Session {
             .collect())
     }
 
+    /// Why the model is shown no pictures, when it is declared not to take them.
+    fn refuses_pictures(&self) -> Option<String> {
+        let settings = &self.settings;
+        (!settings.reasoning.accepts(Part::Image)).then(|| {
+            settings
+                .reasoning
+                .part_refusal(&settings.provider, &settings.model, Part::Image)
+        })
+    }
+
+    /// Store what a call's commands handed over, and say which parts its result holds. One
+    /// that cannot be stored is left out, and the user is told: the command itself is done.
+    async fn keep_pictures(&self, pictures: Vec<Attachment>) -> Vec<ContentPart> {
+        match self.prepare_attachments(pictures).await {
+            Ok(parts) => parts,
+            Err(error) => {
+                self.emitter.commit(CommittedPayload::Warning {
+                    code: ATTACHMENTS_WARNING.to_owned(),
+                    message: self.scrubbed(format!("a command's picture was left out: {error}")),
+                    hint: Some("free some disk space, then ask for the picture again".to_owned()),
+                });
+                Vec::new()
+            }
+        }
+    }
+
     /// Hold no attachment longer than the turn whose requests cite it, where it can be read
     /// again for the next one.
     fn let_go_of_media(&self) {
@@ -4432,7 +4458,10 @@ impl Session {
     fn leave_out_refused_attachments(&self, messages: &mut [Message]) -> BTreeSet<Part> {
         let mut left_out = BTreeSet::new();
         for message in messages {
-            let (Message::User { content, .. } | Message::Outside { content, .. }) = message else {
+            let (Message::User { content, .. }
+            | Message::Outside { content, .. }
+            | Message::Tool { content, .. }) = message
+            else {
                 continue;
             };
             for part in content {
@@ -4464,9 +4493,9 @@ impl Session {
             messages
                 .iter()
                 .filter_map(|message| match message {
-                    Message::User { content, .. } | Message::Outside { content, .. } => {
-                        Some(content)
-                    }
+                    Message::User { content, .. }
+                    | Message::Outside { content, .. }
+                    | Message::Tool { content, .. } => Some(content),
                     _ => None,
                 })
                 .flatten()
@@ -5513,6 +5542,9 @@ impl Session {
                 approved,
             )
         });
+        if let Some(scope) = &scope {
+            scope.pictures().open(self.refuses_pictures());
+        }
         let mut env = permission::command_env(
             &self.permissions,
             self.place.read_only,
@@ -5561,12 +5593,22 @@ impl Session {
             .await;
         tap.finish();
 
+        let pictures = scope
+            .as_ref()
+            .map(|scope| scope.pictures().finish())
+            .unwrap_or_default();
+
         let payload = match outcome {
             Ok(mut outcome) => {
                 let after = outcome.state.take();
                 let shell = self.leave_shell(args.shell.as_deref(), state, after);
-                self.ran((&call_id, &args), outcome, shell, note.as_deref(), cancel)
-                    .await
+                let mut payload = self
+                    .ran((&call_id, &args), outcome, shell, note.as_deref(), cancel)
+                    .await;
+                if let CommittedPayload::ToolFinished { parts, .. } = &mut payload {
+                    *parts = self.keep_pictures(pictures).await;
+                }
+                payload
             }
             Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
         };
@@ -5918,6 +5960,7 @@ impl Session {
             .with_output_lines(output.output_lines)
             .with_binary(output.binary)
             .with_job(output.job),
+            parts: Vec::new(),
             annotations,
         }
     }
@@ -6053,6 +6096,7 @@ impl Session {
                     .with_output_bytes(0)
                     .with_output_lines(0)
                     .with_binary(false),
+                parts: Vec::new(),
                 annotations: Vec::new(),
             });
         }
@@ -6302,6 +6346,7 @@ fn unrun_finished(call_id: CallId, note: String) -> CommittedPayload {
             .with_output_bytes(note.len() as u64)
             .with_output_lines(1)
             .with_binary(false),
+        parts: Vec::new(),
         annotations: Vec::new(),
     }
 }
@@ -6588,11 +6633,13 @@ fn attachment_of(part: &ContentPart) -> Option<(Part, &BlobRef)> {
     }
 }
 
-/// Whether a message holds an attachment that came with it.
+/// Whether a message holds an attachment that came with it, or a command's picture.
 fn carries_attachment(message: &Message) -> bool {
     matches!(
         message,
-        Message::User { content, .. } | Message::Outside { content, .. }
+        Message::User { content, .. }
+            | Message::Outside { content, .. }
+            | Message::Tool { content, .. }
             if content.iter().any(|part| attachment_of(part).is_some())
     )
 }

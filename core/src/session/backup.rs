@@ -286,7 +286,9 @@ impl Session {
     ) -> std::result::Result<(), String> {
         let messages = self.context_policy.view(&self.context_snapshot());
         let unread = messages.iter().find_map(|message| match message {
-            Message::User { content, .. } | Message::Outside { content, .. } => content
+            Message::User { content, .. }
+            | Message::Outside { content, .. }
+            | Message::Tool { content, .. } => content
                 .iter()
                 .filter_map(attachment_of)
                 .find(|(part, _)| !profile.accepts(*part)),

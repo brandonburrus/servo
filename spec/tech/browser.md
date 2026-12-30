@@ -28,7 +28,6 @@ with the owner on any site, the command, and that the web interface shows only w
 
 Everything on this page but these is built:
 
-- [Pictures for the model](#pictures-for-the-model), and with them `browser picture`.
 - The mark at the place that the model clicked.
 - What a page shows of an allowed site in a frame. For now, every frame of another site is left out of what the model reads.
 - Downloads, which are refused.
@@ -85,7 +84,7 @@ browser type <ref> <text> [--clear] [--enter]
 browser press <key>                   such as Enter, Escape, Control+A
 browser scroll <ref>|up|down
 browser wait --text T | --gone T | --address A | --idle [--timeout S]
-browser picture [<ref>] [--full]      a picture, for a model that can see
+browser picture [<ref>] [--full]      what the tab shows, one thing, or the whole page as a picture
 browser console [--errors]            browser network [<id>] [--failed]
 browser size <width>x<height>|full    browser back|forward|reload
 browser tabs                          browser close [<tab>]
@@ -108,8 +107,8 @@ browser hand-over <why>               let the owner do something, and wait
   everywhere.
 - **What it prints is [redacted](visibility.md)** like all output. A password field is never read out,
   and neither are fields for cards and one-time codes.
-- **A picture needs something new**, because a command can give the model only text today:
-  [below](#pictures-for-the-model).
+- **`picture` is for a model that can see**, and for how a page looks. What it covers is [below](#pictures-for-the-model).
+  Of a longer page `--full` holds the first 3,136 pixels, and says so, since nobody could read one made smaller.
 - **Exit codes**: `0` done, `1` failed, refused, or answered with no, `2` used wrongly.
 - **Only the model's own line can use it.** A script, a job, or a program in the sandbox that runs
   `browser` is refused, or a package without a network could send something through a site that is
@@ -325,7 +324,7 @@ model -- bash -- session's host -- session connection -- Mac app -- Chromium
 | Call | Holds | Answer |
 |---|---|---|
 | `browser.offer`, from the app | Nothing. It has a browser for this session, for as long as it is connected | None |
-| `browser.run`, from the host | `run`, a number, `args`, `cwd` | `exit`, `stdout`, `stderr` |
+| `browser.run`, from the host | `run`, a number, `args`, `cwd` | `exit`, `stdout`, `stderr`, `picture?`, in base64 |
 | `browser.cancel`, from the host | `run`. Sent when the command is interrupted or runs out of time | None |
 | `browser.ask`, from the app | `run`, and what it `wants`: a `site` with the address, a `script`, or an `upload` with the files | `decision`, one of `deny`, `once`, `session`, and `project`; the `reason` when it may not; and the `files` as they were checked, which are the ones to give |
 | `browser.proxy`, of [`servo rpc`](rpc.md#the-browser) | A profile and what it may reach | The proxy's `address`, and the profile's name and `password` |
@@ -354,16 +353,15 @@ A site that the owner opens can still load from Google itself.
 
 ### Pictures for the model
 
-`CommandIo` gains `picture(media_type, bytes)`. The picture belongs to the `bash` call that the
-command ran in, and is stored as an attached file is.
+A command hands one over with `CommandIo::picture(name, bytes)`. Its first bytes say whether it is a PNG, JPEG, GIF, or
+WebP file, and any other is refused. The picture belongs to the `bash` call that the command ran in, and is stored as an
+attached file is.
 
-- **`tool.finished` gains `parts`**, which holds it by its ID, and the message for the model gets it
-  after the text. The provider sends it with the result where its [API](provider-apis.md) takes
-  pictures there, and right after the result where it does not.
-- **At most 4 for each call**, each made smaller to fit 1,568 pixels. More are refused with a line
-  that says so.
+- **`tool.finished` holds it in `parts`** by its ID, and the message for the model has it after the text. The provider sends
+  it [with the result, or right after it](provider-apis.md#rules-for-every-encoder) where the API takes only text there.
+- **At most 4 for each call.** More are refused with a line that says so. The command makes each fit 1,568 pixels.
 - **Fields for passwords, cards, and one-time codes are covered**, as `read` leaves them out, before
-  the picture is kept or sent. The same holds for the picture in an [annotation](canvases.md#notes). Servo
+  the picture is kept or sent, and so is a frame of a site that is not allowed. The same holds for the picture in an [annotation](canvases.md#notes). Servo
   looks up where they are before and after it takes the picture, and takes it again when they moved.
   After the third time the command fails and says why. What a page shows as ordinary text cannot be
   told apart, here or in `read`.

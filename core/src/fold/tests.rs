@@ -190,6 +190,7 @@ fn finished(call_id: &str, exit_code: Option<i32>) -> CommittedPayload {
             .with_output_bytes(5)
             .with_output_lines(1)
             .with_binary(false),
+        parts: Vec::new(),
         annotations: Vec::new(),
     }
 }
@@ -329,6 +330,7 @@ fn an_interrupted_reply_keeps_only_the_calls_that_answered() {
                     .with_output_bytes(0)
                     .with_output_lines(0)
                     .with_binary(false),
+                parts: Vec::new(),
                 annotations: Vec::new(),
             },
         ),
@@ -940,6 +942,7 @@ fn display_unsafe_characters_are_removed_where_a_surface_reads_them() {
                     .with_output_bytes(output.len() as u64)
                     .with_output_lines(1)
                     .with_binary(false),
+                parts: Vec::new(),
                 annotations: Vec::new(),
             },
         ),

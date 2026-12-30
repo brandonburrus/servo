@@ -124,6 +124,13 @@ non-blank context. A request that sets `with_own_words(true)` also accepts
 joined by newlines and, when context is present, appends a blank line,
 `Additional context:`, and the raw context.
 
+`CommandIo::picture(name, bytes)` shows the model a picture along with the
+command's output. It takes PNG, JPEG, GIF, and WebP files, up to four for each
+`bash` call. Scale a picture to at most 1,568 pixels a side first: a larger one
+costs more tokens, and some providers refuse it. The call fails for a model that
+takes no images, in a background job, and outside a `bash` call. Print the
+error's message, so that the model reads why it sees nothing.
+
 With no question host, such as a headless session or an invocation outside a
 live model `bash` call, it returns `Error::Invalid`. The answer and context are
 ordinary command information and never an approval, and the question's ID,

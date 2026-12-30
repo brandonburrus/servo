@@ -3,7 +3,7 @@ import type { Browser, Leaf } from "../model/browser/browser";
 import type { Box, Mark, Thing, Tool } from "../model/browser/marks";
 import type { Tab } from "../model/browser/tab";
 import type { Conversation } from "../model/conversation";
-import { bytesOf } from "../model/pictures";
+import { covered } from "../model/pictures";
 import { Problem } from "../model/server";
 import { spelled } from "../model/seen";
 import type icons from "../design/ui.json";
@@ -21,8 +21,6 @@ const BOX = { width: 306, height: 100 };
 /** So often it looks whether the page changed, and at most so long it shows an old picture of it. */
 const LOOKS = 250;
 const OLD = 2500;
-/** What the model gets of a picture at most. */
-const PICTURE_MOST = 1568;
 
 type Point = [x: number, y: number];
 /** The page as it was a moment ago. */
@@ -330,21 +328,10 @@ export const countOf = (count: number) => `${count} ${count === 1 ? "annotation"
 
 /** A picture of a part of the page with what was drawn on it, and without what only the owner may see. */
 async function pictureOf(tab: Tab, box: Box, path?: string): Promise<string> {
-  const { data, covers } = await tab.cutOut(box);
-  const image = await createImageBitmap(new Blob([bytesOf(data)], { type: "image/png" }));
-  const fits = Math.min(1, PICTURE_MOST / Math.max(image.width, image.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(image.width * fits));
-  canvas.height = Math.max(1, Math.round(image.height * fits));
-  const ink = canvas.getContext("2d")!;
-  ink.drawImage(image, 0, 0, canvas.width, canvas.height);
-  ink.scale(canvas.width / box.width, canvas.height / box.height);
-  ink.fillStyle = "#777";
-  for (const it of covers) ink.fillRect(it.x, it.y, it.width, it.height);
-  if (path) {
+  return covered(await tab.cutOut(box), "image/png", (ink) => {
+    if (!path) return;
     ink.translate(-box.x, -box.y);
     Object.assign(ink, { strokeStyle: "#0c8478", lineWidth: 3, lineCap: "round", lineJoin: "round" });
     ink.stroke(new Path2D(path));
-  }
-  return canvas.toDataURL("image/png").replace(/^[^,]*,/, "");
+  });
 }

@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { Problem, type Server } from "../server";
+import { type Shot, covered } from "../pictures";
 import { Store } from "../store";
 import type { Wire } from "./cdp";
 import { type Mark, Marks, type Pin, type Tool } from "./marks";
@@ -191,6 +192,9 @@ export class Browser extends Store {
 
   // The model's commands
 
+  /** Drawing needs a window, which a test may not have. */
+  covers = (shot: Shot): Promise<string> => covered(shot, "image/jpeg");
+
   run({ run: id, args, cwd }: Servo.RunBrowser): Promise<Servo.BrowserDone> {
     const run: Run = { id, isStopped: false, stops: new Set() };
     this.runs.set(id, run);
@@ -198,6 +202,10 @@ export class Browser extends Store {
       try {
         const step = stepOf(args);
         // The owner may take as long as they want, and the next step says that they have it.
+        if (step.do === "picture") {
+          const { shot, said } = await this.inTurn(run, () => this.driving().shows(step));
+          return { exit: 0, stdout: `${said}\n`, stderr: "", picture: await this.covers(shot) };
+        }
         const said = step.do === "hand-over" ? await this.handOver(step.why, run) : await this.inTurn(run, () => this.does(step, cwd));
         return { exit: 0, stdout: `${said}\n`, stderr: "" };
       } catch (error) {
@@ -254,14 +262,20 @@ export class Browser extends Store {
         throw error;
       }
     }
+    const tab = this.driving();
+    if (step.do === "upload") {
+      const files = step.files.map((it) => (it.startsWith("/") ? it : `${cwd}/${it}`));
+      return tab.run({ ...step, files }, isStopped);
+    }
+    return tab.run(step, isStopped);
+  }
+
+  /** The tab that the model uses. */
+  private driving(): Tab {
     const leaf = this.driven;
     if (!leaf?.tab) throw new Failed(leaf?.was ? `The page was closed when Servo started again. Open it once more: ${leaf.was}` : "No page is open. Open one with `browser open <address>`.");
     if (leaf.hasCrashed) throw new Failed("The page crashed. Load it again with `browser reload`.");
-    if (step.do === "upload") {
-      const files = step.files.map((it) => (it.startsWith("/") ? it : `${cwd}/${it}`));
-      return leaf.tab.run({ ...step, files }, isStopped);
-    }
-    return leaf.tab.run(step, isStopped);
+    return leaf.tab;
   }
 
   private list(): string {

@@ -270,7 +270,7 @@ pub use changes::{
 };
 #[cfg(feature = "plugin")]
 pub use command::{
-    Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation,
+    Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, PictureHost,
     QuestionHost, SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]

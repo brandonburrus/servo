@@ -576,6 +576,7 @@ fn turn_recovery(
             .with_output_bytes(note.map_or(0, |note| note.len() as u64))
             .with_output_lines(u64::from(note.is_some()))
             .with_binary(false),
+            parts: Vec::new(),
             annotations: Vec::new(),
         });
     }

@@ -997,6 +997,8 @@ export interface BrowserColumn {
 export interface BrowserDone {
   /** 0 when it did what it was asked, 1 when it could not, and 2 for a usage error. */
   exit: number;
+  /** The picture for the model that it took, as base64. */
+  picture?: string | null;
   stderr?: string;
   stdout?: string;
 }
@@ -3005,6 +3007,11 @@ export interface EventToolFinished {
   output_inline: string;
   output_lines: number;
   output_path?: string | null;
+  /**
+   * The pictures that its commands handed to the model, which reads them after the
+   * output.
+   */
+  parts?: ContentPart[];
   /** Its name. */
   shell?: string | null;
   /** The folder its next command starts in. */

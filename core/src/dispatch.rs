@@ -56,10 +56,12 @@ use crate::title::chosen_title;
 
 mod callers;
 mod lineage;
+mod pictures;
 
 use callers::Callers;
 pub(crate) use callers::{Caller, Interrupt, Origin, Pass};
 pub(crate) use lineage::Root;
+use pictures::Pictures;
 
 /// The token's length in bytes. 256 bits is not a password: it is a value nothing
 /// else can guess, and the socket's permissions are the other half of the gate.
@@ -124,6 +126,7 @@ pub(crate) struct CallScope {
     pass: Pass,
     /// The places on the line for a command that only the model's own line may use.
     model_only: Arc<Mutex<Vec<crate::permissions::ModelOnlyPlace>>>,
+    pictures: Arc<Pictures>,
 }
 
 /// A call's clock as a command may use it.
@@ -177,6 +180,7 @@ impl CallScope {
         Self {
             active,
             model_only: Arc::clone(&caller.model_only),
+            pictures: Arc::clone(&caller.pictures),
             callers: Arc::clone(&dispatcher.callers),
             pass: dispatcher.issue(caller),
         }
@@ -184,6 +188,7 @@ impl CallScope {
 
     /// The whole line is about to run once more, so each command on it can be used again.
     pub(crate) fn runs_again(&self) {
+        self.pictures.run_again();
         let mut places = self
             .model_only
             .lock()
@@ -191,6 +196,11 @@ impl CallScope {
         for place in places.iter_mut() {
             place.used = false;
         }
+    }
+
+    /// Where the call's commands put pictures for the model.
+    pub(crate) fn pictures(&self) -> &Arc<Pictures> {
+        &self.pictures
     }
 
     /// The variables that make this call's commands known as its own.
@@ -2372,6 +2382,10 @@ impl Server {
                 stream: Stream::Stderr,
             },
         );
+        let io = match active {
+            Some(call) => io.with_picture_host(Arc::clone(&call.pictures) as _),
+            None => io,
+        };
         let host = active.filter(|call| call.questions).and_then(|active| {
             let call_id = active.call_id.clone()?;
             self.questions
