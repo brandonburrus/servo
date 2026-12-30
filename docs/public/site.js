@@ -119,6 +119,18 @@ function initPage() {
         captions.src = link.dataset.captions;
         player.append(captions);
         player.src = link.dataset[currentTheme()];
+        const note = link.parentElement.querySelector('.doc-video-note');
+        note.textContent = '';
+        player.addEventListener(
+          'error',
+          () => {
+            const focused = document.activeElement === player;
+            player.replaceWith(link);
+            if (focused) link.focus();
+            note.textContent = 'The video did not load. Check your connection, then try again.';
+          },
+          { signal },
+        );
         link.replaceWith(player);
         player.focus();
         player.play().catch(() => {});

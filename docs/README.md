@@ -15,6 +15,7 @@ npm run check:current # the same checks with only the current docs edition
 npm run build      # astro build + Pagefind index for every edition
 npm run build:current # build only content/latest under /docs/ and /reference/
 npm run preview    # serve dist/
+npm run videos:pin # take the newest videos from the doc-videos branch
 npm run archive    # node scripts/archive.mjs (see Versioning)
 npm run release    # node scripts/release.mjs (see Versioning)
 ```
@@ -28,6 +29,7 @@ npm run release    # node scripts/release.mjs (see Versioning)
 | `content/latest/` | Current docs rendered under `/docs/` and `/reference/` |
 | `content/versions/<version>/` | Frozen archives rendered under `/v/<version>/...` |
 | `content/changelog/` | Release notes rendered at `/changelog/`, mirroring the repository root `CHANGELOG.md` |
+| `videos.json` | The commit of the `doc-videos` branch to take the videos from, and their checksums |
 | `versions.json` | Single release manifest: current version, archived releases, crate publication state |
 | `src/lib/versioning.ts` | Pure version-routing, manifest validation, and version-switcher helpers |
 | `DESIGN.md` | Docs design system: palette, glass material, type, motion, components |
@@ -69,16 +71,11 @@ Every entry needs `title` and `description` frontmatter and may set `order`
   mode colors. Write tokens as plain inline code or prompt text rather than
   hand-written token spans.
 - Show a video with `<Video name="install" title="Installing Servo" length="0:38" />`.
-  Its files are in `public/videos/`: `<name>-light.mp4` and `<name>-dark.mp4`, cut alike
-  because the player changes between them, a `.webp` poster for each, and `<name>.vtt`
-  with the captions. Git keeps every edition of a video for good and archived pages go on
-  showing it, so do not delete one that a page has used, and make it small first. A test
-  allows 2 MB:
-
-  ```sh
-  ffmpeg -i in.mp4 -c:v libx264 -preset veryslow -tune animation -crf 28 -g 300 \
-    -pix_fmt yuv420p -c:a aac -b:a 48k -ac 1 -movflags +faststart install-light.mp4
-  ```
+  Its posters and captions are in `public/videos/`. The videos are on the
+  [`doc-videos`](https://github.com/brandonburrus/servo/tree/doc-videos) branch, whose
+  README says how to add one. `videos.json` names the commit and a checksum for each
+  file, and `npm run dev` and every build download the ones that are missing. Without a
+  network they go on without the videos. A deployment stops instead.
 - Internal links are root-relative and point at `/docs/...` or
   `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
   inside archived editions so a frozen page stays within its own version tree.

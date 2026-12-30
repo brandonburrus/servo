@@ -108,16 +108,26 @@ when a current page keeps a component tag, so a new component needs both.
 
 ## Videos
 
-A page can show a short video with `<Video>`. The files are in `docs/public/videos/`
-and are served by the site itself, so a page loads nothing from another host: an MP4
-for each theme, a poster for each, and one caption file. The video loads only when a
-visitor presses play. The Markdown of a page links to it.
+A page can show a short video with `<Video>`. The site serves the files itself, so a page
+loads nothing from another host, and a video loads only when a visitor presses play. The
+Markdown of a page links to it. The posters and captions are in `docs/public/videos/`.
 
-They are in git, where every edition stays for good, so `docs/scripts/videos.test.mjs`
-holds each file to 2 MB. An archived page shows the same files as the current one, so a
-video that a release has shown is not deleted. GitHub Release assets were the
-alternative: publishing a release starts a docs deployment, and a build would then need
-the network.
+The videos are on the `doc-videos` branch, which shares no history with `main`, so that a
+checkout does not hold them. `docs/videos.json` names one commit of that branch and the
+SHA-256 of each file. `docs/scripts/videos.mjs` downloads what is missing from that commit
+before `npm run dev` and before each build, so a deployment of an older release gets the
+videos that release was made with. An archived page in a newer build shows the current
+file of the same name. `npm run videos:pin` moves the pin to the newest commit and refuses
+a file over 2 MB.
+
+| Situation | What happens |
+|---|---|
+| A download has another checksum, or the commit lacks the file | Every build fails |
+| GitHub cannot be reached | `npm run dev` and pull request checks go on without the video, and the page says that it did not load |
+| The same in the `Deploy docs` workflow (`SERVO_DOCS_VIDEOS=required`) | The build fails, so nothing is deployed |
+
+`doc-videos` is never rewritten or deleted, because releases name its commits. GitHub
+Release assets were the alternative: publishing a release starts a docs deployment.
 
 ## Versioning contract
 
