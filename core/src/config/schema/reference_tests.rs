@@ -252,6 +252,7 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         key_env_named: _,
         env_provider: _,
         reviewer,
+        own_summarizer,
         owner_extra_body,
     } = one;
     *model == other.model
@@ -262,6 +263,7 @@ fn same_settings(one: &Config, other: &Config) -> bool {
         && *model_roles == other.model_roles
         && *backups == other.backups
         && *reviewer == other.reviewer
+        && *own_summarizer == other.own_summarizer
         && *owner_extra_body == other.owner_extra_body
         && *budgets == other.budgets
         && *tui == other.tui

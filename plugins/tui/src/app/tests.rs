@@ -1362,6 +1362,7 @@ fn a_tail_is_cut_between_characters_rather_than_inside_one() {
 
 fn user_said(text: &str) -> StreamItem {
     event(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("m1".to_owned()),
         content: vec![ContentPart::Text {
@@ -2674,6 +2675,7 @@ fn a_slash_line_is_never_steered() {
 
 fn user_message(text: &str, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("m2".to_owned()),
         content: vec![ContentPart::Text {
@@ -2895,6 +2897,7 @@ fn a_message_that_opens_a_turn_leaves_the_steering_dock_alone() {
 /// first, in the order they were sent, then the words.
 fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("m3".to_owned()),
         content,
@@ -10699,6 +10702,7 @@ fn the_agents_are_asked_for_when_a_line_has_a_name_that_is_not_known() {
 fn the_agents_that_a_message_names_are_marked_in_it() {
     let mut app = app();
     app.apply(event(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from("m_1".to_owned()),
         content: vec![ContentPart::Text {
@@ -10733,6 +10737,7 @@ fn a_command_and_the_message_that_it_is_are_one_line() {
         app.sent_by_command("/goal be good", &"be good".into());
         assert!(app.blocks.is_empty(), "the message is on its way");
         app.apply(event(CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             msg_id: MsgId::from("msg_1"),
             content: vec![ContentPart::Text {
                 text: "be good".to_owned(),

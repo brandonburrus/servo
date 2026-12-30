@@ -5,8 +5,6 @@
   <img src="https://github.com/brandonburrus/servo/raw/HEAD/.github/banner-light.png" alt="Servo — Agentic AI harness designed for simplicity, transparency, and extensibility" width="100%" />
 </picture>
 
-This crate only reserves a name. It has no functionality yet.
-
 ## Install
 
 On macOS or Linux:

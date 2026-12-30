@@ -8,7 +8,7 @@
 use servo_agent_sdk::{ReasoningDelta, TextBlock, TextDelta};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Write as _};
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
@@ -100,6 +100,7 @@ use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{AfterMessage, HookChain, HookText, Verdict};
+use crate::keyed;
 use crate::metering::Meter;
 use crate::names::{self, Elsewhere, FirstNames, Names};
 use crate::outside;
@@ -392,6 +393,20 @@ pub trait Providers: Send + Sync + fmt::Debug {
         Vec::new()
     }
 
+    /// The model of the owner's own that `choice` is. What a project's files say of models has no part in it.
+    fn own_model(
+        &self,
+        choice: &servo_agent_sdk::OwnChoice,
+    ) -> Result<crate::own_model::OwnServed> {
+        let _ = choice;
+        Err(Error::Invalid("this host has no models to ask".to_owned()))
+    }
+
+    /// The Servo home, when the host has one.
+    fn home(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// The context window of the model [`resolve_summarizer`](Self::resolve_summarizer)
     /// asks, in tokens, when it is known.
     fn summarizer_window(&self) -> Option<u64> {
@@ -439,6 +454,8 @@ pub struct SessionRefresh {
     pub commands: Vec<RegisteredCommand>,
     /// Those that the session has only while an automation's run is at work in it.
     pub run_commands: Vec<RegisteredCommand>,
+    /// Those that the session has once they are there.
+    pub later_commands: Vec<RegisteredCommand>,
     /// A dispatcher to adopt when the session had none and now hosts commands.
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
@@ -941,6 +958,8 @@ pub(crate) enum TurnOrigin {
         from: Option<String>,
         /// What they typed, when the message holds more than that.
         typed: Option<Box<str>>,
+        /// What of it came from the keyboard.
+        keyed: Vec<Range<usize>>,
     },
     Developer {
         trigger: Option<WakeTrigger>,
@@ -975,6 +994,13 @@ impl TurnOrigin {
             Self::Developer { .. } | Self::Mail | Self::Retry => None,
         }
     }
+}
+
+/// What a person typed for a message.
+struct Typed {
+    text: String,
+    /// What of it came from the keyboard.
+    keyed: Vec<Range<usize>>,
 }
 
 /// One running conversation.
@@ -3075,6 +3101,7 @@ impl Session {
         if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
             dispatcher.apply_commands(prepared);
             dispatcher.keep_for_runs(&refresh.run_commands);
+            dispatcher.keep_for_later(&refresh.later_commands);
         } else if let Some(dispatcher) = &fresh {
             self.open_dispatcher(dispatcher);
         }
@@ -3349,6 +3376,7 @@ impl Session {
             names: Box::default(),
             from: None,
             typed: None,
+            keyed: Vec::new(),
         };
         self.begin_turn(turn_id, input, attachments, origin, cancel)
             .await
@@ -3375,6 +3403,7 @@ impl Session {
             refused,
             from: message.input.from,
             typed: message.input.typed.map(Into::into),
+            keyed: message.input.keyed,
         };
         self.begin_turn(turn_id, &message.input.text, message.files, origin, cancel)
             .await
@@ -4212,7 +4241,8 @@ impl Session {
     /// only which of the two it was: the model reads both the same way. What comes
     /// back is the text as it was recorded, after redaction.
     ///
-    /// `typed` is what the person typed, which is recorded when it is not the text.
+    /// `typed` is what the person typed, which is recorded when it is not the text, and what
+    /// of it came from the keyboard.
     ///
     /// `attachments` are the stored files that came with it. They go first, ahead
     /// of the text, which is how the model reads them and how an endpoint expects
@@ -4222,13 +4252,17 @@ impl Session {
         &mut self,
         mut text: String,
         attachments: Vec<ContentPart>,
-        typed: Option<String>,
+        typed: Option<Typed>,
         steered: bool,
         sent: Option<Moment>,
         queue_id: Option<QueueId>,
         mut from: Option<String>,
     ) -> String {
-        let typed = typed.map(|typed| self.redaction.redact_text(&typed));
+        let typed = typed.map(|typed| {
+            let logged = self.redaction.redact_text(&typed.text);
+            let keyed = keyed::moved(&typed.text, &logged, &typed.keyed);
+            (logged, keyed)
+        });
         // An agent's messages belong to the work of the session the owner opened, which
         // hears of the ones that are the owner's where they are sent.
         if let Some(sent) = sent
@@ -4248,7 +4282,9 @@ impl Session {
                 pass.name(from);
             }
         }
+        let (typed, keyed) = typed.unzip();
         let typed = typed.filter(|typed| *typed != text);
+        let keyed = keyed.unwrap_or_default();
         let msg_id = MsgId::from(self.mint("msg"));
         let payload = match from {
             Some(from) => {
@@ -4271,6 +4307,7 @@ impl Session {
                     msg_id,
                     content,
                     typed,
+                    keyed,
                     steered,
                     queue_id,
                 }
@@ -4557,7 +4594,10 @@ impl Session {
             self.record_user_message(
                 text,
                 files,
-                Some(input.text),
+                Some(Typed {
+                    text: input.typed.unwrap_or(input.text),
+                    keyed: input.keyed,
+                }),
                 true,
                 sent,
                 queue_id,
@@ -4807,7 +4847,9 @@ impl Session {
             }
 
             // Again before each request: a compaction may have taken out what the model
-            // had been told.
+            // had been told. What came to be there since is told here, after the message
+            // that the owner sent.
+            self.take_in_commands();
             self.settle_prompt(true);
             self.prompt_sent();
             let first = std::mem::take(&mut opening);
@@ -4903,6 +4945,7 @@ impl Session {
                 queue_id,
                 from,
                 typed,
+                keyed,
                 ..
             } => {
                 // A session with no message from a person yet starts its title
@@ -4925,7 +4968,10 @@ impl Session {
                 let text = self.record_user_message(
                     text,
                     attachments,
-                    Some(typed.map_or_else(|| input.to_owned(), Into::into)),
+                    Some(Typed {
+                        text: typed.map_or_else(|| input.to_owned(), Into::into),
+                        keyed,
+                    }),
                     false,
                     sent,
                     queue_id,

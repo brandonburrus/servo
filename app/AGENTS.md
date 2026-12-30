@@ -10,7 +10,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 
 ## Constraints
 
-- **Servo is reached only through `servo rpc`.** Its types come from `clients/typescript`, which `task app:types` writes.
+- **Servo is reached only through `servo rpc`.** Its types are in `page/src/servo-protocol.ts`, which `task app:types` writes.
 - **Nothing in the app sends telemetry or analytics, and the page loads nothing from the network.** The policy in
   `shell/tauri.conf.json` enforces the second. A picture in a reply is a link.
 - **A reply is untrusted text.** `page/src/model/html.ts` lists the HTML tags that are drawn, and only the attributes in
@@ -26,6 +26,6 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - `npm run dev` in `page/` opens it without Servo, and `?settings=<page>` the settings. `?scene=<name>` picks one of `src/host/scene-data.ts`, such as `gfm`.
 - `task mac:test` runs every check. `task mac:build` puts `Servo.app` under `shell/target/release/bundle/macos/`.
 - `task mac:e2e` uses the built page in WebKit on Linux with real clicks and keys, against a real `servo rpc` (`page/e2e/`). A failed test leaves a picture in
-  `page/e2e/failed/`. A bug that the owner found gets a test there. `screens.test.ts` measures whether icons and words in a line are level and whether each button
-  can be clicked: a new screen or menu gets a line in it.
+  `page/e2e/failed/`. A bug that the owner found gets a test there. `screens.test.ts` measures whether icons and words in a line are level, whether buttons side by
+  side have one shape, and whether each button can be clicked: a new screen, menu or dialog gets a line in it.
 - To try a build without your own sessions, start the program inside `Servo.app` with another `HOME`. `open` starts it in yours.

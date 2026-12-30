@@ -303,6 +303,11 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
         expect(it.isPanelOpen).toBe(false);
         await work(it, "Change two files");
         await until("the panel opens", () => it.isPanelOpen);
+        expect(it.panelTab).toBe("Files");
+        it.showPanel(true, "Changes");
+        it.showPanel(false);
+        it.showPanel(true);
+        expect(it.panelTab).toBe("Changes");
         const leave = it.changes.watch();
         await until("both are there", () => it.changes.set?.files.length === 2);
         it.changes.choose("kept.txt");

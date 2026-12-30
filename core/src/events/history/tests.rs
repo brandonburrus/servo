@@ -52,6 +52,7 @@ impl Pair {
     fn turns(&self, turns: std::ops::Range<u64>, size: usize) {
         for turn in turns {
             let said = CommittedPayload::UserMessage {
+                keyed: Vec::new(),
                 typed: None,
                 msg_id: MsgId::from(format!("msg_{turn}")),
                 content: vec![ContentPart::Text {

@@ -121,6 +121,7 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
 
 fn user(msg_id: &str, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {

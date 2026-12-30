@@ -8,13 +8,16 @@ import { useStore } from "../model/store";
 import type icons from "../design/ui.json";
 import { MarkList, Marking, Picture, Tools, countOf } from "./Annotate";
 import { Icon, Ui } from "./icons";
+import { Tabs } from "./Tabs";
 import { zoomAt } from "./zoom";
 import { MenuItem, useMenuKeys } from "./RowMenu";
 
 /** So long after something happened the place of the page can still move, as when the panel slides. */
 const MOVES_FOR = 500;
-/** What covers the page waits at most so long for a picture of it. */
-const PICTURE_WITHIN = 150;
+/** What covers the page waits at most so long for a picture of it. A large page needs a while. */
+const PICTURE_WITHIN = 2000;
+/** So long after its place was given back the page is surely there. */
+const BACK_WITHIN = 250;
 /** Far from any window. A view that is hidden instead can't be drawn. */
 const OUT_OF_SIGHT = -30_000;
 
@@ -33,17 +36,14 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
   return (
     <div className="web">
       {browser.leaves.length > 0 && (
-        <div className="tbs scroll" role="group" aria-label="Pages">
-          {browser.leaves.map((it) => (
-            <span key={it.id} className={`tmt ${it === shown ? "on" : ""}`}>
-              <button type="button" className="tbn" aria-pressed={it === shown} onClick={() => browser.pick(it)}>
-                <Ui of="globe" size={13} color="var(--dim)" /><span className="cut">{spelled(it.name)}</span>
-              </button>
-              <button type="button" className="tbx" aria-label={`Close ${spelled(it.name)}`} onClick={() => browser.close(it)}><Icon of="X" /></button>
-            </span>
-          ))}
+        <Tabs
+          label="Pages" all="All tabs"
+          tabs={browser.leaves.map((it) => ({
+            id: String(it.id), name: it.name, icon: <SiteIcon of={it.tab?.icon ?? null} />, isOn: it === shown, pick: () => browser.pick(it), close: () => browser.close(it),
+          }))}
+        >
           <button type="button" className="ib sm" aria-label="New tab" title="New tab" onClick={() => browser.plus()}><Icon of="PLUS" /></button>
-        </div>
+        </Tabs>
       )}
       <div className="wad">
         <button type="button" className="ib sm" aria-label="Back" title="Back" disabled={!ways.back} onClick={() => void browser.steps("back")}><Icon of="BACK" /></button>
@@ -52,17 +52,12 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
           {isLoading ? <Icon of="SPIN" /> : <Ui of="refresh-cw" size={15} />}
         </button>
         <Address key={shown?.id ?? ""} address={address} icon={!address ? "globe" : browser.sites.own(address) ? "server" : address.startsWith("https:") ? "lock-keyhole" : "globe"} go={(it) => void browser.goes(it)} />
-        {canMark && (tool || !isDriven(at, shown)) && (
-          <button type="button" className={`tx tink wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
-            <Ui of="mouse-pointer-2" size={15} />Annotate
-          </button>
-        )}
         <button type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!shown?.tab} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
       </div>
       <div className="wmid">
         <div className="wview">
           <Page at={at} browser={browser} leaf={shown} isInView={isInView} tool={tool} />
-          {tool ? <Tools browser={browser} tool={tool} /> : <Bar at={at} browser={browser} leaf={shown} />}
+          <Foot at={at} browser={browser} leaf={shown} tool={tool} />
         </div>
         {isWide && at.marks.length > 0 && <MarkList at={at} sent={() => { flipWide(); at.send(); }} />}
       </div>
@@ -122,18 +117,32 @@ function More({ items, close }: { items: [keyof typeof icons, string, () => void
   );
 }
 
-/** What is said under the page, and what can be done about it. The first that holds counts. */
-function Bar({ at, browser, leaf }: { at: Conversation; browser: Browser; leaf: Leaf | null }) {
+/** The row under the page: sharing it, annotating it, and then what is said about it or what it is annotated with. */
+function Foot({ at, browser, leaf, tool }: { at: Conversation; browser: Browser; leaf: Leaf | null; tool: Tool | null }) {
   const it = barOf(at, browser, leaf);
-  if (!it) return null;
+  const canMark = browser.canMark && (tool || !isDriven(at, leaf));
+  if (!it && !canMark) return null;
   return (
-    <div className={`wbar ${it.isNeed ? "need" : ""}`} role="status">
-      {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon === "check" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
-      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{it.says}</span>
-      {it.acts.map(([name, does]) => <button key={name} type="button" className="ch sml" onClick={does}>{name}</button>)}
+    <div className={`wbar ${it?.isNeed && !tool ? "need" : ""}`}>
+      {leaf && isUnseen(leaf) && <button type="button" className="ch sml wshare" onClick={() => browser.share(leaf)}>Share with Servo</button>}
+      {canMark && (
+        <button type="button" className={`ch sml wcm ${tool ? "on" : ""}`} aria-pressed={!!tool} title="Annotate the page  ⇧⌘M" onClick={() => browser.marksWith(tool ? null : "element")}>
+          <Ui of="mouse-pointer-2" size={15} />Annotate
+        </button>
+      )}
+      {tool ? <Tools browser={browser} tool={tool} /> : it && (
+        <>
+          {it.icon === "spin" ? <Icon of="SPIN" /> : it.icon === "check" ? <span style={{ display: "flex", color: "var(--ok)" }}><Icon of="CHECK" /></span> : it.icon && <Ui of={it.icon} size={15} color="var(--need)" />}
+          <span role="status" className={it.isShort ? "wsaid cut" : "wsaid"} title={it.isShort ? it.says : undefined}>{it.says}</span>
+          {it.acts.map(([name, does]) => <button key={name} type="button" className="ch sml" onClick={does}>{name}</button>)}
+        </>
+      )}
     </div>
   );
 }
+
+/** Only the owner sees the tab. */
+const isUnseen = (leaf: Leaf) => !!leaf.tab && !leaf.isShared && !leaf.wish;
 
 /** Servo is at work on the page, so it changes under the pointer. */
 const isDriven = (at: Conversation, leaf: Leaf | null) => at.isWorking && !!leaf?.isShared && !!leaf.tab?.did && leaf.tab.holder === "servo";
@@ -142,15 +151,18 @@ interface Said {
   icon?: keyof typeof icons | "spin" | "check";
   says: string;
   isNeed?: boolean;
+  /** The buttons need the room more, so it is cut where there is too little. */
+  isShort?: boolean;
   acts: [string, () => void][];
 }
 
+/** What is said about the page, and what can be done about it. The first that holds counts. */
 function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | null {
   const { tab } = leaf ?? {};
   if (leaf?.wish) {
     return { icon: "hand", says: spelled(leaf.wish), isNeed: true, acts: [["No", () => browser.refuse(leaf)], ["Take over", () => browser.take(leaf)]] };
   }
-  if (leaf && tab && !leaf.isShared) return { says: "Only you see this tab", acts: [["Share with Servo", () => browser.share(leaf)]] };
+  if (leaf && isUnseen(leaf)) return { says: "Only you see this tab", isShort: true, acts: [] };
   if (leaf && tab?.holder === "owner") {
     return { icon: "hand", says: "You have it. Servo waits, and doesn’t see the page", isNeed: true, acts: [["Give back", () => browser.giveBack(leaf)]] };
   }
@@ -162,46 +174,82 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
   if (leaf && tab?.did) {
     return { ...(at.isWorking ? { icon: "spin" as const } : {}), says: `Servo ${spelled(tab.did).replace(/^\w/, (it) => it.toLowerCase()).replace(/"([^"]*)"/g, "“$1”")}`, acts: [["Take over", () => browser.take(leaf)]] };
   }
-  if (browser.waitsForReload) return { says: "Servo can use the browser here once the session has read its settings again", acts: [["Reload", () => at.run("reload")]] };
   return null;
 }
 
-/** The place of the page. Its view lies over the app, so it goes away while something else is to be seen there. */
+/** What a picture takes from its frame to the screen, since WebKit draws it in a process of its own, in milliseconds. */
+const PAINTS_FOR = 60;
+
+/** Once what was drawn last is on the screen. */
+const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(then, PAINTS_FOR)));
+
+/**
+ * The place of the page. Its view lies over the app, so while something else is to be seen there a picture of
+ * the page is here and the page itself is drawn where nobody sees it. One of the two is always on the screen:
+ * the page goes only once its picture was painted, and the picture only once the page is back. The view is not
+ * hidden for that, because one that is shown again has nothing in it until it is drawn.
+ */
 function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser: Browser; leaf: Leaf | null; isInView: boolean; tool: Tool | null }) {
   const own = useRef<HTMLDivElement>(null);
   const [picture, setPicture] = useState<ImageBitmap | null>(null);
   const hasPage = !!leaf?.view && !!leaf.address && !leaf.hasCrashed && !leaf.problem;
   const view = leaf?.view ?? null;
-  // While the owner marks something, a picture of the page is here and the page is drawn where nobody sees it.
-  const [isAway, setAway] = useState(false);
-  const goes = !!tool && isAway;
-  useEffect(() => setAway(false), [tool === null, leaf, view]);
+  // What is marked on, for a moment longer than the owner marks something.
+  const [marked, setMarked] = useState<{ leaf: Leaf; tool: Tool } | null>(null);
+  const [isDrawn, setDrawn] = useState(false);
+  const marks = !hasPage || !isInView ? null : tool ?? (marked?.leaf === leaf ? marked!.tool : null);
+  useEffect(() => {
+    if (tool && leaf) return setMarked({ leaf, tool });
+    const timer = window.setTimeout(() => setMarked(null), BACK_WITHIN);
+    return () => window.clearTimeout(timer);
+  }, [leaf, tool]);
+  useEffect(() => setDrawn(false), [tool === null, leaf, view]);
+  const goes = !!tool && isDrawn;
+  const wants = useRef({ goes, isInView, hasPage });
+  wants.current = { goes, isInView, hasPage };
+  const looks = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
     if (!leaf || !view) return;
     const div = own.current!;
     let last = "";
-    let isCovered = false;
-    // A view that is hidden can't be drawn, so it goes away only once its picture is there.
-    let isHeld = false;
-    let hold = 0;
-    const lets = () => {
-      window.clearTimeout(hold);
-      isHeld = false;
-      look();
+    let is: "here" | "leaving" | "away" = "here";
+    let turn = 0;
+    let timer = 0;
+    const leaves = (tab: NonNullable<Leaf["tab"]>) => {
+      const mine = (turn += 1);
+      const away = () => {
+        if (mine !== turn || is !== "leaving") return;
+        window.clearTimeout(timer);
+        is = "away";
+        look();
+      };
+      is = "leaving";
+      window.clearTimeout(timer);
+      timer = window.setTimeout(away, PICTURE_WITHIN);
+      void tab.picture().then(createImageBitmap).then((it) => {
+        if (mine !== turn) return it.close();
+        setPicture(it);
+        afterPaint(away);
+      }, away);
+    };
+    const comes = () => {
+      is = "here";
+      const mine = (turn += 1);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => mine === turn && setPicture(null), BACK_WITHIN);
     };
     const look = () => {
+      const { goes, isInView, hasPage } = wants.current;
       const { left: x, top: y, width, height } = div.getBoundingClientRect();
-      const covers = !goes && isInView && hasPage && isUnder(div, x, y, width, height);
-      if (covers && !isCovered && leaf.tab) {
-        isHeld = true;
-        hold = window.setTimeout(lets, PICTURE_WITHIN);
-        void leaf.tab.picture().then(createImageBitmap).then((it) => (isCovered ? setPicture(it) : it.close()), () => {}).then(() => isHeld && lets());
-      }
-      if (!covers && isCovered) setPicture(null);
-      isCovered = covers;
+      const isCovered = !goes && isInView && hasPage && isUnder(div, x, y, width, height);
+      if (isCovered && is === "here" && leaf.tab) leaves(leaf.tab);
+      if (!isCovered && is !== "here") comes();
       const zoom = zoomAt(div);
-      const place = { x: goes ? OUT_OF_SIGHT : x * zoom, y: y * zoom, width: width * zoom, height: height * zoom, is_shown: isInView && hasPage && (!covers || isHeld) && width > 0 && height > 0 };
+      const place = {
+        x: goes || is === "away" ? OUT_OF_SIGHT : x * zoom, y: y * zoom, width: width * zoom, height: height * zoom,
+        is_shown: isInView && hasPage && width > 0 && height > 0,
+      };
       const now = JSON.stringify(place);
       if (now !== last) browser.place(leaf, place);
       last = now;
@@ -216,7 +264,12 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
       until = performance.now() + MOVES_FOR;
       if (!frame) frame = requestAnimationFrame(follows);
     };
+    look();
     stirs();
+    looks.current = () => {
+      look();
+      stirs();
+    };
     const sizes = new ResizeObserver(stirs);
     sizes.observe(div);
     // What opens over it, such as a menu or a dialog, is added to the page or changes a class.
@@ -224,8 +277,9 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
     changes.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "open", "style"] });
     window.addEventListener("resize", stirs);
     return () => {
-      isCovered = isHeld = false;
-      window.clearTimeout(hold);
+      turn += 1;
+      looks.current = () => {};
+      window.clearTimeout(timer);
       cancelAnimationFrame(frame);
       sizes.disconnect();
       changes.disconnect();
@@ -233,11 +287,12 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
       browser.place(leaf, { x: 0, y: 0, width: 800, height: 600, is_shown: false });
       setPicture(null);
     };
-  }, [browser, leaf, view, hasPage, isInView, goes]);
+  }, [browser, leaf, view]);
+  useLayoutEffect(() => looks.current(), [hasPage, isInView, goes]);
 
   return (
     <div ref={own} className="scroll wscr">
-      {hasPage && tool && isInView ? <Marking key={leaf!.id} at={at} browser={browser} leaf={leaf!} tool={tool} isReady={() => setAway(true)} />
+      {marks ? <Marking key={leaf!.id} at={at} browser={browser} leaf={leaf!} tool={marks} isReady={() => afterPaint(() => setDrawn(true))} />
       : hasPage ? picture && <Picture of={picture} />
       : leaf?.hasCrashed ? <Says text="This page crashed" act="Load it again" press={() => void browser.steps("reload")} />
       : leaf?.problem ? <Says text={spelled(leaf.problem)} {...(leaf.address ? { act: "Try again", press: () => void browser.goes(leaf.address) } : {})} />
@@ -262,6 +317,19 @@ const Says = ({ text, act, press }: { text: string; act?: string; press?: () => 
     {act && <button type="button" className="ch sml" onClick={press}>{act}</button>}
   </div>
 );
+
+/** The icon that a site gives itself, or a globe. */
+function SiteIcon({ of }: { of: Blob | null }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const made = of && URL.createObjectURL(of);
+    setUrl(made);
+    return () => {
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [of]);
+  return url ? <img className="wfav" src={url} alt="" onError={() => setUrl(null)} /> : <Ui of="globe" size={13} color="var(--dim)" />;
+}
 
 /** What there is to open. */
 function Start({ browser }: { browser: Browser }) {

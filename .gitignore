@@ -12,9 +12,6 @@ evals/benchmark/results/*
 testing/e2e/target/
 testing/e2e/scenarios/.tmp/
 
-# Swift build output
-clients/swift/.build/
-
 # docs site build output
 docs/node_modules/
 docs/dist/

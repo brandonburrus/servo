@@ -274,6 +274,8 @@ pub struct Dispatcher {
     commands: Mutex<Vec<String>>,
     /// What it hosts besides while an automation's run is at work in the session.
     for_runs: Mutex<ForRuns>,
+    /// The commands that come and go. Those that are not there yet are not hosted.
+    changing: Mutex<CommandTable>,
     /// The name [`Dispatcher::link_program`] put beside the shims.
     program: OnceLock<String>,
     /// The live command table, replaceable on reload.
@@ -651,6 +653,7 @@ impl Dispatcher {
             session_id,
             commands: Mutex::new(commands),
             for_runs: Mutex::default(),
+            changing: Mutex::default(),
             program: OnceLock::new(),
             table,
             gate,
@@ -877,6 +880,47 @@ impl Dispatcher {
         if lent {
             self.lend();
         }
+    }
+
+    /// Set aside the commands that the session is to have once they are
+    /// [`available`](Command::available).
+    pub fn keep_for_later(&self, commands: &[RegisteredCommand]) {
+        *self.changing() = command_table(commands);
+    }
+
+    /// Host those of the commands that come and go which are there by now, and say of each
+    /// one whether it is. One that is gone stays hosted, to say so itself when it is run.
+    pub(crate) fn take_in(&self) -> Vec<(CommandSpec, bool)> {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changing = self.changing();
+        let mut came = Vec::new();
+        {
+            let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+            for (name, command) in table.iter().filter(|(_, (_, it))| !it.available()) {
+                changing.insert(name.clone(), command.clone());
+            }
+            for (name, command) in changing.iter().filter(|(_, (_, it))| it.available()) {
+                if !table.contains_key(name) {
+                    table.insert(name.clone(), command.clone());
+                    came.push(name.clone());
+                }
+            }
+        }
+        if !came.is_empty() {
+            let mut hosted = self.commands();
+            hosted.append(&mut came);
+            hosted.sort();
+            self.shim(&hosted);
+            *self.commands.lock().unwrap_or_else(PoisonError::into_inner) = hosted;
+        }
+        let changing = changing.values();
+        changing
+            .map(|(spec, command)| (spec.clone(), command.available()))
+            .collect()
+    }
+
+    fn changing(&self) -> std::sync::MutexGuard<'_, CommandTable> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Host the commands that are for runs until [`end_loan`](Self::end_loan), and give back

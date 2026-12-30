@@ -1,0 +1,607 @@
+//! A project whose sessions, memories, and model are what a test says, and an owner in front
+//! of a screen.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use jiff::Timestamp;
+use serde_json::Value;
+use servo_agent_sdk::host::SessionState;
+use servo_agent_sdk::{
+    ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, ConfigApply, ConfigChange, ConfigEntry,
+    Error, EventStream, FrontendServices, Input, KeptMemory, Memories, MemoryBy, MemoryEdit,
+    MemoryHandle, MemoryMade, MemoryProblem, MemoryStore, ModelInfo, ModelOffers, ModelPick,
+    ModelRef, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page, PageAct,
+    PageAnswer, PageContent, PagePart, PageQuestion, PastCommand, PastPart, PastSession,
+    PastSessions, PastText, PastWhat, PastWords, PickItem, ReplyEnd, Result, SessionCtx,
+    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions,
+    Spawned, SwitchTo, Switched, Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome, WorkOrigin,
+};
+
+use crate::kept::{Kept, now};
+use crate::pass::{Hub, Reflection};
+use crate::settings::Settings;
+
+pub(crate) const HOUR: i64 = 60 * 60;
+
+/// The notes, and every edit that was asked for.
+#[derive(Default)]
+pub(crate) struct Notes {
+    pub(crate) there: Mutex<Memories>,
+    pub(crate) edits: Mutex<Vec<MemoryEdit>>,
+    /// What becomes of the next edits. Without one an edit is made, or waits when it says why.
+    pub(crate) next: Mutex<VecDeque<std::result::Result<MemoryMade, MemoryProblem>>>,
+    pub(crate) undone: Mutex<Vec<String>>,
+    pub(crate) broken: AtomicBool,
+}
+
+#[async_trait]
+impl MemoryStore for Notes {
+    async fn read(&self) -> std::result::Result<Memories, MemoryProblem> {
+        match self.broken.load(Ordering::SeqCst) {
+            true => Err(MemoryProblem::Unreadable("no such folder".to_owned())),
+            false => Ok(self.there.lock().unwrap().clone()),
+        }
+    }
+
+    async fn edit(&self, edit: MemoryEdit) -> std::result::Result<MemoryMade, MemoryProblem> {
+        let waits = edit.waits.is_some();
+        self.edits.lock().unwrap().push(edit);
+        self.next
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(match waits {
+                true => Ok(MemoryMade::Waits),
+                false => Ok(MemoryMade::Made),
+            })
+    }
+
+    async fn undo(&self, name: &str) -> std::result::Result<(), MemoryProblem> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(MemoryProblem::Changed);
+        }
+        self.undone.lock().unwrap().push(name.to_owned());
+        Ok(())
+    }
+}
+
+/// The model that reads. A request and its answer cost what `price` says, or nothing is known.
+#[derive(Default)]
+pub(crate) struct Reader {
+    pub(crate) answers: Mutex<VecDeque<Result<OwnReply>>>,
+    pub(crate) asked: Mutex<Vec<OwnRequest>>,
+    pub(crate) price: Mutex<Option<u64>>,
+    /// Which model each session was to be read by.
+    pub(crate) chosen: Mutex<Vec<OwnChoice>>,
+}
+
+struct Asked(Arc<Reader>, ModelRef);
+
+#[async_trait]
+impl OwnModel for Asked {
+    fn model(&self) -> ModelRef {
+        self.1.clone()
+    }
+
+    fn context_window(&self) -> Option<u64> {
+        Some(200_000)
+    }
+
+    fn most(&self, _: &OwnRequest) -> Option<u64> {
+        *self.0.price.lock().unwrap()
+    }
+
+    async fn ask(&self, request: OwnRequest) -> Result<OwnReply> {
+        self.0.asked.lock().unwrap().push(request);
+        let answer = self.0.answers.lock().unwrap().pop_front();
+        answer.unwrap_or_else(|| Err(Error::Other("the provider is down".to_owned())))
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Past {
+    pub(crate) list: Mutex<Vec<PastSession>>,
+    pub(crate) texts: Mutex<HashMap<String, PastText>>,
+    pub(crate) read: Mutex<Vec<String>>,
+}
+
+struct Shares(Arc<Past>);
+
+#[async_trait]
+impl PastSessions for Shares {
+    async fn list(&self) -> Result<Vec<PastSession>> {
+        Ok(self.0.list.lock().unwrap().clone())
+    }
+
+    async fn read(&self, id: &SessionId) -> Result<PastText> {
+        self.0.read.lock().unwrap().push(id.to_string());
+        let texts = self.0.texts.lock().unwrap();
+        let text = texts.get(id.as_str()).cloned();
+        text.ok_or_else(|| Error::Other("its log is damaged".to_owned()))
+    }
+}
+
+pub(crate) struct Session {
+    pub(crate) reader: Arc<Reader>,
+    pub(crate) past: Arc<Past>,
+    pub(crate) origin: Mutex<WorkOrigin>,
+    pub(crate) busy: AtomicBool,
+    ctx: OnceLock<SessionCtx>,
+}
+
+impl SessionRef for Session {
+    fn id(&self) -> SessionId {
+        SessionId::from("ses_now")
+    }
+
+    fn depth(&self) -> u8 {
+        0
+    }
+
+    fn dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn cwd(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn redact_text(&self, text: &str) -> String {
+        text.replace("hunter2", "[redacted]")
+    }
+
+    fn hooks_active(&self, _: &str) -> bool {
+        true
+    }
+}
+
+fn not_here<T>() -> Result<T> {
+    Err(Error::Invalid("not here".to_owned()))
+}
+
+#[async_trait]
+impl SessionOps for Session {
+    async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
+        not_here()
+    }
+
+    fn plugin_ctx(&self, _: &str) -> Option<SessionCtx> {
+        self.ctx.get().cloned()
+    }
+
+    fn work_origin(&self) -> Option<WorkOrigin> {
+        Some(*self.origin.lock().unwrap())
+    }
+
+    fn own_model(&self, choice: &OwnChoice) -> Result<Arc<dyn OwnModel>> {
+        self.reader.chosen.lock().unwrap().push(choice.clone());
+        let model = match choice {
+            OwnChoice::Named(name) if name.starts_with("gone/") => {
+                return Err(Error::Invalid("no provider is called gone".to_owned()));
+            }
+            OwnChoice::Named(name) => {
+                let (provider, model) = name.split_once('/').unwrap_or_default();
+                ModelRef::new(provider, model)
+            }
+            OwnChoice::Beside(model) => ModelRef::new(&model.provider, "small"),
+            _ => unreachable!("reflection asks for no other"),
+        };
+        Ok(Arc::new(Asked(Arc::clone(&self.reader), model)))
+    }
+
+    fn past_sessions(&self) -> Result<Arc<dyn PastSessions>> {
+        Ok(Arc::new(Shares(Arc::clone(&self.past))))
+    }
+}
+
+#[async_trait]
+impl SessionDriver for Session {
+    async fn ask(&self, _: &str) -> Result<String> {
+        not_here()
+    }
+
+    async fn send(&self, _: Input) -> Result<TurnId> {
+        not_here()
+    }
+
+    async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
+        not_here()
+    }
+
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        not_here()
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        not_here()
+    }
+
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        not_here()
+    }
+
+    async fn set_model(&self, _: &str) -> Result<ModelInfo> {
+        not_here()
+    }
+
+    async fn models(&self, _: bool) -> Result<ModelOffers> {
+        Ok(ModelOffers::default())
+    }
+
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        match self.busy.load(Ordering::SeqCst) {
+            true => Ok(ConfigApplied::AfterTurn),
+            false => Err(Error::Other("it does not load".to_owned())),
+        }
+    }
+}
+
+pub(crate) struct World {
+    pub(crate) home: tempfile::TempDir,
+    pub(crate) notes: Arc<Notes>,
+    pub(crate) session: Arc<Session>,
+    pub(crate) reflection: Arc<Reflection>,
+    state: SessionState,
+}
+
+pub(crate) fn settings() -> Settings {
+    Settings {
+        auto: true,
+        model: None,
+        every: Duration::from_secs(30 * 60),
+        idle: Duration::from_secs(3 * 60 * 60),
+        day_micros: 1_000_000,
+    }
+}
+
+impl World {
+    pub(crate) fn new() -> Self {
+        Self::with(settings())
+    }
+
+    pub(crate) fn with(settings: Settings) -> Self {
+        let home = tempfile::tempdir().expect("a folder");
+        let notes = Arc::new(Notes::default());
+        let reader = Reader::default();
+        *reader.price.lock().unwrap() = Some(1_000);
+        let session = Arc::new(Session {
+            reader: Arc::new(reader),
+            past: Arc::default(),
+            origin: Mutex::new(WorkOrigin::Owner),
+            busy: AtomicBool::new(true),
+            ctx: OnceLock::new(),
+        });
+        let reflection = Arc::new(Reflection {
+            kept: Kept::new(home.path()),
+            project: "/work/shop".to_owned(),
+            settings,
+            memories: MemoryHandle::of(notes.clone()),
+            hub: Arc::<Hub>::default(),
+        });
+        let state = SessionState::new();
+        state.set_session_handle(Some(session.clone()));
+        let ctx = state.ctx(&SessionId::from("ses_now"), home.path(), crate::ID);
+        let _ = session.ctx.set(ctx);
+        Self {
+            home,
+            notes,
+            session,
+            reflection,
+            state,
+        }
+    }
+
+    /// The same with other settings, as after a reload.
+    pub(crate) fn set(&self, settings: Settings) -> Arc<Reflection> {
+        Arc::new(Reflection {
+            kept: self.reflection.kept.clone(),
+            project: self.reflection.project.clone(),
+            settings,
+            memories: self.reflection.memories.clone(),
+            hub: Arc::clone(&self.reflection.hub),
+        })
+    }
+
+    pub(crate) fn ctx(&self) -> SessionCtx {
+        self.session.plugin_ctx(crate::ID).expect("a context")
+    }
+
+    pub(crate) fn end(&self) {
+        self.state.set_session_handle(None);
+    }
+
+    pub(crate) fn handle(&self) -> Arc<dyn SessionHandle> {
+        self.session.clone()
+    }
+
+    /// Have a session `id` that was last used `ago` seconds ago and holds `parts`.
+    pub(crate) fn had(&self, id: &str, ago: i64, parts: Vec<PastPart>) -> PastSession {
+        let dir = self.home.path().join("sessions").join(id);
+        std::fs::create_dir_all(dir).expect("a folder");
+        let used = Timestamp::from_second(now() - ago).expect("a time");
+        let title = Some(format!("Work on {id}"));
+        let session = PastSession::new(SessionId::from(id), title, used.to_string())
+            .with_model(Some(ModelRef::new("anthropic", "big")));
+        let mut list = self.session.past.list.lock().unwrap();
+        list.retain(|it| it.id != session.id);
+        list.push(session.clone());
+        list.sort_by(|one, other| other.updated_at.cmp(&one.updated_at));
+        let until = parts.last().map_or(0, |part| part.seq);
+        let text = PastText::new(parts, until);
+        let mut texts = self.session.past.texts.lock().unwrap();
+        texts.insert(id.to_owned(), text);
+        session
+    }
+
+    /// Have the model give `answer` to one request, which costs 400 millionths.
+    pub(crate) fn says(&self, answer: &Value) {
+        self.answers(OwnReply::new(answer.to_string(), ReplyEnd::Complete));
+    }
+
+    pub(crate) fn answers(&self, reply: OwnReply) {
+        let reply = reply.with_cost_micros(Some(400));
+        let mut answers = self.session.reader.answers.lock().unwrap();
+        answers.push_back(Ok(reply));
+    }
+
+    pub(crate) fn asked(&self) -> Vec<OwnRequest> {
+        self.session.reader.asked.lock().unwrap().clone()
+    }
+
+    pub(crate) fn edits(&self) -> Vec<MemoryEdit> {
+        self.notes.edits.lock().unwrap().clone()
+    }
+
+    pub(crate) fn note(&self, name: &str, about: &str, by: MemoryBy) {
+        let note = KeptMemory::new(name, about, by, "digest");
+        self.notes.there.lock().unwrap().notes.push(note);
+    }
+
+    pub(crate) async fn round(&self) -> Option<String> {
+        self.reflection.round(self.session.as_ref()).await
+    }
+}
+
+/// What the owner typed by hand.
+pub(crate) fn typed(seq: u64, text: &str) -> PastPart {
+    let words = PastWords::new(text, std::iter::once(0..text.len()).collect());
+    PastPart::new(seq, PastWhat::Owner(words))
+}
+
+pub(crate) fn pasted(seq: u64, text: &str) -> PastPart {
+    PastPart::new(seq, PastWhat::Owner(PastWords::new(text, Vec::new())))
+}
+
+pub(crate) fn ran(seq: u64, line: &str, passed: bool) -> PastPart {
+    let command = PastCommand::new(line, Some(passed));
+    PastPart::new(seq, PastWhat::Command(command))
+}
+
+pub(crate) fn replied(seq: u64, text: &str) -> PastPart {
+    PastPart::new(seq, PastWhat::Model(text.to_owned()))
+}
+
+/// What the owner does on pages, in order.
+pub(crate) enum Does {
+    Act(&'static str, &'static str),
+    /// Choose by the place.
+    Picks(usize),
+    Types(&'static str),
+    Back,
+}
+
+#[derive(Default)]
+pub(crate) struct Shown {
+    pub(crate) pages: Mutex<Vec<Page>>,
+    pub(crate) questions: Mutex<Vec<PageQuestion>>,
+    pub(crate) told: Mutex<Vec<String>>,
+    does: Mutex<VecDeque<Does>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Screen {
+    pub(crate) said: Mutex<Vec<String>>,
+    pub(crate) shown: Arc<Shown>,
+    /// What was set, and what was unset with no value.
+    pub(crate) set: Arc<Set>,
+    pub(crate) picks: Mutex<Option<ModelPick>>,
+    pub(crate) went: Mutex<Vec<String>>,
+    /// Whether it can show no page.
+    pub(crate) plain: bool,
+}
+
+impl Screen {
+    pub(crate) fn doing(does: impl IntoIterator<Item = Does>) -> Self {
+        let screen = Self::default();
+        *screen.shown.does.lock().unwrap() = does.into_iter().collect();
+        screen
+    }
+
+    pub(crate) fn told(&self) -> Vec<String> {
+        self.shown.told.lock().unwrap().clone()
+    }
+
+    /// The last page that was shown.
+    pub(crate) fn page(&self) -> String {
+        drawn(self.shown.pages.lock().unwrap().last().expect("a page"))
+    }
+}
+
+/// `parts` as text, a line for each.
+pub(crate) fn lines(parts: Vec<PagePart>) -> Vec<String> {
+    let line = |part| match part {
+        PagePart::Text { text, .. } | PagePart::Note { text } => text,
+        PagePart::Heading { text, .. } => format!("# {text}"),
+        PagePart::Field { name, value, .. } => format!("{name}: {value}"),
+        PagePart::Spans { spans } => spans.into_iter().map(|span| span.text).collect(),
+        other => panic!("{other:?}"),
+    };
+    parts.into_iter().map(line).collect()
+}
+
+/// The rows of a page with their last cell, or what it says without any.
+pub(crate) fn drawn(page: &Page) -> String {
+    let PageContent::Browser { browser, .. } = &page.content else {
+        panic!("only rows are shown");
+    };
+    if browser.rows.is_empty() {
+        return lines(browser.empty.clone()).join("\n");
+    }
+    let rows = browser.rows.iter().map(|row| match row.cells.last() {
+        Some(cell) => format!("- {}: {}", row.text, cell.text),
+        None => row.text.clone(),
+    });
+    rows.collect::<Vec<_>>().join("\n")
+}
+
+struct Up(Arc<Shown>);
+
+#[async_trait]
+impl OpenPage for Up {
+    async fn next(&self) -> Option<PageAct> {
+        let does = self.0.does.lock().unwrap().pop_front();
+        match does? {
+            Does::Act(action, row) => Some(PageAct::new(action, vec![row.to_owned()])),
+            Does::Back => None,
+            _ => panic!("nothing was asked"),
+        }
+    }
+
+    async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
+        self.0.questions.lock().unwrap().push(question);
+        let does = self.0.does.lock().unwrap().pop_front();
+        match does {
+            Some(Does::Picks(at)) => Some(PageAnswer::Chosen(at)),
+            Some(Does::Types(text)) => Some(PageAnswer::Typed(text.to_owned())),
+            Some(Does::Back) => None,
+            _ => panic!("it was asked"),
+        }
+    }
+
+    fn show(&self, page: Page) {
+        self.0.pages.lock().unwrap().push(page);
+    }
+
+    fn say(&self, text: &str) {
+        self.0.told.lock().unwrap().push(text.to_owned());
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Set {
+    pub(crate) keys: Mutex<Vec<(String, Option<String>)>>,
+    pub(crate) refuses: AtomicBool,
+}
+
+impl Set {
+    fn put(&self, key: &str, value: Option<&str>) -> Result<ConfigChange> {
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err(Error::Other("the disk is full".to_owned()));
+        }
+        let value = value.map(str::to_owned);
+        self.keys.lock().unwrap().push((key.to_owned(), value));
+        Ok(ConfigChange::new(key, ConfigApply::Reload))
+    }
+}
+
+#[async_trait]
+impl ThemeAdmin for Set {
+    async fn themes(&self) -> Result<ThemeList> {
+        not_here()
+    }
+
+    async fn theme(&self, _: &str) -> Result<Theme> {
+        not_here()
+    }
+}
+
+#[async_trait]
+impl ConfigAdmin for Set {
+    async fn config_list(&self) -> Result<Vec<ConfigEntry>> {
+        Ok(Vec::new())
+    }
+
+    async fn config_get(&self, _: &str) -> Result<Option<Value>> {
+        Ok(None)
+    }
+
+    async fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
+        self.put(key, Some(value))
+    }
+
+    async fn config_unset(&self, key: &str) -> Result<ConfigChange> {
+        self.put(key, None)
+    }
+
+    async fn config_set_for_session(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        key: &str,
+        value: &str,
+    ) -> Result<ConfigChange> {
+        self.put(key, Some(value))
+    }
+
+    async fn config_unset_for_session(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        key: &str,
+    ) -> Result<ConfigChange> {
+        self.put(key, None)
+    }
+}
+
+#[async_trait]
+impl FrontendServices for Screen {
+    fn print(&self, markdown: &str) {
+        self.said.lock().unwrap().push(markdown.to_owned());
+    }
+
+    fn notice(&self, _: NoticeKind, message: &str) {
+        self.print(message);
+    }
+
+    async fn ask(&self, _: &str) -> Result<String> {
+        not_here()
+    }
+
+    async fn pick(&self, _: &str, _: Vec<PickItem>) -> Result<Option<usize>> {
+        not_here()
+    }
+
+    async fn pick_model(&self, _: ModelOffers) -> Result<Option<ModelPick>> {
+        Ok(self.picks.lock().unwrap().take())
+    }
+
+    async fn open_page(&self, page: Page) -> Result<Box<dyn OpenPage>> {
+        if self.plain {
+            return not_here();
+        }
+        self.shown.pages.lock().unwrap().push(page);
+        Ok(Box::new(Up(Arc::clone(&self.shown))))
+    }
+
+    fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
+        Some(self.set.clone())
+    }
+
+    fn sessions(&self) -> Arc<dyn Sessions> {
+        unreachable!("nothing asks for the sessions")
+    }
+
+    async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
+        self.went.lock().unwrap().push(format!("{to:?}"));
+        not_here()
+    }
+
+    fn slash_docs(&self) -> Vec<CommandDoc> {
+        Vec::new()
+    }
+
+    fn quit(&self) {}
+}

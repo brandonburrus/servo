@@ -1733,6 +1733,11 @@ event_payload! {
         /// that is all the content is, or nobody typed it.
         @serde(default, skip_serializing_if = "Option::is_none")
         typed: Option<String>,
+        /// Which bytes of `typed`, or of the text when that is absent, came from the owner's
+        /// keyboard or from Servo's own voice input. Absent for a message of a program and in
+        /// a log from before this was kept, and then nothing says that the words are theirs.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        keyed: Vec<Range<usize>>,
         /// Delivered into a turn that was already running, rather than opening
         /// one. Absent for the message that starts a turn, so a log written before
         /// steering existed reads as it always did.
@@ -1781,6 +1786,9 @@ event_payload! {
         /// `user.message` holds it.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         expand: Vec<Range<usize>>,
+        /// What came from the keyboard, as in `user.message`.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        keyed: Vec<Range<usize>>,
         /// Lines of files that the person selected, redacted.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         excerpts: Vec<Excerpt>,
@@ -2360,6 +2368,9 @@ event_payload! {
         /// Why it was refused, in the words of whoever refused it.
         @serde(default, skip_serializing_if = "Option::is_none")
         reason: Option<String>,
+        /// Which bytes of `reason` came from the owner's keyboard, as in `user.message`.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        keyed: Vec<Range<usize>>,
     },
     /// The owner allowed something for the rest of this session.
     PermissionRemembered("permission.remembered") {

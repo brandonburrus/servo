@@ -28,7 +28,7 @@ The owner approved the command, its methods, and the form of a block, as below. 
 
 ## What is built
 
-All of this page, unless a line says otherwise. Swift and TypeScript types are generated from it. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
+All of this page, unless a line says otherwise. TypeScript types are generated from it. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`.
 
 ## The process
@@ -82,13 +82,12 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 - **`leave` and `stop` are not passed on.** They are `sessions.close` and `sessions.stop`.
 - **An error** has the envelope of the session connection. Its `code` is one of that session's, or
   `not_open`, `too_many`, `needs_changed`, `not_available`, `not_found`, `denied`, `untrusted`, `changed`, `busy`, or `exists`.
-- **The types for other languages are generated** from the schemas that the SDK's tests hold to the code:
-  a Swift package in `clients/swift` and one TypeScript file in `clients/typescript`. `task app:types` writes both with
-  `scripts/app-types.py`, and `Lint` fails when they are stale. The schemas say which side sends each method. An event, a block,
-  or any other form is named after its own type and the word that tells it apart, such as `BlockTurnEnd`, and `Servo.Block.Content.turnEnd` in Swift.
-- **What is newer than an app is kept, not refused**: a word, a form, or a method that it doesn't know. In Swift that is the case
-  `newer`, with what was sent. TypeScript has no value for it, so a `switch` needs a `default`. An app ignores a new field. A block of a new kind still has its `text`.
-- **An answer is read once.** It doesn't say what it answers, so in Swift the app gives the decoder the type that belongs to each number (`ReplyTypes`).
+- **The types for TypeScript are generated** from the schemas that the SDK's tests hold to the code, into one file of the
+  [Mac app](mac-app.md), `app/page/src/servo-protocol.ts`. `task app:types` writes it with
+  `scripts/app-types.py`, and `Lint` fails when it is stale. The schemas say which side sends each method. An event, a block,
+  or any other form is named after its own type and the word that tells it apart, such as `BlockTurnEnd`.
+- **An app does not refuse what is newer than it**: a word, a form, or a method that it doesn't know. The types have
+  no value for it, so a `switch` needs a `default`. An app ignores a new field. A block of a new kind still has its `text`.
 
 ### About sessions
 
@@ -191,7 +190,7 @@ A workspace is such a `root` with what the owner calls it.
 | Method | Params | Answer |
 |---|---|---|
 | `workspaces.list` | none | Each project of a stored session, and each that was named or made, the last used first: `root`, `name`, `icon`, `color`, `trusted`, and `missing` when the folder is gone. `warnings` says why the names could not be read |
-| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. An empty string goes back to the default, and what is left out stays | `{}` |
+| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. An empty string goes back to the default, and what is left out stays. The project is one of the list, or a folder that this connection opened with `folders.open` | `{}` |
 | `workspaces.create` | `path`, `name?`, and `git` | `root` |
 
 - **`trusted` says that the main checkout has a grant**, not that nothing changed there since, which would take a walk
@@ -235,7 +234,7 @@ because nothing of the project runs or reaches a model.
 | `folders.open` | `path`, which the owner chose in the app | `root`, good for the calls below in this process |
 | `folders.trust` | `path`, and the owner's `answer` to what the call before asked | `needs`, as [`sessions.open`](#about-sessions) has it for `trust`. Without it, a session there does not ask. It opens none, so the [first start](mac-app.md#how-it-looks-and-moves) can ask before there is a model |
 | `files.list` | `root`, `path?`, `after?` | One folder's `entries`, at most 1,000, folders first, and `more`. Each has `name`, `kind` (`file`, `folder`, or `link`), `bytes`, and `ignored` or `denied` when it is. `after` is the name that the last page ended with |
-| `files.find` | `root`, `text` | At most 100 `paths` that match, best first, without hidden and ignored ones |
+| `files.find` | `root`, `text`, `by_name?`, `ignored?` | At most 100 `paths` that match, best first, without hidden and ignored ones. With `by_name` they are files alone, hidden ones too, and a match in the name comes before one in the folders. With `ignored` what git ignores comes after the rest, and is named in `ignored` again |
 | `files.attach` | `folder`, `path` | A file for a message, as `name`, `path`, and the `content` that `files.read` has. The path is absolute, begins with `~/`, or starts at `folder`, where the session works or would. It answers for any file that its owner names, since the app is theirs, but not for one that [may not be read](terminal-attachments.md#which-paths-may-be-read), and it opens nothing else to the app. A text from outside the folder goes with a message as [lines](terminal-attachments.md#lines-of-a-file), because a session reads none from there. `path` is from the folder on when the file is in it |
 | `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
 | `files.write` | `root`, `path`, `text` of at most 4 MiB, `sha256?` | Saves what the owner edited and answers its new `sha256`. The one given is that of the text that was edited: when the file has another by now, it stays as it is and the answer is `changed`. Without one there may be no file yet. The whole text takes the place of the file at once, with the same permissions |
@@ -535,8 +534,6 @@ The [canvases](canvases.md#how-it-fits-together) add calls of their own to the s
 | `sessions.read` of the newest 200 blocks of 10,000 messages, first time | p95 at most 300 ms | Criterion bench |
 | `sessions.open` of the same session, its host started | p95 at most 600 ms | End-to-end test |
 | Added to each piece of a reply, against the session connection alone | p95 at most 2 ms | Criterion bench |
-| A piece of a reply, read by an app in Swift | p95 at most 200 µs | `task app:speed` |
-| A page of 200 blocks, read by an app in Swift | p95 at most 50 ms | `task app:speed` |
 | Memory with 10 sessions open and no app that lags | At most 60 MB, the hosts left out. A slow app adds up to 8 MiB in all, and past that no host is read | End-to-end test |
 
 Measured so far, with the benches in `core/benches/sessions.rs`: listing stored sessions (`sessions/5k_list`), and reading one.
@@ -546,7 +543,7 @@ process that lists again keeps an index in memory and reads only the sessions wh
 sessions took 132 ms, neither is measured yet.
 
 `servo rpc` answers `hello` about 10 ms after it is started, in a debug build on Linux. A piece of a reply takes 79 µs through it and 63 µs
-without it (`connection/piece_passed_on` and `connection/piece` in `core/benches/connection.rs`), so it adds 16 µs. In Swift 6.2 on Linux, an app reads a piece of a reply in 8 µs and a page of 200 blocks (151 KB) in 5 ms, so JSON is not what an app waits for.
+without it (`connection/piece_passed_on` and `connection/piece` in `core/benches/connection.rs`), so it adds 16 µs.
 The other rows are not measured yet.
 
 ## Testing
@@ -567,7 +564,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Pull requests | Each `why`; more than 100 open; one with no checks, 300 files, and a comment on a line that is gone; a number that does not exist; neither call sends a request that writes |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
 | Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |
-| Types | `task app:test`: a sample of every form of every type, full and with only what is required, read and written again in Swift and checked by TypeScript; a recorded conversation (`core/tests/fixtures/app/`) in both; a word, form, field, and method from a newer Servo |
+| Types | `task app:test`: a sample of every form of every type, full and with only what is required, and a recorded conversation (`core/tests/fixtures/app/`), checked by TypeScript |
 | Limits | The 65th session; the 17th call, and an interrupt after it; a line of more than 1 MiB; a slow reader |
 
 ## Decisions

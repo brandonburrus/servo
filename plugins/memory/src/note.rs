@@ -23,7 +23,8 @@ pub(crate) enum By {
 }
 
 impl By {
-    fn word(self) -> &'static str {
+    /// How it is written in a file.
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Owner => "owner",
             Self::Model => "model",
@@ -36,7 +37,7 @@ impl By {
         match self {
             Self::Owner => "the user",
             Self::Model => "the model",
-            Self::Reflection => "reflection",
+            Self::Reflection => "Reflection",
         }
     }
 }

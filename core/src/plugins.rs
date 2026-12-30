@@ -229,10 +229,12 @@ impl PluginSet {
         let mut contributions = Contributions::default();
         let secrets = servo_agent_sdk::SecretsSlot::new();
         let github = servo_agent_sdk::GitHubHandle::default();
+        let memories = servo_agent_sdk::MemoryHandle::default();
         let host = host
             .clone()
             .with_secrets(secrets.handle())
-            .with_github(github.clone());
+            .with_github(github.clone())
+            .with_memories(memories.clone());
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
                 if !runnable && owns_frontend(plugin.as_ref(), manifest).await {
@@ -288,6 +290,7 @@ impl PluginSet {
                 .map(|registered| registered.item_arc()),
         );
         github.provide(contributions.github_reader());
+        memories.provide(contributions.memory_store());
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
         warnings.extend(contributions.warnings().iter().map(|warning| {
@@ -614,7 +617,8 @@ impl PluginSet {
     ///
     /// An owner-only command is absent when no person is attached to answer its
     /// questions: a surface without an owner can neither run it nor wait on it. One that is
-    /// only for a run of an `automation` is absent anywhere else.
+    /// only for a run of an `automation` is absent anywhere else, and one that cannot be
+    /// used now is absent too.
     #[must_use]
     pub fn index_for(&self, owner: bool, automation: bool) -> Vec<IndexEntry> {
         let mut entries: Vec<(i32, IndexEntry)> = self
@@ -623,7 +627,7 @@ impl PluginSet {
             .iter()
             .filter(|registered| owner || !registered.requires_owner())
             .filter(|registered| automation || !registered.automation_only())
-            .filter(|registered| !registered.spec().unlisted)
+            .filter(|registered| !registered.spec().unlisted && registered.available())
             .map(|registered| {
                 let spec = registered.spec();
                 let summary = spec.one_line_summary();

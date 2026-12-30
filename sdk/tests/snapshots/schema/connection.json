@@ -1837,19 +1837,6 @@
       ],
       "type": "object"
     },
-    "BrowserOffered": {
-      "description": "The answer to an [`OfferBrowser`].",
-      "properties": {
-        "waits_for_reload": {
-          "description": "The session was started without one, so the model has the command only once the session\nloads its settings again.",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "waits_for_reload"
-      ],
-      "type": "object"
-    },
     "BrowserRow": {
       "description": "One row.",
       "properties": {
@@ -4400,6 +4387,13 @@
               },
               "type": "array"
             },
+            "keyed": {
+              "description": "Which bytes of `typed`, or of the text when that is absent, came from the owner's\nkeyboard or from Servo's own voice input. Absent for a message of a program and in\na log from before this was kept, and then nothing says that the words are theirs.",
+              "items": {
+                "$ref": "#/$defs/Range_of_uint"
+              },
+              "type": "array"
+            },
             "msg_id": {
               "$ref": "#/$defs/MsgId"
             },
@@ -4521,6 +4515,13 @@
             "front": {
               "description": "It went ahead of the turns that waited, rather than behind them.",
               "type": "boolean"
+            },
+            "keyed": {
+              "description": "What came from the keyboard, as in `user.message`.",
+              "items": {
+                "$ref": "#/$defs/Range_of_uint"
+              },
+              "type": "array"
             },
             "queue_id": {
               "$ref": "#/$defs/QueueId"
@@ -6225,6 +6226,13 @@
             "by": {
               "$ref": "#/$defs/ApprovalBy"
             },
+            "keyed": {
+              "description": "Which bytes of `reason` came from the owner's keyboard, as in `user.message`.",
+              "items": {
+                "$ref": "#/$defs/Range_of_uint"
+              },
+              "type": "array"
+            },
             "permission_id": {
               "$ref": "#/$defs/PermissionId"
             },
@@ -7565,6 +7573,13 @@
           "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
           "type": "boolean"
         },
+        "keyed": {
+          "description": "Which bytes of what the person typed came from their keyboard: see\n[`Input::keyed`](crate::Input::keyed). A client that cannot tell sends none.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
         "send_id": {
           "anyOf": [
             {
@@ -7645,6 +7660,13 @@
             "string",
             "null"
           ]
+        },
+        "keyed": {
+          "description": "As for [`SendInput::keyed`].",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
         },
         "send_id": {
           "anyOf": [
@@ -11192,6 +11214,13 @@
           "properties": {
             "deny": {
               "properties": {
+                "keyed": {
+                  "description": "Which bytes of `reason` came from the owner's keyboard: see\n[`Input::keyed`](crate::Input::keyed).",
+                  "items": {
+                    "$ref": "#/$defs/Range_of_uint"
+                  },
+                  "type": "array"
+                },
                 "reason": {
                   "type": [
                     "string",
@@ -14413,6 +14442,13 @@
           "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
           "type": "boolean"
         },
+        "keyed": {
+          "description": "Which bytes of what the person typed came from their keyboard: see\n[`Input::keyed`](crate::Input::keyed). A client that cannot tell sends none.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
         "send_id": {
           "anyOf": [
             {
@@ -15829,6 +15865,13 @@
             "null"
           ]
         },
+        "keyed": {
+          "description": "As for [`SendInput::keyed`].",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
         "send_id": {
           "anyOf": [
             {
@@ -16225,6 +16268,13 @@
         },
         "expand": {
           "description": "Where in `text` its names are, as they were sent.",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          },
+          "type": "array"
+        },
+        "keyed": {
+          "description": "What of it came from the keyboard, as it was sent.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
           },
@@ -17284,7 +17334,7 @@
         "$ref": "#/$defs/OfferBrowser"
       },
       "reply": {
-        "$ref": "#/$defs/BrowserOffered"
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "browser.run": {

@@ -355,8 +355,19 @@ impl Ask {
     }
 
     fn refusal(&self) -> PermissionAnswer {
-        let reason = self.reason.text().trim();
-        PermissionAnswer::deny((!reason.is_empty()).then(|| reason.to_owned()))
+        let draft = self.reason.draft();
+        let reason = draft.text.trim();
+        if reason.is_empty() {
+            return PermissionAnswer::deny(None);
+        }
+        let cut = draft.text.len() - draft.text.trim_start().len();
+        let end = cut + reason.len();
+        let keyed = draft
+            .keyed
+            .iter()
+            .map(|range| range.start.max(cut).min(end) - cut..range.end.max(cut).min(end) - cut);
+        let keyed = keyed.filter(|range| !range.is_empty()).collect();
+        PermissionAnswer::deny_typed(reason.to_owned(), keyed)
     }
 
     /// Take the answer the reader is on. Nothing while the box has not stood long

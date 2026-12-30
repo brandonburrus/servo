@@ -266,10 +266,10 @@ fn a_spawn_holds_every_file_rule_unless_it_is_told_otherwise() {
         PermissionVerdict::Allow,
     );
     assert_ne!(FileAccess::enforced(vec![rule]), FileAccess::default());
-    assert_eq!(
+    assert!(matches!(
         PermissionAnswer::deny(None),
-        PermissionAnswer::Deny { reason: None }
-    );
+        PermissionAnswer::Deny { reason: None, .. }
+    ));
     let entry = PermissionEntry::new(
         PermissionPattern::command("rm"),
         PermissionVerdict::Deny,

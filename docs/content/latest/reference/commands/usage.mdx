@@ -84,7 +84,8 @@ title, prompt, reply, command, or file name.
 `--session` takes only the id of a session that is still stored.
 
 [`servo provider test --probe`](/reference/commands/provider/#probe-a-model) is billed too and
-belongs to no session. It is in the same file, and only a report on all sessions counts it.
+belongs to no session. Neither do the requests of [reflection](/reference/built-in-plugins/reflection/), which reads finished
+sessions. Both are in the same file, and only a report on all sessions counts them.
 
 To forget all of it, delete the file. To forget one session, delete its line. Nothing else removes
 it, except [`servo uninstall --data`](/reference/commands/uninstall/#remove-your-data-too).
