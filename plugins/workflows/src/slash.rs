@@ -7,17 +7,54 @@ use servo_agent_sdk::protocol::workflow_title;
 use servo_agent_sdk::{
     CommandActivity, CommandDoc, Completion, CompletionKind, ConfigApplied, Error,
     FrontendServices, HelpEntry, HelpSection, InputForm, Result, SessionHandle, SessionOps,
-    SlashCommand,
+    SlashCommand, TakesHandoff,
 };
 
 use crate::command::list;
-use crate::file::Workflow;
+use crate::file::{Input, Workflow};
 use crate::folder::Scope;
 use crate::given::Given;
 use crate::page;
 use crate::show;
 use crate::start::{Begun, Who, Workflows, limits, outline};
 use crate::typed::{self, Typing};
+use crate::value::Type;
+
+/// What the "Hand off to" list says of it. The message becomes one of its texts: one that it
+/// must have, or else any other.
+fn takes(workflow: &Workflow) -> TakesHandoff {
+    let is_text = |input: &&Input| input.field.ty == Type::Text;
+    let must = |input: &&Input| !input.optional && input.default.is_none();
+    let names = |inputs: Vec<&Input>| -> Vec<String> {
+        let names = inputs.into_iter().map(|input| input.field.name.clone());
+        names.collect()
+    };
+    let mut inputs = names(
+        workflow
+            .inputs
+            .iter()
+            .filter(is_text)
+            .filter(must)
+            .collect(),
+    );
+    if inputs.is_empty() {
+        inputs = names(workflow.inputs.iter().filter(is_text).collect());
+    }
+    // The message is one of these, so only what it leaves open is asked for.
+    let mut asks = names(workflow.inputs.iter().filter(must).collect());
+    if let [only] = &inputs[..] {
+        asks.retain(|name| name != only);
+    }
+    let steps = match workflow.steps.len() {
+        1 => "1 step".to_owned(),
+        steps => format!("{steps} steps"),
+    };
+    let about = match asks.is_empty() {
+        true => steps,
+        false => format!("{steps}, asks for {}", asks.join(", ")),
+    };
+    TakesHandoff::new(about).with_inputs(inputs)
+}
 
 /// The longest list of inputs that `/help` shows after a name.
 const USAGE_MAX: usize = 30;
@@ -351,7 +388,8 @@ impl SlashCommand for Manage {
                 .with_fact("From", found.scope.as_str())
                 .with_text(details(workflow))
                 // A skill or a command that has its name keeps `/<name>`.
-                .with_insert(format!("/workflows start {} ", workflow.name));
+                .with_insert(format!("/workflows start {} ", workflow.name))
+                .with_handoff(takes(workflow));
             Some(match workflow.inputs.is_empty() {
                 true => entry,
                 false => entry.with_fact("Inputs", show::inputs(workflow)),

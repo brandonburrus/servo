@@ -41,6 +41,7 @@ pub(crate) fn builtins_with(build_info: Option<BuildInfo>) -> Vec<Arc<SlashComma
     }
     vec![
         own(HelpTopic::Sessions, New),
+        own(HelpTopic::Sessions, Handoff),
         own(HelpTopic::Sessions, GoTo),
         own(HelpTopic::Conversation, Copy),
         own(HelpTopic::Setup, Themes),
@@ -119,10 +120,11 @@ impl SlashCommand for Help {
 /// The order that slash completion lists commands in: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 40] = [
+const LISTED: [&str; 41] = [
     "new",
     "sessions",
     "fork",
+    "handoff",
     "rename",
     "copy",
     "model",
@@ -364,10 +366,11 @@ pub(crate) fn help_path(docs: &[CommandDoc], name: &str, args: &str) -> Option<S
 
 /// The order `/help` offers this surface's commands and the `commands` plugin's in: two
 /// plugins register them, and a person reads one list.
-const OFFERED: [&str; 24] = [
+const OFFERED: [&str; 25] = [
     "new",
     "sessions",
     "fork",
+    "handoff",
     "rename",
     "copy",
     "diff",
@@ -585,6 +588,63 @@ impl SlashCommand for New {
             .switch_to(SwitchTo::New(NewSession::default().with_cwd(dir)))
             .await?;
         Ok(())
+    }
+}
+
+/// `/handoff`: a fresh session, an agent, or a workflow goes on with the work, from one message
+/// that the person reads first.
+///
+/// The surface runs it ([`Shared::hand_off`](crate::surface::Shared::hand_off)). This is what
+/// it is called and what finishes its line.
+struct Handoff;
+
+#[async_trait]
+impl SlashCommand for Handoff {
+    fn name(&self) -> &str {
+        HANDOFF
+    }
+
+    fn summary(&self) -> &str {
+        "Start a fresh session with a message that this one writes and you edit"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Writing the handoff")
+    }
+
+    fn cancellable(&self) -> bool {
+        true
+    }
+
+    fn opens(&self) -> bool {
+        true
+    }
+
+    fn usage(&self) -> &str {
+        "[@agent | /workflow] [what comes next]"
+    }
+
+    fn details(&self) -> &str {
+        "The session's model writes a message for someone who knows nothing about this \
+         conversation: the goal, what is done, what was decided, and what comes next. It waits \
+         in the prompt field until you send it.\n\n\
+         - `/handoff build the page for support` says what comes next\n\
+         - Without words, the message is about what is left to do\n\
+         - `Tab` lists who can get it: a new session on this or another model, an agent, or a \
+         workflow\n\
+         - `/handoff @reviewer` and `/handoff /build-and-review` choose one from the start\n\
+         - `Esc` goes back, and nothing is sent"
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        _services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        Err(Error::Invalid(
+            "a handoff is edited in the terminal, and this is none".to_owned(),
+        ))
     }
 }
 
@@ -1149,6 +1209,12 @@ pub(crate) const SESSIONS: [&str; 2] = ["sessions", "resume"];
 /// The name `/agents` is routed by. With nothing after it the surface opens its own
 /// screen; with anything after it, the command a plugin registered answers.
 pub(crate) const AGENTS: &str = "agents";
+
+/// The name `/handoff` is routed by: the message is edited in the surface's own field.
+pub(crate) const HANDOFF: &str = "handoff";
+
+/// The command that starts a workflow, which a plugin registers.
+pub(crate) const WORKFLOWS: &str = "workflows";
 
 /// The command that asks a side question. With nothing after it, the surface opens the
 /// last one again.

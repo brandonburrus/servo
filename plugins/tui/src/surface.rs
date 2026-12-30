@@ -46,7 +46,7 @@ use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, Completions, ConfigAdmin, Dictation, Error, FilledInputs,
     FrontendHost, FrontendServices, InputForm, ListFilter, ModelOffers, ModelPick, NoticeKind,
-    NotifyMethod, OpenPage, OwnerNotice, Page, PickItem, PluginAdmin, PromptAdornment,
+    NotifyMethod, OpenPage, Opened, OwnerNotice, Page, PickItem, PluginAdmin, PromptAdornment,
     ProviderAdmin, ProviderSetUp, Result, SessionControl, SessionHandle, SessionId, SessionLibrary,
     SessionSurfaces, Sessions, SlashCommandEntry, StartupStep, StatusContribution, StorageAdmin,
     StreamItem, Warning, WorktreeAdmin,
@@ -73,6 +73,7 @@ use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
 use crate::whole::{DRAWING, Whole};
 
+mod handoff;
 mod page;
 
 /// The terminal a surface draws on.
@@ -316,6 +317,8 @@ pub(crate) struct Shared {
     dictate: AtomicBool,
     /// What a command has for the prompt, held until it has returned.
     fill: Mutex<Option<String>>,
+    /// The first message of the session that a handoff opened, held until that is shown.
+    handed: Mutex<Option<servo_agent_sdk::Input>>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
@@ -374,6 +377,7 @@ impl Shared {
             dictations: Mutex::new(Vec::new()),
             dictate: AtomicBool::new(false),
             fill: Mutex::default(),
+            handed: Mutex::default(),
             level: Mutex::new(level),
             host,
             drafts: Drafts::default(),
@@ -1050,6 +1054,12 @@ impl Shared {
             }
         };
         drop(opening);
+        Ok(self.shows_next(opened).await)
+    }
+
+    /// Keep the session that was `opened` for the loop to show, and say what there is to say
+    /// about opening it.
+    async fn shows_next(&self, opened: Opened) -> Switched {
         for warning in &opened.warnings {
             self.warn(warning);
         }
@@ -1069,7 +1079,7 @@ impl Shared {
             self.discard(unshown).await;
         }
         seen::done();
-        Ok(switched)
+        switched
     }
 
     /// Where the stored session `id` works, when its project may have to be asked about: one

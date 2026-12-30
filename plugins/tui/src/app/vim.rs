@@ -9,6 +9,7 @@ use servo_agent_sdk::EditingMode;
 
 use super::modal::Shown;
 use super::{App, Front};
+use crate::handoff;
 use crate::input::Input;
 use crate::input::vim::{Hands, Pressed};
 use crate::keymap::{KeyAction, Keymap};
@@ -165,6 +166,7 @@ impl App {
         let normal = self.field().normal()?;
         let elsewhere = match self.front() {
             Front::Permission | Front::Question | Front::Sessions => true,
+            Front::Modal if self.handing_off().is_some_and(handoff::Screen::lists) => true,
             Front::Modal => matches!(
                 self.shown(),
                 Some(

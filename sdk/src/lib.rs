@@ -307,8 +307,8 @@ pub use frontend::{
     HelpSection, HelpTopic, KeyNames, Logo, Machine, NewSession, Page, PageContent, PageDetail,
     PagePart, PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, PromptLights, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
-    TranscriptVerbosity,
+    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, TakesHandoff,
+    ThinkingVerbosity, TranscriptVerbosity,
 };
 #[cfg(feature = "plugin")]
 pub use given::GivenServers;

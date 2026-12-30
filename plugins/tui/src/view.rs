@@ -231,6 +231,9 @@ pub(crate) struct View<'a> {
     pub(crate) help: Option<&'a crate::help::Screen>,
     /// The `/model` screen, when it is over the surface.
     pub(crate) models: Option<&'a crate::models::Models>,
+    /// The message that `/handoff` wrote, while it is in the field or the list of who can get
+    /// it is over that.
+    pub(crate) handoff: Option<&'a crate::handoff::Screen>,
     /// A step a command leads the person through, which takes the same band.
     pub(crate) form: Option<&'a crate::form::Form>,
     /// The inputs a command asks for, in the field's place.
@@ -537,6 +540,12 @@ impl View<'_> {
             || self.help.is_some()
             || self.models.is_some()
             || self.form.is_some()
+            || self.handing_off_to().is_some()
+    }
+
+    /// The list of who can get the message that is handed off, while it is up.
+    fn handing_off_to(&self) -> Option<&crate::handoff::Screen> {
+        self.handoff.filter(|screen| screen.lists())
     }
 }
 
@@ -557,7 +566,11 @@ impl<'a> From<&'a App> for View<'a> {
         // A command's list, page or screen, which hides whatever floats over the
         // transcript as well. An ask has the field, and the field its own list.
         let up = app.shown();
-        let writing = matches!(up, None | Some(Shown::Ask { .. }));
+        let handoff = app.handing_off();
+        let writing = match handoff {
+            Some(screen) => !screen.lists(),
+            None => up.is_none_or(Shown::has_the_field),
+        };
         let (marks, written) = app.marked(&draft);
         let doubts = app.doubts(&draft, &marks, &written);
         Self {
@@ -650,6 +663,7 @@ impl<'a> From<&'a App> for View<'a> {
                 Some(Shown::Models { screen, .. }) => Some(screen),
                 _ => None,
             },
+            handoff,
             form: match up {
                 Some(Shown::Form { form, .. }) => Some(form),
                 _ => None,
@@ -993,7 +1007,15 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // on; any other takes the field's place.
     let listed = view.picker.filter(|open| !open.typing);
     let over = view.picker.filter(|open| open.typing && !modal);
-    let floor = if listing > 0 { 1 } else { TRANSCRIPT_FLOOR };
+    let floor = match view.handoff.filter(|_| listing == 0) {
+        // A long message leaves room for what is said of it.
+        Some(screen) => {
+            let said = crate::handoff::header(screen, area.width as usize, view.palette).len();
+            said.min(area.height as usize / 3).max(TRANSCRIPT_FLOOR)
+        }
+        None if listing > 0 => 1,
+        None => TRANSCRIPT_FLOOR,
+    };
     let listing = over.map_or(listing, |open| open.shown(LISTED).len() + 2);
     // The earlier prompts take the list's rows, and their search the field's.
     let listing = match view.recall {
@@ -1061,6 +1083,22 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     };
     let mut settled = draw_transcript(frame, hang(layout[1]), view);
     settled.answer_top = modal.then_some(layout[5].y);
+    // Where the message comes from stands in place of the conversation, which it is about.
+    if let Some(screen) = view.handoff.filter(|_| !modal && !screened) {
+        view.covers(hang(layout[1]));
+        settled.hits = Hits::default();
+        frame.render_widget(Clear, hang(layout[1]));
+        frame
+            .buffer_mut()
+            .set_style(hang(layout[1]), view.palette.page_style());
+        let above = Rect {
+            y: layout[1].y,
+            height: layout[1].height,
+            ..inset(hang(layout[1]))
+        };
+        let lines = crate::handoff::header(screen, above.width as usize, view.palette);
+        frame.render_widget(Paragraph::new(lines), above);
+    }
     draw_dock(frame, hang(layout[2]), view);
     draw_activity(frame, hang(layout[3]), view);
     for x in area.right()..band.right() {
@@ -1151,6 +1189,11 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(screen) = view.models
         && let Some(caret) = crate::models::draw(frame, band, screen, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
+    if let Some(screen) = view.handing_off_to()
+        && let Some(caret) = crate::handoff::draw(frame, band, screen, view.palette)
     {
         frame.set_cursor_position(caret);
     }
@@ -1893,7 +1936,8 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let screen = view.models.map(crate::models::Models::hints);
     let step = || view.form.map(crate::form::Form::hints);
     let inputs = || view.inputs.map(crate::fill::Fill::hints);
-    if let Some(hints) = screen.or_else(step).or_else(inputs) {
+    let handoff = || view.handoff.map(crate::handoff::Screen::hints);
+    if let Some(hints) = screen.or_else(step).or_else(inputs).or_else(handoff) {
         let hints = hints.into_iter().map(|(keys, verb)| Hint {
             keys: crate::keymap::caps(keys),
             verb: verb.into(),
@@ -3441,6 +3485,14 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             ]),
         ];
         return frame.render_widget(Paragraph::new(lines), area);
+    }
+    if let Some(screen) = view.handoff
+        && view.startup.is_none()
+        && view.permission.is_none()
+        && view.question.is_none()
+    {
+        let line = Line::from(crate::handoff::line_above(screen, view.palette));
+        return frame.render_widget(Paragraph::new(line), area);
     }
     let covered = view.startup.is_some() && !view.approving && !view.leaving;
     let kept = covered && !view.prompt.trim().is_empty();
