@@ -1,0 +1,76 @@
+diff --git a/app/page/src/model/browser/tab.ts b/app/page/src/model/browser/tab.ts
+index 568556a0..c767ae11 100644
+--- a/app/page/src/model/browser/tab.ts
++++ b/app/page/src/model/browser/tab.ts
+@@ -494,9 +494,21 @@ export class Tab {
+     await Promise.all(origins.map((origin) => this.cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => {})));
+   }
+ 
++  /**
++   * Take one picture after the other. For one of a part Chromium gives the page another size, and a second picture
++   * that begins meanwhile would have that size, and leave the page with it.
++   */
++  private shoot(how: object): Promise<{ data: string }> {
++    const { cdp } = this;
++    const next = this.shooting.then(() => cdp.send("Page.captureScreenshot", how)) as Promise<{ data: string }>;
++    this.shooting = next.catch(() => {});
++    return next;
++  }
++  private shooting: Promise<unknown> = Promise.resolve();
++
+   /** The page as it looks now. */
+   async picture(): Promise<Blob> {
+-    const got = await this.orDialog(this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }));
++    const got = await this.orDialog(this.shoot({ format: "jpeg", quality: 80 }));
+     if (!got) throw new Failed("A dialog of the page is open.");
+     return new Blob([bytesOf(got.data)], { type: "image/jpeg" });
+   }
+@@ -529,12 +541,11 @@ export class Tab {
+ 
+   /** A picture of a part of the page as it is, and where the fields in it are that only the owner may see. */
+   async cutOut(box: Box): Promise<{ data: string; covers: Box[] }> {
+-    const { cdp } = this;
+     await this.peek("pinsShown", false);
+     try {
+       for (let tries = 0; tries < 3; tries += 1) {
+         const before = await this.secretPlaces();
+-        const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
++        const { data } = await this.shoot({ format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
+         const covers = await this.secretPlaces();
+         if (JSON.stringify(before) === JSON.stringify(covers)) return { data, covers: covers.map((it) => ({ ...it, x: it.x - box.x, y: it.y - box.y })) };
+       }
+diff --git a/app/page/src/ui/Web.tsx b/app/page/src/ui/Web.tsx
+index 5680aeff..5279a9e3 100644
+--- a/app/page/src/ui/Web.tsx
++++ b/app/page/src/ui/Web.tsx
+@@ -14,7 +14,7 @@ import { MenuItem, useMenuKeys } from "./RowMenu";
+ /** So long after something happened the place of the page can still move, as when the panel slides. */
+ const MOVES_FOR = 500;
+ /** What covers the page waits at most so long for a picture of it. A large page needs a while. */
+-const PICTURE_WITHIN = 1000;
++const PICTURE_WITHIN = 2000;
+ /** So long after its place was given back the page is surely there. */
+ const BACK_WITHIN = 250;
+ /** Far from any window. A view that is hidden instead can't be drawn. */
+@@ -167,8 +167,11 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
+   return null;
+ }
+ 
++/** What a picture takes from its frame to the screen, since WebKit draws it in a process of its own, in milliseconds. */
++const PAINTS_FOR = 60;
++
+ /** Once what was drawn last is on the screen. */
+-const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(then));
++const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(then, PAINTS_FOR)));
+ 
+ /**
+  * The place of the page. Its view lies over the app, so while something else is to be seen there a picture of
+@@ -218,7 +221,7 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
+         if (mine !== turn) return it.close();
+         setPicture(it);
+         afterPaint(away);
+-      }, () => {});
++      }, away);
+     };
+     const comes = () => {
+       is = "here";

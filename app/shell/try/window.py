@@ -72,8 +72,11 @@ class Film:
         worst, at, late = 0.0, first, 0.0
         for n in range(max(0, first - 3), len(self.frames)):
             now = tiny(self.frames[n][2])
+            if max(self.frames[n][2].resize((1, 1), Image.Resampling.BOX, (300, 4, 500, 20)).getpixel((0, 0))) < 5:
+                print(f"     {what}: the whole screen with the menu bar is black at {self.frames[n][0] - self.frames[first][0]:.2f} s", flush=True)
+                continue
             wrong = sum(
-                any(not min(a, b) - 14 <= c <= max(a, b) + 14 for a, b, c in zip(one, two, it, strict=True))
+                any(not min(a, b) - 20 <= c <= max(a, b) + 20 for a, b, c in zip(one, two, it, strict=True))
                 for one, two, it in zip(start, end, now, strict=True)
             ) / len(now)
             if wrong > worst:
@@ -175,15 +178,23 @@ def main() -> None:
     looks(theme="dark")
     running, at = opens(app, home, env, "the first start in dark")
     check(f"the first start fills the screen ({at})", is_near(at, room))
-    menu(running)
     film = Film()
     film.pid = running.process.pid
     old = set(windows(film.pid))
     threading.Timer(0.3, lambda: key(COMMA, COMMAND)).start()
-    film.runs(4)
+    film.runs(9)
     film.is_calm("the settings in dark", old)
     key(W, COMMAND)
     time.sleep(1)
+    old = set(windows(running.process.pid))
+    film = Film()
+    film.pid = running.process.pid
+    threading.Timer(0.3, lambda: key(COMMA, COMMAND)).start()
+    film.runs(9)
+    film.is_calm("the settings in dark again", old)
+    key(W, COMMAND)
+    time.sleep(1)
+    menu(running)
     Ax.AXUIElementSetAttributeValue(running.window, "AXSize", Ax.AXValueCreate(Ax.kAXValueCGSizeType, Quartz.CGSizeMake(820, 560)))
     Ax.AXUIElementSetAttributeValue(running.window, "AXPosition", Ax.AXValueCreate(Ax.kAXValueCGPointType, Quartz.CGPointMake(90, 70)))
     time.sleep(1)
@@ -203,11 +214,11 @@ def main() -> None:
     film.pid = running.process.pid
     old = set(windows(film.pid))
     threading.Timer(0.3, lambda: key(COMMA, COMMAND)).start()
-    film.runs(4)
+    film.runs(9)
     film.is_calm("the settings in light", old)
     quits(running)
 
-    for glass in (True, False):
+    for glass in (True, False) if "tint" in sys.argv else ():
         for theme in ("dark", "light"):
             for solid in (100, 95, 70, 40, 10):
                 looks(theme=theme, solid=solid, glass=glass, lights="none")

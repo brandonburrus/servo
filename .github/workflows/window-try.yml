@@ -20,12 +20,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 07cfe71a08c6e46fd5ee4cc8092fdf356f68450b9b4d98b73f189283d2689f03
+          ref: e79cc2c40ee0d1f2dabd159ea641ddc1b244e09ec2e0d11dce83034777310684
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           path: try
-          sparse-checkout: app/shell
+          sparse-checkout: |
+            app/shell
+            app/page/test
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
@@ -34,6 +36,7 @@ jobs:
           build-warnings: ""
       - name: Build it
         run: |
+          git apply try/app/shell/try/fix.patch
           command -v ninja || brew install --quiet ninja
           npm ci --prefix app/page
           npm --prefix app/page run build
@@ -49,7 +52,10 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-Quartz==13.1 pyobjc-framework-ApplicationServices==13.1 pillow==13.0.0
       - name: Use its browser
-        run: PYTHONPATH=app/shell/test "$RUNNER_TEMP/python/bin/python" app/shell/test/app.py app/shell/target/release/bundle/macos/Servo.app
+        run: PYTHONPATH=try/app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/test/app.py app/shell/target/release/bundle/macos/Servo.app
       - name: Look at its windows
         if: success() || failure()
         run: PYTHONPATH=app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/try/window.py app/shell/target/release/bundle/macos/Servo.app
+      - name: Name a file at 125 percent
+        if: success() || failure()
+        run: PYTHONPATH=app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/try/mention.py app/shell/target/release/bundle/macos/Servo.app
