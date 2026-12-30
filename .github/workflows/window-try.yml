@@ -1,0 +1,55 @@
+name: Window try
+# For one look at the windows of the combined Mac app. Not to be kept.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/window-try.yml
+permissions:
+  contents: read
+concurrency:
+  group: window-try-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  window:
+    name: Windows of Servo.app
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: 07cfe71a08c6e46fd5ee4cc8092fdf356f68450b9b4d98b73f189283d2689f03
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: try
+          sparse-checkout: app/shell
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+      - name: Build it
+        run: |
+          command -v ninja || brew install --quiet ninja
+          npm ci --prefix app/page
+          npm --prefix app/page run build
+          cargo build -p servo-agent --locked
+          mkdir -p app/shell/helpers
+          cp target/debug/servo app/shell/helpers/servo
+          cd app/shell
+          ../page/node_modules/.bin/tauri build --bundles app -- --locked
+      - name: Put Chromium into it
+        run: python3 scripts/app-chromium.py app/shell/target/release/bundle/macos/Servo.app app/shell/target/release
+      - name: Get what looks at it
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-Quartz==13.1 pyobjc-framework-ApplicationServices==13.1 pillow==13.0.0
+      - name: Use its browser
+        run: PYTHONPATH=app/shell/test "$RUNNER_TEMP/python/bin/python" app/shell/test/app.py app/shell/target/release/bundle/macos/Servo.app
+      - name: Look at its windows
+        if: success() || failure()
+        run: PYTHONPATH=app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/try/window.py app/shell/target/release/bundle/macos/Servo.app

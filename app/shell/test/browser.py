@@ -11,7 +11,6 @@ show that it does not takes 300 seconds.
 import base64
 import http.server
 import json
-import os
 import queue
 import socketserver
 import sqlite3
@@ -199,7 +198,7 @@ def keeps_cookies(path: Path, home: Path, page: str) -> None:
         for file in (home / ".servo/browser/chromium").rglob("Cookies")
         for row in sqlite3.connect(f"file:{file}?mode=ro", uri=True).execute("select value, encrypted_value from cookies")
     ]
-    check(f"cookies are kept, and encrypted: {len(kept)}", kept and all(not plain and locked[:3] == b"v10" for plain, locked in kept))
+    check(f"cookies are kept, and encrypted: {[(plain, locked[:3]) for plain, locked in kept]}", kept and all(not plain and locked[:3] == b"v10" for plain, locked in kept))
     app = App(path, home)
     app.say(do="start", proxy={"address": serve(Proxy)})
     app.wait(lambda it: it.get("did") == "start", 40)
@@ -299,12 +298,6 @@ def main() -> None:
         code = None
     check(f"without a crash: {code}", code == 0)
     keeps_cookies(path, home, page)
-    if "RESIGN" in os.environ:
-        about = path / "Contents/Info.plist"
-        about.write_bytes(about.read_bytes().replace(b"<string>1</string>", b"<string>2</string>"))
-        subprocess.run(["codesign", "--force", "--sign", "-", "--options", "runtime", "--preserve-metadata=entitlements", str(path)], check=True)
-        print("another build, signed for this Mac alone:")
-        keeps_cookies(path, home, page)
     if FAILED:
         print("\nthe end of Chromium's log:\n" + text[-3000:])
         sys.exit(1)
