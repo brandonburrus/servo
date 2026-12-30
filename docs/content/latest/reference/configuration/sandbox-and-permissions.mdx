@@ -22,7 +22,7 @@ Where a table has an **Applies** column, it says when a change reaches a running
 | `mode` | No, narrows only | string | `"macos"` on macOS, `"none"` elsewhere | Executor id registered by an enabled plugin factory. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id is validated after plugins load and is an error naming the key and registered executors. | after `/reload` |
 | `read_deny` | No, narrows only | array of strings | credential and history paths (below) | Paths the confined executor denies reads to. Each entry is `~`, `~/...`, or an absolute path, non-empty and without control characters or `..`. Setting it replaces the defaults. Protected paths (`~/.ssh`, `~/.gnupg`, keychains, the user config file, and Servo state) stay protected whatever this list holds. | after `/reload` |
 | `env_allow` | No, narrows only | array of strings | standard shell/toolchain list (below) | Environment variables a `bash` command may inherit. Each entry is a variable name or a prefix ending in `*`; the name is non-empty ASCII letters, digits, or `_`. Setting it replaces the defaults. Servo's own variables are set after this filter and cannot be removed by it. | after `/reload` |
-| `network.mode` | No, narrows only | `off` \| `allowlist` \| `open` \| `deny` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. | after `/reload` |
+| `network.mode` | No, narrows only | `off` \| `allowlist` \| `open` \| `deny` | `"open"` | How much outbound network commands may use. When it is not set and `network.allow` or `network.deny` has a rule, it is `"allowlist"`. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. | after `/reload` |
 | `network.allow` | No, narrows only | array of strings | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. | after `/reload` |
 | `network.deny` | No, narrows only | array of strings | `[]` | Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error. | after `/reload` |
 | `network.listen` | Yes | array of integers | `[]` | Ports on this computer that a job may listen on without asking. Each is a whole number from 1 to 65535; ports under 1024 and Servo's own port stay refused when a job asks. User configuration only. | after `/reload` |
@@ -50,13 +50,33 @@ check the hostname inside the encrypted tunnel. See
 The executor owns sandboxing; the tool never implements it. A different sandbox
 is a different `Executor`, and plugins register executor factories by id.
 
-The default `read_deny` list is `~/.aws`, `~/.azure`, `~/.boto`,
-`~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.config/doctl`,
-`~/.config/gcloud`, `~/.config/gh`, `~/.config/heroku`, `~/.config/hub`,
-`~/.config/op`, `~/.config/pip/pip.conf`, `~/.docker/config.json`,
-`~/.git-credentials`, `~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`,
-`~/.pgpass`, `~/.pypirc`, `~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`,
-`~/.sh_history`, and `~/.local/share/fish/fish_history`.
+The default `read_deny` list is:
+
+`~/.aws`, `~/.azure`, `~/.boto`, `~/.cache/huggingface/token`,
+`~/.cargo/credentials`, `~/.cargo/credentials.toml`, `~/.claude.json`,
+`~/.claude/.credentials.json`, `~/.codex/auth.json`,
+`~/.config/containers/auth.json`, `~/.config/doctl`, `~/.config/gcloud`,
+`~/.config/gh`, `~/.config/github-copilot`, `~/.config/glab-cli`,
+`~/.config/heroku`, `~/.config/hub`, `~/.config/op`, `~/.config/pip/pip.conf`,
+`~/.config/rclone`, `~/.config/sops`, `~/.config/stripe`, `~/.databrickscfg`,
+`~/.docker/config.json`, `~/.fly/config.yml`, `~/.gem/credentials`,
+`~/.gemini/oauth_creds.json`, `~/.git-credentials`, `~/.kaggle`, `~/.kube`,
+`~/.local/share/opencode/auth.json`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`,
+`~/.pgpass`, `~/.pypirc`, `~/.s3cfg`, `~/.terraform.d/credentials.tfrc.json`,
+`~/.vault-token`, `~/.bash_history`, `~/.zsh_history`, `~/.sh_history`,
+`~/.local/share/fish/fish_history`, `~/.irb_history`, `~/.mysql_history`,
+`~/.node_repl_history`, `~/.psql_history`, `~/.python_history`,
+`~/.rediscli_history`, `~/.sqlite_history`, `~/Library/Application Support/Arc`,
+`~/Library/Application Support/BraveSoftware`,
+`~/Library/Application Support/Chromium`, `~/Library/Application Support/Firefox`,
+`~/Library/Application Support/Google/Chrome`,
+`~/Library/Application Support/Microsoft Edge`,
+`~/Library/Application Support/Vivaldi`,
+`~/Library/Application Support/com.operasoftware.Opera`, `~/Library/Cookies`, and
+`~/Library/Safari`.
+
+It leaves out `~/.yarnrc.yml`, `~/.m2/settings.xml`, and `~/.gradle/gradle.properties`,
+because a build fails when it finds one that it cannot read. Add them if they hold a login.
 
 The default `env_allow` list is `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
 `LANG`, `LC_*`, `TERM`, `COLORTERM`, `TZ`, `TMPDIR`, `TEMP`, `TMP`, `PWD`,
@@ -110,7 +130,7 @@ credentials named by `api_key_env` are always stripped.
   connection with `Connection: close`. Raw non-HTTP egress and DNS from a
   command are not proxied and fail closed.
 
-- `open` allows direct inbound and outbound IP network with no host filter. It
+- `open`, the default, allows direct inbound and outbound IP network with no host filter. It
   is user-level only and cannot carry deny rules; `network.mode = "open"` with a
   non-empty `network.deny` is a configuration error.
 
@@ -129,13 +149,13 @@ allowlist (with a `PREFIX*` prefix needing a covering user wildcard), and its
 list replaces the base with that narrower subset.
 
 Appending a network deny while
-the user mode is `open` is a configuration error because open mode cannot
+the user file sets the mode to `open` is a configuration error because open mode cannot
 enforce deny rules. A widening attempt is a configuration error naming the file
 and key.
 
 Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
-session to see the resolved policy, writable and protected paths (including the
-configured user config file and history, with absent paths still protected), and
+session to see the resolved policy, writable and protected paths (absent
+paths are still protected), and
 whether hosted commands fall outside containment. An executor that does not
 override `posture()` reports `open` with empty rules, and `none` reports `open`
 with the workspace and no hosted boundary outside containment.

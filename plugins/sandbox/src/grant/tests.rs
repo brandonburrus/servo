@@ -33,6 +33,10 @@ impl Fixture {
                 write_denied_entries: &self.entries,
                 read_deny: &self.read_deny,
                 home: Some(Path::new("/home/me")),
+                caches: &Caches {
+                    own: None,
+                    cargo: Some(PathBuf::from("/home/me/.cargo")),
+                },
                 policy: &self.policy,
             },
             &denials,
@@ -353,10 +357,27 @@ fn a_write_under_the_servo_home_is_never_offered() {
                 write_denied_entries: &[PathBuf::from("/home/me/.servo")],
                 read_deny: &[],
                 home: Some(Path::new("/home/me")),
+                caches: &Caches::default(),
                 policy: &NetworkPolicy::default(),
             },
             &denials,
         ),
         None
     );
+}
+
+#[test]
+fn a_build_that_fetches_crates_is_asked_about_once() {
+    let fixture = Fixture::new(NetworkMode::Open);
+    let needs = write(&["/home/me/.cargo/registry", "/home/me/.cargo/.package-cache"]);
+
+    let index = ("file-write-create", "/home/me/.cargo/registry/index/a/b");
+    let source = ("file-write-create", "/home/me/.cargo/registry/src/a/b");
+    assert_eq!(fixture.grant(&[index]), needs);
+    assert_eq!(fixture.grant(&[index, source]), needs);
+
+    let program = ("file-write-create", "/home/me/.cargo/bin/a");
+    assert_eq!(fixture.grant(&[program]), write(&["/home/me/.cargo/bin"]));
+    let clone = ("file-write-create", "/home/me/.cargo/git/db/a/HEAD");
+    assert_eq!(fixture.grant(&[index, clone]), None);
 }

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 mod following;
@@ -21,10 +22,10 @@ use crate::verbs::{Load, Needs, Owner, Verb};
 use serde::{Deserialize, Serialize};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
-    Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PermissionsConfig,
-    PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt, PromptSetup,
-    RedactionBoundary, ReviewSource, RunTrust, Said, Shell, ShellSettings, Sources, TuiConfig,
-    given_server_secrets, load_permissions_config, load_tui_config, render_with_blocks,
+    Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, Offline,
+    PermissionsConfig, PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt,
+    PromptSetup, RedactionBoundary, ReviewSource, RunTrust, Said, Shell, ShellSettings, Sources,
+    TuiConfig, given_server_secrets, load_permissions_config, load_tui_config, render_with_blocks,
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::{
@@ -885,6 +886,7 @@ impl Prepared {
                     .current_file_rules(),
                 read_only: false,
                 in_force: None,
+                offline: Arc::default(),
             },
         )?;
         Ok(self.shell_over(executor, workspace, session, extra_env))
@@ -973,15 +975,16 @@ impl Prepared {
         let first = create_executor(&self.plugins, mode, &context)?;
         let (Some(in_force), Some(registered)) = (held.in_force, self.plugins.executor(mode))
         else {
-            return Ok(first);
+            return Ok(Arc::new(Offline::new(first, held.offline)));
         };
         let factory = registered.item_arc();
-        Ok(Arc::new(Following::new(
+        let following = Following::new(
             context.file_rules.clone(),
             first,
             in_force,
             Box::new(move |rules| factory.create(&context.clone().with_file_rules(rules))),
-        )))
+        );
+        Ok(Arc::new(Offline::new(Arc::new(following), held.offline)))
     }
 
     /// Whether the executor `sandbox.mode` names can keep a session from writing to
@@ -1070,6 +1073,8 @@ pub(crate) struct HeldTo {
     pub(crate) in_force: Option<InForce>,
     /// Whether they may write nothing in the project.
     pub(crate) read_only: bool,
+    /// Whether they get no network, whenever it is asked.
+    pub(crate) offline: Arc<AtomicBool>,
 }
 
 /// The executor `plugins` registered for `mode`, checked for availability.

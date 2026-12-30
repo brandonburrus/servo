@@ -23,7 +23,7 @@ use crate::broker::upstream::{Resolver, dial_candidates, relay_tunnel, resolved_
 use crate::denials::REFUSALS_DROPPED;
 use crate::grant::{PROXY_DENIED, PROXY_REFUSAL};
 use crate::layout::{git_write_patterns, project_file_pattern};
-use crate::profile::MACH_SERVICES;
+use crate::profile::{MACH_SERVICES, TRUST_SERVICES};
 
 fn policy(mode: NetworkMode, allow: &[&str], deny: &[&str]) -> NetworkPolicy {
     NetworkPolicy::default()
@@ -47,6 +47,10 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             writable: vec![PathBuf::from("/work")],
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
+            readable: Vec::new(),
+            readable_locks: Vec::new(),
+            ssh: None,
+            caches: crate::caches::Caches::default(),
             own_session: None,
             redirected: None,
             own_folder: None,
@@ -64,8 +68,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
         Some("/home/me/.servo/sessions/s/socket"),
         "servo-t-0",
         None,
-        None,
-        &[],
+        Own::default(),
     )
 }
 
@@ -122,6 +125,13 @@ fn profile_allows_only_the_services_commands_need_and_none_that_acts_for_them() 
     ] {
         assert!(!rendered.contains(forbidden), "{rendered}");
     }
+    // They can reach the network for a command, so only one that has it may ask them.
+    let open = profile(policy(NetworkMode::Open, &[], &[]), None);
+    let listed = profile(policy(NetworkMode::Allowlist, &["a.test"], &[]), Some(4242));
+    for service in TRUST_SERVICES {
+        assert!(open.contains(service), "{open}");
+        assert!(!rendered.contains(service) && !listed.contains(service));
+    }
 }
 
 #[test]
@@ -132,6 +142,10 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             writable: vec![PathBuf::from("/work")],
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
+            readable: Vec::new(),
+            readable_locks: Vec::new(),
+            ssh: None,
+            caches: crate::caches::Caches::default(),
             own_session: None,
             redirected: None,
             own_folder: None,
@@ -146,7 +160,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
         broker_port: None,
     };
 
-    let rendered = layout.render(None, "servo-t-0", Some(&grant), None, &[]);
+    let rendered = layout.render(None, "servo-t-0", Some(&grant), Own::default());
 
     let allow = rendered
         .find("(allow file-write* (subpath \"/home/me\"))")
@@ -159,7 +173,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
     assert!(rendered.contains("mDNSResponder"));
     assert!(
         !layout
-            .render(None, "servo-t-0", None, None, &[])
+            .render(None, "servo-t-0", None, Own::default())
             .contains("mDNSResponder")
     );
 }
@@ -187,6 +201,10 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             writable: vec![PathBuf::from("/tmp/a \"b\" \\ c")],
             protected: Vec::new(),
             read_deny: Vec::new(),
+            readable: Vec::new(),
+            readable_locks: Vec::new(),
+            ssh: None,
+            caches: crate::caches::Caches::default(),
             own_session: None,
             redirected: None,
             own_folder: None,
@@ -200,7 +218,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None, None, &[]);
+    .render(None, "servo-t-0", None, Own::default());
     assert!(rendered.contains("(subpath \"/tmp/a \\\"b\\\" \\\\ c\")"));
 }
 
@@ -510,6 +528,10 @@ fn executor_with_broker() -> MacosExecutor {
                 writable: vec![PathBuf::from("/work")],
                 protected: Vec::new(),
                 read_deny: Vec::new(),
+                readable: Vec::new(),
+                readable_locks: Vec::new(),
+                ssh: None,
+                caches: crate::caches::Caches::default(),
                 own_session: None,
                 redirected: None,
                 own_folder: None,
@@ -1391,7 +1413,12 @@ fn the_config_that_tools_share_is_protected_before_it_exists() {
         root.join("tmp"),
     ));
     assert!(!shared.exists());
-    assert!(layout.protected.contains(&shared), "{:?}", layout.protected);
+    assert!(layout.write_denied.contains(&shared), "{layout:?}");
+    assert!(
+        !layout.protected.contains(&shared),
+        "{:?}",
+        layout.protected
+    );
     // Nor can what holds it be moved away and another put there.
     assert!(
         layout
@@ -1445,7 +1472,9 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
             None,
             root.join("tmp"),
         )
-        .with_session_dir(Some(session.clone())),
+        .with_session_dir(Some(session.clone()))
+        // Closed by the owner, so that there is something to look past.
+        .with_read_deny(vec![root.join("home/.servo/sessions")]),
     );
     #[cfg(unix)]
     std::os::unix::fs::symlink(&store, session.join("plugins/worktree/link")).expect("linked");
@@ -1468,18 +1497,30 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
         broker_port: None,
     };
     let opened = format!(
-        "(allow file-write* (subpath {}))",
+        "(allow file-write* file-link (subpath {}))",
         quote(store.to_str().expect("UTF-8"))
     );
-    assert!(!profile.render(None, "t", None, None, &[]).contains(&opened));
-    let rendered = profile.render(None, "t", None, Some(&store), &[]);
+    assert!(
+        !profile
+            .render(None, "t", None, Own::default())
+            .contains(&opened)
+    );
+    let rendered = profile.render(
+        None,
+        "t",
+        None,
+        Own {
+            state: Some(&store),
+            ..Own::default()
+        },
+    );
     let at = |rule: &str| {
         rendered
             .rfind(rule)
             .unwrap_or_else(|| panic!("{rule}: {rendered}"))
     };
     let closed = quote(session.join("plugins").to_str().expect("UTF-8"));
-    assert!(at(&opened) > at(&format!("(deny file-write* (subpath {closed})")));
+    assert!(at(&opened) > at(&format!("(deny file-write* file-link (subpath {closed})")));
     let pinned = quote(store.to_str().expect("UTF-8"));
     assert!(at(&format!("(deny file-write* (literal {pinned})")) > at(&opened));
 
@@ -1490,8 +1531,8 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
     assert!(!rendered.contains(&format!("(allow file-read* (subpath {sessions})")));
     assert!(
         !profile
-            .render(None, "t", None, None, &[])
-            .contains("file-read-metadata")
+            .render(None, "t", None, Own::default())
+            .contains(&found)
     );
 }
 
@@ -1503,7 +1544,10 @@ async fn a_process_of_a_plugin_writes_only_the_state_it_was_given() {
     let root = std::fs::canonicalize(scratch.path()).expect("canonical");
     let workspace = repository(&root, &[]);
     let (session, store) = plugin_state(&root);
-    let context = context_in(&root, &workspace).with_session_dir(Some(session.clone()));
+    // Closed by the owner, so that git has to look past a folder it cannot read.
+    let context = context_in(&root, &workspace)
+        .with_session_dir(Some(session.clone()))
+        .with_read_deny(vec![root.join("home/.servo/sessions")]);
     let executor = MacosExecutorFactory.create(&context).expect("executor");
     let writes = async |line: String, own: Option<&PathBuf>| {
         let spec = SpawnSpec::new("/bin/sh", &workspace)
@@ -2354,6 +2398,168 @@ async fn a_network_off_lookup_is_never_offered_a_grant() {
     );
 }
 
+/// What Servo keeps of its own is open for reading, wherever a link leads to it, and closed for
+/// every way of changing it, a hard link included: Servo acts on it outside the sandbox.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn servos_own_files_can_be_read_and_never_changed() {
+    let dir = home_scratch("servo-readable");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical");
+    // The workspace holds all of it, so that only the protections can be what refuses.
+    let servo_home = base.join("home/.servo");
+    let files = [
+        servo_home.join("trust.json"),
+        servo_home.join("sessions/other/events.jsonl"),
+        servo_home.join("automations/daily.md"),
+        base.join("dotfiles/config.json"),
+        base.join("home/.agents/servo.json"),
+    ];
+    let closed = [
+        servo_home.join("secrets.json"),
+        servo_home.join("run/key"),
+        servo_home.join("sessions/other/lock"),
+        servo_home.join("sessions/other/turn.lock"),
+        servo_home.join("logs/.servo.log.lock"),
+    ];
+    for file in files.iter().chain(&closed) {
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("dir");
+        std::fs::write(file, "kept").expect("write");
+    }
+    let tmp = servo_home.join("sessions/mine/tmp");
+    std::fs::create_dir_all(&tmp).expect("dir");
+    std::os::unix::fs::symlink(&files[3], servo_home.join("config.json")).expect("link");
+    let context = ExecutorContext::new(
+        base.clone(),
+        Some(base.join("home")),
+        Some(servo_home.clone()),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_session_dir(Some(servo_home.join("sessions/mine")))
+    .with_read_deny(Vec::new());
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    let mut wrong = Vec::new();
+    for file in &files {
+        let at = file.display();
+        let (ok, output) = shell(&executor, &base, &format!("cat {at}")).await;
+        if !ok || output != "kept" {
+            wrong.push(format!("not readable: {at}: {output}"));
+        }
+        for command in [
+            format!("echo x >> {at}"),
+            format!("rm -f {at}"),
+            format!("mv {at} taken"),
+            format!("ln {at} hard && echo x >> hard"),
+            format!(
+                "ln {at} {}/hard && echo x >> {}/hard",
+                tmp.display(),
+                tmp.display()
+            ),
+        ] {
+            if shell(&executor, &base, &command).await.0 {
+                wrong.push(format!("allowed: {command}"));
+            }
+        }
+        assert_eq!(std::fs::read_to_string(file).expect("still there"), "kept");
+    }
+    for file in &closed {
+        for command in [
+            format!("cat {}", file.display()),
+            format!("{LOCK} {}", file.display()),
+        ] {
+            if shell(&executor, &base, &command).await.0 {
+                wrong.push(format!("allowed: {command}"));
+            }
+        }
+    }
+    let own = format!(
+        "cd {} && echo a > one && ln one two && echo b >> two",
+        tmp.display()
+    );
+    let (ok, output) = shell(&executor, &base, &own).await;
+    if !ok {
+        wrong.push(format!("its own temporary files: {output}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// `ssh` and git read their settings before they ask for a key, which stays closed.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_settings_of_ssh_can_be_read_and_its_keys_cannot() {
+    let dir = home_scratch("ssh-settings");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical");
+    let (work, ssh) = (base.join("work"), base.join("home/.ssh"));
+    for folder in [&work, &ssh] {
+        std::fs::create_dir_all(folder).expect("dir");
+    }
+    for name in [
+        "config",
+        "known_hosts",
+        "id_ed25519.pub",
+        "id_ed25519",
+        "work.pem",
+    ] {
+        std::fs::write(ssh.join(name), "text").expect("write");
+    }
+    let at = ssh.display();
+    let executor = |read_deny: Vec<PathBuf>| {
+        let context = context_in(&base, &work).with_read_deny(read_deny);
+        MacosExecutorFactory.create(&context).expect("executor")
+    };
+
+    let open = executor(Vec::new());
+    let (ok, output) = shell(
+        &open,
+        &work,
+        &format!("cat {at}/config {at}/known_hosts {at}/id_ed25519.pub"),
+    )
+    .await;
+    assert!(ok, "{output}");
+    for command in [
+        format!("cat {at}/id_ed25519"),
+        format!("cat {at}/work.pem"),
+        format!("ls {at}"),
+        format!("echo x >> {at}/config"),
+        format!("ln -s {at}/id_ed25519 key.pub && cat key.pub"),
+        format!("{CLONE} {at} copy"),
+    ] {
+        let (ok, output) = shell(&open, &work, &command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+
+    let closed = executor(vec![ssh.clone()]);
+    let (ok, output) = shell(&closed, &work, &format!("cat {at}/config")).await;
+    assert!(!ok, "{output}");
+}
+
+/// The owner can close again what is open for reading, without losing the session's own
+/// directory below it.
+#[test]
+fn read_deny_closes_what_servo_keeps_of_its_own() {
+    let dir = home_scratch("read-deny-own");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical");
+    let servo_home = base.join("home/.servo");
+    let session = servo_home.join("sessions/mine");
+    std::fs::create_dir_all(session.join("tmp")).expect("dir");
+    let context = ExecutorContext::new(
+        base.join("work"),
+        Some(base.join("home")),
+        Some(servo_home.clone()),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(vec![servo_home.join("sessions"), base.join("home/.ssh")]);
+    let layout = Layout::from_context(&context);
+    assert!(layout.protected.contains(&servo_home.join("sessions")));
+    assert!(!layout.readable.contains(&servo_home.join("sessions")));
+    assert!(layout.read_deny.is_empty(), "{:?}", layout.read_deny);
+    assert_eq!(layout.ssh, None);
+    assert!(layout.scratch.contains(&session.join("tmp")));
+}
+
 /// A servo home inside the workspace is writable ground, and the cache of
 /// models.dev prices in it is what a spend cap is computed from: a command can
 /// read it, and cannot rewrite, remove, or swap it.
@@ -2489,7 +2695,7 @@ async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
             .contains(&std::fs::canonicalize(&ssh).expect("canonical"))
     );
     assert!(
-        posture
+        !posture
             .protected_paths
             .contains(&std::fs::canonicalize(&sessions).expect("canonical"))
     );
@@ -2555,7 +2761,7 @@ async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
         Vec::new(),
     )
     .await;
-    assert!(!status.success(), "another session should stay protected");
+    assert!(status.success(), "another session can be read");
 
     let of_automations = format!(
         "cd {} && cat news.md && ! cat state.json && ! echo no > news.md && ! rm news.md \
@@ -2767,7 +2973,7 @@ async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state()
         assert!(!path.exists(), "{} should not be created", path.display());
     }
 
-    let (status, _output) = run(
+    let (status, output) = run(
         &executor,
         &workspace,
         "/bin/cat",
@@ -2775,7 +2981,8 @@ async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state()
         Vec::new(),
     )
     .await;
-    assert!(!status.success(), "servo home logs should not be readable");
+    assert!(status.success(), "servo home logs can be read: {output}");
+    assert_eq!(output, "log");
 
     let (status, output) = run(
         &executor,
@@ -3269,13 +3476,7 @@ fn layout_separates_user_home_from_servo_home() {
             layout.protected
         );
     }
-    for relative in [
-        "config.json",
-        "secrets.json",
-        "credentials.json",
-        "sessions",
-        "deleted",
-    ] {
+    for relative in ["secrets.json", "credentials.json", "deleted"] {
         assert!(
             layout
                 .protected
@@ -3284,7 +3485,13 @@ fn layout_separates_user_home_from_servo_home() {
             layout.protected
         );
     }
-    assert!(!layout.protected.contains(&home.join(".servo/config.json")));
+    for relative in ["config.json", "sessions", "logs", "history", "plugins"] {
+        let path = canonical(&servo_home).join(relative);
+        assert!(layout.readable.contains(&path), "{:?}", layout.readable);
+        assert!(!layout.protected.contains(&path), "{:?}", layout.protected);
+        assert!(layout.write_denied_entries.contains(&path), "{relative}");
+    }
+    assert!(!layout.readable.contains(&home.join(".servo/config.json")));
     // It is readable, and need not be there yet.
     let agents = canonical(&home).join("Library/LaunchAgents");
     assert!(
@@ -3302,13 +3509,6 @@ fn layout_separates_user_home_from_servo_home() {
         layout.write_denied.contains(&canonical(&servo_home)),
         "the whole servo home is write-denied: {:?}",
         layout.write_denied
-    );
-    assert!(
-        layout
-            .protected
-            .contains(&canonical(&servo_home).join("logs")),
-        "servo-home logs should be protected: {:?}",
-        layout.protected
     );
     for name in [
         "blobs",
@@ -3474,17 +3674,17 @@ fn layout_falls_back_to_servo_state_under_user_home() {
     let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
     assert!(
         layout
-            .protected
+            .readable
             .contains(&canonical(&home.join(".servo/config.json")))
     );
     assert!(
         layout
-            .protected
+            .readable
             .contains(&canonical(&home.join(".servo/sessions")))
     );
     assert!(
         layout
-            .protected
+            .readable
             .contains(&canonical(&home.join(".servo")).join("logs"))
     );
     assert!(
@@ -3599,8 +3799,7 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
         canonical_root.join("home/.ssh"),
         canonical_root.join("home/.gnupg"),
         canonical_root.join("home/Library/Keychains"),
-        canonical_root.join("state/history"),
-        canonical_root.join("custom/config.toml"),
+        canonical_root.join("state/run"),
     ] {
         assert!(
             layout.protected.contains(&path),
@@ -3609,6 +3808,23 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
             layout.protected
         );
     }
+    for path in [
+        canonical_root.join("state/history"),
+        canonical_root.join("custom/config.toml"),
+    ] {
+        assert!(layout.readable.contains(&path), "{:?}", layout.readable);
+        assert!(
+            layout.write_denied_entries.contains(&path),
+            "{}",
+            path.display()
+        );
+    }
+    assert!(
+        layout
+            .write_denied
+            .contains(&canonical_root.join("custom/config.toml")),
+        "it is outside the servo home, whose own deny does not cover it"
+    );
     let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
     for path in [
         workspace.join(".git/config"),
@@ -3709,6 +3925,10 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
                 logs.clone(),
             ],
             read_deny: Vec::new(),
+            readable: Vec::new(),
+            readable_locks: Vec::new(),
+            ssh: None,
+            caches: crate::caches::Caches::default(),
             own_session: Some(own_session.clone()),
             redirected: None,
             own_folder: None,
@@ -3722,7 +3942,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
         policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
         broker_port: Some(1234),
     }
-    .render(None, "servo-t-0", None, None, &[]);
+    .render(None, "servo-t-0", None, Own::default());
     let lines: Vec<&str> = rendered.lines().collect();
     let index = |line: &str| {
         lines
@@ -3752,10 +3972,13 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
         quote(own_session.to_str().expect("session"))
     ));
     let scratch_write = index(&format!(
-        "(allow file-write* (subpath {}))",
+        "(allow file-write* file-link (subpath {}))",
         quote(own_session.join("tmp").to_str().expect("scratch"))
     ));
-    let guard_deny = index(&mandatory(&own_session.join("run"), "deny file-write*"));
+    let guard_deny = index(&mandatory(
+        &own_session.join("run"),
+        "deny file-write* file-link",
+    ));
     let logs_read_deny = index(&mandatory(&logs, "deny file-read*"));
     let entry_deny = index(&format!(
         "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
@@ -3807,6 +4030,10 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 writable: Vec::new(),
                 protected: Vec::new(),
                 read_deny: Vec::new(),
+                readable: Vec::new(),
+                readable_locks: Vec::new(),
+                ssh: None,
+                caches: crate::caches::Caches::default(),
                 own_session: None,
                 redirected: None,
                 own_folder: None,
@@ -3820,7 +4047,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
             policy: policy(NetworkMode::Off, &[], &[]),
             broker_port: None,
         }
-        .render(Some(socket), "servo-t-0", None, None, &[])
+        .render(Some(socket), "servo-t-0", None, Own::default())
     };
     let socket = "/private/tmp/servo-501/dispatcher.sock";
     let parent = "/private/tmp/servo-501";
@@ -3954,7 +4181,7 @@ fn factory_posture_reports_paths_and_network_without_starting_the_broker() {
             .contains(&canonical(&home.join(".ssh")))
     );
     assert!(
-        posture
+        !posture
             .protected_paths
             .contains(&canonical(&servo_home.join("config.json")))
     );
@@ -5069,7 +5296,7 @@ fn rendered(layout: Layout) -> String {
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None, None, &[])
+    .render(None, "servo-t-0", None, Own::default())
 }
 
 fn project_file_denies(layout: &Layout) -> Vec<PathBuf> {
@@ -5957,6 +6184,10 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         writable: vec![PathBuf::from("/work")],
         protected: Vec::new(),
         read_deny: Vec::new(),
+        readable: Vec::new(),
+        readable_locks: Vec::new(),
+        ssh: None,
+        caches: crate::caches::Caches::default(),
         own_session: None,
         redirected: None,
         own_folder: None,
@@ -5972,14 +6203,22 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         policy: NetworkPolicy::default(),
         broker_port: None,
     };
-    let rendered = profile.render(None, "t", None, None, &[5173, 3000]);
+    let rendered = profile.render(
+        None,
+        "t",
+        None,
+        Own {
+            listen: &[5173, 3000],
+            ..Own::default()
+        },
+    );
     assert!(rendered.contains("(allow network-bind (local tcp \"localhost:5173\"))"));
     assert!(rendered.contains("(allow network-inbound (local tcp \"localhost:5173\"))"));
     assert!(rendered.contains("(allow network-bind (local tcp \"localhost:3000\"))"));
     assert!(!rendered.contains("localhost:4000"));
     assert!(
         !profile
-            .render(None, "t", None, None, &[])
+            .render(None, "t", None, Own::default())
             .contains("network-bind")
     );
 }
@@ -5990,6 +6229,10 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         writable: vec![PathBuf::from("/work")],
         protected: Vec::new(),
         read_deny: Vec::new(),
+        readable: Vec::new(),
+        readable_locks: Vec::new(),
+        ssh: None,
+        caches: crate::caches::Caches::default(),
         own_session: None,
         redirected: None,
         own_folder: None,
@@ -6008,7 +6251,7 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         policy,
         broker_port: None,
     }
-    .render(None, "t", None, None, &[]);
+    .render(None, "t", None, Own::default());
     assert!(rendered.contains("(allow network-outbound (remote ip \"localhost:3000\"))"));
     assert!(!rendered.contains("localhost:5432"));
     assert!(!rendered.contains("localhost:5470"));
@@ -6092,6 +6335,113 @@ async fn a_server_on_every_address_is_found_whichever_port_it_took() {
             .signal_group(servo_agent_sdk::Signal::Kill)
             .expect("kill");
         server.wait().await.expect("wait");
+    }
+}
+
+/// What a build fetches can be kept, and nothing that a program outside the sandbox runs can
+/// be changed.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn package_caches_can_be_written_and_what_runs_elsewhere_cannot() {
+    let root = home_scratch("caches");
+    let home = normalized(root.path());
+    let work = home.join("work");
+    for folder in ["work", ".cargo/bin", ".cargo/registry", ".npm"] {
+        std::fs::create_dir_all(home.join(folder)).expect("folder");
+    }
+    let mut context = ExecutorContext::new(
+        work.clone(),
+        Some(home.clone()),
+        Some(home.join(".servo")),
+        None,
+        home.join("tmp"),
+    );
+    context.policy = policy(NetworkMode::Open, &[], &[]);
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+    let own = home.join(".servo/package-cache");
+    let cargo = home.join(".cargo");
+    let writes = async |line: String, offline: bool| {
+        let mut spec = SpawnSpec::new("/bin/sh", &work).with_offline(offline);
+        spec.args = vec!["-c".to_owned(), line];
+        let mut child = executor.spawn(spec).expect("spawn");
+        child.wait().await.expect("wait").success()
+    };
+    for allowed in [
+        "mkdir -p \"$npm_config_cache/a\" && echo 1 > \"$npm_config_cache/a/b\"".to_owned(),
+        "mkdir -p \"$GOMODCACHE\" && echo 1 > \"$GOMODCACHE/a\"".to_owned(),
+    ] {
+        assert!(writes(allowed.clone(), false).await, "{allowed}");
+        assert!(!writes(allowed.clone(), true).await, "{allowed}, offline");
+    }
+    assert!(own.join("npm/a/b").is_file());
+    for refused in [
+        format!("echo 1 > {}/registry/a", cargo.display()),
+        format!("mkdir {}/git", cargo.display()),
+        format!("echo 1 > {}/.package-cache", cargo.display()),
+        format!("echo 1 > {}/bin/cargo", cargo.display()),
+        format!("echo 1 > {}/config.toml", cargo.display()),
+        format!("echo 1 > {}/credentials.toml", cargo.display()),
+        format!("echo 1 > {}/.npm/a", home.display()),
+        format!("mv {} {}/elsewhere", own.display(), work.display()),
+        format!(
+            "rm -rf {0} && ln -s {1} {0}",
+            own.display(),
+            cargo.display()
+        ),
+    ] {
+        assert!(!writes(refused.clone(), false).await, "{refused}");
+    }
+    assert!(own.is_dir() && !own.is_symlink());
+}
+
+/// A build that goes on without Cargo's lock is not asked about, and one that needs a new crate
+/// is asked about once, for all that fetching takes.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn one_grant_is_enough_to_fetch_a_crate() {
+    let root = home_scratch("crates");
+    let home = normalized(root.path());
+    let work = home.join("work");
+    let cargo = home.join(".cargo");
+    for folder in [&work, &cargo.join("registry"), &cargo.join("bin")] {
+        std::fs::create_dir_all(folder).expect("folder");
+    }
+    let mut context = ExecutorContext::new(
+        work.clone(),
+        Some(home.clone()),
+        Some(home.join(".servo")),
+        None,
+        home.join("tmp"),
+    )
+    .with_reads_denials(true);
+    context.policy = policy(NetworkMode::Open, &[], &[]);
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    let lock = format!("echo 1 > {}/.package-cache", cargo.display());
+    let (status, denials) = run_granted(&executor, &work, &lock, None).await;
+    assert!(!status.success());
+    assert_eq!(denials, []);
+    let mark = format!("/usr/bin/xattr -w a b {}/registry", cargo.display());
+    let (status, denials) = run_granted(&executor, &work, &mark, None).await;
+    assert!(!status.success());
+    assert_eq!(denials, []);
+
+    let fetch = format!(
+        "{lock}; cd {} && mkdir -p registry/src/a && echo 1 > registry/src/a/lib.rs",
+        cargo.display()
+    );
+    let (status, denials) = run_granted(&executor, &work, &fetch, None).await;
+    assert!(!status.success());
+    let offered = executor.grant_for(&denials).expect("a narrow grant");
+    let grant = Some(Grant::Capabilities(offered));
+    let (status, denials) = run_granted(&executor, &work, &fetch, grant.clone()).await;
+    assert!(status.success(), "{denials:?}");
+    assert!(cargo.join(".package-cache").is_file());
+
+    for closed in ["bin/cargo", "config.toml"] {
+        let line = format!("echo 1 > {}/{closed}", cargo.display());
+        let (status, _) = run_granted(&executor, &work, &line, grant.clone()).await;
+        assert!(!status.success(), "{closed}");
     }
 }
 

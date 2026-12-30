@@ -11,7 +11,7 @@ covers everything else.
 By default [another model checks](/docs/use/auto-review/) each command that could change
 something, and holds back the risky ones. Permission decides only whether a command starts. What it can reach once it runs is up to the
 [sandbox](/docs/use/sandbox/), and allowing a command never widens that: a
-`git push` you allow still fails while the sandbox keeps the network off. Servo has
+`git push` over SSH that you allow still stops at the sandbox, which keeps your keys closed. Servo has
 a sandbox on macOS only, so elsewhere permission is the control you have.
 
 ## Ask before a command runs
@@ -365,8 +365,8 @@ sandbox. It does not cover:
 - A command inside a program Servo does not look through, such as `ssh` or
   `docker exec`. Name that program in a rule instead, as `"ssh": "ask"`.
 - A model that sets out to get around it with no sandbox on. A script can edit
-  your config or the session's record of your answers. In the sandbox both are
-  protected.
+  your config or the session's record of your answers. In the sandbox a
+  command can change neither.
 - MCP servers, hooks, and commands that plugins host. They run outside the
   sandbox and can touch a file you guard.
 - A guarded file that is in git history, which can be read from there.

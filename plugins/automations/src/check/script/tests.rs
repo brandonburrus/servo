@@ -68,6 +68,12 @@ fn a_script_is_read_with_what_it_may_reach() {
     let reads = ["/home/me/data", "/srv/x.csv"].map(PathBuf::from);
     assert_eq!(script.reads, reads);
     assert_eq!(script.hosts, ["api.example.com", "b.example.com"]);
+    // Whoever writes what those answer has a say in what the run is told.
+    for (more, strangers) in [("", false), ("\n    hosts: [a.com]", true)] {
+        let text = format!("---\ndescription: a\ncwd: /a\non:\n  - {ON}{more}\n---\nTask\n");
+        let read = Automation::parse("a", &text, Some("/home/me".as_ref())).expect("read");
+        assert_eq!(read.checks[0].hears_strangers(), strangers, "{more}");
+    }
     assert_eq!(script.secrets, ["shop-token"]);
 
     for (on, why) in [

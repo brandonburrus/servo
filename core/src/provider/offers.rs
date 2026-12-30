@@ -245,7 +245,6 @@ impl ConfiguredProviders {
         prices: &PriceTable,
     ) -> OfferedModel {
         let profile = self.config.reasoning_profile(&model);
-        let local = self.is_local(&model.provider);
         let price = prices.get(&model.provider, &model.id).map(|price| {
             // Nothing of the conversation is in this model's cache yet, and what caches
             // by itself or by a mark is charged for writing it there.
@@ -306,7 +305,7 @@ impl ConfiguredProviders {
         OfferedModel::new(model.id)
             .with_display_name(title)
             .with_context_window(profile.context_window)
-            .with_price(price.or_else(|| local.then(OfferedPrice::default)))
+            .with_price(price)
             .with_efforts(
                 profile
                     .efforts_source
