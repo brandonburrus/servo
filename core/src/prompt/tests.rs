@@ -152,8 +152,8 @@ async fn the_index_lists_one_line_per_command_in_order() {
     let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         prompt.text().contains(
-            "The commands below are installed on PATH for this session. Run `<name> --help`\n\
-                 before first use.\n\n\
+            "The commands below are installed on PATH for this session. Run them with the `bash` tool,\n\
+                 and run `<name> --help` before first use.\n\n\
                  - jobs: Run and inspect background jobs.\n\
                  - index: List the commands available this session."
         ),
