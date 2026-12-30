@@ -68,12 +68,14 @@ export interface Group {
 export interface Page {
   id: PageId;
   name: string;
+  /** Its logo stands in the place of an icon. */
+  logo?: string;
   icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet";
   groups: Group[];
 }
-export type PageId = "general" | "look" | "notices" | "models" | "providers" | "permissions" | "budgets";
+export type PageId = "general" | "look" | "notices" | "models" | "providers" | "permissions" | "budgets" | "github";
 /** What a page is asked for with, and the page it is. One provider's own page is `provider/<name>`. */
-export const PAGES: readonly PageId[] = ["general", "look", "notices", "models", "providers", "permissions", "budgets"];
+export const PAGES: readonly PageId[] = ["general", "look", "notices", "models", "providers", "permissions", "budgets", "github"];
 
 const RULES: Choice[] = [
   { id: "allow", name: "Allow" }, { id: "ask", name: "Ask" }, { id: "deny", name: "Deny" },
@@ -528,6 +530,11 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     { id: "providers", name: "Providers", icon: "graph-star", groups: providers },
     { id: "permissions", name: "Permissions", icon: "shield", groups: permissions },
     { id: "budgets", name: "Budgets", icon: "wallet", groups: budgets },
+    // The page itself is drawn by hand. This is what a search finds.
+    {
+      id: "github", name: "GitHub", icon: "settings", logo: "GitHub",
+      groups: [{ name: "", rows: [{ id: "github", label: "Account", help: "Sign in, and which repositories Servo can see", act: { name: "Show", go: "github" } }] }],
+    },
   ];
 }
 

@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Diff, type Fold, type Line, type Picked, type Row, blockAt, cutOf, excerptOf, isPicked, reach, wordAt } from "../model/diff";
 import type { Colored } from "../model/colors";
 import { spelled } from "../model/seen";
@@ -129,11 +129,48 @@ function Folded({ fold, diff, column }: { fold: Fold; diff: Diff; column: Side |
   );
 }
 
+/** What stands under lines of the code, and how far down each row is with it. */
+class Spaces {
+  constructor(private readonly noted: { row: number; at: number }[], private readonly heights: ReadonlyMap<number, number>) {}
+  of = (at: number) => this.heights.get(at) ?? 0;
+  /** Where `row` begins. */
+  topOf(row: number): number {
+    return this.noted.reduce((top, it) => (it.row < row ? top + this.of(it.at) : top), row * HEIGHT);
+  }
+  /** The row at `y`. What stands under one belongs to it. */
+  rowAt(y: number): number {
+    let more = 0;
+    for (const it of this.noted) {
+      const end = (it.row + 1) * HEIGHT + more;
+      if (y < end) break;
+      more += this.of(it.at);
+      if (y < end + this.of(it.at)) return it.row;
+    }
+    return Math.floor((y - more) / HEIGHT);
+  }
+}
+
+/** Something under a line, which says how high it is before it is painted. */
+function Under({ at, tell, children }: { at: number; tell: (at: number, height: number) => void; children: React.ReactNode }) {
+  const own = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const see = () => own.current && tell(at, own.current.offsetHeight);
+    const eye = new ResizeObserver(see);
+    eye.observe(own.current!);
+    see();
+    return () => eye.disconnect();
+  }, [at]);
+  return <div ref={own} className="under" style={{ display: "flow-root" }}>{children}</div>;
+}
+const NO_NOTES: ReadonlyMap<number, React.ReactNode> = new Map();
+
 /**
  * How a file differs, in one column or with both sides beside each other. With `pick`, the owner can select lines or text, and
  * `children` stand beside the picked ones.
  */
-export function Lines({ diff, columns, picked = null, pick, most, label, marked, find = NOWHERE, children }: {
+export function Lines({ diff, columns, picked = null, pick, most, label, marked, find = NOWHERE, notes = NO_NOTES, children }: {
+  /** What stands under lines, such as what a reviewer wrote, by the `at` of each line. */
+  notes?: ReadonlyMap<number, React.ReactNode>;
   /** The search in it, where there is one. */
   find?: FindInFile;
   /** The numbers of lines that are others than before, in a file that is shown as it is. */
@@ -147,13 +184,21 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
   const room = isSought ? ROOM : 0;
   const [near, setNear] = useState({ from: 0, to: 2 * STEP });
   const rows = useStore(diff).rows(columns);
+  const [heights, setHeights] = useState<ReadonlyMap<number, number>>(new Map());
+  const tell = (at: number, height: number) => setHeights((was) => (was.get(at) === height ? was : new Map(was).set(at, height)));
+  const spaces = useMemo(() => new Spaces(notes.size ? rows.flatMap((row, n) => {
+    const at = (row.kind === "line" ? [row.line] : row.kind === "pair" ? [row.after, row.before] : []).find((it) => it && notes.has(it.at))?.at;
+    return at === undefined ? [] : [{ row: n, at }];
+  }) : [], heights), [rows, notes, heights]);
   const see = () => {
     const it = box.current!;
-    const first = Math.floor(it.scrollTop / HEIGHT / STEP) - 1;
-    const last = Math.ceil((it.scrollTop + it.clientHeight) / HEIGHT / STEP) + 1;
+    const first = Math.floor(seen.current.rowAt(it.scrollTop) / STEP) - 1;
+    const last = Math.ceil((seen.current.rowAt(it.scrollTop + it.clientHeight) + 1) / STEP) + 1;
     const next = { from: Math.max(0, first * STEP), to: last * STEP };
     setNear((was) => (was.from === next.from && was.to === next.to ? was : next));
   };
+  const seen = useRef(spaces);
+  seen.current = spaces;
   useLayoutEffect(() => {
     const eye = new ResizeObserver(see);
     eye.observe(box.current!);
@@ -188,11 +233,11 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
       });
     }),
     at: (it) => it.row,
-    top: () => Math.floor((box.current!.scrollTop - ROOM - EDGE) / HEIGHT),
+    top: () => spaces.rowAt(box.current!.scrollTop - ROOM - EDGE),
     mark: (_, at) => void (now.current = at),
     show: (hit) => {
       const it = box.current!;
-      const y = ROOM + EDGE + hit.row * HEIGHT;
+      const y = ROOM + EDGE + spaces.topOf(hit.row);
       if (y < it.scrollTop + ROOM + 8 || y + HEIGHT > it.scrollTop + it.clientHeight - 24) it.scrollTop = y - it.clientHeight / 3;
       see();
       requestAnimationFrame(() => {
@@ -218,7 +263,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
     const it = box.current!;
     const view = it.getBoundingClientRect();
     const inside = Math.min(Math.max(y, view.top + 1), view.bottom - 1);
-    const index = Math.floor((inside - view.top + it.scrollTop - EDGE - room) / HEIGHT);
+    const index = spaces.rowAt(inside - view.top + it.scrollTop - EDGE - room);
     let at = Math.min(Math.max(index, 0), rows.length - 1);
     const row = rows[at];
     let line = row ? lineOf(row, side) : null;
@@ -291,7 +336,7 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
   }, [isDragging]);
   const down = (event: React.MouseEvent) => {
     const target = event.target as Element;
-    if (event.button !== 0 || !pick || target.closest(".gap")) return;
+    if (event.button !== 0 || !pick || target.closest(".gap,.under")) return;
     const side = (target.closest<HTMLElement>("[data-side]")?.dataset.side as Side | undefined) ?? null;
     const spot = spotAt(event.clientX, event.clientY, side, null);
     if (!spot) return;
@@ -361,23 +406,34 @@ export function Lines({ diff, columns, picked = null, pick, most, label, marked,
       style={{ ...(most ? { maxHeight: most } : { flex: 1, minHeight: 0 }), borderRadius: most ? 12 : "var(--inner)", overflowX: "hidden", overflowY: "auto" }}
       {...(pick ? { onMouseDown: down, onClick: press } : {})}
     >
-      <div style={{ position: "relative", display: "flex", minHeight: "100%", boxSizing: "border-box", height: rows.length * HEIGHT + 2 * EDGE + (children ? 44 : 0) }}>
+      <div style={{ position: "relative", display: "flex", minHeight: "100%", boxSizing: "border-box", height: spaces.topOf(rows.length) + 2 * EDGE + (children ? 44 : 0) }}>
         {(columns === 1 ? [null] : SIDES).map((side, n) => (
           <div
             key={side ?? ""} ref={(it) => void (halves.current[n] = it)} className={`scroll half ${side ?? ""}`}
             {...(side ? { "data-side": side, onScroll: follow } : {})}
           >
-            <div className="ln" style={{ display: "block", padding: `${EDGE + near.from * HEIGHT}px 0 0`, minWidth: `max(100%, calc(${diff.longest}ch + ${BESIDE}px))`, width: "min-content" }}>
+            <div className="ln" style={{ display: "block", padding: `${EDGE + spaces.topOf(near.from)}px 0 0`, minWidth: `max(100%, calc(${diff.longest}ch + ${BESIDE}px))`, width: "min-content" }}>
               {own.map((row, at) => {
                 const line = lineOf(row, side);
                 const cut = line && cutOf(line, picked, side);
-                return <LineView key={near.from + at} row={row} diff={diff} column={side} from={cut?.[0]} to={cut?.[1]} isOn={!!line && !cut && isPicked(line, picked, side)} isNew={!!line && !!marked?.has(line.n)} />;
+                const view = <LineView key={near.from + at} row={row} diff={diff} column={side} from={cut?.[0]} to={cut?.[1]} isOn={!!line && !cut && isPicked(line, picked, side)} isNew={!!line && !!marked?.has(line.n)} />;
+                if (!notes.size) return view;
+                const noted = (row.kind === "line" ? [row.line] : row.kind === "pair" ? [row.after, row.before] : []).find((it) => it && notes.has(it.at));
+                if (!noted) return view;
+                // In two columns it is on the side of its line, and the other one leaves as much room.
+                const isHere = side === null || (noted.side === "before") === (side === "before");
+                return (
+                  <Fragment key={near.from + at}>
+                    {view}
+                    {isHere ? <Under at={noted.at} tell={tell}>{notes.get(noted.at)}</Under> : <div className="under" style={{ height: spaces.of(noted.at) }} />}
+                  </Fragment>
+                );
               })}
             </div>
           </div>
         ))}
         {children && last >= 0 && (
-          <Beside isHidden={isDragging} left={picked?.side === "after" ? "50%" : 0} top={EDGE + (first < 0 ? last : first) * HEIGHT} bottom={EDGE + (last + 1) * HEIGHT}>{children}</Beside>
+          <Beside isHidden={isDragging} left={picked?.side === "after" ? "50%" : 0} top={EDGE + spaces.topOf(first < 0 ? last : first)} bottom={EDGE + spaces.topOf(last) + HEIGHT}>{children}</Beside>
         )}
       </div>
     </div>

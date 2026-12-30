@@ -1,0 +1,12 @@
+/* What the pages of pull requests and of GitHub have beyond the design's own sheet. */
+.stale{display:flex;align-items:center;gap:8px;margin:0 10px 6px;padding:7px 6px 7px 12px;border-radius:10px;font-size:12.5px;line-height:18px;background:color-mix(in srgb,var(--need) 12%,transparent)}
+.said1{min-width:0;padding:0 14px 13px}.rvt .said1{padding:9px 14px 0}.said1 .md{font-size:14px;line-height:21px}.said1 .md>*+*{margin-top:.7em}.rnote .said1{padding:2px 0 0}.rnote .said1 .md{font-size:13px;line-height:19px}
+.said1 .md :is(.h1,.h2,.h3,.h4){font-size:1.08em;line-height:1.45}
+.rpl{margin:10px 14px 0;padding-left:11px;box-shadow:inset 2px 0 0 var(--fill2);font-size:13px;line-height:19px}.rnote .rpl{margin:9px 0 0}.rpl .said1{padding:2px 0 0!important}
+.loose{flex:none;max-height:34%;overflow:auto}.loose .rnote{margin-left:0;left:0;max-width:none;width:auto;background:var(--sheet)}
+.iss.lnk{text-align:left;font-weight:400!important;font-size:13px;line-height:20px}.iss.lnk:hover{text-decoration:underline;text-underline-offset:3px}
+.under{font-family:"Geist Upright",sans-serif;cursor:default;user-select:text}.rvn:disabled{cursor:default}
+.ghb{display:flex;align-items:center;justify-content:center;margin-top:24px;padding:26px 12px;font:650 30px/38px var(--code);letter-spacing:.12em;text-indent:.12em;user-select:all}
+.setw .lb.ghc{font:600 17px/24px var(--code);letter-spacing:.08em;user-select:all}
+.half:is(.before,.after) .rnote{width:min(520px,calc(50cqw - 60px))}.said1 .md table{font-size:13px;line-height:19px}.said1 .md :is(th,td){padding:6px 10px}
+.tev .tl3{display:block;margin:0;padding-top:1px}.pper .cut{padding-top:1px}

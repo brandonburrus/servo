@@ -120,6 +120,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!!place.inspector || !place.conversation?.isPanelOpen), inspector: () => (place.inspector ? place.leaveInspector() : place.inspect()),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
+      pulls: () => place.conversation?.repository.isShown && panelIs(true, "Pull requests"),
       terminal: () => {
         const at = place.conversation;
         if (!at?.terminals) return;
@@ -138,6 +139,8 @@ export function App({ desk, place, looks, shellAnswered }: {
       find: () => findText(place), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
       active: () => {
         desk.readSettings();
+        desk.readGitHub();
+        desk.readPulls();
         place.conversation?.changes.touch();
         place.conversation?.files.touch();
       },

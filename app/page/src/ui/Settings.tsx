@@ -7,6 +7,7 @@ import type { Settings } from "../model/settings";
 import { useStore } from "../model/store";
 import { KeyRecorder, useRecorder } from "./KeyRecorder";
 import { useLight } from "./App";
+import { GitHubPage } from "./GitHub";
 import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Segments } from "./Segments";
@@ -90,7 +91,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
                   key={it.id} type="button" className={`row pg ${isOn ? "on" : ""}`} aria-current={isOn ? "page" : undefined}
                   style={{ marginTop: it.id === "models" ? 12 : 0 }} onClick={() => go(it.id)}
                 >
-                  <span className="tile"><Ui of={it.icon} size={17} /></span>
+                  <span className="tile">{it.logo ? <Logo provider={it.logo} size={17} /> : <Ui of={it.icon} size={17} />}</span>
                   <span className="cut">{it.name}</span>
                 </button>
               );
@@ -139,6 +140,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
             )
             : provider !== null ? <Provider key={provider} settings={settings} name={provider} leave={() => go("providers")} />
             : page === null ? <Workspace key={at} settings={settings} root={root!} />
+            : page.id === "github" ? <GitHubPage settings={settings} />
             : settings.isRead || page.id === "look" ? (
               <>
                 {page.id === "look" && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}

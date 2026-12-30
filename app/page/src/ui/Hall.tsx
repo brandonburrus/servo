@@ -12,6 +12,7 @@ import { type About, Tone, aboutOf } from "./About";
 import { Icon, SpaceIcon, Ui } from "./icons";
 import { NameField } from "./NameField";
 import { RowMenu, useMenuKeys } from "./RowMenu";
+import { PullIcon } from "./PullParts";
 import { MARKS } from "./Sidebar";
 
 /** The page with all sessions, in the place of a conversation. */
@@ -258,7 +259,7 @@ function Row(it: RowProps) {
       <span className="st">{item.mark && MARKS[item.mark][0]}</span>
       {rename ? <span style={{ position: "relative", display: "flex" }}><NameField name={item.name} label="Name of the session" done={rename} /></span> : <span className="cut hn">{item.name}</span>}
       <span className="hw">{it.showsSpace && <Where item={item} desk={desk} size={14} />}</span>
-      <span className="hb"><span className="cut">{item.branch}</span></span>
+      <span className="hb" style={{ display: "flex", alignItems: "center", gap: 6 }}>{item.pull && <PullIcon of={item.pull} isMerging={item.pull.isMerging} size={14} />}<span className="cut">{item.branch}</span></span>
       <span className="num hd2"><Tone of="ok">{about.adds}</Tone> <Tone of="bad">{about.dels}</Tone></span>
       <span className="num hc2">{about.cost}</span>
       <span className="num ht">{ago(item.used)}</span>

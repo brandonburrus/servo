@@ -29,7 +29,7 @@ const WAIT = 80;
 const SETTINGS: [PageId, string, string][] = [
   ["general", "General", "Starting, messages, commands"], ["look", "Appearance", "Theme, fonts, text size"],
   ["models", "Models", "Defaults, backup"], ["providers", "Providers", "Keys, sign in"],
-  ["permissions", "Permissions", "Rules, modes, reviewer"], ["budgets", "Budgets", "Limits on cost and turns"],
+  ["permissions", "Permissions", "Rules, modes, reviewer"], ["budgets", "Budgets", "Limits on cost and turns"], ["github", "GitHub", "Sign in, repositories"],
 ];
 
 /** What `⌘K` finds: sessions, what was said in them, files, commands, and settings. */
@@ -133,6 +133,7 @@ export class Palette extends Store {
       ...(own ? [
         does("changes", "Show changes", "", "⌘1"),
         ...(own.terminals ? [does("terminal", "Show the terminal", "Your own shell, in this session’s folder", "⌃`")] : []),
+        ...(own.repository.isShown ? [does("pulls", "Show pull requests", "", "⌘5")] : []),
         does("undo-files", "Undo changes to files…", "Shows what would change first", "", () => own.openUndo()),
         does("cost", "See what this session cost", "By agent, message or model", "", () => desk.runs(own, "cost", "")),
         does("side", "Ask a side question", "Not part of the conversation", "", () => own.slash.showSide()),

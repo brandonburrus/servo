@@ -145,6 +145,9 @@ describe.skipIf(!SERVO)("the first start", { timeout: 30_000 }, () => {
       expect(setup.lacksKey).toBe(false);
       await first.add();
       expect([setup.problem, first.problem]).toEqual([null, null]);
+      // Nobody is signed in to GitHub here, and it can be left for later.
+      expect([first.step, first.canGoTo("Permissions"), ended]).toEqual(["GitHub", false, []]);
+      await first.finish();
       expect(desk.first).toBe(null);
       expect(ended).toEqual([world.project]);
       const config = configOf(world);
@@ -172,11 +175,15 @@ describe.skipIf(!SERVO)("the first start", { timeout: 30_000 }, () => {
       expect(it.notice).toBe(null);
     }));
 
-  test("is only about the folder when there is a model", () =>
+  test("is only about the folder and GitHub when there is a model", () =>
     World.with([], "all", async (world) => {
       const { desk, host } = await world.opens();
       host.chosen = world.project;
-      await desk.first!.choose();
+      const first = desk.first!;
+      await first.choose();
+      // Whether it asks about GitHub does not depend on how fast the folder was chosen.
+      expect([first.step, first.steps]).toEqual(["GitHub", ["Folder", "GitHub"]]);
+      await first.finish();
       expect(desk.first).toBe(null);
       expect(desk.own.roots).toEqual([world.project]);
       desk.remove(world.project);

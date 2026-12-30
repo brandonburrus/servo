@@ -46,7 +46,7 @@ pub use agents::{
     WriteAgent,
 };
 pub use branches::{
-    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch,
+    BranchRow, Branches, ListBranches, MoveToWorktree, MovedToWorktree, SwitchBranch, WorktreeRow,
 };
 pub use browser::{AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused, JobPort};
 pub use github::{

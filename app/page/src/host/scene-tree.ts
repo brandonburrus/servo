@@ -94,6 +94,7 @@ export function tree(branch: string | null, isLinked: boolean, isMeanwhile = fal
   const now = (): Servo.Branches => ({
     root: "/Users/sam/api", repository: true, linked: isLinked, current, changed: 3,
     branches: [...branches].filter(([name]) => name !== current).map(([name, age]) => ({ name, age, remote: name === "webhook-retries" })),
+    worktrees: [{ path: "/Users/sam/.servo/worktrees/rate-limit", branch: "rate-limit" }, { path: "/Users/sam/.servo/worktrees/api-7", branch: null }],
   });
   return (method: string, params: { path?: string; branch?: string; text?: string; ignored?: boolean; sha256?: string }): object | null => {
     switch (method) {
