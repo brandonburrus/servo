@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 
 # Editors
 
-**Status**: Built and tested against a scripted editor. [Five things](#testing) are still to try in a real one · **Owner**: @brandonburrus
+**Status**: Built and tested against a scripted editor. The owner tried it in Zed and in a JetBrains IDE. [Five points](#testing) are open · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F73`) · **Decisions**: [ADR-0132](../adr/0132-editors-reach-servo-through-a-translator.md)
 
 `servo acp` makes Servo an agent in every editor that speaks the [Agent Client
@@ -246,8 +246,8 @@ entry in the public ACP registry, until Servo 1.0.
 | Questions | Each choice and what it writes; answered elsewhere first; a line with several commands; control characters and Markdown in a command; a choice that was not offered |
 | MCP | Local and remote; a clash of names, with the config and with each other; a relative path; plain `http` elsewhere; a secret in the output, the log, and the host's files; a host that runs already; a loopback server after the editor left; a command that writes `.zed/settings.json`; a server that this file names, before and after approval, and changed |
 
-They run the real `servo` against a scripted editor (`testing/e2e/tests/hosts/editors.rs`), and each part of the translator by itself. Five things need a real one, and are tried in Zed and in a JetBrains IDE before `F73` is
-finished:
+They run the real `servo` against a scripted editor (`testing/e2e/tests/hosts/editors.rs`), and each part of the translator by itself. The owner tried it in Zed and in a JetBrains IDE and found both good on 2026-12-30.
+Five points about real editors are settled before `F73` is finished (`S1036`):
 
 - Whether a question shows the whole command, with Markdown in it.
 - Whether the editor passes on the MCP servers of a project's own file, and from which file.

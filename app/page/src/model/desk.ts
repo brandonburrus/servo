@@ -56,6 +56,8 @@ export class Desk extends Store implements Listener {
   problem: Problem | null = null;
   /** What the owner is asked before they can work, while they are asked it. */
   first: Start | null = null;
+  /** The folders that the app was asked to open and has not yet, as by `servo app`. */
+  handed: string[] = [];
   /** Hears which project the first start ended in. */
   settled: (root: string) => void = () => {};
   own: Own = { roots: [], sessions: [], closed: [] };
@@ -104,9 +106,17 @@ export class Desk extends Store implements Listener {
     this.tabs = await read("tabs", {});
     this.own = await read("workspaces", this.own);
     this.showsTerminal = (await this.host.look((it) => this.withTerminal(!!it.terminal))).terminal ?? false;
+    await this.readHanded();
     this.asksFirst();
     void this.notices.start();
     await this.server.start();
+  }
+
+  async readHanded() {
+    const more = await this.host.opened?.().catch(() => []);
+    if (!more?.length) return;
+    this.handed.push(...more);
+    this.changed();
   }
 
   async leave() {

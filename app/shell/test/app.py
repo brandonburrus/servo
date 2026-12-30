@@ -13,6 +13,7 @@ import http.server
 import io
 import json
 import os
+import signal
 import socketserver
 import subprocess
 import sys
@@ -112,7 +113,10 @@ def names(of: object) -> list[str]:
 class App:
     def __init__(self, app: Path, home: Path, env: dict[str, str]) -> None:
         self.process = subprocess.Popen([next((app / "Contents/MacOS").iterdir())], env=env, cwd=home)
-        self.top = Ax.AXUIElementCreateApplication(self.process.pid)
+        self.is_process(self.process.pid)
+
+    def is_process(self, pid: int) -> None:
+        self.top = Ax.AXUIElementCreateApplication(pid)
         Ax.AXUIElementSetMessagingTimeout(self.top, 10)
 
     def walk(self, of: object = None, depth: int = 0) -> object:
@@ -377,6 +381,37 @@ def goes_through(app: App, theme: str, address: str) -> None:
     seen(says("and comes back with it"), lambda count, at: count > 40_000 and is_about(at, page))
 
 
+def opens_folders(app: Path, running: App, home: Path, env: dict[str, str]) -> None:
+    """What `servo app` does with the app that runs, and what macOS then does with one that does not."""
+    folders = [home / "one", home / "two"]
+    for it in folders:
+        it.mkdir()
+    done = subprocess.run([app / "Contents/Helpers/servo", "app"], cwd=folders[0], env=env, capture_output=True, text=True)
+    check(f"servo app is done with the app that runs: {done.stderr.strip()}", done.returncode == 0)
+    check("the folder of servo app has a new session", running.find("New session in one", seconds=30) is not None)
+    Screen().show("servo-app")
+    running.end()
+
+    # It starts with this home only when macOS is told so, which `servo app` has no need for.
+    given = [f"--env={name}={env[name]}" for name in env if name == "HOME" or name.startswith(("SERVO_", "MOCK_"))]
+    program = next((app / "Contents/MacOS").iterdir())
+    subprocess.run(["open", "-a", app, *given, folders[1]], check=True)
+    pid = 0
+    for _ in range(60):
+        found = subprocess.run(["pgrep", "-f", f"^{program}$"], capture_output=True, text=True).stdout.split()
+        if found:
+            pid = int(found[0])
+            break
+        time.sleep(0.5)
+    check("macOS starts the app with a folder", pid)
+    if not pid:
+        return
+    running.is_process(pid)
+    check("an app that starts with a folder has a new session there", running.find("New session in two", seconds=60) is not None)
+    Screen().show("servo-app-start")
+    os.kill(pid, signal.SIGTERM)
+
+
 def main() -> None:
     app = Path(sys.argv[1]).resolve()
     site = Server(("127.0.0.1", 0), Site)
@@ -408,6 +443,8 @@ def main() -> None:
         try:
             goes_through(running, theme, f"localhost:{site.server_port}/")
             check(f"{theme}: the app still runs", running.process.poll() is None)
+            if theme == "light":
+                opens_folders(app, running, home, env)
         finally:
             running.end()
             subprocess.run([app / "Contents/Helpers/servo", "session", "stop", "--all"], env=env, stdout=subprocess.DEVNULL)

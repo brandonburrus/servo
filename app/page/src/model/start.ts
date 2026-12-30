@@ -132,9 +132,10 @@ export class Start extends Store {
     this.changed();
   }
 
-  choose = () =>
+  /** Take the folder `opened`, or else the one that the owner picks. */
+  choose = (opened?: string) =>
     this.does(async () => {
-      const folder = await this.desk.host.chooseFolder();
+      const folder = opened ?? await this.desk.host.chooseFolder();
       if (!folder) return;
       const { root } = await this.desk.server.again("folders.open", { path: folder });
       const { needs } = await this.desk.server.again("folders.trust", { path: root });

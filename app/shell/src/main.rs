@@ -6,6 +6,7 @@ mod commands;
 mod look;
 mod menu;
 mod notices;
+mod opened;
 mod servo;
 mod shell_env;
 
@@ -17,6 +18,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_liquid_glass::init())
         .manage(servo::Servo::default())
+        .manage(opened::Opened::default())
         .invoke_handler(tauri::generate_handler![
             commands::start,
             commands::send,
@@ -25,6 +27,7 @@ fn main() {
             commands::read,
             commands::write,
             commands::choose_folder,
+            opened::opened,
             commands::choose_save,
             commands::choose_files,
             commands::copied_files,
@@ -89,6 +92,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("the app starts")
         .run(|app, event| match event {
+            RunEvent::Opened { urls } => opened::hear(app, &urls),
             RunEvent::Reopen { .. } => {
                 look::front(app);
             }

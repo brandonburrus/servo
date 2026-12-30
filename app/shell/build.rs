@@ -9,6 +9,7 @@ fn main() {
             "read",
             "write",
             "choose_folder",
+            "opened",
             "choose_save",
             "choose_files",
             "copied_files",

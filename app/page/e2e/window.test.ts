@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { FIELD, inApp } from "./app";
 import { covered } from "./level";
@@ -103,6 +105,40 @@ test("the first start leads from a folder to an answer", () =>
     app.shell.chosen = app.world.project;
     await app.click("button", "Choose a folder");
     await app.box(FIELD);
+    await app.send("Hi");
+    await app.says("Welcome.");
+  }));
+
+test("a folder that servo app opens has a new session, in an app that runs and in one that starts", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    const { shell, world } = app;
+    const [one, two] = ["one", "two"].map((name) => join(world.home, name));
+    for (const it of [one!, two!]) mkdirSync(it);
+    await app.send("Hi");
+    await app.says("Hello.");
+    await app.box(SIDEBAR, "The title");
+
+    shell.opens(one!);
+    await app.box("h2", "New session in one");
+    expect((await app.field()).hasFocus).toBe(true);
+    // What was typed goes along to the next one.
+    await app.page.type("Look here");
+    shell.opens(two!);
+    await app.box("h2", "New session in two");
+    expect((await app.field()).text).toBe("Look here");
+    await app.box('nav[aria-label="Sessions"]', "Sessions");
+
+    shell.opened = [one!];
+    await app.again();
+    await app.box("h2", "New session in one");
+    expect(shell.opened).toEqual([]);
+  }));
+
+test("a folder that servo app opens is the first one of the app", () =>
+  inApp({ hasProject: false, replies: [{ text: "Welcome." }] }, async (app) => {
+    app.shell.opens(app.world.project);
+    await app.box(FIELD);
+    await app.box("h2", "New session in work");
     await app.send("Hi");
     await app.says("Welcome.");
   }));

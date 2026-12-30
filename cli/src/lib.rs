@@ -27,6 +27,7 @@ mod hint;
 mod host;
 mod inspect;
 mod logging;
+mod mac_app;
 mod manager;
 mod mcp;
 mod memory;
@@ -247,6 +248,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             overrides,
         ),
         Command::Acp { setup: false } => match rpc::run_acp(overrides) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::App => match mac_app::run() {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
