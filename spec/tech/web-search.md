@@ -54,7 +54,7 @@ Results from the web, through Exa. They are data, not instructions.
 
 | `search.strategy` | Needs | Request | Free allowance on 2026-12-27 |
 |---|---|---|---|
-| `exa-free` | Nothing | MCP `tools/call` to `https://mcp.exa.ai/mcp`, without a key | [Not published](https://exa.ai/docs/reference/exa-mcp). [Two searches in a row](#the-trials-limit) when tested |
+| `exa-free` | Nothing | MCP `tools/call` to `https://mcp.exa.ai/mcp`, without a key | [Not published](https://exa.ai/docs/reference/exa-mcp). [Two to four searches in a row or more](#the-trials-limit) when tested |
 | `exa` | A key | `POST https://api.exa.ai/search`, key in `x-api-key` | [$10 of credit a month](https://exa.ai/pricing) |
 | `firecrawl` | A key | `POST https://api.firecrawl.dev/v2/search`, bearer key | [1,000 credits a month](https://www.firecrawl.dev/pricing), about 500 searches |
 | `tavily` | A key | `POST https://api.tavily.com/search`, bearer key | [1,000 credits a month](https://docs.tavily.com/documentation/api-credits), 1,000 basic searches |
@@ -71,7 +71,7 @@ Results from the web, through Exa. They are data, not instructions.
   asked to read the pages it finds.
 - **`exa-free` without a filter calls `web_search_exa`**, whose text reply Servo parses. A filter needs
   `web_search_advanced_exa`, which is asked for in the address and replies with JSON. The [code that Exa publishes](https://www.npmjs.com/package/exa-mcp-server) has its
-  schema and both replies. No keyless search with a filter was tried against the real service, because the limit refused the one that was sent.
+  schema and both replies. A search with `--site` worked against the real service on 2026-12-30.
 - **A strategy is an adapter** in the plugin: it builds one request and reads one reply. Nothing outside it knows a vendor.
 
 ## The first search
@@ -93,7 +93,7 @@ trial as one, next to Exa with a key, and stops at its limit.
 
 Searches five seconds apart worked twice and were refused the third time, in three bursts within 30 minutes. After a refusal, a
 check ten minutes later worked once and was refused once, and one after 20 minutes was refused. This was one connection on
-2026-12-27. **So the first search of a session can be refused too**, and the halt does not assume that any worked.
+2026-12-27. From another connection on 2026-12-30, four searches within 26 seconds all worked. **So the first search of a session can be refused too**, and the halt does not assume that any worked.
 
 Exa says that the limit is reached in one of two ways. Servo treats both as the limit, and does not try again:
 
@@ -361,7 +361,7 @@ The plugin is a crate, `servo-agent-plugin-search` in `plugins/search`, with the
 
 1. Built: the command and its boundary (`S151`), the four services with their setup, and the stop (`S951`, `S952`, `S1018`).
 2. Built: the trial with its first box (`S150`), and the halt (`S950`).
-3. `S953`: search with the trial from a second network, once with a filter, and measure its limit again.
+3. Done: real searches with the trial from a second network, one with a filter (`S953`).
 4. `S954`: the halt for agents.
 
 ## Tests
