@@ -668,7 +668,10 @@ export interface AutoMergeStarted {
 export interface AutoMergeStatus {
   /** What a pull request starts with, once the owner has chosen it. */
   defaults?: AutoMergeSettings | null;
-  /** Whether the model is opening a pull request, which auto-merge is on for then. */
+  /**
+   * Whether the model was asked to open a pull request and has not done so yet. It may still do
+   * so when the turn for it is over.
+   */
   opening?: boolean;
   /** Why GitHub can't be asked now. The rest is as it was before. */
   problem?: string | null;
@@ -1230,6 +1233,27 @@ export interface ChangePage {
   title?: string;
 }
 
+/**
+ * Change a pull request in the owner's name, because they did so at the app.
+ *
+ * What is asked for is done in this order, and the first thing that GitHub refuses is the
+ * answer. What was done before it stays.
+ */
+export interface ChangePull {
+  /** The logins of whom to ask for a review, also once more, and of whom to ask no longer. */
+  ask?: string[];
+  /** The names of labels to add, and to take away. */
+  label?: string[];
+  number: number;
+  /** Mark a draft as ready for a review. */
+  ready?: boolean;
+  root: string;
+  /** What it says about itself from now on. */
+  text?: NewPullText | null;
+  unask?: string[];
+  unlabel?: string[];
+}
+
 /** Every file that differs in one view, as it was when the source looked. */
 export interface ChangeSet {
   /** What is compared, in one sentence for the person. */
@@ -1358,6 +1382,17 @@ export interface CheckGlob {
   /** Which of the `items` of the question, counted from 0. */
   item?: number;
   permission_id: PermissionId;
+}
+
+/** What a check wrote. Whoever runs it chose the words. */
+export interface CheckLog {
+  /** Whether the beginning is missing. */
+  cut?: boolean;
+  /** The number of the line in `text` that says what failed, where one does. The first is 0. */
+  failed_line?: number | null;
+  /** The step that failed. */
+  step?: string | null;
+  text: string;
 }
 
 /**
@@ -4848,6 +4883,11 @@ export interface ListProviders {
   cwd?: string | null;
 }
 
+/** List whom a pull request of a project can ask for a review, and the labels it can have. */
+export interface ListPullChoices {
+  root: string;
+}
+
 /** Find the pull request of each branch of a project. */
 export interface ListPulls {
   /** Ask GitHub now, and do not take what it said within the last 5 minutes. */
@@ -5356,6 +5396,17 @@ export interface NewFork {
   worktree?: string | null;
 }
 
+/** A new text for a pull request. */
+export interface NewPullText {
+  /** Markdown. */
+  text: string;
+  /**
+   * The text that was changed, as `Pull::text` had it. With another one there now, nothing
+   * is changed.
+   */
+  was: string;
+}
+
 /** What a command wants a session it asks for to be. */
 export interface NewSession {
   /** The directory it works in; `None` is the manager's own. */
@@ -5581,6 +5632,17 @@ export interface Open {
  */
 export interface OpenFolder {
   path: string;
+}
+
+/**
+ * Have the model open a pull request for what the session did, in a turn of its own once the
+ * session has nothing else to do.
+ */
+export interface OpenOwnPull {
+  /** Whether it is a draft first. */
+  draft?: boolean;
+  /** What auto-merge does for it. Without them that stays off. */
+  settings?: AutoMergeSettings | null;
 }
 
 /** What a list shows of a pull request. */
@@ -7161,6 +7223,8 @@ export interface ProviderTested {
 export interface Pull {
   /** Lines. */
   added: number;
+  /** What was attached to it, the newest first. */
+  artifacts?: PullArtifact[];
   /** Who was asked for a review and has not given it: a login, or the name of a team. */
   asked: string[];
   /** All of them, in the order that GitHub has. */
@@ -7206,9 +7270,25 @@ export interface PullAnswer {
   why?: NoPulls | null;
 }
 
+/** A document or a page that somebody, or a check, attached to a pull request. */
+export interface PullArtifact {
+  at?: string | null;
+  author?: string | null;
+  /** The commit that it is about. */
+  commit?: string | null;
+  name: string;
+  number: number;
+  /** Whether it is a web page, which only GitHub shows. Its `text` is empty. */
+  page?: boolean;
+  /** Markdown. */
+  text: PullText;
+}
+
 /** A check, or a commit status. */
 export interface PullCheck {
   ended_at?: string | null;
+  /** The job of GitHub Actions that it is, whose log can be read. */
+  job?: number | null;
   name: string;
   started_at?: string | null;
   state: CheckState;
@@ -7223,6 +7303,17 @@ export interface PullChecks {
   open?: PullCheck[];
   passed: number;
   running: number;
+}
+
+/** Whom a pull request can ask, and its labels, as they were at most a minute ago. */
+export interface PullChoices {
+  labels: PullLabel[];
+  /** The logins of who has access to the repository. Teams are not among them. */
+  people: string[];
+  /** What went wrong, when `why` is `failed`. */
+  reason?: string | null;
+  /** Why there are none to show, when that is not because there are none. */
+  why?: NoPulls | null;
 }
 
 /** A comment on the pull request, or on its code. */
@@ -7273,6 +7364,8 @@ export type PullFileState =
   | NewerWord;
 
 export interface PullLabel {
+  /** What it is for. Only `PullChoices` has it. */
+  about?: string | null;
   /** Six hexadecimal digits. */
   color?: string | null;
   name: string;
@@ -7602,6 +7695,12 @@ export interface ReadChangelog {
 /** Read which files differ in one view, as they are now. */
 export interface ReadChanges {
   view: ChangeView;
+}
+
+/** Read the end of the log of a check, by its `PullCheck::job`. */
+export interface ReadCheckLog {
+  job: number;
+  root: string;
 }
 
 /** Read how full the session's context is. */
@@ -7998,6 +8097,12 @@ export interface ReportedAgent {
 
 /** Identifies one attempt to call the model. A retry gets a new `req_id`. */
 export type ReqId = string;
+
+/** Have a check run again, by its `PullCheck::job`. */
+export interface RerunCheck {
+  job: number;
+  root: string;
+}
 
 /**
  * Go on with the newest turn, which failed, as a turn of its own and without a new message.
@@ -10421,8 +10526,12 @@ export interface AppCalls {
   "providers.reviewers": { params: ListReviewers; reply: ReviewerChoices };
   "providers.set_key": { params: SetProviderKey; reply: ProviderChecked };
   "providers.test": { params: TestProvider; reply: ProviderTested };
+  "pulls.change": { params: ChangePull; reply: EmptyResult };
+  "pulls.choices": { params: ListPullChoices; reply: PullChoices };
   "pulls.list": { params: ListOpenPulls; reply: OpenPulls };
+  "pulls.log": { params: ReadCheckLog; reply: CheckLog };
   "pulls.read": { params: ReadPull; reply: PullAnswer };
+  "pulls.rerun": { params: RerunCheck; reply: EmptyResult };
   "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
   "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };
@@ -10501,6 +10610,7 @@ export interface SessionCalls {
   "attachment.release": { params: ReleaseAttachment; reply: EmptyResult };
   "auto_merge.continue": { params: ContinueAutoMerge; reply: EmptyResult };
   "auto_merge.merge": { params: MergePull; reply: EmptyResult };
+  "auto_merge.open": { params: OpenOwnPull; reply: EmptyResult };
   "auto_merge.set": { params: SetAutoMerge; reply: EmptyResult };
   "auto_merge.start": { params: StartAutoMerge; reply: AutoMergeStarted };
   "auto_merge.status": { params: ReadAutoMerge; reply: AutoMergeStatus };

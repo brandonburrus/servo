@@ -1205,7 +1205,7 @@
           "description": "What a pull request starts with, once the owner has chosen it."
         },
         "opening": {
-          "description": "Whether the model is opening a pull request, which auto-merge is on for then.",
+          "description": "Whether the model was asked to open a pull request and has not done so yet. It may still do\nso when the turn for it is over.",
           "type": "boolean"
         },
         "problem": {
@@ -10161,6 +10161,27 @@
       },
       "type": "object"
     },
+    "OpenOwnPull": {
+      "description": "Have the model open a pull request for what the session did, in a turn of its own once the\nsession has nothing else to do.",
+      "properties": {
+        "draft": {
+          "description": "Whether it is a draft first.",
+          "type": "boolean"
+        },
+        "settings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutoMergeSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What auto-merge does for it. Without them that stays off."
+        }
+      },
+      "type": "object"
+    },
     "OutputAnnotation": {
       "description": "What a `tool_after` hook records about a result, beside the text the model\nreads. It is stored with the result and never sent to a provider, so a\nplugin can rebuild what it knows from the transcript without trusting what a\ncommand printed.",
       "properties": {
@@ -12618,6 +12639,15 @@
         "ended_at": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job of GitHub Actions that it is, whose log can be read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -17263,6 +17293,15 @@
       "from": "client",
       "params": {
         "$ref": "#/$defs/MergePull"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "auto_merge.open": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/OpenOwnPull"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"

@@ -278,8 +278,9 @@ only, and with the login that reads.
   | Comments | Who, when, the text, and for one on the code its file, lines, and whether the line is still there and the thread resolved | 100, the newest |
   | Commits | Message, author, time, short ID, and the state of its checks | 100, the newest |
   | Files | Path, status, lines added and removed, and the changes as GitHub gives them, which it leaves out for a large file | 300 |
+  | [Artifacts](https://docs.github.com/en/rest/pulls/artifacts) | Name, who attached it, the commit, and the text of a document. A web page has no text here. GitHub has them as a preview, so without an answer there are none | 100 |
 
-  Its files and those who were asked for a review come by REST, the rest from one GraphQL query.
+  Its files, its artifacts, and those who were asked for a review come by REST, the rest from one GraphQL query.
 - **What is left out is said**, with the number and the address on GitHub. Each text is cut at 64 KiB.
 - **It is kept for 1 minute in memory**, and nowhere else. `refresh` asks again before that. The model gets none of it unless the owner attaches it, and then in a
   [block](#the-reference-block) that says it is from GitHub. All of it goes through the redactor.

@@ -46,7 +46,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, everyday work | `servo app` |
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, files and workspaces | Chats, new projects |
-| 3, pull requests (`S883`, `S978`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
+| 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, and `GitHub` are built |
 | 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without `Chats` and without starting the app at login |
 | 5, outside the window | Approving a command from a notification, and dictation |
@@ -754,14 +754,19 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **While checks run, the mark has a count**, those that are done out of all, such as `3/5`. Under the pointer a card names the ones that failed and those
   that still run, with their time. When all are done only the mark is left.
 - **One of them has GitHub's layout**, without copying its look: the title, the state, and `sam wants to merge 2 commits into main from webhook-retry`, then the
-  tabs `Conversation`, `Commits`, `Checks`, and `Files changed`, each with its count.
-- **`Conversation` has the text and then what stands in the way of merging**, both always at the top: reviews, checks, a draft or a conflict, and Auto-Merge.
+  tabs `Overview`, `Files changed`, `Artifacts`, `Comments`, `Checks`, and `Commits`, each but the first with its count. The title has one size on all of them.
+- **`Overview` has the text and then what stands in the way of merging**, both always at the top: reviews, checks, a draft or a conflict, and Auto-Merge.
 - **`Activity` follows, the newest first**, with a button that turns the order around: the commits, reviews, comments, and changes of state. What one person did several times in
   a row is one line, such as `You pushed 3 commits`, and opens on a click.
+- **`Comments` has the reviews and comments**, the newest first, and those that are resolved in one row at the end.
 - **A review is one card**: who, whether they approved or asked for changes, how many of its comments are open, and those, each with 3 lines of the code that it is
   about. Each has `Ask to fix`, and the card has it for all that are open.
-- **Reviewers, labels, and the issue that it closes** are over the text, and in a column at the side when there is room.
-- **`Checks` has the failed ones first**, then those that run and those that passed. Each opens on GitHub.
+- **Reviewers, labels, and the issue that it closes** are over the text, and in a column at the side when there is room. `+` beside the first two opens a list with a search,
+  in which several can be ticked. Only people can be asked, not teams. A reviewer who gave a review has a button that asks them again.
+- **The text can be edited in its place**, as Markdown with a preview. When somebody changed it on GitHub meanwhile, it isn't saved, and what was typed stays. A text that is not here in full can't be edited.
+- **`Checks` has the failed ones first**, then those that run and those that passed. Each opens on GitHub. The row of a failed job of GitHub Actions opens to the step that failed and the end of
+  its log, with `Ask to fix`, `Run again`, and `Whole log`.
+- **`Artifacts` has the documents that were attached on GitHub**, drawn as Markdown. One from an earlier commit says so. A web page is only a link to GitHub, since anybody can attach one.
 - **`Files changed` is the view of `Changes`**, with the same tree, code, search, and menu, and the open comments under their lines. A comment whose lines are gone stands over the code.
 - **`Ask to fix` sends its request at once**, as a message of the owner, and what is typed in the field stays there. It is beside a failed check, a conflict, and a comment,
   and there only for the session's own pull request, since the session has no other one's files. The request names the check, or the file and lines of the comment.
@@ -776,10 +781,13 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **`Comment in Changes`** goes to `Changes`, with the view of the branch, when it is this session's.
 - **`Start a session`** is on one that is not this session's. It is [`Create from…`](#the-sidebar) with that pull request. Servo
   never fetches by itself, so when this computer does not have the branch, the app says to run `git fetch`.
-- **`Auto-Merge is off`, with `Turn on…`**, is in that box for one that is this session's. It opens [the form](auto-merge.md#the-command) of `/auto-merge`,
-  and once it is on, the line says what it waits for, and has `Stop`, and `Continue` when it stopped by itself. The pull request then has an icon of its own
+- **Auto-Merge has a switch in that box**, for one that is this session's. `Options` has what Servo looks after and how it ends, and `Use these from now on` makes that the
+  [defaults](auto-merge.md#settings). What the owner has to agree to first stands under the switch. While it is on, the line says what it waits for, and has `Continue` when it stopped by itself. The pull request then has an icon of its own
   wherever its state is shown, the sidebar included: the one for its state, with a bolt.
-- **It creates, changes, and merges nothing itself.** To open a pull request the owner asks Servo in the conversation. Everything else is behind `Open on GitHub`.
+- **The icon in the conversation's header creates the pull request.** A click has [the model prepare it](auto-merge.md#opening-one), and its page opens once it is there. The arrow beside the icon opens `Draft first`,
+  Auto-Merge with the same options, and `Create PR`. Once the session has an open one, the icon opens its page, and the arrow has Auto-Merge and `Mark as ready for review`.
+- **The same button is at the top right of the view**: `Create PR` over the list, and `Auto-Merge` over the session's own.
+- **It merges nothing itself**, and changes only what the owner presses ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)). Everything else is behind `Open on GitHub`.
 - **What others wrote is data.** Titles, texts, and comments are drawn as [Markdown](#markdown) without loading pictures from elsewhere, and reach the model only when the
   owner attaches them, [marked as from outside](github.md#the-reference-block).
 - **It is read when it is shown**, again after 1 minute while it is in view, and with a button. When GitHub does not answer, what was
@@ -890,7 +898,7 @@ One page has all that can be set for a workspace, so nothing about it has to be 
 Signed out, the page says what signing in is for and has `Sign in…`, with the code and `Copy and open GitHub` as on the
 first start. Signed in, it has:
 
-- **The account, with `Sign out`**, and that Servo reads pull requests and issues with it, and changes something only where Auto-Merge is on. When Servo uses the login of
+- **The account, with `Sign out`**, and that Servo reads pull requests and issues with it, and changes only what the owner asks for there, and where Auto-Merge is on. When Servo uses the login of
   `gh`, it says so, and has `Sign in…` in place of `Sign out`.
 - **The repository of each trusted workspace** that has one on GitHub, and whether its pull requests are shown. A private one that Servo
   cannot see has `Choose…`, which opens the page on GitHub where the owner picks repositories. It says that an owner of an
@@ -1136,7 +1144,7 @@ are there at first.
 | New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted; a chat made a project, with and without Git, into a folder that exists, with a `.servo.json` that the chat wrote, and stopped halfway |
 | Panel | Closed at first, opened by a first change, closed by the owner and left so, for each session; in the whole window and back, with comments under way; the tree left, right, above, and folded; a folder of 10,000 files |
 | Terminals | Two at once in two sessions; a full-screen program; 100 MB of output; closed with something running, each choice; quitting; sequences that ask for the clipboard, a title, or a link; output attached with and without the shell's marks, with a secret in it; nothing of it in a log |
-| Pull requests | Each group empty and full; both orders; rows that roll up and open; a review with every comment settled; every state of a check and a review; a comment on a line that is gone; `Ask to fix` with text in the field, twice, several during a turn, taken back, after a restart, and when it can't be sent; another one's pull request; signed out while it shows; GitHub slow, gone, and out of requests |
+| Pull requests | Each group empty and full; both orders; rows that roll up and open; a review with every comment settled; every state of a check and a review; a comment on a line that is gone; `Ask to fix` with text in the field, twice, several during a turn, taken back, after a restart, and when it can't be sent; another one's pull request; signed out while it shows; a text that changed on GitHub, was cut, or hides something; a list that can't be read; a check with and without a log; a pull request created with and without Auto-Merge, as a draft, during a turn, and by a turn that opens none; GitHub slow, gone, and out of requests |
 | Failed turns | Each cause and its buttons; a key fixed, then tried again; tried again after a restart; one that fails again |
 | Files | 100,000 files; an ignored, a denied, and a binary one; a link that leads out; a file that changes while it is open; lines attached, then changed |
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
@@ -1176,7 +1184,7 @@ The browser, the item in the menu bar, and the quick window are used in the real
 | Full parity, voice and the inspector included, before the app is complete | The owner's choice. Nothing has to be looked up in a terminal |
 | Files can be read before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
 | Signing in to GitHub is a step the owner can leave out, and needs no `gh` | The owner's choice. Not everybody has `gh`, or uses GitHub |
-| Servo writes to GitHub only for Auto-Merge | The owner's choice, in [ADR-0144](../adr/0144-servos-sign-in-can-write.md). Showing pull requests only reads |
+| Servo writes to GitHub for Auto-Merge and for what the owner presses | The owner's choice, in [ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md). Showing pull requests only reads |
 | Providers are global, and a project's defaults are in its `.servo.json` | The owner's choice. A key belongs to a person, and a project's defaults to everyone who works on it |
 | Sessions that need the owner are in one group on top | The owner's choice. They are the only ones that wait for a person, and were spread over the workspaces |
 | The panel is closed until something changed | The owner's choice. An empty panel takes a third of the window |
@@ -1187,7 +1195,7 @@ The browser, the item in the menu bar, and the quick window are used in the real
 | A pull request's activity is newest first | The owner's choice. What changed last is what they came for |
 | Terminals in the panel, several for each session | The owner's choice. A quick look or a server needs no second app |
 | Servo cannot see a terminal | It is the owner's, with their keys and without a sandbox. A session that could type there would have neither rules nor a sandbox |
-| A pull request can be read and handed to Servo, and nothing else | The owner's choice. Opening one, committing, and merging are asked for in the conversation, or by [auto-merge](auto-merge.md) |
+| One click creates a pull request, and the model writes it | The owner's choice. Committing, pushing, and the words need the model. Merging is left to [auto-merge](auto-merge.md) |
 | A workspace has all its settings on one page | The owner's choice. They were spread over six pages, each with a menu that was easily missed |
 | A card has a fixed place | New output would otherwise move a button under the pointer |
 | The keyboard reaches a card only on purpose | Typing goes on when a card appears |
@@ -1201,6 +1209,6 @@ The browser, the item in the menu bar, and the quick window are used in the real
 - **The Mac App Store**, and an app for iPhone or iPad
   ([ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)).
 - **Editing files**, and accepting or rejecting changes (`F115`).
-- **Buttons that commit or open a pull request.** The owner asks Servo for it.
+- **Buttons that commit or merge.** The owner asks Servo for it.
 - **A terminal that Servo can use.** The model has `bash` and jobs.
 - **Sessions on another machine.** `servo rpc` over SSH makes that possible later (`F137`).

@@ -1575,6 +1575,65 @@
       ],
       "type": "object"
     },
+    "ChangePull": {
+      "description": "Change a pull request in the owner's name, because they did so at the app.\n\nWhat is asked for is done in this order, and the first thing that GitHub refuses is the\nanswer. What was done before it stays.",
+      "properties": {
+        "ask": {
+          "description": "The logins of whom to ask for a review, also once more, and of whom to ask no longer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "label": {
+          "description": "The names of labels to add, and to take away.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ready": {
+          "description": "Mark a draft as ready for a review.",
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NewPullText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it says about itself from now on."
+        },
+        "unask": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unlabel": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "root",
+        "number"
+      ],
+      "type": "object"
+    },
     "ChangeStatus": {
       "description": "How a file differs.",
       "oneOf": [
@@ -1700,6 +1759,38 @@
       },
       "required": [
         "releases"
+      ],
+      "type": "object"
+    },
+    "CheckLog": {
+      "description": "What a check wrote. Whoever runs it chose the words.",
+      "properties": {
+        "cut": {
+          "description": "Whether the beginning is missing.",
+          "type": "boolean"
+        },
+        "failed_line": {
+          "description": "The number of the line in `text` that says what failed, where one does. The first is 0.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "step": {
+          "description": "The step that failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },
@@ -5036,6 +5127,18 @@
       },
       "type": "object"
     },
+    "ListPullChoices": {
+      "description": "List whom a pull request of a project can ask for a review, and the labels it can have.",
+      "properties": {
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    },
     "ListPulls": {
       "description": "Find the pull request of each branch of a project.",
       "properties": {
@@ -5898,6 +6001,24 @@
         "id",
         "turn",
         "files"
+      ],
+      "type": "object"
+    },
+    "NewPullText": {
+      "description": "A new text for a pull request.",
+      "properties": {
+        "text": {
+          "description": "Markdown.",
+          "type": "string"
+        },
+        "was": {
+          "description": "The text that was changed, as [`Pull::text`] had it. With another one there now, nothing\nis changed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "was"
       ],
       "type": "object"
     },
@@ -8604,6 +8725,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "artifacts": {
+          "description": "What was attached to it, the newest first.",
+          "items": {
+            "$ref": "#/$defs/PullArtifact"
+          },
+          "type": "array"
+        },
         "asked": {
           "description": "Who was asked for a review and has not given it: a login, or the name of a team.",
           "items": {
@@ -8777,12 +8905,67 @@
       },
       "type": "object"
     },
+    "PullArtifact": {
+      "description": "A document or a page that somebody, or a check, attached to a pull request.",
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "description": "The commit that it is about.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page": {
+          "description": "Whether it is a web page, which only GitHub shows. Its `text` is empty.",
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/$defs/PullText",
+          "description": "Markdown."
+        }
+      },
+      "required": [
+        "number",
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
     "PullCheck": {
       "description": "A check, or a commit status.",
       "properties": {
         "ended_at": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job of GitHub Actions that it is, whose log can be read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -8842,6 +9025,47 @@
         "passed",
         "failed",
         "running"
+      ],
+      "type": "object"
+    },
+    "PullChoices": {
+      "description": "Whom a pull request can ask, and its labels, as they were at most a minute ago.",
+      "properties": {
+        "labels": {
+          "items": {
+            "$ref": "#/$defs/PullLabel"
+          },
+          "type": "array"
+        },
+        "people": {
+          "description": "The logins of who has access to the repository. Teams are not among them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "What went wrong, when `why` is `failed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoPulls"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why there are none to show, when that is not because there are none."
+        }
+      },
+      "required": [
+        "people",
+        "labels"
       ],
       "type": "object"
     },
@@ -8994,6 +9218,13 @@
     },
     "PullLabel": {
       "properties": {
+        "about": {
+          "description": "What it is for. Only [`PullChoices`] has it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "color": {
           "description": "Six hexadecimal digits.",
           "type": [
@@ -9481,6 +9712,24 @@
       "description": "What changed in each release up to this one.",
       "type": "object"
     },
+    "ReadCheckLog": {
+      "description": "Read the end of the log of a check, by its [`PullCheck::job`].",
+      "properties": {
+        "job": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "job"
+      ],
+      "type": "object"
+    },
     "ReadDeletion": {
       "description": "Ask what deleting a session with its agents would remove, and what stays. It changes\nnothing. One that runs cannot be deleted.",
       "properties": {
@@ -9845,6 +10094,24 @@
       },
       "required": [
         "markdown"
+      ],
+      "type": "object"
+    },
+    "RerunCheck": {
+      "description": "Have a check run again, by its [`PullCheck::job`].",
+      "properties": {
+        "job": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "job"
       ],
       "type": "object"
     },
@@ -13269,6 +13536,24 @@
         "$ref": "#/$defs/ProviderTested"
       }
     },
+    "pulls.change": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ChangePull"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "pulls.choices": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListPullChoices"
+      },
+      "reply": {
+        "$ref": "#/$defs/PullChoices"
+      }
+    },
     "pulls.list": {
       "from": "app",
       "params": {
@@ -13278,6 +13563,15 @@
         "$ref": "#/$defs/OpenPulls"
       }
     },
+    "pulls.log": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadCheckLog"
+      },
+      "reply": {
+        "$ref": "#/$defs/CheckLog"
+      }
+    },
     "pulls.read": {
       "from": "app",
       "params": {
@@ -13285,6 +13579,15 @@
       },
       "reply": {
         "$ref": "#/$defs/PullAnswer"
+      }
+    },
+    "pulls.rerun": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/RerunCheck"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "session.*": {

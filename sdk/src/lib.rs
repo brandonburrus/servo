@@ -238,8 +238,8 @@ pub use attention::{
 #[cfg(feature = "plugin")]
 pub use auto_merge::{
     AutoMerge, AutoMergeOn, AutoMergePull, AutoMergeSettings, AutoMergeStarted, AutoMergeStatus,
-    ContinueAutoMerge, MergePull, ReadAutoMerge, SetAutoMerge, StartAutoMerge, StopAutoMerge,
-    WhoMerges,
+    ContinueAutoMerge, MergePull, OpenOwnPull, ReadAutoMerge, SetAutoMerge, StartAutoMerge,
+    StopAutoMerge, WhoMerges,
 };
 #[cfg(feature = "plugin")]
 pub use automation::{

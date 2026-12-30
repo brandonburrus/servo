@@ -38,8 +38,8 @@ async function click(css: string, text: string | null = null, count = 1) {
     await wait(20);
   }
 }
-/** Not a text of Servo's: somebody wrote it into a memory. */
-const OF_OTHERS = new Set(["mara reviews everything in src/webhook"]);
+/** Not texts of Servo's: what somebody wrote into a memory, and the names of who attached something. */
+const OF_OTHERS = new Set(["mara reviews everything in src/webhook", "github-actions, 2m ago", "servo, 2m ago"]);
 
 async function isLevel(name: string, isOpen = false) {
   await wait(250);
@@ -254,14 +254,25 @@ test("the pull requests, in every part", async () => {
   await wait(400);
   await click("aside .segs .sg", "Pull requests");
   await isLevel("the session's own");
-  await page.run(() => void (document.querySelector(".prd")!.scrollTop = 1e4));
-  await click(".rol");
+  // An icon starts on a whole point, so the page has to stand on one too.
+  await page.run(() => { const it = document.querySelector(".prd")!; it.scrollTop = 1e4; it.scrollTop = Math.floor(it.scrollTop); return it.scrollTop; });
   await isLevel("what happened");
   await page.run(() => void (document.querySelector(".prd")!.scrollTop = 0));
-  for (const name of ["Commits", "Checks", "Files changed"]) {
+  const size = () => page.run(() => getComputedStyle(document.querySelector(".prt")!).fontSize);
+  const title = await size();
+  for (const name of ["Commits", "Checks", "Comments", "Artifacts", "Files changed"]) {
     await click(".ptab", name);
     await isLevel(name);
+    expect(await size(), name).toBe(title);
   }
+  await click(".ptab", "Comments");
+  await page.run(() => void (document.querySelector(".prd")!.scrollTop = 1e4));
+  await click(".rol");
+  await isLevel("comments that are resolved");
+  await click(".ptab", "Artifacts");
+  await click(".arr", "Test coverage");
+  await isLevel("a web page that somebody attached");
+  await click(".ptab", "Files changed");
   await click('aside button[aria-label="More"]');
   await isLevel("the menu of its files", true);
   await click("aside .pop .opt");
@@ -292,6 +303,7 @@ test("asking to fix a comment sends it at once as a card, and what is typed stay
   await click('button[aria-label="Show the side panel"]');
   await wait(400);
   await click("aside .segs .sg", "Pull requests");
+  await click(".ptab", "Comments");
   await click(".rvf .tx", "Ask to fix");
   await wait(300);
   const now = () => page.run(() => ({
@@ -316,6 +328,7 @@ test("requests during a turn wait as one line, and taking it back brings the but
   await wait(400);
   await click("aside .segs .sg", "Pull requests");
   const lines = () => page.run(() => [...document.querySelectorAll<HTMLElement>(".waits:has(.fxq)")].map((it) => it.innerText.replace(/\s+/g, " ").trim()));
+  await click(".ptab", "Comments");
   await click(".rvf .tx", "Ask to fix");
   await wait(200);
   expect(await lines()).toEqual(["Next Fix a review comment #412 Take back"]);
@@ -328,6 +341,119 @@ test("requests during a turn wait as one line, and taking it back brings the but
   await wait(200);
   expect(await lines()).toEqual([]);
   expect(await page.run(() => [...document.querySelectorAll<HTMLButtonElement>("aside button:disabled")].map((it) => it.innerText))).toEqual([]);
+});
+
+/** Opens a scene with the pull requests in the panel. */
+async function pulls(query = "") {
+  await open(`scene=reading&github=servo${query}`);
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+}
+const texts = (css: string) => page.run((css) => [...document.querySelectorAll<HTMLElement>(css)].map((it) => it.innerText.replace(/\s+/g, " ").trim()), css);
+
+test("reviewers, labels, and the description of a pull request can be changed", async () => {
+  await pulls();
+  await click('button[aria-label="Ask for reviews"]');
+  await click(".pwr", "lin");
+  await isLevel("whom to ask for a review", true);
+  await click(".pwf .ch", "Request review");
+  await wait(200);
+  expect((await texts(".pper")).join(" ")).toContain("lin");
+  await click('button[aria-label="Change labels"]');
+  await page.type("bug");
+  await click(".pwr", "bug");
+  await isLevel("the labels", true);
+  await click(".pwf .ch", "Save");
+  await wait(200);
+  expect(await texts(".plab")).toEqual(["api", "security", "bug"]);
+  await click('button[aria-label="Edit the description"]');
+  await page.type(" And **more**.");
+  await isLevel("the description while it is written");
+  await click('.pvw button[aria-label="Preview"]');
+  await isLevel("the description as it will look");
+  await click(".pdf .ch", "Save");
+  await wait(200);
+  expect(await texts(".pdt")).toEqual([]);
+  expect((await texts(".said1"))[0]).toMatch(/And more\.$/);
+  // What GitHub refuses stays in the field, with the reason.
+  await pulls("&refuses=pulls.change");
+  await click('button[aria-label="Edit the description"]');
+  await page.type(" Mine.");
+  await click(".pdf .ch", "Save");
+  await isLevel("a description that GitHub refused");
+  expect(await texts(".pno")).toEqual([expect.stringMatching(/^The description was changed on GitHub/)]);
+});
+
+test("a check that failed opens to its log", async () => {
+  await pulls();
+  await click(".ptab", "Checks");
+  await click(".pcb", "Integration tests");
+  await wait(300);
+  await isLevel("why a check failed");
+  expect((await texts(".pwy pre"))[0]).toContain("exit code 101");
+  await click(".pwy .ch", "Run again");
+  await wait(100);
+  expect(await texts(".pwy button:disabled")).toEqual(["Runs again"]);
+  await click(".pwy .tx", "Whole log");
+  await isLevel("the whole log", true);
+});
+
+test("the icon in the header creates the pull request, and its menu says how", async () => {
+  const start = async () => {
+    await open("scene=reading&github=servo&makes=600");
+    await click(".side .row", "Fix flaky login test");
+    await wait(300);
+  };
+  await start();
+  await click('header button[aria-label="Create PR"]');
+  await wait(150);
+  expect(await page.run(look, 'header [aria-label="Creating the pull request"]', null, false)).toBeTruthy();
+  await isLevel("while it is created");
+  await wait(1200);
+  await isLevel("a pull request that was just created");
+  expect(await texts(".pst")).toEqual(["Open"]);
+  expect(await texts(".prt")).toEqual(["Wait for the login page before the test clicks #413"]);
+  await start();
+  await click('header button[aria-label="Pull request options"]');
+  await isLevel("how to create a pull request", true);
+  await click('[role=switch][aria-label="Draft first"]');
+  await click('[role=switch][aria-label="Auto-Merge"]');
+  await wait(400);
+  await click(".amo .sg", "Merge");
+  await isLevel("what Auto-Merge does once there is one", true);
+  await click(".pbp .ch", "Create draft PR");
+  await wait(1500);
+  expect(await texts(".pst")).toEqual(["Draft"]);
+  expect(await texts(".amt b")).toEqual(["Auto-Merge is on"]);
+  await click('header button[aria-label="Pull request options"]');
+  await isLevel("the menu of a draft", true);
+  await click(".pbp .opt", "Mark as ready for review");
+  await wait(300);
+  expect(await texts(".pst")).toEqual(["Open"]);
+});
+
+test("Auto-Merge on the page of a pull request", async () => {
+  await pulls("&asks");
+  await click(".amt [role=switch]");
+  await wait(300);
+  await isLevel("what the owner has to know before it goes on");
+  expect(await texts(".amt b")).toEqual(["Auto-Merge is off"]);
+  await click(".pagr .ch", "Turn it on");
+  await wait(500);
+  expect(await texts(".amt b")).toEqual(["Auto-Merge is on"]);
+  await isLevel("its options in the box about the merge");
+  await click(".pbn button", "Auto-Merge");
+  await isLevel("its options at the top of the page", true);
+  await page.press("Escape");
+  await click("aside .lh .tx", "All pull requests");
+  await open("scene=reading&github=servo");
+  await click(".side .row", "Fix flaky login test");
+  await click('button[aria-label="Show the side panel"]');
+  await wait(400);
+  await click("aside .segs .sg", "Pull requests");
+  await click('button[aria-label="How to create it"]');
+  await isLevel("creating one from the list", true);
 });
 
 test("where the sidebar and the menus name a pull request", async () => {
@@ -405,7 +531,6 @@ test("a button under the pointer stands out from its card in light", async () =>
   await click('button[aria-label="Show the side panel"]');
   await click("aside .segs .sg", "Pull requests");
   await over("aside .gate .ch", "Ask to fix");
-  await over("aside .gate .ch", "Turn on…");
 });
 
 test("signing in to GitHub, in the settings and at the first start", async () => {
@@ -602,6 +727,15 @@ test("what loads has the shape of what comes, and no spinner", async () => {
     ["scene=reading&github=servo&wait=pulls.list", "Reading the pull requests", async () => {
       await side("Pull requests");
       await click("aside .lh .tx", "All pull requests");
+    }],
+    ["scene=reading&github=servo&wait=pulls.choices", "Reading them", async () => {
+      await side("Pull requests");
+      await click('button[aria-label="Ask for reviews"]');
+    }],
+    ["scene=reading&github=servo&wait=pulls.log", "Reading the log", async () => {
+      await side("Pull requests");
+      await click(".ptab", "Checks");
+      await click(".pcb");
     }],
     ["scene=files&wait=files.list", "Reading the files", () => side("Files")],
     ["scene=files&wait=session.changes.views", "Reading what changed", () => side("Changes")],

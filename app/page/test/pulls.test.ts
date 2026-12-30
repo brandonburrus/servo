@@ -62,6 +62,30 @@ describe("the pull requests of a project", () => {
     expect([all.isShown, all.open, all.page(7).pull]).toEqual([false, [], null]);
   });
 
+  test("what the owner changes goes to GitHub, and the page shows what it has then", async () => {
+    const { calls, server } = asked();
+    const all = new Pulls(() => server, "/api", () => {});
+    all.read(7);
+    const before = calls.pop()!;
+    const done = all.change(7, { label: ["bug"] });
+    expect(calls.at(-1)).toMatchObject({ method: "pulls.change", params: { root: "/api", number: 7, label: ["bug"] } });
+    calls.pop()!.answer({});
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls.at(-1)).toMatchObject({ method: "pulls.read", params: { number: 7, refresh: true } });
+    calls.pop()!.answer({ pull: pull({ labels: [{ name: "bug" }] }) });
+    await done;
+    // The answer from before the change comes too late.
+    before.answer({ pull: pull() });
+    expect(all.page(7).pull?.labels).toEqual([{ name: "bug" }]);
+    const refused = all.change(7, { ready: true });
+    calls.pop()!.answer(new Problem("GitHub refused it"));
+    await expect(refused).rejects.toThrow("GitHub refused it");
+    const choices = all.choices();
+    calls.pop()!.answer({ people: [], labels: [], why: "signed_out" });
+    await expect(choices).rejects.toThrow("This needs a sign-in to GitHub");
+  });
+
   test("a branch has its newest one, and one from a fork is not of the branch", () => {
     const { calls, server } = asked();
     const all = new Pulls(() => server, "/api", () => {});
