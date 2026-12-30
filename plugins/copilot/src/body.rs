@@ -160,7 +160,9 @@ pub(crate) fn encode(model: &str, req: &ModelRequest) -> Result<Vec<u8>> {
         check_effort(model, effort)?;
     }
     // The runtime has no role for Servo's own messages.
-    let req = &req.with_harness_tags();
+    let req = req.with_harness_tags();
+    // And takes only text as the result of a tool.
+    let req = &*req.with_pictures_after_results();
     let body = Body {
         model: model.to_owned(),
         effort: req

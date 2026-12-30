@@ -16,6 +16,7 @@ use subtle::ConstantTimeEq as _;
 use tokio_util::sync::CancellationToken;
 
 use super::lineage::Root;
+use super::pictures::Pictures;
 use crate::shell::CallClock;
 
 /// What started the process that holds a token.
@@ -89,6 +90,8 @@ pub(crate) struct Caller {
     pub(crate) root: Root,
     /// The owner said no to it. A job could otherwise ask for as long as it runs.
     pub(crate) refused: Arc<AtomicBool>,
+    /// Where its commands put pictures for the model.
+    pub(crate) pictures: Arc<Pictures>,
 }
 
 impl Caller {
@@ -105,6 +108,7 @@ impl Caller {
             approved: Arc::default(),
             root: Root::default(),
             refused: Arc::default(),
+            pictures: Arc::default(),
         }
     }
 

@@ -42,11 +42,19 @@ updates:
 
   - package-ecosystem: cargo
     directory: /app/shell
+    # A new `cef` brings the security fixes of Chromium. It is looked for every day and has a
+    # pull request of its own, which nothing else can hold back. The others wait a week.
     schedule:
-      interval: weekly
+      interval: daily
+    cooldown:
+      default-days: 7
+      exclude: ["cef", "cef-dll-sys"]
     groups:
+      chromium:
+        patterns: ["cef", "cef-dll-sys"]
       app-shell:
         patterns: ["*"]
+        exclude-patterns: ["cef", "cef-dll-sys"]
 
   - package-ecosystem: npm
     directory: /app/page

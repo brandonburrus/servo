@@ -209,6 +209,7 @@ fn a_result_of_a_named_shell_says_so_on_its_first_line() {
             shell,
             outcome: crate::protocol::ExecOutcome::new(100, "one\ntwo\n".to_owned())
                 .with_exit_code(Some(0)),
+            parts: Vec::new(),
             annotations: Vec::new(),
         });
         let message = serde_json::to_value(&transcript.snapshot().messages[0]).unwrap();
@@ -365,6 +366,7 @@ fn a_command_that_became_a_job_is_no_error_and_says_where_it_went() {
         shell: crate::protocol::ShellRecord::default(),
         cwd: None,
         outcome: ExecOutcome::new(120_000, output.to_owned()).with_job(Some("3".to_owned())),
+        parts: Vec::new(),
         annotations: Vec::new(),
     };
     let note = "running job=3 120.0s\n[This command reached the default time limit, so it goes on \

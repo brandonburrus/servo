@@ -200,6 +200,7 @@ impl Log {
             shell_reset: false,
             cwd: None,
             outcome: outcome(call, exit),
+            parts: Vec::new(),
             annotations: Vec::new(),
             shell: servo_agent_sdk::protocol::ShellRecord::default(),
         })

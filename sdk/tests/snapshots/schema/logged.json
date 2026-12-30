@@ -1572,6 +1572,13 @@
             "null"
           ]
         },
+        "parts": {
+          "description": "The pictures that its commands handed to the model, which reads them after the\noutput.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentPart"
+          }
+        },
         "shell": {
           "description": "Its name.",
           "type": [

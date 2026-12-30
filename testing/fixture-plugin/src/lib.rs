@@ -31,8 +31,10 @@ pub const HELLO_SUMMARY: &str = "Greet someone; use to verify plugin commands wo
 /// What `--help` prints.
 pub const HELLO_HELP: &str = "\
 usage: hello <name>
+       hello --picture <file>
 
-Print `hello, <name>`. Bytes piped to stdin are echoed after the greeting.
+Print `hello, <name>`. Bytes piped to stdin are echoed after the greeting. With
+--picture, show you <file> instead.
 
 The command exists so a build can prove that a plugin command reaches the model \
 through its shim and answers with the plugin's own code.";
@@ -301,6 +303,18 @@ impl Command for Hello {
             write(io.stderr(), b"usage: hello <name>\n").await?;
             return Ok(2);
         };
+        if let ("--picture", Some(file)) = (name.as_str(), invocation.argv.get(1)) {
+            let bytes = tokio::fs::read(invocation.cwd.join(file))
+                .await
+                .map_err(|error| Error::Other(error.to_string()))?;
+            return match io.picture(file, bytes) {
+                Ok(()) => write(io.stdout(), b"here it is\n").await.map(|()| 0),
+                Err(error) => {
+                    let said = format!("{error}\n");
+                    write(io.stderr(), said.as_bytes()).await.map(|()| 1)
+                }
+            };
+        }
         let greeting = format!("hello, {name}\n");
         write(io.stdout(), greeting.as_bytes()).await?;
         if let Some(stdin) = invocation.stdin.as_deref() {

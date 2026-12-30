@@ -10,10 +10,17 @@ export type Told = any;
 
 export class Refused extends Error {}
 
+/** One side of the protocol: of a tab, or of a frame in it that has a process of its own. */
+export interface Talk {
+  send(method: string, params?: object): Promise<Told>;
+  on(method: string, listener: (it: Told) => void): () => void;
+}
+
 /** The developer protocol of one tab. */
-export class Cdp {
+export class Cdp implements Talk {
   private last = 0;
-  private waiting = new Map<number, { done: (it: Told) => void; failed: (error: Error) => void }>();
+  private waiting = new Map<number, { done: (it: Told) => void; failed: (error: Error) => void; frame: string }>();
+  /** By the frame's session, which is empty for the tab's own, and the method. */
   private listeners = new Map<string, Set<(it: Told) => void>>();
   private readonly unhear: () => void;
   private isOver = false;
@@ -23,9 +30,9 @@ export class Cdp {
   }
 
   private heard(message: string) {
-    const { id, result, error, method, params } = JSON.parse(message);
+    const { id, result, error, method, params, sessionId = "" } = JSON.parse(message);
     if (id === undefined) {
-      for (const listener of this.listeners.get(method) ?? []) listener(params);
+      for (const listener of this.listeners.get(`${sessionId} ${method}`) ?? []) listener(params);
       return;
     }
     const it = this.waiting.get(id);
@@ -35,18 +42,49 @@ export class Cdp {
   }
 
   send(method: string, params: object = {}): Promise<Told> {
+    return this.asks("", method, params);
+  }
+
+  private asks(frame: string, method: string, params: object): Promise<Told> {
     if (this.isOver) return Promise.reject(new Refused("The tab is closed"));
     const id = ++this.last;
     return new Promise((done, failed) => {
-      this.waiting.set(id, { done, failed });
-      this.wire.send(JSON.stringify({ id, method, params }));
+      this.waiting.set(id, { done, failed, frame });
+      this.wire.send(JSON.stringify({ id, method, params, ...(frame && { sessionId: frame }) }));
     });
   }
 
   on(method: string, listener: (it: Told) => void): () => void {
-    const all = this.listeners.get(method) ?? new Set();
-    this.listeners.set(method, all.add(listener));
+    return this.hears("", method, listener);
+  }
+
+  private hears(frame: string, method: string, listener: (it: Told) => void): () => void {
+    const key = `${frame} ${method}`;
+    const all = this.listeners.get(key) ?? new Set();
+    this.listeners.set(key, all.add(listener));
     return () => all.delete(listener);
+  }
+
+  /** Talk to the frame that was attached as `session`. */
+  within(session: string): Talk {
+    return {
+      send: (method, params = {}) => this.asks(session, method, params),
+      on: (method, listener) => this.hears(session, method, listener),
+    };
+  }
+
+  /** The frame of `session` is gone, and answers nothing any more. */
+  leaves(session: string) {
+    for (const key of this.listeners.keys()) if (key.startsWith(`${session} `)) this.listeners.delete(key);
+    this.fails((it) => it.frame === session, "The frame is gone");
+  }
+
+  private fails(which: (it: { frame: string }) => boolean, why: string) {
+    for (const [id, it] of this.waiting) {
+      if (!which(it)) continue;
+      this.waiting.delete(id);
+      it.failed(new Refused(why));
+    }
   }
 
   /** The tab is gone, so nothing answers any more. */
@@ -54,7 +92,6 @@ export class Cdp {
     if (this.isOver) return;
     this.isOver = true;
     this.unhear();
-    for (const { failed } of this.waiting.values()) failed(new Refused("The tab is closed"));
-    this.waiting.clear();
+    this.fails(() => true, "The tab is closed");
   }
 }

@@ -23,6 +23,7 @@ usage: browser open <address> [--new]
        browser press <key>
        browser scroll <ref>|up|down
        browser wait --text T | --gone T | --address A | --idle [--timeout S]
+       browser picture [<ref>] [--full]
        browser console [--errors]
        browser network [<id>] [--failed]
        browser size <width>x<height>|full
@@ -132,6 +133,19 @@ It gives up after 10 seconds, or after S, which is at most 120.
     exit_codes!()
 );
 
+const PICTURE: &str = concat!(
+    "\
+usage: browser picture [<ref>] [--full]
+
+Take a picture of what the tab shows, of one thing on the page, or with --full of the whole page,
+and see it with the output of this call. Use it for how a page looks. `browser read` is cheaper
+for what it says. Fields for passwords, cards, and codes are covered, and so is a site in the
+page that is not allowed. One call returns at most 4 pictures. ",
+    refs!(),
+    "\n\n",
+    exit_codes!()
+);
+
 const CONSOLE: &str = concat!(
     "\
 usage: browser console [--errors]
@@ -226,7 +240,7 @@ is one line that says what to do. You do not see the page meanwhile.
     exit_codes!()
 );
 
-pub(crate) const PAGES: [(&str, &str); 20] = [
+pub(crate) const PAGES: [(&str, &str); 21] = [
     ("open", OPEN),
     ("read", READ),
     ("click", CLICK),
@@ -236,6 +250,7 @@ pub(crate) const PAGES: [(&str, &str); 20] = [
     ("press", PRESS),
     ("scroll", SCROLL),
     ("wait", WAIT),
+    ("picture", PICTURE),
     ("console", CONSOLE),
     ("network", NETWORK),
     ("size", SIZE),

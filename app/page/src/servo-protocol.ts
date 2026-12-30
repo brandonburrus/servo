@@ -1005,6 +1005,8 @@ export interface BrowserColumn {
 export interface BrowserDone {
   /** 0 when it did what it was asked, 1 when it could not, and 2 for a usage error. */
   exit: number;
+  /** The picture for the model that it took, as base64. */
+  picture?: string | null;
   stderr?: string;
   stdout?: string;
 }
@@ -1108,6 +1110,32 @@ export type BrowserRowKind =
    */
   | "label"
   | NewerWord;
+
+/** One tab of a session's browser. */
+export interface BrowserTab {
+  address: string;
+  /** What the model calls it, such as `t1`. */
+  id: string;
+  /** Whether the steps of the model go to it. */
+  is_driven?: boolean;
+  /** Whether the model may see it. */
+  is_shared?: boolean;
+  /** Whether the owner looked at it last. */
+  is_shown?: boolean;
+  title?: string;
+}
+
+/** The tabs of a session's browser. */
+export interface BrowserTabs {
+  /**
+   * How many short names the things on its pages had. None of them is given again, so that one
+   * that the model remembers never means something else.
+   */
+  names?: number;
+  /** How many tabs it had. */
+  opened?: number;
+  tabs?: BrowserTab[];
+}
 
 /** One way to look at the rows. */
 export interface BrowserView {
@@ -3050,6 +3078,11 @@ export interface EventToolFinished {
   output_inline: string;
   output_lines: number;
   output_path?: string | null;
+  /**
+   * The pictures that its commands handed to the model, which reads them after the
+   * output.
+   */
+  parts?: ContentPart[];
   /** Its name. */
   shell?: string | null;
   /** The folder its next command starts in. */
@@ -4743,6 +4776,12 @@ export type JobState =
   /** It was started before Servo was opened again, and whether it still runs could not be found out. */
   | "unknown"
   | NewerWord;
+
+/** Keep the tabs that a session has, in place of those before. */
+export interface KeepBrowserTabs {
+  id: SessionId;
+  kept: BrowserTabs;
+}
 
 /** Keep the files of a session and its agents from every cleanup, or stop that. */
 export interface KeepSession {
@@ -7698,6 +7737,11 @@ export interface ReadBlocks {
   limit?: number | null;
 }
 
+/** Read the tabs that a session had, for when the app was started again. */
+export interface ReadBrowserTabs {
+  id: SessionId;
+}
+
 /**
  * Read what a card about a session says beyond its row. It starts no host and does not mark
  * the session as seen.
@@ -10507,7 +10551,9 @@ export interface AppCalls {
   "agents.list": { params: ListAgents; reply: DefinedAgents };
   "agents.read": { params: ReadAgent; reply: AgentText };
   "agents.write": { params: WriteAgent; reply: AgentWritten };
+  "browser.keep": { params: KeepBrowserTabs; reply: EmptyResult };
   "browser.proxy": { params: AdmitBrowser; reply: BrowserAdmitted };
+  "browser.tabs": { params: ReadBrowserTabs; reply: BrowserTabs };
   "changelog": { params: ReadChangelog; reply: Changelog };
   "config.app": { params: ReadAppSettings; reply: AppSettings };
   "config.list": { params: ListSettings; reply: Settings };

@@ -3,6 +3,7 @@
 
 mod proxy;
 mod reach;
+pub(super) mod tabs;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

@@ -27,6 +27,7 @@ use crate::waits::Waits;
 use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{app, plugins, secrets, sessions, style};
 use made::Made;
+pub(crate) use made::is_session;
 use worktrees::Worktrees;
 
 fn failed(problem: String, hint: &str) -> Fail {

@@ -145,6 +145,19 @@ async fn a_branch_is_of_the_session_that_committed_and_not_of_one_that_only_read
 }
 
 #[tokio::test]
+async fn a_commit_counts_when_the_second_ends_before_the_hooks_run() {
+    let world = World::new();
+    let one = world.session("one");
+    // The command says that it took a millisecond, so its commit is of the second before.
+    let does = || {
+        commit(&world.project);
+        std::thread::sleep(Duration::from_millis(900));
+    };
+    one.runs("git commit -am More", does).await;
+    assert_eq!(one.worked(), ["main"]);
+}
+
+#[tokio::test]
 async fn a_push_and_a_new_pull_request_make_a_branch_the_sessions() {
     let world = World::new();
     for branch in ["pushed", "opened", "named"] {
