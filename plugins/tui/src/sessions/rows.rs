@@ -261,7 +261,41 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
             rows.push(row);
         }
     }
+    for row in &mut rows {
+        names_the_other(screen, row);
+    }
     rows
+}
+
+/// Say in `row` whom the session was handed off to, or whom it has its first message from.
+/// What it is doing, or came to, says more, and so does its place among those of every folder.
+fn names_the_other(screen: &Screen, row: &mut Row) {
+    let current = screen.is_current(&row.id);
+    let rests = row.mark == Mark::None && !screen.everywhere;
+    if !current && !rests && !row.line.is_empty() {
+        return;
+    }
+    let Some(link) = handed_off(screen, &row.id) else {
+        return;
+    };
+    row.line = match current {
+        true => format!("{}, handed off {link}", row.line),
+        false => format!("Handed off {link}"),
+    };
+}
+
+/// The session that the work of `id` went on in, or else the one it came from: `to "Refunds"`.
+fn handed_off(screen: &Screen, id: &SessionId) -> Option<String> {
+    let all = || screen.stored.iter().flat_map(|stored| &stored.sessions);
+    let to = all().filter(|saved| saved.meta.handed_off_from.as_ref() == Some(id));
+    // Whoever handed off twice went on in the last one.
+    let to = to.max_by_key(|saved| &saved.meta.created_at);
+    let from = || as_saved(screen, as_saved(screen, id)?.meta.handed_off_from.as_ref()?);
+    let (word, other) = match to {
+        Some(to) => ("to", to),
+        None => ("from", from()?),
+    };
+    Some(format!("{word} \"{}\"", plain(&pick_label(&other.meta))))
 }
 
 /// What is stored of the session `id`, which can be running.

@@ -261,6 +261,38 @@ async fn the_list_has_what_matters_now_first_and_this_project_after_it() {
     insta::assert_snapshot!(surface.frame(100, 28));
 }
 
+/// What a session is doing or came to is said first. One at rest names the other end of its
+/// handoff, and so does the one that is open here.
+#[tokio::test(start_paused = true)]
+async fn both_ends_of_a_handoff_name_each_other() {
+    let at = |id, title, day| saved(id, title, HERE, &format!("2026-12-{day}T12:00:00.000Z"));
+    let from = |meta: SessionMeta, from| meta.with_handed_off_from(Some(SessionId::new(from)));
+    let library = FakeLibrary::of(
+        [],
+        [
+            at("shop", "The shop", "21"),
+            from(at("refunds", "Refunds", "22"), "shop"),
+            from(at("page", "The refund page", "23"), "refunds"),
+            from(at("open", "Refund mails", "24"), "refunds"),
+            from(at("lost", "Taxes", "20"), "deleted"),
+        ],
+    );
+    let mut surface = Surface::over(library).await;
+    let frame = surface.frame(110, 28);
+    for (title, line) in [
+        ("The shop", "Handed off to \"Refunds\""),
+        ("Refunds", "Handed off to \"Refund mails\""),
+        ("The refund page", "Handed off from \"Refunds\""),
+    ] {
+        let said = |row: &&str| row.contains(title) && row.contains(line);
+        assert!(frame.lines().any(|row| said(&row)), "{line} in\n{frame}");
+    }
+    let lost = frame.lines().find(|row| row.contains("Taxes"));
+    assert!(!lost.expect("a row").contains("Handed"), "{frame}");
+    surface.press(KeyCode::Char('/'));
+    assert!(!surface.frame(110, 28).contains("Nothing"), "it draws");
+}
+
 /// The line goes first, then the time, and in a short one the blank rows.
 #[tokio::test(start_paused = true)]
 async fn a_small_terminal_shows_less_of_each_session() {
