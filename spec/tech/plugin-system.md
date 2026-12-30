@@ -518,7 +518,7 @@ Failure never allows.
 | `SessionEndHook` | `SessionEndInput { session, reason: EndReason }` | none | none | `FailOpen` |
 | `TurnStartHook` | `TurnStartInput { turn, messages: Vec<Message> }` | none | `Stop` | `FailClosed` |
 | `TurnEndHook` | `TurnEndInput { turn, reason: TurnReason }` | none | none | `FailOpen` |
-| `UserMessageHook` | `UserMessageInput { input: String, from: Option<String> }` | `UserMessagePatch` | `Stop` | `FailClosed` |
+| `UserMessageHook` | `UserMessageInput { input: String, from: Option<String>, typed: Option<String> }` | `UserMessagePatch` | `Stop` | `FailClosed` |
 | `ModelRequestHook` | `ModelRequestInput { request: ModelRequest }` | `ModelRequestPatch` | `Stop` | `FailClosed` |
 | `ModelResponseHook` | `ModelResponseInput { reply: ModelReply }` | none | none | `FailOpen` |
 | `ToolBeforeHook` | `ToolBeforeInput { call: BashCall }` | `ToolBeforePatch` | `Deny` | `FailClosed` |

@@ -30,7 +30,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S952** — Search through the owner's own server with `searxng` (after `S1018`).
   - [x] **S953** — Search with the keyless trial from a second network, once with a filter, and see how its limit differs there (after `S150`).
   - [ ] **S954** — Halt an agent whose search reaches the limit, and ask through the top session, with one answer for all of its agents (after `S950`).
-  - [ ] **S152** — Add bounded page retrieval separately from search. Not designed yet.
+  - [x] **S152** — Read one public page with [`fetch`](../../tech/web-pages.md) as bounded Markdown, without a key. An address that the owner typed or a search found needs no permission check ([ADR-0152](../../adr/0152-an-address-the-owner-gave-is-opened-without-a-check.md)), and a page that needs a browser comes through the owner's search service.
 - [ ] **F85 — External plugin session operations (deferred)** (after `F53`)
   - [ ] **S245** — Map `session.spawn_child` to the existing child API with a scoped handle; don't expose unrelated sessions.
   - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.

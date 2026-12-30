@@ -14,14 +14,14 @@ async fn registered(settings: Value) -> Result<Contributions> {
 }
 
 #[tokio::test]
-async fn it_adds_the_command_and_withholds_the_variables_of_its_keys() {
+async fn it_adds_the_commands_and_withholds_the_variables_of_its_keys() {
     let added = registered(json!({"tavily": {"api_key_env": "MY_TAVILY"}})).await;
     let added = added.expect("registered");
-    let [command] = added.commands() else {
-        panic!("one command");
-    };
-    assert_eq!(command.command().spec().name, "search");
-    assert!(command.command().honors_read_only());
+    let names = added.commands().iter().map(|command| {
+        assert!(command.command().honors_read_only());
+        command.command().spec().name
+    });
+    assert_eq!(names.collect::<Vec<_>>(), ["search", "fetch"]);
     assert_eq!(added.secret_env(), ["MY_TAVILY"]);
     assert!(registered(json!({"strategy": "bing"})).await.is_err());
 }
@@ -30,5 +30,5 @@ async fn it_adds_the_command_and_withholds_the_variables_of_its_keys() {
 fn a_project_decides_none_of_it() {
     let manifest = plugin().manifest();
     assert_eq!(manifest.id, "search");
-    assert_eq!(manifest.narrow.len(), 5);
+    assert_eq!(manifest.narrow.len(), 6);
 }

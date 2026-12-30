@@ -1848,6 +1848,8 @@ export interface Counts {
   skills?: number;
   /** Time spent thinking. */
   thought_ms?: number;
+  /** Web pages that were read with `fetch`. */
+  web_pages?: number;
 }
 
 /**

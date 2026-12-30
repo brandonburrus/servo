@@ -1274,6 +1274,10 @@ pub struct UserMessageInput {
     /// words. It is then never evidence that the owner asked for something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// What the owner typed. `input` can hold more, such as a file they mentioned or the text
+    /// of a skill, which somebody else may have written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
 }
 
 impl UserMessageInput {
@@ -1282,7 +1286,15 @@ impl UserMessageInput {
         Self {
             input: input.into(),
             from: None,
+            typed: None,
         }
+    }
+
+    /// The same input, for which the owner typed `typed`.
+    #[must_use]
+    pub fn with_typed(mut self, typed: impl Into<String>) -> Self {
+        self.typed = Some(typed.into());
+        self
     }
 
     /// The same input, which came `from` somewhere else than its owner.

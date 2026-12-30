@@ -130,6 +130,7 @@ pub(crate) enum Nested {
     JobStart,
     McpCall,
     AgentStart,
+    WebPage,
 }
 
 impl Nested {
@@ -142,6 +143,9 @@ impl Nested {
         }
         if name == "agent" && !help {
             return (first == "start").then_some(Self::AgentStart);
+        }
+        if name == "fetch" {
+            return (first != "--help" && first != "-h").then_some(Self::WebPage);
         }
         // Listing a server's tools, searching them, and reading one's help call
         // nothing on the server.
@@ -2224,6 +2228,7 @@ impl Conversation {
         match kind {
             Nested::JobStart => tool.background_jobs += 1,
             Nested::McpCall => tool.mcp_calls += 1,
+            Nested::WebPage => tool.web_pages += 1,
             Nested::AgentStart => tool.agents_started += 1,
         }
         self.touch(at);
@@ -2417,6 +2422,7 @@ impl Conversation {
                     questions: 0,
                     background_jobs: 0,
                     mcp_calls: 0,
+                    web_pages: 0,
                     agents_started: 0,
                     memories: Vec::new(),
                 }));

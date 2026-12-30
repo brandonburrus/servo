@@ -30,6 +30,7 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["app"],
     &["search", "exa"],
     &["search", "firecrawl"],
+    &["search", "page_service"],
     &["search", "searxng"],
     &["search", "strategy"],
     &["search", "tavily"],

@@ -16,7 +16,7 @@ The `search` plugin gives the model one command, `search`, which returns web pag
 the owner chose. It works without a key as a trial, which the first search asks the owner about. When the trial's limit is reached, the
 session halts until the owner sets up a strategy of their own or accepts that the session goes on without search.
 
-Reading a page is not part of this spec (`S152`).
+Reading a page is the work of [`fetch`](web-pages.md), in the same plugin.
 
 ## The command
 
@@ -400,7 +400,7 @@ The owner decided the first three and that the boxes have no mark. The rest foll
 
 ## Not included
 
-- **Reading pages** (`S152`).
+- **Reading pages.** [`fetch`](web-pages.md) does that, and needs no service.
 - **Several strategies in turn**, and any switch that the owner did not make.
 - **Search that a model provider runs itself** ([provider setup](provider-setup.md)).
 - **Counting searches or their cost.** Each service shows its own.

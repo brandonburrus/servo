@@ -1,10 +1,10 @@
 //! Web search: pages that match a query, through a service that the owner chose.
 //!
-//! The model has one command, `search`. The first search of an owner who chose no service
-//! offers Exa's free trial, or to set up a service of their own, and then runs. When the limit
-//! of the trial is reached, the search waits until they set one up or go on without. A search
-//! goes to the chosen service and to no other, and what comes back is data that nobody vouches
-//! for.
+//! The model has two commands. `fetch` reads one page, and needs nothing. `search` finds
+//! them. The first search of an owner who chose no service offers Exa's free trial, or to set
+//! up a service of their own, and then runs. When the limit of the trial is reached, the search
+//! waits until they set one up or go on without. A search goes to the chosen service and to no
+//! other, and what comes back is data that nobody vouches for.
 
 use std::sync::Arc;
 
@@ -15,11 +15,13 @@ use servo_agent_sdk::{
 };
 
 use crate::command::SearchCommand;
+use crate::fetch::{Fetch, Known, Pages, Typed};
 use crate::http::Web;
 use crate::settings::Settings;
 
 mod arguments;
 mod command;
+mod fetch;
 mod http;
 mod services;
 mod settings;
@@ -38,6 +40,7 @@ const NARROW: &[NarrowRule] = &[
     NarrowRule::user_only("firecrawl"),
     NarrowRule::user_only("tavily"),
     NarrowRule::user_only("searxng"),
+    NarrowRule::user_only("page_service"),
 ];
 
 /// The plugin handle for the composition root.
@@ -55,7 +58,7 @@ impl Plugin for Search {
         let mut manifest = Manifest::new(
             ID,
             env!("CARGO_PKG_VERSION"),
-            "Searches the web through a service you choose.",
+            "Searches the web through a service you choose, and reads web pages.",
         );
         manifest.narrow = NARROW.into();
         manifest
@@ -66,12 +69,20 @@ impl Plugin for Search {
         for name in settings.variables() {
             registry.secret_env(name);
         }
-        registry.command(Arc::new(SearchCommand {
+        let known = Arc::new(Known::default());
+        let search = Arc::new(SearchCommand {
             settings,
+            known: Arc::clone(&known),
             secrets: config.host().secrets(),
             web: Web::default(),
             variable: |name| std::env::var(name).ok(),
-        }));
+        });
+        registry.command(Arc::clone(&search) as _);
+        registry.command(Arc::new(Fetch::new(
+            Arc::clone(&known),
+            Some(Arc::new(Pages(search))),
+        )));
+        registry.hook_user_message(Arc::new(Typed(known)));
         registry.hook_session_end(Arc::new(Forgets));
         Ok(())
     }

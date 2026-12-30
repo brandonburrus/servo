@@ -721,6 +721,8 @@ fn a_command_counts_what_the_commands_inside_it_did() {
     for id in 2..30 {
         ends.push(inside(&mut script, id, "mcp-linear", &["search"]));
     }
+    ends.insert(0, inside(&mut script, 30, "fetch", &["https://a.com"]));
+    ends.insert(0, inside(&mut script, 31, "fetch", &["--help"]));
     script.ends("c", json!({}));
     let last = ends.pop().expect("one");
     for end in ends {
@@ -732,6 +734,7 @@ fn a_command_counts_what_the_commands_inside_it_did() {
     let block = script.block(BlockId::new(asked, 0));
     let counts = block.counts;
     assert_eq!((counts.jobs, counts.mcp_calls, counts.commands), (1, 28, 0));
+    assert_eq!(counts.web_pages, 1);
     let servo = &command_of(&block).servo;
     assert_eq!(servo.len(), 8, "the first are told by name");
     assert_eq!(servo[2].name, "mcp-linear");

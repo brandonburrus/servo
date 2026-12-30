@@ -472,6 +472,8 @@ pub(crate) struct Tool {
     /// How many MCP tools this call ran cleanly, counted as
     /// [`Tool::background_jobs`] is.
     pub(crate) mcp_calls: usize,
+    /// How many web pages this call read, counted as [`Tool::background_jobs`] is.
+    pub(crate) web_pages: usize,
     /// How many agents this call started, counted as [`Tool::background_jobs`] is.
     pub(crate) agents_started: usize,
     /// What this call did to memories.
@@ -523,6 +525,7 @@ impl Tool {
             questions: 0,
             background_jobs: 0,
             mcp_calls: 0,
+            web_pages: 0,
             agents_started: 0,
             memories: Vec::new(),
         }
@@ -806,6 +809,8 @@ pub(crate) struct Summary {
     pub(crate) skills: usize,
     /// How many MCP tools were called cleanly.
     pub(crate) mcp_calls: usize,
+    /// How many web pages were read.
+    pub(crate) web_pages: usize,
     /// How many agents were started cleanly and left to work.
     pub(crate) agents_started: usize,
     /// How many agents finished and gave their answer.
@@ -823,6 +828,7 @@ impl Summary {
             || self.background_jobs > 0
             || self.skills > 0
             || self.mcp_calls > 0
+            || self.web_pages > 0
             || self.agents_started > 0
             || self.agents_completed > 0
             || !self.memories.is_empty()
@@ -886,6 +892,10 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                 }
                 if tool.mcp_calls > 0 {
                     summary.mcp_calls += tool.mcp_calls;
+                    ordinary = false;
+                }
+                if tool.web_pages > 0 {
+                    summary.web_pages += tool.web_pages;
                     ordinary = false;
                 }
                 if tool.agents_started > 0 {

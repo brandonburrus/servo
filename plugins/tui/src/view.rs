@@ -3773,6 +3773,7 @@ fn group_summary_text(
         rest.background_jobs,
         rest.skills,
         rest.mcp_calls,
+        rest.web_pages,
         rest.agents_started,
         rest.agents_completed,
     ];
@@ -3835,6 +3836,9 @@ fn summary_text(summary: Summary, hide_timers: bool) -> String {
     parts.extend(thought);
     parts.extend(
         how_many(summary.commands, "command", "commands").map(|said| format!("ran {said}")),
+    );
+    parts.extend(
+        how_many(summary.web_pages, "web page", "web pages").map(|said| format!("read {said}")),
     );
     parts.extend(
         how_many(summary.background_jobs, "background job", "background jobs")

@@ -4978,6 +4978,8 @@ extension Servo {
         public var skills: Swift.UInt64
         /// Time spent thinking.
         public var thoughtMs: Swift.UInt64
+        /// Web pages that were read with `fetch`.
+        public var webPages: Swift.UInt64
 
         public init(
             agentsFinished: Swift.UInt64 = 0,
@@ -4988,7 +4990,8 @@ extension Servo {
             memories: Servo.MemoryCounts? = nil,
             questions: Swift.UInt64 = 0,
             skills: Swift.UInt64 = 0,
-            thoughtMs: Swift.UInt64 = 0
+            thoughtMs: Swift.UInt64 = 0,
+            webPages: Swift.UInt64 = 0
         ) {
             self.agentsFinished = agentsFinished
             self.agentsStarted = agentsStarted
@@ -4999,6 +5002,7 @@ extension Servo {
             self.questions = questions
             self.skills = skills
             self.thoughtMs = thoughtMs
+            self.webPages = webPages
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
@@ -5011,6 +5015,7 @@ extension Servo {
             case questions
             case skills
             case thoughtMs = "thought_ms"
+            case webPages = "web_pages"
         }
 
         public init(from decoder: any Decoder) throws {
@@ -5024,6 +5029,7 @@ extension Servo {
             questions = try box.decodeIfPresent(Swift.UInt64.self, forKey: .questions) ?? 0
             skills = try box.decodeIfPresent(Swift.UInt64.self, forKey: .skills) ?? 0
             thoughtMs = try box.decodeIfPresent(Swift.UInt64.self, forKey: .thoughtMs) ?? 0
+            webPages = try box.decodeIfPresent(Swift.UInt64.self, forKey: .webPages) ?? 0
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -5037,6 +5043,7 @@ extension Servo {
             if questions != 0 { try box.encode(questions, forKey: .questions) }
             if skills != 0 { try box.encode(skills, forKey: .skills) }
             if thoughtMs != 0 { try box.encode(thoughtMs, forKey: .thoughtMs) }
+            if webPages != 0 { try box.encode(webPages, forKey: .webPages) }
         }
     }
 

@@ -1946,7 +1946,7 @@
     },
     "search": {
       "additionalProperties": false,
-      "description": "Searches the web through a service you choose.",
+      "description": "Searches the web through a service you choose, and reads web pages.",
       "properties": {
         "disabled": {
           "default": false,

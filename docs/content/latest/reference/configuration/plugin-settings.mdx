@@ -253,7 +253,7 @@ to the next. Both are user-only.
 
 ## `search`
 
-Settings of the [`search`](/reference/built-in-plugins/search/) plugin, which searches the web. They work only under
+Settings of the [`search`](/reference/built-in-plugins/search/) plugin, which searches the web and reads pages. They work only under
 `experimental`, except `disabled`, and are user-only. The [first search](/docs/use/web-search/) writes `strategy` and
 `searxng.url` for you.
 
@@ -273,6 +273,7 @@ Settings of the [`search`](/reference/built-in-plugins/search/) plugin, which se
 | `strategy` | string | none | `"exa-free"` for Exa's free trial, `"tavily"`, `"firecrawl"`, `"exa"`, or `"searxng"`. Without it, the first search asks you. |
 | `tavily`, `firecrawl`, `exa` | object | `{}` | Where the key of the service is: `api_key_env` for an environment variable, or `api_key_secret` for a [stored secret](/reference/commands/secret/). Setting both is an error. With neither, it is the secret `search/<service>`. |
 | `searxng.url` | string | none | The `https` or `http` address of your server, without a user name, a password, a `?`, or a `#`. |
+| `page_service` | boolean | `true` | Whether `fetch` may read a page that needs a browser through your service, which then gets its address. |
 | `disabled` | boolean | `false` | Turns the plugin off. Goes at the root of the file. |
 
 ## `github`

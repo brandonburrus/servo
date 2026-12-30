@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-plugin-search"
-description = "Servo agent harness web search built-in plugin: pages that match a query, through a service the user chose"
+description = "Servo agent harness web search built-in plugin: pages that match a query, through a service the user chose, and the text of one page"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,13 +16,17 @@ schema = ["dep:schemars", "servo-agent-sdk/schema"]
 
 [dependencies]
 async-trait.workspace = true
+encoding_rs.workspace = true
+getrandom.workspace = true
+html5ever.workspace = true
+htmd.workspace = true
 jiff.workspace = true
 reqwest.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 servo-agent-sdk.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
 # Tests construct registries and session state with the host-side SDK APIs.

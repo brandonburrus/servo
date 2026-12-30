@@ -138,6 +138,11 @@ criterion = { version = "0.8", default-features = false, features = ["cargo_benc
 flate2 = "1"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 proptest = "1"
+# The `fetch` command: the letters of an old page, and its HTML as Markdown. `html5ever` is the
+# parser of `htmd`, used by itself to see what a page would cost before it is kept.
+encoding_rs = "0.8"
+html5ever = "0.40"
+htmd = "0.8.1"
 # The dispatcher token is 256 bits from the operating system's generator. A token
 # guessed from a counter or from the clock is the same as no token: anything in
 # the workspace can connect to the socket.
