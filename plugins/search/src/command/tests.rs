@@ -30,6 +30,9 @@ enum Does {
     Waits,
 }
 
+/// Goes on to the services from either of the two boxes that offer it.
+const SET_UP: Does = Does::Picks("Set up a search service");
+
 struct Owner {
     does: Mutex<Vec<Does>>,
     asked: Mutex<Vec<QuestionRequest>>,
@@ -316,18 +319,26 @@ const RESULT: &str = "\n1. Found\n   https://a.com/x\n   it is here\n";
 
 #[tokio::test]
 async fn the_first_search_asks_for_a_service_and_a_key_and_then_runs() {
-    let desk = Desk::new([Does::Picks("Tavily"), Does::Pastes(" good\n")]).await;
+    let desk = Desk::new([SET_UP, Does::Picks("Tavily"), Does::Pastes(" good\n")]).await;
     let (code, said) = desk.run("rust async").await;
     assert_eq!((code, said.ends_with(RESULT)), (0, true), "{said}");
     assert!(said.starts_with("Results from the web, through Tavily."));
 
-    let [service, key] = desk.asked().try_into().expect("two questions");
-    assert_eq!(service.title.as_deref(), Some("Set up web search"));
-    assert!(
-        service
-            .question
-            .ends_with("wants to search for: rust async")
+    let [first, service, key] = desk.asked().try_into().expect("three questions");
+    assert_eq!(first.title.as_deref(), Some("Web search"));
+    assert!(first.question.ends_with("wants to search for: rust async"));
+    assert!(first.question.contains("Exa may use them to train models"));
+    assert_eq!(
+        first.choices,
+        [
+            "Use Exa's free trial",
+            "Set up a search service",
+            "Not in this session"
+        ]
     );
+    assert!(first.look.only_choices);
+    assert_eq!(first.look.decline.as_deref(), Some("Not in this session"));
+    assert_eq!(service.title.as_deref(), Some("Set up web search"));
     assert_eq!(
         service.choices,
         [
@@ -338,7 +349,7 @@ async fn the_first_search_asks_for_a_service_and_a_key_and_then_runs() {
         ]
     );
     assert!(service.look.only_choices);
-    assert_eq!(service.look.decline.as_deref(), Some("Not in this session"));
+    assert_eq!(service.look.decline.as_deref(), Some("Back"));
     assert_eq!(key.title.as_deref(), Some("Set up web search: Tavily"));
     assert_eq!(
         key.question,
@@ -354,12 +365,13 @@ async fn the_first_search_asks_for_a_service_and_a_key_and_then_runs() {
 
     // Before the plugin is started again with the new config, and without another question.
     let (code, _) = desk.run("rust again").await;
-    assert_eq!((code, desk.asked().len()), (0, 2));
+    assert_eq!((code, desk.asked().len()), (0, 3));
 }
 
 #[tokio::test]
 async fn a_key_that_is_refused_is_asked_for_again_and_never_kept() {
     let does = [
+        SET_UP,
         Does::Picks("Exa"),
         Does::Pastes("bad"),
         Does::Declines,
@@ -376,36 +388,31 @@ async fn a_key_that_is_refused_is_asked_for_again_and_never_kept() {
         .map(|asked| asked.look.warning.clone())
         .collect();
     let refused = Some("Exa did not accept this key.".to_owned());
-    assert_eq!(warnings, [None, None, refused.clone(), None, None, refused]);
-    assert!(asked[2].look.refused);
+    assert_eq!(
+        warnings,
+        [None, None, None, refused.clone(), None, None, refused]
+    );
+    assert!(asked[3].look.refused);
     assert_eq!(desk.stored("search/exa").as_deref(), Some("good"));
     assert!(desk.warnings().is_empty(), "the box said it");
 }
 
 #[tokio::test]
 async fn a_key_that_is_there_is_used_until_it_is_refused() {
-    let desk = Desk::new([Does::Picks("Firecrawl")]).await;
+    let desk = Desk::new([SET_UP, Does::Picks("Firecrawl")]).await;
     let store = desk.store.as_ref().expect("a store");
     let put = |key: &str| store.set("search/firecrawl", &SecretValue::new(key));
     put("good").expect("stored");
     // Firecrawl has a reply of its own form, which the stand-in does not give.
     let (code, _) = tokio::time::timeout(Duration::from_secs(5), async {
-        desk.owner
-            .does
-            .lock()
-            .expect("a script")
-            .push(Does::Declines);
-        desk.owner
-            .does
-            .lock()
-            .expect("a script")
-            .push(Does::Declines);
+        let declines = [Does::Declines, Does::Declines, Does::Declines];
+        desk.owner.does.lock().expect("a script").extend(declines);
         desk.run("rust").await
     })
     .await
     .expect("it ends");
     assert_eq!(code, 1);
-    let warning = desk.asked()[1].look.warning.clone().expect("a refusal");
+    let warning = desk.asked()[2].look.warning.clone().expect("a refusal");
     assert_eq!(
         warning,
         "Firecrawl was not usable: its reply could not be read."
@@ -414,13 +421,13 @@ async fn a_key_that_is_there_is_used_until_it_is_refused() {
 
 #[tokio::test]
 async fn a_stored_key_that_works_needs_no_second_question() {
-    let desk = Desk::new([Does::Picks("Tavily")]).await;
+    let desk = Desk::new([SET_UP, Does::Picks("Tavily")]).await;
     let store = desk.store.as_ref().expect("a store");
     store
         .set("search/tavily", &SecretValue::new("good"))
         .expect("stored");
     let (code, _) = desk.run("rust").await;
-    assert_eq!((code, desk.asked().len()), (0, 1));
+    assert_eq!((code, desk.asked().len()), (0, 2));
     assert_eq!(desk.config(), json!({"strategy": "tavily"}));
 }
 
@@ -429,6 +436,7 @@ async fn a_server_of_ones_own_is_set_up_by_its_address() {
     let mut desk = Desk::new([]).await;
     let address = desk.stand.address.clone();
     *desk.owner.does.lock().expect("a script") = vec![
+        SET_UP,
         Does::Picks("SearXNG"),
         Does::Types("search.example.com".to_owned()),
         Does::Types(address.clone()),
@@ -438,8 +446,8 @@ async fn a_server_of_ones_own_is_set_up_by_its_address() {
     assert_eq!(code, 2, "{said}");
     assert!(said.contains("SearXNG cannot search with --site"), "{said}");
     let asked = desk.asked();
-    assert!(asked[1].look.one_line && !asked[1].look.secret);
-    let warning = asked[2].look.warning.as_deref();
+    assert!(asked[2].look.one_line && !asked[2].look.secret);
+    let warning = asked[3].look.warning.as_deref();
     assert_eq!(warning, Some("The address is not a web address."));
     let expected = json!({"strategy": "searxng", "searxng": {"url": address}});
     assert_eq!(desk.config(), expected);
@@ -452,7 +460,7 @@ async fn a_server_of_ones_own_is_set_up_by_its_address() {
 
 #[tokio::test]
 async fn an_owner_who_wants_no_search_stops_it_for_the_session() {
-    let desk = Desk::new([Does::Picks("Tavily"), Does::Declines, Does::Declines]).await;
+    let desk = Desk::new([SET_UP, Does::Declines, Does::Picks("Not in this session")]).await;
     let (code, said) = desk.run("rust").await;
     assert_eq!(code, 1);
     assert_eq!(
@@ -483,6 +491,7 @@ async fn an_owner_who_wants_no_search_stops_it_for_the_session() {
 async fn an_interrupted_question_decides_nothing() {
     let does = [
         Does::Cancels,
+        SET_UP,
         Does::Picks("Tavily"),
         Does::Cancels,
         Does::Declines,
@@ -503,6 +512,7 @@ async fn where_nobody_is_only_that_search_fails() {
     let desk = Desk::new([
         Does::IsAway,
         Does::IsAway,
+        SET_UP,
         Does::Picks("Tavily"),
         Does::Pastes("good"),
     ])
@@ -538,7 +548,7 @@ async fn an_agent_does_not_ask_and_uses_what_is_chosen() {
 
 #[tokio::test]
 async fn what_cannot_be_kept_holds_until_servo_closes() {
-    let set_up = || [Does::Picks("Tavily"), Does::Pastes("good")];
+    let set_up = || [SET_UP, Does::Picks("Tavily"), Does::Pastes("good")];
     let mut no_store = Desk::new(set_up()).await;
     no_store.store = None;
     let mut broken = Desk::new(set_up()).await;
@@ -561,8 +571,8 @@ async fn what_cannot_be_kept_holds_until_servo_closes() {
             assert_eq!(desk.run("rust").await.0, 0, "{why}");
         }
         let asked = desk.asked();
-        assert_eq!(asked.len(), 2, "{why}");
-        let said_kept = asked[1].question.contains("in your keychain");
+        assert_eq!(asked.len(), 3, "{why}");
+        let said_kept = asked[2].question.contains("in your keychain");
         assert_eq!(said_kept, says_kept, "{why}");
         assert_eq!(desk.config(), json!({}), "{why}");
         let [warning] = desk.warnings().try_into().expect("one warning");
@@ -574,10 +584,10 @@ async fn what_cannot_be_kept_holds_until_servo_closes() {
 
 #[tokio::test]
 async fn searches_at_once_share_one_setup() {
-    let desk = Desk::new([Does::Picks("Tavily"), Does::Pastes("good")]).await;
+    let desk = Desk::new([SET_UP, Does::Picks("Tavily"), Does::Pastes("good")]).await;
     let (one, two, three) = tokio::join!(desk.run("first"), desk.run("second"), desk.run("third"));
     assert_eq!((one.0, two.0, three.0), (0, 0, 0));
-    assert_eq!((desk.asked().len(), desk.stand.got().len()), (2, 3));
+    assert_eq!((desk.asked().len(), desk.stand.got().len()), (3, 3));
 
     let desk = Desk::new([Does::Declines]).await;
     let (one, two) = tokio::join!(desk.run("first"), desk.run("second"));
@@ -704,4 +714,207 @@ fn the_help_and_the_summary_fit() {
         assert!(HELP.contains(option));
     }
     assert!(PAGE.contains("Found"));
+}
+
+const TRIAL: Does = Does::Picks("Use Exa's free trial");
+
+fn free(result: &Value) -> Says {
+    let message = json!({"jsonrpc": "2.0", "id": 1, "result": result});
+    let body = format!("event: message\ndata: {message}\n\n");
+    (200, String::new(), body)
+}
+
+fn free_page() -> Says {
+    let text =
+        "Title: Found\nURL: https://a.com/x\nPublished: N/A\nAuthor: N/A\nHighlights:\nit is here";
+    free(&json!({"content": [{"type": "text", "text": text}]}))
+}
+
+fn free_limit() -> Says {
+    free(&json!({
+        "content": [{"type": "text", "text": "Create an API key"}],
+        "isError": true,
+        "_meta": {"ai.exa/rateLimited": true},
+    }))
+}
+
+/// Exa's trial, which answers `trial` after `allowed` searches, next to services with a key.
+fn trial_of(allowed: usize, trial: fn() -> Says) -> impl Fn(usize, &Got) -> Says + Send + Sync {
+    let had = AtomicUsize::new(0);
+    move |_, got| match got.line.starts_with("POST /mcp") {
+        true if had.fetch_add(1, Ordering::SeqCst) < allowed => free_page(),
+        true => trial(),
+        false => picky(got),
+    }
+}
+
+#[tokio::test]
+async fn the_trial_needs_one_yes_and_no_key() {
+    let desk = Desk::with([TRIAL], trial_of(9, free_limit)).await;
+    let (code, said) = desk.run("rust async").await;
+    assert_eq!((code, said.ends_with(RESULT)), (0, true), "{said}");
+    assert!(said.starts_with("Results from the web, through Exa."));
+    assert_eq!(desk.config(), json!({"strategy": "exa-free"}));
+    assert_eq!(desk.run("rust again").await.0, 0);
+
+    // Another session has it from the config, and an agent may use it too.
+    let mut other = Desk::with([], trial_of(9, free_limit)).await;
+    other.settings = desk.config();
+    let (code, said) = other.run("--json rust").await;
+    assert!(code == 0 && said.starts_with(r#"{"strategy":"exa-free""#));
+    other.session().depth = 1;
+    assert_eq!(other.run("rust").await.0, 0);
+    assert_eq!((desk.asked().len(), other.asked().len()), (1, 0));
+}
+
+#[tokio::test]
+async fn at_the_limit_the_search_waits_for_a_service_and_runs_with_it() {
+    for allowed in [0, 1] {
+        for limit in [free_limit, || status(429)] {
+            let does = [
+                TRIAL,
+                SET_UP,
+                Does::Declines,
+                SET_UP,
+                Does::Picks("Tavily"),
+                Does::Pastes("good"),
+            ];
+            let desk = Desk::with(does, trial_of(allowed, limit)).await;
+            for _ in 0..=allowed {
+                let (code, said) = desk.run("rust").await;
+                assert_eq!((code, said.ends_with(RESULT)), (0, true), "{said}");
+                assert!(!said.contains("limit"), "the model is not told: {said}");
+            }
+            let asked = desk.asked();
+            let paused = &asked[1];
+            assert_eq!(paused.title.as_deref(), Some("Web search is paused"));
+            assert!(
+                paused
+                    .question
+                    .contains("the limit of that trial has been reached.")
+            );
+            assert_eq!(
+                paused.choices,
+                [
+                    "Set up a search service",
+                    "Continue without web search in this session"
+                ]
+            );
+            let decline = paused.look.decline.as_deref();
+            assert_eq!(decline, Some("Continue without search"));
+            assert_eq!(asked[3], *paused, "Esc goes back to it");
+            assert_eq!(desk.config(), json!({"strategy": "tavily"}));
+            assert_eq!(desk.stand.got().len(), allowed + 2, "no second try");
+            assert!(desk.warnings().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_owner_who_goes_on_without_search_ends_the_trial_for_the_session() {
+    type Case = (fn() -> Says, &'static str, &'static str);
+    let cases: [Case; 2] = [
+        (
+            free_limit,
+            "The free search limit was reached, and",
+            "has been reached",
+        ),
+        (
+            || status(403),
+            "The free search service refuses this network, and",
+            "which does not work from this network",
+        ),
+    ];
+    for (trial, model, owner) in cases {
+        for leaves in [Does::Declines, Does::Picks("Continue without")] {
+            let mut desk = Desk::with([leaves], trial_of(0, trial)).await;
+            desk.settings = json!({"strategy": "exa-free"});
+            for _ in 0..2 {
+                let (code, said) = desk.run("rust").await;
+                assert_eq!(code, 1);
+                assert!(said.contains(model) && said.contains("Do not run search again"));
+                // Also when the session is opened again.
+                state::forget(&desk.session.id);
+            }
+            assert!(desk.asked()[0].question.contains(owner));
+            assert_eq!((desk.asked().len(), desk.stand.got().len()), (1, 1));
+
+            // A service of their own is a later word.
+            let tavily = json!({"strategy": "tavily", "tavily": {"api_key_env": "GOOD_KEY"}});
+            let tavily = tavily.as_object().expect("an object").clone();
+            *desk.session.config.lock().expect("a config") = tavily;
+            assert_eq!(desk.run("rust").await.0, 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_or_unanswered_limit_decides_nothing() {
+    let does = [Does::Cancels, Does::IsAway, Does::IsAway, Does::Declines];
+    let mut desk = Desk::with(does, trial_of(0, free_limit)).await;
+    desk.settings = json!({"strategy": "exa-free"});
+    assert!(desk.run("rust").await.1.contains("interrupted"));
+    for _ in 0..2 {
+        let (code, said) = desk.run("rust").await;
+        assert_eq!(code, 1);
+        assert!(said.contains("nobody is here to set up"), "{said}");
+    }
+    assert_eq!(desk.warnings().len(), 1);
+    assert!(desk.run("rust").await.1.contains("has stopped"));
+}
+
+#[tokio::test]
+async fn an_agent_at_the_limit_does_not_ask() {
+    let mut desk = Desk::with([], trial_of(0, free_limit)).await;
+    desk.settings = json!({"strategy": "exa-free"});
+    desk.session().depth = 1;
+    let (code, said) = desk.run("rust").await;
+    assert_eq!(code, 1);
+    assert!(said.contains("set up from the main session"), "{said}");
+    assert_eq!(desk.warnings().len(), 1);
+}
+
+#[tokio::test]
+async fn a_trial_that_breaks_does_not_halt() {
+    let mut desk = Desk::with([], trial_of(0, || status(500))).await;
+    desk.settings = json!({"strategy": "exa-free"});
+    let (code, said) = desk.run("rust").await;
+    assert_eq!(code, 1);
+    assert!(said.contains("HTTP 500"), "{said}");
+}
+
+#[tokio::test]
+async fn searches_at_the_limit_share_one_box() {
+    let set_up = [SET_UP, Does::Picks("Tavily"), Does::Pastes("good")];
+    let mut desk = Desk::with(set_up, trial_of(0, free_limit)).await;
+    desk.settings = json!({"strategy": "exa-free"});
+    let (one, two, three) = tokio::join!(desk.run("first"), desk.run("second"), desk.run("third"));
+    assert_eq!((one.0, two.0, three.0), (0, 0, 0));
+    assert_eq!(desk.asked().len(), 3);
+
+    let mut desk = Desk::with([Does::Declines], trial_of(0, free_limit)).await;
+    desk.settings = json!({"strategy": "exa-free"});
+    let (one, two) = tokio::join!(desk.run("first"), desk.run("second"));
+    assert!(one.1.contains("limit was reached") && two.1.contains("limit was reached"));
+}
+
+#[tokio::test]
+async fn a_service_that_another_session_set_up_is_used_at_the_limit() {
+    let mut desk = Desk::with([], trial_of(0, free_limit)).await;
+    desk.settings = json!({"strategy": "exa-free"});
+    let tavily = json!({"strategy": "tavily", "tavily": {"api_key_env": "GOOD_KEY"}});
+    *desk.session.config.lock().expect("a config") = tavily.as_object().expect("one").clone();
+    assert_eq!(desk.run("rust").await.0, 0);
+    assert!(desk.asked().is_empty());
+}
+
+#[tokio::test]
+async fn a_trial_that_cannot_be_written_down_holds_until_servo_closes() {
+    let mut desk = Desk::with([TRIAL], trial_of(9, free_limit)).await;
+    desk.session().read_only_config = true;
+    for _ in 0..2 {
+        assert_eq!(desk.run("rust").await.0, 0);
+    }
+    let [warning] = desk.warnings().try_into().expect("one warning");
+    assert!(warning.hint.contains("exa-free"), "{warning:?}");
 }

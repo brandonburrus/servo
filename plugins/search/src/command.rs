@@ -13,8 +13,8 @@ use crate::arguments::Query;
 use crate::http::{Failure, Web};
 use crate::services::{Access, Service};
 use crate::settings::{KeyPlace, Settings, server};
-use crate::setup::{self, Said};
-use crate::state::{self, Held};
+use crate::setup::{self, First, Said};
+use crate::state::{self, Ended, Held, Stop};
 use crate::text::{Found, render};
 
 const SUMMARY: &str = "Use to find pages on the web: prints the title, address, date, and an \
@@ -40,9 +40,42 @@ Exit codes: 0 when the search ran, also when nothing matches, 2 for bad usage or
 that the search service does not have, 1 for any other failure.";
 
 /// What every search in a session says once the owner wants none.
-const STOPPED: &str = "web search has stopped for this session. The user chose not to use web \
-search in this session. Do not run search again: it will fail. Go on with what you have, and \
-tell the user what you could not look up.";
+fn stopped(why: Stop) -> Refusal {
+    let why = match why {
+        Stop::Unwanted => "The user chose not to use web search in this session.",
+        Stop::Ended(Ended::Limit) => {
+            "The free search limit was reached, and the user chose to continue without search."
+        }
+        Stop::Ended(Ended::Network) => {
+            "The free search service refuses this network, and the user chose to continue without \
+             search."
+        }
+    };
+    Refusal::failed(format!(
+        "web search has stopped for this session. {why} Do not run search again: it will fail. Go \
+         on with what you have, and tell the user what you could not look up."
+    ))
+}
+
+/// What a search says when the trial has ended and nobody can be asked.
+fn over(why: Ended, agent: bool) -> Refusal {
+    let why = match why {
+        Ended::Limit => "the free search limit was reached",
+        Ended::Network => "the free search service refuses this network",
+    };
+    Refusal::failed(match agent {
+        true => format!(
+            "{why}, and an agent cannot ask the user to set up another service. Go on with what \
+             you have, and say in your answer what you could not look up and that web search has \
+             to be set up from the main session."
+        ),
+        false => format!(
+            "{why}, and nobody is here to set up another service. If this ran in a job, run search \
+             directly instead. Otherwise go on with what you have, and tell the user what you \
+             could not look up."
+        ),
+    })
+}
 
 const NOBODY: &str = "the user has not chosen a web search service, and cannot be asked here. \
 Nothing was sent. If this ran in a job, run search directly instead. Otherwise go on with what \
@@ -51,6 +84,11 @@ you have, and tell the user what you could not look up.";
 const AGENT: &str = "the user has not chosen a web search service, and an agent cannot ask them. \
 Nothing was sent. Go on with what you have, and say in your answer what you could not look up \
 and that web search has to be set up from the main session.";
+
+/// What the owner is told of a search that could not ask them.
+const UNASKED: &str = "A web search did not run, because it needs a search service of yours";
+const UNASKED_HINT: &str = "Set search.strategy in your config, or answer the question that the \
+next search in a turn asks";
 
 const SECRET: &str =
     "the search holds a secret, so nothing was sent. Take it out of the query and the hosts.";
@@ -72,7 +110,7 @@ pub(crate) struct SearchCommand {
 }
 
 /// Why a call printed no results.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Refusal {
     code: i32,
     text: String,
@@ -185,6 +223,9 @@ impl SearchCommand {
         settings: &Settings,
     ) -> Option<std::result::Result<Access, NotSetUp>> {
         let service = settings.strategy?;
+        if service == Service::Trial {
+            return Some(Ok(Access::Trial));
+        }
         if service == Service::Searxng {
             let address = settings.searxng.url.as_deref().map(server);
             return Some(match address {
@@ -233,43 +274,82 @@ impl SearchCommand {
 
 impl Call<'_> {
     async fn find(&self, io: &mut CommandIo) -> Outcome<(Service, Vec<Found>)> {
-        if let Some(access) = self.chosen().await? {
-            return self.search(&access).await;
+        match self.chosen().await? {
+            Some(Access::Trial) | None => {}
+            Some(access) => return self.search(&access).await,
         }
-        let _asking = self.held.asking.lock().await;
+        let mut asking = self.held.asking.lock().await;
         // Another search may have asked while this one waited.
-        if let Some(access) = self.chosen().await? {
-            drop(_asking);
-            return self.search(&access).await;
+        match self.ready().await? {
+            Some(Access::Trial) => {
+                // Searches run side by side until one of them has to ask.
+                drop(asking);
+                let why = match self.trial().await? {
+                    Ok(found) => return Ok((Service::Trial, found)),
+                    Err(why) => why,
+                };
+                asking = self.held.asking.lock().await;
+                match self.ready().await? {
+                    Some(Access::Trial) | None => self.halt(io, why).await,
+                    Some(access) => {
+                        drop(asking);
+                        self.search(&access).await
+                    }
+                }
+            }
+            Some(access) => {
+                drop(asking);
+                self.search(&access).await
+            }
+            None if self.session.depth() > 0 => Err(Refusal::failed(AGENT)),
+            None => self.begin(io).await,
         }
-        if self.held.stopped(self.session) {
-            return Err(Refusal::failed(STOPPED));
+    }
+
+    /// The service to use, unless the owner wants no search in this session. One that they
+    /// chose since is a later word of theirs, but the trial is not when it is what ended.
+    async fn ready(&self) -> Outcome<Option<Access>> {
+        let access = self.chosen().await?;
+        match (self.held.stopped(self.session), &access) {
+            (Some(why), None) | (Some(why @ Stop::Ended(_)), Some(Access::Trial)) => {
+                Err(stopped(why))
+            }
+            _ => Ok(access),
         }
-        if self.session.depth() > 0 {
-            return Err(Refusal::failed(AGENT));
+    }
+
+    /// Search with the free trial, or say why it is over.
+    async fn trial(&self) -> Outcome<std::result::Result<Vec<Found>, Ended>> {
+        match self.command.web.search(&Access::Trial, self.query).await {
+            Ok(found) => Ok(Ok(found)),
+            Err(Failure::Limit) => Ok(Err(Ended::Limit)),
+            Err(Failure::Network) => Ok(Err(Ended::Network)),
+            Err(failure) => Err(self.failed(Service::Trial, &failure).await),
         }
-        self.set_up(io).await
     }
 
     /// The service to use, when the owner chose one. The config that the plugin was started
-    /// with comes first, and then what was chosen since.
+    /// with comes first, and then what was chosen since. The trial comes after all of them,
+    /// since it is there until something else is chosen.
     async fn chosen(&self) -> Outcome<Option<Access>> {
-        let ready = match self.command.configured(&self.command.settings).await {
-            Some(ready) => ready,
-            None => {
-                if let Some(access) = self.held.access() {
-                    return Ok(Some(access));
+        let started = self.command.configured(&self.command.settings).await;
+        let ready = match started {
+            Some(Ok(Access::Trial)) | None => {
+                let held = self.held.access();
+                if let Some(access) = held.as_ref().filter(|&held| *held != Access::Trial) {
+                    return Ok(Some(access.clone()));
                 }
                 let now = self.session.plugin_settings(ID).await.ok();
-                let now = now.and_then(Settings::of);
-                match now {
-                    Some(now) => match self.command.configured(&now).await {
-                        Some(ready) => ready,
-                        None => return Ok(None),
-                    },
+                let now = match now.and_then(Settings::of) {
+                    Some(now) => self.command.configured(&now).await,
+                    None => None,
+                };
+                match now.or(held.map(Ok)).or(started) {
+                    Some(ready) => ready,
                     None => return Ok(None),
                 }
             }
+            Some(ready) => ready,
         };
         match ready {
             Ok(access) => Ok(Some(access)),
@@ -311,6 +391,11 @@ impl Call<'_> {
                 format!("See your usage at {name}, or choose another service in search.strategy"),
                 "the limit of the search service was reached.".to_owned(),
             ),
+            Failure::Network => (
+                format!("{name} refused a web search from this network"),
+                "Choose another service in search.strategy".to_owned(),
+                "the search service refuses this network.".to_owned(),
+            ),
             Failure::Key => (
                 format!("{name} did not accept the key for web search"),
                 self.key_hint(service),
@@ -350,21 +435,71 @@ impl Call<'_> {
         }
     }
 
-    /// Have the owner choose a service, and search with it.
-    async fn set_up(&self, io: &mut CommandIo) -> Outcome<(Service, Vec<Found>)> {
+    /// Ask the owner of the first search how they want to search, and do it.
+    async fn begin(&self, io: &mut CommandIo) -> Outcome<(Service, Vec<Found>)> {
+        let nobody = Refusal::failed(NOBODY);
         loop {
-            let asked = setup::service(io, &self.query.words).await;
-            let service = match self.said(asked).await? {
-                Some(service) => service,
-                None => {
-                    self.held.stop(self.session);
-                    return Err(Refusal::failed(STOPPED));
+            let asked = setup::first(io, &self.query.words).await;
+            match self.said(asked, &nobody).await? {
+                Some(First::Trial) => {
+                    self.keep(&Access::Trial).await;
+                    return match self.trial().await? {
+                        Ok(found) => Ok((Service::Trial, found)),
+                        Err(why) => self.halt(io, why).await,
+                    };
                 }
+                Some(First::SetUp) => {
+                    if let Some(found) = self.set_up(io, &nobody).await? {
+                        return Ok(found);
+                    }
+                }
+                None => return Err(self.stop(Stop::Unwanted)),
+            }
+        }
+    }
+
+    /// Hold the search that the trial refused until the owner sets up a service, or goes on
+    /// without search.
+    async fn halt(&self, io: &mut CommandIo, why: Ended) -> Outcome<(Service, Vec<Found>)> {
+        if self.session.depth() > 0 {
+            self.tell(UNASKED, UNASKED_HINT).await;
+            return Err(over(why, true));
+        }
+        let nobody = over(why, false);
+        loop {
+            let asked = setup::paused(io, why).await;
+            match self.said(asked, &nobody).await? {
+                Some(()) => {
+                    if let Some(found) = self.set_up(io, &nobody).await? {
+                        return Ok(found);
+                    }
+                }
+                None => return Err(self.stop(Stop::Ended(why))),
+            }
+        }
+    }
+
+    fn stop(&self, why: Stop) -> Refusal {
+        self.held.stop(self.session, why);
+        stopped(why)
+    }
+
+    /// Have the owner choose a service, and search with it. `None` when they go back, and
+    /// `nobody` when they went away.
+    async fn set_up(
+        &self,
+        io: &mut CommandIo,
+        nobody: &Refusal,
+    ) -> Outcome<Option<(Service, Vec<Found>)>> {
+        loop {
+            let asked = setup::service(io).await;
+            let Some(service) = self.said(asked, nobody).await? else {
+                return Ok(None);
             };
-            if let Some((access, found)) = self.enter(io, service).await? {
+            if let Some((access, found)) = self.enter(io, service, nobody).await? {
                 self.keep(&access).await;
                 self.fits(service)?;
-                return Ok((service, found));
+                return Ok(Some((service, found)));
             }
         }
     }
@@ -375,6 +510,7 @@ impl Call<'_> {
         &self,
         io: &mut CommandIo,
         service: Service,
+        nobody: &Refusal,
     ) -> Outcome<Option<(Access, Vec<Found>)>> {
         // A filter that the service lacks would make every key look wrong.
         let query = match service.lacks(self.query) {
@@ -388,7 +524,10 @@ impl Call<'_> {
             let access = if let Some(key) = waiting.take() {
                 Access::Key(service, key)
             } else if service == Service::Searxng {
-                match self.said(setup::address(io, refusal.take()).await).await? {
+                match self
+                    .said(setup::address(io, refusal.take()).await, nobody)
+                    .await?
+                {
                     None => return Ok(None),
                     Some(typed) => match server(&typed) {
                         Ok(address) => Access::Server(address),
@@ -400,7 +539,7 @@ impl Call<'_> {
                 }
             } else {
                 let asked = setup::key(io, service, refusal.take(), self.can_keep(service)).await;
-                match self.said(asked).await? {
+                match self.said(asked, nobody).await? {
                     None => return Ok(None),
                     Some(key) => Access::Key(service, key),
                 }
@@ -412,20 +551,16 @@ impl Call<'_> {
         }
     }
 
-    /// What the owner answered, or `None` when they went back.
-    async fn said<T>(&self, said: Result<Said<T>>) -> Outcome<Option<T>> {
+    /// What the owner answered, or `None` when they went back. `nobody` is what the model is
+    /// told when nobody is there.
+    async fn said<T>(&self, said: Result<Said<T>>, nobody: &Refusal) -> Outcome<Option<T>> {
         match said {
             Ok(Said::This(this)) => Ok(Some(this)),
             Ok(Said::Back) => Ok(None),
             Ok(Said::Cancelled) => Err(Refusal::failed(CANCELLED)),
             Ok(Said::Nobody) => {
-                self.tell(
-                    "A web search did not run, because no search service is chosen",
-                    "Set search.strategy in your config, or answer the question that the next \
-                     search in a turn asks",
-                )
-                .await;
-                Err(Refusal::failed(NOBODY))
+                self.tell(UNASKED, UNASKED_HINT).await;
+                Err(nobody.clone())
             }
             Err(error) => Err(Refusal::failed(format!(
                 "the user could not be asked for a search service: {error}"
@@ -459,6 +594,7 @@ impl Call<'_> {
                     Service::Searxng => {
                         "Set search.strategy and search.searxng.url in your config".to_owned()
                     }
+                    Service::Trial => "Set search.strategy to exa-free in your config".to_owned(),
                     _ => format!(
                         "Set search.strategy to {0}, and search.{0}.api_key_env to a variable \
                          with the key",
@@ -478,6 +614,7 @@ impl Call<'_> {
         };
         let mut settings = vec![setting(&["strategy"], id)];
         match access {
+            Access::Trial => {}
             Access::Server(address) => settings.push(setting(&["searxng", "url"], address)),
             Access::Key(service, key) => {
                 let name = match self.command.settings.key(*service) {

@@ -9,9 +9,10 @@ use servo_agent_sdk::SecretValue;
 
 use crate::arguments::{Query, Since};
 use crate::text::Found;
+use crate::trial;
 
 /// The most characters of one excerpt, for a service that can be told.
-const EXCERPT: usize = 1_500;
+pub(crate) const EXCERPT: usize = 1_500;
 
 /// Who answers a search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -22,6 +23,9 @@ pub(crate) enum Service {
     Firecrawl,
     Exa,
     Searxng,
+    /// Exa without a key, which allows a few searches.
+    #[serde(rename = "exa-free")]
+    Trial,
 }
 
 /// A service with what it takes to use it.
@@ -31,6 +35,8 @@ pub(crate) enum Access {
     Key(Service, SecretValue),
     /// The SearXNG server at this address.
     Server(String),
+    /// Exa's free trial takes nothing.
+    Trial,
 }
 
 impl Access {
@@ -38,6 +44,7 @@ impl Access {
         match self {
             Self::Key(service, _) => *service,
             Self::Server(_) => Service::Searxng,
+            Self::Trial => Service::Trial,
         }
     }
 }
@@ -58,7 +65,7 @@ pub(crate) enum Sends {
 }
 
 impl Service {
-    /// In the order that the owner sees them.
+    /// Those that the owner can set up, in the order that they see them.
     pub(crate) const ALL: [Self; 4] = [Self::Tavily, Self::Firecrawl, Self::Exa, Self::Searxng];
 
     pub(crate) fn id(self) -> &'static str {
@@ -67,6 +74,7 @@ impl Service {
             Self::Firecrawl => "firecrawl",
             Self::Exa => "exa",
             Self::Searxng => "searxng",
+            Self::Trial => "exa-free",
         }
     }
 
@@ -74,7 +82,7 @@ impl Service {
         match self {
             Self::Tavily => "Tavily",
             Self::Firecrawl => "Firecrawl",
-            Self::Exa => "Exa",
+            Self::Exa | Self::Trial => "Exa",
             Self::Searxng => "SearXNG",
         }
     }
@@ -86,6 +94,7 @@ impl Service {
             Self::Firecrawl => "search/firecrawl",
             Self::Exa => "search/exa",
             Self::Searxng => "search/searxng",
+            Self::Trial => "search/exa-free",
         }
     }
 
@@ -96,6 +105,7 @@ impl Service {
             Self::Firecrawl => "https://api.firecrawl.dev",
             Self::Exa => "https://api.exa.ai",
             Self::Searxng => "",
+            Self::Trial => "https://mcp.exa.ai",
         }
     }
 
@@ -119,9 +129,15 @@ impl Service {
             || match self {
                 Self::Tavily => matches!(status, 432 | 433),
                 Self::Firecrawl | Self::Exa => status == 402,
-                Self::Searxng => false,
+                Self::Searxng | Self::Trial => false,
             }
     }
+}
+
+/// The day before which nothing is wanted.
+pub(crate) fn start(since: Since) -> String {
+    let start = Timestamp::now() - SignedDuration::from_hours(24 * since.days());
+    start.to_string()
 }
 
 /// The request for `query`. `None` when the key cannot be one, since no header takes it.
@@ -168,8 +184,7 @@ pub(crate) fn request(access: &Access, query: &Query) -> Option<Request> {
             });
             put_hosts(&mut body, query, "includeDomains", "excludeDomains");
             if let Some(since) = query.since {
-                let start = Timestamp::now() - SignedDuration::from_hours(24 * since.days());
-                body["startPublishedDate"] = start.to_string().into();
+                body["startPublishedDate"] = start(since).into();
             }
             let name = HeaderName::from_static("x-api-key");
             Request {
@@ -178,6 +193,7 @@ pub(crate) fn request(access: &Access, query: &Query) -> Option<Request> {
                 sends: Sends::Json(body),
             }
         }
+        Access::Trial => trial::request(query),
         Access::Server(_) => {
             let mut parameters = vec![("format", "json".to_owned()), ("q", words.clone())];
             if let Some(since) = query.since {
@@ -198,7 +214,7 @@ fn secret_header(value: &str) -> Option<HeaderValue> {
     Some(value)
 }
 
-fn put_hosts(body: &mut Value, query: &Query, only: &str, never: &str) {
+pub(crate) fn put_hosts(body: &mut Value, query: &Query, only: &str, never: &str) {
     for (name, hosts) in [(only, &query.sites), (never, &query.excluded)] {
         if !hosts.is_empty() {
             body[name] = hosts.clone().into();
@@ -224,7 +240,7 @@ pub(crate) fn results(service: Service, reply: &Value, limit: usize) -> Option<V
         let excerpt = match service {
             Service::Tavily | Service::Searxng => text(result, "content"),
             Service::Firecrawl => text(result, "description"),
-            Service::Exa => {
+            Service::Exa | Service::Trial => {
                 let parts = result.get("highlights").and_then(Value::as_array);
                 let parts = parts.into_iter().flatten().filter_map(Value::as_str);
                 parts.collect::<Vec<_>>().join(" … ")

@@ -42,12 +42,15 @@ It prints excerpts. It does not open the pages.
 
 | `search.strategy` | Service | Needs |
 |---|---|---|
+| `exa-free` | [Exa](https://exa.ai)'s free trial | Nothing |
 | `tavily` | [Tavily](https://tavily.com) | A key |
 | `firecrawl` | [Firecrawl](https://www.firecrawl.dev) | A key |
 | `exa` | [Exa](https://exa.ai) | A key |
 | `searxng` | Your own [SearXNG](https://docs.searxng.org) server | Its address, and `json` in its `search.formats` setting |
 
 SearXNG has no `--site`, no `--exclude`, and no `--since week`. The command says so and does not search without them.
+
+The trial allows a few searches in a row. Exa doesn't publish the limit, and it may use the searches to train models.
 
 Servo never moves to another service by itself.
 
@@ -80,12 +83,16 @@ unless a rule in [`permissions.commands`](/reference/configuration/sandbox-and-p
 
 | Where | When no service is chosen |
 |---|---|
-| A session in a terminal | Servo asks you |
+| A session in a terminal | Servo asks you whether to use the trial or to set up a service |
 | An [agent](/docs/use/agents/) | The search fails, and the agent says in its answer what it could not look up |
 | `servo run`, a [background job](/docs/use/background-jobs/), or an editor | The search fails |
 
 Once a service is chosen, search works in all of them. `Not in this session` stops search in that session, also after a
 resume, until `search.strategy` is set.
+
+When the trial's limit is reached, a session in a terminal waits until you set up a service or continue without web
+search. Everywhere else, that search fails. The same happens when Exa refuses the trial on your network. After
+`Continue without web search in this session`, search stays stopped until `search.strategy` names another service.
 
 ## Failures
 

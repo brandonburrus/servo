@@ -35,7 +35,6 @@ fn a_key_is_the_stored_secret_of_its_service_without_a_setting() {
 fn settings_that_cannot_work_are_refused() {
     let refused = [
         (json!({"strategy": "bing"}), "bing"),
-        (json!({"strategy": "exa-free"}), "exa-free"),
         (
             json!({"exa": {"api_key_env": "A", "api_key_secret": "b"}}),
             "ambiguous",

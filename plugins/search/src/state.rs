@@ -12,7 +12,40 @@ use servo_agent_sdk::{SessionId, SessionOps};
 use crate::ID;
 use crate::services::Access;
 
-/// The file whose presence says that the owner wants no search in this session.
+/// Why the free trial is over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ended {
+    Limit,
+    Network,
+}
+
+/// Why a session has no search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// The owner wanted none when the first search asked them.
+    Unwanted,
+    /// The trial ended, and the owner went on without.
+    Ended(Ended),
+}
+
+impl Stop {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Unwanted => "",
+            Self::Ended(Ended::Limit) => "limit",
+            Self::Ended(Ended::Network) => "network",
+        }
+    }
+
+    fn read(text: &str) -> Self {
+        let all = [Self::Ended(Ended::Limit), Self::Ended(Ended::Network)];
+        let mut all = all.into_iter();
+        all.find(|stop| stop.as_str() == text.trim())
+            .unwrap_or(Self::Unwanted)
+    }
+}
+
+/// The file that is there when the owner wants no search in this session, and says why.
 const STOPPED: &str = "stopped";
 
 static SESSIONS: LazyLock<Mutex<HashMap<SessionId, Arc<Held>>>> = LazyLock::new(Mutex::default);
@@ -29,7 +62,7 @@ pub(crate) struct Held {
 #[derive(Debug, Default)]
 struct Now {
     access: Option<Access>,
-    stopped: bool,
+    stopped: Option<Stop>,
     told: BTreeSet<String>,
 }
 
@@ -62,19 +95,21 @@ impl Held {
         self.now().told.insert(what.to_owned())
     }
 
-    /// Whether the owner wants no search in this session, also when they said so before it was
+    /// Why the owner wants no search in this session, also when they said so before it was
     /// opened again.
-    pub(crate) fn stopped(&self, session: &dyn SessionOps) -> bool {
-        self.now().stopped || file(session).is_some_and(|file| file.exists())
+    pub(crate) fn stopped(&self, session: &dyn SessionOps) -> Option<Stop> {
+        let now = self.now().stopped;
+        now.or_else(|| Some(Stop::read(&std::fs::read_to_string(file(session)?).ok()?)))
     }
 
-    pub(crate) fn stop(&self, session: &dyn SessionOps) {
-        self.now().stopped = true;
+    pub(crate) fn stop(&self, session: &dyn SessionOps, why: Stop) {
+        self.now().stopped = Some(why);
         // A session that cannot keep it still goes by it until it is closed.
         if let Some(file) = file(session)
             && let Some(folder) = file.parent()
         {
-            let _ = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&file, ""));
+            let _ =
+                std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&file, why.as_str()));
         }
     }
 }

@@ -12,8 +12,9 @@ use crate::services::Service;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
-    /// The service that `search` uses: `exa`, `firecrawl`, `tavily`, or `searxng`. Without
-    /// it, Servo asks at the first search. Only your own config can set it.
+    /// The service that `search` uses: `exa`, `firecrawl`, `tavily`, `searxng`, or `exa-free`
+    /// for Exa's free trial, which takes no key and allows a few searches. Without it, Servo asks
+    /// at the first search. Only your own config can set it.
     pub(crate) strategy: Option<Service>,
     /// The key for Exa.
     pub(crate) exa: KeySource,
@@ -97,7 +98,7 @@ impl Settings {
             Service::Exa => Some(&self.exa),
             Service::Firecrawl => Some(&self.firecrawl),
             Service::Tavily => Some(&self.tavily),
-            Service::Searxng => None,
+            Service::Searxng | Service::Trial => None,
         }
     }
 

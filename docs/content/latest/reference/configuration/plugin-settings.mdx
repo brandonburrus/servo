@@ -270,7 +270,7 @@ Settings of the [`search`](/reference/built-in-plugins/search/) plugin, which se
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `strategy` | string | none | `"tavily"`, `"firecrawl"`, `"exa"`, or `"searxng"`. Without it, the first search asks you. |
+| `strategy` | string | none | `"exa-free"` for Exa's free trial, `"tavily"`, `"firecrawl"`, `"exa"`, or `"searxng"`. Without it, the first search asks you. |
 | `tavily`, `firecrawl`, `exa` | object | `{}` | Where the key of the service is: `api_key_env` for an environment variable, or `api_key_secret` for a [stored secret](/reference/commands/secret/). Setting both is an error. With neither, it is the secret `search/<service>`. |
 | `searxng.url` | string | none | The `https` or `http` address of your server, without a user name, a password, a `?`, or a `#`. |
 | `disabled` | boolean | `false` | Turns the plugin off. Goes at the root of the file. |
