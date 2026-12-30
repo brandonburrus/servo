@@ -1559,6 +1559,65 @@ async fn a_marked_request_says_how_much_of_the_prompt_is_shared() {
     }
 }
 
+/// A pause that outlasted Anthropic's five minutes has a large session kept for an hour
+/// from then on, unless the config says how long, or it is an agent's.
+#[tokio::test]
+async fn a_large_session_that_was_paused_in_asks_for_an_hour() {
+    use servo_agent_sdk::CacheTtl;
+
+    async fn asked(set: impl FnOnce(&mut SessionSettings)) -> Vec<Option<CacheTtl>> {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let mut settings = marked_by(crate::config::CacheMode::Markers);
+        settings.reasoning.adapts_cache_ttl = true;
+        set(&mut settings);
+        let mut session = session_with_settings(&cwd, &keeps, settings, provider.clone());
+        for _ in 0..2 {
+            session.last_usage = Some(Usage::new(30_000, 10, None, None));
+            session
+                .send("hello", &CancellationToken::new())
+                .await
+                .expect("the turn runs");
+            let six_minutes_ago = crate::clock::now_ms() - 6 * 60 * 1000;
+            let last = provider
+                .asked()
+                .last()
+                .and_then(|request| request.cache_ttl);
+            session.last_request = Mutex::new(super::cache_lifetime::LastRequest::sent(
+                six_minutes_ago,
+                last,
+            ));
+        }
+        let recorded = committed_of(&keeps, on_request).into_iter();
+        let recorded: Vec<_> = recorded
+            .map(|payload| match payload {
+                servo_agent_sdk::EventPayload::ModelRequest { cache_ttl, .. } => cache_ttl,
+                other => panic!("a request was expected: {other:?}"),
+            })
+            .collect();
+        let sent: Vec<_> = provider.asked().iter().map(|it| it.cache_ttl).collect();
+        assert_eq!(recorded, sent);
+        // A resume and a fork read the same from the log.
+        let logged = super::cache_lifetime::LastRequest::of(&keeps.events());
+        let soon = crate::clock::now_ms();
+        let config_says = session.settings.reasoning.cache_ttl.is_some();
+        let expected = sent.last().copied().flatten().filter(|_| !config_says);
+        assert_eq!(logged.next(soon, Some(30_000)), expected);
+        sent
+    }
+
+    assert_eq!(asked(|_| {}).await, [None, Some(CacheTtl::OneHour)]);
+    assert_eq!(asked(|set| set.depth = 1).await, [None, None]);
+    let elsewhere = asked(|set| set.reasoning.adapts_cache_ttl = false);
+    assert_eq!(elsewhere.await, [None, None]);
+    let five = Some(CacheTtl::FiveMinutes);
+    assert_eq!(asked(|set| set.reasoning.cache_ttl = five).await, [five; 2]);
+}
+
 #[tokio::test]
 async fn the_prefix_and_none_modes_ask_without_markers() {
     for mode in [

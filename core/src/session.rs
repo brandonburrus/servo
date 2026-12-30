@@ -38,6 +38,7 @@ use servo_agent_sdk::{
 use tokio_util::sync::CancellationToken;
 
 mod backup;
+mod cache_lifetime;
 mod elicit;
 mod escalation;
 mod lines;
@@ -56,6 +57,7 @@ pub(crate) mod thinking;
 mod turn_state;
 
 use backup::Cause;
+use cache_lifetime::LastRequest;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
 pub(crate) use lines::LineHost;
@@ -89,6 +91,7 @@ use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
 use crate::changes::ChangeSources;
 use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
+use crate::clock::now_ms;
 use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
     ResolvedModel,
@@ -1080,6 +1083,8 @@ pub struct Session {
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// What decides how long the provider's cache is asked to keep the next request.
+    last_request: Mutex<LastRequest>,
     /// How many context edits the request behind `last_usage` carried.
     measured_edits: usize,
     /// Whether the endpoint's last answer refused a request for being longer
@@ -1277,6 +1282,7 @@ impl Session {
             change_sources: ChangeSources::default(),
             spending_sources: SpendingSources::default(),
             last_usage: None,
+            last_request: Mutex::default(),
             measured_edits: 0,
             rejected_for_length: false,
             tools_disabled: false,
@@ -1446,6 +1452,7 @@ impl Session {
         session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
         session.ids = Ids::starting(recovery.last_counter + 1);
         session.last_usage = measured.map(|(usage, _)| usage);
+        session.last_request = Mutex::new(LastRequest::of(&log.events));
         session.measured_edits = measured.map_or(0, |(_, edits)| edits);
         session.transcript = transcript;
         // A fork's log starts as a copy, so it goes on in the cache it was cut from.
@@ -3510,6 +3517,20 @@ impl Session {
             identity: self.identity.clone(),
             emitter: self.emitter.clone(),
         }
+    }
+
+    /// How long the provider's cache is asked to keep the next request: as the config says,
+    /// else for as long as the session's pauses make it worth. An agent is not kept waiting
+    /// by anybody, so it stays with what the provider does by itself.
+    fn cache_ttl(&self) -> Option<servo_agent_sdk::CacheTtl> {
+        let profile = &self.settings.reasoning;
+        profile.cache_ttl.or_else(|| {
+            if !profile.adapts_cache_ttl || self.settings.depth > 0 {
+                return None;
+            }
+            let last = *self.last_request.lock().expect("no holder of it panics");
+            last.next(now_ms(), self.last_usage.map(|usage| usage.input_tokens))
+        })
     }
 
     /// The key this session's requests name their prompt cache by.

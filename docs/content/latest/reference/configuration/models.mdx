@@ -343,7 +343,10 @@ document markers on system and user text, and do not say whether a tool result
 can carry one, so `markers` is opt-in on `chat_completions`.
 
 `caching.ttl` is how long the `messages` API keeps what a marker wrote: `"5m"` or
-`"1h"`. Left unset, Anthropic keeps it for five minutes. A write that lasts an hour
+`"1h"`. Left unset, Anthropic keeps it for five minutes, and Servo asks for an hour once it
+is likely to save money: at Anthropic itself, from the first pause of more than five minutes
+in a session with at least 20,000 input tokens. By then the cache is gone in any case. Agents
+stay with five minutes. Set `"5m"` to never ask for an hour. A write that lasts an hour
 costs more, and Servo counts it at twice the input price, which is what Anthropic charges. If
 your provider charges something else, set [`caching.write_per_mtok`](#cache-rates). `ttl` is refused on any other `api`, and `markers` on `responses`,
 `generate_content`, and `interactions`, which have none.

@@ -1,7 +1,7 @@
 //! One model round: build the request, attempt and stream it, record the reply.
 
 use futures::stream::BoxStream;
-use servo_agent_sdk::{BTW_PURPOSE, CacheTtl, ModelRef, NoticeKind};
+use servo_agent_sdk::{BTW_PURPOSE, ModelRef, NoticeKind};
 
 use super::*;
 use crate::changed_messages::{self, logged_view};
@@ -78,9 +78,13 @@ impl<'a> ModelRound<'a> {
         // Before the hooks, one of which may reserve the request, and until its reply
         // is counted: however the round ends, what it reserved does not outlive it.
         let request = tree.request(&self.session.settings.session_id);
-        let round = match self.build(cancel, opening).await {
-            Ok(built) => self.attempt_until_closed(built, cancel, &request).await,
-            Err(round) => round,
+        let (round, cache_ttl) = match self.build(cancel, opening).await {
+            Ok(built) => {
+                let ttl = built.request.cache_ttl;
+                let round = self.attempt_until_closed(built, cancel, &request).await;
+                (round, ttl)
+            }
+            Err(round) => (round, None),
         };
         // Cut short or not: what the provider says it used was used.
         if let Round::Reply(reply) | Round::Interrupted(reply) | Round::Failed { said: reply, .. } =
@@ -92,7 +96,7 @@ impl<'a> ModelRound<'a> {
                     &self.session.settings.model,
                 ),
                 usage: reply.usage,
-                cache_ttl: self.cache_ttl(),
+                cache_ttl,
             });
         }
         round
@@ -119,13 +123,6 @@ impl<'a> ModelRound<'a> {
             round = &mut attempt => return round,
         }
         attempt.await
-    }
-
-    /// How long the provider is asked to keep what a request writes to its cache.
-    fn cache_ttl(&self) -> Option<CacheTtl> {
-        let reasoning = &self.session.settings.reasoning;
-        let marks = reasoning.caching == CacheMode::Markers;
-        reasoning.cache_ttl.filter(|_| marks)
     }
 
     /// Follow the request `req_id` of `bytes`, which is about to go out.
@@ -325,7 +322,7 @@ impl<'a> ModelRound<'a> {
         let profile = &self.session.settings.reasoning;
         request.dialect = profile.dialect;
         request.max_output_tokens = profile.max_output_tokens;
-        request.cache_ttl = profile.cache_ttl.filter(|_| request.cache_markers);
+        request.cache_ttl = self.session.cache_ttl().filter(|_| request.cache_markers);
         request.shared_prompt = self
             .session
             .prompt
@@ -648,6 +645,12 @@ impl<'a> ModelRound<'a> {
                 .apply(&EventPayload::from(record.clone()));
         }
         emitter.commit(record);
+        *self
+            .session
+            .last_request
+            .lock()
+            .expect("no holder of it panics") =
+            LastRequest::sent(now_ms(), built.request.cache_ttl);
         // A request the log could not take must not reach the network:
         // this runs on every attempt, so a retry cannot slip past it.
         if let Some(error) = emitter.failure() {

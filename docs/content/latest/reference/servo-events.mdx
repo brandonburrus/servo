@@ -409,7 +409,7 @@ One attempt to ask the model.
 | `encoder_version` | The [encoder](#encoder-versions) that wrote it. |
 | `reasoning_effort?` | The effort it asked for after hooks ran, which can be the model's configured default. |
 | `cache_markers?` | `true` when it was marked for the provider's prompt cache (`caching.mode` is `markers`). |
-| `cache_ttl?` | `5m` or `1h`, when `caching.ttl` is set. |
+| `cache_ttl?` | `5m` or `1h`, when `caching.ttl` is set or [Servo chose an hour](/reference/configuration/models/#prompt-caching). |
 | `shared_prompt?` | How many bytes of the system prompt were marked apart, because sessions in other folders send them too. Only with `cache_markers`. |
 | `cache_key?` | The [ID of the conversation's cache](#prompt-caching). |
 | `max_output_tokens?` | The model's output limit, for the `messages` API, which requires one. |

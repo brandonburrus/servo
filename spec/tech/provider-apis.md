@@ -128,7 +128,9 @@ dropping signatures there would fail the next request. Both keep all of their th
   the part other folders share ends, the top-level `cache_control` that follows
   the end of the conversation, and one before the newest reply, where the previous request
   ended. The last is needed because a cache lookup reaches back only 20 blocks, and one turn can
-  add more. `caching.ttl` is `5m` or `1h`.
+  add more. `caching.ttl` is `5m` or `1h`. Without one, a session at Anthropic itself asks for an hour from the first pause of
+  more than five minutes on, if it has at least 20,000 input tokens then and is not an agent's
+  ([ADR-0156](../adr/0156-a-paused-session-keeps-claudes-cache-for-an-hour.md)).
 - **Calls from another provider**: a character that Claude refuses in a call ID becomes `_`, and an
   ID that repeats gets a number, in the call and its result alike. Arguments that are not a JSON
   object are sent as `{"invalid_arguments": "<raw>"}`, so one bad call does not block the session.
