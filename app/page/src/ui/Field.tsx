@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import type { How, Name } from "../model/names";
-import { partsOf } from "../model/typed";
+import { leftOf, partsOf } from "../model/typed";
 
 const CLASSES = {
   mark: "mk2", strong: "mb", emphasized: "mi", struck: "ms", code: "mc", heading: "mh", quote: "mq", item: "ml",
@@ -207,11 +207,13 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
     if (line?.height && line.bottom > box.bottom) root.scrollTop += line.bottom - box.bottom + 6;
   };
   last.current = { moved, edit };
-  const typed = () => {
+  const typed = (how = "") => {
     if (isComposing.current) return;
     marksEnd(own.current!);
-    const now = textOf(own.current!);
-    const at = selection(own.current!) ?? [now.length, now.length];
+    const read = textOf(own.current!);
+    const now = how.startsWith("delete") ? leftOf(shown.current ?? "", read) : read;
+    const [from, to] = selection(own.current!) ?? [now.length, now.length];
+    const at: [number, number] = [Math.min(from, now.length), Math.min(to, now.length)];
     if (now !== shown.current) return edit(now, at);
     // Nothing was said, but the browser can have left a break, which hides the hint.
     paint(now);
@@ -239,7 +241,7 @@ export function Field({ text, hint, list, named, change, moved, press, pasted, h
       ref={own} className="mdin" contentEditable="plaintext-only" suppressContentEditableWarning role="textbox"
       aria-multiline aria-label="Message" {...(list ? { "aria-controls": list, "aria-expanded": true } : {})} aria-placeholder={hint} data-ph={hint} spellCheck={false}
       style={{ userSelect: "text", WebkitUserSelect: "text" }}
-      onInput={typed}
+      onInput={(event) => typed((event.nativeEvent as InputEvent).inputType)}
       onCompositionStart={() => { isComposing.current = true; }}
       onCompositionEnd={() => { isComposing.current = false; typed(); }}
       onKeyDown={(event) => {

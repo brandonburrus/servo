@@ -8,7 +8,7 @@ import { alertOf, destination, isTitle, parse, plain, settled } from "../src/mod
 import { output, spelled, spelledWith } from "../src/model/seen";
 import { linesOf } from "../src/model/server";
 import { type Lists, heldAs, listsOf } from "../src/model/sidebar";
-import { COMMAND, isShell, partsOf } from "../src/model/typed";
+import { COMMAND, isShell, leftOf, partsOf } from "../src/model/typed";
 import * as Words from "../src/model/words";
 
 const row = (
@@ -337,4 +337,11 @@ test("the mark sways, turns, and has depth", () => {
     expect(faces.slice(0, DOTS).filter(Boolean).length).toBeLessThan(14);
   }
   expect(count(facesAt(0), SIDE)).toBeGreaterThan(count(facesAt(SWAY_TIME / 4), SIDE));
+});
+
+test("takes no break for typed that a browser leaves where words were deleted", () => {
+  expect([leftOf("hi", "\n"), leftOf("h", "\n"), leftOf("", "\n"), leftOf("a\nb", "a\n\n")]).toEqual(["", "", "", "a\n"]);
+  // These were there before.
+  expect([leftOf("a\nb", "a\n"), leftOf("\nx", "\n"), leftOf("a\n\n", "a\n"), leftOf("ab\n", "a\n")]).toEqual(["a\n", "\n", "a\n", "a\n"]);
+  expect(leftOf("a b c", "a c")).toBe("a c");
 });
