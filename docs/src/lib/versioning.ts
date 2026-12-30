@@ -91,13 +91,44 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
   start: {
     label: 'Get Started',
     icon: 'rocket',
-    description: 'Install Servo, run your first session, and see how it works.',
+    description: 'Install Servo, run your first session, and learn to work with it.',
     tone: 'accent',
     groups: [
       {
         label: 'Getting Started',
-        pages: ['start/what-is-servo', 'start/install', 'start/setup-provider', 'start/first-session'],
+        pages: [
+          'start/what-is-servo',
+          'start/install',
+          'start/setup-provider',
+          'start/first-session',
+          'use/prompting-and-context',
+          'use/steering-and-questions',
+          'use/models',
+        ],
       },
+    ],
+    onward: ['guides', 'customize'],
+  },
+  guides: {
+    label: 'Guides',
+    icon: 'book',
+    description: 'Get more done with Servo, from managing sessions to automation.',
+    tone: 'accent',
+    groups: [
+      {
+        label: 'Sessions and Memory',
+        pages: ['use/sessions', 'use/detach', 'use/editors', 'use/memory', 'use/reflection'],
+      },
+      {
+        label: 'Working in a Session',
+        pages: ['use/context-management', 'use/checkpoints', 'use/web-search', 'use/voice'],
+      },
+      {
+        label: 'Bigger Tasks',
+        pages: ['use/agents', 'use/background-jobs', 'use/goals', 'use/worktrees', 'use/auto-merge'],
+      },
+      { label: 'Safety and Cost', pages: ['use/permissions', 'use/sandbox', 'use/budgets'] },
+      { label: 'Automation', pages: ['use/automations', 'use/scripting', 'use/github-action'] },
       {
         label: 'How Servo Works',
         pages: [
@@ -107,37 +138,6 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
           'understand/plugins-and-extensions',
         ],
       },
-    ],
-    onward: ['guides', 'customize'],
-  },
-  guides: {
-    label: 'Guides',
-    icon: 'book',
-    description: 'Get work done with Servo, from first prompts to automation.',
-    tone: 'accent',
-    groups: [
-      {
-        label: 'Working in a Session',
-        pages: [
-          'use/prompting-and-context',
-          'use/steering-and-questions',
-          'use/models',
-          'use/context-management',
-          'use/checkpoints',
-          'use/web-search',
-          'use/voice',
-        ],
-      },
-      {
-        label: 'Sessions and Memory',
-        pages: ['use/sessions', 'use/detach', 'use/editors', 'use/memory', 'use/reflection'],
-      },
-      {
-        label: 'Bigger Tasks',
-        pages: ['use/agents', 'use/background-jobs', 'use/goals', 'use/worktrees', 'use/auto-merge'],
-      },
-      { label: 'Safety and Cost', pages: ['use/permissions', 'use/sandbox', 'use/budgets'] },
-      { label: 'Automation', pages: ['use/automations', 'use/scripting', 'use/github-action'] },
     ],
   },
   customize: {

@@ -196,9 +196,10 @@ test('the topbar tabs list every guide page exactly once', () => {
 test('a tab shows only its own pages, in the listed order', () => {
   assert.deepEqual(DOC_TAB_ORDER.map((tab) => DOC_TABS[tab].label), ['Get Started', 'Guides', 'Customize']);
   const groups = docTabNav([...tabEntries].reverse(), 'start');
-  assert.deepEqual(groups.map(({ label }) => label), ['Getting Started', 'How Servo Works']);
+  assert.deepEqual(groups.map(({ label }) => label), ['Getting Started']);
+  assert.equal(docTabNav(tabEntries, 'guides').at(-1).label, 'How Servo Works');
   assert.equal(sectionLandingHref(groups), '/docs/start/what-is-servo/');
-  assert.equal(docTabOf('understand/how-a-turn-works'), 'start');
+  assert.equal(docTabOf('understand/how-a-turn-works'), 'guides');
   assert.equal(docTabOf('use/sessions'), 'guides');
   assert.equal(docTabOf('reference/help'), undefined);
 });
@@ -213,7 +214,7 @@ test('Get Started ends with links to the first pages of Guides and Customize', (
   assert.deepEqual(
     onwardNav(tabEntries, 'start').flatMap(({ items }) => items.map(({ title, href }) => [title, href])),
     [
-      ['Guides', '/docs/use/prompting-and-context/'],
+      ['Guides', '/docs/use/sessions/'],
       ['Customize', '/docs/customize/choose-your-approach/'],
     ],
   );

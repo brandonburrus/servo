@@ -39,9 +39,10 @@ first three split the documentation pages, and each shows only its own sidebar:
   page to a tab and a sidebar group, and sets their order. A page that it does
   not list fails the build. An address follows the folder, never the tab.
   - **Get Started** has the `start/` pages, starting with `start/what-is-servo`,
-    then `understand/` as How Servo Works. Its sidebar ends with links to the
-    first pages of Guides and Customize.
-  - **Guides** has the `use/` pages.
+    then prompting, steering, and models from `use/`. Its sidebar ends with
+    links to the first pages of Guides and Customize.
+  - **Guides** has the other `use/` pages, starting with `use/sessions`, then
+    `understand/` as How Servo Works.
   - **Customize** has the `customize/` pages.
 
   The links to the previous and next page run through all three tabs. Archived
@@ -58,10 +59,9 @@ Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `hidden` (default `false`). In `latest`, `order` sets the
 order of Reference and, once an edition is archived, of its guides. `DOC_TABS` decides
 for the current guides: Get Started moves from what Servo is through
-installation, provider setup, and a first session, then turns, session memory,
-sandboxing and trust, and plugins; Guides covers prompting,
-steering, sessions, models, worktrees, checkpoints, context management,
-background jobs, budgets, and the sandbox; Customize covers choosing an
+installation, provider setup, and a first session, then prompting,
+steering, and models; Guides covers sessions, worktrees, checkpoints, context management,
+background jobs, budgets, and the sandbox, then turns, session memory, sandboxing and trust, and plugins; Customize covers choosing an
 approach, skills, custom agents, MCP servers, instructions, hooks, secrets,
 themes, keybinds, the TUI, Harness Built-ins, and configuration and trust. Reference orders Architecture, Configuration,
 Harness Built-ins, CLI Commands, Slash Commands, Servo SDK, Help, Session
