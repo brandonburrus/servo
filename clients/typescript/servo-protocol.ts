@@ -3176,6 +3176,11 @@ export interface EventQuestionRequested {
   choices?: string[];
   /** The choice that is selected first, counted from 0. */
   first?: number;
+  /**
+   * Whether it waits on when the turn that runs beside it ends, because no call of that
+   * turn asked it. The host says so.
+   */
+  is_beside?: boolean;
   multiple?: boolean;
   /** Whether the choices are all there is to answer, so that no field offers more. */
   only_choices?: boolean;
@@ -6914,6 +6919,11 @@ export interface QuestionBlock {
   choices?: string[];
   /** The choice that is selected first, counted from 0. */
   first?: number;
+  /**
+   * Whether it waits on when the turn that runs beside it ends, because no call of that
+   * turn asked it. The host says so.
+   */
+  is_beside?: boolean;
   multiple?: boolean;
   /** Whether the choices are all there is to answer, so that no field offers more. */
   only_choices?: boolean;

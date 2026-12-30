@@ -865,6 +865,7 @@ box says `workflow`.
   one that fits neither way, or takes more than 60 rows, is left out. `workflow.started` has it as Mermaid, so it stays as it was when the file changes.
 - **The line that a person typed for a start stands above all that comes of it**, with the values that the form added. `workflow.asked` has it, so it is there when the session is opened again.
 - **Rows that belong together are joined** by a line that ends in an arrow. They come with every start, whoever started it.
+- **A question stays up until it is answered or its run stops**, also when the turn that it came in ends. Resuming an interrupted run asks it again.
 - **An answer stands below its question.** When something else was said in between, the question is repeated above the answer.
 - **The row over the prompt names the run first, and the step it is at**: `Workflow: Convert (Test #2) / Agents: 4 / Background Jobs: 1`. While the run waits for the owner, `Needs your input` stands in place of the step.
 - **A workflow's name has its color everywhere** that the terminal shows it, in lines, questions, titles, and lists.

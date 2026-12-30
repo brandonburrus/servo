@@ -363,6 +363,78 @@ fn title(name: &str) -> String {
     name[..1].to_uppercase() + &name[1..]
 }
 
+/// The question of a step stays up when the turn that it came in ends.
+#[test]
+fn a_question_of_a_step_outlives_the_turn() {
+    let own = [
+        "mkdir $TMPDIR/color",
+        "printf -- '---\\nname: color\\ndescription: Ask for a color\\n---\\n\\n# Pick\\n- ask: blue, \
+         red\\n\\nWhich color?\\n' > $TMPDIR/color/WORKFLOW.md",
+        "workflow start $TMPDIR/color && sleep 1",
+    ];
+    let mock = Mock::start(vec![
+        to("ask me", runs(&own.join(" && "))),
+        to("ask me", says("the question is up")),
+        to("ask me", says("they have answered")),
+    ])
+    .answering_titles("Asking");
+    let workspace = workspace();
+    workspace.configure(&json!({
+        "sandbox": {"mode": "none"},
+        "permissions": {"mode": "all"},
+    }));
+    let mut terminal = workspace.terminal(&mock, &[]);
+    terminal.enter("ask me");
+    terminal.wait_for("Start Color workflow?");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("\r");
+    terminal.wait_for("Which color?");
+    terminal.wait_for("the question is up");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("\u{1b}[B\r");
+    terminal.wait_for("Color workflow finished");
+    terminal.wait_for("they have answered");
+}
+
+/// Opening a session again brings back neither the run nor its question by itself. Resuming the
+/// run asks again, and the answer finishes it.
+#[test]
+fn a_run_that_is_resumed_asks_its_question_again() {
+    let mock = Mock::start(vec![
+        to("ask me", runs("workflow start color && sleep 1")),
+        to("ask me", says("the question is up")),
+        to("go on", runs("workflow resume && sleep 1")),
+        to("go on", says("it is up again")),
+        to("go on", says("they have answered")),
+    ])
+    .answering_titles("Asking");
+    let workspace = workspace();
+    let text = "---\nname: color\ndescription: Ask for a color\n---\n\n# Pick\n\
+                - ask: blue, red\n\nWhich color?\n";
+    let folder = workspace.home.join("workflows/color");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    std::fs::write(folder.join("WORKFLOW.md"), text).expect("a workflow");
+    let mut terminal = workspace.terminal(&mock, &[]);
+    terminal.enter("ask me");
+    terminal.wait_for("Start Color workflow?");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("\r");
+    terminal.wait_for("the question is up");
+    terminal.wait_for("Tab to add additional context");
+    terminal.kill();
+
+    let session = workspace.session_of("ask me");
+    let mut terminal = workspace.terminal(&mock, &["session", "resume", &session]);
+    terminal.wait_for("the question is up");
+    terminal.enter("go on");
+    terminal.wait_for("it is up again");
+    terminal.wait_for("Tab to add additional context");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("\u{1b}[B\r");
+    terminal.wait_for("Color workflow finished");
+    terminal.wait_for("they have answered");
+}
+
 /// One agent does both rounds, in one conversation, and hands its results back in each.
 #[test]
 fn a_step_that_keeps_its_agent_goes_on_with_it() {

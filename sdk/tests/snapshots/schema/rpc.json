@@ -8444,6 +8444,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "is_beside": {
+          "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+          "type": "boolean"
+        },
         "multiple": {
           "type": "boolean"
         },

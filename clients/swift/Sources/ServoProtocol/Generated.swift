@@ -8751,6 +8751,9 @@ extension Servo {
                 public var choices: [Swift.String]
                 /// The choice that is selected first, counted from 0.
                 public var first: Swift.Int
+                /// Whether it waits on when the turn that runs beside it ends, because no call of that
+                /// turn asked it. The host says so.
+                public var isBeside: Swift.Bool
                 public var multiple: Swift.Bool
                 /// Whether the choices are all there is to answer, so that no field offers more.
                 public var onlyChoices: Swift.Bool
@@ -8771,6 +8774,7 @@ extension Servo {
                     callId: Servo.CallId,
                     choices: [Swift.String] = [],
                     first: Swift.Int = 0,
+                    isBeside: Swift.Bool = false,
                     multiple: Swift.Bool = false,
                     onlyChoices: Swift.Bool = false,
                     ownWords: Swift.Bool = false,
@@ -8786,6 +8790,7 @@ extension Servo {
                     self.callId = callId
                     self.choices = choices
                     self.first = first
+                    self.isBeside = isBeside
                     self.multiple = multiple
                     self.onlyChoices = onlyChoices
                     self.ownWords = ownWords
@@ -8803,6 +8808,7 @@ extension Servo {
                     case callId = "call_id"
                     case choices
                     case first
+                    case isBeside = "is_beside"
                     case multiple
                     case onlyChoices = "only_choices"
                     case ownWords = "own_words"
@@ -8821,6 +8827,7 @@ extension Servo {
                     callId = try box.decode(Servo.CallId.self, forKey: .callId)
                     choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
                     first = try box.decodeIfPresent(Swift.Int.self, forKey: .first) ?? 0
+                    isBeside = try box.decodeIfPresent(Swift.Bool.self, forKey: .isBeside) ?? false
                     multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
                     onlyChoices = try box.decodeIfPresent(Swift.Bool.self, forKey: .onlyChoices) ?? false
                     ownWords = try box.decodeIfPresent(Swift.Bool.self, forKey: .ownWords) ?? false
@@ -8839,6 +8846,7 @@ extension Servo {
                     try box.encode(callId, forKey: .callId)
                     if choices != [] { try box.encode(choices, forKey: .choices) }
                     if first != 0 { try box.encode(first, forKey: .first) }
+                    if isBeside != false { try box.encode(isBeside, forKey: .isBeside) }
                     if multiple != false { try box.encode(multiple, forKey: .multiple) }
                     if onlyChoices != false { try box.encode(onlyChoices, forKey: .onlyChoices) }
                     if ownWords != false { try box.encode(ownWords, forKey: .ownWords) }
@@ -19972,6 +19980,9 @@ extension Servo {
         public var choices: [Swift.String]
         /// The choice that is selected first, counted from 0.
         public var first: Swift.Int
+        /// Whether it waits on when the turn that runs beside it ends, because no call of that
+        /// turn asked it. The host says so.
+        public var isBeside: Swift.Bool
         public var multiple: Swift.Bool
         /// Whether the choices are all there is to answer, so that no field offers more.
         public var onlyChoices: Swift.Bool
@@ -19996,6 +20007,7 @@ extension Servo {
             callId: Servo.CallId,
             choices: [Swift.String] = [],
             first: Swift.Int = 0,
+            isBeside: Swift.Bool = false,
             multiple: Swift.Bool = false,
             onlyChoices: Swift.Bool = false,
             outcome: Servo.QuestionOutcome? = nil,
@@ -20012,6 +20024,7 @@ extension Servo {
             self.callId = callId
             self.choices = choices
             self.first = first
+            self.isBeside = isBeside
             self.multiple = multiple
             self.onlyChoices = onlyChoices
             self.outcome = outcome
@@ -20030,6 +20043,7 @@ extension Servo {
             case callId = "call_id"
             case choices
             case first
+            case isBeside = "is_beside"
             case multiple
             case onlyChoices = "only_choices"
             case outcome
@@ -20049,6 +20063,7 @@ extension Servo {
             callId = try box.decode(Servo.CallId.self, forKey: .callId)
             choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
             first = try box.decodeIfPresent(Swift.Int.self, forKey: .first) ?? 0
+            isBeside = try box.decodeIfPresent(Swift.Bool.self, forKey: .isBeside) ?? false
             multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
             onlyChoices = try box.decodeIfPresent(Swift.Bool.self, forKey: .onlyChoices) ?? false
             outcome = try box.decodeIfPresent(Servo.QuestionOutcome.self, forKey: .outcome)
@@ -20068,6 +20083,7 @@ extension Servo {
             try box.encode(callId, forKey: .callId)
             if choices != [] { try box.encode(choices, forKey: .choices) }
             if first != 0 { try box.encode(first, forKey: .first) }
+            if isBeside != false { try box.encode(isBeside, forKey: .isBeside) }
             if multiple != false { try box.encode(multiple, forKey: .multiple) }
             if onlyChoices != false { try box.encode(onlyChoices, forKey: .onlyChoices) }
             try box.encodeIfPresent(outcome, forKey: .outcome)

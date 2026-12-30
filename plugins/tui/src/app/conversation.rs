@@ -1997,7 +1997,7 @@ impl Conversation {
             self.stand_grant();
             self.stand_permission();
         }
-        self.clear_questions();
+        self.drop_turn_questions();
         // What the turn did not read, the session runs next as turns of
         // their own, ahead of what was queued behind it. The dock says the
         // same: those lines are queued now, in the order they were typed.
@@ -2209,10 +2209,15 @@ impl Conversation {
         }
     }
 
-    /// Drop every open and queued question, including the draft being typed.
-    pub(crate) fn clear_questions(&mut self) {
-        self.question = None;
-        self.questions.clear();
+    /// Drop the questions that calls of the turn asked, including the draft being typed.
+    ///
+    /// Anything else that asks, such as a step of a workflow, waits on without the turn.
+    pub(crate) fn drop_turn_questions(&mut self) {
+        self.question.take_if(|question| !question.look.is_beside);
+        self.questions.retain(|question| question.look.is_beside);
+        if self.question.is_none() && self.approval.is_none() {
+            self.question = self.questions.pop_front().map(Into::into);
+        }
     }
 
     /// Count a nested invocation against the call that hosted it.

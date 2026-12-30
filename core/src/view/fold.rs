@@ -91,7 +91,8 @@ pub(crate) struct Fold {
     sequences: HashMap<CallId, String>,
     /// The Servo commands that run, and in which block.
     inside: HashMap<InvocationId, (u64, Option<Inside>)>,
-    questions: HashMap<QuestionId, u64>,
+    /// The block of each open question, and whether it goes with the turn that is running.
+    questions: HashMap<QuestionId, (u64, bool)>,
     permissions: HashMap<PermissionId, (u64, bool)>,
     approvals: HashMap<ApprovalId, u64>,
     /// The same for the questions about ports.
@@ -798,13 +799,14 @@ impl Fold {
                 {
                     asks.last = order;
                 }
-                self.questions.insert(question_id.clone(), order);
+                self.questions
+                    .insert(question_id.clone(), (order, !look.is_beside));
             }
             EventPayload::QuestionResolved {
                 question_id,
                 outcome,
             } => {
-                if let Some(order) = self.questions.remove(question_id) {
+                if let Some((order, _)) = self.questions.remove(question_id) {
                     self.change(order, |block| {
                         block.state = BlockState::Done;
                         if let BlockKind::Question(asked) = &mut block.kind {
@@ -1197,6 +1199,7 @@ impl Fold {
             .permissions
             .values()
             .chain(self.grants.values())
+            .chain(self.questions.values())
             .filter(|it| !it.1)
             .map(|it| it.0)
             .collect();
@@ -1214,6 +1217,8 @@ impl Fold {
                     it.ran = CommandState::Stopped;
                     block.state = BlockState::Done;
                 }),
+                // What a plugin asks, too.
+                BlockKind::Question(_) if waits.contains(&order) => {}
                 BlockKind::Question(_) => self.change(order, |block| {
                     block.state = BlockState::Done;
                     if let BlockKind::Question(asked) = &mut block.kind {
@@ -1228,7 +1233,7 @@ impl Fold {
                 _ => {}
             }
         }
-        self.questions.clear();
+        self.questions.retain(|_, (_, of_turn)| !*of_turn);
         self.approvals.clear();
         self.permissions.retain(|_, (_, of_turn)| !*of_turn);
         self.grants.retain(|_, (_, of_turn)| !*of_turn);
