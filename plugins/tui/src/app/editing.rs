@@ -257,6 +257,7 @@ impl App {
                     let mut input = *input;
                     input.expand = app.names(&edited.draft);
                     input.text = edited.draft.words();
+                    input.keyed = edited.draft.keyed_words();
                     input.attachments = bare;
                     for file in edited.draft.attachments() {
                         let mut sent = input.attachments.iter();

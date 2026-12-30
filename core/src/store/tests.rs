@@ -191,6 +191,7 @@ fn user_at(seq: u64, at: &str, text: &str) -> Event {
         seq,
         at,
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
@@ -2990,6 +2991,7 @@ fn a_boundary_that_cannot_sync_is_not_broadcast() {
             1,
             "2026-12-09T10:00:00.000Z",
             CommittedPayload::UserMessage {
+                keyed: Vec::new(),
                 typed: None,
                 msg_id: MsgId::from("msg_1"),
                 content: Vec::new(),
@@ -3826,6 +3828,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         7,
         6,
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from("msg_7"),
             content: vec![ContentPart::Text {
@@ -4326,6 +4329,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     let queued = CommittedPayload::MessageQueued {
+        keyed: Vec::new(),
         reader: None,
         typed: None,
         queue_id: servo_agent_sdk::QueueId::new("queue_1"),

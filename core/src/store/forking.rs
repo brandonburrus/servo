@@ -480,6 +480,7 @@ impl SessionStore {
                     answer: servo_agent_sdk::PermissionDecision::Deny,
                     by: servo_agent_sdk::ApprovalBy::Policy,
                     reason: Some("the session was forked before the user answered".to_owned()),
+                    keyed: Vec::new(),
                 },
             ));
             rewritten.push(true);

@@ -23,6 +23,7 @@ use crate::hooks::{
     SessionStartHook, ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
 };
 use crate::manifest::Manifest;
+use crate::memory_store::{MemoryHandle, MemoryStore};
 use crate::name_source::NameSource;
 use crate::opening_text::OpeningText;
 use crate::prompt::PromptContribution;
@@ -152,6 +153,7 @@ pub struct HostContext {
     build_info: Option<BuildInfo>,
     secrets: Option<SecretsHandle>,
     github: Option<GitHubHandle>,
+    memories: Option<MemoryHandle>,
     extensions: Extensions,
 }
 
@@ -323,6 +325,14 @@ impl HostContext {
         self
     }
 
+    /// Hand plugins the way to the notes that outlast a session.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_memories(mut self, memories: MemoryHandle) -> Self {
+        self.memories = Some(memories);
+        self
+    }
+
     /// The host build description.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -405,6 +415,14 @@ impl HostContext {
     #[must_use]
     pub fn github(&self) -> GitHubHandle {
         self.github.clone().unwrap_or_default()
+    }
+
+    /// The notes that outlast a session, reachable once registration is over.
+    ///
+    /// Empty when no enabled plugin keeps them or the set is still registering.
+    #[must_use]
+    pub fn memories(&self) -> MemoryHandle {
+        self.memories.clone().unwrap_or_default()
     }
 
     /// Approvals recorded for the current project content.
@@ -1023,6 +1041,18 @@ impl Registry {
         ));
     }
 
+    /// Let other plugins read and change the notes that outlast a session.
+    ///
+    /// They reach it through [`HostContext::memories`]. The first one that a plugin
+    /// registered is used.
+    pub fn memory_store(&mut self, store: Arc<dyn MemoryStore>) {
+        self.contributions.memory_stores.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            store,
+        ));
+    }
+
     /// Install a source of what changed in the session's files.
     ///
     /// Each [`ChangeView`](crate::ChangeView) is given by the first source that has it.
@@ -1103,6 +1133,7 @@ pub struct Contributions {
     dictations: Vec<RegisteredDictation>,
     auto_merges: Vec<Registered<dyn AutoMerge>>,
     github_readers: Vec<Registered<dyn GitHubReader>>,
+    memory_stores: Vec<Registered<dyn MemoryStore>>,
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
@@ -1138,6 +1169,7 @@ impl Contributions {
             dictations,
             auto_merges,
             github_readers,
+            memory_stores,
             change_sources,
             spending_sources,
             external_commands,
@@ -1168,6 +1200,7 @@ impl Contributions {
         self.dictations.extend(dictations);
         self.auto_merges.extend(auto_merges);
         self.github_readers.extend(github_readers);
+        self.memory_stores.extend(memory_stores);
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
@@ -1288,6 +1321,12 @@ impl Contributions {
     #[must_use]
     pub fn github_reader(&self) -> Option<Arc<dyn GitHubReader>> {
         self.github_readers.first().map(Registered::item_arc)
+    }
+
+    /// What keeps the notes that outlast a session: the first that a plugin registered.
+    #[must_use]
+    pub fn memory_store(&self) -> Option<Arc<dyn MemoryStore>> {
+        self.memory_stores.first().map(Registered::item_arc)
     }
 
     /// Every source of what changed in the files, in the order the plugins registered

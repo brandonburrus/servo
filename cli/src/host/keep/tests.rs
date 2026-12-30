@@ -505,6 +505,7 @@ async fn a_run_that_began_with_a_message_is_told_as_its_automation_says() {
     let session = &kept.session;
     let message = || {
         logged(CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             msg_id: "msg".into(),
             content: Vec::new(),
             steered: false,

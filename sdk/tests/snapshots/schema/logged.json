@@ -546,6 +546,13 @@
             "$ref": "#/$defs/ContentPart"
           }
         },
+        "keyed": {
+          "description": "Which bytes of `typed`, or of the text when that is absent, came from the owner's\nkeyboard or from Servo's own voice input. Absent for a message of a program and in\na log from before this was kept, and then nothing says that the words are theirs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
+        },
         "msg_id": {
           "$ref": "#/$defs/MsgId"
         },
@@ -660,6 +667,13 @@
         "front": {
           "description": "It went ahead of the turns that waited, rather than behind them.",
           "type": "boolean"
+        },
+        "keyed": {
+          "description": "What came from the keyboard, as in `user.message`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
         },
         "queue_id": {
           "$ref": "#/$defs/QueueId"
@@ -2354,6 +2368,13 @@
         },
         "by": {
           "$ref": "#/$defs/ApprovalBy"
+        },
+        "keyed": {
+          "description": "Which bytes of `reason` came from the owner's keyboard, as in `user.message`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Range_of_uint"
+          }
         },
         "permission_id": {
           "$ref": "#/$defs/PermissionId"

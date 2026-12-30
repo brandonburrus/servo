@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use servo_agent_sdk::ReviewContext;
 
 use super::*;
+use crate::config::ResolvedModel;
 use crate::trust::{ProjectContent, TRUST_FILE, TrustStore};
 
 /// A project below a folder that holds the user's config.
@@ -315,4 +316,34 @@ fn the_small_model_of_the_provider_reviews_when_nobody_names_one() {
     });
     let proxied = of(proxied, json!({"default": "mine/claude-opus-5-6"}));
     assert_eq!(reviewer(&proxied.sources), big);
+}
+
+/// Reflection asks it, so a project that could name it would choose who reads the sessions.
+#[test]
+fn the_model_beside_a_session_is_of_its_provider_or_the_owners() {
+    let beside = |own: &Value, on: &str, env: Option<&str>| {
+        let theirs = json!({"model": {"summarizer": "main/theirs", "default": "main/theirs"}});
+        let mut place = place(own, Some(&theirs));
+        trust(&place);
+        if let Some(url) = env {
+            place.sources = place.sources.with_env("SERVO_BASE_URL", url);
+        }
+        let config = load(&place.sources, None).unwrap_or_else(|error| panic!("{error}"));
+        let (provider, id) = on.split_once('/').expect("a provider");
+        let on = ResolvedModel {
+            provider: provider.to_owned(),
+            id: id.to_owned(),
+        };
+        let model = config.beside(on, &place.sources.env);
+        format!("{}/{}", model.provider, model.id)
+    };
+    let named = auto(json!({"summarizer": "main/short", "default": "main/big"}));
+    assert_eq!(beside(&named, "mine/claude-opus-5-6", None), "main/short");
+    let mut started = auto(json!({"default": "main/big"}));
+    started["providers"] = json!({"mine": {"preset": "anthropic", "api_key_env": "K"}});
+    let opus = "mine/claude-opus-5-6";
+    assert_eq!(beside(&started, opus, None), "mine/claude-haiku-5-5");
+    assert_eq!(beside(&started, "main/big", None), "main/big");
+    let moved = Some("https://proxy.test/v1");
+    assert_eq!(beside(&started, opus, moved), opus);
 }

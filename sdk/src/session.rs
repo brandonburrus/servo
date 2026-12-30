@@ -824,6 +824,32 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot ask the summarizer".to_owned(),
         ))
     }
+    /// The model that `choice` is, to be asked beside the conversation on the owner's own
+    /// account. What a project's files say of models does not count.
+    ///
+    /// Nothing is sent before [`OwnModel::ask`](crate::OwnModel::ask). What it uses is kept for
+    /// the reports and is no part of this session's cost.
+    ///
+    /// # Errors
+    ///
+    /// The model cannot be asked, as when its provider is no longer in the config, or the
+    /// handle has none to offer, as a child's.
+    fn own_model(&self, _choice: &crate::OwnChoice) -> Result<Arc<dyn crate::OwnModel>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot ask another model".to_owned(),
+        ))
+    }
+    /// The sessions of the project that this one is in, for a plugin that says with
+    /// [`reads_sessions`](crate::Manifest::reads_sessions) that it reads them.
+    ///
+    /// # Errors
+    ///
+    /// The handle knows no store of sessions, as a child's.
+    fn past_sessions(&self) -> Result<Arc<dyn crate::PastSessions>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot read other sessions".to_owned(),
+        ))
+    }
     /// The files and directories of the session's workspace that finish `typed`, which is
     /// what a person typed after an `@`, without the quotes around it.
     ///

@@ -17,10 +17,10 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, Assignment, AutomationRun, BackgroundProcesses, ChildHandle, ChildSpec,
     CommandFilter, EndReason, Error, EventStream, Executor, HostedJob, HostedWork, JobPost,
-    LineOutcome, ModelInfo, OwnTurn, PluginLine, QuestionReply, QuestionRequest, ReasoningInfo,
-    Result, SessionDriver, SessionError, SessionOps, SessionRef, SharedWorktree, Spawned,
-    StartRequest, StayOpen, SummarizerReply, SummarizerRequest, TurnOutcome, Warning, WorkOrigin,
-    WorktreeLeft,
+    LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn, PastSessions, PluginLine, QuestionReply,
+    QuestionRequest, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef,
+    SharedWorktree, Spawned, StartRequest, StayOpen, SummarizerReply, SummarizerRequest,
+    TurnOutcome, Warning, WorkOrigin, WorktreeLeft,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -35,10 +35,13 @@ use crate::actor::OwnWork;
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
 use crate::metering::Meter;
+use crate::own_model::Own;
+use crate::past::Past;
 use crate::permissions::{Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, LineHost, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
+use crate::store::SessionStore;
 use crate::title::chosen_title;
 use crate::tree::{History, Seat, Tree};
 use crate::view::StoredConversation;
@@ -1359,6 +1362,13 @@ impl Hosting {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = redaction;
     }
 
+    /// What serves models here, for work on the owner's own account: a session's agents do
+    /// none.
+    fn own_providers(&self) -> Result<Summarizer> {
+        let own = self.context.summarizer().filter(|_| self.depth == 0);
+        own.ok_or_else(|| Error::Invalid("only a session of the owner's can do this".to_owned()))
+    }
+
     /// The redaction boundary a child started now inherits.
     #[must_use]
     pub fn redaction(&self) -> RedactionBoundary {
@@ -1703,6 +1713,28 @@ impl SessionOps for CurrentSession {
 
     fn stay_open(&self) -> Option<StayOpen> {
         self.lineage.hosting.place.own.stay_open()
+    }
+
+    fn own_model(&self, choice: &OwnChoice) -> Result<Arc<dyn OwnModel>> {
+        let hosting = &self.lineage.hosting;
+        let own = hosting.own_providers()?;
+        Ok(Arc::new(Own {
+            served: own.providers.own_model(choice)?,
+            retry: own.retry,
+            redaction: hosting.redaction(),
+        }))
+    }
+
+    fn past_sessions(&self) -> Result<Arc<dyn PastSessions>> {
+        let hosting = &self.lineage.hosting;
+        let home = hosting.own_providers()?.providers.home();
+        let home = home.ok_or_else(|| Error::Invalid("there is no Servo home".to_owned()))?;
+        Ok(Arc::new(Past {
+            store: SessionStore::new(home),
+            cwd: hosting.cwd.display().to_string(),
+            this: hosting.id.clone(),
+            redaction: hosting.redaction(),
+        }))
     }
 
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {

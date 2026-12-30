@@ -6831,6 +6831,10 @@ extension Servo {
 
             public struct UserMessage: Codable, Hashable, Sendable {
                 public var content: [Servo.ContentPart]
+                /// Which bytes of `typed`, or of the text when that is absent, came from the owner's
+                /// keyboard or from Servo's own voice input. Absent for a message of a program and in
+                /// a log from before this was kept, and then nothing says that the words are theirs.
+                public var keyed: [Servo.Range_of_uint]
                 public var msgId: Servo.MsgId
                 /// What the message was queued as, when `message.queued` recorded it. It is no
                 /// longer queued from here on, and a record of its own would leave a crash
@@ -6846,12 +6850,14 @@ extension Servo {
 
                 public init(
                     content: [Servo.ContentPart],
+                    keyed: [Servo.Range_of_uint] = [],
                     msgId: Servo.MsgId,
                     queueId: Servo.QueueId? = nil,
                     steered: Swift.Bool = false,
                     typed: Swift.String? = nil
                 ) {
                     self.content = content
+                    self.keyed = keyed
                     self.msgId = msgId
                     self.queueId = queueId
                     self.steered = steered
@@ -6860,6 +6866,7 @@ extension Servo {
 
                 private enum CodingKeys: Swift.String, CodingKey {
                     case content
+                    case keyed
                     case msgId = "msg_id"
                     case queueId = "queue_id"
                     case steered
@@ -6869,6 +6876,7 @@ extension Servo {
                 public init(from decoder: any Decoder) throws {
                     let box = try decoder.container(keyedBy: CodingKeys.self)
                     content = try box.decode([Servo.ContentPart].self, forKey: .content)
+                    keyed = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .keyed) ?? []
                     msgId = try box.decode(Servo.MsgId.self, forKey: .msgId)
                     queueId = try box.decodeIfPresent(Servo.QueueId.self, forKey: .queueId)
                     steered = try box.decodeIfPresent(Swift.Bool.self, forKey: .steered) ?? false
@@ -6878,6 +6886,7 @@ extension Servo {
                 public func encode(to encoder: any Encoder) throws {
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode(content, forKey: .content)
+                    if keyed != [] { try box.encode(keyed, forKey: .keyed) }
                     try box.encode(msgId, forKey: .msgId)
                     try box.encodeIfPresent(queueId, forKey: .queueId)
                     if steered != false { try box.encode(steered, forKey: .steered) }
@@ -6953,6 +6962,8 @@ extension Servo {
                 public var from: Swift.String?
                 /// It went ahead of the turns that waited, rather than behind them.
                 public var front: Swift.Bool
+                /// What came from the keyboard, as in `user.message`.
+                public var keyed: [Servo.Range_of_uint]
                 public var queueId: Servo.QueueId
                 /// The turn that was to read it, when its sender chose the `queue_id`. A sender that
                 /// heard no answer asks again with the same one, also after the session was closed.
@@ -6971,6 +6982,7 @@ extension Servo {
                     expand: [Servo.Range_of_uint] = [],
                     from: Swift.String? = nil,
                     front: Swift.Bool = false,
+                    keyed: [Servo.Range_of_uint] = [],
                     queueId: Servo.QueueId,
                     reader: Servo.TurnId? = nil,
                     steering: Swift.Bool = false,
@@ -6982,6 +6994,7 @@ extension Servo {
                     self.expand = expand
                     self.from = from
                     self.front = front
+                    self.keyed = keyed
                     self.queueId = queueId
                     self.reader = reader
                     self.steering = steering
@@ -6995,6 +7008,7 @@ extension Servo {
                     case expand
                     case from
                     case front
+                    case keyed
                     case queueId = "queue_id"
                     case reader
                     case steering
@@ -7009,6 +7023,7 @@ extension Servo {
                     expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
                     from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
                     front = try box.decodeIfPresent(Swift.Bool.self, forKey: .front) ?? false
+                    keyed = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .keyed) ?? []
                     queueId = try box.decode(Servo.QueueId.self, forKey: .queueId)
                     reader = try box.decodeIfPresent(Servo.TurnId.self, forKey: .reader)
                     steering = try box.decodeIfPresent(Swift.Bool.self, forKey: .steering) ?? false
@@ -7023,6 +7038,7 @@ extension Servo {
                     if expand != [] { try box.encode(expand, forKey: .expand) }
                     try box.encodeIfPresent(from, forKey: .from)
                     if front != false { try box.encode(front, forKey: .front) }
+                    if keyed != [] { try box.encode(keyed, forKey: .keyed) }
                     try box.encode(queueId, forKey: .queueId)
                     try box.encodeIfPresent(reader, forKey: .reader)
                     if steering != false { try box.encode(steering, forKey: .steering) }
@@ -8583,6 +8599,8 @@ extension Servo {
             public struct PermissionResolved: Codable, Hashable, Sendable {
                 public var answer: Servo.PermissionDecision
                 public var by: Servo.ApprovalBy
+                /// Which bytes of `reason` came from the owner's keyboard, as in `user.message`.
+                public var keyed: [Servo.Range_of_uint]
                 public var permissionId: Servo.PermissionId
                 /// Why it was refused, in the words of whoever refused it.
                 public var reason: Swift.String?
@@ -8590,11 +8608,13 @@ extension Servo {
                 public init(
                     answer: Servo.PermissionDecision,
                     by: Servo.ApprovalBy,
+                    keyed: [Servo.Range_of_uint] = [],
                     permissionId: Servo.PermissionId,
                     reason: Swift.String? = nil
                 ) {
                     self.answer = answer
                     self.by = by
+                    self.keyed = keyed
                     self.permissionId = permissionId
                     self.reason = reason
                 }
@@ -8602,8 +8622,27 @@ extension Servo {
                 private enum CodingKeys: Swift.String, CodingKey {
                     case answer
                     case by
+                    case keyed
                     case permissionId = "permission_id"
                     case reason
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    answer = try box.decode(Servo.PermissionDecision.self, forKey: .answer)
+                    by = try box.decode(Servo.ApprovalBy.self, forKey: .by)
+                    keyed = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .keyed) ?? []
+                    permissionId = try box.decode(Servo.PermissionId.self, forKey: .permissionId)
+                    reason = try box.decodeIfPresent(Swift.String.self, forKey: .reason)
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode(answer, forKey: .answer)
+                    try box.encode(by, forKey: .by)
+                    if keyed != [] { try box.encode(keyed, forKey: .keyed) }
+                    try box.encode(permissionId, forKey: .permissionId)
+                    try box.encodeIfPresent(reason, forKey: .reason)
                 }
             }
 
@@ -17513,16 +17552,34 @@ extension Servo {
 
         /// Do not run it, and tell the model why when there is a reason.
         public struct Deny: Codable, Hashable, Sendable {
+            /// Which bytes of `reason` came from the owner's keyboard: see
+            /// `Input::keyed`.
+            public var keyed: [Servo.Range_of_uint]
             public var reason: Swift.String?
 
             public init(
+                keyed: [Servo.Range_of_uint] = [],
                 reason: Swift.String? = nil
             ) {
+                self.keyed = keyed
                 self.reason = reason
             }
 
             private enum CodingKeys: Swift.String, CodingKey {
+                case keyed
                 case reason
+            }
+
+            public init(from decoder: any Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                keyed = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .keyed) ?? []
+                reason = try box.decodeIfPresent(Swift.String.self, forKey: .reason)
+            }
+
+            public func encode(to encoder: any Encoder) throws {
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                if keyed != [] { try box.encode(keyed, forKey: .keyed) }
+                try box.encodeIfPresent(reason, forKey: .reason)
             }
         }
 
@@ -22887,6 +22944,9 @@ extension Servo {
         /// gets it back where it was. An agent reads its messages in the order they come,
         /// and takes no notice of it.
         public var front: Swift.Bool
+        /// Which bytes of what the person typed came from their keyboard: see
+        /// `Input::keyed`. A client that cannot tell sends none.
+        public var keyed: [Servo.Range_of_uint]
         /// A name of the client's own for this message: see
         /// `Input::send_id`. A client that heard no answer sends the
         /// same message again with the same name, and it is sent once.
@@ -22906,6 +22966,7 @@ extension Servo {
             expand: [Servo.Range_of_uint] = [],
             from: Swift.String? = nil,
             front: Swift.Bool = false,
+            keyed: [Servo.Range_of_uint] = [],
             sendId: Servo.QueueId? = nil,
             terms: Servo.RunTerms? = nil,
             text: Swift.String,
@@ -22917,6 +22978,7 @@ extension Servo {
             self.expand = expand
             self.from = from
             self.front = front
+            self.keyed = keyed
             self.sendId = sendId
             self.terms = terms
             self.text = text
@@ -22930,6 +22992,7 @@ extension Servo {
             case expand
             case from
             case front
+            case keyed
             case sendId = "send_id"
             case terms
             case text
@@ -22944,6 +23007,7 @@ extension Servo {
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
             front = try box.decodeIfPresent(Swift.Bool.self, forKey: .front) ?? false
+            keyed = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .keyed) ?? []
             sendId = try box.decodeIfPresent(Servo.QueueId.self, forKey: .sendId)
             terms = try box.decodeIfPresent(Servo.RunTerms.self, forKey: .terms)
             text = try box.decode(Swift.String.self, forKey: .text)
@@ -22958,6 +23022,7 @@ extension Servo {
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encodeIfPresent(from, forKey: .from)
             if front != false { try box.encode(front, forKey: .front) }
+            if keyed != [] { try box.encode(keyed, forKey: .keyed) }
             try box.encodeIfPresent(sendId, forKey: .sendId)
             try box.encodeIfPresent(terms, forKey: .terms)
             try box.encode(text, forKey: .text)
@@ -25183,6 +25248,8 @@ extension Servo {
         public var expand: [Servo.Range_of_uint]
         /// As for `SendInput::from`.
         public var from: Swift.String?
+        /// As for `SendInput::keyed`.
+        public var keyed: [Servo.Range_of_uint]
         /// As for `SendInput::send_id`.
         public var sendId: Servo.QueueId?
         public var text: Swift.String
@@ -25194,6 +25261,7 @@ extension Servo {
             excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
             from: Swift.String? = nil,
+            keyed: [Servo.Range_of_uint] = [],
             sendId: Servo.QueueId? = nil,
             text: Swift.String,
             typed: Swift.String? = nil
@@ -25202,6 +25270,7 @@ extension Servo {
             self.excerpts = excerpts
             self.expand = expand
             self.from = from
+            self.keyed = keyed
             self.sendId = sendId
             self.text = text
             self.typed = typed
@@ -25212,6 +25281,7 @@ extension Servo {
             case excerpts
             case expand
             case from
+            case keyed
             case sendId = "send_id"
             case text
             case typed
@@ -25223,6 +25293,7 @@ extension Servo {
             excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
+            keyed = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .keyed) ?? []
             sendId = try box.decodeIfPresent(Servo.QueueId.self, forKey: .sendId)
             text = try box.decode(Swift.String.self, forKey: .text)
             typed = try box.decodeIfPresent(Swift.String.self, forKey: .typed)
@@ -25234,6 +25305,7 @@ extension Servo {
             if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encodeIfPresent(from, forKey: .from)
+            if keyed != [] { try box.encode(keyed, forKey: .keyed) }
             try box.encodeIfPresent(sendId, forKey: .sendId)
             try box.encode(text, forKey: .text)
             try box.encodeIfPresent(typed, forKey: .typed)
@@ -25854,17 +25926,21 @@ extension Servo {
         public var excerpts: [Servo.Excerpt]
         /// Where in `text` its names are, as they were sent.
         public var expand: [Servo.Range_of_uint]
+        /// What of it came from the keyboard, as it was sent.
+        public var keyed: [Servo.Range_of_uint]
         public var text: Swift.String
 
         public init(
             attachments: [Servo.StagedFile] = [],
             excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
+            keyed: [Servo.Range_of_uint] = [],
             text: Swift.String
         ) {
             self.attachments = attachments
             self.excerpts = excerpts
             self.expand = expand
+            self.keyed = keyed
             self.text = text
         }
 
@@ -25872,6 +25948,7 @@ extension Servo {
             case attachments
             case excerpts
             case expand
+            case keyed
             case text
         }
 
@@ -25880,6 +25957,7 @@ extension Servo {
             attachments = try box.decodeIfPresent([Servo.StagedFile].self, forKey: .attachments) ?? []
             excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
+            keyed = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .keyed) ?? []
             text = try box.decode(Swift.String.self, forKey: .text)
         }
 
@@ -25888,6 +25966,7 @@ extension Servo {
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
             if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
+            if keyed != [] { try box.encode(keyed, forKey: .keyed) }
             try box.encode(text, forKey: .text)
         }
     }

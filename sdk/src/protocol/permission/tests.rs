@@ -94,6 +94,7 @@ fn an_unreadable_line_and_a_second_run_say_so() {
 fn an_answer_and_what_is_remembered_are_records_of_their_own() {
     round_trip(
         &EventPayload::PermissionResolved {
+            keyed: Vec::new(),
             permission_id: PermissionId::from("perm_1"),
             answer: PermissionDecision::Deny,
             by: ApprovalBy::User,

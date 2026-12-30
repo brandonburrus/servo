@@ -1379,6 +1379,7 @@ impl Conversation {
                 answer,
                 by,
                 reason,
+                keyed: _,
             } => self.permission_resolved(&permission_id, answer, by, reason.as_deref()),
             EventPayload::PermissionModeChanged { mode } => self.mode_changed(mode),
             EventPayload::PermissionRemembered {

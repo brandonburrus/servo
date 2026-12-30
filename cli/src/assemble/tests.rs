@@ -582,6 +582,7 @@ fn finished_once(store: &SessionStore) -> SessionId {
     let emitter = servo_agent_core::Emitter::new(open.sink(Arc::new(DiscardEvents)));
     emitter.commit(opening);
     emitter.commit(servo_agent_sdk::CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: Vec::new(),
@@ -1291,6 +1292,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
     use servo_agent_sdk::{BlobRef, CallId, CommittedPayload, FinishReason, MsgId, ReqId};
     vec![
         CommittedPayload::UserMessage {
+            keyed: Vec::new(),
             typed: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),

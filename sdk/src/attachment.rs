@@ -284,6 +284,14 @@ pub struct Input {
     /// pasted text, or in a message that a program wrote, stays the words it is. A range
     /// that holds no name is refused.
     pub expand: Vec<Range<usize>>,
+    /// Which bytes of what the person typed, which is [`typed`](Self::typed) when that is
+    /// there and `text` when not, came from their keyboard or from Servo's own voice input.
+    ///
+    /// Only this proves that the words are theirs. Pasted text, a line recalled from the
+    /// history or brought back from an editor, a completion, and what a program sends are
+    /// left out, and a sender that cannot tell sends none. In order, and none overlaps
+    /// another; one that does not fit the text is dropped.
+    pub keyed: Vec<Range<usize>>,
     /// Lines of files that the person selected, which are put after the text. At most 20,
     /// each of at most 256 KiB and all of them with the files that `expand` names of at most
     /// 1 MiB. Text from somewhere else has none.
@@ -325,6 +333,7 @@ impl Input {
             attachments: Vec::new(),
             front: false,
             expand: Vec::new(),
+            keyed: Vec::new(),
             excerpts: Vec::new(),
             from: None,
             typed: None,
@@ -352,6 +361,13 @@ impl Input {
     #[must_use]
     pub fn with_expand(mut self, expand: Vec<Range<usize>>) -> Self {
         self.expand = expand;
+        self
+    }
+
+    /// The same message, with what came from the keyboard. See [`Input::keyed`].
+    #[must_use]
+    pub fn with_keyed(mut self, keyed: Vec<Range<usize>>) -> Self {
+        self.keyed = keyed;
         self
     }
 

@@ -1097,6 +1097,17 @@ impl SessionOps for Driven {
         self.hosted.apply_config_later()
     }
 
+    fn own_model(
+        &self,
+        choice: &servo_agent_sdk::OwnChoice,
+    ) -> Result<Arc<dyn servo_agent_sdk::OwnModel>> {
+        self.hosted.own_model(choice)
+    }
+
+    fn past_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::PastSessions>> {
+        self.hosted.past_sessions()
+    }
+
     fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
         self.hosted.log_event(plugin, kind, data)
     }

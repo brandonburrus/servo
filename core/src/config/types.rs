@@ -1535,6 +1535,8 @@ pub struct Config {
     /// Who reviews commands in the permission mode `auto`. `None` when only a project
     /// file names a model.
     pub reviewer: Option<ReviewerModel>,
+    /// The `model.summarizer` that the owner's own files name.
+    pub own_summarizer: Option<ResolvedModel>,
     /// The `extra_body` of each provider without what a project file adds, which is
     /// what a review sends.
     pub(crate) owner_extra_body: OwnerExtraBody,

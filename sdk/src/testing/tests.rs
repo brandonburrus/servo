@@ -1371,6 +1371,7 @@ async fn a_question_resolved_elsewhere_is_no_longer_the_surfaces_to_answer() {
     let session = FakeSession::new(test_fold);
     session.commit(asked("perm_1", vec![push(by_mode())]));
     session.commit(CommittedPayload::PermissionResolved {
+        keyed: Vec::new(),
         permission_id: "perm_1".into(),
         answer: PermissionDecision::Deny,
         by: crate::ApprovalBy::Hook,

@@ -8,6 +8,8 @@
 mod command_glob;
 mod path_glob;
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{
@@ -106,6 +108,10 @@ pub enum PermissionAnswer {
     Deny {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// Which bytes of `reason` came from the owner's keyboard: see
+        /// [`Input::keyed`](crate::Input::keyed).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keyed: Vec<Range<usize>>,
     },
     /// Run this line.
     Once,
@@ -119,7 +125,19 @@ pub enum PermissionAnswer {
 impl PermissionAnswer {
     #[must_use]
     pub fn deny(reason: Option<String>) -> Self {
-        Self::Deny { reason }
+        Self::Deny {
+            reason,
+            keyed: Vec::new(),
+        }
+    }
+
+    /// No, for a `reason` of which the bytes at `keyed` were typed by hand.
+    #[must_use]
+    pub fn deny_typed(reason: String, keyed: Vec<Range<usize>>) -> Self {
+        Self::Deny {
+            reason: Some(reason),
+            keyed,
+        }
     }
 }
 

@@ -1625,6 +1625,8 @@ pub(crate) struct App {
     pub(crate) since: Option<crate::since::Since>,
     /// The lights around the prompt.
     pub(crate) lights: crate::lights::Lights,
+    /// How fast the keys come in that write.
+    pace: crate::pace::Pace,
     /// The number of the last row there is, on the last draw.
     pub(crate) furthest: usize,
     /// What an empty prompt asks.
@@ -1888,6 +1890,7 @@ impl App {
             hover: None,
             since: None,
             lights: Default::default(),
+            pace: Default::default(),
             furthest: 0,
             nudges: crate::tips::Nudges::now(),
             tips: Default::default(),
@@ -2632,9 +2635,21 @@ impl App {
             && self.grants.is_empty()
     }
 
+    /// A key that writes is about to be read. Whether it came at once with the ones before it
+    /// is known here, where every key passes, and the fields that keep what was typed by hand
+    /// are told.
+    pub(crate) fn keyed_now(&mut self, breaks: bool) {
+        let (bursts, before) = self.pace.key(breaks);
+        self.input.paced(bursts, before);
+        if let Some(asked) = self.permissions.front_mut() {
+            asked.reason.paced(bursts, before);
+        }
+    }
+
     /// Nothing waits to be read, so what is read from now on was typed at what is on
     /// screen.
     pub(crate) fn caught_up(&mut self) {
+        self.pace.caught_up();
         if let Some(standing) = self.standing() {
             standing.caught_up();
         } else if self.front() == Front::Sessions
@@ -3205,8 +3220,14 @@ impl App {
         let mentions = mention::mentions(&draft, &expand);
         let input = servo_agent_sdk::Input::new(draft.words())
             .with_expand(expand)
+            .with_keyed(draft.keyed_words())
             .with_attachments(draft.attachments());
         (input, mentions)
+    }
+
+    /// What of `line`, the one read last, keys or a recording wrote.
+    pub(crate) fn keyed(&self, line: &str) -> Vec<Range<usize>> {
+        self.typed(line).draft.keyed_words()
     }
 
     /// The line read last goes to the session as `input`. The ticket is for its answer.
@@ -4630,7 +4651,7 @@ impl App {
     fn do_key(&mut self, action: KeyAction) -> Action {
         self.tips.pressed(action);
         match action {
-            KeyAction::Newline => self.input.insert("\n"),
+            KeyAction::Newline => self.input.break_line(),
             // The alternate submit: with a turn running, the other of steering and
             // queueing than the setting chose. `Ctrl` is only distinguishable on a
             // terminal that reports the modifier, which is why `Alt` does it too: it

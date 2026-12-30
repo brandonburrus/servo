@@ -95,6 +95,7 @@ fn steering(desk: &Desk) -> Vec<String> {
 /// The turn read `text`, which was steered into it.
 fn read(session: &FakeTree, text: &str) {
     session.commit(CommittedPayload::UserMessage {
+        keyed: Vec::new(),
         typed: None,
         msg_id: MsgId::from(text),
         content: vec![ContentPart::Text {

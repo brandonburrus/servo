@@ -45,13 +45,16 @@ mod hooks;
 pub mod host;
 mod id;
 mod inspect;
+mod keyed;
 mod logging;
 mod metering;
 mod names;
 mod observation;
 mod outside;
+mod own_model;
 pub mod packages;
 mod parallel;
+mod past;
 mod permissions;
 mod plugins;
 mod prompt;
@@ -151,6 +154,7 @@ pub use logging::{
 };
 pub use names::FirstNames;
 pub use outside::check_outside_name;
+pub use own_model::OwnServed;
 pub use permissions::{
     ExplainedPart, Explanation, Inherited, Lineage, PermissionPlace, Permissions,
     explain_permissions,
