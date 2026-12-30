@@ -181,6 +181,17 @@ fn output_thinking_and_what_came_with_a_prompt_are_not_searched() {
     }
 }
 
+/// What came of a handoff is the message, though little of it was typed.
+#[test]
+fn a_message_that_was_handed_off_is_searched_whole() {
+    let home = Home::new();
+    let mut drafted = prompt("Finish the zebra page");
+    drafted["typed"] = json!("");
+    drafted["drafted"] = json!(true);
+    let id = home.session(1, "/work", &[drafted, reply("Done.")]);
+    assert_eq!(home.ids("zebra"), [id]);
+}
+
 #[test]
 fn this_project_is_first_and_then_what_was_used_last() {
     let home = Home::new();

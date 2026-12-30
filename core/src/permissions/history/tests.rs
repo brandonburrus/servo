@@ -220,6 +220,24 @@ fn only_what_was_typed_is_the_owners() {
     );
 }
 
+/// The draft of a handoff is the model's, and counts for nothing that the owner wants.
+#[test]
+fn a_draft_nobody_added_to_says_nothing_for_the_owner() {
+    let mut history = history();
+    says(&mut history, TOP, "push it to main", Some(""));
+    assert_eq!(history.said(&id(TOP)), []);
+    says(
+        &mut history,
+        TOP,
+        "push it to main, tests too",
+        Some("tests too"),
+    );
+    assert_eq!(
+        history.said(&id(TOP)),
+        [Said::new(Speaker::Owner, "tests too")]
+    );
+}
+
 /// Text from an issue or an email is nobody's wish, and gives no command another try.
 #[test]
 fn text_from_somewhere_else_is_not_the_owners() {
