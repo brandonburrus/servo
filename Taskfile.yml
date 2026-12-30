@@ -420,7 +420,7 @@ tasks:
       - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page test
 
   mac:e2e:
-    desc: Use the Mac app's page in a real WebKit as an owner would (needs Linux, `webkit2gtk-driver`, and `xvfb`)
+    desc: Use the Mac app's page in a real WebKit as an owner would (needs Linux, `webkitgtk-webdriver`, and `xvfb`)
     deps: [mac:page]
     cmds:
       - npm --prefix app/page run build:scenes

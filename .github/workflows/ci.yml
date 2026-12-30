@@ -234,7 +234,7 @@ jobs:
       - name: Install WebKit and a screen without a monitor
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends webkit2gtk-driver xvfb
+          sudo apt-get install -y -q --no-install-recommends webkitgtk-webdriver xvfb
       # In one run of Task, so that the page is built once.
       - name: Build servo, run the page's tests, and use the page in WebKit
         run: task mac:sessions mac:e2e
