@@ -207,6 +207,10 @@ fn why(problem: &GitHubProblem) -> (NoPulls, Option<String>) {
     match problem {
         GitHubProblem::NoSuch => (NoPulls::NotVisible, None),
         GitHubProblem::NotInstalled | GitHubProblem::NotSignedIn(_) => (NoPulls::SignedOut, None),
+        GitHubProblem::TimedOut => {
+            let slow = "GitHub didn't answer in time";
+            (NoPulls::Failed, Some(slow.to_owned()))
+        }
         _ => (NoPulls::Failed, Some(problem.to_string())),
     }
 }

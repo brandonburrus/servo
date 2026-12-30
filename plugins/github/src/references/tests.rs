@@ -283,7 +283,11 @@ async fn a_number_is_read_as_its_issue_or_pull_request() {
         missing.contains("no such issue or PR, or no access"),
         "{missing}"
     );
-    assert!(refused("8").await.contains("couldn't reach GitHub"));
+    assert!(
+        refused("8")
+            .await
+            .contains("GitHub's answer couldn't be read")
+    );
     assert_eq!(references.resolve("0").await.expect("no question"), None);
 }
 
