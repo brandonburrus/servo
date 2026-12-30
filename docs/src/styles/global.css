@@ -3122,6 +3122,78 @@ details[open] > summary .ft-icon--open {
   }
 }
 
+/* ---------- Video ---------- */
+
+.doc-video {
+  margin: 22px 0 26px;
+}
+
+.doc-video-open,
+.doc-video-player {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--page);
+}
+
+.doc-video-open {
+  position: relative;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.doc-video-poster {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* A picture that is not displayed is not loaded either. */
+[data-theme='dark'] .doc-video-poster--light,
+html:not([data-theme='dark']) .doc-video-poster--dark {
+  display: none;
+}
+
+.doc-video-button {
+  position: absolute;
+  bottom: 7%;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px 9px 13px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.92rem;
+  font-weight: 560;
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.doc-video-button .icon {
+  fill: currentColor;
+}
+
+.doc-video-length {
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-video-open:hover {
+  border-color: var(--hover-border);
+}
+
+@media (max-width: 640px) {
+  .doc-video-button {
+    padding: 6px 12px 6px 10px;
+    font-size: 0.84rem;
+  }
+}
+
 /* ---------- TUI mock ---------- */
 
 .tui-mock {

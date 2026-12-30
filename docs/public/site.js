@@ -76,6 +76,57 @@ function initPage() {
     );
   }
 
+  /* ---------- Videos ---------- */
+  /* Both editions of a video are cut alike, so a theme change goes on at the same moment. */
+  function matchVideo(player, theme) {
+    const source = player.dataset[theme];
+    if (!source || player.getAttribute('src') === source) return;
+    const { currentTime, paused, ended, playbackRate } = player;
+    player.src = source;
+    player.addEventListener(
+      'loadedmetadata',
+      () => {
+        player.currentTime = currentTime;
+        player.playbackRate = playbackRate;
+        if (!paused && !ended) player.play().catch(() => {});
+      },
+      { once: true, signal },
+    );
+  }
+
+  function matchVideos(theme) {
+    for (const player of document.querySelectorAll('.doc-video-player')) matchVideo(player, theme);
+  }
+
+  for (const link of document.querySelectorAll('.doc-video-open')) {
+    link.addEventListener(
+      'click',
+      (event) => {
+        /* A modified click opens the file in a tab of its own, as any link does. */
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const player = document.createElement('video');
+        player.className = 'doc-video-player';
+        player.controls = true;
+        player.playsInline = true;
+        player.dataset.light = link.dataset.light;
+        player.dataset.dark = link.dataset.dark;
+        player.setAttribute('aria-label', link.dataset.title);
+        const captions = document.createElement('track');
+        captions.kind = 'captions';
+        captions.srclang = 'en';
+        captions.label = 'English';
+        captions.src = link.dataset.captions;
+        player.append(captions);
+        player.src = link.dataset[currentTheme()];
+        link.replaceWith(player);
+        player.focus();
+        player.play().catch(() => {});
+      },
+      { signal },
+    );
+  }
+
   reflectTheme(currentTheme());
 
   for (const button of themeButtons) {
@@ -88,6 +139,7 @@ function initPage() {
           localStorage.setItem('servo-theme', next);
         } catch (error) {}
         reflectTheme(next);
+        matchVideos(next);
       },
       { signal },
     );

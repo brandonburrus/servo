@@ -68,6 +68,17 @@ Every entry needs `title` and `description` frontmatter and may set `order`
   that starts with `!` also renders its field outline and send arrow in shell
   mode colors. Write tokens as plain inline code or prompt text rather than
   hand-written token spans.
+- Show a video with `<Video name="install" title="Installing Servo" length="0:38" />`.
+  Its files are in `public/videos/`: `<name>-light.mp4` and `<name>-dark.mp4`, cut alike
+  because the player changes between them, a `.webp` poster for each, and `<name>.vtt`
+  with the captions. Git keeps every edition of a video for good and archived pages go on
+  showing it, so do not delete one that a page has used, and make it small first. A test
+  allows 2 MB:
+
+  ```sh
+  ffmpeg -i in.mp4 -c:v libx264 -preset veryslow -tune animation -crf 28 -g 300 \
+    -pix_fmt yuv420p -c:a aac -b:a 48k -ac 1 -movflags +faststart install-light.mp4
+  ```
 - Internal links are root-relative and point at `/docs/...` or
   `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
   inside archived editions so a frozen page stays within its own version tree.

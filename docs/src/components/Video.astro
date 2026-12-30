@@ -1,0 +1,50 @@
+---
+import Icon from './Icon.astro';
+
+// A short video that shows a page. Nothing of it but the poster loads before a visitor
+// presses play. `public/site.js` then puts the player in place of the link, and keeps it
+// in the page's theme. Without scripts the link opens the video itself.
+//
+// The files are in `public/videos/`: `<name>-light.mp4` and `<name>-dark.mp4`, a poster
+// for each as `.webp`, and the captions both share in `<name>.vtt`.
+interface Props {
+  name: string;
+  title: string;
+  /** Minutes and seconds, as the button shows it. */
+  length: string;
+}
+
+const { name, title, length } = Astro.props;
+const [minutes, seconds] = length.split(':').map(Number);
+const spoken = [minutes > 0 && `${minutes} min`, `${seconds} seconds`].filter(Boolean).join(' ');
+const file = (suffix: string) => `/videos/${name}${suffix}`;
+---
+
+<figure class="doc-video" data-pagefind-ignore>
+  <a
+    class="doc-video-open"
+    href={file('-light.mp4')}
+    data-light={file('-light.mp4')}
+    data-dark={file('-dark.mp4')}
+    data-captions={file('.vtt')}
+    data-title={title}
+    aria-label={`Play video: ${title}, ${spoken}`}
+  >
+    {['light', 'dark'].map((theme) => (
+      <img
+        class={`doc-video-poster doc-video-poster--${theme}`}
+        src={file(`-${theme}.webp`)}
+        width="1600"
+        height="900"
+        alt=""
+        loading="lazy"
+        decoding="async"
+      />
+    ))}
+    <span class="doc-video-button" aria-hidden="true">
+      <Icon name="play" size={15} />
+      <span>Watch</span>
+      <span class="doc-video-length">{length}</span>
+    </span>
+  </a>
+</figure>

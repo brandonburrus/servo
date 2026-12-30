@@ -106,6 +106,19 @@ and converts them with `cli/src/docs/markdown.rs`
 `testing/docs-markdown/` holds the two to one output, and both test suites fail
 when a current page keeps a component tag, so a new component needs both.
 
+## Videos
+
+A page can show a short video with `<Video>`. The files are in `docs/public/videos/`
+and are served by the site itself, so a page loads nothing from another host: an MP4
+for each theme, a poster for each, and one caption file. The video loads only when a
+visitor presses play. The Markdown of a page links to it.
+
+They are in git, where every edition stays for good, so `docs/scripts/videos.test.mjs`
+holds each file to 2 MB. An archived page shows the same files as the current one, so a
+video that a release has shown is not deleted. GitHub Release assets were the
+alternative: publishing a release starts a docs deployment, and a build would then need
+the network.
+
 ## Versioning contract
 
 `docs/versions.json` is the single manifest:
