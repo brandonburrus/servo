@@ -72,7 +72,7 @@ function List({ at, all, own }: { at: Conversation; all: Repository; own: PullMa
   const show = (it: { number: number }) => at.pulls.show(it.number);
   return (
     <>
-      <div className="lh prh">
+      <div className="lh prtop">
         <span className="lhs">{all.openAt > 0 && <span>{open.length ? `${open.length}${all.hasMore ? "+" : ""} open` : "None open"}</span>}</span>
         <span style={{ flex: 1 }} />
         <Again isReading={all.isReading} press={() => all.readOpen(true)} />
