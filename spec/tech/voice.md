@@ -104,6 +104,8 @@ is changed in the keybinds file like any other.
 - **The terminal listens, not the session's host.** `/voice` is a command of the
   [surface](plugin-system.md#core-traits), so the program that records, the download, and its
   status belong to the terminal the owner speaks into, and other terminals of the session show nothing.
+  After a reload the terminal drops or adds them when the plugin was turned off or on. Its settings
+  are read only when the terminal starts, so a download that runs goes on.
 - **On macOS, access is given to the terminal app**, and so to everything that runs in it. The sandbox
   gives commands no way to audio, but a command that runs without it, a hook, or an MCP server could
   probably record as well. Servo says this before the first recording.

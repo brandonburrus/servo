@@ -28,6 +28,10 @@ export interface Look {
   opens?: "last" | "new";
   /** Whether sessions of a terminal are listed too, in the workspaces of the app. */
   terminal?: boolean;
+  /** Set to `false` to have no item in the menu bar. */
+  bar?: boolean;
+  /** The shortcut that opens the quick window from any app, such as `Alt+Cmd+KeyS`. The shell checks and keeps it. */
+  quick?: string;
   /** Whether the files that Git ignores are listed too. */
   ignored?: boolean;
 }

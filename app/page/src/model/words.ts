@@ -52,6 +52,24 @@ export const language = (name: string) =>
 
 export const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
+/** Programs, whose names stay as they are typed. */
+const PROGRAMS = new Set(["cargo", "gh", "git", "node", "npm", "npx", "servo", "uv"]);
+/**
+ * A text of Servo's as it stands by itself in the app. Servo writes them for the middle of a line in the terminal, so they
+ * begin small. What begins with a name, such as `gh`, `src/a.rs`, `macOS`, or `` `ls` ``, stays.
+ */
+export function sentence(text: string): string {
+  const [word = ""] = /^\S+/.exec(text) ?? [];
+  const isName = PROGRAMS.has(word) || !/^[a-z]+(['’-][a-z]+)*[.,:;!?)…]*$/.test(word);
+  return isName ? text : capital(text);
+}
+
+/** What went wrong and what helps, as sentences in a line. */
+export function told({ message, hint }: { message: string; hint?: string | null | undefined }): string {
+  if (!hint) return message;
+  return `${message}${/[.!?…]$/.test(message) ? "" : "."} ${hint}`;
+}
+
 export type Kind =
   | "thought" | "command" | "job" | "question" | "skill" | "memory" | "mcp" | "agent" | "hook";
 

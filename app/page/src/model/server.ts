@@ -1,13 +1,15 @@
 import type * as Servo from "servo-protocol";
 import type { Host } from "./host";
 import { Store } from "./store";
+import { sentence } from "./words";
 
 /** Why a call has no answer. */
 export class Problem extends Error {
-  constructor(
-    message: string, readonly hint?: string | undefined, readonly code?: string | undefined,
-  ) {
-    super(message);
+  readonly hint: string | undefined;
+
+  constructor(message: string, hint?: string | undefined, readonly code?: string | undefined) {
+    super(sentence(message));
+    this.hint = hint && sentence(hint);
   }
   static of(error: unknown): Problem {
     return error instanceof Problem ? error : new Problem(String((error as Error)?.message ?? error));

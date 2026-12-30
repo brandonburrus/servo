@@ -49,7 +49,7 @@ export function RowMenu({ desk, item, x, y, at, close }: {
   return (
     <div
       {...keys} className="glass pop tl2 on" role="menu" aria-label={item.name}
-      style={{ position: "absolute", left: x, top: `max(8px,min(${y}px,calc(100% - 250px)))`, width: 206, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+      style={{ position: "absolute", left: x, top: `max(8px,min(${y}px,calc(100% - 280px)))`, width: 206, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
     >
       {act(item.isPinned ? "Unpin" : "Pin", item.isPinned ? "pin-off" : "pin", () => void manage.pin(id))}
       {act("Rename", "pencil", () => manage.rename(id, at))}
@@ -57,6 +57,7 @@ export function RowMenu({ desk, item, x, y, at, close }: {
       {item.state === "finished" && act("Mark as read", "check-check", () => manage.read(id))}
       {act("Copy session ID", "copy", () => manage.copyId(id))}
       {act("Export…", "share", () => manage.export([id]))}
+      {item.pull && act(`Open pull request ${item.pull.number}`, "git-pull-request", () => desk.host.openLink(item.pull!.url))}
       {canGo && (
         <>
           <div className="sepl" />

@@ -5,7 +5,7 @@ order: 28
 ---
 
 `reviewer` holds the questions that a model answers about a command in the `auto`
-[permission mode](/docs/use/auto-review/), and
+[permission mode](/docs/use/permissions/#have-a-model-review-commands), and
 turns the answers into a result. The default build links the plugin. It does nothing
 in the other modes.
 
@@ -15,6 +15,29 @@ in the other modes.
 
 It adds no commands, hooks, or prompt blocks. Servo itself decides which commands are
 reviewed, picks the model, gathers what it sees, and refuses or asks.
+
+## The model that reviews
+
+`model.permissions` names it. Without that, it is a small model of the provider that the
+session's model comes from. The session's own model takes over when the small one fails,
+and does all reviews when Servo knows no small one.
+[Change the reviewer](/reference/slash-commands/permissions/#change-the-reviewer) says how
+to pick one in `/permissions`.
+
+### Decision models
+
+The reviewer can be a decision model, such as TypeSafe's Jev. It writes no text
+and answers only yes or no questions, each with a probability. The list in
+`/permissions` offers it and asks for its key. From a shell, with the key in
+`TYPESAFE_API_KEY`:
+
+```sh
+servo provider add typesafe --reviewer
+```
+
+With an OpenRouter or OpenCode key, Jev is available there under
+[the name each gives it](/reference/configuration/provider-apis/#the-systemone-api). The list also has the
+other decision models that OpenCode serves.
 
 ## Which commands are reviewed
 
@@ -64,7 +87,8 @@ Known secrets are removed from all of it.
 
 `permissions.auto.context` sets the level, `commands` by default. Command output, the
 model's replies, and attached files are never sent, because text in them could argue
-for a command. A script can hold such text too. Text pasted into a message counts as
+for a command. A script can hold such text too, so `scripts` is the easiest level to
+mislead. With `minimal`, neither earlier commands nor scripts are sent. Text pasted into a message counts as
 typed.
 
 At most 24,000 tokens are sent, or three quarters of the context window of a smaller
@@ -159,7 +183,7 @@ Setting `reviewer.disabled` to `true` leaves `auto` without a reviewer. Starting
 
 ## Related
 
-- [Auto Review](/docs/use/auto-review/)
+- [Permissions](/docs/use/permissions/#have-a-model-review-commands)
 - [Command review in the Servo SDK](/reference/plugin-sdk/command-review/)
 - [`/permissions`](/reference/slash-commands/permissions/)
 - [Harness Built-ins](/reference/built-in-plugins/)

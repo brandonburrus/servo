@@ -1210,6 +1210,13 @@ pub trait SessionControl: Send + Sync + 'static {
 }
 
 pub trait SessionSurfaces: Send + Sync + 'static {
+    /// `session` has loaded its config and its plugins again.
+    ///
+    /// A frontend says so before it asks what they contribute now. The default has nothing
+    /// of its own to look at again. Whoever has reads its files beside the frontend's loop.
+    fn reloaded(&self, session: &Arc<dyn SessionHandle>) {
+        let _ = session;
+    }
     /// The presentation settings of the workspace at `cwd`.
     ///
     /// A frontend calls this when it switches to a session in another workspace so
@@ -1343,6 +1350,61 @@ pub trait ThemeAdmin: Send + Sync + 'static {
     async fn theme(&self, name: &str) -> Result<Theme>;
 }
 
+/// A rule for the commands that `pattern` names, stricter than what holds without it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct StricterRule {
+    /// A key of `permissions.commands`, such as `git push`.
+    pub pattern: String,
+    /// Whether the commands never run. Otherwise the owner is asked each time.
+    pub denies: bool,
+}
+
+impl StricterRule {
+    #[must_use]
+    pub fn new(pattern: impl Into<String>, denies: bool) -> Self {
+        Self {
+            pattern: pattern.into(),
+            denies,
+        }
+    }
+
+    /// The verdict that it writes.
+    #[must_use]
+    pub fn verdict(&self) -> crate::PermissionVerdict {
+        match self.denies {
+            true => crate::PermissionVerdict::Deny,
+            false => crate::PermissionVerdict::Ask,
+        }
+    }
+}
+
+/// What a [`StricterRule`] would write into the project's config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RuleDraft {
+    pub file: PathBuf,
+    /// What the file says now. `None` when it is not there.
+    pub old: Option<String>,
+    pub new: String,
+    /// Whether no other rule holds a command back so far.
+    pub is_first: bool,
+}
+
+impl RuleDraft {
+    #[must_use]
+    pub fn new(file: impl Into<PathBuf>, old: Option<String>, new: impl Into<String>) -> Self {
+        Self {
+            file: file.into(),
+            old,
+            new: new.into(),
+            is_first: false,
+        }
+    }
+
+    with_fields!(with_is_first => is_first: bool);
+}
+
 #[async_trait]
 pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
     /// Every leaf the user config file holds, sorted by key.
@@ -1387,6 +1449,34 @@ pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
         session: &Arc<dyn SessionHandle>,
         key: &str,
     ) -> Result<ConfigChange>;
+    /// What `rule` would change in the config of the project that the session is in, or
+    /// `None` when a rule for the same commands is as strict. Nothing is written. The
+    /// default refuses, for a host that writes no project's config.
+    async fn draft_project_rule(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        rule: &StricterRule,
+    ) -> Result<Option<RuleDraft>> {
+        let _ = (session, rule);
+        Err(no_project_rules())
+    }
+    /// Write `rule` when it changes exactly what `draft` says, and say whether it did. The
+    /// project has to be trusted as it is, and stays so.
+    ///
+    /// Only for a person who has read the draft. Refused for a command that the model ran.
+    async fn add_project_rule(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        rule: &StricterRule,
+        draft: &RuleDraft,
+    ) -> Result<bool> {
+        let _ = (session, rule, draft);
+        Err(no_project_rules())
+    }
+}
+
+fn no_project_rules() -> Error {
+    Error::Invalid("this host writes no project's config".to_owned())
 }
 
 #[async_trait]

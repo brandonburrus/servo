@@ -27,6 +27,26 @@ const FORM: &str = "Write for somebody who knows nothing of the session. `name` 
      in one line of at most 120 characters. `details` is empty unless something that is needed \
      does not fit there. Never write a password or a key.";
 
+/// Which kinds of change to the project a call is asked about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Asks {
+    /// Whether everybody in the project needs the lesson.
+    pub(crate) everybody: bool,
+    /// Whether the owner forbids a command.
+    pub(crate) stops: bool,
+}
+
+const FOR: &str = "- `for`: `everybody` when everybody who works in this project needs to know \
+     it, whoever they are, and `user` when it is about this user's own taste, machine, or \
+     accounts, or is likely to change soon. When in doubt, `user`.\n";
+
+const STOPS: &str = "- `stops`: `deny` when the user forbids a command outright, such as \"never \
+     push to main\", `ask` when they want to be asked before it runs, and `no` for everything \
+     else, such as when they only prefer another command. When in doubt, `no`.\n\
+     - `command`: for `deny` and `ask`, the start of that command as it is typed, without what \
+     differs from time to time, such as `git push`. `*` stands for any characters. Empty for \
+     `no`.\n";
+
 /// The three calls there are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -47,7 +67,20 @@ impl Kind {
         )
     }
 
-    pub(crate) fn instructions(self) -> String {
+    pub(crate) fn instructions(self, asks: Asks) -> String {
+        let whose = if asks.everybody { FOR } else { "" };
+        let (stops, mut more) = match asks.stops {
+            true => (STOPS, ", \"stops\": \"no\", \"command\": \"\"".to_owned()),
+            false => ("", String::new()),
+        };
+        if asks.everybody {
+            more.push_str(", \"for\": \"user\"");
+        }
+        let its = if asks.everybody {
+            ", \"for\": \"user\""
+        } else {
+            ""
+        };
         match self {
             Self::Said => format!(
                 "You turn what a user typed to a coding agent into notes for later sessions in the \
@@ -65,12 +98,12 @@ impl Kind {
                  doubt, false.\n\
                  - `changes`: `replace` when the note in `memory` is now wrong and yours takes its \
                  place, `remove` when the user contradicted it and nothing takes its place, and \
-                 else `new`.\n\
+                 else `new`.\n{whose}{stops}\
                  Say no more than the user said: no reasons, exceptions, or commands of your own.\n\
                  {FORM}\n\n\
                  Answer with one JSON object and nothing else: {{\"notes\": [{{\"id\": 0, \"keep\": \
                  true, \"name\": \"...\", \"about\": \"...\", \"details\": \"\", \"all_said\": false, \
-                 \"changes\": \"new\"}}]}}, with one entry for each lesson.",
+                 \"changes\": \"new\"{more}}}]}}, with one entry for each lesson.",
                 pasted = crate::text::PASTED,
             ),
             Self::Ran => format!(
@@ -90,9 +123,9 @@ impl Kind {
                  these, and else `unsure`.\n\
                  - `how`: for `yes` and `unsure`, what it may weaken, in a few words.\n\
                  - `name`: what the note is called, short, in lower case with `-` between words, \
-                 such as `tests-need-database-url`.\n\n\
+                 such as `tests-need-database-url`.\n{whose}\n\
                  Answer with one JSON object and nothing else: {{\"notes\": [{{\"id\": 0, \"keep\": \
-                 true, \"name\": \"...\", \"weakens\": \"no\", \"how\": \"\"}}]}}, with one entry for \
+                 true, \"name\": \"...\", \"weakens\": \"no\", \"how\": \"\"{its}}}]}}, with one entry for \
                  each lesson."
             ),
             Self::Reply => format!(
@@ -105,16 +138,16 @@ impl Kind {
                  the agent only apologized.\n\
                  - `weakens`: `yes` when a later session that follows the note would turn off or \
                  skip a check, have more rights, or take software or data from another place. `no` \
-                 only when you are sure, and else `unsure`.\n\
+                 only when you are sure, and else `unsure`.\n{whose}\
                  {FORM}\n\n\
                  Answer with one JSON object and nothing else: {{\"notes\": [{{\"id\": 0, \"keep\": \
                  true, \"name\": \"...\", \"about\": \"...\", \"details\": \"\", \"weakens\": \
-                 \"no\"}}]}}, with one entry for each lesson."
+                 \"no\"{its}}}]}}, with one entry for each lesson."
             ),
         }
     }
 
-    pub(crate) fn schema(self) -> Value {
+    pub(crate) fn schema(self, asks: Asks) -> Value {
         let text = json!({ "type": "string" });
         let weakens = json!({ "type": "string", "enum": ["yes", "no", "unsure"] });
         let mut fields = json!({
@@ -133,6 +166,15 @@ impl Kind {
         };
         if let (Some(fields), Value::Object(more)) = (fields.as_object_mut(), more) {
             fields.extend(more);
+            if asks.everybody {
+                let whose = json!({ "type": "string", "enum": ["everybody", "user"] });
+                fields.insert("for".to_owned(), whose);
+            }
+            if asks.stops && self == Self::Said {
+                let stops = json!({ "type": "string", "enum": ["deny", "ask", "no"] });
+                fields.insert("stops".to_owned(), stops);
+                fields.insert("command".to_owned(), text);
+            }
         }
         let names: Vec<String> = fields
             .as_object()
@@ -219,6 +261,10 @@ struct Written {
     changes: String,
     weakens: String,
     how: String,
+    #[serde(rename = "for")]
+    whose: String,
+    stops: String,
+    command: String,
 }
 
 const NOTHING: &str = "there is nothing in it for a later session";
@@ -260,7 +306,7 @@ fn outcome(
     memories: &Memories,
     taken: &mut BTreeSet<String>,
 ) -> Result<Outcome, &'static str> {
-    let outcome = match &lesson.from {
+    let mut outcome = match &lesson.from {
         Evidence::Said {
             messages, later, ..
         } => {
@@ -278,6 +324,8 @@ fn outcome(
                     .then(|| "Your words do not say all of it by themselves.".to_owned()),
                 from: Shown::Said(messages.clone()),
                 costly: lesson.costly,
+                everybody: false,
+                stops: None,
             };
             match (written.changes.as_str(), there) {
                 ("remove", None) => return Err(NOTHING),
@@ -329,6 +377,8 @@ fn outcome(
                     passed: passed.clone(),
                 },
                 costly: lesson.costly,
+                everybody: false,
+                stops: None,
             }
         }
         Evidence::Reply(replies) => {
@@ -354,9 +404,19 @@ fn outcome(
                 ),
                 from: Shown::Reply(crate::line(&replies.join(" "), 600)),
                 costly: lesson.costly,
+                everybody: false,
+                stops: None,
             }
         }
     };
+    outcome.everybody = written.whose == "everybody";
+    if matches!(lesson.from, Evidence::Said { .. }) {
+        outcome.stops = match written.stops.as_str() {
+            "deny" => Some((written.command.clone(), true)),
+            "ask" => Some((written.command.clone(), false)),
+            _ => None,
+        };
+    }
     let same = |note: &KeptMemory| note.about == outcome.about && note.details == outcome.details;
     match !outcome.removed && memories.notes.iter().any(same) {
         true => Err(KNOWN),

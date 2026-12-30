@@ -2,7 +2,7 @@
 //! of a screen.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -13,19 +13,20 @@ use serde_json::Value;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, ConfigApply, ConfigChange, ConfigEntry,
-    Error, EventStream, FrontendServices, Input, KeptMemory, Memories, MemoryBy, MemoryEdit,
+    ContextDraft, ContextSources, ContextSourcesHandle, ContextStrategy, Error, EventStream,
+    FileDiff, FrontendServices, Input, KeptMemory, LineSide, Memories, MemoryBy, MemoryEdit,
     MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelInfo, ModelOffers,
-    ModelPick, ModelRef, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page,
-    PageAct, PageAnswer, PageContent, PagePart, PageQuestion, PastCommand, PastPart, PastSession,
-    PastSessions, PastText, PastWhat, PastWords, PickItem, ReplyEnd, Result, SessionCtx,
-    SessionDriver, SessionHandle, SessionId, SessionMemory, SessionOps, SessionRef,
-    SessionSnapshot, Sessions, Spawned, SwitchTo, Switched, Theme, ThemeAdmin, ThemeList, TurnId,
-    TurnOutcome, WorkOrigin,
+    ModelPick, ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest,
+    Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion, PastCommand, PastPart,
+    PastSession, PastSessions, PastText, PastWhat, PastWords, PickItem, ProjectContext, ReplyEnd,
+    Result, RuleDraft, SessionCtx, SessionDriver, SessionHandle, SessionId, SessionMemory,
+    SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, StricterRule, SwitchTo, Switched,
+    Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome, WorkOrigin,
 };
 
 use crate::kept::{Kept, now};
 use crate::pass::{Hub, Reflection};
-use crate::settings::Settings;
+use crate::settings::{Change, Settings};
 
 pub(crate) const HOUR: i64 = 60 * 60;
 
@@ -267,11 +268,49 @@ impl SessionDriver for Session {
     }
 }
 
+/// A project with an `AGENTS.md`, which takes any line until it is full.
+#[derive(Default)]
+pub(crate) struct Files {
+    pub(crate) is_full: AtomicBool,
+}
+
+impl ContextSources for Files {
+    fn find(&self, root: &Path) -> ProjectContext {
+        let Ok(text) = std::fs::read_to_string(root.join("AGENTS.md")) else {
+            return ProjectContext::default();
+        };
+        let files = vec!["AGENTS.md".to_owned()];
+        let main = ContextStrategy::new("AGENTS.md", text.lines().count(), files);
+        ProjectContext::new(vec![main.with_is_main(true)])
+    }
+
+    fn add(
+        &self,
+        root: &Path,
+        line: &str,
+        _: Option<&str>,
+    ) -> std::result::Result<Vec<ContextDraft>, NoDraft> {
+        if self.is_full.load(Ordering::SeqCst) {
+            return Err(NoDraft::Full("AGENTS.md".to_owned()));
+        }
+        let old = std::fs::read_to_string(root.join("AGENTS.md")).ok();
+        let text = old.clone().unwrap_or_default();
+        match text.contains(line) {
+            true => Err(NoDraft::Said),
+            false => {
+                let new = format!("{text}- {line}\n");
+                Ok(vec![ContextDraft::new("AGENTS.md", old, new)])
+            }
+        }
+    }
+}
+
 pub(crate) struct World {
     pub(crate) home: tempfile::TempDir,
     pub(crate) notes: Arc<Notes>,
     pub(crate) session: Arc<Session>,
     pub(crate) reflection: Arc<Reflection>,
+    pub(crate) context: Arc<Files>,
     state: SessionState,
 }
 
@@ -282,6 +321,7 @@ pub(crate) fn settings() -> Settings {
         every: Duration::from_secs(30 * 60),
         idle: Duration::from_secs(3 * 60 * 60),
         day_micros: 1_000_000,
+        changes: vec![Change::Memory],
     }
 }
 
@@ -292,6 +332,9 @@ impl World {
 
     pub(crate) fn with(settings: Settings) -> Self {
         let home = tempfile::tempdir().expect("a folder");
+        let project = home.path().join("shop");
+        std::fs::create_dir(&project).expect("a folder");
+        let context = Arc::new(Files::default());
         let notes = Arc::new(Notes::default());
         let reader = Reader::default();
         *reader.price.lock().unwrap() = Some(1_000);
@@ -307,6 +350,8 @@ impl World {
             project: "/work/shop".to_owned(),
             settings,
             memories: MemoryHandle::of(notes.clone()),
+            root: Some(project),
+            context: ContextSourcesHandle::of(context.clone()),
             hub: Arc::<Hub>::default(),
         });
         let state = SessionState::new();
@@ -318,6 +363,7 @@ impl World {
             notes,
             session,
             reflection,
+            context,
             state,
         }
     }
@@ -329,6 +375,8 @@ impl World {
             project: self.reflection.project.clone(),
             settings,
             memories: self.reflection.memories.clone(),
+            root: self.reflection.root.clone(),
+            context: self.reflection.context.clone(),
             hub: Arc::clone(&self.reflection.hub),
         })
     }
@@ -339,6 +387,14 @@ impl World {
 
     pub(crate) fn end(&self) {
         self.state.set_session_handle(None);
+    }
+
+    /// The session is left, and opened again in the same process.
+    pub(crate) fn reopened(&self) -> SessionCtx {
+        self.state.set_ending(true);
+        let state = SessionState::new();
+        state.set_session_handle(Some(self.session.clone()));
+        state.ctx(&SessionId::from("ses_now"), self.home.path(), crate::ID)
     }
 
     pub(crate) fn handle(&self) -> Arc<dyn SessionHandle> {
@@ -465,6 +521,18 @@ pub(crate) fn lines(parts: Vec<PagePart>) -> Vec<String> {
         PagePart::Heading { text, .. } => format!("# {text}"),
         PagePart::Field { name, value, .. } => format!("{name}: {value}"),
         PagePart::Spans { spans } => spans.into_iter().map(|span| span.text).collect(),
+        PagePart::Diff { diff, .. } => {
+            let FileDiff::Hunks { hunks } = diff else {
+                panic!("it has lines");
+            };
+            let lines = hunks.into_iter().flat_map(|hunk| hunk.lines);
+            let lines = lines.map(|line| match line.side {
+                LineSide::Before => format!("-{}", line.text),
+                LineSide::After => format!("+{}", line.text),
+                _ => format!(" {}", line.text),
+            });
+            lines.collect::<Vec<_>>().join("\n")
+        }
         other => panic!("{other:?}"),
     };
     parts.into_iter().map(line).collect()
@@ -522,6 +590,7 @@ impl OpenPage for Up {
 pub(crate) struct Set {
     pub(crate) keys: Mutex<Vec<(String, Option<String>)>>,
     pub(crate) refuses: AtomicBool,
+    pub(crate) rules: Mutex<Vec<StricterRule>>,
 }
 
 impl Set {
@@ -579,6 +648,30 @@ impl ConfigAdmin for Set {
         key: &str,
     ) -> Result<ConfigChange> {
         self.put(key, None)
+    }
+
+    async fn draft_project_rule(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        rule: &StricterRule,
+    ) -> Result<Option<RuleDraft>> {
+        let file = "/work/shop/.servo.json";
+        let is_there = !self.rules.lock().unwrap().is_empty();
+        let draft = RuleDraft::new(file, None, format!("{}\n", rule.pattern));
+        Ok((!is_there).then(|| draft.with_is_first(true)))
+    }
+
+    async fn add_project_rule(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        rule: &StricterRule,
+        _: &RuleDraft,
+    ) -> Result<bool> {
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err(Error::Other("the project changed".to_owned()));
+        }
+        self.rules.lock().unwrap().push(rule.clone());
+        Ok(true)
     }
 }
 

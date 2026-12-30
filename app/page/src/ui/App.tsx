@@ -7,11 +7,13 @@ import { QUESTION, roomFor } from "../model/room";
 import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { useDrawn } from "./drawn";
 import { BranchButton } from "./Branch";
 import { lastInView } from "./FindInTalk";
 import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Diamond } from "./Agents";
+import { Inspector } from "./Inspector";
 import { JobList, JobsButton } from "./JobList";
 import { Loading } from "./Loading";
 import { ManageSheet } from "./ManageSheet";
@@ -46,7 +48,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   const look = useStore(looks).now;
   const server = useStore(desk.server);
   const isLight = useLight();
-  const [quits, setQuits] = useState<{ id: string; name: string }[] | null>(null);
+  const [quits, setQuits] = useState<{ working: { id: string; name: string }[]; running: string[] } | null>(null);
   const [isShut, setShut] = useState(false);
   const [isFinding, setFinding] = useState(false);
   const menu = useRef<Record<string, () => void>>({});
@@ -54,8 +56,11 @@ export function App({ desk, place, looks, shellAnswered }: {
   // The panel belongs to a conversation. It can open by itself, so what it moves is measured before it is drawn.
   const at = useSyncExternalStore(place.subscribe, () => place.conversation);
   const project = useSyncExternalStore(place.subscribe, () => place.project);
-  const hasPanel = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
-  const hasQuestion = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
+  const inspects = useSyncExternalStore(place.subscribe, () => !!place.inspector);
+  const isPanelOpen = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
+  const isSideOpen = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
+  // The inspector has the place of the conversation and of what is beside it, which are as they were after it.
+  const [hasPanel, hasQuestion] = [isPanelOpen && !inspects, isSideOpen && !inspects];
   const [isWide, setWide] = useState(false);
   const width = useSyncExternalStore(resized, () => window.innerWidth);
   const [column, setColumn] = useState(() => Number(localStorage.getItem("question")) || null);
@@ -82,6 +87,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   if (drawn.current.at === at && drawn.current.shape !== shape) before.current ??= places();
   drawn.current = { at, shape };
   const panelIs = (is: boolean, tab: Tab | null = null) => {
+    if (is) place.leaveInspector();
     place.conversation?.showPanel(is, tab);
     if (!is) setWide(false);
   };
@@ -95,8 +101,13 @@ export function App({ desk, place, looks, shellAnswered }: {
   const hasBegun = useRef(false);
 
   useEffect(() => {
+    if (desk.handed.length && (hasBegun.current || desk.first)) void place.startsOpened();
     if (!desk.isListed || desk.first || hasBegun.current) return;
     hasBegun.current = true;
+    if (desk.handed.length) void place.startsOpened().then((is) => is || begin());
+    else begin();
+  });
+  const begin = () => {
     const last = localStorage.getItem(LAST);
     const root = desk.lists.groups[0]?.root;
     // The first start leads to a session by itself.
@@ -106,15 +117,28 @@ export function App({ desk, place, looks, shellAnswered }: {
     else if (!isThere && root) place.new(root);
     if (!shellAnswered())
       place.conversation?.say(SILENT);
-  });
+  };
 
   useEffect(() => {
     const leave = () => void desk.leave().finally(() => desk.host.quit());
     const acts: Record<string, () => void> = {
-      new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(), back: () => place.move(-1),
-      forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
-      stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!place.conversation?.isPanelOpen),
+      new: () => place.newHere(), project: () => place.projects(true), folder: () => void place.chooseFolder(),
+      opened: () => {
+        // While the app starts, its window comes once there is something in it.
+        if (desk.isRead) desk.host.show();
+        void desk.readHanded();
+      },
+      back: () => place.move(-1), forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
+      stop: () => place.view?.stop(), sidebar: () => flipSide.current(), panel: () => panelIs(!!place.inspector || !place.conversation?.isPanelOpen), inspector: () => (place.inspector ? place.leaveInspector() : place.inspect()),
       changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
+      pulls: () => place.conversation?.repository.isShown && panelIs(true, "Pull requests"),
+      terminal: () => {
+        const at = place.conversation;
+        if (!at?.terminals) return;
+        const hasKeys = !!document.activeElement?.closest(".tpane");
+        panelIs(!(at.isPanelOpen && at.panelTab === "Terminal" && hasKeys), "Terminal");
+        if (!at.isPanelOpen) place.toField();
+      },
       annotate: () => {
         const browser = place.conversation?.browser;
         if (!browser?.canMark) return;
@@ -126,12 +150,15 @@ export function App({ desk, place, looks, shellAnswered }: {
       find: () => findText(place), "find-next": () => findNext(place, 1), "find-previous": () => findNext(place, -1),
       active: () => {
         desk.readSettings();
+        desk.readGitHub();
+        desk.readPulls();
         place.conversation?.changes.touch();
         place.conversation?.files.touch();
       },
       quit: () => {
         const { working } = desk;
-        if (working.length) setQuits(working);
+        const running = desk.running.map((it) => it.name);
+        if (working.length || running.length) setQuits({ working, running });
         else leave();
       },
     };
@@ -155,12 +182,24 @@ export function App({ desk, place, looks, shellAnswered }: {
     const close = (it: KeyboardEvent) => {
       if (it.key !== "Escape") return;
       const target = it.target as Element;
+      // There it belongs to the program that runs.
+      if (target.closest?.(".tscr")) return;
       // A dialog and a name that is being changed close themselves.
       if (document.querySelector("dialog[open]") || target.closest?.(".renm")) return;
       const veil = [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
       const { hall } = place;
       if (!veil && hall && !target.closest?.("nav")) {
         if (!hall.back()) place.move(-1);
+        it.preventDefault();
+        it.stopPropagation();
+        return;
+      }
+      const { inspector } = place;
+      if (!veil && inspector && !target.closest?.(".slot.side")) {
+        const { outer } = inspector;
+        if (inspector.back()) { /* It had something to close. */ }
+        else if (outer !== null) place.inspectAgent(outer);
+        else place.leaveInspector();
         it.preventDefault();
         it.stopPropagation();
         return;
@@ -176,7 +215,11 @@ export function App({ desk, place, looks, shellAnswered }: {
   }, []);
 
   const isStarting = !!desk.first && server.state.is !== "failed";
-  const isLoading = !isStarting && server.state.is !== "failed" && !(desk.isRead && (desk.isListed || desk.problem));
+  // A conversation comes a moment after the list of them.
+  const isThere = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at && (at.isNew || at.isLoaded));
+  const hasNone = !at && !desk.lists.groups.length;
+  // The tests know this wait by its length (0.7 s): change e2e/shell.ts with it.
+  useDrawn((isPainted) => desk.host.drawn(isPainted), !desk.isLoading && (isStarting || isThere || hasNone || !!desk.problem || server.state.is === "failed"), 700);
   const root = rootOf(look, isLight);
   return (
     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
@@ -186,18 +229,18 @@ export function App({ desk, place, looks, shellAnswered }: {
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
           {isStarting ? (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} /></div>
-          ) : isLoading ? <Loading /> : (
+          ) : desk.isLoading ? <Loading /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
                 <Sidebar desk={desk} place={place} hide={() => showSide(false)} search={() => setFinding(true)} />
               </div>
               <Main
                 desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => showSide(true)}
-                {...(at && !hasPanel ? { showPanel: () => panelIs(true) } : {})}
+                {...(at && !hasPanel && !inspects ? { showPanel: () => panelIs(true) } : {})}
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
+                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} look={JSON.stringify([isLight, look.mono, look.codeSize, look.zoom])} opensFormatted={look.markdown !== "source"}
                   showsIgnored={!!look.ignored} showIgnored={(is) => looks.set({ ignored: is || null })}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />
@@ -205,11 +248,11 @@ export function App({ desk, place, looks, shellAnswered }: {
             </div>
           )}
         </div>
-        {isFinding && !isStarting && !isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
+        {isFinding && !isStarting && !desk.isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
         <ManageSheet desk={desk} />
         {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
         {at && <UndoDialog key={keyOf(at)} at={at} />}
-        {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
+        {quits && <Quit {...quits} desk={desk} close={() => setQuits(null)} />}
       </div>
       </PlainSpaces.Provider>
     </OpenLink.Provider>
@@ -255,6 +298,12 @@ function findText(place: Place) {
     field?.select();
     return;
   }
+  if (place.inspector) {
+    const field = document.querySelector<HTMLInputElement>(".itb [data-find]");
+    field?.focus();
+    field?.select();
+    return;
+  }
   const inPanel = place.conversation;
   if (inPanel && isInFile(inPanel, !at || at.isBlank)) {
     // An editor has a selection of its own, and draws it itself.
@@ -286,7 +335,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
 }) {
   useStore(place);
   const at = place.conversation;
-  const { hall, view } = place;
+  const { hall, view, inspector } = place;
   const { state } = desk.server;
   useEffect(() => {
     if (at?.session && !at.isBlank) localStorage.setItem(LAST, at.session);
@@ -296,7 +345,15 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
       {state.is === "failed" ? (
         <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
       ) : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
-      : view && <Session key={keyOf(view)} at={view} desk={desk} place={place} />}
+      : view && (
+        <>
+          {/* It stays as it is behind the inspector, so that it is where it was after it. */}
+          <div style={inspector ? { display: "contents", visibility: "hidden" } : { display: "contents" }} inert={!!inspector}>
+            <Session key={keyOf(view)} at={view} desk={desk} place={place} />
+          </div>
+          {inspector && <Inspector key={`steps ${keyOf(inspector)}`} it={inspector} place={place} />}
+        </>
+      )}
       <Header {...{ desk, place, hasSide, show, ...(showPanel ? { showPanel } : {}) }} />
       {at && <JobList key={`jobs ${keyOf(at)}`} at={at} place={place} />}
     </main>
@@ -342,6 +399,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
       )}
       <span style={{ flex: 1 }} data-tauri-drag-region />
       {at && <JobsButton at={at} place={place} />}
+      {place.inspector && <button type="button" className="glass br" title="Back to the conversation  esc" onClick={() => place.leaveInspector()}>Done</button>}
       {showPanel && (
         <span className="glass cap topanel">
           <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
@@ -351,19 +409,29 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   );
 }
 
+/** A part of the way to what is in view, which goes back there. */
+interface Over { name: string; isAgent?: boolean; go: () => void }
+
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
   const [upAt, setUpAt] = useState<number | null>(null);
   const manage = useStore(desk.manage);
   // The name of an agent is not the owner's to give.
-  const id = at.isBlank || place.agent ? null : at.session;
+  const id = at.isBlank || place.agent || place.inspector ? null : at.session;
   const renames = id !== null && manage.renames?.id === id && manage.renames.at === "title";
   const space = desk.space(at.root);
   const session = at.title ?? "New session";
-  const { agent } = place;
-  const name = agent ? spelled(agent.title ?? "Agent") : session;
+  const { agent, inspector } = place;
+  useSyncExternalStore(inspector ? inspector.subscribe : nobody, () => inspector?.version);
+  const way = inspector?.way ?? [];
+  const isAgent = inspector ? way.length > 0 : !!agent;
+  const name = inspector ? spelled(way.at(-1)?.name ?? "Inspector") : agent ? spelled(agent.title ?? "Agent") : session;
   // Where it is in: the session, and the agents above the one that is shown.
-  const over = agent ? [{ id: null, name: session }, ...agent.above.map((it) => ({ id: it.id, name: spelled(it.label) }))] : [];
+  const over: Over[] = inspector ? [
+    { name: session, go: () => place.enter(null) },
+    ...(isAgent ? [{ name: "Inspector", go: () => place.inspectAgent("") }] : []),
+    ...way.slice(0, -1).map((it) => ({ name: spelled(it.name), isAgent: true, go: () => place.inspectAgent(inspector.keyOf(it.at)) })),
+  ] : agent ? [{ name: session, go: () => place.enter(null) }, ...agent.above.map((it) => ({ name: spelled(it.label), isAgent: true, go: () => place.enter(it.id) }))] : [];
   const middle = over.length > 1 ? "hide-m" : "";
   const branch = agent?.branch ?? at.branch;
   return (
@@ -374,9 +442,9 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           {desk.nameOf(at.root)}
         </button>
         <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
-        {over.map((it) => (
-          <Fragment key={it.id}>
-            <button type="button" className={`crumb cut ${middle}`} title={it.name} onClick={() => place.enter(it.id)}>{it.id && <Diamond />}{it.name}</button>
+        {over.map((it, n) => (
+          <Fragment key={n}>
+            <button type="button" className={`crumb cut ${middle}`} title={it.name} onClick={it.go}>{it.isAgent && <Diamond />}{it.name}</button>
             <span className={middle} style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
           </Fragment>
         ))}
@@ -389,7 +457,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
             <span className="show-m" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
           </>
         )}
-        {agent && <Diamond />}
+        {isAgent && <Diamond />}
         {renames ? (
           <span style={{ position: "relative", display: "flex", width: 280, minWidth: 0 }}>
             <NameField name={name} label="Name of the session" done={(next) => {
@@ -401,7 +469,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           </span>
         ) : (
           <h1
-            className="cut" title={id ? `${name}\nDouble-click to rename` : name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
+            className={inspector && !isAgent ? "" : "cut"} title={id ? `${name}\nDouble-click to rename` : name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
             {...(id ? { onDoubleClick: () => manage.rename(id, "title") } : {})}
           >
             {name}
@@ -419,12 +487,12 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           <div className="glass pop tl2 on" role="group" aria-label="Where this is" style={{ position: "absolute", top: 54, left: upAt, minWidth: 180, borderRadius: 16, padding: 6, zIndex: 4 }}>
             {over.map((it, n) => (
               <button
-                key={it.id} type="button" className="opt" style={{ paddingLeft: 10 + n * 14 }}
+                key={n} type="button" className="opt" style={{ paddingLeft: 10 + n * 14 }}
                 onClick={() => {
                   setUpAt(null);
-                  place.enter(it.id);
+                  it.go();
                 }}
-              >{it.id && <Diamond />}<span className="cut">{it.name}</span></button>
+              >{it.isAgent && <Diamond />}<span className="cut">{it.name}</span></button>
             ))}
           </div>
         </>
@@ -459,17 +527,37 @@ const Page = ({ title, text, act, press }: { title: string; text?: string | unde
 );
 
 /** What becomes of the sessions that work. Closing the app ends none by itself. */
-function Quit({ working, desk, close }: { working: { id: string; name: string }[]; desk: Desk; close: () => void }) {
+const NAMED = 5;
+const namesOf = (all: string[]) => (all.length > NAMED ? [...all.slice(0, NAMED), `and ${all.length - NAMED} more`] : all);
+
+function Quit({ working, running, desk, close }: {
+  working: { id: string; name: string }[]; desk: Desk; close: () => void;
+  /** What runs in terminals, which end with the app. */
+  running: string[];
+}) {
   const own = useRef<HTMLDialogElement>(null);
   const isOne = working.length === 1;
   useEffect(() => own.current?.showModal(), []);
   const leave = () => void desk.leave().finally(() => desk.host.quit());
-  const shown = working.slice(0, 5).map((it) => it.name);
-  if (working.length > 5) shown.push(`and ${working.length - 5} more`);
+  const names = (all: string[]) => namesOf(all).map((it, at) => <span key={at} className="cut" style={{ display: "block" }}>{it}</span>);
+  const inTerminals = `${running.length === 1 ? "A command" : `${running.length} commands`} in ${running.length === 1 ? "a terminal" : "your terminals"}`;
+  if (!working.length)
+    return (
+      <dialog ref={own} className="quit" onClose={close} aria-label="Quit">
+        <h2>{inTerminals} still {running.length === 1 ? "runs" : "run"}</h2>
+        <p>{names(running)}</p>
+        <div className="askb">
+          <button type="button" className="ch lt" autoFocus onClick={() => own.current?.close()}>Cancel</button>
+          <span style={{ flex: 1 }} />
+          <button type="button" className="ch go" onClick={leave}>Stop and Quit</button>
+        </div>
+      </dialog>
+    );
   return (
     <dialog ref={own} className="quit" onClose={close} aria-label="Quit">
       <h2>{isOne ? "A session is still working" : `${working.length} sessions are still working`}</h2>
-      <p>{shown.map((it, at) => <span key={at} className="cut" style={{ display: "block" }}>{it}</span>)}</p>
+      <p>{names(working.map((it) => it.name))}</p>
+      {running.length > 0 && <><p>{inTerminals} {running.length === 1 ? "stops" : "stop"} when the app quits:</p><p>{names(running)}</p></>}
       <div className="askb">
         <button type="button" className="ch lt" onClick={() => own.current?.close()}>Cancel</button>
         <span style={{ flex: 1 }} />

@@ -1,12 +1,15 @@
 import type * as Servo from "servo-protocol";
-import type { Attached } from "./attach";
+import { type Attached, isTerminal } from "./attach";
 import type { Content } from "./files";
 import { type Name, namesOf } from "./names";
 import { type Pictures, urlOf } from "./pictures";
+import { spelled } from "./seen";
 
 /** A file or a folder that a message names, which is shown by its icon and its name. */
 export interface Mention {
   isFolder: boolean;
+  /** Whether it is what a terminal showed. */
+  isTerminal?: boolean;
   /** From the folder of the session on, or absolute. What was copied has none. */
   path: string | null;
   lines: [first: number, last: number] | null;
@@ -35,10 +38,11 @@ export function placed(path: string, lines: [number, number] | null, isPart = fa
 
 /** What `it` is in the text, which has attached it. */
 export function mentionOf(it: Attached): Mention {
-  const { path, name, excerpt } = it;
-  const lines: Mention["lines"] = excerpt && it.is === "lines" ? [excerpt.first, excerpt.last] : null;
-  const own = { isFolder: it.is === "folder", path, lines, name, tip: placed(path ?? name, lines, !!excerpt?.part) };
+  const { path, name, excerpt, remark } = it;
+  const lines: Mention["lines"] = excerpt && it.is === "lines" ? [excerpt.first, excerpt.last] : remark ? [remark.first, remark.last] : null;
+  const own = { isFolder: it.is === "folder", path, lines, name, tip: placed(path ?? name, lines, !!excerpt?.part) + (remark ? `, from #${remark.pull}${remark.author ? `. ${spelled(remark.author)}: ${spelled(remark.text ?? "")}` : ""}` : "") };
   if (path !== null) return own;
+  if (it.shown !== undefined) return shownBy(it.tag.slice(1), it, it.shown);
   const read = async (): Promise<Content> => {
     const url = urlOf(it);
     return url ? { is: "picture", url, isLent: true } : { is: "words", text: "This file has no lines to show." };
@@ -46,12 +50,20 @@ export function mentionOf(it: Attached): Mention {
   return { ...own, held: { id: it, read } };
 }
 
+const shownBy = (name: string, id: object | string, text: string): Mention =>
+  ({ isFolder: false, isTerminal: true, path: null, lines: null, name, tip: "From a terminal", held: { id, read: async () => ({ is: "words", text }) } });
+
 /** What Servo keeps of a message. */
-type Kept = Pick<Servo.UserBlock, "files" | "attachments">;
+type Kept = Pick<Servo.UserBlock, "files" | "attachments"> & {
+  /** What went with it, by where it came from. */
+  beside?: ReadonlyMap<string, string>;
+};
 
 /** The same for `name` in a message that was sent. */
 function sentMention(name: Name, block: Kept, pictures: Pictures | undefined, used: Set<Servo.AttachedFile>): Mention | undefined {
   if (name.sign !== "@") return undefined;
+  const shown = isTerminal(name.path) && block.beside?.get(name.path);
+  if (typeof shown === "string") return shownBy(name.path, `${name.path} ${shown}`, shown);
   const is = (path: string) => path === name.path || path.endsWith(`/${name.path}`);
   const file = block.files?.find((it) => (!it.kind || it.kind === "file") && is(it.path));
   if (file) return { isFolder: false, path: file.path, lines: name.lines, name: baseOf(file.path), tip: placed(file.path, name.lines) };

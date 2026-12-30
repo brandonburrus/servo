@@ -437,10 +437,13 @@ impl http::Decoder for Reply {
                             let index = call
                                 .index
                                 .unwrap_or_else(|| u32::try_from(position).unwrap_or(u32::MAX));
+                            // Some endpoints repeat both as empty text with every piece of
+                            // the arguments, which takes nothing back.
+                            let named = call.function.as_ref().and_then(|f| f.name.clone());
                             out.push(ModelDelta::ToolCall {
                                 index,
-                                id: call.id.map(CallId::new),
-                                name: call.function.as_ref().and_then(|f| f.name.clone()),
+                                id: call.id.filter(|id| !id.is_empty()).map(CallId::new),
+                                name: named.filter(|name| !name.is_empty()),
                                 arguments: call.function.and_then(|f| f.arguments),
                                 opaque: None,
                             });
@@ -679,7 +682,7 @@ fn served_delta(served: ServedBy) -> Option<ModelDelta> {
 struct Envelope {
     #[serde(flatten)]
     served: WireServed,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     choices: Vec<Choice>,
     #[serde(default)]
     usage: Option<WireUsage>,
@@ -711,7 +714,7 @@ struct WireMessage {
     /// What the model said instead of answering. `null` on every reply that did.
     #[serde(default)]
     refusal: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     tool_calls: Vec<WireCall>,
     /// The deprecated single-call spelling. Read when `tool_calls` is empty.
     #[serde(default)]
@@ -728,7 +731,7 @@ struct WireCall {
 #[derive(Deserialize)]
 struct WireFunction {
     name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     arguments: String,
 }
 
@@ -745,7 +748,7 @@ struct WireFunctionCall {
 struct Chunk {
     #[serde(flatten)]
     served: WireServed,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     choices: Vec<ChunkChoice>,
     #[serde(default)]
     usage: Option<WireUsage>,
@@ -759,7 +762,7 @@ struct ChunkChoice {
     /// answer still streams it, so an absent index means the first.
     #[serde(default)]
     index: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     delta: ChunkDelta,
     #[serde(default)]
     finish_reason: Option<String>,
@@ -783,7 +786,7 @@ struct ChunkDelta {
     /// chunks of a reply that did not refuse.
     #[serde(default)]
     refusal: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     tool_calls: Vec<ChunkCall>,
     /// The deprecated single-call spelling, streamed a fragment at a time.
     #[serde(default)]
@@ -833,6 +836,16 @@ struct WireError {
     code: Option<String>,
     #[serde(default)]
     param: Option<String>,
+}
+
+/// What stands there, or nothing where the endpoint says `null`: some write one for every
+/// field that they have nothing to say in.
+fn or_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
 fn string_or_number<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
@@ -902,9 +915,9 @@ fn in_band_error(error: WireError) -> ProviderError {
 /// whole prompt, so the counts are carried as they came and never added to it.
 #[derive(Deserialize)]
 struct WireUsage {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     prompt_tokens: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     completion_tokens: u64,
     #[serde(default)]
     prompt_tokens_details: Option<PromptDetails>,
