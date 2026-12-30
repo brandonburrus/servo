@@ -21,6 +21,11 @@ Q, COMMA, W = 12, 43, 13
 SMALL = (64, 48)
 
 
+def presses() -> None:
+    print(f"[t] {time.time():.3f} the settings are asked for", flush=True)
+    key(COMMA, COMMAND)
+
+
 def shot() -> Image.Image:
     it = Quartz.CGWindowListCreateImage(Quartz.CGRectInfinite, Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID, Quartz.kCGWindowImageNominalResolution)
     wide, high = Quartz.CGImageGetWidth(it), Quartz.CGImageGetHeight(it)
@@ -48,6 +53,7 @@ class Film:
 
     def runs(self, seconds: float) -> None:
         began = time.monotonic()
+        self.began = time.time()
         while (now := time.monotonic() - began) < seconds:
             its = windows(self.pid)
             self.frames.append((now, its, shot()))
@@ -58,6 +64,7 @@ class Film:
             check(f"{what}: a window opens", False)
             return
         first = firsts[0]
+        print(f"[t] {self.began + self.frames[first][0]:.3f} seen: {what}", flush=True)
         number = next(iter(set(self.frames[-1][1]) - old), None)
         bounds = [its[number] for _, its, _ in self.frames if number in its]
         steps = [it for n, it in enumerate(bounds) if n == 0 or it != bounds[n - 1]]
@@ -111,6 +118,7 @@ def quits(app: App) -> None:
 
 def opens(app: Path, home: Path, env: dict, what: str) -> tuple[App, tuple]:
     film = Film()
+    print(f"[t] {time.time():.3f} {what}", flush=True)
     running = App(app, home, env)
     film.pid = running.process.pid
     film.runs(6)
@@ -181,7 +189,7 @@ def main() -> None:
     film = Film()
     film.pid = running.process.pid
     old = set(windows(film.pid))
-    threading.Timer(0.3, lambda: key(COMMA, COMMAND)).start()
+    threading.Timer(0.3, presses).start()
     film.runs(9)
     film.is_calm("the settings in dark", old)
     key(W, COMMAND)
@@ -189,7 +197,7 @@ def main() -> None:
     old = set(windows(running.process.pid))
     film = Film()
     film.pid = running.process.pid
-    threading.Timer(0.3, lambda: key(COMMA, COMMAND)).start()
+    threading.Timer(0.3, presses).start()
     film.runs(9)
     film.is_calm("the settings in dark again", old)
     key(W, COMMAND)
@@ -213,7 +221,7 @@ def main() -> None:
     film = Film()
     film.pid = running.process.pid
     old = set(windows(film.pid))
-    threading.Timer(0.3, lambda: key(COMMA, COMMAND)).start()
+    threading.Timer(0.3, presses).start()
     film.runs(9)
     film.is_calm("the settings in light", old)
     quits(running)

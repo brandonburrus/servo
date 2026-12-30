@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: 29856029fea892d0e3f09e5a7ec4c49f4e034a45c55648cd52fa790d2c65974b
+          ref: 58131481e9ab82af20b432c75663dc26b00521c1b06332b8d2a043402388edc7
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -51,14 +51,11 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-Quartz==13.1 pyobjc-framework-ApplicationServices==13.1 pillow==13.0.0
-      - name: Use its browser
-        run: PYTHONPATH=try/app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/test/app.py app/shell/target/release/bundle/macos/Servo.app
-      - name: Ask something beside the page
-        if: success() || failure()
-        run: PYTHONPATH=try/app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/try/question.py app/shell/target/release/bundle/macos/Servo.app
-      - name: Name a file at 125 percent
-        if: success() || failure()
-        run: PYTHONPATH=try/app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/try/mention.py app/shell/target/release/bundle/macos/Servo.app
       - name: Look at its windows
         if: success() || failure()
+        run: PYTHONPATH=try/app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/try/window.py app/shell/target/release/bundle/macos/Servo.app
+      - name: Look at them without rest for hidden pages
+        if: success() || failure()
+        env:
+          SERVO_TRY: "1"
         run: PYTHONPATH=try/app/shell/test "$RUNNER_TEMP/python/bin/python" try/app/shell/try/window.py app/shell/target/release/bundle/macos/Servo.app

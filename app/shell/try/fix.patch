@@ -1,76 +1,319 @@
-diff --git a/app/page/src/model/browser/tab.ts b/app/page/src/model/browser/tab.ts
-index 568556a0..c767ae11 100644
---- a/app/page/src/model/browser/tab.ts
-+++ b/app/page/src/model/browser/tab.ts
-@@ -494,9 +494,21 @@ export class Tab {
-     await Promise.all(origins.map((origin) => this.cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => {})));
+diff --git a/app/page/e2e/app.ts b/app/page/e2e/app.ts
+index cc7dbd0a..7695ddd9 100644
+--- a/app/page/e2e/app.ts
++++ b/app/page/e2e/app.ts
+@@ -97,6 +97,8 @@ export class App {
    }
+   /** Load the page anew, as when the app is opened again. `early` runs before the app shows anything. */
+   async again(early?: () => Promise<void>) {
++    // The app writes down what it keeps 0.3 s after a change, or when it quits, which it doesn't do here.
++    await wait(400);
+     await this.page.go("about:blank");
+     await this.host.close();
+     await this.host.gone;
+diff --git a/app/page/e2e/shell.ts b/app/page/e2e/shell.ts
+index 5760afb0..1c78201a 100644
+--- a/app/page/e2e/shell.ts
++++ b/app/page/e2e/shell.ts
+@@ -56,6 +56,8 @@ function inPage() {
+       },
+       unregisterCallback: (id: number) => calls.delete(id),
+       invoke: async (name: string, args: object) => {
++        // The window shows itself now, with what is in it.
++        if (name === "drawn") Object.assign(window, { opened: document.body.innerText });
+         const answer = await fetch("/invoke", { method: "POST", body: JSON.stringify({ name, args }) });
+         const it = (await answer.json()) as { is?: unknown; refused?: string };
+         if (it.refused !== undefined) throw it.refused;
+diff --git a/app/page/e2e/window.test.ts b/app/page/e2e/window.test.ts
+index aa5eebec..afa12881 100644
+--- a/app/page/e2e/window.test.ts
++++ b/app/page/e2e/window.test.ts
+@@ -4,6 +4,21 @@ import { covered } from "./level";
  
-+  /**
-+   * Take one picture after the other. For one of a part Chromium gives the page another size, and a second picture
-+   * that begins meanwhile would have that size, and leave the page with it.
-+   */
-+  private shoot(how: object): Promise<{ data: string }> {
-+    const { cdp } = this;
-+    const next = this.shooting.then(() => cdp.send("Page.captureScreenshot", how)) as Promise<{ data: string }>;
-+    this.shooting = next.catch(() => {});
-+    return next;
-+  }
-+  private shooting: Promise<unknown> = Promise.resolve();
+ const SIDEBAR = 'nav[aria-label="Sessions"] [data-id]';
+ 
++test("a window opens with what is in it", () =>
++  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
++    const opened = async (it: typeof app) => {
++      await it.until("it is open", () => "opened" in window);
++      return it.page.run(() => (window as never as { opened: string }).opened);
++    };
++    expect(await opened(app)).toContain("New session in");
++    await app.send("Hi");
++    await app.says("Hello.");
++    await app.again();
++    const again = await opened(app);
++    for (const part of ["The title", "Hello."]) expect(again).toContain(part);
++    expect(await opened(await app.settings())).toMatch(/General[^]*Models/);
++  }));
 +
-   /** The page as it looks now. */
-   async picture(): Promise<Blob> {
--    const got = await this.orDialog(this.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }));
-+    const got = await this.orDialog(this.shoot({ format: "jpeg", quality: 80 }));
-     if (!got) throw new Failed("A dialog of the page is open.");
-     return new Blob([bytesOf(got.data)], { type: "image/jpeg" });
+ for (const panel of [false, true]) {
+   test(`every button in view can be clicked, at each size of the window${panel ? " with the panel" : ""}`, () =>
+     inApp({ replies: [{ run: ["echo hello"] }, { text: "Hello." }], files: { "a.md": "# A\n" } }, async (app) => {
+diff --git a/app/page/src/main.tsx b/app/page/src/main.tsx
+index defae0ac..bb7e7cda 100644
+--- a/app/page/src/main.tsx
++++ b/app/page/src/main.tsx
+@@ -1,4 +1,3 @@
+-import { type ReactNode, useLayoutEffect } from "react";
+ import { createRoot } from "react-dom/client";
+ import "./design/window.css";
+ import "./design/app.css";
+@@ -27,20 +26,15 @@ host.fills((isFull) => document.documentElement.classList.toggle("full", isFull)
+ const looks = new Looks(host);
+ await looks.start();
+ const root = createRoot(document.getElementById("root")!);
+-/** A window appears with what is in it, and not before. */
+-function Drawn({ children }: { children: ReactNode }) {
+-  useLayoutEffect(() => host.drawn(), []);
+-  return children;
+-}
+ // The window of the settings is the same page, asked for them.
+ const page = new URLSearchParams(location.search).get("settings");
+ if (page !== null) {
+   const settings = new Settings(host);
+-  root.render(<Drawn><SettingsWindow settings={settings} looks={looks} first={page} /></Drawn>);
++  root.render(<SettingsWindow settings={settings} looks={looks} first={page} />);
+   void settings.start();
+ } else {
+   const desk = new Desk(host);
+   const place = new Place(desk);
+-  root.render(<Drawn><App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} /></Drawn>);
++  root.render(<App desk={desk} place={place} looks={looks} shellAnswered={() => host.shellAnswered ?? true} />);
+   void desk.start();
+ }
+diff --git a/app/page/src/model/desk.ts b/app/page/src/model/desk.ts
+index 15870e5f..9e17447c 100644
+--- a/app/page/src/model/desk.ts
++++ b/app/page/src/model/desk.ts
+@@ -86,6 +86,11 @@ export class Desk extends Store implements Listener {
+     this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
    }
-@@ -529,12 +541,11 @@ export class Tab {
  
-   /** A picture of a part of the page as it is, and where the fields in it are that only the owner may see. */
-   async cutOut(box: Box): Promise<{ data: string; covers: Box[] }> {
--    const { cdp } = this;
-     await this.peek("pinsShown", false);
-     try {
-       for (let tries = 0; tries < 3; tries += 1) {
-         const before = await this.secretPlaces();
--        const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
-+        const { data } = await this.shoot({ format: "png", clip: { ...box, scale: 1 }, captureBeyondViewport: true });
-         const covers = await this.secretPlaces();
-         if (JSON.stringify(before) === JSON.stringify(covers)) return { data, covers: covers.map((it) => ({ ...it, x: it.x - box.x, y: it.y - box.y })) };
-       }
-diff --git a/app/page/src/ui/Web.tsx b/app/page/src/ui/Web.tsx
-index 5680aeff..5279a9e3 100644
---- a/app/page/src/ui/Web.tsx
-+++ b/app/page/src/ui/Web.tsx
-@@ -14,7 +14,7 @@ import { MenuItem, useMenuKeys } from "./RowMenu";
- /** So long after something happened the place of the page can still move, as when the panel slides. */
- const MOVES_FOR = 500;
- /** What covers the page waits at most so long for a picture of it. A large page needs a while. */
--const PICTURE_WITHIN = 1000;
-+const PICTURE_WITHIN = 2000;
- /** So long after its place was given back the page is surely there. */
- const BACK_WITHIN = 250;
- /** Far from any window. A view that is hidden instead can't be drawn. */
-@@ -167,8 +167,11 @@ function barOf(at: Conversation, browser: Browser, leaf: Leaf | null): Said | nu
-   return null;
++  /** Whether there is nothing to show yet: no sessions, no first start, and no reason why. */
++  get isLoading() {
++    return !this.first && this.server.state.is !== "failed" && !(this.isRead && (this.isListed || this.problem));
++  }
++
+   async start() {
+     const read = async <T>(file: StoreFile, or: T): Promise<T> => {
+       try {
+diff --git a/app/page/src/ui/App.tsx b/app/page/src/ui/App.tsx
+index 482d2f5d..98cff74a 100644
+--- a/app/page/src/ui/App.tsx
++++ b/app/page/src/ui/App.tsx
+@@ -7,6 +7,7 @@ import { QUESTION, roomFor } from "../model/room";
+ import { SILENT } from "../model/server";
+ import { spelled } from "../model/seen";
+ import { useStore } from "../model/store";
++import { useDrawn } from "./drawn";
+ import { BranchButton } from "./Branch";
+ import { lastInView } from "./FindInTalk";
+ import { Hall } from "./Hall";
+@@ -176,7 +177,10 @@ export function App({ desk, place, looks, shellAnswered }: {
+   }, []);
+ 
+   const isStarting = !!desk.first && server.state.is !== "failed";
+-  const isLoading = !isStarting && server.state.is !== "failed" && !(desk.isRead && (desk.isListed || desk.problem));
++  // A conversation comes a moment after the list of them.
++  const isThere = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at && (at.isNew || at.isLoaded));
++  const hasNone = !at && !desk.lists.groups.length;
++  useDrawn(() => desk.host.drawn(), !desk.isLoading && (isStarting || isThere || hasNone || !!desk.problem || server.state.is === "failed"), 700);
+   const root = rootOf(look, isLight);
+   return (
+     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
+@@ -186,7 +190,7 @@ export function App({ desk, place, looks, shellAnswered }: {
+           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
+           {isStarting ? (
+             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} /></div>
+-          ) : isLoading ? <Loading /> : (
++          ) : desk.isLoading ? <Loading /> : (
+             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
+               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
+                 <Sidebar desk={desk} place={place} hide={() => showSide(false)} search={() => setFinding(true)} />
+@@ -204,7 +208,7 @@ export function App({ desk, place, looks, shellAnswered }: {
+             </div>
+           )}
+         </div>
+-        {isFinding && !isStarting && !isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
++        {isFinding && !isStarting && !desk.isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
+         <ManageSheet desk={desk} />
+         {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
+         {at && <UndoDialog key={keyOf(at)} at={at} />}
+diff --git a/app/page/src/ui/Settings.tsx b/app/page/src/ui/Settings.tsx
+index 1c0c31bf..fabc0c83 100644
+--- a/app/page/src/ui/Settings.tsx
++++ b/app/page/src/ui/Settings.tsx
+@@ -4,6 +4,7 @@ import { type Adding, type Choice, type Control, type Group, type Listed, type N
+ import { linesOf, wantsSearch } from "../model/listing";
+ import type { Settings } from "../model/settings";
+ import { useStore } from "../model/store";
++import { useDrawn } from "./drawn";
+ import { useLight } from "./App";
+ import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
+ import { ProviderForm } from "./ProviderForm";
+@@ -58,6 +59,7 @@ export function SettingsWindow({ settings, looks, first }: { settings: Settings;
+   const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
+   const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
+   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
++  useDrawn(() => settings.host.drawn(), settings.isRead || !!problem, 400);
+   // How the app looks is known before anything is drawn.
+   const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");
+ 
+diff --git a/app/page/src/ui/drawn.ts b/app/page/src/ui/drawn.ts
+new file mode 100644
+index 00000000..33183503
+--- /dev/null
++++ b/app/page/src/ui/drawn.ts
+@@ -0,0 +1,16 @@
++import { useEffect, useLayoutEffect, useRef, useState } from "react";
++
++/** Have the window appear once `isIn` says that what it shows is there, or after so many milliseconds with a sign that it loads. */
++export function useDrawn(tell: () => void, isIn: boolean, waits: number) {
++  const [isLate, setLate] = useState(false);
++  const isOpen = useRef(false);
++  useEffect(() => {
++    const timer = setTimeout(() => setLate(true), waits);
++    return () => clearTimeout(timer);
++  }, []);
++  useLayoutEffect(() => {
++    if (isOpen.current || !(isIn || isLate)) return;
++    isOpen.current = true;
++    tell();
++  });
++}
+diff --git a/app/shell/src/commands.rs b/app/shell/src/commands.rs
+index 32198e1f..e87db06a 100644
+--- a/app/shell/src/commands.rs
++++ b/app/shell/src/commands.rs
+@@ -202,7 +202,8 @@ fn open(arguments: &[&str]) -> Answer<()> {
  }
  
-+/** What a picture takes from its frame to the screen, since WebKit draws it in a process of its own, in milliseconds. */
-+const PAINTS_FOR = 60;
-+
- /** Once what was drawn last is on the screen. */
--const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(then));
-+const afterPaint = (then: () => void) => requestAnimationFrame(() => requestAnimationFrame(() => window.setTimeout(then, PAINTS_FOR)));
+ #[tauri::command]
+-pub async fn look(look: State<'_, Mutex<Look>>) -> Answer<Look> {
++pub async fn look(window: WebviewWindow, look: State<'_, Mutex<Look>>) -> Answer<Look> {
++    look::tells(&format!("{} asks for the look", window.label()));
+     Ok(look.lock().map_err(|error| error.to_string())?.clone())
+ }
  
- /**
-  * The place of the page. Its view lies over the app, so while something else is to be seen there a picture of
-@@ -218,7 +221,7 @@ function Page({ at, browser, leaf, isInView, tool }: { at: Conversation; browser
-         if (mine !== turn) return it.close();
-         setPicture(it);
-         afterPaint(away);
--      }, () => {});
-+      }, away);
-     };
-     const comes = () => {
-       is = "here";
+@@ -277,6 +278,7 @@ pub async fn show(app: AppHandle) {
+ /// The page has drawn something, so its window can be seen.
+ #[tauri::command]
+ pub async fn drawn(window: WebviewWindow) -> Answer<()> {
++    look::tells(&format!("{} has drawn", window.label()));
+     look::open(&window).map_err(|error| error.to_string())
+ }
+ 
+diff --git a/app/shell/src/look.rs b/app/shell/src/look.rs
+index 701b7ea2..2a5a8220 100644
+--- a/app/shell/src/look.rs
++++ b/app/shell/src/look.rs
+@@ -39,8 +39,20 @@ const LEAST_BLUR: f64 = 0.06;
+ /// How far the windows can be zoomed. The page has the steps between.
+ const ZOOM: (f64, f64) = (0.75, 2.0);
+ 
+-/// How long a window waits for its page to draw.
+-const DRAWS: Duration = Duration::from_secs(2);
++/// How long a window waits for its page to draw. The page itself opens it sooner, also when it has nothing yet.
++/// This is for one that never does.
++const DRAWS: Duration = Duration::from_secs(5);
++
++/// Only for the try: when something happened.
++pub fn tells(what: &str) {
++    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
++    eprintln!("[t] {:.3} {what}", now.as_secs_f64());
++}
++
++fn policy() -> tauri::utils::config::BackgroundThrottlingPolicy {
++    use tauri::utils::config::BackgroundThrottlingPolicy as It;
++    if std::env::var_os("SERVO_TRY").is_some() { It::Disabled } else { It::Suspend }
++}
+ 
+ /// The names of the windows.
+ pub const MAIN: &str = "main";
+@@ -258,6 +270,7 @@ fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
+ }
+ 
+ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
++    tells("main is made");
+     let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
+         .title(TITLE)
+         .inner_size(1080.0, 760.0)
+@@ -267,6 +280,8 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+         .traffic_light_position(BUTTONS)
+         .transparent(true)
+         .visible(false)
++        .background_throttling(policy())
++        .on_page_load(|window, it| tells(&format!("{} page {:?}", window.label(), it.event())))
+         // The page is its own and never leaves for another one.
+         .on_navigation(|url| url.scheme() == "tauri")
+         .build()?;
+@@ -284,7 +299,9 @@ fn main_window(main: MainThreadMarker) -> Option<Retained<NSWindow>> {
+ pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
+     if window.label() != MAIN {
+         if !window.is_visible()? {
++            tells("settings show");
+             window.show()?;
++            tells("settings are shown");
+             window.set_focus()?;
+         }
+         return Ok(());
+@@ -310,8 +327,10 @@ pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
+ /// A page that fails to draw must not leave its window hidden.
+ fn open_anyway(window: &WebviewWindow) {
+     let window = window.clone();
++    tells(&format!("{} was made", window.label()));
+     std::thread::spawn(move || {
+         std::thread::sleep(DRAWS);
++        tells(&format!("{} waited long enough", window.label()));
+         let _ = open(&window);
+     });
+ }
+@@ -341,6 +360,7 @@ pub fn remember(app: &AppHandle) -> tauri::Result<()> {
+ /// Bring the main window to the front, also when it was closed.
+ pub fn front(app: &AppHandle) {
+     if let Some(window) = app.get_webview_window(MAIN) {
++        tells("main shows");
+         let _ = window.unminimize();
+         let _ = window.show();
+         let _ = window.set_focus();
+@@ -356,6 +376,7 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
+         window.unminimize()?;
+         return window.set_focus();
+     }
++    tells("settings are made");
+     let window = WebviewWindowBuilder::new(
+         app,
+         SETTINGS,
+@@ -372,6 +393,8 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
+     .traffic_light_position(BUTTONS)
+     .transparent(true)
+     .visible(false)
++        .background_throttling(policy())
++        .on_page_load(|window, it| tells(&format!("{} page {:?}", window.label(), it.event())))
+     .on_navigation(|url| url.scheme() == "tauri")
+     .build()?;
+     corners(app)?;
+diff --git a/spec/log/2026-12-30-mac-app-windows-open.md b/spec/log/2026-12-30-mac-app-windows-open.md
+index be2634d5..320903dc 100644
+--- a/spec/log/2026-12-30-mac-app-windows-open.md
++++ b/spec/log/2026-12-30-mac-app-windows-open.md
+@@ -3,3 +3,4 @@ type: Log Entry
+ ---
+ 
+ - In the [Mac app](../tech/mac-app.md), the main window opens as large as the screen lets it be, or as the owner left it. Every window appears with what is in it, and the settings show the shape of their page while they load.
++- A window waits a moment for its content, so that it does not open empty: the main one for the sessions and the conversation, for 0.7 s at most, and the settings for 0.4 s at most.
+diff --git a/spec/tech/mac-app.md b/spec/tech/mac-app.md
+index f5ffc503..1107c926 100644
+--- a/spec/tech/mac-app.md
++++ b/spec/tech/mac-app.md
+@@ -107,7 +107,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
+   [session's budget](#cost-and-budget).
+ - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
+   where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
+-- **A window appears with something in it.** Until Servo has answered, the settings show the shape of their page.
++- **A window appears with something in it.** The main one waits up to 0.7 s for its sessions and conversation, and then shows the logo. The settings wait up to
++  0.4 s, and then show the shape of their page. One whose page never draws appears after 5 s.
+ - **Closing a window stops nothing.** Quitting while sessions work names them and asks: `Leave them
+   working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
+   terminal is always left. Logging out and restarting for an update leave everything without asking.
