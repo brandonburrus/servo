@@ -142,7 +142,7 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
   },
   customize: {
     label: 'Customize',
-    icon: 'sliders-horizontal',
+    icon: 'pencil-ruler',
     description: 'Shape Servo with skills, agents, hooks, and themes.',
     tone: 'accent',
     groups: [
