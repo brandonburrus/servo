@@ -1,9 +1,9 @@
 version: "3"
 
 includes:
-  evals:
-    taskfile: ./evals/benchmark/Taskfile.yml
-    dir: ./evals/benchmark
+  quality:
+    taskfile: ./quality/Taskfile.yml
+    dir: ./quality
 
 vars:
   RUST_VERSION: "1.94.0"
@@ -48,7 +48,7 @@ tasks:
         silent: true
       - cmd: 'command -v zig >/dev/null || echo "note: zig is not installed; run brew install zig before task build:musl"'
         silent: true
-      - task: evals:sync
+      - task: quality:sync
 
   fmt:
     desc: Format the workspace
@@ -451,8 +451,8 @@ tasks:
       - python3 -m unittest discover -s scripts/tests
       - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests action
       - uv run --no-project --with {{.RUFF}} ruff format --check scripts scripts/tests action
-      - task: evals:lint
-      - task: evals:test
+      - task: quality:lint
+      - task: quality:test
 
   docs:dev:
     desc: Run the documentation site dev server
