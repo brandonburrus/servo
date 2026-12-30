@@ -179,7 +179,13 @@ export class Shell {
       }
       if (pathname === "/invoke") {
         const parts: Buffer[] = [];
-        for await (const it of request) parts.push(it as Buffer);
+        try {
+          for await (const it of request) parts.push(it as Buffer);
+        } catch (error) {
+          // A page that is left or closed while it asks sends only a part, and nobody waits for the answer.
+          if (request.aborted) return;
+          throw error;
+        }
         const { name, args } = JSON.parse(String(Buffer.concat(parts)));
         response.setHeader("Content-Type", "application/json");
         try {
