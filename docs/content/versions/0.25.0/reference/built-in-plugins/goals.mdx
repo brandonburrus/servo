@@ -1,0 +1,103 @@
+---
+title: Goals
+description: "The goals built-in plugin: turns that Servo starts until a goal is met, how that is judged, and where it stops."
+order: 31
+---
+
+`goals` adds [`/goal`](/reference/slash-commands/goal/) and the `goal` command, with which the model says that a goal
+is met or that it needs you. Between the two it starts the session's next turn whenever one ends too early.
+
+Only you can set, change, pause, or end a goal. `servo run` and the sessions of agents have none.
+
+## Settings
+
+Only your user config can hold these. They say what Servo may spend while you are away.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `goals.limits.cost` | number | `5` | What a goal may cost, its agents included, in US dollars. |
+| `goals.limits.turns` | integer | `50` | How many turns Servo starts for it. |
+
+```jsonc title="~/.servo/config.json"
+{
+  "goals": { "limits": { "cost": 10, "turns": 30 } }
+}
+```
+
+They are the defaults for a new goal. The [form](/reference/slash-commands/goal/#the-form) sets others for one goal.
+
+## The `goal` command
+
+The model runs these in `bash`. It reads about them with the message that sets a goal, so a session without one
+spends no tokens on them.
+
+```text
+goal show
+goal done EVIDENCE
+goal blocked QUESTION
+```
+
+| Form | What it does |
+|---|---|
+| `goal show` | Prints the goal, what is still missing, and how much of the limits is used. |
+| `goal done EVIDENCE` | Claims that the goal is met. Servo looks at that. |
+| `goal blocked QUESTION` | Asks you. Your next message goes on with the goal. |
+
+It exits with 0 on success, 2 for bad usage, and 1 when the goal is not met and for anything else.
+
+## How a claim is judged
+
+1. If the goal has a check, Servo runs it. When it fails, the goal is not met, and the model reads the end of the output.
+2. The [`summarizer` model](/reference/configuration/models/), or the default model when there is none, compares the goal with what Servo recorded.
+
+| It reads | From |
+|---|---|
+| The goal | You |
+| The claim | The model that did the work |
+| The commands since the goal was set, how each ended, and the end of its output | Servo |
+| The files that changed since then | Git, when the project uses it |
+
+It does not read the conversation. What it can't see shown counts as missing. Commands that only an agent ran are not in the
+list, so the session has to run the proof itself.
+
+The judge catches a model that stops early or claims what it did not look at. The same model also writes your
+files and tests, so a check that you wrote is the stronger proof.
+
+## When the next turn starts
+
+A turn that ends without `goal done` or `goal blocked` is followed by another one, unless something else will start a turn:
+a background job or an agent that ends, a running [workflow](/reference/built-in-plugins/workflows/), a [`wake`](/reference/built-in-plugins/jobs/), or a message in the queue. The goal then waits,
+without a request to the model.
+
+Turns that Servo starts are ordinary turns, under the session's [permissions](/docs/use/permissions/),
+[sandbox](/docs/use/sandbox/), and [budget](/docs/use/budgets/).
+
+## When it stops
+
+| Reason | State |
+|---|---|
+| The model asks you something with `goal blocked` | `Needs input` |
+| Two turns in a row that Servo started ran no command | `Needs input` |
+| The model claimed three times in a row that it is done, and it was not | `Needs input` |
+| It reached a limit | `Needs input`, with a question |
+| You paused it or interrupted a turn | `Paused` |
+| A turn failed, or something else stopped it | `Paused` |
+| The judge can't be asked | `Paused` |
+| The session was closed | `Paused` |
+
+The cost covers everything the session spends while the goal is open, your own turns and the judge included. It is
+looked at before each request, so the last request can go a little over the limit. A model without a known price has
+only the limit of turns.
+
+You are [notified](/reference/configuration/terminal/#notifications) when a goal needs input. A goal that is worked on keeps a
+[session you left](/docs/use/detach/) running.
+
+## Turning it off
+
+Setting `goals.disabled` to `true` in your config removes `/goal` and the `goal` command.
+
+## Related
+
+- [Goals](/docs/use/goals/)
+- [`/goal`](/reference/slash-commands/goal/)
+- [Jobs](/reference/built-in-plugins/jobs/)

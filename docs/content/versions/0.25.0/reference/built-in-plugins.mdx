@@ -1,0 +1,192 @@
+---
+title: Harness Built-ins
+description: "The plugins compiled into the default Servo binary, their load order, and their configuration blocks."
+order: 30
+---
+
+Servo ships its core behavior as plugins. The default build links twenty-six:
+`core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
+`agents`, `btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
+`workflows`, `memory`, `github`, `auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`,
+`reviewer`, and `automations`. A build can leave out the terminal interface, and another
+surface can link its own frontend in its place.
+
+## Load order
+
+Plugins register in this fixed order, so contributions that do not set an
+explicit priority arrive predictably:
+
+1. `core`
+2. `secrets`
+3. `copilot`
+4. `context`
+5. `compaction`
+6. `worktree`
+7. `checkpoints`
+8. `jobs`
+9. `agents`
+10. `btw`
+11. `voice` (when the `voice` feature is enabled; default builds enable it)
+12. `tui` (when the `tui` feature is enabled; default builds enable it)
+13. `commands`
+14. `sandbox` (its `macos` executor is available only on macOS)
+15. `context_files`
+16. `skills`
+17. `workflows`
+18. `memory`
+19. `github`
+20. `auto_merge`
+21. `goals`
+22. `mcp`
+23. `budgeting`
+24. `hooks`
+25. `reviewer`
+26. `automations`
+
+Test builds can also link the `fixtures` plugin. It is not part of a released
+binary.
+
+## Required and optional plugins
+
+Only `core` is required. Setting `core.disabled` is an error, because Servo cannot start a
+session without the agent loop.
+
+To turn any other plugin off, set `<plugin>.disabled` to `true`:
+
+| Plugin | What goes away |
+|---|---|
+| [`secrets`](/reference/built-in-plugins/secrets/) | Keychain storage and lookup, `servo secret` operations, and redaction. A provider that needs a keychain key fails on first use. |
+| [`copilot`](/reference/built-in-plugins/copilot/) | The `copilot` provider API. A session on a GitHub Copilot model cannot start. |
+| [`context`](/reference/built-in-plugins/context/) | The `context` command, the tool-result meter, and the `core.edits` policy. `compaction` still applies edits while it is on. With both off, the model is sent the whole transcript. |
+| [`compaction`](/reference/built-in-plugins/compaction/) | `/compact` and automatic compaction. The session never compacts. |
+| [`worktree`](/reference/built-in-plugins/worktree/) | `/worktree`, `/branch`, and the uncommitted and branch views of `/diff`. `--worktree` is refused, and `worktree.auto` has no effect. |
+| [`checkpoints`](/reference/built-in-plugins/checkpoints/) | `/undo`, and the last turn and session views of `/diff`. No restore points are recorded. |
+| [`jobs`](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, and the jobs hooks and metadata. Servo still supervises background jobs and stops them when the session ends, and a resume still reconciles their guards. |
+| [`agents`](/reference/built-in-plugins/agents/) | The `agent` command, the text form of `/agents`, and definition files. No agent can be started, and `servo run --agent` is refused. The `/agents` screen still lists the agents a session has. |
+| [`btw`](/reference/built-in-plugins/btw/) | `/btw`. |
+| [`reviewer`](/reference/built-in-plugins/reviewer/) | The reviewer of the `auto` permission mode. Starting in that mode or switching to it is an error, and the default mode is `all`. |
+| [`voice`](/reference/built-in-plugins/voice/) | `/voice`, and the `dictate` key does nothing. Downloads stay until you run `servo voice rm`. |
+| [`tui`](/reference/built-in-plugins/tui/) | The interactive terminal, and the slash commands that act on it, such as `/theme`. `servo run` still works. |
+| [`commands`](/reference/built-in-plugins/commands/) | The slash commands that act on the session, such as `/model`, `/config`, and `/reload`. |
+| [`sandbox`](/reference/built-in-plugins/sandbox/) | The `macos` executor, which confines commands on macOS. |
+| [`context_files`](/reference/built-in-plugins/context-files/) | Repository context files and rule files, in the prompt and in command output. |
+| [`skills`](/reference/built-in-plugins/skills/) | The `skill` command, the skills in the prompt, and the slash command of each skill. `servo skill` reports the plugin off. |
+| [`workflows`](/reference/built-in-plugins/workflows/) | The `workflow` command, `/workflows`, and the slash command of each workflow. `servo workflow` reports the plugin off. |
+| [`memory`](/reference/built-in-plugins/memory/) | The `memory` command, the notes a session starts with, and `/memory`. `servo memory` reports the plugin off. The notes stay on disk. |
+| [`github`](/reference/built-in-plugins/github/) | Issues and pull requests in a prompt. A `#` is an ordinary character, and Servo no longer runs `gh`. `/auto-merge` can start nothing. |
+| [`auto_merge`](/reference/built-in-plugins/auto-merge/) | `/auto-merge`, and the pull requests under the prompt. |
+| [`goals`](/reference/built-in-plugins/goals/) | `/goal`, and the `goal` command. A goal that is open is not worked on. |
+| [`mcp`](/reference/built-in-plugins/mcp/) | The `mcp-<server>` commands, the lifecycle hooks, and `/mcp`. No MCP server starts. `servo mcp` still works, because it edits configuration. |
+| [`budgeting`](/reference/built-in-plugins/budgeting/) | Limits and `servo usage`, which reports the plugin off. |
+| [`hooks`](/reference/built-in-plugins/hooks/) | The handlers in `hooks.handlers`, and `hook.completed` events. Hooks of Rust plugins stay active. |
+| [`automations`](/reference/built-in-plugins/automations/) | The `automation` command, `/automation`, and `servo automation`. No automation starts. |
+
+Two of them need another step:
+
+- **`sandbox`:** on macOS, also set `sandbox.mode` to `none`. The mode defaults to `macos`
+  there, and startup fails when no plugin provides it.
+- **`commands`:** `/plugin` goes away too, so turn the plugin back on with
+  `servo plugin enable commands`.
+
+`budgeting` never stops a session until you set a limit, so you do not have to turn it off
+to run without one.
+
+A build can also leave `tui` out by compiling without the `tui` feature. It still starts and
+runs `servo run`, with no interactive terminal.
+
+## Configuration blocks
+
+Each plugin has a top-level block in `config.json`, keyed by its ID. Two keys work in the
+block of any plugin you can turn off, and only your user config can set them:
+
+| Key | Meaning |
+|---|---|
+| `disabled` | `true` turns the plugin off. |
+| `hook_timeout_s` | The seconds one of its hooks may run before it is switched off for the session. |
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": { "disabled": true }
+}
+```
+
+These plugins have settings of their own. Any other key in their blocks is an error:
+
+| Plugin | Settings |
+|---|---|
+| [`compaction`](/reference/configuration/plugin-settings/#compaction) | `auto`, `auto_threshold_percent`, `strategy` |
+| [`worktree`](/reference/configuration/plugin-settings/#worktree) | `root`, `auto`, `default_prefix`, `snapshots` |
+| [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints) | `max_history`, `max_file_size`, `exclude` |
+| [`jobs`](/reference/configuration/plugin-settings/#jobs) | `max_log_bytes` |
+| [`agents`](/reference/configuration/plugin-settings/#agents) | `max_depth`, `caution_at`, `max_running`, `limits`, `models`, `allow_unenforced_read_only`, `global_dirs`, `project_dirs` |
+| [`voice`](/reference/configuration/plugin-settings/#voice) | `language`, `record`, `max_recording_s` |
+| [`context_files`](/reference/configuration/plugin-settings/#context_files) | `files`, `read_nested`, `max_context_read_tokens`, `max_context_read_lines`, `rule_files`, `instruction_files` |
+| [`skills`](/reference/built-in-plugins/skills/#configuration) | `global_dirs`, `project_dirs` |
+| [`memory`](/reference/configuration/plugin-settings/#memory) | `approve` |
+| [`github`](/reference/configuration/plugin-settings/#github) | `repo`, `include_body` |
+| [`auto_merge`](/reference/configuration/plugin-settings/#auto_merge) | `conflicts`, `ci`, `comments`, `resolve`, `reply`, `merge`, `limits` |
+| [`goals`](/reference/configuration/plugin-settings/#goals) | `limits` |
+| [`mcp`](/reference/configuration/plugin-settings/#mcp) | `servers` |
+| [`budgeting`](/reference/configuration/plugin-settings/#budgeting) | `limits`, `predictive_stopping` |
+| [`hooks`](/reference/configuration/plugin-settings/#hooks) | `handlers` |
+| [`automations`](/reference/configuration/plugin-settings/#automations) | `day_cost` |
+
+The rest have none:
+
+- **`secrets`, `copilot`, `context`, `btw`, `reviewer`, `commands`, and
+  `workflows`** refuse any other
+  key.
+- **`tui` and `sandbox`** share their block with Servo itself, which reads the
+  [terminal](/reference/configuration/terminal/#tui) and
+  [sandbox](/reference/configuration/sandbox-and-permissions/#sandbox) settings in it.
+- **`core`** is set through top-level keys such as `bash` and `providers`. See
+  [Configuration](/reference/configuration/).
+
+## Built-in plugin pages
+
+| Plugin | Role |
+|---|---|
+| [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, owner-only `ask-user` command, `chat_completions`, `messages`, `responses`, `generate_content`, `interactions`, and `systemone` provider factories, `none` executor factory, `identity` context policy, prompt blocks |
+| [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, the slash commands that act on it, display settings |
+| [Commands](/reference/built-in-plugins/commands/) | The slash commands that act on the session, such as `/model`, `/fork`, `/config`, and `/reload` |
+| [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
+| [Workflows](/reference/built-in-plugins/workflows/) | Runs plans of agents and commands: the `workflow` command, `/workflows`, and a slash command per workflow |
+| [Memory](/reference/built-in-plugins/memory/) | Short notes that outlast a session: the `memory` command, the list a session starts with, `/memory`, and `servo memory` |
+| [GitHub](/reference/built-in-plugins/github/) | Issues and pull requests named with `#` in a prompt, read through `gh` |
+| [Auto-Merge](/reference/built-in-plugins/auto-merge/) | Follows pull requests of the session: has the model look after them, and merges as you allowed; `/auto-merge` |
+| [Goals](/reference/built-in-plugins/goals/) | Starts turns until a goal of yours is met; `/goal` and the `goal` command |
+| [MCP](/reference/built-in-plugins/mcp/) | MCP client; one `mcp-<server>` command per configured server over stdio, Streamable HTTP, or legacy SSE, OAuth login, `/mcp` |
+| [Context Files](/reference/built-in-plugins/context-files/) | `AGENTS.md` and relatives in the prompt, Cursor and Copilot rule files, nested files attached to command output |
+| [Context](/reference/built-in-plugins/context/) | `context` command, `core.edits` context policy, and the tool-result meter |
+| [Hooks](/reference/built-in-plugins/hooks/) | User-configured command and HTTP handlers at lifecycle events, their decisions, and MCP elicitation |
+| [Worktree](/reference/built-in-plugins/worktree/) | A git worktree of its own for a session, `/worktree`, `/branch`, and the `worktree.root` and `worktree.auto` settings |
+| [Checkpoints](/reference/built-in-plugins/checkpoints/) | A restore point for each change a session makes to your git checkout, `/undo`, and the `checkpoints.*` settings |
+| [Copilot](/reference/built-in-plugins/copilot/) | GitHub Copilot's models and Copilot Fusion as a provider, through the Copilot CLI |
+| [Btw](/reference/built-in-plugins/btw/) | `/btw`, a side question answered from the conversation in a sidebar that leaves no trace |
+| [Reviewer](/reference/built-in-plugins/reviewer/) | What a model is asked about a command in the `auto` permission mode, and which answers hold it back |
+| [Voice](/reference/built-in-plugins/voice/) | `/voice`, the source for the `dictate` key, and the `voice.*` settings: speech recognized on your machine and written in the prompt field |
+| [Compaction](/reference/built-in-plugins/compaction/) | `/compact`, the `compaction` context policy, and optional automatic summarizing of older work |
+| [Budgeting](/reference/built-in-plugins/budgeting/) | Turns, requests, tokens, and cost limits that stop a session, and `servo usage` |
+| [Jobs](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, job lifecycle hooks, and per-job metadata |
+| [Agents](/reference/built-in-plugins/agents/) | The `agent` command, `/agents`, and definition files, for sessions that work on a task for this one |
+| [Automations](/reference/built-in-plugins/automations/) | Tasks that Servo starts at set times or when something new turns up: the `automation` command, `/automation`, `servo automation`, and the background service |
+| [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, denial detection and one-run grants |
+| [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
+
+## Related
+
+- [Voice input concept](/docs/use/voice/)
+- [Skills concept](/docs/customize/skills/)
+- [Workflows concept](/docs/customize/workflows/)
+- [MCP servers concept](/docs/customize/mcp/)
+- [Hooks concept](/docs/customize/hooks/)
+- [Checkpoints concept](/docs/use/checkpoints/)
+- [Budgeting concept](/docs/use/budgets/)
+- [Background jobs concept](/docs/use/background-jobs/)
+- [Agents concept](/docs/use/agents/)
+- [Automations concept](/docs/use/automations/)
+- [Custom agents concept](/docs/customize/agents/)
+- [Harness Built-ins concept](/docs/customize/plugins/)
+- [Secrets concept](/docs/customize/secrets/)
+- [Servo SDK](/reference/plugin-sdk/)
+- [Configuration](/reference/configuration/)

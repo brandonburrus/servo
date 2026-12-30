@@ -593,8 +593,7 @@ interactive. `servo mcp ls` and `tools` stay available.
 - When it fails to start in a sandbox, the error says so and names the setting below.
 
 The owner can let one out, in the user config only: `mcp.outside_sandbox` is an object of lists of server names by project folder, such as
-`{ "~/work/api": ["db"] }`. A linked worktree counts as its main checkout. The definition still needs its approval. Until its release it works only
-under [`experimental`](config.md).
+`{ "~/work/api": ["db"] }`. A linked worktree counts as its main checkout. The definition still needs its approval.
 
 **Every other server runs outside the executor** ([ADR-0025](../adr/0025-mcp-client.md)): a
 stdio server of the owner's can do anything its user can, and remote traffic leaves from the

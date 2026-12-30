@@ -444,8 +444,7 @@ Failure never allows.
   of commands. Outside a session Servo makes an executor for the project, with a temporary folder that is deleted afterwards. With no
   executor it does not run, which counts as a failure of the handler. `hooks.outside_sandbox`, in the user config only, is an object of
   lists of program paths by project folder, such as `{ "~/work/api": ["/usr/local/bin/audit"] }`, and a handler whose `command` is one of
-  them runs as the owner's do. A linked worktree counts as its main checkout. Until its release it works only under
-  [`experimental`](config.md).
+  them runs as the owner's do. A linked worktree counts as its main checkout.
 - **Validation and trust.** Unknown keys and invalid handler entries fail naming
   the config file and key for active layers. `timeout_s` is 1–600 seconds
   (default 30); host-owned `hooks.hook_timeout_s` caps every handler and is

@@ -1,0 +1,61 @@
+---
+title: servo memory
+description: "List, read, search, or remove what Servo remembers of a project and in every project."
+order: 31
+---
+
+`servo memory` works on the [memories](/reference/built-in-plugins/memory/) of the project in the current
+directory, and on those for every project.
+
+## Synopsis
+
+```text
+servo memory [ls] [--json]
+servo memory show <name> [--everywhere] [--json]
+servo memory search <text> [--json]
+servo memory rm <name> [--everywhere] [--json]
+```
+
+| Option | Effect |
+|---|---|
+| `--everywhere` | Take the memory for every project, when this project has one with the same name |
+| `-j`, `--json` | Print one JSON object with `schema_version` 1 |
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `ls` (alias `list`), the default | Lists the project's memories, then those for every project. With none it prints `no memories yet` |
+| `show` | Prints one: the fact, who saved it and when, and its details |
+| `search` | Lists those that have the text in their name, their line, or their details, in upper or lower case |
+| `rm` (aliases `remove`, `delete`) | Removes one, whoever wrote it. [`/memory`](/reference/slash-commands/memory/) can bring it back for 90 days |
+
+To add or change a memory, ask the model in a session, or edit it in `/memory`.
+
+## JSON
+
+`ls` and `search` print `memories`, `show` prints `memory`, and `rm` prints `removed`. Each memory has:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Its name |
+| `about` | string | The fact, in one line |
+| `details` | string | The rest. It can be empty |
+| `everywhere` | boolean | Whether it is for every project |
+| `important` | boolean | Whether it is marked as important |
+| `by` | string | `owner` or `model` |
+| `saved` | string or `null` | The day it was saved, such as `2026-12-27` |
+| `session` | string or `null` | The ID of the session it came from |
+| `branch` | string or `null` | The branch that session was on |
+
+## Errors
+
+It exits `1` for a name that does not exist, and in a project you declined to
+[trust](/reference/commands/trust/). With the `memory` plugin off it exits `2`. A command the model
+runs can't use `servo memory`, because a session has its own `memory` command.
+
+## Related
+
+- [Memory](/docs/use/memory/)
+- [`/memory`](/reference/slash-commands/memory/)
+- [Memory plugin](/reference/built-in-plugins/memory/)

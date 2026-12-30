@@ -138,8 +138,7 @@ pub(crate) async fn start(
 fn said_where(detail: &str, server: &str) -> StartError {
     StartError::Permanent(format!(
         "{detail}\nIt runs in the sandbox, because a project defines it. To let it run \
-         outside, name {server} for this project in experimental.mcp.outside_sandbox of your \
-         user config."
+         outside, name {server} for this project in mcp.outside_sandbox of your user config."
     ))
 }
 
