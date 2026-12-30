@@ -21,9 +21,9 @@ const say = (it: Conversation, line: string) => {
   it.write(line);
   it.send();
 };
-const top = <K extends SheetOf<"page">["is"] | "question" | "text" | "aside" | "usage">(it: Conversation, kind: K) =>
+const top = <K extends SheetOf<"page">["is"] | "question" | "text" | "usage">(it: Conversation, kind: K) =>
   it.slash.sheets.findLast((sheet) => sheet.is === kind) as SheetOf<K> | undefined;
-async function sheet<K extends "page" | "question" | "text" | "aside" | "usage">(it: Conversation, kind: K) {
+async function sheet<K extends "page" | "question" | "text" | "usage">(it: Conversation, kind: K) {
   await until(`a ${kind} opens`, () => top(it, kind) !== undefined || it.notice !== null);
   expect(it.notice).toBeNull();
   return top(it, kind)!;
@@ -113,17 +113,27 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
     }));
 
   test("asks a side question", () =>
-    inWorld([{ text: "First." }, { text: "Because." }], async (world) => {
+    inWorld([{ text: "First." }, { text: "Because." }, { text: "Still so." }], async (world) => {
       const { it } = await begin(world);
       say(it, "Hello");
       await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
       say(it, "/btw why?");
-      const aside = await sheet(it, "aside");
-      expect(aside.title).toBe("why?");
-      await until("it is answered", () => top(it, "aside")!.text !== null || top(it, "aside")!.error !== null);
-      expect(top(it, "aside")).toMatchObject({ error: null });
-      it.slash.close(top(it, "aside")!);
-      expect(it.slash.sheets).toEqual([]);
+      const { slash } = it;
+      const answered = () => until("it is answered", () => slash.side?.text != null || !!slash.side?.problem);
+      await answered();
+      expect(slash.side).toMatchObject({ question: "why?", text: "Because.", problem: null });
+      // Hiding it keeps the answer.
+      slash.hideSide();
+      say(it, "/btw");
+      expect(slash.isSideOpen).toBe(true);
+      expect(slash.side!.text).toBe("Because.");
+      await over(it);
+      slash.writeSide("And now?");
+      slash.askSide();
+      await until("it asks the next one", () => slash.side?.question === "And now?");
+      await answered();
+      expect(slash.side).toMatchObject({ text: "Still so.", problem: null });
+      expect([slash.sideDraft, it.draft, slash.isIdle]).toEqual(["", "", true]);
       expect(linesOf(it).filter((line) => line.startsWith("user"))).toEqual(["user: Hello"]);
     }));
 

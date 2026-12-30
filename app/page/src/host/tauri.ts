@@ -75,7 +75,14 @@ export class TauriHost implements Host {
       heard(it.glass ? "glass-on" : "glass-off");
       heard(`lights-${it.lights}`);
     });
-    window.addEventListener("focus", () => heard("active"));
+    // The page can have the focus already when the window gets it, and then hears nothing itself.
+    let last = 0;
+    const active = () => {
+      if (Date.now() - last > 500) heard("active");
+      last = Date.now();
+    };
+    window.addEventListener("focus", active);
+    void listen("tauri://focus", active);
   }
   quit() {
     void invoke("quit");

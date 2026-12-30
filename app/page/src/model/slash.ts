@@ -16,7 +16,6 @@ export type Sheet = { key: number } & (
   | { is: "ask"; question: string }
   | { is: "agent"; agent: string }
   | { is: "text"; title: string; text: string }
-  | { is: "aside"; id: number; title: string; text: string | null; error: string | null }
   | { is: "usage" }
 );
 export type SheetOf<K extends Sheet["is"]> = Extract<Sheet, { is: K }>;
@@ -28,6 +27,16 @@ export interface Said {
   text: string;
   isWorking: boolean;
 }
+
+/** A question beside the conversation, and what came of it. */
+export interface Side {
+  /** Servo's name for it, once it has one. */
+  id: number | null;
+  question: string;
+  text: string | null;
+  problem: Problem | null;
+}
+const waits = (it: Side | null) => !!it && it.text === null && !it.problem;
 
 /** What a command needs of the conversation that it runs in. */
 export interface Around extends Asks {
@@ -50,6 +59,13 @@ const isLine = (text: string) => text.length <= MOST_ON_A_LINE && !/\n|^[#>|]/u.
 export class Slash extends Store {
   sheets: Sheet[] = [];
   said: Said | null = null;
+  /** The side question asked last. Hiding its panel keeps it. */
+  side: Side | null = null;
+  isSideOpen = false;
+  /** What is typed for the next one. */
+  sideDraft = "";
+  /** Counts how often the owner called for the panel, whose field then takes the keyboard. */
+  sideCalls = 0;
   running: { name: string; line: string; isEnding: boolean } | null = null;
   /** Settles when the command that runs has ended. */
   over: Promise<void> = Promise.resolve();
@@ -64,7 +80,7 @@ export class Slash extends Store {
   }
 
   get isIdle() {
-    return !this.running && !this.sheets.length;
+    return !this.running && !this.sheets.length && !waits(this.side);
   }
 
   run(name: string, args = ""): Promise<void> {
@@ -83,10 +99,11 @@ export class Slash extends Store {
     const mine = { name, line, isEnding: false };
     this.running = mine;
     this.said = null;
+    if (name === "btw" && args) this.beginSide(args);
     this.changed();
     // A command that is quick says nothing of itself.
     const slow = setTimeout(() => {
-      if (this.running === mine && !this.said && !this.sheets.length) this.say(`Running /${name}`, true);
+      if (this.running === mine && !this.said && !this.sheets.length && !this.isSideOpen) this.say(`Running /${name}`, true);
     }, 700);
     let problem: Problem | null = null;
     let isDone = false;
@@ -103,6 +120,16 @@ export class Slash extends Store {
     // Servo waits for an answer to each page, also after the command is over.
     for (const it of this.sheets) if (this.answers.has(it.key) && it.is !== "agent") this.close(it);
     const submitted = this.submitted.splice(0);
+    if (this.side && this.side.id === null && waits(this.side)) {
+      // The panel says what is wrong, unless Servo asks for something first, which stands in the conversation.
+      if (problem && problem.code !== "needs") {
+        this.side = { ...this.side, problem };
+        problem = null;
+      } else {
+        this.side = null;
+        this.isSideOpen = false;
+      }
+    }
     if (problem) this.around.fails(problem, line);
     else if (isDone) for (const it of submitted) this.around.submit(it.text, it.line);
     this.changed();
@@ -129,6 +156,35 @@ export class Slash extends Store {
   hush() {
     this.said = null;
     this.changed();
+  }
+
+  // A side question
+
+  private beginSide(question: string) {
+    const before = this.side;
+    if (before?.id != null && waits(before)) this.around.ask("aside.close", { aside_id: before.id }).catch(() => {});
+    this.side = { id: null, question, text: null, problem: null };
+    this.isSideOpen = true;
+  }
+  /** Show the last one again, or a field for the first. */
+  showSide() {
+    this.isSideOpen = true;
+    this.sideCalls += 1;
+    this.changed();
+  }
+  hideSide() {
+    this.isSideOpen = false;
+    this.changed();
+  }
+  writeSide(text: string) {
+    this.sideDraft = text;
+    this.changed();
+  }
+  askSide() {
+    const question = this.sideDraft.trim();
+    if (!question) return;
+    this.sideDraft = "";
+    void this.run("btw", question);
   }
 
   // Dialogs
@@ -160,7 +216,6 @@ export class Slash extends Store {
     if (sheet.is === "page" && this.running) this.running.isEnding = true;
     if (sheet.is === "page")
       for (const it of this.sheets) if (it.is === "question" && it.page === sheet.id) this.close(it);
-    if (sheet.is === "aside") this.around.ask("aside.close", { aside_id: sheet.id }).catch(() => {});
     const nothing: object | Problem =
       sheet.is === "question" ? { answer: null }
       : sheet.is === "pick" ? { index: null }
@@ -176,7 +231,8 @@ export class Slash extends Store {
     this.answers.clear();
     this.submitted = [];
     this.running = null;
-    this.sheets = this.sheets.filter((it) => it.is === "text" || (it.is === "aside" && it.text !== null) || it.is === "usage");
+    this.sheets = this.sheets.filter((it) => it.is === "text" || it.is === "usage");
+    if (this.side && waits(this.side)) this.side = { ...this.side, problem: new Problem("The session ended before the answer came", "Ask again.") };
     this.stopSaying();
     this.changed();
   }
@@ -284,10 +340,14 @@ export class Slash extends Store {
       }
       case "ui.aside": {
         const { aside_id, title, text, error } = params as Servo.Aside;
-        const known = this.sheets.find((it) => it.is === "aside" && it.id === aside_id) as SheetOf<"aside"> | undefined;
-        if (known) this.put({ ...known, text: text ?? null, error: error ?? null });
-        // An answer without a question that is open is one that the owner closed.
-        else if (text == null && error == null) this.open({ is: "aside", id: aside_id, title: title.replace(/^\/btw\s+/u, ""), text: null, error: null });
+        const { side } = this;
+        if (side?.id === aside_id) this.side = { ...side, text: text ?? null, problem: error ? new Problem(error) : null };
+        // The answer to one that another has replaced is nobody's.
+        else if (text == null && error == null) {
+          this.side = { id: aside_id, question: side?.id === null ? side.question : title.replace(/^\/btw\s+/u, ""), text: null, problem: null };
+          this.isSideOpen = true;
+        }
+        this.changed();
         return true;
       }
       case "ui.submit": {

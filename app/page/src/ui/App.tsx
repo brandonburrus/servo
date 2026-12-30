@@ -38,10 +38,12 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
   // The panel belongs to a conversation. It can open by itself, so what it moves is measured before it is drawn.
   const at = useSyncExternalStore(place.subscribe, () => place.conversation);
   const hasPanel = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
+  const hasQuestion = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
+  const isBeside = hasPanel || hasQuestion;
   const [isWide, setWide] = useState(false);
-  const drawn = useRef({ at, hasPanel });
-  if (drawn.current.at === at && drawn.current.hasPanel !== hasPanel) before.current ??= places();
-  drawn.current = { at, hasPanel };
+  const drawn = useRef({ at, isBeside });
+  if (drawn.current.at === at && drawn.current.isBeside !== isBeside) before.current ??= places();
+  drawn.current = { at, isBeside };
   const panelIs = (is: boolean) => {
     place.conversation?.showPanel(is);
     if (!is) setWide(false);
@@ -50,7 +52,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
   useLayoutEffect(() => {
     if (before.current) slip(before.current);
     before.current = null;
-  }, [isShut, hasPanel]);
+  }, [isShut, isBeside]);
   const hasBegun = useRef(false);
 
   useEffect(() => {
@@ -142,7 +144,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} host={desk.host} isOpen={hasPanel} isWide={isOver} hasSide={hasSide}
+                  key={keyOf(at)} at={at} host={desk.host} isOpen={hasPanel} isCovered={hasQuestion} isWide={isOver} hasSide={hasSide}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />
               )}
@@ -158,10 +160,13 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
 
 const nobody = () => () => {};
 
-/** What Escape closes in the side panel, before it gets to the message field: the picked lines, then the whole window. */
+/** What Escape closes beside the conversation, before it gets to the message field: a side question, the picked lines, then the whole window. */
 function inPanel(): HTMLElement | null {
   const panel = document.querySelector<HTMLElement>(".slot.panel:not(.shut)");
   const focus = document.activeElement;
+  const question = document.querySelector<HTMLElement>(".aside.on");
+  // A dialog over it and the list of the message field close first.
+  if (question && !document.querySelector("dialog[open],.lst.open")) return question.querySelector<HTMLElement>("[data-hide]");
   const isWide = !!panel?.matches(".wide");
   // The field of a comment closes itself first.
   if (!panel || focus?.matches(".selbar input") || !(isWide || panel.contains(focus))) return null;

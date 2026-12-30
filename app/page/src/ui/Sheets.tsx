@@ -51,7 +51,6 @@ function One({ it, slash, at, desk, offers }: { it: Sheet; slash: Slash; at: Con
     case "agent": return <AgentDialog it={it} at={at} close={close} />;
     case "text":
       return <Dialog title={it.title} width={720} close={close}><div className="scroll sbody"><Rich text={it.text} /></div></Dialog>;
-    case "aside": return <AsideDialog it={it} at={at} close={close} />;
     case "usage": return <UsageDialog at={at} desk={desk} offers={offers} close={close} />;
     default: return null;
   }
@@ -454,29 +453,6 @@ function AskDialog({ it, slash }: { it: SheetOf<"ask">; slash: Slash }) {
         onKeyDown={(event) => event.key === "Enter" && !event.nativeEvent.isComposing && send()}
       />
       <Buttons close={() => slash.close(it)} verb="OK" go={send} />
-    </Dialog>
-  );
-}
-
-function AsideDialog({ it, at, close }: { it: SheetOf<"aside">; at: Conversation; close: () => void }) {
-  const [isDone, copy] = useCopy(() => it.text ?? "");
-  return (
-    <Dialog title="Side question" width={560} close={close}>
-      <div className="scroll sbody" style={{ gap: 14 }}>
-        <p style={{ margin: 0, fontSize: 15, lineHeight: "22px", fontWeight: 600, textWrap: "pretty" }}>{spelled(it.title)}</p>
-        {it.error ? <Told isError text={it.error} />
-        : it.text === null ? <span style={{ display: "flex", alignItems: "center", gap: 9, color: "var(--dim)" }}><Icon of="SPIN" />Thinking</span>
-        : <Rich text={it.text} />}
-      </div>
-      {it.text !== null && (
-        <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="ch lt" onClick={() => {
-            at.write([at.draft, it.text!].filter(Boolean).join("\n\n"));
-            close();
-          }}>Put in message</button>
-          <button type="button" className="ch lt" onClick={copy}>{isDone ? "Copied" : "Copy"}</button>
-        </div>
-      )}
     </Dialog>
   );
 }
