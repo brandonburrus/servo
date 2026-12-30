@@ -16,7 +16,7 @@ fn saved(screen: &Screen) -> Vec<(String, Option<String>)> {
 }
 
 fn one(key: &str, value: Option<&str>) -> (String, Option<String>) {
-    let key = format!("experimental.reflection.{key}");
+    let key = format!("reflection.{key}");
     (key, value.map(str::to_owned))
 }
 
@@ -161,7 +161,7 @@ async fn without_pages_the_settings_are_printed_with_their_keys() {
     sets(&world, &screen).await;
     let said = screen.said.lock().unwrap().join("\n");
     assert!(
-        said.contains("Model: Automatic, `experimental.reflection.model`"),
+        said.contains("Model: Automatic, `reflection.model`"),
         "{said}"
     );
 }

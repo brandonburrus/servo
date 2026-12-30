@@ -4,6 +4,10 @@ description: "The reflection built-in plugin: which finished sessions it reads, 
 order: 23
 ---
 
+<Callout type="warning" label="Experimental">
+Reflection is off by default, and how it works can still change.
+</Callout>
+
 `reflection` reads your finished sessions again in the background and saves what a later one should know as a
 [memory](/reference/built-in-plugins/memory/). It is off until you turn it on in
 [`/reflect setup`](/reference/slash-commands/reflect/#setup), or in your config:
@@ -15,7 +19,7 @@ order: 23
 ```
 
 [`/reflect`](/reference/slash-commands/reflect/) shows what came of each session. The guide is
-[Memory](/docs/use/memory/#learn-from-finished-sessions).
+[Reflection](/docs/use/reflection/).
 
 ## Which sessions are read
 
@@ -127,6 +131,6 @@ wait for you. With the `memory` plugin off, nothing is read.
 
 ## Related
 
+- [Reflection guide](/docs/use/reflection/)
 - [`/reflect`](/reference/slash-commands/reflect/)
 - [Memory plugin](/reference/built-in-plugins/memory/)
-- [Memory](/docs/use/memory/)
