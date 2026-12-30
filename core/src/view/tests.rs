@@ -1372,8 +1372,8 @@ fn a_port_a_job_wants_is_asked_about_and_answered() {
     assert_eq!(script.block(BlockId::new(waits, 0)).state, BlockState::Live);
 }
 
-/// What `servo rpc` writes to an app that has a session open, which the tests of the Swift
-/// and TypeScript types read. Run with `UPDATE_RECORDED=1` to write it again.
+/// What `servo rpc` writes to an app that has a session open, which `task app:test`
+/// holds the TypeScript types to. Run with `UPDATE_RECORDED=1` to write it again.
 #[test]
 fn what_an_app_is_sent_is_as_recorded() {
     use servo_agent_sdk::StreamItem;

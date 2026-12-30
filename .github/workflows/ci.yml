@@ -157,8 +157,8 @@ jobs:
           RESULT: ${{ needs.lint-part.result }}
         run: test "$PLAN" = success && { test "$WANTED" = false || test "$RESULT" = success; }
 
-  # The types that apps read `servo rpc` with, compiled and tried in both languages. That
-  # they fit the schema is an invariant, which `Lint (invariants)` checks. The runner has Swift and Node.
+  # The types that an app reads `servo rpc` with, compiled and tried. That they fit the
+  # schema is an invariant, which `Lint (invariants)` checks. The runner has Node.
   app-types:
     name: App types
     needs: plan

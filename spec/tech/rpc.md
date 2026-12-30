@@ -28,7 +28,7 @@ The owner approved the command, its methods, and the form of a block, as below. 
 
 ## What is built
 
-All of this page, unless a line says otherwise. Swift and TypeScript types are generated from it. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
+All of this page, unless a line says otherwise. TypeScript types are generated from it. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`.
 
 ## The process
@@ -82,13 +82,12 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 - **`leave` and `stop` are not passed on.** They are `sessions.close` and `sessions.stop`.
 - **An error** has the envelope of the session connection. Its `code` is one of that session's, or
   `not_open`, `too_many`, `needs_changed`, `not_available`, `not_found`, `denied`, `untrusted`, `changed`, `busy`, or `exists`.
-- **The types for other languages are generated** from the schemas that the SDK's tests hold to the code:
-  a Swift package in `clients/swift` and one TypeScript file in `clients/typescript`. `task app:types` writes both with
-  `scripts/app-types.py`, and `Lint` fails when they are stale. The schemas say which side sends each method. An event, a block,
-  or any other form is named after its own type and the word that tells it apart, such as `BlockTurnEnd`, and `Servo.Block.Content.turnEnd` in Swift.
-- **What is newer than an app is kept, not refused**: a word, a form, or a method that it doesn't know. In Swift that is the case
-  `newer`, with what was sent. TypeScript has no value for it, so a `switch` needs a `default`. An app ignores a new field. A block of a new kind still has its `text`.
-- **An answer is read once.** It doesn't say what it answers, so in Swift the app gives the decoder the type that belongs to each number (`ReplyTypes`).
+- **The types for TypeScript are generated** from the schemas that the SDK's tests hold to the code, into one file of the
+  [Mac app](mac-app.md), `app/page/src/servo-protocol.ts`. `task app:types` writes it with
+  `scripts/app-types.py`, and `Lint` fails when it is stale. The schemas say which side sends each method. An event, a block,
+  or any other form is named after its own type and the word that tells it apart, such as `BlockTurnEnd`.
+- **An app does not refuse what is newer than it**: a word, a form, or a method that it doesn't know. The types have
+  no value for it, so a `switch` needs a `default`. An app ignores a new field. A block of a new kind still has its `text`.
 
 ### About sessions
 
@@ -505,8 +504,6 @@ The [canvases](canvases.md#how-it-fits-together) add calls of their own to the s
 | `sessions.read` of the newest 200 blocks of 10,000 messages, first time | p95 at most 300 ms | Criterion bench |
 | `sessions.open` of the same session, its host started | p95 at most 600 ms | End-to-end test |
 | Added to each piece of a reply, against the session connection alone | p95 at most 2 ms | Criterion bench |
-| A piece of a reply, read by an app in Swift | p95 at most 200 µs | `task app:speed` |
-| A page of 200 blocks, read by an app in Swift | p95 at most 50 ms | `task app:speed` |
 | Memory with 10 sessions open and no app that lags | At most 60 MB, the hosts left out. A slow app adds up to 8 MiB in all, and past that no host is read | End-to-end test |
 
 Measured so far, with the benches in `core/benches/sessions.rs`: listing stored sessions (`sessions/5k_list`), and reading one.
@@ -516,7 +513,7 @@ process that lists again keeps an index in memory and reads only the sessions wh
 sessions took 132 ms, neither is measured yet.
 
 `servo rpc` answers `hello` about 10 ms after it is started, in a debug build on Linux. A piece of a reply takes 79 µs through it and 63 µs
-without it (`connection/piece_passed_on` and `connection/piece` in `core/benches/connection.rs`), so it adds 16 µs. In Swift 6.2 on Linux, an app reads a piece of a reply in 8 µs and a page of 200 blocks (151 KB) in 5 ms, so JSON is not what an app waits for.
+without it (`connection/piece_passed_on` and `connection/piece` in `core/benches/connection.rs`), so it adds 16 µs.
 The other rows are not measured yet.
 
 ## Testing
@@ -536,7 +533,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Pull requests | Each `why`; more than 100 open; one with no checks, 300 files, and a comment on a line that is gone; a number that does not exist; neither call sends a request that writes |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
 | Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |
-| Types | `task app:test`: a sample of every form of every type, full and with only what is required, read and written again in Swift and checked by TypeScript; a recorded conversation (`core/tests/fixtures/app/`) in both; a word, form, field, and method from a newer Servo |
+| Types | `task app:test`: a sample of every form of every type, full and with only what is required, and a recorded conversation (`core/tests/fixtures/app/`), checked by TypeScript |
 | Limits | The 65th session; the 17th call, and an interrupt after it; a line of more than 1 MiB; a slow reader |
 
 ## Decisions

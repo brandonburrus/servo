@@ -9,7 +9,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 
 ## Constraints
 
-- **Servo is reached only through `servo rpc`.** Its types come from `clients/typescript`, which `task app:types` writes.
+- **Servo is reached only through `servo rpc`.** Its types are in `page/src/servo-protocol.ts`, which `task app:types` writes.
 - **Nothing in the app sends telemetry or analytics, and the page loads nothing from the network.** The policy in
   `shell/tauri.conf.json` enforces the second. A picture in a reply is a link.
 - **A reply is untrusted text.** `page/src/model/html.ts` lists the HTML tags that are drawn, and only the attributes in
