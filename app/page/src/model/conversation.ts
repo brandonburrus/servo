@@ -1047,6 +1047,11 @@ export class Conversation extends Store {
     return !this.inside && !this.answering && !isShell(this.draft);
   }
 
+  /** The path of `file` in the folder that the session works in. Servo takes no file from elsewhere. */
+  pathIn(file: string): string | null {
+    return file.startsWith(`${this.cwd}/`) ? file.slice(this.cwd.length + 1) : null;
+  }
+
   /** Attach what the owner dropped, pasted, or chose. */
   attach(given: Given[]) {
     if (!given.length) return;

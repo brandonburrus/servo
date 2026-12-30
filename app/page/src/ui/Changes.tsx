@@ -49,6 +49,9 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
   const markOf = (node: Node) =>
     node.kind === "folder" ? (node.isShut ? IN_IT : null) : { ...(MARKS[byPath.get(node.path)!.status] ?? OTHER), counts: byPath.get(node.path)!.counts };
 
+  /** Where a file is on the disk, when it is there. */
+  const placeOf = (path: string) => (set?.root && byPath.get(path)?.status !== "deleted" ? `${set.root}/${path}` : null);
+
   const agents = at.agents.filter((one) => one.branch);
   const options = [...it.views, ...agents.map((one): Servo.ChangeView => ({ kind: "agent", id: one.id }))];
   const words =
@@ -101,15 +104,27 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
       </div>
       {files.length > 0 && !problem ? (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
-          {hasTree && <Tree isAbove={isAbove} nodes={nodes} chosen={it.path} choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf} />}
-          <File at={at} host={host} isWide={isWide} hasTree={hasTree} />
+          {hasTree && <Tree
+            isAbove={isAbove} nodes={nodes} chosen={it.path}
+            attach={(path) => {
+              const whole = it.view.kind === "agent" ? null : placeOf(path);
+              const inside = whole && at.pathIn(whole);
+              return inside ? () => at.attach([{ path: inside }]) : null;
+            }}
+            edit={(path) => {
+              const whole = placeOf(path);
+              return whole ? () => host.edit(whole) : null;
+            }}
+            choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf}
+          />}
+          <File at={at} isWide={isWide} hasTree={hasTree} />
         </div>
       ) : words ? <p className="none">{words}</p> : at.isNew ? <p className="none">What this session changes stands here.</p> : null}
     </>
   );
 }
 
-function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isWide: boolean; hasTree: boolean }) {
+function File({ at, isWide, hasTree }: { at: Conversation; isWide: boolean; hasTree: boolean }) {
   const { changes } = at;
   const { file, lines, set } = changes;
   const own = useRef<HTMLDivElement>(null);
@@ -125,8 +140,7 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
   if (!file) return null;
   const shown = lines ?? (last.current?.path === file.path ? last.current.lines : null);
   const path = set?.root ? `${set.root}/${file.path}` : null;
-  // Servo takes lines only from files in the folder that the session works in.
-  const inside = path && changes.view.kind !== "agent" && path.startsWith(`${at.cwd}/`) ? path.slice(at.cwd.length + 1) : null;
+  const inside = path && changes.view.kind !== "agent" ? at.pathIn(path) : null;
   const cause = changedBy(file.causes);
   const name = hasTree ? file.path.split("/").at(-1)! : file.path;
   return (
@@ -138,12 +152,6 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
         <Counts of={file.counts} />
         <span style={{ flex: 1 }} />
         {shown?.is === "lines" && shown.diff.canFold && <Whole diff={shown.diff} show={(it) => changes.showWhole(it)} />}
-        {inside && file.status !== "deleted" && (
-          <button type="button" className="ib sm" aria-label="Attach this file" title="Attach this file" onClick={() => at.attach([{ path: inside }])}><Icon of="CLIP" /></button>
-        )}
-        {path && file.status !== "deleted" && (
-          <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(path)}><Icon of="OUT" /></button>
-        )}
       </div>
       {cause && <span className="tx why" title={cause.at_ms === null ? undefined : new Date(cause.at_ms).toLocaleString()}><span className="cut">{cause.text}</span></span>}
       {shown?.is === "lines" ? (

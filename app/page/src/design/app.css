@@ -155,6 +155,12 @@ span.tx.why:hover{background:none}
 .fldb{display:flex;align-items:center;gap:7px;height:28px;padding:0 9px;margin:0 0 6px;border-radius:10px;color:var(--dim)}
 .fldb input,.sv input.bare{flex:1;min-width:0;height:26px;padding:0;background:none;border:0;outline:none;color:var(--ink);font:inherit}
 .br:disabled{opacity:.7}.row.nd:disabled{cursor:default}
+/* The paperclip of a file stands before its marks, so none of them moves when it comes. Only a long name gets shorter. */
+.ndw{position:relative;--clp:4px}.ndw.uns{--clp:18px}.ndw.mk{--clp:24px}.ndw.mk.uns{--clp:38px}.ndw:hover>.nd:not(.on,:disabled){background:var(--hov)}
+.clp{position:absolute;top:2.5px;right:var(--clp);width:22px;height:22px;border-radius:7px;color:var(--dim);opacity:0}.clp svg{width:13px;height:13px}.clp:hover{color:var(--ink)}
+.ndw:hover>.clp,.ndw>.nd:focus-visible+.clp,.clp:focus-visible{opacity:1}.beside .ndw:has(>.clp):is(:hover,:has(>:focus-visible)) .nn{margin-right:20px}
+/* Over the lines there is room, and counts stand before the letter. */
+.above .ndw.mk{--clp:24px}.above .nm2{padding-left:20px}
 /* A part of the way is always laid out as a row, which would keep it when there is no room. */
 @container (max-width:520px){main .crumb.hide-s{display:none!important}}
 /* Each folder stands further in than the one around it. The design's own rule for these rows would undo that. */

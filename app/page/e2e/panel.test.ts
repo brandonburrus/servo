@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { type App, inApp } from "./app";
+import { type App, FIELD, inApp } from "./app";
 
 const CODE = Array.from({ length: 60 }, (_, n) => `const value${n + 1} = ${n + 1};`).join("\n") + "\n";
 const FILES = { "src/deep/inner.ts": CODE, "src/main.ts": "export {};\n", "README.md": "# Hello\n\nSome words to select here.\n" };
@@ -176,4 +176,33 @@ test("tabs that do not fit are in a list, and the chosen one is in sight", () =>
     await app.click('button[aria-label="All open files"]');
     await app.page.press("Escape");
     await app.gone(".tall");
+  }));
+
+test("a file is attached with the paperclip at the end of its row, and its menu opens it elsewhere", () =>
+  inApp({ files: FILES }, async (app) => {
+    app.shell.menu("files");
+    await app.click(".nd", "src");
+    await app.box(".nd", "main.ts");
+    const clip = 'button[aria-label="Attach main.ts to the message"]';
+    expect(await app.isThere(clip)).toBe(false);
+    const before = await app.box(".nd .nn", "main.ts");
+    const row = await app.hover(".nd", "main.ts");
+    const { left, right } = await app.box(clip);
+    expect(left).toBeGreaterThan(row.x);
+    expect(row.right - right).toBeLessThan(6);
+    expect((await app.box(".nd .nn", "main.ts")).left).toBe(before.left);
+    await app.click(clip);
+    await app.box(`${FIELD} .fm`, "main.ts");
+    expect((await app.field()).text).toContain("@src/main.ts");
+    // It did not open the file.
+    expect(await tabsOf(app)).toEqual(["README.md? <"]);
+    expect(await app.isThere(".codec button", "Open in your editor")).toBe(false);
+    await app.page.click(await app.box(".nd", "main.ts"), 1, 2);
+    await app.click('[role="menuitem"]', "Open in your editor");
+    await app.gone('[role="menu"]');
+    await expect.poll(() => app.shell.asked, { timeout: 5000 }).toContain(`edit ${join(app.world.project, "src/main.ts")}`);
+    await app.page.click(await app.box(".nd", "main.ts"), 1, 2);
+    await app.box('[role="menu"]');
+    await app.page.press("Escape");
+    await app.gone('[role="menu"]');
   }));

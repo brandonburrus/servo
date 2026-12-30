@@ -104,8 +104,9 @@ export class Browser {
   move(to: Point, duration = 0) {
     return this.pointer([this.to(to, duration)]);
   }
-  click(at: Point, count = 1) {
-    return this.pointer([this.to(at), ...Array.from({ length: count }, () => [{ type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }]).flat()]);
+  /** `button` is 2 for the right one. */
+  click(at: Point, count = 1, button = 0) {
+    return this.pointer([this.to(at), ...Array.from({ length: count }, () => [{ type: "pointerDown", button }, { type: "pointerUp", button }]).flat()]);
   }
   /** Hold the button at the first of `points`, and go over the others. */
   drag(...points: Point[]) {

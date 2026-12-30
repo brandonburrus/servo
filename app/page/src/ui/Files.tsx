@@ -94,16 +94,24 @@ export function Files({ at, host, isOpen, opensFormatted }: { at: Conversation; 
       {it.problem ? <p className="none">{spelled(it.problem.message)}{it.problem.hint ? ` ${spelled(it.problem.hint)}` : ""}</p>
       : nodes.length ? (
         <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
-          {hasTree && <Tree isAbove={isAbove} nodes={nodes} chosen={it.path} choose={(path) => it.choose(path)} keep={(path) => it.keep(path)} fold={(folder) => void it.fold(folder)} markOf={markOf} isUnsaved={(node) => (node.kind === "folder" ? node.isShut && edits.hasStuck(it.root, node.path) : edits.isStuck(it.root, node.path))} />}
-          <File at={at} host={host} opensFormatted={opensFormatted} change={it.path ? changed.get(it.path) : undefined} />
+          {hasTree && <Tree
+            isAbove={isAbove} nodes={nodes} chosen={it.path}
+            attach={(path) => {
+              const inside = at.pathIn(`${it.root}/${path}`);
+              return inside ? () => at.attach([{ path: inside }]) : null;
+            }}
+            edit={(path) => () => host.edit(`${it.root}/${path}`)}
+            choose={(path) => it.choose(path)} keep={(path) => it.keep(path)} fold={(folder) => void it.fold(folder)} markOf={markOf} isUnsaved={(node) => (node.kind === "folder" ? node.isShut && edits.hasStuck(it.root, node.path) : edits.isStuck(it.root, node.path))}
+          />}
+          <File at={at} opensFormatted={opensFormatted} change={it.path ? changed.get(it.path) : undefined} />
         </div>
       ) : it.isRead ? <p className="none">No files yet.</p> : null}
     </>
   );
 }
 
-function File({ at, host, opensFormatted, change }: {
-  at: Conversation; host: Host; opensFormatted: boolean; change: Servo.ChangedFile | undefined;
+function File({ at, opensFormatted, change }: {
+  at: Conversation; opensFormatted: boolean; change: Servo.ChangedFile | undefined;
 }) {
   const { files, changes } = at;
   const { path, content, picked } = files;
@@ -125,9 +133,7 @@ function File({ at, host, opensFormatted, change }: {
   const canFormat = isMarkdown(path) && !isElsewhere(path);
   const text = shown?.is === "text" ? shown : null;
   const isDoc = canFormat && !!text?.edit.text && isMarkdown(shownPath) && !(files.asSource.get(path) ?? !opensFormatted);
-  const whole = isElsewhere(path) ? path : `${files.root}/${path}`;
-  // Servo takes only files in the folder that the session works in.
-  const inside = whole.startsWith(`${at.cwd}/`) ? whole.slice(at.cwd.length + 1) : null;
+  const inside = at.pathIn(isElsewhere(path) ? path : `${files.root}/${path}`);
   const marked = shownPath !== path ? undefined : change ? changes.newLinesOf(path) : NO_LINES;
   const bar = picked && text && (
     <PickedBar
@@ -151,10 +157,6 @@ function File({ at, host, opensFormatted, change }: {
             ))}
           </Segments>
         )}
-        {inside && (
-          <button type="button" className="ib sm" aria-label="Attach this file" title="Attach this file" onClick={() => at.attach([{ path: inside }])}><Icon of="CLIP" /></button>
-        )}
-        {!isHeld(path) && <button type="button" className="ib sm" aria-label="Open in your editor" title="Open in your editor" onClick={() => host.edit(whole)}><Icon of="OUT" /></button>}
       </div>
       {isThere && edit.theirs && (
         <Meanwhile

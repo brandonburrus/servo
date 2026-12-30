@@ -668,7 +668,8 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **An agent is told words only.** Its field takes no files, commands, or `!`, and says so. Its model and effort stand under the field
   and can't be changed. How full its context is does not stand there, since `servo rpc` does not say it.
 - **What waits for the owner shows over every field of the session**, also while an agent is in view.
-- **A file opens in the owner's editor** from its row, at the line in view.
+- **A file is attached from its row in the tree**, in `Files` and in `Changes`, with a paperclip at the row's end, before its marks, that is there while the pointer or the keyboard is on the row. The marks stay where they are, and a long name gets shorter.
+- **A file opens in the owner's editor** from the menu of its row, on a right click, which attaches it too.
 
 ### Editing a file
 

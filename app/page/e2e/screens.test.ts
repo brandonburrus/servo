@@ -143,6 +143,8 @@ test("the tabs of open files, and the list of all", async () => {
     await click(`.nd[title="${name}"]`, null, name === "src" ? 1 : 2);
   }
   await isLevel("many files");
+  await page.move((await page.run(look, '.nd[title="src/router.rs"]', null, false))!);
+  await isLevel("a file under the pointer");
   await click('button[aria-label="All open files"]');
   await isLevel("the list of all files", true);
 });
