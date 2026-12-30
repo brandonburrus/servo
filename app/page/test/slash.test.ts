@@ -34,12 +34,21 @@ const pageOf = (it: SheetOf<"page">) => (it.content as Servo.ShownContentBrowser
 describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, () => {
   test("says a short thing above the field, and a long one in a dialog", () =>
     inWorld([{ text: "First." }], async (world) => {
-      const { it } = await begin(world);
+      const { it, desk } = await begin(world);
       say(it, "Hello");
       await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+      const named = () => desk.lists.groups.flatMap((group) => group.items).find((one) => one.id === it.session)?.name;
+      await until("it is listed", () => named() !== undefined);
       say(it, "/rename Tidy up");
       await until("it says so", () => it.slash.said?.isWorking === false);
       expect(it.slash.said).toMatchObject({ name: "rename", text: "The session is now named Tidy up", isWorking: false });
+      // The session says its name just after the command said that it is done.
+      await until("the list has the name", () => named() === "Tidy up");
+      // What the list hears a moment later doesn't bring the old name back.
+      for (const later = Date.now() + 1500; Date.now() < later;) {
+        expect(named()).toBe("Tidy up");
+        await new Promise((done) => setTimeout(done, 20));
+      }
       await over(it);
       say(it, "/storage");
       expect((await sheet(it, "text")).title).toBe("Storage");
