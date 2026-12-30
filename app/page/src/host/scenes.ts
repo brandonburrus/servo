@@ -155,7 +155,7 @@ export class SceneHost implements Host {
   kill() {}
   async read(file: StoreFile) {
     if (file === "drafts") return JSON.stringify({ [this.scene.session]: this.at.get("text") ?? "" });
-    if (this.scene.isFirst || file === "edits") return null;
+    if (this.scene.isFirst || file === "edits" || file === "tabs") return null;
     return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), closed: [] });
   }
   async write() {}

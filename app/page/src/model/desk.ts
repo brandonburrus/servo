@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
 import { Edits } from "./edits";
+import type { KeptTabs } from "./files";
 import type { Host, StoreFile } from "./host";
 import { Notices } from "./notices";
 import { Pulls } from "./pulls";
@@ -35,6 +36,8 @@ export const ownLists = (own: Own, row: Servo.SessionRow, showsTerminal: boolean
 export const ownSpaces = (own: Pick<Own, "roots">, known: Servo.Workspace[]): Servo.Workspace[] =>
   own.roots.map((root) => known.find((it) => it.root === root) ?? { name: nameOf(root), root });
 
+/** The open files of so many sessions are kept. */
+const TABS_OF = 300;
 const draftOfNew = (root: string) => `new:${root}`;
 /** How many conversations stay in memory when nothing shows them. */
 const MOST_KEPT = 6;
@@ -70,6 +73,8 @@ export class Desk extends Store implements Listener {
   private drafts: Record<string, string> = {};
   /** What the owner typed into files of a project and did not save. */
   readonly edits = new Edits(() => this.server, () => this.keep("edits"));
+  /** The open files of each session, the one that was changed last at the end. */
+  private tabs: Record<string, KeptTabs> = {};
   private saving = new Map<StoreFile, ReturnType<typeof setTimeout>>();
   private regrouping: ReturnType<typeof setTimeout> | null = null;
   private listing = 0;
@@ -100,6 +105,7 @@ export class Desk extends Store implements Listener {
     };
     this.drafts = await read("drafts", {});
     this.edits.load(await read("edits", {}));
+    this.tabs = await read("tabs", {});
     this.own = await read("workspaces", this.own);
     this.showsTerminal = (await this.host.look((it) => this.withTerminal(!!it.terminal))).terminal ?? false;
     this.asksFirst();
@@ -165,7 +171,16 @@ export class Desk extends Store implements Listener {
   private async save(file: StoreFile) {
     clearTimeout(this.saving.get(file));
     this.saving.delete(file);
-    await this.host.write(file, JSON.stringify(file === "drafts" ? this.drafts : file === "edits" ? this.edits.unsaved : this.own));
+    await this.host.write(file, JSON.stringify({ drafts: this.drafts, edits: this.edits.unsaved, tabs: this.tabs, workspaces: this.own }[file]));
+  }
+
+  tabsOf = (session: string): KeptTabs | null => this.tabs[session] ?? null;
+
+  keepTabs(session: string, tabs: KeptTabs | null) {
+    if (JSON.stringify(this.tabsOf(session)) === JSON.stringify(tabs)) return;
+    const { [session]: _, ...others } = this.tabs;
+    this.tabs = Object.fromEntries([...Object.entries(others), ...(tabs ? [[session, tabs] as const] : [])].slice(-TABS_OF));
+    this.keep("tabs");
   }
 
   draftOf = (key: string) => this.drafts[key] ?? "";
@@ -410,6 +425,7 @@ export class Desk extends Store implements Listener {
     this.conversations.delete(id);
     this.recent = this.recent.filter((one) => one !== it);
     this.keepDraft(id, "");
+    this.keepTabs(id, null);
     if (this.own.sessions.includes(id)) this.owns({ sessions: this.own.sessions.filter((one) => one !== id) });
     else this.regroup();
   }

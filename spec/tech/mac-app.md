@@ -665,7 +665,9 @@ shown, the oldest first, with `1 of 3` when more wait.
   click, there or on the tab, and typing keep it. A file that is open already comes into view in its own tab, as far down as it was left. `×` or a middle click closes a tab, and
   nothing opens in the place of the last one. The path of the file stands over its text.
 - **Tabs with one name show the part of the folder that tells them apart.** A file that is [not saved](#editing-a-file) has a dot in the place of `×`, and closing its tab loses nothing. When not all
-  tabs fit, the row scrolls to the chosen one and a button lists all of them. The browser's tabs do so too. A session keeps its tabs until the app is closed or it works in another folder.
+  tabs fit, the row scrolls to the chosen one and a button lists all of them. The browser's tabs do so too. A session keeps its tabs until it works in another folder.
+- **The tabs of a session are there again after a restart**, with the one that was shown in front. Only that file is read then, and each other one when it is chosen. A file that is gone has no tab, unless it has text
+  that is not saved. The app keeps the tabs of the 300 sessions where they changed last.
 - **A Markdown file opens formatted**, as [above](#markdown). Two buttons switch between that and the source, and a
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.

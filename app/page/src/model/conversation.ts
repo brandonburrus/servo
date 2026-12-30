@@ -197,7 +197,11 @@ export class Conversation extends Store {
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
     this.draft = "";
-    this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking);
+    this.files = new Files(() => this.server, this.branches, desk.edits, () => this.isWorking, {
+      read: () => (this.session ? desk.tabsOf(this.session) : null),
+      // One that has not begun is gone with the app.
+      write: (it) => this.session && desk.keepTabs(this.session, it),
+    });
     this.browser = desk.views && new Browser(around(this, (isUrgent) => this.showsBrowser(isUrgent)), desk.views, () => this.server);
   }
 
@@ -610,6 +614,7 @@ export class Conversation extends Store {
     this.desk.keepDraft(this.desk.draftKey(this), "");
     this.desk.moved(this, this.session, id);
     this.session = id;
+    this.files.keepTabs();
     if (cwd) this.cwd = cwd;
     this.keepDraft();
     this.changed();

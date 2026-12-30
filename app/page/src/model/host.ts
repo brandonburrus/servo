@@ -82,4 +82,4 @@ export interface Notice {
   acts: NoticeAct[];
 }
 
-export type StoreFile = "drafts" | "edits" | "workspaces";
+export type StoreFile = "drafts" | "edits" | "tabs" | "workspaces";
