@@ -139,8 +139,21 @@ pub fn releases_from(base: String, release: bool) {
     update::stand_in(base, release);
 }
 
+/// Keep other programs of the user from reading this process: its memory, and the
+/// variables that it was started with, which can hold a provider's key.
+///
+/// Servo leaves the key out of what a command is given, and without this a command could
+/// read it from `/proc`. A program that Servo starts is open again, as any other is. On
+/// macOS the sandbox does this.
+fn close_to_other_programs() {
+    // Linux refuses it to no process, and Servo works without it.
+    #[cfg(target_os = "linux")]
+    let _ = nix::sys::prctl::set_dumpable(false);
+}
+
 /// [`run`] over a command line the caller supplies, argv0 first.
 fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    close_to_other_programs();
     let argv0 = args.next();
     if argv0.as_deref().is_some_and(host::invoked_as) {
         return host::run();

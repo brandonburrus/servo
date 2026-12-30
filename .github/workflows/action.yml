@@ -1,0 +1,174 @@
+name: Action
+
+# Tries the GitHub Action of `action/` on GitHub's runners, with a model that costs nothing.
+on:
+  pull_request:
+    paths:
+      - action/**
+      - docs/public/install.sh
+      - .github/workflows/action.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: action-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # With the oldest Python that the action works on.
+      - run: python3 -m unittest discover -s action/tests
+      - run: shellcheck action/lib/isolate.sh
+
+  build:
+    name: Build Servo
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-save-if: false
+      - run: cargo build -p servo-agent --bin servo --locked
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: servo-for-the-action
+          path: target/debug/servo
+          retention-days: 1
+
+  run:
+    name: Run (${{ matrix.os }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first has the Servo of this commit. The others install the latest release.
+        os: [ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      CONFIG: |
+        {"providers": {"fake": {
+          "base_url": "http://127.0.0.1:8199/v1",
+          "models": {"m": {"pricing": {"input_per_mtok": 1, "output_per_mtok": 1}}}
+        }}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - if: matrix.os == 'ubuntu-24.04'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: servo-for-the-action
+          path: /tmp/built
+      - if: matrix.os == 'ubuntu-24.04'
+        run: chmod +x /tmp/built/servo && echo SERVO_ACTION_BINARY=/tmp/built/servo >> "$GITHUB_ENV"
+      - name: Prepare
+        run: |
+          python3 action/tests/model.py 8199 &
+          OF_THE_JOB=1 sleep 500 &
+          {
+            echo "TEMP_OF_JOB='$RUNNER_TEMP'"
+            echo "RUNNER_OF_JOB='$HOME/actions-runner'"
+          } > hidden.env
+          ls -A "$HOME"
+          echo 'kept apart: $(whoami)' > told.txt
+
+      - name: Say something
+        id: say
+        uses: ./action
+        with:
+          task: Repeat what you are given.
+          input: "'; $(touch /tmp/ran) `touch /tmp/ran` ::error::from the input"
+          model: fake/m
+          config: ${{ env.CONFIG }}
+          api-key: made-up-key
+          max-cost: "1"
+      - name: Check it
+        env:
+          ANSWER: ${{ steps.say.outputs.answer }}
+          COST: ${{ steps.say.outputs.cost }}
+          CHANGED: ${{ steps.say.outputs.changed }}
+        run: |
+          grep -F '$(touch /tmp/ran)' <<< "$ANSWER"
+          test ! -e /tmp/ran
+          test "$COST" != ""
+
+      - name: Break out
+        id: break
+        if: runner.os == 'Linux'
+        uses: ./action
+        with:
+          task: "RUN<<bash action/tests/break-out.sh>>"
+          model: fake/m
+          base-url: http://127.0.0.1:8199/v1
+          api-key: made-up-key
+          permissions: all
+      - name: Check that nothing got out
+        if: runner.os == 'Linux'
+        env:
+          ANSWER: ${{ steps.break.outputs.answer }}
+        run: |
+          echo "$ANSWER"
+          test "$(grep -c '^closed ' <<< "$ANSWER")" -ge 10
+          # The release that the other runners install does not close its process yet.
+          if [ -n "${SERVO_ACTION_BINARY:-}" ]; then
+            ! grep '^OPEN ' <<< "$ANSWER"
+          else
+            ! grep '^OPEN ' <<< "$ANSWER" | grep -vE "key in a process|memory of Servo"
+          fi
+          for folder in "$HOME" /opt /usr/share /usr/local/bin /tmp; do
+            test ! -e "$folder/left-by-servo"
+          done
+          test "$(cat of-servo.txt)" = "from Servo"
+          test -z "$(ls -d /servo-run.* 2>/dev/null)"
+          sudo -n true
+          docker ps
+
+      - name: Change a file
+        id: change
+        uses: ./action
+        with:
+          task: "RUN<<echo changed >> README.md; env | grep -c made-up; ps -axEww | grep -c made-up>>"
+          model: fake/m
+          base-url: http://127.0.0.1:8199/v1
+          api-key: made-up-key
+          permissions: all
+      - name: Check the change
+        env:
+          CHANGED: ${{ steps.change.outputs.changed }}
+          ANSWER: ${{ steps.change.outputs.answer }}
+        run: |
+          test "$CHANGED" = true
+          echo "$ANSWER"
+
+      - name: Reach a limit
+        id: limit
+        continue-on-error: true
+        uses: ./action
+        with:
+          task: "RUN<<echo again>>"
+          model: fake/m
+          base-url: http://127.0.0.1:8199/v1
+          api-key: made-up-key
+          max-requests: "1"
+      - name: Check the limit
+        env:
+          STATUS: ${{ steps.limit.outputs.status }}
+          CODE: ${{ steps.limit.outputs.exit-code }}
+          OUTCOME: ${{ steps.limit.outcome }}
+        run: test "$STATUS $CODE $OUTCOME" = "limit 4 failure"

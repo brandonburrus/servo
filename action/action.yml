@@ -1,0 +1,146 @@
+name: Servo Agent
+description: Run a task with Servo, a coding agent, and get its answer and changes back
+author: Brandon Burrus
+branding:
+  icon: terminal
+  color: blue
+
+inputs:
+  task:
+    description: What to do. Give this or task-file
+  task-file:
+    description: A file in the checkout that says what to do
+  input:
+    description: Text that the task is about, such as an issue. It reaches the model apart from the task
+  model:
+    description: The model, as provider/model. The default is the variable SERVO_MODEL
+  api-key:
+    description: The key of the model's provider, from a secret
+  base-url:
+    description: The address of a provider that speaks the chat completions API and is not built in
+  config:
+    description: A Servo config file, as text, in place of the one made from model, api-key, and base-url
+  permissions:
+    description: >-
+      auto has a second model check commands, manual runs only those that need no permission or that
+      allow names, and all checks nothing
+    default: auto
+  allow:
+    description: Commands that may run without a check, one on each line
+  max-cost:
+    description: Stop after this many US dollars
+  max-requests:
+    description: Stop after this many requests to the model
+    default: "200"
+  max-tokens:
+    description: Stop after this many tokens
+  max-time:
+    description: Stop after this long, such as 30m
+    default: 30m
+  effort:
+    description: The model's reasoning effort
+  agent:
+    description: An agent definition to run as
+  output-schema:
+    description: A JSON Schema file in the checkout that the answer has to fit
+  result:
+    description: >-
+      outputs only hands the work to later jobs. comment and pull-request post it from this job,
+      which then has to have the rights for it while the model runs
+    default: outputs
+  allow-untrusted:
+    description: Run although someone without write access can steer it
+    default: "false"
+  save-session:
+    description: Keep the session as an artifact
+    default: "false"
+  github-token:
+    description: Used by the action itself. Servo never gets it
+    default: ${{ github.token }}
+
+outputs:
+  answer:
+    description: The last reply, or JSON that fits output-schema. It is text that a model wrote
+    value: ${{ steps.servo.outputs.answer }}
+  status:
+    description: completed, error, usage, interrupted, limit, permission, or schema
+    value: ${{ steps.servo.outputs.status }}
+  exit-code:
+    description: The exit code of servo run
+    value: ${{ steps.servo.outputs.exit-code }}
+  cost:
+    description: What the run cost in US dollars, or empty when a price is not known
+    value: ${{ steps.servo.outputs.cost }}
+  changed:
+    description: true when files in the checkout changed
+    value: ${{ steps.servo.outputs.changed }}
+  artifact:
+    description: The name of the artifact with answer.md, changes.patch, and result.json
+    value: ${{ steps.servo.outputs.artifact }}
+  url:
+    description: The address of the comment or the pull request, when result asks for one
+    value: ${{ steps.publish.outputs.url }}
+
+runs:
+  using: composite
+  steps:
+    - id: servo
+      shell: bash
+      env:
+        IN_TASK: ${{ inputs.task }}
+        IN_TASK_FILE: ${{ inputs.task-file }}
+        IN_INPUT: ${{ inputs.input }}
+        IN_MODEL: ${{ inputs.model }}
+        IN_API_KEY: ${{ inputs.api-key }}
+        IN_BASE_URL: ${{ inputs.base-url }}
+        IN_CONFIG: ${{ inputs.config }}
+        IN_PERMISSIONS: ${{ inputs.permissions }}
+        IN_ALLOW: ${{ inputs.allow }}
+        IN_MAX_COST: ${{ inputs.max-cost }}
+        IN_MAX_REQUESTS: ${{ inputs.max-requests }}
+        IN_MAX_TOKENS: ${{ inputs.max-tokens }}
+        IN_MAX_TIME: ${{ inputs.max-time }}
+        IN_EFFORT: ${{ inputs.effort }}
+        IN_AGENT: ${{ inputs.agent }}
+        IN_OUTPUT_SCHEMA: ${{ inputs.output-schema }}
+        IN_RESULT: ${{ inputs.result }}
+        IN_ALLOW_UNTRUSTED: ${{ inputs.allow-untrusted }}
+        IN_SAVE_SESSION: ${{ inputs.save-session }}
+        IN_GITHUB_TOKEN: ${{ inputs.github-token }}
+      # `exec` so that a cancelled job reaches the program, and `-I` so that it takes no
+      # module from the checkout.
+      run: exec python3 -I "$GITHUB_ACTION_PATH/lib/run.py"
+
+    - if: ${{ !cancelled() && steps.servo.outputs.artifact != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: ${{ steps.servo.outputs.artifact }}
+        path: ${{ steps.servo.outputs.folder }}
+        if-no-files-found: error
+
+    - if: ${{ !cancelled() && steps.servo.outputs.sessions != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: ${{ steps.servo.outputs.artifact }}-session
+        path: ${{ steps.servo.outputs.sessions }}
+        include-hidden-files: true
+
+    - id: publish
+      if: ${{ !cancelled() && inputs.result != 'outputs' && steps.servo.outputs.artifact != '' }}
+      shell: bash
+      env:
+        IN_AS: ${{ inputs.result }}
+        IN_FOLDER: ${{ steps.servo.outputs.folder }}
+        IN_GIT: ${{ steps.servo.outputs.git }}
+        IN_GITHUB_TOKEN: ${{ inputs.github-token }}
+        IN_WORKFLOW_TOKEN: ${{ github.token }}
+      run: exec python3 -I "$GITHUB_ACTION_PATH/lib/publish.py"
+
+    - if: ${{ !cancelled() && steps.servo.outputs.exit-code != '0' && steps.servo.outputs.exit-code != '' }}
+      shell: bash
+      env:
+        STATUS: ${{ steps.servo.outputs.status }}
+        CODE: ${{ steps.servo.outputs.exit-code }}
+      run: |
+        echo "::error::Servo did not finish the task: $STATUS"
+        exit "$CODE"

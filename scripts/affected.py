@@ -73,6 +73,9 @@ TEST_INPUTS = {
 UNTESTED_PATHS = (
     ".claude/",
     ".github/ISSUE_TEMPLATE/",
+    # These have a workflow of their own.
+    ".github/workflows/action.yml",
+    "action/",
     ".impeccable/",
     "app/",
     "docs/",
