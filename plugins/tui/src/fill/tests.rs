@@ -252,3 +252,13 @@ fn a_click_on_how_many_more_there_are_picks_nothing() {
     assert_eq!(click(&mut fill, "a5").0, Clicked::Moved);
     assert_eq!(fill.picked, Some(4));
 }
+
+#[test]
+fn a_terminal_of_a_few_columns_draws_what_is_typed() {
+    let mut fill = open(improve());
+    typed(&mut fill, "src/cart.rs");
+    fill.key(&press(KeyCode::Left));
+    for width in 1..12 {
+        drawn(&fill, width, fill.height(usize::from(width)) as u16 + 2);
+    }
+}

@@ -645,7 +645,16 @@ impl Track {
         self.say_what_waits();
         self.count_cost();
         let idle = self.update(|state| {
-            let ended = state.turn.take_if(|turn| turn.id == *id)?;
+            let begun = state.turn.take_if(|turn| turn.id == *id);
+            // One that was stopped before it began ends without a word of its start.
+            let own = state.pending.take_if(|pending| pending == id);
+            let ended = begun.or_else(|| {
+                own.map(|id| Running {
+                    id,
+                    own: true,
+                    worked: false,
+                })
+            })?;
             state.calls.clear();
             let goal = state.goal.as_mut()?;
             if let Some(turn) = goal.turn() {

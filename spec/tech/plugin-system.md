@@ -895,6 +895,9 @@ pub struct StartupAnswer {
 
 /// What a surface reads back; every method has a default.
 pub trait SessionSurfaces: Send + Sync + 'static {
+    /// `session` loaded its plugins again. A host that keeps something of its own that
+    /// depends on them looks at it again, beside the frontend's loop.
+    fn reloaded(&self, session: &Arc<dyn SessionHandle>);
     /// The presentation settings of the workspace at `cwd`; switching to a
     /// session in another workspace applies that destination's config.
     fn presentation(&self, cwd: &Path) -> Presentation;

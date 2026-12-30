@@ -141,6 +141,10 @@ fn a_schedule_is_said_in_words() {
         ("0 * * * *", "Every day every hour"),
         ("*/5 * * * *", "By the cron line */5 * * * *"),
         ("0 9 1 * *", "By the cron line 0 9 1 * *"),
+        // It runs on a day that fits either field, and every day fits one.
+        ("0 9 1-31 * 1", "Every day at 09:00"),
+        ("0 9 1 * 0-6", "Every day at 09:00"),
+        ("0 9 1 * 1", "By the cron line 0 9 1 * 1"),
     ] {
         assert_eq!(cron(line).words(), expected, "{line}");
     }
