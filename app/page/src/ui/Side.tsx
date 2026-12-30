@@ -7,8 +7,8 @@ import { useCopy } from "./Parts";
 import { Rich } from "./Rich";
 import { Told } from "./Rows";
 
-/** A question beside the conversation. It covers the side panel, or comes in where that would be. */
-export function SidePane({ at, width }: { at: Conversation; width: string }) {
+/** A question beside the conversation. It covers the side panel, or comes in where that would be. When it `isFirst`, the window's buttons are over it. */
+export function SidePane({ at, width, isFirst }: { at: Conversation; width: string; isFirst: boolean }) {
   const slash = useStore(at.slash);
   const { side, isSideOpen: isOpen, sideDraft: draft, sideCalls } = slash;
   const field = useRef<HTMLInputElement>(null);
@@ -23,8 +23,8 @@ export function SidePane({ at, width }: { at: Conversation; width: string }) {
     document.querySelector<HTMLElement>(".mdin")?.focus({ preventScroll: true });
   };
   return (
-    <aside className={`pane aside ${isOpen ? "on" : ""}`} aria-label="Side question" inert={!isOpen} style={{ width }}>
-      <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, padding: "13px 10px 10px 18px" }}>
+    <aside className={`pane aside ${isOpen ? "on" : ""}`} aria-label="Side question" inert={!isOpen} style={{ width, borderRadius: "var(--corner)" }}>
+      <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", flex: "none", marginBottom: 5, padding: `0 10px 0 ${isFirst ? "var(--clear)" : "18px"}` }}>
         <h2 className="ph" style={{ flex: 1 }}>Side question</h2>
         <button type="button" className="ib sm" aria-label="Hide" title="Hide" data-hide onClick={hide}><Icon of="X" /></button>
       </div>

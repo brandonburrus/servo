@@ -91,7 +91,7 @@ export function Panel({ at, host, isOpen, isCovered, isWide, hasSide, flipWide, 
       }} />}
     </div>
     <div className={`slot asp ${isCovered && !isOpen ? "on" : ""}`} aria-hidden />
-    <SidePane at={at} width={!isOpen ? "min(420px, calc(100% - 16px))" : isWide ? whole : `calc(${usual} - 8px)`} />
+    <SidePane at={at} isFirst={isOpen && isWide && !hasSide} width={!isOpen ? "min(420px, calc(100% - 16px))" : isWide ? whole : `calc(${usual} - 8px)`} />
     </>
   );
 }

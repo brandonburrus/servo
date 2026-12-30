@@ -23,7 +23,7 @@ const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 56.0 };
 /// How strong the blur under the glass is: halfway between none and all of it, as the owner chose.
 const UNDER_GLASS: f64 = 0.5;
 
-/// How solid a window is by itself, in percent, with glass and without. The page has the same.
+/// From how solid a window on its blur is whole, in percent, with glass and without.
 const SOLID: (f64, f64) = (45.0, 80.0);
 
 /// What stays of the blur at 0, since macOS gives clicks on nothing to what is behind.
@@ -95,7 +95,7 @@ impl Look {
         });
     }
 
-    /// How strong the blur is by itself, and how solid the window then is.
+    /// How strong the whole blur is, and from how solid a window on it is whole.
     fn usual(&self) -> (f64, f64) {
         if self.glass {
             (UNDER_GLASS, SOLID.0)
