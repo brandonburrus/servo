@@ -26,6 +26,9 @@ on:
       month_share:
         description: The most it may use of a month of the subscription, in percent
         default: "5"
+      base:
+        description: >-
+          A commit, to run its build in place of OpenCode in the suite public. Empty runs OpenCode
       goes_on:
         description: The number in the address of an earlier run that this one finishes
 
@@ -47,8 +50,8 @@ jobs:
   build:
     name: Build Servo
     runs-on: ubuntu-latest
-    # The build of a release, which has the same limit in release.yml.
-    timeout-minutes: 15
+    # Twice the limit of a release's build in release.yml, since there can be two.
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -78,11 +81,29 @@ jobs:
         run: |
           cargo build --profile dist --locked -p servo-agent --bin servo \
             --target x86_64-unknown-linux-musl
+      - name: Get the other commit
+        if: inputs.base != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.base }}
+          path: base
+          persist-credentials: false
+      # In a folder for its output of its own: the two builds share no files.
+      - name: Build the other commit
+        if: inputs.base != ''
+        working-directory: base
+        run: |
+          cargo build --profile dist --locked -p servo-agent --bin servo \
+            --target x86_64-unknown-linux-musl
+          mv target/x86_64-unknown-linux-musl/dist/servo \
+            ../target/x86_64-unknown-linux-musl/dist/servo-base
       - name: Keep the binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: servo
-          path: target/x86_64-unknown-linux-musl/dist/servo
+          path: |
+            target/x86_64-unknown-linux-musl/dist/servo
+            target/x86_64-unknown-linux-musl/dist/servo-base
           if-no-files-found: error
           retention-days: 7
 
@@ -125,7 +146,7 @@ jobs:
             "https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-$OPENCODE_VERSION.tgz"
           test "sha512-$(openssl dgst -sha512 -binary opencode.tgz | base64 --wrap=0)" = "$OPENCODE_INTEGRITY"
           tar -xzf opencode.tgz --strip-components=2 --directory bin package/bin/opencode
-          chmod 0755 bin/servo bin/opencode
+          chmod 0755 bin/servo* bin/opencode
       - name: Get what the earlier run did
         if: inputs.goes_on != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -146,6 +167,7 @@ jobs:
         run: |
           options=(--part "$PART" --total-usd "$TOTAL_USD" --month-share "$MONTH_SHARE")
           read -ra suites <<< "$SUITES"
+          if [ -f bin/servo-base ]; then options+=(--base-servo-bin bin/servo-base); fi
           for suite in "${suites[@]}"; do options+=(--suite "$suite"); done
           read -ra tasks <<< "$TASKS"
           for task in "${tasks[@]}"; do options+=(--task "$task"); done

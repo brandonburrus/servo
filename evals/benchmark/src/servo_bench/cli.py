@@ -34,6 +34,11 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run suites against the model, which uses the plan")
     run.add_argument("--out", type=Path, required=True, help="folder of the run; the same goes on")
     run.add_argument("--servo-bin", type=Path, required=True)
+    run.add_argument(
+        "--base-servo-bin",
+        type=Path,
+        help="another build, in place of OpenCode in `public`",
+    )
     run.add_argument("--suite", action="append", choices=NAMES, help="default: all")
     run.add_argument("--task", action="append", help="only these tasks")
     run.add_argument("--repeats", type=int, help="in place of the number of each suite")
@@ -101,7 +106,9 @@ def _trials(names: Sequence[str], args: argparse.Namespace) -> list[Any]:
     found: list[Any] = []
     for name in names:
         if name == public.NAME:
-            found += [(trial, trial.task) for trial in public.trials(args.repeats)]
+            two = {"arms": public.BUILDS, "limit_usd": public.BUILDS_LIMIT_USD}
+            trials = public.trials(args.repeats, **(two if args.base_servo_bin else {}))
+            found += [(trial, trial.task) for trial in trials]
         else:
             found += [(trial, trial.task.id) for trial in SUITES[name].trials(args.repeats)]
     asked = set(args.task or ())
@@ -133,7 +140,8 @@ def _runner(names: Sequence[str], args: argparse.Namespace) -> Callable[[Any, Pa
         against = public.PublicSetup(
             there(args.terminal_bench, "--terminal-bench") / "tasks",
             servo,
-            there(args.opencode_bin, "--opencode-bin"),
+            None if args.base_servo_bin else there(args.opencode_bin, "--opencode-bin"),
+            base=there(args.base_servo_bin, "--base-servo-bin") if args.base_servo_bin else None,
             effort=args.effort,
         )
     return lambda trial, folder: (
@@ -147,7 +155,12 @@ def _report(folder: Path) -> None:
     records = newest(folder)
     for name in NAMES:
         if own := [record for record in records if record["suite"] == name]:
-            arms = public.ARMS if name == public.NAME else [arm.name for arm in SUITES[name].arms]
+            if name != public.NAME:
+                arms = [arm.name for arm in SUITES[name].arms]
+            elif any(record["arm"] == "base" for record in own):
+                arms = public.BUILDS
+            else:
+                arms = public.ARMS
             print(compare_arms(name, arms, own))
 
 

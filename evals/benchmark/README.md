@@ -43,6 +43,9 @@ uv run python -m servo_bench report results/first
 uv run python -m servo_bench compare results/old-build results/new-build
 ```
 
+To compare two builds on the public tasks in one run, give the older one as `--base-servo-bin`, or its commit as
+`base` on GitHub. It then takes the place of OpenCode.
+
 A run's folder has a line for each attempt in `trials.jsonl`, and what each one left in `trials/`.
 
 ## Read a report
