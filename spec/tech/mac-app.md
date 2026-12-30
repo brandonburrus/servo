@@ -42,7 +42,8 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, files and branches (`S870`, built) | The files of a workspace, with lines of one attached; the branch menu, new sessions in a worktree, and moving one there |
 | 3, finding and managing sessions (`S1022`, `S979`, `S872`, built) | Pinning, renaming, archiving, exporting, and deleting a session, how the sidebar is grouped, sorted, and filtered, the card beside a row, the page with all sessions, `⌘K`, and a workspace's name, icon, and color |
 | 2, everyday work | A command's full output, notifications, `servo app` |
-| 3, files and workspaces | Agents and jobs, chats, new projects |
+| 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
+| 3, files and workspaces | Chats, new projects |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, and `Budgets` are built, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
 | 6, everything else | The inspector, cost and budgets, forks, side questions, storage, what is new, and diagrams |
@@ -606,7 +607,10 @@ shown, the oldest first, with `1 of 3` when more wait.
   only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. A folder that holds only one folder shares its line.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
-  back.
+  back. An agent that ended says how, and goes on when it is written to.
+- **An agent is told words only.** Its field takes no files, commands, or `!`, and says so. Its model and effort stand under the field
+  and can't be changed. How full its context is does not stand there, since `servo rpc` does not say it.
+- **What waits for the owner shows over every field of the session**, also while an agent is in view.
 - **A file opens in the owner's editor** from its row, at the line in view.
 
 ### Terminals
@@ -669,7 +673,9 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 ### Background jobs
 
 They are behind their own button in the toolbar, each with its output and a
-button that stops it, because they go on whatever the panel shows.
+button that stops it, because they go on whatever the panel shows. The button is there once the session has a job, and says how
+many run. Those that ended stay in the list. The end of the output is shown, and it follows what the job prints.
+`/jobs` opens the list, and `/agents` the panel at `Agents`.
 
 ## The inspector
 

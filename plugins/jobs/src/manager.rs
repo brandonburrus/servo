@@ -230,7 +230,7 @@ fn unavailable() -> Error {
     Error::Invalid("background jobs are unavailable in this session".to_owned())
 }
 
-fn unknown(id: &str) -> Error {
+pub(crate) fn unknown(id: &str) -> Error {
     Error::Invalid(format!("unknown background job {id}"))
 }
 
@@ -752,12 +752,8 @@ pub(crate) async fn logs(
     let path = log.unwrap_or_default();
     let read = in_store(move || read_log_selection(&path, selection)).await?;
     match read {
-        LogSelectionRead::Selected {
-            bytes,
-            selected_start,
-        } => {
-            let (context, selected) = bytes.split_at(selected_start);
-            Ok(render_redacted_log(context, selected, redact))
+        LogSelectionRead::Selected { context, selected } => {
+            Ok(render_redacted_log(&context, &selected, redact))
         }
         LogSelectionRead::PastEnd(len) => {
             let offset = match selection {
@@ -779,25 +775,39 @@ pub(crate) fn read_log(
     redact: &(dyn Fn(&str) -> String + Send + Sync),
 ) -> io::Result<String> {
     Ok(match read_log_selection(path, selection)? {
-        LogSelectionRead::Selected {
-            bytes,
-            selected_start,
-        } => {
-            let (context, selected) = bytes.split_at(selected_start);
-            render_redacted_log(context, selected, redact)
+        LogSelectionRead::Selected { context, selected } => {
+            render_redacted_log(&context, &selected, redact)
         }
         LogSelectionRead::PastEnd(_) => String::new(),
     })
+}
+
+/// The last `lines` of the log at `path`, but no more than `bytes` of it, safe-rendered and
+/// redacted, on this thread. Beside them is whether it has more before that.
+pub(crate) fn read_end(
+    path: &Path,
+    lines: usize,
+    bytes: u64,
+    redact: &(dyn Fn(&str) -> String + Send + Sync),
+) -> io::Result<(String, bool)> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((String::new(), false));
+        }
+        Err(error) => return Err(error),
+    };
+    let len = file.metadata()?.len();
+    let start = tail_start(&mut file, len, lines, len.saturating_sub(bytes))?;
+    let (context, selected) = read_from(&mut file, start)?;
+    Ok((render_redacted_log(&context, &selected, redact), start > 0))
 }
 
 const LOG_CONTEXT_BYTES: u64 = 64 * 1024;
 const TAIL_SCAN_BYTES: usize = 64 * 1024;
 
 enum LogSelectionRead {
-    Selected {
-        bytes: Vec<u8>,
-        selected_start: usize,
-    },
+    Selected { context: Vec<u8>, selected: Vec<u8> },
     PastEnd(u64),
 }
 
@@ -808,8 +818,8 @@ fn read_log_selection(path: &Path, selection: LogSelection) -> io::Result<LogSel
             return Ok(match selection {
                 LogSelection::From(offset) if offset > 0 => LogSelectionRead::PastEnd(0),
                 _ => LogSelectionRead::Selected {
-                    bytes: Vec::new(),
-                    selected_start: 0,
+                    context: Vec::new(),
+                    selected: Vec::new(),
                 },
             });
         }
@@ -817,7 +827,7 @@ fn read_log_selection(path: &Path, selection: LogSelection) -> io::Result<LogSel
     };
     let len = file.metadata()?.len();
     let raw_start = match selection {
-        LogSelection::Tail(lines) => tail_start(&mut file, len, lines)?,
+        LogSelection::Tail(lines) => tail_start(&mut file, len, lines, 0)?,
         LogSelection::From(offset) => {
             if offset > len {
                 return Ok(LogSelectionRead::PastEnd(len));
@@ -825,20 +835,26 @@ fn read_log_selection(path: &Path, selection: LogSelection) -> io::Result<LogSel
             offset
         }
     };
-    let context_start = raw_start.saturating_sub(LOG_CONTEXT_BYTES);
+    let (context, selected) = read_from(&mut file, raw_start)?;
+    Ok(LogSelectionRead::Selected { context, selected })
+}
+
+/// What `file` has from `start` on, and before it what precedes that, in which a secret that
+/// spans both can be seen.
+fn read_from(file: &mut File, start: u64) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    let context_start = start.saturating_sub(LOG_CONTEXT_BYTES);
     file.seek(SeekFrom::Start(context_start))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    let selected_start = usize::try_from(raw_start.saturating_sub(context_start))
+    let at = usize::try_from(start - context_start)
         .unwrap_or(bytes.len())
         .min(bytes.len());
-    Ok(LogSelectionRead::Selected {
-        bytes,
-        selected_start,
-    })
+    let selected = bytes.split_off(at);
+    Ok((bytes, selected))
 }
 
-fn tail_start(file: &mut File, len: u64, lines: usize) -> io::Result<u64> {
+/// Where the last `lines` begin, but not before `floor`.
+fn tail_start(file: &mut File, len: u64, lines: usize, floor: u64) -> io::Result<u64> {
     if len == 0 || lines == 0 {
         return Ok(len);
     }
@@ -847,12 +863,12 @@ fn tail_start(file: &mut File, len: u64, lines: usize) -> io::Result<u64> {
     file.read_exact(&mut last)?;
     let trailing_newline = usize::from(last[0] == b'\n');
     let Some(mut remaining) = lines.checked_add(trailing_newline) else {
-        return Ok(0);
+        return Ok(floor);
     };
     let mut buffer = vec![0u8; TAIL_SCAN_BYTES];
     let mut end = len;
-    while end > 0 {
-        let chunk = usize::try_from(end.min(buffer.len() as u64)).unwrap_or(buffer.len());
+    while end > floor {
+        let chunk = usize::try_from((end - floor).min(buffer.len() as u64)).unwrap_or(buffer.len());
         let start = end - chunk as u64;
         file.seek(SeekFrom::Start(start))?;
         file.read_exact(&mut buffer[..chunk])?;
@@ -866,7 +882,7 @@ fn tail_start(file: &mut File, len: u64, lines: usize) -> io::Result<u64> {
         }
         end = start;
     }
-    Ok(0)
+    Ok(floor)
 }
 
 fn render_redacted_log(

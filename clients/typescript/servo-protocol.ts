@@ -4444,6 +4444,51 @@ export interface Interrupt {
  */
 export type InvocationId = string;
 
+/** One background job. Its texts are redacted. */
+export interface JobInfo {
+  command: string;
+  /** In milliseconds since the Unix epoch. */
+  ended_at_ms?: number | null;
+  exit_code?: number | null;
+  id: string;
+  /** What it was called when it was started. */
+  name?: string | null;
+  /** Why Servo ended it, or why it is not known how it stands. */
+  reason?: string | null;
+  signal?: number | null;
+  /** In milliseconds since the Unix epoch. */
+  started_at_ms: number;
+  state: JobState;
+}
+
+/** The background jobs of a session, ended ones too. */
+export interface JobList {
+  /** Those that run come first, and the newest first among each. */
+  jobs: JobInfo[];
+}
+
+/** The end of what a background job printed. */
+export interface JobLog {
+  /** Whether it printed more before this. */
+  more?: boolean;
+  /** Redacted, and without the codes that color a terminal. */
+  text: string;
+  /** Whether the log reached its size limit, so that what came later was not kept. */
+  truncated?: boolean;
+}
+
+/** How a background job stands. */
+export type JobState =
+  | "running"
+  | "failed"
+  /** It ended by itself, without a problem. */
+  | "finished"
+  /** Somebody stopped it. */
+  | "stopped"
+  /** It was started before Servo was opened again, and whether it still runs could not be found out. */
+  | "unknown"
+  | NewerWord;
+
 /** Keep the files of a session and its agents from every cleanup, or stop that. */
 export interface KeepSession {
   id: SessionId;
@@ -7365,6 +7410,20 @@ export interface ReadForkFile {
 export interface ReadGitHub {
 }
 
+/** Read the end of what a background job printed. */
+export interface ReadJobLog {
+  id: string;
+  /** How many of the last lines, or 2,000, which is also the most. */
+  lines?: number | null;
+}
+
+/**
+ * Read the background jobs of the session. The ids of those that run are in its state, so a
+ * surface asks again when these change.
+ */
+export interface ReadJobs {
+}
+
 /**
  * Read the models the session could ask, as
  * `SessionDriver::models` does.
@@ -8978,6 +9037,11 @@ export interface StopAutoMerge {
   number?: number | null;
 }
 
+/** Stop a background job. It is answered once the job has ended. */
+export interface StopJob {
+  id: string;
+}
+
 /**
  * What a stop was for, which is what a host decides by: `servo run` maps it to an
  * exit code. An open string like `ErrorKind`, so a new kind does not break a
@@ -10036,6 +10100,9 @@ export interface SessionCalls {
   "data": { params: ReadData; reply: Data };
   "history": { params: History; reply: HistoryPage };
   "interrupt": { params: Interrupt; reply: EmptyResult };
+  "jobs.list": { params: ReadJobs; reply: JobList };
+  "jobs.log": { params: ReadJobLog; reply: JobLog };
+  "jobs.stop": { params: StopJob; reply: EmptyResult };
   "open": { params: Open; reply: Moment };
   "output.read": { params: ReadOutput; reply: OutputPart };
   "page.act": { params: ActOnPage; reply: EmptyResult };

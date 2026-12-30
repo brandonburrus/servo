@@ -93,6 +93,8 @@ mod hosted;
 mod inputs;
 #[cfg(feature = "plugin")]
 mod inspection;
+#[cfg(feature = "plugin")]
+mod jobs;
 pub mod json;
 #[cfg(feature = "plugin")]
 pub mod kept;
@@ -312,6 +314,8 @@ pub use inputs::{FilledInputs, FormInput, InputForm, InputTakes};
 pub use inspection::{
     InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
 };
+#[cfg(feature = "plugin")]
+pub use jobs::{JobInfo, JobList, JobLog, JobState, ReadJobLog, ReadJobs, SessionJobs, StopJob};
 #[cfg(feature = "plugin")]
 pub use library::{
     Deleted, Deletion, Ended, ExportFormat, ExportRequest, FoundKind, FoundLine, FoundSession,

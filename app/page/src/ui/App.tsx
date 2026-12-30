@@ -1,13 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Tab } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
 import { SILENT } from "../model/server";
+import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { BranchButton } from "./Branch";
 import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
+import { Diamond } from "./Agents";
+import { JobList, JobsButton } from "./JobList";
 import { Loading } from "./Loading";
 import { ManageSheet } from "./ManageSheet";
 import { Palette } from "./Palette";
@@ -83,8 +86,8 @@ export function App({ desk, place, looks, shellAnswered }: {
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
-      stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
-      changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
+      stop: () => place.view?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
+      changes: () => place.toTab("Changes"), files: () => place.toTab("Files"),
       search: () => setFinding((it) => !it), sessions: () => place.openAll(),
       settings: () => desk.takeSettings(),
       terminal: () => desk.toggleTerminal(), active: () => {
@@ -158,7 +161,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} host={desk.host} isOpen={hasPanel} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
+                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />
               )}
@@ -192,7 +195,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
 }) {
   useStore(place);
   const at = place.conversation;
-  const { hall } = place;
+  const { hall, view } = place;
   const { state } = desk.server;
   useEffect(() => {
     if (at?.session && !at.isBlank) localStorage.setItem(LAST, at.session);
@@ -202,8 +205,9 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
       {state.is === "failed" ? (
         <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
       ) : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
-      : at && <Session key={keyOf(at)} at={at} desk={desk} place={place} />}
+      : view && <Session key={keyOf(view)} at={view} desk={desk} place={place} />}
       <Header {...{ desk, place, hasSide, show, ...(showPanel ? { showPanel } : {}) }} />
+      {at && <JobList key={`jobs ${keyOf(at)}`} at={at} place={place} />}
     </main>
   );
 }
@@ -242,13 +246,12 @@ function Header({ desk, place, hasSide, show, showPanel }: {
           {hall ? <HallTrail desk={desk} hall={hall} /> : at && <Trail desk={desk} at={at} place={place} />}
         </>
       )}
+      <span style={{ flex: 1 }} data-tauri-drag-region />
+      {at && <JobsButton at={at} place={place} />}
       {showPanel && (
-        <>
-          <span style={{ flex: 1 }} data-tauri-drag-region />
-          <span className="glass cap topanel">
-            <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
-          </span>
-        </>
+        <span className="glass cap topanel">
+          <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
+        </span>
       )}
     </header>
   );
@@ -256,8 +259,15 @@ function Header({ desk, place, hasSide, show, showPanel }: {
 
 function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["conversation"]>; place: Place }) {
   useStore(at);
+  const [upAt, setUpAt] = useState<number | null>(null);
   const space = desk.space(at.root);
-  const name = at.title ?? "New session";
+  const session = at.title ?? "New session";
+  const { agent } = place;
+  const name = agent ? spelled(agent.title ?? "Agent") : session;
+  // Where it is in: the session, and the agents above the one that is shown.
+  const over = agent ? [{ id: null, name: session }, ...agent.above.map((it) => ({ id: it.id, name: spelled(it.label) }))] : [];
+  const middle = over.length > 1 ? "hide-m" : "";
+  const branch = agent?.branch ?? at.branch;
   return (
     <>
       <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
@@ -266,9 +276,45 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           {desk.nameOf(at.root)}
         </button>
         <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+        {over.map((it) => (
+          <Fragment key={it.id}>
+            <button type="button" className={`crumb cut ${middle}`} title={it.name} onClick={() => place.enter(it.id)}>{it.id && <Diamond />}{it.name}</button>
+            <span className={middle} style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+          </Fragment>
+        ))}
+        {over.length > 1 && (
+          <>
+            <button
+              type="button" className="crumb show-m" aria-label="Where this is" title="Where this is" aria-expanded={upAt !== null}
+              onClick={(event) => setUpAt(upAt === null ? event.currentTarget.offsetLeft : null)}
+            ><Icon of="MORE" /></button>
+            <span className="show-m" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
+          </>
+        )}
+        {agent && <Diamond />}
         <h1 className="cut" title={name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{name}</h1>
       </nav>
-      <BranchButton key={keyOf(at)} at={at} place={place} />
+      {!agent ? <BranchButton key={keyOf(at)} at={at} place={place} /> : branch && (
+        <span className="glass br in" title={`The branch it works on: ${branch}`} aria-label={`Branch ${branch}`}>
+          <Ui of="git-branch" size={15} /><span className="cut">{branch}</span>
+        </span>
+      )}
+      {upAt !== null && over.length > 1 && (
+        <>
+          <button type="button" className="veil" aria-label="Close" onClick={() => setUpAt(null)} />
+          <div className="glass pop tl2 on" role="group" aria-label="Where this is" style={{ position: "absolute", top: 54, left: upAt, minWidth: 180, borderRadius: 16, padding: 6, zIndex: 4 }}>
+            {over.map((it, n) => (
+              <button
+                key={it.id} type="button" className="opt" style={{ paddingLeft: 10 + n * 14 }}
+                onClick={() => {
+                  setUpAt(null);
+                  place.enter(it.id);
+                }}
+              >{it.id && <Diamond />}<span className="cut">{it.name}</span></button>
+            ))}
+          </div>
+        </>
+      )}
     </>
   );
 }

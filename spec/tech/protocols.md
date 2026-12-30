@@ -362,6 +362,9 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `context.use` | none | `used?`, the last request's input tokens unless the context was edited since, and `window?`. What the context holds stays with the host, since that grows with the session. Answered while a turn runs |
 | `present` | `as`, `in_view`, `on_lost?`, `env?` | `{}`. How much the client counts [from here on](rpc.md#what-the-session-connection-gains) |
 | `auto_merge.*` | | [Reading and steering auto-merge](auto-merge.md#for-an-app) for a client that is not a terminal. `auto_merge.changed` is told to one that has read it |
+| `jobs.list` | none | `jobs`: the commands that run in the background, then those that have ended, each with its `state`. `jobs` in the session's state has the ids of those that run, so a client asks again when these change |
+| `jobs.log` | `id`, `lines?`, 2,000 at most | `text`: the end of what the job printed, `more` when there is more before it, and `truncated` when its log is full |
+| `jobs.stop` | `id` | `{}`, once the job has ended |
 | `leave`, `stop` | none | `{}` |
 
 | Host to client | Kind | Holds |

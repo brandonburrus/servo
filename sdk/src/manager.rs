@@ -28,6 +28,7 @@ use crate::frontend::{
     CommandLevel, EditingMode, KeyNames, Logo, PromptAdornment, PromptLights, SlashCommandEntry,
     SubmitWhileRunning, ThinkingVerbosity, TranscriptVerbosity,
 };
+use crate::jobs::SessionJobs;
 use crate::library::Skipped;
 use crate::protocol::{
     ApprovalPolicy, ForkedFrom, ReasoningEffort, SessionId, SessionMeta, SpendLimits, TurnReason,
@@ -1265,6 +1266,11 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     }
     /// What looks after the pull requests of an open session, when one of its plugins does.
     fn auto_merge(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn AutoMerge>> {
+        let _ = session;
+        None
+    }
+    /// What knows the background jobs of an open session, when one of its plugins does.
+    fn jobs(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
         let _ = session;
         None
     }

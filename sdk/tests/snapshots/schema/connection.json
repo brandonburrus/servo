@@ -8662,6 +8662,134 @@
       "description": "Identifies one plugin command invocation. It is minted per invocation, so\ntwo calls of the same command stay apart in the log.",
       "type": "string"
     },
+    "JobInfo": {
+      "description": "One background job. Its texts are redacted.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "ended_at_ms": {
+          "description": "In milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "description": "What it was called when it was started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why Servo ended it, or why it is not known how it stands.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signal": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "started_at_ms": {
+          "description": "In milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/JobState"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "state",
+        "started_at_ms"
+      ],
+      "type": "object"
+    },
+    "JobList": {
+      "description": "The background jobs of a session, ended ones too.",
+      "properties": {
+        "jobs": {
+          "description": "Those that run come first, and the newest first among each.",
+          "items": {
+            "$ref": "#/$defs/JobInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "JobLog": {
+      "description": "The end of what a background job printed.",
+      "properties": {
+        "more": {
+          "description": "Whether it printed more before this.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "Redacted, and without the codes that color a terminal.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "Whether the log reached its size limit, so that what came later was not kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "JobState": {
+      "description": "How a background job stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "It ended by itself, without a problem.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Somebody stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "It was started before Servo was opened again, and whether it still runs could not be found out.",
+          "type": "string"
+        }
+      ]
+    },
     "KeyNames": {
       "description": "How the terminal names the keys it teaches.",
       "oneOf": [
@@ -12831,6 +12959,31 @@
       ],
       "type": "object"
     },
+    "ReadJobLog": {
+      "description": "Read the end of what a background job printed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "description": "How many of the last lines, or 2,000, which is also the most.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ReadJobs": {
+      "description": "Read the background jobs of the session. The ids of those that run are in its state, so a\nsurface asks again when these change.",
+      "type": "object"
+    },
     "ReadModels": {
       "description": "Read the models the session could ask, as\n[`SessionDriver::models`](crate::SessionDriver::models) does.",
       "properties": {
@@ -15230,6 +15383,18 @@
       },
       "type": "object"
     },
+    "StopJob": {
+      "description": "Stop a background job. It is answered once the job has ended.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "StopKind": {
       "description": "What a stop was for, which is what a host decides by: `servo run` maps it to an\nexit code. An open string like [`ErrorKind`], so a new kind does not break a\nstored log or a host that has not heard of it.",
       "type": "string"
@@ -16620,6 +16785,33 @@
       "from": "client",
       "params": {
         "$ref": "#/$defs/Interrupt"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "jobs.list": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadJobs"
+      },
+      "reply": {
+        "$ref": "#/$defs/JobList"
+      }
+    },
+    "jobs.log": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadJobLog"
+      },
+      "reply": {
+        "$ref": "#/$defs/JobLog"
+      }
+    },
+    "jobs.stop": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/StopJob"
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
