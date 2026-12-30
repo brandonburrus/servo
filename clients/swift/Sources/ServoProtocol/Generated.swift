@@ -26457,7 +26457,8 @@ extension Servo {
     public struct TrustNeed: Codable, Hashable, Sendable {
         /// What names all of it as it is now.
         public var digest: Swift.String
-        /// The files that trust covers, from the root.
+        /// The files that trust covers, from the root, and the `.mcp.json` of the folder, whose
+        /// servers wait for trust and then for an approval each.
         public var files: [Swift.String]
         /// The keys of its config that need trust.
         public var keys: [Swift.String]

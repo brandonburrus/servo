@@ -68,17 +68,18 @@ export function Under({ at, desk, place, offers, load }: {
     if (kind === "Model") load();
   };
 
-  const current = (at.isNew ? at.chosen.model : null) ?? at.modelName ?? (offers?.current || null);
+  const { now } = at;
+  const current = now.model ?? (offers?.current || null);
   /** No provider is set up, so there is nothing to choose from. */
-  const hasNone = at.isNew && offers?.providers.length === 0;
+  const hasNone = at.session === null && offers?.providers.length === 0;
   const known = offers?.providers
     .flatMap((it) => it.models.map((model) => ({ provider: it, model, name: `${it.name}/${model.id}` })))
     .find((it) => it.name === current);
   const provider = known?.provider.name ?? current?.split("/")[0] ?? "";
   const modelName = known?.model.display_name ?? current?.split("/").slice(1).join("/") ?? (hasNone ? "Choose a model" : "Model");
   const efforts = (!at.isNew && at.model?.reasoning.supported) || known?.model.efforts || [];
-  const effort = at.isNew ? (at.chosen.effort ?? known?.model.effort) : at.model?.reasoning.effort;
-  const mode = MODES.find(([id]) => id === (at.isNew ? (at.chosen.mode ?? at.usualMode) : at.mode));
+  const effort = now.effort ?? known?.model.effort;
+  const mode = MODES.find(([id]) => id === now.mode);
 
   const options = (kind: Kind): Option[] => {
     switch (kind) {

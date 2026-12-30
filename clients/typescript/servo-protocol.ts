@@ -9285,7 +9285,10 @@ export interface TrustFolder {
 export interface TrustNeed {
   /** What names all of it as it is now. */
   digest: string;
-  /** The files that trust covers, from the root. */
+  /**
+   * The files that trust covers, from the root, and the `.mcp.json` of the folder, whose
+   * servers wait for trust and then for an approval each.
+   */
   files: string[];
   /** The keys of its config that need trust. */
   keys: string[];
