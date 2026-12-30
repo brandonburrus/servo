@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/sessions/tests/deleting.rs
+expression: "surface.frame(80, 24)"
+---
+ ~/src/servo ⤷ main
+ ╭ Sessions ──────────────────────────────────────────────────────────────────╮
+ │                                                                            │
+ │ / to search                                                                │
+ │                                                                            │
+ │ Needs you                                                                  │
+ │ ? Billing export      Run git push origin main?                         4m │
+ │                                                                            │
+ │ Running                                                                    │
+ │ ◜ Rate limiter        Run the load test                                 1h │
+ │ ◜ Sessions screen     Open in this terminal                             1h │
+ │   Release notes       The notes are ready.                             30m │
+ │                                                                            │
+ │ Finished                                                                   │
+ │ ✓ Flaky upload test   The race was in the cleanup.                      3h │
+ │ ✗ Bump the tools      The model could not be reached                    4h │
+ │                                                                            │
+ │ Saved in /work/servo                                                       │
+ │   Theme colors                                                      Dec 25 │
+ │                                                                            │
+ │ Delete Theme colors for good? 41 messages, 12 MiB, last used 2 days ago    │
+ ╰────────────────────────────────────────────────────────────────── 1–7 of 8 ╯
+
+ /work/servo                                             Enter Delete  Esc Keep

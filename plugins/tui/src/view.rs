@@ -378,7 +378,8 @@ impl View<'_> {
                 .and_then(Pager::question)
                 .is_some_and(crate::browser::Question::consents)
             || self.sessions.is_some_and(|screen| {
-                screen.mode() == crate::sessions::Mode::Confirm
+                use crate::sessions::Mode;
+                matches!(screen.mode(), Mode::Confirm | Mode::Delete)
                     || screen.preview().is_some_and(asks)
             })
     }
@@ -2124,6 +2125,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsNew, "New"),
                 hint(KeyAction::SessionsPreview, "Preview").filter(|_| any),
                 hint(KeyAction::SessionsOpen, "Open").filter(|_| any),
+                hint(KeyAction::SessionsDelete, "Delete").filter(|_| screen.can_delete()),
                 hint(KeyAction::SessionsMore, "More"),
             ],
             Mode::Search(hit) => vec![
@@ -2144,6 +2146,11 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 hint(KeyAction::SessionsOpen, "Stop"),
                 hint(KeyAction::SessionsClose, "Keep"),
             ],
+            Mode::Delete => vec![
+                hint(KeyAction::SessionsOpen, "Delete"),
+                hint(KeyAction::SessionsClose, "Keep"),
+            ],
+            Mode::Reading => vec![hint(KeyAction::SessionsClose, "Back")],
             Mode::Preview(foot) => preview_hints(keys, screen, foot),
             // The box says which keys it answers to.
             Mode::More => Vec::new(),
