@@ -9,6 +9,8 @@ use tokio::io::{
 
 use super::*;
 
+mod meeting;
+
 /// `servo rpc` on another machine, which says what a test has it say.
 pub(super) struct There {
     lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
