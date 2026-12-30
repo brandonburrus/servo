@@ -344,6 +344,19 @@ impl CreateOpts {
     }
 }
 
+/// What came of trying to reach a machine again that the connection was lost to.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Reconnected {
+    /// The session is open again, with everything it did meanwhile. It is a new one with
+    /// another ID when nobody had written in it, since nothing keeps such a session.
+    Opened(Opened),
+    /// The machine did not answer. It can later.
+    NotYet,
+    /// What connects to it has to ask the person something, such as a passphrase.
+    Asks,
+}
+
 /// Where a session belongs before its first prompt is sent.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -1178,6 +1191,20 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
         let _ = session;
         Ok(Placed::Kept { note: None })
+    }
+    /// Whether the sessions are on another machine, and the connection to it was lost. They
+    /// go on there.
+    fn is_cut_off(&self) -> bool {
+        false
+    }
+    /// Reach that machine again, and open the session `id` from there.
+    ///
+    /// With `may_ask` the terminal has been given up, so that what connects can ask the
+    /// person something in it. Without that nothing may be read from it or written to it.
+    /// An error means that trying again is no use.
+    async fn reconnect(&self, id: &SessionId, may_ask: bool) -> Result<Reconnected> {
+        let _ = (id, may_ask);
+        Ok(Reconnected::NotYet)
     }
     /// The process that holds a stored session open, if any.
     ///

@@ -10,7 +10,8 @@ use crate::host::tests::at_home_with;
 async fn runs(script: &str) -> Result<Welcome, Fail> {
     let mut command = Command::new("sh");
     command.args(["-c", script]);
-    started("mini", command).await.map(|(_, welcome)| welcome)
+    let started = started("mini", command, false).await;
+    started.map(|(_, welcome)| welcome).map_err(|why| why.fail)
 }
 
 #[test]
@@ -51,6 +52,34 @@ async fn how_ssh_ends_says_why_nobody_answered() {
     }
     let killed = unreached("mini", Some(ExitStatus::from_raw(9)));
     assert_eq!(killed.problem(), "mini could not be reached");
+}
+
+#[tokio::test]
+async fn a_machine_that_answered_before_is_tried_again_or_asked_about() {
+    let again = async |script: &str| {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        match started("mini", command, false).await {
+            Ok(_) => panic!("nobody answers"),
+            Err(why) => why.goes_on(),
+        }
+    };
+    for asks in [
+        "echo 'me@mini: Permission denied (publickey).' >&2; exit 255",
+        "echo 'Host key verification failed.' >&2; exit 255",
+    ] {
+        assert!(matches!(again(asks).await, Ok(Again::Asks)), "{asks}");
+    }
+    for later in [
+        "echo 'ssh: connect to host mini port 22: Operation timed out' >&2; exit 255",
+        "kill -9 $$",
+    ] {
+        assert!(matches!(again(later).await, Ok(Again::NotYet)), "{later}");
+    }
+    let Err(fail) = again("exit 127").await else {
+        panic!("it is not there any more");
+    };
+    assert_eq!(fail.problem(), "Servo was not found on mini");
 }
 
 #[test]
@@ -99,6 +128,13 @@ fn it_is_the_ssh_of_the_path_that_connects() {
             assert_eq!(welcome.version, "1.2.3");
             let fail = connect("other").await.expect_err("nobody answered");
             assert_eq!(fail.problem(), "other could not be reached");
+
+            for may_ask in [true, false] {
+                let again = connect_again("mini", may_ask).await;
+                assert!(matches!(again, Ok(Again::Connected(_))));
+                let again = connect_again("other", may_ask).await;
+                assert!(matches!(again, Ok(Again::NotYet)));
+            }
         },
     );
 }
@@ -106,7 +142,8 @@ fn it_is_the_ssh_of_the_path_that_connects() {
 #[tokio::test]
 async fn an_ssh_that_is_not_there_is_named() {
     let missing = Command::new("/no/such/folder/ssh");
-    let fail = started("mini", missing).await.expect_err("nothing starts");
+    let started = started("mini", missing, true).await;
+    let fail = started.expect_err("nothing starts").fail;
     assert!(
         fail.problem().starts_with("ssh could not be started: "),
         "{}",

@@ -15,8 +15,8 @@ use servo_agent_sdk::protocol::rpc::{
 };
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ForkOpts, Forked, ListFilter, Listing, ModelNames, Opened,
-    Placed, Presentation, PromptAdornment, Result, ResumeOpts, ResumeTarget, SessionControl,
-    SessionDriver as _, SessionHandle, SessionId, SessionOps as _, SessionRef as _,
+    Placed, Presentation, PromptAdornment, Reconnected, Result, ResumeOpts, ResumeTarget,
+    SessionControl, SessionDriver as _, SessionHandle, SessionId, SessionOps as _, SessionRef as _,
     SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer, StartupQuestion, StartupStep,
     StatusContribution, Warning, display_safe,
 };
@@ -24,7 +24,8 @@ use tokio::io::DuplexStream;
 
 use super::asks;
 use super::commands;
-use super::link::{Came, Link};
+use super::link::{Came, Connection, Link};
+use super::ssh::{self, Again};
 use crate::args::{Fail, TerminalArgs};
 use crate::host::{ENDS, LETS_GO, OpenHere, Own, within};
 use crate::manager::failed;
@@ -62,7 +63,7 @@ struct Branch {
 
 /// Opens every session on the machine at the other end of `link`.
 pub(super) struct Far {
-    link: Arc<Link>,
+    link: Arc<Connection>,
     machine: String,
     first: Mutex<First>,
     /// What the owner said of the project, for the next session in it.
@@ -94,7 +95,7 @@ impl Far {
             ..First::default()
         };
         Self {
-            link: Arc::new(link),
+            link: Arc::new(Connection::new(link)),
             machine: machine.to_owned(),
             first: Mutex::new(first),
             trust: Mutex::default(),
@@ -119,7 +120,7 @@ impl Far {
         self
     }
 
-    pub(super) fn link(&self) -> Arc<Link> {
+    pub(super) fn connection(&self) -> Arc<Connection> {
         Arc::clone(&self.link)
     }
 
@@ -130,7 +131,7 @@ impl Far {
             return Ok(None);
         };
         asked.answers = self.answers();
-        match self.link.open(&asked).await? {
+        match self.link.now().open(&asked).await? {
             Came::Opened { opened, stream } => {
                 let mut first = held(&self.first);
                 first.asked = None;
@@ -152,7 +153,7 @@ impl Far {
     /// Open `which` when nothing was opened for it before.
     async fn open(&self, which: Which) -> Result<Ready> {
         let asked = asks(which).with_answers(self.answers());
-        match self.link.open(&asked).await? {
+        match self.link.now().open(&asked).await? {
             Came::Opened { opened, stream } => Ok(Ready { opened, stream }),
             Came::Needs(need) => Err(self.refused(&need, &asked.which)),
         }
@@ -217,6 +218,17 @@ impl Far {
         Ok((session, opened))
     }
 
+    /// What starts a session like `id`, if nobody wrote in that one yet.
+    fn unused(&self, id: &SessionId) -> Option<StartSession> {
+        let open = self.open.all();
+        let session = open.iter().rev().find(|session| session.id() == *id)?;
+        // The first message gives it one. What it stands at is not known any more.
+        if session.title().is_some() {
+            return None;
+        }
+        Some(StartSession::new(session.cwd()?).with_model(Some(session.model())))
+    }
+
     /// Take the first session, if this is what opens it, with what was said for it alone.
     async fn first(&self) -> Result<Option<Opened>> {
         // Nobody asked what it needs yet when a surface opens it straight away.
@@ -264,11 +276,15 @@ impl Far {
             }
             branch.asked = Some(Instant::now());
         }
-        let (link, branches) = (Arc::clone(&self.link), Arc::clone(&self.branches));
+        let (link, branches) = (self.link.now(), Arc::clone(&self.branches));
         let cwd = cwd.to_owned();
         tokio::spawn(async move {
             // What cannot be read has no branch, as in a folder of this machine.
             let found = link.call(&ListBranches::new(cwd.clone())).await;
+            // One that is not heard of now is what it was.
+            if link.is_lost() {
+                return;
+            }
             let name = found.ok().and_then(|found| found.current);
             held(&branches).entry(cwd).or_default().name = name;
         });
@@ -389,7 +405,7 @@ impl Far {
 
 impl Drop for Far {
     fn drop(&mut self) {
-        self.link.says_goodbye();
+        self.link.now().says_goodbye();
     }
 }
 
@@ -426,9 +442,39 @@ impl SessionControl for Far {
         Ok(StartupAnswer::proceed())
     }
 
+    fn is_cut_off(&self) -> bool {
+        self.link.now().is_lost()
+    }
+
+    async fn reconnect(&self, id: &SessionId, may_ask: bool) -> Result<Reconnected> {
+        // One that opened no session may have been left.
+        if self.is_cut_off() {
+            match ssh::connect_again(&self.machine, may_ask).await {
+                Ok(Again::Connected(link)) => self.link.is(link),
+                Ok(Again::NotYet) => return Ok(Reconnected::NotYet),
+                Ok(Again::Asks) => return Ok(Reconnected::Asks),
+                Err(fail) => return Err(failed(fail)),
+            }
+        }
+        let opened = async {
+            let ready = match (self.open(Which::Id(id.clone())).await, self.unused(id)) {
+                // Nothing keeps one that nobody wrote in once the terminal is gone.
+                (Err(_), Some(anew)) if !self.is_cut_off() => self.open(Which::New(anew)).await?,
+                (ready, _) => ready?,
+            };
+            self.join(ready).await
+        };
+        match opened.await {
+            Ok((_, opened)) => Ok(Reconnected::Opened(opened)),
+            // It went again meanwhile.
+            Err(_) if self.is_cut_off() => Ok(Reconnected::NotYet),
+            Err(error) => Err(error),
+        }
+    }
+
     async fn before_first_send(&self, session: &Arc<dyn SessionHandle>) -> Result<Placed> {
         // The terminal asks this too when a session says no more, to hear why.
-        if self.link.is_lost() {
+        if self.is_cut_off() {
             return Err(self.lost());
         }
         let settled = self.open.remote(session)?.place().await?;

@@ -10,6 +10,7 @@ use servo_agent_sdk::{
 
 use super::*;
 use crate::app::Given;
+use crate::far::link::Connection;
 use crate::host::tests::{STORED, at_home};
 use crate::manager::Launch;
 use crate::rpc;
@@ -190,7 +191,7 @@ fn a_setting_is_written_on_the_machine_that_it_is_about() {
         "far::tests::meeting::a_setting_is_written_on_the_machine_that_it_is_about",
         |root| async move {
             let (link, mut mini) = There::greeted("").await;
-            let settings = Settings::new(Arc::new(link), manager());
+            let settings = Settings::new(Arc::new(Connection::new(link)), manager());
             let config = root.join("home/.servo/config.json");
             let set = settings.config_set("theme", "\"light\"").await;
             set.expect("it is written here");

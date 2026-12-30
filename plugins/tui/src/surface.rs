@@ -454,12 +454,26 @@ impl Shared {
                 "set one, such as EDITOR=vi, and start servo again".to_owned(),
             ));
         };
+        let edited = self.lent(work(&editor)).await.map_err(|problem| {
+            (
+                problem,
+                "restart the terminal or run servo from one that supports suspending, then open the editor again".to_owned(),
+            )
+        })?;
+        edited.map_err(|problem| (problem, hint.to_owned()))
+    }
+
+    /// Do `work` with the terminal given up to it, or say why it could not be taken back.
+    pub(crate) async fn lent<T>(
+        &self,
+        work: impl Future<Output = T>,
+    ) -> std::result::Result<T, String> {
         self.hear_page().await;
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .suspend();
-        let edited = work(&editor).await;
+        let done = work.await;
         let resumed = self
             .screen
             .lock()
@@ -479,13 +493,10 @@ impl Shared {
             terminal.swap_buffers();
             terminal.swap_buffers();
         }
-        resumed.map_err(|error| {
-            (
-                format!("the terminal could not be taken back: {error}"),
-                "restart the terminal or run servo from one that supports suspending, then open the editor again".to_owned(),
-            )
-        })?;
-        edited.map_err(|problem| (problem, hint.to_owned()))
+        match resumed {
+            Ok(()) => Ok(done),
+            Err(error) => Err(format!("the terminal could not be taken back: {error}")),
+        }
     }
 
     /// A surface that draws into nothing and owns no terminal, for a test that

@@ -539,6 +539,14 @@ Servo's own, and both machines need Servo.
   editor.
 - **A connection that is lost leaves the session**, as `/detach` does (`on_lost`). `ssh` notices one that
   is dead within 30 seconds.
+- **The terminal then connects again by itself.** It says so above the prompt and counts down: 1 second, then
+  twice as long each time, 30 at most. `Enter` tries at once. What was typed stays, and lines that wait are
+  not sent before. The session is opened again by its ID and read as it is by then.
+- **A try by itself asks for nothing** (`BatchMode`), since the terminal is being drawn on. If `ssh` would
+  have asked, for a passphrase or about the machine's key, it says so and waits. `Enter` then gives the
+  terminal to `ssh` for the question. `/detach` and `/quit` both leave the session running.
+- **It stops trying** only when the machine answers and the session cannot be opened there, for example since
+  its Servo is another one now. The terminal then ends with the reason.
 - **`-r` opens the newest session there**, or one by its ID or title. `--cwd` starts one, and the project is
   trusted by the same question. `--fork`, `--agent`, `--read-only`, `--simple`, and `--sessions` are refused,
   as are `/sessions`, `/provider`, and `/update`, which would act on this machine.
