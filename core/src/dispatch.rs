@@ -1827,20 +1827,8 @@ impl QuestionHost for ModelQuestionHost {
             if let Some(agent) = &mut agent {
                 pass.text(&mut agent.label);
             }
-            pass.text(&mut request.question);
-            if let Some(title) = request.title.as_mut() {
-                pass.text(title);
-            }
-            for choice in &mut request.choices {
-                pass.text(choice);
-            }
-            for text in request.look.texts_mut() {
+            for text in request.texts_mut() {
                 pass.text(text);
-            }
-            if let Some(page) = request.page.as_mut() {
-                for text in page.texts_mut() {
-                    pass.text(text);
-                }
             }
         }
         let request = request.validate()?;
