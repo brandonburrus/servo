@@ -3399,3 +3399,31 @@ fn a_part_of_an_output_ends_where_a_line_or_a_character_does() {
     assert_eq!(read("aéé", 0, 3), part("aé", Some(3)));
     assert_eq!(read("one", 9, 4), part("", None));
 }
+
+/// The methods of the block of `source` that starts with `opening`.
+fn methods<'a>(source: &'a str, opening: &str) -> std::collections::BTreeSet<&'a str> {
+    let start = source.find(opening).expect("the block is there");
+    let block = &source[start..];
+    let block = &block[..block.find("\n}\n").expect("the block ends")];
+    let declared = block.lines().filter_map(|line| {
+        let line = line.strip_prefix("    ")?;
+        let line = line.strip_prefix("async ").unwrap_or(line);
+        line.strip_prefix("fn ")?.split(['(', '<']).next()
+    });
+    declared.collect()
+}
+
+// Nearly every method of these traits has a default, so the compiler does not say
+// when a surface's handle leaves one to it.
+#[test]
+fn a_surfaces_handle_has_every_method_of_the_session_traits() {
+    let traits = include_str!("../../../sdk/src/session.rs");
+    let driven = include_str!("../actor.rs");
+    for name in ["SessionRef", "SessionOps"] {
+        let declared = methods(traits, &format!("pub trait {name}:"));
+        let written = methods(driven, &format!("impl {name} for Driven {{"));
+        assert!(!declared.is_empty(), "{name} declares methods");
+        let left: Vec<_> = declared.difference(&written).collect();
+        assert!(left.is_empty(), "`Driven` leaves out of {name}: {left:?}");
+    }
+}

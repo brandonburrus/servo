@@ -805,6 +805,18 @@ impl SessionRef for Driven {
         self.hosted.reasoning()
     }
 
+    fn assignment(&self) -> Option<servo_agent_sdk::Assignment> {
+        self.hosted.assignment()
+    }
+
+    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
+        self.hosted.automation()
+    }
+
+    fn plugin_dir(&self, plugin: &str) -> Option<std::path::PathBuf> {
+        self.hosted.plugin_dir(plugin)
+    }
+
     fn approval_report(&self) -> Option<ApprovalReport> {
         Some(self.approvals.report())
     }
@@ -1122,6 +1134,39 @@ impl SessionOps for Driven {
 
     async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
         self.hosted.host_job(job).await
+    }
+
+    async fn grant_listen(
+        &self,
+        ports: &[u16],
+        command: &str,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        self.hosted
+            .grant_listen(ports, command, call_id, cancel)
+            .await
+    }
+
+    async fn ask_browser(
+        &self,
+        wants: servo_agent_sdk::GrantRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<servo_agent_sdk::BrowserAllowed> {
+        self.hosted.ask_browser(wants, call_id, cancel).await
+    }
+
+    fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+        self.hosted.tell_owner(news);
+    }
+
+    fn goes_on(&self) -> bool {
+        self.hosted.goes_on()
+    }
+
+    fn stay_open(&self) -> Option<servo_agent_sdk::StayOpen> {
+        self.hosted.stay_open()
     }
 
     async fn start_turn(&self, turn: servo_agent_sdk::OwnTurn) -> Result<TurnId> {
