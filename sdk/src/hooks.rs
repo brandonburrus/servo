@@ -1458,9 +1458,11 @@ pub struct UserMessagePatch {
     told: Option<WhenTold>,
 }
 
+type ToldFn = Box<dyn FnOnce() + Send>;
+
 /// What a hook does once the model is told what its patch says.
 #[derive(Clone)]
-struct WhenTold(Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>);
+struct WhenTold(Arc<Mutex<Option<ToldFn>>>);
 
 impl fmt::Debug for WhenTold {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
