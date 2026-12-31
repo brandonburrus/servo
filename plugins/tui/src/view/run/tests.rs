@@ -515,5 +515,9 @@ fn nothing_a_reply_spells_reaches_the_terminal() {
     assert!(!raw.contains("\x1b]52"), "{raw:?}");
     assert!(!raw.contains("\x1b[2J"), "{raw:?}");
     assert!(!raw.contains(['\u{7}', '\u{202e}', '\t']), "{raw:?}");
-    assert!(window.text().contains("a]52;c;QQ==b c"), "{}", window.text());
+    assert!(
+        window.text().contains("a]52;c;QQ==b c"),
+        "{}",
+        window.text()
+    );
 }
