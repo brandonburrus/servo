@@ -598,6 +598,7 @@ async fn does(shared: &Shared, action: Action) -> bool {
         | Action::Send(_)
         | Action::Steer(_)
         | Action::Copy(_)
+        | Action::PressWidget { .. }
         | Action::Slash(_)
         | Action::Open(_)
         | Action::Inspect(_)

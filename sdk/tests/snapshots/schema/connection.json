@@ -6616,6 +6616,13 @@
               "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
               "type": "boolean"
             },
+            "lines": {
+              "description": "What there is to know before answering, under the question's words.",
+              "items": {
+                "$ref": "#/$defs/QuestionLine"
+              },
+              "type": "array"
+            },
             "multiple": {
               "default": false,
               "type": "boolean"
@@ -7392,6 +7399,10 @@
     "FillPrompt": {
       "description": "Put `text` in the field the person types in, as if they had typed it, unless something is\nin it. It comes once the command has succeeded.",
       "properties": {
+        "pasted": {
+          "description": "Whether it counts as pasted, so that a `!`, a `/`, or an `@` in it is only a character.",
+          "type": "boolean"
+        },
         "text": {
           "type": "string"
         }
@@ -8829,6 +8840,10 @@
         "version": {
           "description": "The Servo version the client is.",
           "type": "string"
+        },
+        "widgets": {
+          "description": "Whether it draws what widgets show. They run only for a surface that does.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -12491,6 +12506,24 @@
       ],
       "type": "object"
     },
+    "PressWidget": {
+      "description": "Tell a widget that its button was pressed.",
+      "properties": {
+        "id": {
+          "description": "The id of the button, as the widget gave it.",
+          "type": "string"
+        },
+        "widget": {
+          "description": "The name of the widget.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "widget",
+        "id"
+      ],
+      "type": "object"
+    },
     "PreviewAnswer": {
       "description": "Read what a text comes to that is being typed in answer to an [`AskOnPage`].",
       "properties": {
@@ -13093,6 +13126,13 @@
           "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
           "type": "boolean"
         },
+        "lines": {
+          "description": "What there is to know before answering, under the question's words.",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
         "multiple": {
           "type": "boolean"
         },
@@ -13258,6 +13298,33 @@
           "required": [
             "type",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A row like those of widgets.",
+          "properties": {
+            "row": {
+              "items": {
+                "$ref": "#/$defs/WidgetPiece"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "row",
+              "type": "string"
+            },
+            "widget": {
+              "description": "The widget that would show it, when it is a line of one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "row"
           ],
           "type": "object"
         },
@@ -15434,6 +15501,41 @@
       ],
       "type": "object"
     },
+    "ShownWidget": {
+      "description": "What a widget shows now.",
+      "properties": {
+        "entry": {
+          "description": "What it shows beside the model. Empty for one that shows nothing there.",
+          "items": {
+            "$ref": "#/$defs/WidgetPiece"
+          },
+          "type": "array"
+        },
+        "line": {
+          "description": "The rows of its line. Empty for a widget that shows none now.",
+          "items": {
+            "items": {
+              "$ref": "#/$defs/WidgetPiece"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Its name, which stands at the right end of its line.",
+          "type": "string"
+        },
+        "place": {
+          "$ref": "#/$defs/WidgetPlace",
+          "description": "Where its line stands. Lines in the same place stand in the order of the list."
+        }
+      },
+      "required": [
+        "name",
+        "place"
+      ],
+      "type": "object"
+    },
     "SiteGrants": {
       "description": "The sites that the owner settled for the browser of an app.",
       "properties": {
@@ -16195,6 +16297,16 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "widgets": {
+          "description": "What the owner's widgets show, in the order in which they were turned on.",
+          "items": {
+            "$ref": "#/$defs/ShownWidget"
+          },
+          "type": [
+            "array",
             "null"
           ]
         }
@@ -17466,6 +17578,244 @@
         }
       ]
     },
+    "WidgetAnswer": {
+      "description": "What a widget answers when its button was pressed.",
+      "properties": {
+        "fill": {
+          "description": "What to put in the message field, as if it had been pasted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "What to tell the person, on one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WidgetColor": {
+      "description": "The color of a piece, which the theme decides.",
+      "enum": [
+        "bright",
+        "dim",
+        "faint",
+        "green",
+        "red",
+        "amber",
+        "blue",
+        "cyan"
+      ],
+      "type": "string"
+    },
+    "WidgetPiece": {
+      "description": "A part of a row.",
+      "oneOf": [
+        {
+          "properties": {
+            "color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetColor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "const": "text",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetColor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "const": "bar",
+              "type": "string"
+            },
+            "permille": {
+              "description": "How much of it is full, from 0 to 1000.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "description": "How many cells wide it is.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "permille",
+            "width"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that turns while the widget waits for what it shows. The surface animates it.",
+          "properties": {
+            "color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetColor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "const": "spinner",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "does": {
+              "$ref": "#/$defs/WidgetPress"
+            },
+            "kind": {
+              "const": "button",
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "label",
+            "does"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that this version does not know.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WidgetPlace": {
+      "description": "Where a widget's line stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "above_field",
+            "below_field"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "top",
+          "description": "Above the title line.",
+          "type": "string"
+        },
+        {
+          "const": "below_title",
+          "description": "Between the title line and the conversation.",
+          "type": "string"
+        },
+        {
+          "const": "bottom",
+          "description": "Below the status line.",
+          "type": "string"
+        }
+      ]
+    },
+    "WidgetPress": {
+      "description": "What a button does.",
+      "oneOf": [
+        {
+          "description": "Puts `text` in the message field, as if it had been pasted.",
+          "properties": {
+            "kind": {
+              "const": "fill",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Asks the widget, with [`PressWidget`](super::connection::PressWidget).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "press",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that this version does not know.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Withdrawal": {
       "description": "Why a queued message was not sent.",
       "oneOf": [
@@ -18460,6 +18810,15 @@
       "from": "host",
       "params": {
         "$ref": "#/$defs/ViewText"
+      }
+    },
+    "widget.press": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/PressWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/WidgetAnswer"
       }
     }
   },

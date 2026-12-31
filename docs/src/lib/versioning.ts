@@ -170,7 +170,7 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
         ],
       },
       { label: 'Connections', pages: ['customize/github', 'customize/secrets'] },
-      { label: 'Look and Feel', pages: ['customize/themes', 'customize/keybinds', 'customize/tui'] },
+      { label: 'Look and Feel', pages: ['customize/themes', 'customize/keybinds', 'customize/tui', 'customize/widgets'] },
     ],
   },
 };

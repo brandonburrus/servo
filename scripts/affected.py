@@ -52,6 +52,7 @@ NATIVE_PATHS = (
     "core/src/permissions.rs",
     "cli/src/sandbox/",
     "cli/src/sandbox.rs",
+    "cli/src/widgets.rs",
     ".github/workflows/ci.yml",
     "Taskfile.yml",
 )

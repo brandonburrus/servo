@@ -35,7 +35,7 @@ use crate::leaving::Parting;
 use crate::mention::Mention;
 use crate::opening::see_out;
 use crate::seen::{self, Seen};
-use crate::surface::Shared;
+use crate::surface::{Filled, Shared};
 
 /// The commands that have the session read its config again.
 const READ_THE_CONFIG: [&str; 3] = ["reload", "config", "plugin"];
@@ -597,8 +597,13 @@ impl Attended<'_> {
         if self.shared.take_dictate() {
             self.dictate(false);
         }
-        if let Some(text) = self.shared.take_fill() {
-            self.shared.app().fill(&text);
+        match self.shared.take_fill() {
+            Some(Filled::Written(text)) => self.shared.app().fill(&text),
+            Some(Filled::Pasted(text)) => {
+                let mut app = self.shared.app();
+                app.beneath_modal(|app| app.pastes_words(&text));
+            }
+            None => {}
         }
         // What the command asked to send goes to the session that is shown after it, the way
         // a typed line would.

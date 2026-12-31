@@ -192,7 +192,7 @@ impl RunHost for Runs {
 }
 
 /// Do `work`, which reads files, on a thread that may wait.
-pub(super) async fn apart<T: Send + 'static>(
+pub(crate) async fn apart<T: Send + 'static>(
     work: impl FnOnce() -> std::result::Result<T, Fail> + Send + 'static,
 ) -> Result<T> {
     let done = tokio::task::spawn_blocking(work).await;
@@ -593,7 +593,7 @@ fn prices() -> std::result::Result<PriceTable, Fail> {
 }
 
 /// The owner's own config.
-pub(super) fn owners() -> std::result::Result<LoadedConfig, Fail> {
+pub(crate) fn owners() -> std::result::Result<LoadedConfig, Fail> {
     app::read_at(None, ProjectConfigPolicy::UserOnly, &Given::default())
 }
 

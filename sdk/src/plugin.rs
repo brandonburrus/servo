@@ -41,6 +41,7 @@ use crate::spend::SpendCap;
 use crate::spending::SpendingSource;
 use crate::status::StatusContribution;
 use crate::warning::Warning;
+use crate::widgets::Widgets;
 use crate::workflow_sources::{WorkflowSources, WorkflowSourcesHandle};
 use crate::{Error, Result};
 
@@ -924,8 +925,10 @@ impl Registry {
     /// Install a source of slash commands that come and go while a session runs, such as
     /// one for each prompt of an MCP server.
     ///
-    /// Each of its names has a colon in it, which no command registered with
-    /// [`slash_command`](Self::slash_command) can have, so the two never meet.
+    /// A name with a colon in it is one that no command registered with
+    /// [`slash_command`](Self::slash_command) can have, so the two never meet. One without it
+    /// gives way to every other command, and is left out unless it is
+    /// [yielding](crate::SlashCommandOptions::yielding).
     pub fn slash_command_source(&mut self, source: Arc<dyn SlashCommandSource>) {
         self.contributions
             .slash_command_sources
@@ -1102,6 +1105,15 @@ impl Registry {
         ));
     }
 
+    /// Run the owner's widgets. The first one that a plugin registered is asked.
+    pub fn widgets(&mut self, runs: Arc<dyn Widgets>) {
+        self.contributions.widgets.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            runs,
+        ));
+    }
+
     /// Show the session's background jobs to a surface that is not a terminal, and stop them for
     /// it. The first one that a plugin registered is asked.
     pub fn jobs(&mut self, known_by: Arc<dyn SessionJobs>) {
@@ -1264,6 +1276,7 @@ pub struct Contributions {
     dictations: Vec<RegisteredDictation>,
     auto_merges: Vec<Registered<dyn AutoMerge>>,
     jobs: Vec<Registered<dyn SessionJobs>>,
+    widgets: Vec<Registered<dyn Widgets>>,
     github_readers: Vec<Registered<dyn GitHubReader>>,
     memory_stores: Vec<Registered<dyn MemoryStore>>,
     context_sources: Vec<Registered<dyn ContextSources>>,
@@ -1305,6 +1318,7 @@ impl Contributions {
             dictations,
             auto_merges,
             jobs,
+            widgets,
             github_readers,
             memory_stores,
             context_sources,
@@ -1341,6 +1355,7 @@ impl Contributions {
         self.dictations.extend(dictations);
         self.auto_merges.extend(auto_merges);
         self.jobs.extend(jobs);
+        self.widgets.extend(widgets);
         self.github_readers.extend(github_readers);
         self.memory_stores.extend(memory_stores);
         self.context_sources.extend(context_sources);
@@ -1460,6 +1475,12 @@ impl Contributions {
     #[must_use]
     pub fn auto_merge(&self) -> Option<Arc<dyn AutoMerge>> {
         self.auto_merges.first().map(Registered::item_arc)
+    }
+
+    /// What runs the owner's widgets: the first that a plugin registered.
+    #[must_use]
+    pub fn widgets(&self) -> Option<Arc<dyn Widgets>> {
+        self.widgets.first().map(Registered::item_arc)
     }
 
     /// What knows the session's background jobs: the first that a plugin registered.

@@ -41,6 +41,7 @@ command available in your build, including commands added by plugins.
 | `/agents [list\|start [options] <task>\|send <id> <message>\|stop <id>]` | Watch the agents working for this session, start one, message one, or stop one (from the [agents plugin](/reference/built-in-plugins/agents/)) |
 | `/critic [what to look at]` | Have a read-only agent on another company's model look for problems in the last answer and in the changes of the session (from the [agents plugin](/reference/built-in-plugins/agents/)) |
 | `/automation` | See the tasks that Servo starts by itself, open their runs, and turn one on or off (from the [automations plugin](/reference/built-in-plugins/automations/)) |
+| `/widgets [new <what>]` | Have Servo make a widget, or turn yours on and off, move, and remove them (from the [widgets plugin](/reference/built-in-plugins/widgets/)) |
 | `/workflows [command]` | Watch the running workflow, repair or stop it, see it as a diagram, or start one (from the [workflows plugin](/reference/built-in-plugins/workflows/)) |
 | `/plugin [command]` | Open a page of the plugins and [Agent Plugins](/docs/customize/agent-plugins/). `ls` (or `list`) prints them, `add`, `update`, and `rm` change your Agent Plugins, and `enable` and `disable` turn one on or off |
 | `/github [sign-in\|sign-out]` | See who is signed in to GitHub, sign in with a code, or sign out (from the [GitHub plugin](/reference/built-in-plugins/github/)) |
@@ -162,6 +163,7 @@ takes effect in the next session, because neither replaces the surface.
 - [`/agents`](/reference/slash-commands/agents/)
 - [`/critic`](/reference/slash-commands/critic/)
 - [`/automation`](/reference/slash-commands/automation/)
+- [`/widgets`](/reference/slash-commands/widgets/)
 - [`/plugin`](/reference/slash-commands/plugin/)
 - [`/github`](/reference/slash-commands/github/)
 - [`/memory`](/reference/slash-commands/memory/)

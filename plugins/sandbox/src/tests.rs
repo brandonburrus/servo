@@ -1481,6 +1481,37 @@ fn the_files_of_automations_can_be_read_and_not_written() {
     }
 }
 
+/// A widget writes in its own folder among what no command can read, and only a process with
+/// narrow reads is given that.
+#[test]
+fn the_scratch_of_a_widget_can_be_among_the_state_of_widgets() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = std::fs::canonicalize(temp.path()).expect("canonical");
+    let own = root.join("home/.servo/widget-state/clock");
+    std::fs::create_dir_all(own.join("tmp")).expect("a folder");
+    std::fs::create_dir_all(root.join("home/.servo/widgets/clock")).expect("a folder");
+    let context = context_in(&root, &root.join("work")).with_session_dir(Some(own.clone()));
+    let layout = Layout::from_context(
+        &context
+            .clone()
+            .with_reads(servo_agent_sdk::ReadScope::Only(Vec::new())),
+    );
+    assert!(
+        layout.writable.contains(&own.join("tmp")),
+        "{:?}",
+        layout.writable
+    );
+    let state = root.join("home/.servo/widget-state");
+    assert!(layout.protected.contains(&state), "{:?}", layout.protected);
+    let widgets = root.join("home/.servo/widgets");
+    assert!(!layout.protected.contains(&widgets));
+    let is_shut = |path: &PathBuf| widgets.starts_with(path);
+    assert!(layout.write_denied.iter().any(is_shut));
+
+    let command = Layout::from_context(&context);
+    assert!(!command.writable.contains(&own.join("tmp")));
+}
+
 /// The folder a plugin names for one of its own processes is open to that process, after
 /// everything that closes the state of plugins, and cannot be swapped for a link.
 #[test]
@@ -1662,7 +1693,6 @@ fn executor_in(root: &Path, workspace: &Path) -> Arc<dyn Executor> {
         .expect("executor")
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn context_in(root: &Path, workspace: &Path) -> ExecutorContext {
     ExecutorContext::new(
         workspace.to_path_buf(),

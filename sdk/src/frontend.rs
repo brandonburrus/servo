@@ -1934,8 +1934,10 @@ pub trait SlashCommandSource: Send + Sync + 'static {
     /// The commands there are now, in the order a list shows them.
     ///
     /// Each name is a spelling as other commands have, a colon, and up to 128 letters,
-    /// digits, and any of `_`, `-`, `.` and `/`, such as `github:review_pull_request`. One
-    /// that is not, or that is there twice, is left out.
+    /// digits, and any of `_`, `-`, `.` and `/`, such as `github:review_pull_request`. A
+    /// command that [yields](SlashCommandOptions::yielding) can have a plain name as well, and
+    /// is left out while another command has it. One that is neither, or that is there twice,
+    /// is left out.
     ///
     /// Asked several times a second, so it only hands out what it holds, and an entry that
     /// did not change is the same [`Arc`] each time: that is how a surface sees that it has
@@ -2400,6 +2402,16 @@ pub trait FrontendServices: Send + Sync {
     /// It is as if they had typed it, so a name in it is read when they send it. Refused
     /// when something is in the field already, and by default, for a surface that has none.
     fn fill_prompt(&self, text: &str) -> Result<()> {
+        let _ = text;
+        Err(crate::Error::Invalid(
+            "this surface has no prompt to fill".to_owned(),
+        ))
+    }
+
+    /// Put `text` in the field as [`fill_prompt`](Self::fill_prompt) does, but as if the person
+    /// had pasted it: a `!`, a `/`, or an `@` in it is only a character. For words that
+    /// neither the person nor Servo wrote.
+    fn paste_prompt(&self, text: &str) -> Result<()> {
         let _ = text;
         Err(crate::Error::Invalid(
             "this surface has no prompt to fill".to_owned(),
