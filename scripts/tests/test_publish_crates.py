@@ -224,9 +224,12 @@ class PublishCrates(unittest.TestCase):
 
     def test_another_failure_stops_at_once(self) -> None:
         self.known("alpha-sdk", "alpha-cli")
-        (self.state / "failures").write_text("status 403 Forbidden")
-        self.assertNotEqual(self.run_script("--ci").returncode, 0)
-        self.assertEqual(len(self.calls("publish")), 1)
+        for failure in ("status 403 Forbidden", "error at line 1429 of 4290"):
+            with self.subTest(failure=failure):
+                (self.state / "failures").write_text(failure)
+                before = len(self.calls("publish"))
+                self.assertNotEqual(self.run_script("--ci").returncode, 0)
+                self.assertEqual(len(self.calls("publish")) - before, 1)
 
 
 if __name__ == "__main__":
