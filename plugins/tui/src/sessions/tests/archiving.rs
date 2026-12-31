@@ -123,3 +123,22 @@ async fn a_long_time_column_draws_at_every_width() {
         surface.frame(width, 24);
     }
 }
+
+/// The list moves under the one of actions, and what is chosen is still for its row.
+#[tokio::test(start_paused = true)]
+async fn an_action_is_for_the_session_it_was_listed_for() {
+    let mut surface = Surface::over(a_day()).await;
+    goes_to(&mut surface, "new");
+    surface.ctrl('k');
+    let screen = surface.app.sessions.as_mut().expect("it is up");
+    let was = screen.picked;
+    screen.picked = (was + 1) % screen.rows.len();
+    let acts = surface.screen().acts();
+    let at = acts.iter().position(|act| *act == Act::Keep);
+    for _ in 0..at.expect("it is listed") {
+        surface.press(KeyCode::Down);
+    }
+    surface.press(KeyCode::Enter);
+    surface.until("Its files are kept from every cleanup").await;
+    assert!(surface.library.did().contains(&"kept new true".to_owned()));
+}

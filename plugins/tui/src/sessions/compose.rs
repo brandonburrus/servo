@@ -3,6 +3,7 @@
 //! The task is written as a prompt is, in the field of an [`App`] of its own. The folder is
 //! chosen from a list that takes the place of the task meanwhile.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,6 +29,8 @@ pub(crate) struct Starting {
     pub(crate) open: bool,
     /// What was written, for when it does not start.
     pub(crate) draft: Draft,
+    /// Which of the starts that are out this is.
+    pub(super) serial: u64,
 }
 
 impl Starting {
@@ -57,7 +60,7 @@ pub(crate) struct Compose {
     /// The folders to choose from, while the person does.
     pub(super) folders: Option<Folders>,
     /// Whether it is being started, and nothing more can be written.
-    pub(super) waits: bool,
+    pub(super) waits: Option<u64>,
     /// Where what is written goes when this does.
     drafts: Drafts,
 }
@@ -75,7 +78,7 @@ impl Compose {
             app: Box::new(app),
             dir,
             folders: None,
-            waits: false,
+            waits: None,
             drafts,
         }
     }
@@ -93,7 +96,7 @@ impl Compose {
         if key.kind == KeyEventKind::Release {
             return Did::Stay;
         }
-        if self.waits {
+        if self.waits.is_some() {
             // It goes on starting, and is in the list once it has.
             return match keymap.sessions(key) {
                 Some(KeyAction::SessionsClose) => Did::Back,
@@ -166,8 +169,11 @@ impl Compose {
         if draft.typed_at(0) && draft.text.starts_with(['/', '!']) {
             return Did::Refuse("A new session starts with a task, not with a command".to_owned());
         }
-        self.waits = true;
+        static STARTS: AtomicU64 = AtomicU64::new(0);
+        let serial = STARTS.fetch_add(1, Ordering::Relaxed);
+        self.waits = Some(serial);
         Did::Start(Starting {
+            serial,
             dir: self.dir.clone(),
             task: draft.text.trim().to_owned(),
             open,
@@ -182,7 +188,7 @@ impl Compose {
 
     pub(super) fn paste(&mut self, text: &str) {
         match &mut self.folders {
-            _ if self.waits => {}
+            _ if self.waits.is_some() => {}
             Some(folders) => folders.paste(text),
             None => self.app.input.paste(text),
         }
@@ -207,7 +213,7 @@ impl Drop for Compose {
     /// What is written is there again when the person comes back. A task that was handed over
     /// comes back only when it did not start.
     fn drop(&mut self) {
-        if !self.waits {
+        if self.waits.is_none() {
             let written = std::mem::take(&mut self.app.input);
             self.drafts.keep_new(written);
         }

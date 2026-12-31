@@ -193,7 +193,7 @@ fn draw_task(
     lines.push(list::bottom(width, None, palette));
     frame.render_widget(Paragraph::new(lines), area);
     let caret = Position::new(area.x + 2 + caret as u16, area.y + 2 + (at - first) as u16);
-    (!compose.waits).then_some(caret)
+    compose.waits.is_none().then_some(caret)
 }
 
 /// Draw the folders a new session can work in.

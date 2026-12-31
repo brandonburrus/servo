@@ -180,6 +180,8 @@ enum Over {
     More {
         picker: Picker,
         acts: Vec<Act>,
+        /// The session that had the cursor when this came up.
+        id: Option<SessionId>,
     },
     /// What goes with a session is being read. It takes the keys at once, or an `Enter` that
     /// was meant for the question would open the session.
@@ -354,7 +356,7 @@ impl Screen {
     pub(crate) fn mode(&self) -> Mode {
         let any = self.selected().is_some();
         if let Some(compose) = &self.compose {
-            return match compose.waits {
+            return match compose.waits.is_some() {
                 true => Mode::Starting,
                 false if compose.folders.is_some() => Mode::Folder,
                 false => Mode::Task,
@@ -532,7 +534,7 @@ impl Screen {
                     _ => Outcome::Stay,
                 }
             }
-            Some(Over::More { picker, acts }) => {
+            Some(Over::More { picker, acts, id }) => {
                 if let Some(scroll) = keymap.scroll(key, Context::Picker) {
                     picker.scroll(scroll);
                     return Outcome::Stay;
@@ -543,8 +545,9 @@ impl Screen {
                     Some(KeyAction::PickerCancel) => self.over = None,
                     Some(KeyAction::PickerChoose) => {
                         let act = picker.picked().and_then(|at| acts.get(at)).copied();
+                        let id = id.take();
                         self.over = None;
-                        return act.map_or(Outcome::Stay, |act| self.act(act));
+                        return act.map_or(Outcome::Stay, |act| self.act_on(act, id));
                     }
                     _ => {}
                 }
@@ -889,10 +892,18 @@ impl Screen {
         });
         let title = self.selected().map_or("Sessions", |row| &row.title);
         let picker = Picker::new(title, items.collect(), acts.len());
-        self.over = Some(Over::More { picker, acts });
+        // The list moves under this one, so what is chosen is done to this session.
+        let id = self.selected().map(|row| row.id.clone());
+        self.over = Some(Over::More { picker, acts, id });
     }
 
     fn act(&mut self, act: Act) -> Outcome {
+        let id = self.selected().map(|row| row.id.clone());
+        self.act_on(act, id)
+    }
+
+    /// Do `act`, to the session `id` where it is one that a session takes.
+    fn act_on(&mut self, act: Act, id: Option<SessionId>) -> Outcome {
         if act == Act::Scope {
             match self.searching {
                 true => {
@@ -906,10 +917,14 @@ impl Screen {
             }
             return Outcome::Stay;
         }
-        let Some(row) = self.selected() else {
+        let Some(id) = id else {
             return Outcome::Stay;
         };
-        let (id, title) = (row.id.clone(), row.title.clone());
+        let Some(row) = self.rows.iter().find(|row| row.id == id) else {
+            self.refuse("That session is not listed any more");
+            return Outcome::Stay;
+        };
+        let title = row.title.clone();
         match act {
             Act::Stop if self.is_current(&id) => {
                 self.refuse("This session is open here, and /quit ends it");
@@ -957,7 +972,7 @@ impl Screen {
     /// has gone on to something else. It is in a box, since the cursor is on another session.
     pub(crate) fn asks_to_delete(&mut self, title: String, deletion: Deletion) {
         self.notice = None;
-        if self.over.is_none() && self.preview.is_none() {
+        if self.over.is_none() && self.preview.is_none() && self.compose.is_none() {
             let question = Question::new(deletion.id.clone(), title, deletion).in_a_box();
             self.over = Some(Over::Delete(Box::new(question)));
         }
@@ -1275,21 +1290,25 @@ impl Screen {
 
     fn has_started(&mut self, starting: Starting, started: Result<SessionId>) -> Option<Chosen> {
         // Whoever went back meanwhile is not taken to it, and may write another one.
-        let waits = self.compose.as_ref().is_some_and(|compose| compose.waits);
+        let waits = self
+            .compose
+            .as_ref()
+            .is_some_and(|compose| compose.waits == Some(starting.serial));
         let title = starting.title();
         let id = match started {
             Ok(id) => id,
             Err(error) if waits => {
                 if let Some(compose) = &mut self.compose {
-                    compose.waits = false;
+                    compose.waits = None;
                 }
                 self.refuse(&format!("It did not start: {}", why(&error)));
                 return None;
             }
             Err(error) => {
+                // One that waits for another start does not keep what is put in it.
                 match &mut self.compose {
-                    Some(compose) => compose.give_back(starting.draft),
-                    None => self.drafts.give_back_new(starting.draft),
+                    Some(compose) if compose.waits.is_none() => compose.give_back(starting.draft),
+                    _ => self.drafts.give_back_new(starting.draft),
                 }
                 self.refuse(&format!("{title} did not start: {}", why(&error)));
                 return None;
