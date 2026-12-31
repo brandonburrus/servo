@@ -106,3 +106,20 @@ async fn an_export_says_where_it_is_and_what_can_still_be_in_it() {
     let did = surface.library.did();
     assert!(did.contains(&"exported new page".to_owned()), "{did:?}");
 }
+
+/// A kept or archived session of an earlier year has the widest time column there is.
+#[tokio::test(start_paused = true)]
+async fn a_long_time_column_draws_at_every_width() {
+    let old = saved("old", "Docs", HERE, "2025-11-28T12:00:00.000Z");
+    let library = FakeLibrary::of([], [old]);
+    library
+        .kept
+        .lock()
+        .expect("not poisoned")
+        .push(SessionId::new("old"));
+    let mut surface = Surface::over(library).await;
+    surface.until("Kept  Nov 28 2025").await;
+    for width in 1..=140 {
+        surface.frame(width, 24);
+    }
+}

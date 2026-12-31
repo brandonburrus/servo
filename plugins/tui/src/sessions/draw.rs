@@ -564,12 +564,15 @@ impl Columns {
                 words: screen.words(),
             };
         }
+        // Two fifths of the room, but never less than 16 cells, which a long time
+        // column can leave two fifths under.
         let title = widest(&|row| list::cells(&row.title))
             .unwrap_or(0)
-            .clamp(16, rest * 2 / 5);
+            .min(rest * 2 / 5)
+            .max(16);
         Self {
             title,
-            line: rest - title - BETWEEN,
+            line: rest.saturating_sub(title + BETWEEN),
             time,
             tail,
             words: screen.words(),
