@@ -4339,3 +4339,13 @@ fn an_address_at_the_end_of_a_problem_is_not_taken_for_its_hint() {
     );
     assert_eq!(fail.hint(), "check the key");
 }
+
+#[test]
+fn a_failure_keeps_its_two_lines_across_the_sdk() {
+    let fail = Fail::of(&Fail::new("no key (here)", "set one").into_error(), "other");
+    assert_eq!((fail.problem(), fail.hint()), ("no key (here)", "set one"));
+
+    let address = "error sending request for url (https://host/v1 again)";
+    let fail = Fail::of(&Error::Connect(address.to_owned()), "check the address");
+    assert_eq!((fail.problem(), fail.hint()), (address, "check the address"));
+}

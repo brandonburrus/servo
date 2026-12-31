@@ -17,6 +17,7 @@ use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_plugin_workflows::Ask;
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
+use servo_agent_sdk::Error;
 use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::protocol::OnAsk;
@@ -1420,8 +1421,15 @@ impl Fail {
         self.code
     }
 
-    /// Both lines, for a caller that has to hand the failure to someone else — a
-    /// plugin asking for a child session, say — instead of printing it.
+    /// Both lines apart, for a caller that hands the failure to someone else.
+    pub(crate) fn into_error(self) -> Error {
+        Error::Hinted {
+            problem: self.problem,
+            hint: self.hint,
+        }
+    }
+
+    /// Both lines in one, where only a text can be handed on.
     pub(crate) fn message(&self) -> String {
         format!("{} ({})", self.problem, self.hint)
     }
@@ -1447,6 +1455,23 @@ impl fmt::Display for Fail {
 }
 
 impl Fail {
+    /// The failure behind `error`, with `hint` when it says nothing of what to do.
+    pub(crate) fn of(error: &Error, hint: &str) -> Self {
+        match error {
+            Error::Secret { problem, hint } | Error::Hinted { problem, hint } => {
+                Self::new(problem, hint)
+            }
+            // What a provider or the network said is never taken apart: its brackets are
+            // its own.
+            Error::Connect(_)
+            | Error::Timeout(_)
+            | Error::Status { .. }
+            | Error::Stream(_)
+            | Error::Decode(_) => Self::new(error.message(), hint),
+            _ => Self::read(error.message(), hint),
+        }
+    }
+
     /// The failure [`Fail::message`] wrote as one line, or `hint` when `text` has no
     /// hint of its own. A hint may hold brackets, so the last one opened is not
     /// always where it starts, and the system ends its own errors with a number in them.

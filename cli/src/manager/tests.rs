@@ -495,9 +495,9 @@ async fn a_fork_of_a_session_that_is_not_stored_is_refused() {
         .await
         .expect_err("nothing is stored under that id");
     assert!(
-        matches!(&error, Error::Other(message)
-                if message.contains("no session 01NOSUCHSESSIONFORKZZZZZZZ")
-                    && message.contains("servo session ls")),
+        matches!(&error, Error::Hinted { problem, hint }
+                if problem.contains("no session 01NOSUCHSESSIONFORKZZZZZZZ")
+                    && hint.contains("servo session ls")),
         "{error:?}"
     );
 }

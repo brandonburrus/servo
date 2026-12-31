@@ -889,7 +889,7 @@ impl StorageAdmin for Admin {
 }
 
 fn failed(fail: Fail) -> Error {
-    Error::Other(fail.message())
+    fail.into_error()
 }
 
 /// A refusal is what a person can act on; what the store could not do is a failure.

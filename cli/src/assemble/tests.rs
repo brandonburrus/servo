@@ -2578,7 +2578,7 @@ fn a_resume_that_failed_for_another_reason_is_not_an_absence() {
         reason: "not json".to_owned(),
     })
     .into();
-    assert!(matches!(corrupt, Error::Other(_)), "{corrupt}");
+    assert!(matches!(corrupt, Error::Hinted { .. }), "{corrupt}");
 }
 
 #[test]

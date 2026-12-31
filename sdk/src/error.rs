@@ -123,6 +123,14 @@ pub enum Error {
     NotAvailable(String),
     /// Anything that does not fit the variants above.
     Other(String),
+    /// A failure of no other class, with what to do about it kept apart from what failed.
+    /// Its wire code is [`ErrorCode::Other`].
+    Hinted {
+        /// What failed.
+        problem: String,
+        /// What to do about it.
+        hint: String,
+    },
 }
 
 impl Error {
@@ -142,8 +150,17 @@ impl Error {
             | Self::NotAvailable(what)
             | Self::Other(what) => what,
             Self::Status { message, .. } => message,
-            Self::Secret { problem, .. } => problem,
+            Self::Secret { problem, .. } | Self::Hinted { problem, .. } => problem,
             Self::Plugin { message, .. } => message,
+        }
+    }
+
+    /// What to do about it, when the error carries that apart from [`Error::message`].
+    #[must_use]
+    pub fn hint(&self) -> Option<&str> {
+        match self {
+            Self::Secret { hint, .. } | Self::Hinted { hint, .. } => Some(hint),
+            _ => None,
         }
     }
 
@@ -208,7 +225,7 @@ impl Error {
             Self::Plugin { .. } => ErrorCode::Plugin,
             Self::Busy(_) => ErrorCode::Busy,
             Self::NotAvailable(_) => ErrorCode::NotAvailable,
-            Self::Other(_) => ErrorCode::Other,
+            Self::Other(_) | Self::Hinted { .. } => ErrorCode::Other,
         }
     }
 
@@ -216,7 +233,9 @@ impl Error {
     #[must_use]
     pub fn envelope(&self) -> ErrorEnvelope {
         let (message, hint) = match self {
-            Self::Secret { problem, hint } => (problem.clone(), Some(hint.clone())),
+            Self::Secret { problem, hint } | Self::Hinted { problem, hint } => {
+                (problem.clone(), Some(hint.clone()))
+            }
             other => (other.to_string(), None),
         };
         ErrorEnvelope {
@@ -300,7 +319,8 @@ impl Error {
             | Self::Plugin { .. }
             | Self::Busy(_)
             | Self::NotAvailable(_)
-            | Self::Other(_) => false,
+            | Self::Other(_)
+            | Self::Hinted { .. } => false,
         }
     }
 }
@@ -319,7 +339,9 @@ impl fmt::Display for Error {
             Self::Invalid(what) => write!(f, "Invalid: {what}"),
             Self::Reentrant(what) => write!(f, "Reentrant: {what}"),
             Self::Locked(what) => write!(f, "Locked: {what}"),
-            Self::Secret { problem, hint } => write!(f, "{problem} ({hint})"),
+            Self::Secret { problem, hint } | Self::Hinted { problem, hint } => {
+                write!(f, "{problem} ({hint})")
+            }
             Self::Plugin {
                 plugin,
                 point: Some(point),
@@ -583,7 +605,13 @@ impl From<ErrorEnvelope> for Error {
                     point: plugin.point,
                 }
             }
-            _ => Self::Other(message.clone()),
+            _ => match hint {
+                Some(hint) if code == ErrorCode::Other => Self::Hinted {
+                    problem: message.clone(),
+                    hint,
+                },
+                _ => Self::Other(message.clone()),
+            },
         };
         // A peer of another version may know that what this one would try again is final.
         if error.is_retryable() && !retryable {

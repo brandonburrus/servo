@@ -1572,6 +1572,10 @@ impl RedactionBoundary {
                 message: redact(message),
             },
             Error::Other(message) => Error::Other(redact(message)),
+            Error::Hinted { problem, hint } => Error::Hinted {
+                problem: redact(problem),
+                hint: redact(hint),
+            },
             other => other,
         }
     }

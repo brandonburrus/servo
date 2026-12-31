@@ -945,7 +945,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     } else {
         permissions
             .file_rules(workspace)
-            .map_err(|fail| Error::Other(fail.message()))?
+            .map_err(Fail::into_error)?
     };
     let Offer {
         providers,
@@ -975,7 +975,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             offline,
         },
     )
-    .map_err(|fail| Error::Other(fail.message()))?;
+    .map_err(Fail::into_error)?;
     warnings.splice(0..0, prepared.plugins.warnings().to_vec());
     let dispatcher = match existing {
         Some(existing) => Some(existing),
@@ -988,7 +988,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
                 Some(handle),
             )
             .map_err(|error| Error::Other(error.to_string()))?;
-            link_program(&fresh).map_err(|fail| Error::Other(fail.message()))?;
+            link_program(&fresh).map_err(Fail::into_error)?;
             fresh.keep_for_runs(&run_commands);
             fresh.keep_for_later(&later_commands);
             Some(Arc::new(fresh))

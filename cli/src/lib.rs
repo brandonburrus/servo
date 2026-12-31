@@ -871,11 +871,7 @@ fn surface(
 }
 
 fn not_started(error: Error) -> Fail {
-    let said = match error {
-        Error::Invalid(refused) => refused,
-        other => other.to_string(),
-    };
-    Fail::read(&said, "the session could not be started")
+    Fail::of(&error, "the session could not be started")
 }
 
 /// Give the frontend what the plugins of this build contribute to it, and keep what it shows
