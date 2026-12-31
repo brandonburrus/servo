@@ -3,6 +3,7 @@ use crate::config::{Transport, ValueSource};
 use crate::error::Kind;
 use crate::testing::server::Fixture;
 use crate::testing::{Fake, Step, entry, resolved, shadowed};
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -22,7 +23,7 @@ fn fixture_tool_count() -> usize {
 /// Rows for `resolved`, probed over `fake`.
 async fn probe(resolved: &Resolved, fake: &Arc<Fake>) -> Vec<Row> {
     let connections = Connections::new(resolved.clone(), &SecretsHandle::new(), fake.clone());
-    rows(&connections, resolved, cwd()).await
+    rows(&connections, resolved).await
 }
 
 fn stdio_def(name: &str) -> ServerDef {
@@ -605,4 +606,19 @@ fn a_toggle_in_another_scope_says_where_the_entry_is() {
     let fail = toggle_edit(&only_user, "github", ConfigScope::Project, true).expect_err("refused");
     assert!(fail.hint().contains(USER_FILE), "{fail:?}");
     assert!(toggle_edit(&only_user, "nothing", ConfigScope::User, true).is_err());
+}
+
+#[test]
+fn an_entry_is_written_to_a_project_only_when_it_loads_from_there() {
+    let resolved = Resolved::default();
+    let def = |entry: Value| crate::config::parse_server("local", &entry, "").expect("parses");
+    let variable = def(json!({ "command": "serve", "args": ["${API_KEY}"] }));
+    let error = add_edit(&resolved, &variable, ConfigScope::Project).expect_err("is refused");
+    assert!(error.problem().contains("API_KEY"), "{error}");
+    let own = def(json!({ "command": "serve", "env": { "K": { "secret": "provider/acme" } } }));
+    let error = add_edit(&resolved, &own, ConfigScope::Project).expect_err("is refused");
+    assert!(error.problem().contains("provider/acme"), "{error}");
+    for def in [variable, own] {
+        assert!(add_edit(&resolved, &def, ConfigScope::User).is_ok());
+    }
 }

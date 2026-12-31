@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use servo_agent_sdk::host::SecretsSlot;
-use servo_agent_sdk::{OpenPage, Page, SecretsHandle, SwitchTo, Switched};
+use servo_agent_sdk::{OpenPage, Page, Registering, SecretsHandle, SwitchTo, Switched};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -335,7 +335,10 @@ impl SessionDriver for Idle {
 
 fn command(resolved: Resolved, starter: Fake, secrets: SecretsHandle) -> McpSlash {
     let hub = Arc::<Hub>::default();
-    McpSlash::new(hub.set_up(resolved, secrets, Arc::new(starter)), hub)
+    McpSlash::new(
+        hub.set_up(resolved, secrets, Arc::new(starter), Registering::Anew),
+        hub,
+    )
 }
 
 fn serving(names: &[&str]) -> McpSlash {
@@ -1481,4 +1484,15 @@ fn status_and_login_reports_spell_control_and_bidi_text() {
 #[test]
 fn a_backslash_before_an_ordinary_character_inside_double_quotes_stays() {
     assert_eq!(words(r#""a\nb""#), [r"a\nb"]);
+}
+
+#[tokio::test]
+async fn the_tools_of_a_server_that_is_off_are_refused_with_how_to_turn_it_on() {
+    let mut resolved = crate::testing::resolved(&["one"]);
+    resolved.servers.get_mut("one").unwrap().def.disabled = true;
+    let slash = command(resolved, Fake::serving(), SecretsHandle::new());
+    assert!(
+        refusal(typed(&slash, &Said::new(), "tools one").await)
+            .contains("mcp server one is disabled (open /mcp to turn it on)")
+    );
 }

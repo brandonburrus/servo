@@ -2,6 +2,8 @@ use std::os::unix::fs::symlink;
 
 use tempfile::TempDir;
 
+use std::process::Command;
+
 use super::*;
 use crate::Settings;
 

@@ -6,11 +6,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
+use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_sdk::helpers::program::{Limits, Ran};
 use servo_agent_sdk::{ContextDraft, ContextSources, ContextStrategy, NoDraft, ProjectContext};
 
+use crate::gate::Gate;
 use crate::rules::{front_matter, patterns};
 use crate::{Config, files};
 
@@ -30,6 +33,8 @@ const NOT_LOADED: [&str; 5] = [
 ];
 /// How much of one file is read. A longer one is far past what is loaded of it.
 const MOST_BYTES: usize = 1024 * 1024;
+/// How long git may take to list the files.
+const GIT_TIME: Duration = Duration::from_secs(20);
 /// The lines at the start of a file that can say that it is generated.
 const HEAD: usize = 10;
 
@@ -91,19 +96,12 @@ impl Found {
 
 /// The names of the files that git tracks at `root`. `None` outside git.
 fn tracked(root: &Path) -> Option<BTreeSet<String>> {
-    let output = Command::new("git")
-        // No program that the repository's config names.
-        .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
-        .current_dir(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let names = output.stdout.split(|byte| *byte == 0);
+    let ran = HostGit::at(root).run(["ls-files", "-z"], b"", Limits::new(GIT_TIME));
+    let ran = ran.ok().filter(Ran::success)?;
+    let names = ran.stdout.split(|byte| *byte == 0);
     let names = names.filter_map(|name| std::str::from_utf8(name).ok());
     let names = names.filter(|name| !name.is_empty()).map(str::to_owned);
-    output.status.success().then(|| names.collect())
+    Some(names.collect())
 }
 
 /// `path` with `/` between its parts.
@@ -181,13 +179,11 @@ impl<'a> Project<'a> {
         }
     }
 
-    /// The text of the file `path`. A file outside the project is none of its own.
+    /// The text of the file `path`, when it may be shown.
     fn text(&self, path: &str) -> Option<String> {
-        let file = self.root.join(path);
-        if !files::contained(&self.root, &file) {
-            return None;
-        }
-        let (text, ..) = files::read_prefix(&file, MOST_BYTES)?;
+        let gate = Gate::new(&self.root, self.config.closed.as_ref());
+        let target = gate.own(vec![self.root.join(path)]).pop()?;
+        let (text, ..) = files::read_prefix(gate.open(&target)?, MOST_BYTES)?;
         Some(text)
     }
 

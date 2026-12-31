@@ -66,7 +66,8 @@ pub(super) fn ask(
     paths: &[String],
     before: Option<&Known>,
 ) -> Result<Found, String> {
-    let is = matching(place.cwd, &set(paths)?)?;
+    let ways: Vec<_> = paths.iter().map(|path| Way::of(path)).collect();
+    let is = matching(place.cwd, &set(paths)?, &ways)?;
     let Some(Known::Files(was)) = before else {
         return Ok(Found::nothing(Known::Files(is)));
     };
@@ -144,8 +145,37 @@ pub(super) fn ask(
     Ok(found)
 }
 
-/// Every file below `cwd` that `set` matches. A link is not followed.
-fn matching(cwd: &Path, set: &GlobSet) -> Result<BTreeMap<PathBuf, Stamp>, String> {
+/// The folders in which a glob can match.
+struct Way {
+    /// Those that lead to the first part of it that is no plain name.
+    through: PathBuf,
+    /// How many names a match has, when that is known.
+    names: Option<usize>,
+}
+
+impl Way {
+    fn of(glob: &str) -> Self {
+        let special = |part: &&str| part.contains(['*', '?', '[', ']', '{', '}', '\\']);
+        let (folders, _) = glob.rsplit_once('/').unwrap_or_default();
+        let folders = folders.split('/').filter(|part| !part.is_empty());
+        let deep = glob.contains("**") || glob.contains('{');
+        Self {
+            through: folders.take_while(|part| !special(part)).collect(),
+            names: (!deep).then(|| glob.split('/').count()),
+        }
+    }
+
+    /// Whether something below `folder` can match.
+    fn goes_into(&self, folder: &Path) -> bool {
+        let leads = self.through.starts_with(folder) || folder.starts_with(&self.through);
+        let names = folder.components().count();
+        leads && self.names.is_none_or(|most| names < most)
+    }
+}
+
+/// Every file below `cwd` that `set` matches, for which there are these `ways`. A link is not
+/// followed.
+fn matching(cwd: &Path, set: &GlobSet, ways: &[Way]) -> Result<BTreeMap<PathBuf, Stamp>, String> {
     let mut found = BTreeMap::new();
     let mut folders = vec![cwd.to_path_buf()];
     let mut seen = 0;
@@ -170,15 +200,15 @@ fn matching(cwd: &Path, set: &GlobSet) -> Result<BTreeMap<PathBuf, Stamp>, Strin
             let (path, Ok(kind)) = (entry.path(), entry.file_type()) else {
                 continue;
             };
+            let Ok(name) = path.strip_prefix(cwd) else {
+                continue;
+            };
             if kind.is_dir() {
-                if entry.file_name() != ".git" {
+                if entry.file_name() != ".git" && ways.iter().any(|way| way.goes_into(name)) {
                     folders.push(path);
                 }
                 continue;
             }
-            let Ok(name) = path.strip_prefix(cwd) else {
-                continue;
-            };
             if !set.is_match(name) {
                 continue;
             }
@@ -198,3 +228,6 @@ fn matching(cwd: &Path, set: &GlobSet) -> Result<BTreeMap<PathBuf, Stamp>, Strin
     }
     Ok(found)
 }
+
+#[cfg(test)]
+mod tests;

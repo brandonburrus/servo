@@ -9,7 +9,7 @@ use serde_json::Value;
 use servo_agent_sdk::{ConfigScope, Confinement, SecretsHandle, SettingChange, SettingEdit};
 use url::Url;
 
-use crate::config::{Resolved, ServerDef, Transport};
+use crate::config::{self, Resolved, ServerDef, Transport};
 use crate::connection::{Connections, Status, Transports};
 use crate::error::{Kind, McpError};
 use crate::oauth::LoginPlan;
@@ -110,19 +110,19 @@ pub async fn overview(
     confinement: Option<Confinement>,
 ) -> Vec<Row> {
     let connections = Connections::new(resolved.clone(), secrets, Arc::new(Transports));
+    connections.called_from(cwd);
     connections.confine(move || confinement.clone());
-    let rows = rows(&connections, resolved, cwd).await;
+    let rows = rows(&connections, resolved).await;
     connections.shutdown().await;
     rows
 }
 
 /// [`overview`] over connections that already exist, such as a session's.
-pub(crate) async fn rows(connections: &Connections, resolved: &Resolved, cwd: &Path) -> Vec<Row> {
+pub(crate) async fn rows(connections: &Connections, resolved: &Resolved) -> Vec<Row> {
     let probes = connections.servers().map(|server| {
         let server = Arc::clone(server);
-        let cwd = cwd.to_path_buf();
         async move {
-            let status = tokio::time::timeout(PROBE_TIMEOUT, server.status(&cwd))
+            let status = tokio::time::timeout(PROBE_TIMEOUT, server.status())
                 .await
                 .unwrap_or_else(|_| Status::Failed("it did not answer in time".to_owned()));
             let entry = server.entry();
@@ -191,9 +191,10 @@ pub async fn tools(
 ) -> Result<Vec<ToolInfo>, McpError> {
     in_use(resolved, name)?;
     let connections = Connections::new(resolved.clone(), secrets, Arc::new(Transports));
+    connections.called_from(cwd);
     connections.confine(move || confinement.clone());
     let server = connections.get(name).expect("the server was just found");
-    let listed = server.tools(cwd).await;
+    let listed = server.tools().await;
     connections.shutdown().await;
     let mut tools: Vec<ToolInfo> = listed?.iter().map(ToolInfo::from_tool).collect();
     tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -214,12 +215,13 @@ pub(crate) fn in_use(resolved: &Resolved, name: &str) -> Result<(), McpError> {
 /// The refusal for a server name nothing defines, with the names that are defined.
 pub(crate) fn unknown_server(resolved: &Resolved, name: &str) -> McpError {
     let known: Vec<&str> = resolved.servers.keys().map(String::as_str).collect();
-    let hint = if known.is_empty() {
-        "no mcp servers are configured; add one with servo mcp add".to_owned()
-    } else {
-        format!("the configured servers are {}", known.join(", "))
-    };
-    McpError::usage(format!("there is no mcp server called {name}"), hint)
+    let problem = format!("there is no mcp server called {name}");
+    if known.is_empty() {
+        let hint = |command| format!("no mcp servers are configured; add one with {command}");
+        return McpError::usage(problem, hint("servo mcp add")).in_session(hint("/mcp add"));
+    }
+    let known = format!("the configured servers are {}", known.join(", "));
+    McpError::usage(problem, known)
 }
 
 /// The config edit that adds `def` to a file of `scope`.
@@ -252,15 +254,14 @@ pub fn add_edit(
         } else {
             file.display().to_string()
         };
+        let remove = format!("mcp rm {} --scope {}", def.name, scope.as_str());
         return Err(McpError::usage(
             format!("the mcp server {} is already defined in {place}", def.name),
-            format!(
-                "remove it first with servo mcp rm {} --scope {}",
-                def.name,
-                scope.as_str()
-            ),
-        ));
+            format!("remove it first with servo {remove}"),
+        )
+        .in_session(format!("remove it first with /{remove}")));
     }
+    config::check_for(def, scope)?;
     let mut entry = def.to_json();
     if def.disabled {
         entry["disabled"] = Value::Bool(true);
@@ -325,13 +326,17 @@ fn defined_in(
         ),
         None => "run servo mcp ls to see the configured servers".to_owned(),
     };
-    Err(McpError::usage(
+    let error = McpError::usage(
         format!(
             "the mcp server {name} is not defined in the {} config",
             scope.as_str()
         ),
         hint,
-    ))
+    );
+    Err(match defined.is_empty() {
+        true => error.in_session("run /mcp ls to see the configured servers"),
+        false => error,
+    })
 }
 
 /// What turning a server off or on does.

@@ -262,6 +262,17 @@ impl Stage {
         assert!(waited.is_ok(), "it is {state:?} and not {wanted:?}");
     }
 
+    /// Wait until the session was told this many times.
+    pub(crate) async fn told(&self, count: usize) {
+        let wait = async {
+            while self.news().len() < count {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let waited = tokio::time::timeout(Duration::from_secs(20), wait).await;
+        assert!(waited.is_ok(), "{} of {count}", self.news().len());
+    }
+
     /// Close the session, and open it again as another process does.
     pub(crate) async fn reopen(&self) {
         let work = self.hosted.lock().expect("a lock").take();
@@ -350,7 +361,7 @@ impl Agent {
         }
     }
 
-    async fn answer(&self, reply: Reply) {
+    pub(crate) async fn answer(&self, reply: Reply) {
         match reply {
             Reply::Gives(words) => {
                 let words: Vec<String> = words.lines().map(str::to_owned).collect();

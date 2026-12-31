@@ -7,20 +7,23 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use rmcp::ServiceExt;
 use rmcp::model::ToolAnnotations;
 use servo_agent_sdk::ConfigScope;
+use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::client::{self, Client, ElicitationBridge, Stale, StartError};
+use crate::client::{self, Client, ElicitationBridge, Stale};
 use crate::config::{Entry, Resolved, ServerDef, Shadowed, Transport, ValueSource};
-use crate::connection::{StartContext, StartFailure, Starter, resolve};
+use crate::connection::{StartContext, StartFailure, Starter, failed, resolve};
 use crate::error::McpError;
 use crate::stdio::StderrTail;
 
@@ -38,6 +41,8 @@ pub(crate) enum Step {
     Serve,
     /// Fail, saying whether starting again could help.
     Refuse { retry: bool },
+    /// Fail as a server does that never ends its handshake: after this long, for good.
+    TimeOut(Duration),
     /// Fail as a server that wants a login does.
     NeedsLogin,
     /// Never finish starting.
@@ -67,6 +72,7 @@ pub(crate) struct Fake {
     dies: Arc<AtomicUsize>,
     grown: Arc<AtomicBool>,
     stall: Arc<AtomicBool>,
+    hang: Arc<AtomicBool>,
     tags: server::Tags,
     offers: bool,
 }
@@ -147,6 +153,11 @@ impl Fake {
         self.stall.store(stalled, Ordering::SeqCst);
     }
 
+    /// Make every served connection stop reading, as a program that hangs does.
+    pub(crate) fn hang(&self, hangs: bool) {
+        self.hang.store(hangs, Ordering::SeqCst);
+    }
+
     /// End every served connection from the server's side, as a crashed program does.
     pub(crate) fn hang_up(&self) {
         for hangup in lock(&self.hangups).iter() {
@@ -168,6 +179,11 @@ impl Fake {
         elicitation: Arc<ElicitationBridge>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         let (server_io, client_io) = tokio::io::duplex(64 * 1024);
+        let (reads, writes) = tokio::io::split(server_io);
+        let reads = Hangs {
+            reads,
+            hang: Arc::clone(&self.hang),
+        };
         let hangup = CancellationToken::new();
         lock(&self.hangups).push(hangup.clone());
         let dies = Arc::clone(&self.dies);
@@ -185,25 +201,14 @@ impl Fake {
         let open = Arc::clone(&self.open);
         open.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {
-            if let Ok(running) = fixture.serve_with_ct(server_io, hangup).await {
+            if let Ok(running) = fixture.serve_with_ct((reads, writes), hangup).await {
                 let _ = running.waiting().await;
             }
             open.fetch_sub(1, Ordering::SeqCst);
         });
         match client::serve(client_io, name, stale, None, elicitation).await {
             Ok(client) => Ok((client, None)),
-            Err(StartError::AuthRequired) => Err(StartFailure {
-                error: McpError::needs_login(name),
-                retry: false,
-            }),
-            Err(StartError::Failed(detail)) => Err(StartFailure {
-                error: McpError::connect(name, detail),
-                retry: true,
-            }),
-            Err(StartError::Permanent(detail)) => Err(StartFailure {
-                error: McpError::connect(name, detail),
-                retry: false,
-            }),
+            Err(error) => Err(failed(name, error)),
         }
     }
 }
@@ -236,6 +241,13 @@ impl Starter for Fake {
                 error: McpError::connect(name, "the fixture refused to start"),
                 retry,
             }),
+            Step::TimeOut(limit) => {
+                tokio::time::sleep(limit).await;
+                Err(StartFailure {
+                    error: McpError::connect(name, "the handshake took too long"),
+                    retry: false,
+                })
+            }
             Step::NeedsLogin => Err(StartFailure {
                 error: McpError::needs_login(name),
                 retry: false,
@@ -255,6 +267,25 @@ impl Starter for Fake {
                 self.serve(name, stale, elicitation).await
             }
         }
+    }
+}
+
+/// What the server reads, which has nothing more to say once `hang` is set.
+struct Hangs<R> {
+    reads: R,
+    hang: Arc<AtomicBool>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Hangs<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        if self.hang.load(Ordering::SeqCst) {
+            return Poll::Pending;
+        }
+        Pin::new(&mut self.reads).poll_read(cx, buf)
     }
 }
 

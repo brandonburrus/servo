@@ -89,8 +89,112 @@ const WRAPPERS: [&str; 17] = [
     "-ok",
 ];
 
-/// Programs whose first argument is code.
+/// Programs whose first argument is code, unless an option has it.
 const PROGRAM_FIRST: [&str; 6] = ["awk", "gawk", "mawk", "nawk", "sed", "jq"];
+
+/// The options of such a program that have the code, or name the file that does.
+fn has_code(program: &str, option: &str) -> bool {
+    match program {
+        "jq" => false,
+        "sed" => ["-e", "-f", "--expression", "--file"].contains(&option),
+        _ => ["-f", "-e", "-E", "--file", "--source", "--exec"].contains(&option),
+    }
+}
+
+/// How many of the words behind an option of such a program are its value.
+fn values_of(program: &str, option: &str) -> usize {
+    let one: &[&str] = match program {
+        "jq" => match option {
+            "--arg" | "--argjson" | "--slurpfile" | "--rawfile" | "--argfile" => return 2,
+            _ => &["-L", "--library-path", "--indent"],
+        },
+        // The `sed` of macOS always takes the ending of a backup behind `-i`.
+        "sed" if option == "-i" => return usize::from(cfg!(target_os = "macos")),
+        "sed" => &["-l", "--line-length"],
+        _ => &[
+            "-F",
+            "-v",
+            "-i",
+            "-l",
+            "-W",
+            "--field-separator",
+            "--assign",
+            "--include",
+            "--load",
+        ],
+    };
+    usize::from(one.contains(&option) || has_code(program, option))
+}
+
+/// How far one of [`PROGRAM_FIRST`] is read.
+struct Program<'a> {
+    name: &'a str,
+    /// Whether its code has come, so that what follows is only data.
+    has_code: bool,
+    /// How many of the next words are the value of an option, and how many it takes.
+    values: (usize, usize),
+}
+
+impl<'a> Program<'a> {
+    fn new(name: &'a str) -> Self {
+        Self {
+            name,
+            has_code: false,
+            values: (0, 0),
+        }
+    }
+
+    /// Its name, unless a value can stand here: as a file behind the code, or as the text that
+    /// `jq` gives a name with `--arg`.
+    fn refuses(&mut self, word: &str) -> Option<&'a str> {
+        let (left, all) = self.values;
+        self.values.0 = left.saturating_sub(1);
+        let is_data = match left {
+            0 => self.has_code && !word.starts_with('-'),
+            left => left == 1 && all == 2,
+        };
+        (!is_data).then_some(self.name)
+    }
+
+    /// Go on by a word that has no value in it.
+    fn read(&mut self, word: &str) {
+        if self.values.0 > 0 {
+            self.values.0 -= 1;
+            return;
+        }
+        if !word.starts_with('-') || word == "-" {
+            // An empty one is the ending of a backup, where `-i` takes one.
+            self.has_code |= !word.is_empty();
+            return;
+        }
+        if word.starts_with("--") {
+            let (option, value) = match word.split_once('=') {
+                Some((option, _)) => (option, true),
+                None => (word, false),
+            };
+            self.has_code |= has_code(self.name, option);
+            let values = if value {
+                0
+            } else {
+                values_of(self.name, option)
+            };
+            self.values = (values, values);
+            return;
+        }
+        // Several letters in one word, of which the first that takes a value has the rest.
+        let letters = word.char_indices().skip(1);
+        for (at, letter) in letters {
+            let option = format!("-{letter}");
+            self.has_code |= has_code(self.name, &option);
+            let values = values_of(self.name, &option);
+            let is_last = at + letter.len_utf8() == word.len();
+            if values > 0 || letter == 'i' {
+                self.values = if is_last { (values, values) } else { (0, 0) };
+                return;
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quote {
@@ -104,6 +208,8 @@ enum Quote {
 struct Word {
     text: String,
     is_quoted: bool,
+    /// Whether it is the name of a file behind `<` or `>`.
+    is_file: bool,
 }
 
 /// What a name is while a line is read. No line has it, because it is no character that can
@@ -207,12 +313,9 @@ impl Reader {
                 (Quote::None, '>' | '<') => {
                     self.next();
                     self.word().text.push(c);
-                    // What follows is the name of a file, and a value there is no argument.
+                    self.word().is_file = true;
                     let skipped = |c: &char| matches!(c, '>' | '&' | '|' | ' ' | '\t');
                     while chars.next_if(skipped).is_some() {}
-                    if chars.peek() == Some(&HERE) {
-                        return Err("a value cannot be the file that `<` and `>` name".to_owned());
-                    }
                 }
                 (Quote::None, ';' | '&' | '|' | '(' | ')' | '\n') => self.end()?,
                 (Quote::None, c) if c.is_whitespace() => self.next(),
@@ -242,6 +345,10 @@ impl Reader {
         if !words.iter().any(has) {
             return Ok(());
         }
+        if words.iter().any(|word| word.is_file && has(word)) {
+            // It is no argument there.
+            return Err("a value cannot be in the file that `<` and `>` name".to_owned());
+        }
         // The words of the shell itself, and assignments, stand before the command.
         let opens = |word: &Word| {
             !word.is_quoted
@@ -262,7 +369,7 @@ impl Reader {
             _ => {}
         }
         let mut code: Option<&str> = None;
-        let mut first_is_code: Option<&str> = None;
+        let mut program: Option<Program<'_>> = None;
         // Whether a command is still to come after one of the wrappers. What follows an option
         // may be its value, so it does not count as the command.
         let (mut wrapped, mut option) = (false, false);
@@ -273,7 +380,8 @@ impl Reader {
                 if wrapped && !word.text.starts_with('-') && !is_assignment(&word.text) {
                     return Err("a value cannot be the name of the command".to_owned());
                 }
-                if let Some(program) = code.or(first_is_code) {
+                let refuses = program.as_mut().and_then(|it| it.refuses(&word.text));
+                if let Some(program) = code.or(refuses) {
                     return Err(format!(
                         "a value cannot be an argument of `{program}` here, which could run it"
                     ));
@@ -297,11 +405,11 @@ impl Reader {
             if READ_AGAIN.contains(&name) || (is_command && reads_more(name, &words)) {
                 code = Some(name);
             } else if PROGRAM_FIRST.contains(&name) {
-                first_is_code = Some(name);
+                program = Some(Program::new(name));
             } else if is_interpreter(name) && words.iter().any(|word| takes_code(&word.text)) {
                 code = Some(name);
-            } else if !word.text.starts_with('-') {
-                first_is_code = None;
+            } else if let Some(program) = &mut program {
+                program.read(&word.text);
             }
         }
         Ok(())

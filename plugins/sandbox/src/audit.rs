@@ -3,9 +3,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use servo_agent_sdk::{AuditSink, NetworkDenial, SessionId, TextRedactor};
+use servo_agent_sdk::{AuditSink, NetworkDenial, SessionId, TextRedactor, lock_beside};
 
 #[derive(Clone)]
 pub(crate) struct Audit {
@@ -43,16 +43,7 @@ impl Audit {
             json_string(&redacted_host),
             json_string(&redacted_reason)
         ));
-        if let Some(path) = &self.path
-            && let Err(error) = append_audit_line(path, line.as_bytes())
-        {
-            let message = redact(&format!("could not write sandbox network audit: {error}"));
-            if let Some(sink) = &self.sink {
-                sink.warning(&message);
-            } else {
-                eprintln!("{message}");
-            }
-        }
+        // The session hears of it first, whatever becomes of the file.
         if let Some(sink) = &self.sink {
             sink.record(
                 &NetworkDenial::new(
@@ -64,6 +55,16 @@ impl Audit {
                 .with_session_id(self.session_id.clone())
                 .with_command_id(redacted_command),
             );
+        }
+        if let Some(path) = &self.path
+            && let Err(error) = append_audit_line(path, line.as_bytes())
+        {
+            let message = redact(&format!("could not write sandbox network audit: {error}"));
+            if let Some(sink) = &self.sink {
+                sink.warning(&message);
+            } else {
+                eprintln!("{message}");
+            }
         }
     }
 }
@@ -79,12 +80,43 @@ pub(crate) fn earlier(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// How long a line waits for the other sessions that write one. The program that was refused
+/// waits as long for its answer.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// The lock that every session on this computer writes under. It is a file of its own, which
+/// no command can read: the record itself can be read, and whoever reads a file can lock it.
+#[cfg(unix)]
+fn locked(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .mode(0o600)
+        .open(lock_beside(path))?;
+    let give_up = Instant::now() + PATIENCE;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < give_up => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "another Servo holds its lock",
+                ));
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
+}
+
 fn append_audit_line(path: &Path, line: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{
-            DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
-        };
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -102,27 +134,18 @@ fn append_audit_line(path: &Path, line: &[u8]) -> std::io::Result<()> {
             }
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         }
-        loop {
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .custom_flags(libc::O_NOFOLLOW)
-                .mode(0o600)
-                .open(path)?;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-            // Every session on this computer writes here, and one of them moves it.
-            file.lock()?;
-            let opened = file.metadata()?;
-            let there = std::fs::symlink_metadata(path);
-            if !there.is_ok_and(|there| (there.dev(), there.ino()) == (opened.dev(), opened.ino()))
-            {
-                continue;
-            }
-            if opened.len() < FILE_LIMIT {
-                return file.write_all(line);
-            }
+        let _lock = locked(path)?;
+        if std::fs::symlink_metadata(path).is_ok_and(|there| there.len() >= FILE_LIMIT) {
             std::fs::rename(path, earlier(path))?;
         }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(line)
     }
     #[cfg(not(unix))]
     {

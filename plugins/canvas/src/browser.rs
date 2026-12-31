@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use servo_agent_sdk::helpers::words::asks_help;
 use servo_agent_sdk::{
     Audience, BrowserDone, BrowserLink, Command, CommandEffect, CommandIo, CommandSpec, Error,
     Invocation, Result, WorkOrigin,
@@ -15,15 +16,6 @@ const NAME: &str = "browser";
 const SUMMARY: &str = "Use a web page in the user's Servo app: open, read, click, type";
 
 pub(crate) struct BrowserCommand(pub(crate) BrowserLink);
-
-/// Whether `argv` only asks how the command is used.
-fn asks_help(argv: &[Option<String>]) -> bool {
-    let words: Vec<Option<&str>> = argv.iter().map(Option::as_deref).collect();
-    matches!(
-        words.as_slice(),
-        [Some("--help" | "-h")] | [Some(_), Some("--help" | "-h")]
-    )
-}
 
 impl BrowserCommand {
     async fn run(&self, invocation: Invocation) -> Result<BrowserDone> {
@@ -87,6 +79,11 @@ impl Command for BrowserCommand {
     }
 
     fn has_model_only(&self) -> bool {
+        true
+    }
+
+    /// The browser is a program outside the sandbox.
+    fn has_network(&self) -> bool {
         true
     }
 

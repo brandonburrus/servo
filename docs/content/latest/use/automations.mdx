@@ -277,6 +277,7 @@ more times runs once. Write `missed: skip` to leave those out.
 | `Gave up on 1 branch` | The checks of that branch failed after three tries. Open the last run in `/automation` to see what it tried. |
 | A check finds nothing | Run `servo automation test <name>`. `servo automation show <name>` says when it last looked, and what it found. |
 | Nothing starts at its time | Run `servo doctor`. Its `automations` line says whether the service runs. |
+| Servo will not install its service from a folder that your commands can write | Use a `servo` that is installed outside of your projects, such as the one from the install script. |
 | `systemctl daemon-reload did not work` | This Linux has no systemd session for you, as in many containers. Keep `servo automation serve` running yourself. |
 | macOS does not let `servo` read Documents, Desktop, or Downloads | Allow it in System Settings, under Privacy & Security, Files & Folders. |
 

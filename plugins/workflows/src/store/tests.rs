@@ -53,3 +53,38 @@ fn runs_are_numbered_and_what_cannot_be_read_is_an_error() {
     fs::write(at.join("run.json"), "{}").unwrap();
     assert!(load(&runs, 10).is_err());
 }
+
+#[tokio::test]
+async fn a_start_that_was_cut_off_hides_no_run() {
+    let stage = Stage::new("one", TEXT, |_, _| Reply::Says("Done."));
+    stage.workflow(&["start", "one"]).await;
+    stage.stands(WorkflowState::Finished).await;
+    stage.reopen().await;
+    let runs = runs(&stage.path("session/workflows"));
+    // As one leaves it that ended while its question waited.
+    fs::create_dir_all(runs.join("2/workflow")).unwrap();
+    fs::copy(
+        runs.join("1/workflow/WORKFLOW.md"),
+        runs.join("2/workflow/WORKFLOW.md"),
+    )
+    .unwrap();
+    let (code, said) = stage.workflow(&["show"]).await;
+    assert!(code == 0 && said.starts_with("one: finished"), "{said}");
+    let (code, said) = stage.workflow(&["save", "other"]).await;
+    assert_eq!(code, 0, "{said}");
+
+    // One that was written down and cannot be read is said.
+    fs::create_dir_all(runs.join("3")).unwrap();
+    fs::write(runs.join("3/run.json"), "{}").unwrap();
+    let (_, said) = stage.workflow(&["show"]).await;
+    assert!(said.starts_with("one: finished"), "{said}");
+    for words in ["resume", "list"] {
+        let (_, said) = stage.workflow(&[words]).await;
+        assert!(said.contains("run 3 cannot be read"), "{said}");
+    }
+
+    // The next start removes the folder that is none, and nothing else.
+    stage.workflow(&["start", "one"]).await;
+    stage.stands(WorkflowState::Finished).await;
+    assert_eq!(numbers(&runs), [1, 3, 4]);
+}

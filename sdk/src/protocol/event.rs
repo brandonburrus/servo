@@ -161,12 +161,7 @@ impl ContextOp {
     /// The wire name, as the log spells it.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Drop => "drop",
-            Self::Summarize => "summarize",
-            Self::Pin => "pin",
-            Self::Unpin => "unpin",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -1213,6 +1208,16 @@ macro_rules! event_payload {
         }
 
         impl CommittedPayload {
+            /// The event type tag as it is written to the log.
+            #[must_use]
+            pub fn event_type(&self) -> &'static str {
+                match self {
+                    $(
+                        Self::$variant { .. } => $tag,
+                    )*
+                }
+            }
+
             /// The committed form of a wire payload, when it has one.
             fn known(value: &EventPayload) -> Option<Self> {
                 match value {
@@ -1466,20 +1471,47 @@ macro_rules! event_payload {
     };
 }
 
-/// The broadcast-only payloads. None of these is ever written to a session
-/// log: streamed output is folded into the committed record that follows it.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "type")]
-#[non_exhaustive]
-pub enum TransientPayload {
+macro_rules! transient_payload {
+    ($(
+        $(#[$meta:meta])*
+        $variant:ident($tag:literal) {
+            $($(#[$field_meta:meta])* $field:ident: $ty:ty),* $(,)?
+        }
+    ),* $(,)?) => {
+        /// The broadcast-only payloads. None of these is ever written to a session
+        /// log: streamed output is folded into the committed record that follows it.
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(tag = "type")]
+        #[non_exhaustive]
+        pub enum TransientPayload {
+            $(
+                $(#[$meta])*
+                #[serde(rename = $tag)]
+                $variant { $($(#[$field_meta])* $field: $ty),* },
+            )*
+        }
+
+        impl TransientPayload {
+            /// The event type tag as it is written to the wire.
+            #[must_use]
+            pub fn event_type(&self) -> &str {
+                match self {
+                    $(Self::$variant { .. } => $tag,)*
+                }
+            }
+        }
+
+        const TRANSIENT_EVENT_TYPES: &[&str] = &[$($tag),*];
+    };
+}
+
+transient_payload! {
     /// Broadcast only: input steered into `from_turn` was not read by it and now
     /// opens `turn_id` as the next turn.
-    #[serde(rename = "steering.requeued")]
-    SteeringRequeued { from_turn: TurnId, turn_id: TurnId },
+    SteeringRequeued("steering.requeued") { from_turn: TurnId, turn_id: TurnId },
     /// Broadcast only: the streamed reasoning, text, and tool-call fragments.
-    #[serde(rename = "model.delta")]
-    ModelDelta {
+    ModelDelta("model.delta") {
         req_id: ReqId,
         /// Which block of the reply `reasoning` or `text` belongs to, for an
         /// endpoint that says: pieces of one kind with the same number join.
@@ -1497,20 +1529,16 @@ pub enum TransientPayload {
         opaque: Option<ProviderOpaque>,
     },
     /// Broadcast only: output as it arrives.
-    #[serde(rename = "tool.output")]
-    ToolOutput { call_id: CallId, data: String },
+    ToolOutput("tool.output") { call_id: CallId, data: String },
     /// Broadcast only: a command's output as it arrives, already redacted.
-    #[serde(rename = "shell.output")]
-    ShellOutput { shell_id: CallId, data: String },
+    ShellOutput("shell.output") { shell_id: CallId, data: String },
     /// Broadcast only: something a plugin is busy with now. The `session.notice` or
     /// warning that says how it went takes its place, so it is never logged: a log
     /// must not say that something is running which no longer is.
-    #[serde(rename = "session.progress")]
-    Progress { kind: NoticeKind, message: String },
+    Progress("session.progress") { kind: NoticeKind, message: String },
     /// Broadcast only: the messages that wait to be read, whole, each time the list
     /// changes.
-    #[serde(rename = "queue.changed")]
-    QueueChanged {
+    QueueChanged("queue.changed") {
         queue: Vec<QueuedInput>,
         /// Those left from when the session was last open, which wait for a person.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1518,8 +1546,7 @@ pub enum TransientPayload {
     },
     /// Broadcast only: the session needs its owner, stopped with an error, or has
     /// finished. A session with nobody to tell, such as a headless run's, sends none.
-    #[serde(rename = "session.attention")]
-    Attention {
+    Attention("session.attention") {
         kind: AttentionKind,
         /// What to show, which is one of a few fixed lines and never holds a command, a
         /// question, or an answer.
@@ -1533,32 +1560,6 @@ pub enum TransientPayload {
         agents: Option<usize>,
     },
 }
-
-impl TransientPayload {
-    /// The event type tag as it is written to the wire.
-    #[must_use]
-    pub fn event_type(&self) -> &str {
-        match self {
-            Self::SteeringRequeued { .. } => "steering.requeued",
-            Self::ModelDelta { .. } => "model.delta",
-            Self::ToolOutput { .. } => "tool.output",
-            Self::ShellOutput { .. } => "shell.output",
-            Self::Progress { .. } => "session.progress",
-            Self::QueueChanged { .. } => "queue.changed",
-            Self::Attention { .. } => "session.attention",
-        }
-    }
-}
-
-const TRANSIENT_EVENT_TYPES: &[&str] = &[
-    "steering.requeued",
-    "model.delta",
-    "tool.output",
-    "shell.output",
-    "session.progress",
-    "queue.changed",
-    "session.attention",
-];
 
 event_payload! {
     SessionCreated("session.created") {

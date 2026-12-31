@@ -15,6 +15,7 @@ use nix::dir::{Dir, Type};
 use nix::fcntl::{OFlag, open, openat, renameat};
 use nix::sys::stat::{Mode, mkdirat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
+use servo_agent_sdk::helpers::front_matter;
 use servo_agent_sdk::{HostContext, SESSION_TMP_DIR, SessionRef};
 use sha2::{Digest as _, Sha256};
 
@@ -502,7 +503,7 @@ fn copy_with(from: &Place, to: &Place, closed: &Closed, text: Option<&str>) -> R
 /// Says why it cannot be written, as a sentence. What was there is still there then.
 pub(crate) fn save(from: &Place, to: &Place, name: &str) -> Result<(), String> {
     let text = read_text(from).map_err(|error| error.to_string())?;
-    let text = named(&text, name);
+    let text = named(&text, name)?;
     let beside = |end: &str| Place {
         root: to.root.clone(),
         below: to.below.with_file_name(format!(".{name}.{end}")),
@@ -533,22 +534,33 @@ pub(crate) fn save(from: &Place, to: &Place, name: &str) -> Result<(), String> {
     saved
 }
 
-/// The text of a `WORKFLOW.md` with another name in it.
-fn named(text: &str, name: &str) -> String {
-    let mut is_front = false;
-    let mut is_done = false;
-    let lines = text.split_inclusive('\n').map(|line| {
-        if line.trim_end() == "---" {
-            is_done |= is_front;
-            is_front = true;
+/// The text of a `WORKFLOW.md` with another name in it. Every other line stays as it was
+/// written, unless the name stands where it cannot be replaced by itself.
+fn named(text: &str, name: &str) -> Result<String, String> {
+    let front = front_matter::split(text)?.ok_or("it does not begin with `---`")?;
+    let mut wanted = front.fields()?;
+    wanted.insert("name".to_owned(), name.into());
+    let lines: Vec<&str> = front.yaml.split_inclusive('\n').collect();
+    let replaced = (0..lines.len()).find_map(|at| {
+        let (key, _) = lines[at].split_once(':')?;
+        if key.trim().trim_matches(['"', '\'']) != "name" {
+            return None;
         }
-        if is_done || !line.starts_with("name:") {
-            return line.to_owned();
-        }
-        is_done = true;
-        format!("name: {name}\n")
+        let line = format!("{}: {name}\n", key.trim_end());
+        let yaml = lines[..at].concat() + &line + &lines[at + 1..].concat();
+        // One below another field is another name.
+        let is_it = front_matter::fields(&yaml).is_ok_and(|fields| fields == wanted);
+        is_it.then_some(yaml)
     });
-    lines.collect()
+    let yaml = match replaced {
+        Some(yaml) => yaml,
+        // JSON is YAML too.
+        None => {
+            let yaml = serde_json::to_string_pretty(&wanted).map_err(|error| error.to_string())?;
+            yaml + "\n"
+        }
+    };
+    Ok(format!("---\n{yaml}---\n{}", front.body))
 }
 
 fn part(at: &Place) -> io::Result<OsString> {

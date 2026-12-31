@@ -53,11 +53,7 @@ impl PermissionMode {
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Auto => "auto",
-            Self::Manual => "manual",
-        }
+        crate::protocol::wire_name(&self)
     }
 
     /// The mode after this one, going round.
@@ -96,11 +92,7 @@ impl PermissionVerdict {
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Ask => "ask",
-            Self::Deny => "deny",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -117,10 +109,7 @@ pub enum PermissionKind {
 impl PermissionKind {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Command => "command",
-            Self::File => "file",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -137,10 +126,7 @@ pub enum PermissionAccess {
 impl PermissionAccess {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Write => "write",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -321,11 +307,7 @@ pub enum ReviewResult {
 impl ReviewResult {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Flag => "flag",
-            Self::Failed => "failed",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -358,11 +340,7 @@ impl ReviewContext {
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Minimal => "minimal",
-            Self::Commands => "commands",
-            Self::Scripts => "scripts",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -624,12 +602,7 @@ pub enum PermissionDecision {
 impl PermissionDecision {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Deny => "deny",
-            Self::Once => "once",
-            Self::Session => "session",
-            Self::Always => "always",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 

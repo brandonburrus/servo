@@ -67,6 +67,8 @@ mod closed_files;
 #[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
+mod confined;
+#[cfg(feature = "plugin")]
 mod context;
 #[cfg(feature = "plugin")]
 mod context_sources;
@@ -306,6 +308,8 @@ pub use command::{
     Invocation, PictureHost, QuestionHost, SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
+pub use confined::{Finished, Keep, RunLimits};
+#[cfg(feature = "plugin")]
 pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
@@ -357,7 +361,7 @@ pub use hooks::{
     ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
     ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
     TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
-    UserMessagePatch, WarnFn,
+    UserMessagePatch, WarnFn, WorktreeSource,
 };
 #[cfg(feature = "plugin")]
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
@@ -456,13 +460,13 @@ pub use permissions::{
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
-    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
+    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, OnUsed,
+    Plugin, PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredExecutor,
     RegisteredExternalCommand, RegisteredFrontend, RegisteredNameSource, RegisteredOpeningText,
     RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredReviewer,
     RegisteredSlashCommand, RegisteredSlashCommandSource, RegisteredStatus, RegisteredUndoCheck,
-    Registry, SettingsLayer,
+    Registering, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{

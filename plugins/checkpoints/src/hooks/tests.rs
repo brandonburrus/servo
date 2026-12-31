@@ -860,3 +860,74 @@ async fn the_start_of_a_turn_trims_when_it_is_told_to() {
     assert!(left.lock().unwrap().is_empty(), "it asked again");
     assert!(project.rows().is_empty());
 }
+
+/// What differs after such a call has more than one source, so it is not the call's alone.
+#[tokio::test]
+async fn a_call_is_not_said_to_have_changed_what_a_failed_snapshot_missed() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    let index = project.plugin_dir().join("index");
+    let good = std::fs::read(&index).expect("an index");
+    project.write("README", "edited by hand\n");
+    std::fs::write(&index, "not an index").expect("damaged");
+    project
+        .call("two", "x", |p| {
+            std::fs::write(&index, &good).expect("mended");
+            p.write("a", "2");
+        })
+        .await;
+    assert_eq!(labels(&project), [OUTSIDE_LABEL, "one"]);
+    project.call("three", "x", |p| p.write("a", "3")).await;
+    assert_eq!(labels(&project), ["three", OUTSIDE_LABEL, "one"]);
+}
+
+#[tokio::test]
+async fn a_failed_snapshot_does_not_forget_that_the_one_before_it_was_missed() {
+    let project = Project::new();
+    project.turn("go").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    let index = project.plugin_dir().join("index");
+    let good = std::fs::read(&index).expect("an index");
+    let room = || StorageRoom::Free;
+    let none = || StorageRoom::Stop("it is full".to_owned());
+    project
+        .call("two", "x", |p| {
+            p.write("a", "2");
+            p.rooms(none);
+        })
+        .await;
+    project.rooms(room);
+    std::fs::write(&index, "not an index").expect("damaged");
+    project
+        .call("three", "x", |p| {
+            std::fs::write(&index, &good).expect("mended");
+            p.write("b", "3");
+        })
+        .await;
+    assert_eq!(labels(&project), [OUTSIDE_LABEL, "one"]);
+}
+
+/// The loop drops a hook's future when the owner interrupts the turn.
+#[tokio::test]
+async fn a_hook_that_is_stopped_halfway_loses_nothing_that_the_next_one_needs() {
+    let project = Project::new();
+    project.turn("first").await;
+    project.call("one", "x", |p| p.write("a", "1")).await;
+    project.end_turn().await;
+    project.turn("second").await;
+    let before = Before(Arc::new(Shared::new(Settings::default())));
+    let call = BashCall::new(
+        BashArgs::new("x".to_owned(), "Stopped".to_owned(), None, None),
+        CallId::from("call_9"),
+    );
+    let ctx = project.ctx();
+    let stopped = before.call(ToolBeforeInput::new(call), &ctx);
+    let stopped = tokio::time::timeout(std::time::Duration::ZERO, stopped).await;
+    assert!(stopped.is_err(), "it was waiting");
+
+    project.call("two", "x", |p| p.write("a", "2")).await;
+    // Only what came since the second message is kept.
+    project.shadow().drop_oldest(u64::MAX, false).unwrap();
+    assert_eq!(labels(&project), ["two"]);
+}
