@@ -45,6 +45,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
+mod built_in;
 mod error;
 mod home;
 mod options;
@@ -53,6 +54,9 @@ mod session;
 mod shell;
 mod tool;
 
+pub use built_in::{
+    BuiltIn, ContextFiles, Jobs, Mcp, Memory, Part, SearchService, Subagent, Subagents, Web,
+};
 pub use error::{Error, Result};
 pub use options::{Decision, Limits, Permission, Question, Reply};
 pub use session::{Answer, Event, Run, Session};
@@ -92,6 +96,7 @@ struct Parts {
     model: String,
     instructions: String,
     tools: Vec<Tool>,
+    built_in: Vec<Part>,
     skills: Vec<PathBuf>,
     settings: Map<String, Value>,
     shell: Option<Shell>,
@@ -130,6 +135,14 @@ macro_rules! agent {
             #[must_use]
             pub fn tool(mut self, tool: Tool) -> Self {
                 self.0.tools.push(tool);
+                self
+            }
+
+            /// Add a part of Servo: [`Memory`], [`Subagents`], [`Jobs`], [`Web`], [`Mcp`], or
+            /// [`ContextFiles`].
+            #[must_use]
+            pub fn with(mut self, part: impl BuiltIn) -> Self {
+                self.0.built_in.push(part.into());
                 self
             }
 
@@ -343,6 +356,7 @@ impl Parts {
             model,
             instructions: String::new(),
             tools: Vec::new(),
+            built_in: Vec::new(),
             skills: Vec::new(),
             settings: Map::new(),
             shell: None,
@@ -365,21 +379,26 @@ impl Parts {
         if self.handlers.question.is_some() {
             commands.push(ASK_USER.to_owned());
         }
+        let has_saved = !self.is_loop || self.built_in.iter().any(Part::saves);
         // A shell has programs for that.
-        if !self.is_loop && self.shell.is_none() {
+        if has_saved && self.shell.is_none() {
             commands.push(READ.to_owned());
         }
         let skills = self.skills.iter().map(std::path::absolute);
         let skills = skills
             .collect::<std::io::Result<Vec<_>>>()
             .map_err(|error| Error::Invalid(error.to_string()))?;
-        Ok(DescribedAgent::new(&self.model, &self.instructions)
+        let mut agent = DescribedAgent::new(&self.model, &self.instructions)
             .with_tools(self.tools.iter().map(|tool| tool.told().clone()).collect())
             .with_commands(commands)
             .with_skills(skills)
             .with_settings(self.settings.clone())
             .with_shell(self.shell.as_ref().map(Shell::described).transpose()?)
-            .with_key(self.key()?))
+            .with_key(self.key()?);
+        for part in &self.built_in {
+            part.describe(&mut agent);
+        }
+        Ok(agent)
     }
 
     /// The key of the provider. Servo says so when it needs one and has none.

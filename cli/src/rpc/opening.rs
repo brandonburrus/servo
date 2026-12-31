@@ -91,7 +91,10 @@ impl App {
 
     async fn reach(&self, asked: OpenSession) -> Result<std::result::Result<Ready, Need>> {
         let _room = self.room()?;
-        let servers = asked.mcp_servers.unwrap_or_default();
+        let servers = match &asked.agent {
+            Some(agent) => agent.mcp_servers.clone(),
+            None => asked.mcp_servers.unwrap_or_default(),
+        };
         let preview = asked.shown == Shown::Preview;
         let hosts = match preview {
             true => &self.previews,

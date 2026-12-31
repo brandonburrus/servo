@@ -118,6 +118,35 @@ fn is_frame(html: &str, read: &Readable) -> bool {
         .any(|word| text.contains(word))
 }
 
+/// A page that was saved, as the model finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct File {
+    name: String,
+    /// How a part of it is read.
+    read: String,
+    /// How all its headings are listed, where something can do that.
+    headings: Option<String>,
+}
+
+impl File {
+    pub(crate) fn with_shell(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            read: "sed -n or grep -n".to_owned(),
+            headings: Some(format!("grep -n '^#' \"{name}\"")),
+        }
+    }
+
+    /// The same for a model that has the `read` command and no other program.
+    pub(crate) fn without_shell(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            read: format!("read {name} --line <line>"),
+            headings: None,
+        }
+    }
+}
+
 /// What is printed about `page`, which was read at `at` for the address `asked`.
 ///
 /// `mark` cannot be known to the site, so its text cannot pretend to be over. `file` is where
@@ -127,7 +156,7 @@ pub(crate) fn printed(
     asked: &Address,
     at: &str,
     mark: &str,
-    file: Option<&str>,
+    file: Option<&File>,
 ) -> String {
     let through = page.through.as_ref();
     let through = through.map_or_else(String::new, |service| format!(" through {service}"));
@@ -163,7 +192,7 @@ pub(crate) fn printed(
         return out;
     }
 
-    let Some(name) = file else {
+    let Some(file) = file else {
         let start: String = page.text.chars().take(WHOLE).collect();
         let _ = write!(
             out,
@@ -176,8 +205,9 @@ pub(crate) fn printed(
     };
     let _ = write!(
         out,
-        "{} characters, too long to print. All of it, as Markdown:\n  {name}\n\n",
-        grouped(length)
+        "{} characters, too long to print. All of it, as Markdown:\n  {}\n\n",
+        grouped(length),
+        file.name
     );
     let outline = Outline::of(&page.text);
     if outline.lines.is_empty() {
@@ -186,8 +216,9 @@ pub(crate) fn printed(
         let _ = write!(
             out,
             "--- page {mark}: how it starts, because it has no headings ---\n{inner}\n{first}\n\
-             --- end of page {mark} ---\n{} lines. Read a part with sed -n or grep -n.\n",
-            grouped(page.text.lines().count())
+             --- end of page {mark} ---\n{} lines. Read a part with {}.\n",
+            grouped(page.text.lines().count()),
+            file.read
         );
         return out;
     }
@@ -198,11 +229,16 @@ pub(crate) fn printed(
         outline.lines
     );
     if outline.shown < outline.all {
-        let _ = writeln!(
-            out,
-            "{} of {} headings. For all: grep -n '^#' \"{name}\"",
-            outline.shown, outline.all
-        );
+        let _ = write!(out, "{} of {} headings.", outline.shown, outline.all);
+        match &file.headings {
+            Some(all) => {
+                let _ = writeln!(out, " For all: {all}");
+            }
+            None => out.push('\n'),
+        }
+    }
+    if file.headings.is_none() {
+        let _ = writeln!(out, "Read a part with: {}", file.read);
     }
     out
 }

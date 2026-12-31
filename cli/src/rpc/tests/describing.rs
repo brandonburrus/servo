@@ -285,16 +285,15 @@ async fn a_description_that_cannot_be_is_refused_before_anything_is_started() {
     let mut other = Other::greeting(&app(root.path())).await;
     let wrong = [
         ("model", json!(""), "no model"),
-        ("commands", json!(["job"]), "cannot have the command job"),
+        (
+            "commands",
+            json!(["memory"]),
+            "cannot have the command memory",
+        ),
         (
             "tools",
             json!([{"name": "Bad", "about": "x"}]),
             "cannot be named",
-        ),
-        (
-            "tools",
-            json!([{"name": "skill", "about": "x"}]),
-            "one of Servo's commands",
         ),
         (
             "tools",

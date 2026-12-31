@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 pub(crate) use address::Address;
-pub(crate) use command::{Fetch, Typed};
+pub(crate) use command::{Fetch, Place, Typed};
 #[cfg(test)]
 pub(crate) use command::{Served, Service};
 pub(crate) use known::Known;

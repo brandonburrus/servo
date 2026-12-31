@@ -276,6 +276,30 @@ fn a_lost_surface_ends_the_session_where_the_user_wants_that() {
     );
 }
 
+/// Nobody comes back to the session of a program, whatever the user has theirs do.
+#[test]
+fn the_session_of_a_program_ends_with_whoever_has_it() {
+    at_home(
+        "host::staying::tests::the_session_of_a_program_ends_with_whoever_has_it",
+        |root| async move {
+            configured(&root, "detach");
+            for says_so in [true, false] {
+                let session = new_in(root.join("project"));
+                let hosting = Hosting::of(session, Patience::OF_A_PROGRAM).await;
+                let surface = hosting.joined_by(ClientKind::Surface).await;
+                surface.run_shell("sleep 600").await.expect("it runs");
+                hosting.stays(A_WHILE, "it is there").await;
+                if says_so {
+                    surface.leave().await.expect("it leaves");
+                }
+                drop(surface);
+                let reason = hosting.ends("nobody has it").await;
+                assert_eq!(reason, EndReason::Interrupted);
+            }
+        },
+    );
+}
+
 /// A config that broke while the session ran must not end what nobody asked to end.
 #[test]
 fn a_config_that_cannot_be_read_leaves_the_session_running() {

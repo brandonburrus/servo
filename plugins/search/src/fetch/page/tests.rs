@@ -24,7 +24,13 @@ fn read(kind: Kind, text: &str) -> Result<Page, Failure> {
 }
 
 fn long(page: &Page) -> String {
-    printed(page, &from(), AT, "7f3a", Some("$SESSION/p/1.md"))
+    printed(
+        page,
+        &from(),
+        AT,
+        "7f3a",
+        Some(&File::with_shell("$SESSION/p/1.md")),
+    )
 }
 
 #[test]

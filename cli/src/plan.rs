@@ -760,7 +760,7 @@ impl SessionPlan {
         let context_policy = prepared.plugins.context_policy();
         let installed = Arc::new(Mutex::new(Installed::of(
             prepared,
-            role.only_command().is_some() || role.described().is_some(),
+            role.only_command().is_some(),
         )));
         Ok(Self {
             open,

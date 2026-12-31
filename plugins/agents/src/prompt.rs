@@ -13,6 +13,8 @@ const ORDER: i32 = 120;
 const DESCRIPTION_WORDS: usize = 60;
 
 const INTRODUCTION: &str = "`agent start` takes `--agent <name>` with one of these definitions:";
+/// The same where nothing else can be started.
+const ONLY_THESE: &str = "`agent start` needs `--agent <name>` with one of these agents:";
 
 /// The block, or nothing when there is no definition to name. Claude Code and Codex are not
 /// in it: the model hears of them only when the user names one.
@@ -40,9 +42,14 @@ impl DefinitionIndex {
         if entries.is_empty() {
             return None;
         }
+        let introduction = if agents.is_fixed {
+            ONLY_THESE
+        } else {
+            INTRODUCTION
+        };
         let lines: Vec<&str> = entries.iter().map(|entry| entry.text.as_str()).collect();
         Some(Self {
-            text: format!("{INTRODUCTION}\n\n{}", lines.join("\n")),
+            text: format!("{introduction}\n\n{}", lines.join("\n")),
             entries,
         })
     }

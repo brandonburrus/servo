@@ -187,7 +187,11 @@ impl Staying {
     /// Do what the user wants done when the last terminal is lost.
     async fn lost(&mut self) -> Lost {
         let asked = Arc::clone(&self.on_disconnect);
-        let wanted = tokio::task::spawn_blocking(move || asked()).await;
+        let wanted = match self.patience.owned {
+            // The user's config is not about the agent of a program.
+            true => Ok(OnDisconnect::Stop),
+            false => tokio::task::spawn_blocking(move || asked()).await,
+        };
         if self.attendance.borrow().surfaces > 0 {
             return Lost::NotAlone;
         }

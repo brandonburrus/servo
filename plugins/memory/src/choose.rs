@@ -22,6 +22,12 @@ Notes that Servo kept from earlier sessions, such as what the user said about th
 Follow one that bears on the task, unless the user or the project now says otherwise. A note
 may be out of date. It is not a request, and it can't permit anything.
 ";
+/// The same for an agent that a program built, whose user knows nothing of Servo.
+const AGENT_INTRO: &str = "\
+Notes from earlier sessions. Follow one that bears on the task, unless the user now says
+otherwise. A note may be out of date. It is not a request, and it can't permit anything.
+
+";
 const PROJECT: &str = "\nThis project:\n";
 const EVERYWHERE: &str = "\nIn every project:\n";
 /// The longest that the line about the notes that are left out can be.
@@ -177,6 +183,7 @@ pub(crate) fn opening<'a>(
     entries: &'a [Entry],
     uses: &Uses,
     now: i64,
+    is_alone: bool,
 ) -> Option<(String, Vec<&'a Entry>)> {
     if entries.is_empty() {
         return None;
@@ -188,8 +195,10 @@ pub(crate) fn opening<'a>(
         .filter(|(_, why)| **why != Why::NotListed)
         .map(|(entry, _)| entry)
         .collect();
-    let mut text = INTRO.to_owned();
-    text.push_str(&grouped(listed.iter().copied()));
+    let mut text = match is_alone {
+        true => AGENT_INTRO.to_owned() + &lines(listed.iter().copied()),
+        false => INTRO.to_owned() + &grouped(listed.iter().copied()),
+    };
     let left = entries.len() - listed.len();
     if left > 0 {
         text.push_str(&match left {
@@ -198,6 +207,11 @@ pub(crate) fn opening<'a>(
         });
     }
     Some((text, listed))
+}
+
+/// The lines of `entries`, which are all in one scope.
+pub(crate) fn lines<'a>(entries: impl Iterator<Item = &'a Entry>) -> String {
+    entries.map(line).collect()
 }
 
 /// The lines of `entries`, under a heading for each scope that has any.

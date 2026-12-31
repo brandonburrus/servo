@@ -13,12 +13,21 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, Reach, Sources, parse_config_key};
-use servo_agent_sdk::protocol::rpc::{DescribedAgent, DescribedTool};
+use servo_agent_sdk::protocol::connection::GivenServer;
+use servo_agent_sdk::protocol::rpc::{
+    DescribedAgent, DescribedSearch, DescribedTool, DescribedWeb,
+};
 use servo_agent_sdk::{CommandSpec, GivenAgent, Plugin};
 
 use crate::args::Fail;
 use crate::plugins;
+use servo_agent_plugin_agents::PLUGIN_ID as AGENTS;
+use servo_agent_plugin_context_files::PLUGIN_ID as CONTEXT_FILES;
+use servo_agent_plugin_jobs::ID as JOBS;
+use servo_agent_plugin_mcp::ID as MCP;
+use servo_agent_plugin_memory::ID as MEMORY;
 use servo_agent_plugin_sandbox::PLUGIN_ID as SANDBOX;
+use servo_agent_plugin_search::ID as SEARCH;
 use servo_agent_plugin_skills::PLUGIN_ID as SKILLS;
 
 /// Where a key that came with a description is looked up. It is no variable of any process.
@@ -31,12 +40,39 @@ const VARIABLES: [&str; 3] = ["SERVO_HOME", KEY, "SERVO_MODELS_DEV_URL"];
 /// holds it to its limits and keeps it within what its model can take.
 const ALWAYS: [&str; 3] = ["core", "budgeting", "compaction"];
 
-/// The commands of Servo that an agent can have, with the plugin that has each.
-const COMMANDS: [(&str, &str); 3] = [
+/// The commands of Servo that an agent has by their names, with the plugin that has each.
+const COMMANDS: [(&str, &str); 4] = [
     ("skill", SKILLS),
     ("ask-user", "core"),
     (read::NAME, "core"),
+    (JOB, JOBS),
 ];
+
+const JOB: &str = "job";
+
+/// The commands of Servo that `agent` has, with the plugin that has each.
+fn commands(agent: &DescribedAgent) -> Vec<(&'static str, &'static str)> {
+    let named = |(name, _): &&(&str, &str)| agent.commands.iter().any(|on| on == name);
+    let mut commands: Vec<_> = COMMANDS.iter().filter(named).copied().collect();
+    if agent.memory.is_some() {
+        commands.push((MEMORY, MEMORY));
+    }
+    if !agent.subagents.is_empty() {
+        commands.push(("agent", AGENTS));
+    }
+    if let Some(web) = &agent.web {
+        commands.push(("fetch", SEARCH));
+        commands.extend(web.search.iter().map(|_| ("search", SEARCH)));
+    }
+    // It waits for these two.
+    if commands.iter().any(|(_, id)| [JOBS, AGENTS].contains(id)) {
+        commands.push(("wake", "core"));
+    }
+    commands
+}
+
+/// What the command of an MCP server begins with.
+const SERVER: &str = "mcp-";
 
 /// The most tools of an agent, and the most subtools of one.
 const TOOLS_MOST: usize = 128;
@@ -75,6 +111,18 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
         settings.push(set(&[SKILLS, "global_dirs"], json!(agent.skills)));
         settings.push(set(&[SKILLS, "project_dirs"], json!([])));
     }
+    if agent.context_files {
+        let off = json!({"enabled": false});
+        for (key, value) in [
+            ("files", json!(["AGENTS.md"])),
+            ("read_nested", json!(false)),
+            ("rule_files", off.clone()),
+            ("instruction_files", off.clone()),
+            ("claude_rules", off),
+        ] {
+            settings.push(set(&[CONTEXT_FILES, key], value));
+        }
+    }
     if agent.key.is_some()
         && let Some((provider, _)) = agent.model.split_once('/')
     {
@@ -95,10 +143,14 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
 }
 
 fn wanted_plugins(agent: &DescribedAgent) -> BTreeSet<&'static str> {
-    let of = |name: &String| COMMANDS.iter().find(|(command, _)| command == name);
-    let theirs = agent.commands.iter().filter_map(of).map(|(_, id)| *id);
-    let sandbox = agent.shell.iter().map(|_| SANDBOX);
-    ALWAYS.into_iter().chain(theirs).chain(sandbox).collect()
+    let theirs = commands(agent).into_iter().map(|(_, id)| id);
+    let others = [
+        (SANDBOX, agent.shell.is_some()),
+        (MCP, !agent.mcp_servers.is_empty()),
+        (CONTEXT_FILES, agent.context_files),
+    ];
+    let others = others.into_iter().filter(|(_, on)| *on).map(|(id, _)| id);
+    ALWAYS.into_iter().chain(theirs).chain(others).collect()
 }
 
 /// Whether `agent` can be built, asked before anything is started for it.
@@ -121,9 +173,36 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
     }
     if let Some(shell) = &agent.shell {
         shell::check(shell)?;
+    } else if agent.commands.iter().any(|name| name == JOB) {
+        return Err(Fail::new(
+            "an agent without a shell cannot have jobs, which run any program",
+            "give the agent a shell, or leave its jobs out",
+        ));
     }
+    let workspace = agent.shell.as_ref().map(|shell| &shell.workspace);
+    if agent.context_files && workspace.is_none_or(Option::is_none) {
+        return Err(Fail::new(
+            "an agent without a workspace has no context files to read",
+            "give the agent a shell in a workspace, or put the text into its instructions",
+        ));
+    }
+    check_subagents(agent)?;
+    check_web(agent.web.as_ref())?;
+    check_servers(&agent.mcp_servers)?;
     check_tools(&agent.tools, None)?;
-    let taken = |tool: &&DescribedTool| COMMANDS.iter().any(|(name, _)| *name == tool.name);
+    if !agent.mcp_servers.is_empty()
+        && let Some(tool) = agent
+            .tools
+            .iter()
+            .find(|tool| tool.name.starts_with(SERVER))
+    {
+        return Err(refused(format!(
+            "the name of the tool {} is one for an MCP server",
+            tool.name
+        )));
+    }
+    let commands = commands(agent);
+    let taken = |tool: &&DescribedTool| commands.iter().any(|(name, _)| *name == tool.name);
     if let Some(tool) = agent.tools.iter().find(taken) {
         let problem = format!(
             "the name of the tool {} is one of Servo's commands",
@@ -132,6 +211,88 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
         return Err(refused(problem));
     }
     settings(agent).map(drop)
+}
+
+/// Whether each of the agents below `agent` can be started.
+fn check_subagents(agent: &DescribedAgent) -> Result<(), Fail> {
+    let provider = |model: &str| {
+        model
+            .split_once('/')
+            .map(|(provider, _)| provider.to_owned())
+    };
+    let mut names = BTreeSet::new();
+    for below in &agent.subagents {
+        let name = &below.name;
+        if !CommandSpec::is_valid_name(name) {
+            return Err(Fail::new(
+                format!("an agent cannot be named {name:?}"),
+                "a name has 2 to 32 lower-case letters, digits, and hyphens, and begins with a \
+                 letter",
+            ));
+        }
+        if !names.insert(name) {
+            return Err(refused(format!("there are two agents named {name}")));
+        }
+        if below.about.trim().is_empty() || below.instructions.trim().is_empty() {
+            return Err(refused(format!(
+                "the agent {name} needs both what it is for and its instructions"
+            )));
+        }
+        if below.read_only && agent.shell.as_ref().is_none_or(|shell| shell.unsandboxed) {
+            return Err(refused(format!(
+                "the agent {name} is read-only, which only the sandbox of a shell can hold it to"
+            )));
+        }
+        let Some(model) = &below.model else {
+            continue;
+        };
+        let Some(other) = provider(model) else {
+            return Err(Fail::new(
+                format!("the model {model} of the agent {name} has no provider"),
+                "write it as provider/model",
+            ));
+        };
+        let is_set_up = provider(&agent.model).is_some_and(|its| its == other)
+            || agent
+                .settings
+                .keys()
+                .any(|key| key.starts_with(&format!("providers.{other}.")));
+        if !is_set_up {
+            return Err(Fail::new(
+                format!(
+                    "the agent {name} runs on {other}, and the key of the agent above it is for \
+                     another provider"
+                ),
+                "give both a model of one provider",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_web(web: Option<&DescribedWeb>) -> Result<(), Fail> {
+    let hosts = web.and_then(|web| web.allow_hosts.as_deref());
+    shell::check_hosts(hosts.unwrap_or_default())?;
+    match web.and_then(|web| web.search.as_ref()) {
+        Some(search) => servo_agent_plugin_search::check(search).map_err(refused),
+        None => Ok(()),
+    }
+}
+
+fn check_servers(servers: &[GivenServer]) -> Result<(), Fail> {
+    let mut names = BTreeSet::new();
+    for server in servers {
+        let name = servo_agent_plugin_mcp::check_given(server).map_err(|why| {
+            refused(format!(
+                "the MCP server {} cannot be used: {why}",
+                server.name
+            ))
+        })?;
+        if !names.insert(name.clone()) {
+            return Err(refused(format!("there are two MCP servers named {name}")));
+        }
+    }
+    Ok(())
 }
 
 /// Whether `tools` can be commands, or the subcommands of `of`.
@@ -178,6 +339,16 @@ fn refused(problem: impl Into<String>) -> Fail {
     Fail::new(problem.into(), "correct the description of the agent")
 }
 
+/// What `agent` holds that nobody may read, beside its key.
+pub(crate) fn secrets(agent: &GivenAgent) -> Option<String> {
+    match agent.described().web.as_ref()?.search.as_ref()? {
+        DescribedSearch::Exa { key }
+        | DescribedSearch::Firecrawl { key }
+        | DescribedSearch::Tavily { key } => Some(key.reveal().to_owned()),
+        _ => None,
+    }
+}
+
 /// The plugin with the commands that only such a session has.
 pub(crate) fn plugin(agent: &GivenAgent) -> Arc<dyn Plugin> {
     Arc::new(tools::Tools(agent.clone()))
@@ -188,6 +359,7 @@ pub(crate) fn plugin(agent: &GivenAgent) -> Arc<dyn Plugin> {
 pub(crate) struct Offered {
     pub(crate) instructions: String,
     names: BTreeSet<String>,
+    has_servers: bool,
     has_shell: bool,
     unsandboxed: bool,
     read_only: bool,
@@ -197,9 +369,12 @@ impl Offered {
     pub(crate) fn of(agent: &GivenAgent) -> Self {
         let agent = agent.described();
         let tools = agent.tools.iter().map(|tool| tool.name.clone());
+        let names = commands(agent).into_iter();
+        let names = names.map(|(name, _)| name.to_owned());
         Self {
             instructions: agent.instructions.clone(),
-            names: agent.commands.iter().cloned().chain(tools).collect(),
+            names: names.chain(tools).collect(),
+            has_servers: !agent.mcp_servers.is_empty(),
             has_shell: agent.shell.is_some(),
             unsandboxed: agent.shell.as_ref().is_some_and(|shell| shell.unsandboxed),
             read_only: agent.shell.as_ref().is_some_and(|shell| shell.read_only),
@@ -208,7 +383,7 @@ impl Offered {
 
     /// Whether the command `name` is on its list.
     pub(crate) fn has(&self, name: &str) -> bool {
-        self.names.contains(name)
+        self.names.contains(name) || self.has_servers && name.starts_with(SERVER)
     }
 
     /// Whether it can look into long output that was saved.

@@ -6,6 +6,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::super::connection::GivenServer;
+use crate::protocol::SpendLimits;
+
 /// What a session is when a program builds it: nothing of the config, skills, hooks, memory, and
 /// MCP servers of the person or of a project is read, and a command is there because it is on a
 /// list of this.
@@ -22,7 +25,8 @@ pub struct DescribedAgent {
     /// [`OfferCommands`](super::super::connection::OfferCommands).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<DescribedTool>,
-    /// The commands of Servo that it has, by name.
+    /// The commands of Servo that it has, by name. Those that need to know more are not among
+    /// them: they come with `memory`, `subagents`, `web`, and `mcp_servers`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
     /// The folders that its skills are in, each with one folder for a skill.
@@ -31,6 +35,21 @@ pub struct DescribedAgent {
     /// Settings by their key, such as `memory.approve`. They are all the config there is.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub settings: Map<String, Value>,
+    /// Whose notes its `memory` command has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<DescribedMemory>,
+    /// The agents that it can start with its `agent` command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<DescribedSubagent>,
+    /// What it reads of the web with `fetch` and `search`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<DescribedWeb>,
+    /// The MCP servers whose tools it has, each as one command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_servers: Vec<GivenServer>,
+    /// Whether it reads the `AGENTS.md` of its workspace first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context_files: bool,
     /// The shell it has. Without one, `bash` runs the commands of the agent and nothing else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<DescribedShell>,
@@ -54,9 +73,132 @@ impl DescribedAgent {
         with_commands => commands: Vec<String>,
         with_skills => skills: Vec<PathBuf>,
         with_settings => settings: Map<String, Value>,
+        with_memory => memory: Option<DescribedMemory>,
+        with_subagents => subagents: Vec<DescribedSubagent>,
+        with_web => web: Option<DescribedWeb>,
+        with_mcp_servers => mcp_servers: Vec<GivenServer>,
+        with_context_files => context_files: bool,
         with_shell => shell: Option<DescribedShell>,
         with_key => key: Option<SecretKey>,
     );
+}
+
+/// Which notes the `memory` command of an agent has: those of one user, or those that all its
+/// sessions share. No session sees any other.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct DescribedMemory {
+    /// Who the notes are about, by any text that the program knows them by. Without it all
+    /// sessions share them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+}
+
+impl DescribedMemory {
+    #[must_use]
+    pub fn new(user: Option<String>) -> Self {
+        Self { user }
+    }
+}
+
+/// An agent that another one can start. It works with the tools and the shell of the one that
+/// starts it, in a conversation of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct DescribedSubagent {
+    /// What the model starts it by.
+    pub name: String,
+    /// What it is for, which the model reads to choose one.
+    pub about: String,
+    /// What it reads first.
+    pub instructions: String,
+    /// The model it runs on, as `provider/model`, when it is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The commands it has of those that the agent above it has. Absent for all but `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<String>>,
+    /// The most that each may use. The limits of the run hold for all agents together.
+    #[serde(default, skip_serializing_if = "SpendLimits::is_empty")]
+    pub limits: SpendLimits,
+    /// Whether its shell cannot write in the workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+}
+
+impl DescribedSubagent {
+    #[must_use]
+    pub fn new(
+        name: impl Into<String>,
+        about: impl Into<String>,
+        instructions: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            about: about.into(),
+            instructions: instructions.into(),
+            model: None,
+            commands: None,
+            limits: SpendLimits::default(),
+            read_only: false,
+        }
+    }
+
+    with_fields!(
+        with_model => model: Option<String>,
+        with_commands => commands: Option<Vec<String>>,
+        with_limits => limits: SpendLimits,
+        with_read_only => read_only: bool,
+    );
+}
+
+/// What an agent reads of the web.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct DescribedWeb {
+    /// The hosts that `fetch` opens, as `example.com`, `example.com:443`, or `*.example.com`.
+    /// Absent for every public one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_hosts: Option<Vec<String>>,
+    /// Who answers `search`. Without it there is no such command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<DescribedSearch>,
+}
+
+impl DescribedWeb {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    with_fields!(
+        with_allow_hosts => allow_hosts: Option<Vec<String>>,
+        with_search => search: Option<DescribedSearch>,
+    );
+}
+
+/// A service that searches the web.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "service", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DescribedSearch {
+    Exa {
+        key: SecretKey,
+    },
+    Firecrawl {
+        key: SecretKey,
+    },
+    Tavily {
+        key: SecretKey,
+    },
+    /// A server of the program's own.
+    Searxng {
+        url: String,
+    },
 }
 
 /// What a shell of an agent reaches: the programs of the system, the folder it works in, and one

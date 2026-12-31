@@ -825,12 +825,14 @@ pub(crate) struct Installed {
 impl Installed {
     pub(crate) fn of(prepared: &app::Prepared, bare: bool) -> Self {
         let plugins = &prepared.plugins;
-        let (name_sources, opening_texts) = match bare {
-            true => Default::default(),
-            false => (
-                crate::plugins::name_sources(plugins),
-                crate::plugins::opening_texts(plugins),
-            ),
+        let opening_texts = match bare {
+            true => Vec::new(),
+            false => crate::plugins::opening_texts(plugins),
+        };
+        // Whoever writes to the agent of a program knows nothing of names in a message.
+        let name_sources = match bare || prepared.overrides.agent.is_some() {
+            true => Vec::new(),
+            false => crate::plugins::name_sources(plugins),
         };
         Self {
             config: prepared.config.clone(),

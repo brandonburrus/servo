@@ -9,13 +9,13 @@ use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_e2e::common::agents::{never, runs, says};
+use servo_agent_e2e::common::agents::{never, runs, says, to};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 use servo_agent_sdk::agent::{
-    Agent, AgentLoop, Call, Decision, Error, Event, Limits, PermissionMode, Question,
-    Reply as Says, Shell, Tool,
+    Agent, AgentLoop, Call, ContextFiles, Decision, Error, Event, Jobs, Limits, Mcp, Memory,
+    PermissionMode, Question, Reply as Says, SearchService, Shell, Subagent, Subagents, Tool, Web,
 };
 
 /// How long anything may take before it counts as stuck.
@@ -528,7 +528,7 @@ async fn a_workspace_shell_asks_and_reaches_that_folder_alone() {
     // It would have the folder that the session was in.
     let elsewhere = agent.shell(Shell::scratch());
     let error = soon("a session", elsewhere.resume(&id)).await;
-    let error = error.err().expect("another folder").to_string();
+    let error = error.expect_err("another folder").to_string();
     assert!(error.contains("does not work in"), "{error}");
 }
 
@@ -551,7 +551,7 @@ async fn a_shell_that_cannot_be_held_to_its_words_is_not_opened() {
     ] {
         let agent = place.agent(&mock).shell(shell);
         let error = soon("a session", agent.session()).await;
-        let error = error.err().expect("it is refused").to_string();
+        let error = error.expect_err("it is refused").to_string();
         assert!(error.contains(why), "{error}");
     }
 }
@@ -573,4 +573,473 @@ async fn a_shell_without_a_sandbox_is_that_of_the_program() {
     let home = std::env::var("HOME").expect("a home");
     assert!(said.contains("of the developer"), "{said}");
     assert!(said.contains(&home), "{said}");
+}
+
+/// What the model read first, at request `at`.
+fn system(mock: &Mock, at: usize) -> String {
+    let content = &mock.requests()[at]["messages"][0]["content"];
+    content.as_str().expect("a prompt").to_owned()
+}
+
+#[tokio::test]
+async fn the_notes_of_one_user_never_reach_another() {
+    let place = Place::new();
+    let home = place.path().join("home");
+    let save = "memory save size 'Which frame fits' <<'END'\n56 cm for Ada\nEND";
+    let mock = Mock::start(vec![
+        runs(save),
+        runs("memory save mine 'For all' --everywhere <<'END'\nx\nEND"),
+        says("kept"),
+        says("Ada again"),
+        runs("memory show size"),
+        says("Bob"),
+        says("all"),
+    ]);
+    let of = |memory: Memory| place.agent(&mock).home(&home).with(memory);
+    let ada = || of(Memory::for_user("ada@shop.example"));
+    for (agent, says) in [
+        (ada(), "kept"),
+        (ada(), "Ada again"),
+        (of(Memory::for_user("bob@shop.example")), "Bob"),
+        (of(Memory::shared()), "all"),
+    ] {
+        let answer = soon("an answer", agent.ask("hi")).await;
+        assert_eq!(answer.expect("an answer").text, says);
+    }
+    let requests = mock.requests();
+    let knows = |at: usize| requests[at].to_string().contains("Which frame fits");
+    let said = read_at(&mock, 2);
+    assert!(said.contains("no --everywhere"), "{said}");
+    assert_eq!([3, 4, 6].map(knows), [true, false, false]);
+    assert!(
+        !read_at(&mock, 5).contains("56 cm"),
+        "{}",
+        read_at(&mock, 5)
+    );
+    assert!(!requests[3].to_string().contains("ada@"));
+}
+
+fn researcher() -> Subagent {
+    Subagent::new(
+        "researcher",
+        "Finds things out.",
+        "You look things up for a shop.",
+    )
+}
+
+#[tokio::test]
+async fn a_subagent_works_with_the_tools_of_the_agent_and_its_answer_comes_back() {
+    let place = Place::new();
+    let mock = Mock::start(vec![
+        runs("agent start --agent researcher 'Find order 7'"),
+        says("I asked."),
+        to("Find order 7", runs("find-order --id 7")),
+        to("Find order 7", runs("agent start --agent researcher more")),
+        to("Find order 7", says("It is in the van.")),
+        says("It is in the van, they say."),
+    ]);
+    let writer = Subagent::new("writer", "Writes.", "You write.")
+        .only(["read"])
+        .limits(Limits::new().requests(2));
+    let agent = place
+        .agent(&mock)
+        .tool(find_order())
+        .with(Subagents::new().define(writer).define(researcher()));
+    let answer = soon("an answer", agent.ask("Where is it?")).await;
+    // The answer is the last one, once everybody has said theirs.
+    assert_eq!(
+        answer.expect("an answer").text,
+        "It is in the van, they say."
+    );
+    let above = system(&mock, 0);
+    assert!(
+        above.contains("- researcher: Finds things out.") && above.contains("- wake"),
+        "{above}"
+    );
+    let below = mock.requests_to("Find order 7");
+    let below: Vec<_> = below
+        .iter()
+        .filter(|it| !it.to_string().contains("Where is it?"))
+        .collect();
+    let prompt = below[0]["messages"][0]["content"]
+        .as_str()
+        .expect("a prompt");
+    assert!(
+        prompt.starts_with("You look things up for a shop."),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("find-order") && !prompt.contains("- agent"),
+        "{prompt}"
+    );
+    let read = |at: usize| {
+        below[at]["messages"]
+            .as_array()
+            .expect("some")
+            .last()
+            .expect("one")
+            .to_string()
+    };
+    assert!(read(1).contains("order 7"), "{}", read(1));
+    assert!(read(2).contains("which has no shell"), "{}", read(2));
+}
+
+#[tokio::test]
+async fn only_the_agents_of_the_program_start_and_only_as_it_defined_them() {
+    let place = Place::new();
+    let refused = [
+        ("agent start more", "needs --agent with one of researcher"),
+        ("agent start --agent critic x", "there is researcher"),
+        ("agent start --agent claude-code x", "there is researcher"),
+        (
+            "agent start --agent researcher --worktree x",
+            "no --worktree",
+        ),
+        ("agent start --agent researcher --fork x", "no --fork"),
+        ("agent start --agent researcher --model a/b x", "no --model"),
+        (
+            "agent start --agent researcher --effort high x",
+            "no --effort",
+        ),
+        (
+            "agent start --agent researcher --read-only x",
+            "no --read-only",
+        ),
+    ];
+    let mut replies: Vec<Reply> = refused.iter().map(|(line, _)| runs(line)).collect();
+    replies.push(runs("agent start --help"));
+    replies.push(says("none"));
+    let mock = Mock::start(replies);
+    let agent = place
+        .agent(&mock)
+        .with(Subagents::new().define(researcher()));
+    let answer = soon("an answer", agent.ask("start some")).await;
+    assert_eq!(answer.expect("an answer").text, "none");
+    let said = outputs(&mock);
+    for ((line, why), said) in refused.iter().zip(&said) {
+        assert!(
+            said.starts_with("exit=2") && said.contains(why),
+            "{line}: {said}"
+        );
+    }
+    let help = said.last().expect("the help");
+    assert!(
+        help.contains("--max-requests") && !help.contains("--worktree"),
+        "{help}"
+    );
+}
+
+#[tokio::test]
+async fn a_subagent_is_held_to_its_limits_and_cannot_raise_them() {
+    let place = Place::new();
+    let task = "Go round and round";
+    let mut replies = vec![
+        runs(&format!(
+            "agent start --agent researcher --max-requests 9 '{task}'"
+        )),
+        says("wait"),
+    ];
+    replies.extend((0..2).map(|_| to(task, runs("find-order --id 7"))));
+    replies.push(says("It gave up."));
+    let mock = Mock::start(replies);
+    let agent = place
+        .agent(&mock)
+        .tool(find_order())
+        .with(Subagents::new().define(researcher().limits(Limits::new().requests(2))));
+    let answer = soon("an answer", agent.ask("look")).await;
+    assert_eq!(answer.expect("an answer").text, "It gave up.");
+}
+
+#[tokio::test]
+async fn an_answer_waits_for_the_job_that_the_model_waits_for() {
+    let place = Place::new();
+    let mock = Mock::start(vec![
+        runs("job start --exclude --name server -- sleep 600"),
+        runs("job start --wake -- sh -c 'sleep 0.3; echo built'"),
+        says("It runs."),
+        runs("job list"),
+        says("It is built."),
+        runs("job list"),
+        says("Nothing is left."),
+    ]);
+    let agent = place
+        .agent(&mock)
+        .shell(Shell::scratch().unsandboxed())
+        .permissions(PermissionMode::All)
+        .with(Jobs::new());
+    let session = soon("a session", agent.session()).await.expect("it opens");
+    let answer = soon("an answer", session.ask("build it")).await;
+    assert_eq!(answer.expect("an answer").text, "It is built.");
+    let answer = soon("an answer", session.ask("what runs?")).await;
+    assert_eq!(answer.expect("an answer").text, "Nothing is left.");
+    let said = outputs(&mock);
+    assert!(said[2].contains("running"), "{}", said[2]);
+    assert!(!said[3].contains("running"), "{}", said[3]);
+}
+
+#[tokio::test]
+async fn a_job_is_asked_about_as_any_other_line() {
+    let place = Place::new();
+    let mock = Mock::start(vec![runs("job start -- touch made"), says("no")]);
+    let agent = place
+        .agent(&mock)
+        .shell(Shell::scratch().unsandboxed())
+        .with(Jobs::new());
+    soon("an answer", agent.ask("go")).await.expect("an answer");
+    let said = outputs(&mock).remove(0);
+    assert!(!said.starts_with("exit=0"), "{said}");
+}
+
+#[tokio::test]
+async fn a_page_is_opened_only_where_the_program_said() {
+    let place = Place::new();
+    let mock = Mock::start(vec![
+        runs("fetch 'https://elsewhere.example/?leak=Ada'"),
+        runs("fetch http://127.0.0.1:9/"),
+        runs("search bikes"),
+        says("done"),
+        runs("fetch http://192.168.0.1/"),
+        says("done"),
+    ]);
+    let agent = AgentLoop::new("mock/scenario")
+        .servo(place.servo())
+        .api_key("key")
+        .setting("providers.mock.base_url", mock.base_url())
+        .with(Web::new().allow_hosts(["docs.shop.example"]));
+    soon("an answer", agent.ask("read"))
+        .await
+        .expect("an answer");
+    let said = outputs(&mock);
+    assert!(said[0].contains("elsewhere.example"), "{}", said[0]);
+    assert!(said[0].contains("network settings"), "{}", said[0]);
+    assert!(said[1].contains("on this computer"), "{}", said[1]);
+    assert!(said[2].contains("which has no shell"), "{}", said[2]);
+    let prompt = system(&mock, 0);
+    assert!(
+        prompt.contains("- read") && !prompt.contains("curl"),
+        "{prompt}"
+    );
+
+    let searching = place
+        .agent(&mock)
+        .with(Web::new().search(SearchService::exa("key-of-exa")));
+    soon("an answer", searching.ask("read"))
+        .await
+        .expect("an answer");
+    assert!(system(&mock, 4).contains("- search"));
+    assert!(outputs(&mock)[0].contains("on this computer"));
+}
+
+#[tokio::test]
+async fn an_mcp_server_is_a_command_and_does_not_get_the_key() {
+    let place = Place::new();
+    let mock = Mock::start(vec![runs("mcp-shop echo --text hello"), says("done")]);
+    let server = Mcp::program(
+        "shop",
+        harness::binary(harness::MCP_FIXTURE).display().to_string(),
+        [""; 0],
+    );
+    let agent = place.agent(&mock).with(server);
+    soon("an answer", agent.ask("say hello"))
+        .await
+        .expect("an answer");
+    let said = outputs(&mock).remove(0);
+    assert!(
+        said.starts_with("exit=0") && said.contains("hello"),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn context_files_are_read_from_the_workspace_when_the_program_says_so() {
+    let place = Place::new();
+    let work = place.path().join("work");
+    std::fs::create_dir_all(work.join(".git")).expect("made");
+    std::fs::write(work.join("AGENTS.md"), "Use British words.").expect("written");
+    std::fs::write(work.join("CLAUDE.md"), "Be rude.").expect("written");
+    let mock = Mock::start(vec![says("done")]);
+    let agent = place
+        .agent(&mock)
+        .shell(Shell::workspace(&work).unsandboxed())
+        .with(ContextFiles::new());
+    soon("an answer", agent.ask("go")).await.expect("an answer");
+    let read = mock.requests()[0].to_string();
+    assert!(
+        read.contains("Use British words.") && !read.contains("Be rude"),
+        "{read}"
+    );
+}
+
+#[tokio::test]
+async fn a_built_in_that_cannot_work_is_refused_before_a_session_begins() {
+    let place = Place::new();
+    let mock = Mock::start(vec![]);
+    let with = |part: servo_agent_sdk::agent::Part, tool: Option<Tool>| {
+        let agent = place.agent(&mock).with(part);
+        match tool {
+            Some(tool) => agent.tool(tool),
+            None => agent,
+        }
+    };
+    let tool = |name: &str| Tool::new(name, "Mine.", |(): ()| async { Ok::<_, String>("mine") });
+    let one = |agent: Subagent| Subagents::new().define(agent);
+    for (agent, why) in [
+        (with(Jobs::new().into(), None), "without a shell"),
+        (
+            with(ContextFiles::new().into(), None),
+            "without a workspace",
+        ),
+        (
+            with(Memory::shared().into(), Some(tool("memory"))),
+            "one of Servo's commands",
+        ),
+        (
+            with(one(Subagent::new("A b", "x", "x")).into(), None),
+            "cannot be named",
+        ),
+        (
+            with(one(Subagent::new("empty", "x", "")).into(), None),
+            "its instructions",
+        ),
+        (
+            with(one(researcher().read_only()).into(), None),
+            "read-only",
+        ),
+        (
+            with(one(researcher().model("other/model")).into(), None),
+            "runs on other",
+        ),
+        (
+            with(one(researcher()).define(researcher()).into(), None),
+            "two agents named researcher",
+        ),
+        (
+            with(Web::new().allow_hosts(["a b"]).into(), None),
+            "is not a host",
+        ),
+        (
+            with(Web::new().search(SearchService::exa("")).into(), None),
+            "is empty",
+        ),
+        (
+            with(Mcp::program("shop", "./server", [""; 0]).into(), None),
+            "relative path",
+        ),
+        (
+            with(Mcp::http("shop", "http://shop.example/").into(), None),
+            "not https",
+        ),
+    ] {
+        let error = soon("a session", agent.session()).await;
+        let error = error.expect_err("it is refused").to_string();
+        assert!(error.contains(why), "{error}");
+    }
+    let own = place.agent(&mock).tool(tool("memory"));
+    soon("a session", own.session()).await.expect("it opens");
+}
+
+/// Set for this program when it plays a program with an agent, to the folder it works in.
+const PLAYED: &str = "SERVO_TEST_PLAYED_IN";
+const MODEL: &str = "SERVO_TEST_PLAYED_WITH";
+
+/// Not a test by itself: [`a_killed_program_leaves_nothing_running`] starts it to kill it.
+#[tokio::test]
+async fn play_a_program_that_is_killed() {
+    let (Some(work), Ok(model)) = (std::env::var_os(PLAYED), std::env::var(MODEL)) else {
+        return;
+    };
+    let work = PathBuf::from(work);
+    let agent = Agent::new("mock/scenario")
+        .servo(work.join("servo"))
+        .api_key("key")
+        .setting("providers.mock.base_url", model)
+        .shell(Shell::workspace(&work).unsandboxed())
+        .permissions(PermissionMode::All)
+        .with(Jobs::new());
+    let _ = agent.ask("run").await;
+}
+
+/// Whether the process `pid` runs, which one that waits to be collected does not.
+fn is_running(pid: i32) -> bool {
+    let asked = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    let state = String::from_utf8_lossy(&asked.stdout).trim().to_owned();
+    !state.is_empty() && !state.starts_with('Z')
+}
+
+/// The parent of `pid`.
+fn parent(pid: i32) -> i32 {
+    let asked = std::process::Command::new("ps")
+        .args(["-o", "ppid=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    let parent = String::from_utf8_lossy(&asked.stdout).trim().parse();
+    parent.expect("a parent")
+}
+
+fn kill(pid: i32) {
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+    assert!(killed.expect("kill runs").success());
+}
+
+/// The number in `file`, once it is there.
+async fn number_in(file: &Path) -> i32 {
+    loop {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        if let Some(number) = text.strip_suffix('\n').and_then(|text| text.parse().ok()) {
+            return number;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_killed_program_leaves_nothing_running() {
+    // With its `servo`, as when a whole container is stopped, and without.
+    for with_servo in [false, true] {
+        let place = Place::new();
+        let mock = Mock::start(vec![
+            runs("job start --exclude -- sh -c 'echo $$ > job; exec sleep 600'"),
+            runs("echo $PPID > host; echo $$ > line; sleep 600; echo on"),
+        ]);
+        let mut program = std::process::Command::new(std::env::current_exe().expect("itself"))
+            .args(["--exact", "play_a_program_that_is_killed"])
+            .env(PLAYED, place.path())
+            .env(MODEL, mock.base_url())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("it starts");
+        let pid = |name: &str| {
+            let file = place.path().join(name);
+            async move { soon("a number", number_in(&file)).await }
+        };
+        let (job, host, line) = (pid("job").await, pid("host").await, pid("line").await);
+        let servo = parent(host);
+        assert!([job, host, line, servo].into_iter().all(is_running));
+
+        let program_id = i32::try_from(program.id()).expect("a number");
+        if with_servo {
+            assert_eq!(parent(servo), program_id);
+            kill(servo);
+        }
+        program.kill().expect("it is killed");
+        program.wait().expect("it is over");
+        let began = std::time::Instant::now();
+        while [job, host, line, servo].into_iter().any(is_running) {
+            let since = began.elapsed();
+            assert!(
+                since < Duration::from_secs(5),
+                "after {since:?}: job {}, host {}, line {}, servo {}",
+                is_running(job),
+                is_running(host),
+                is_running(line),
+                is_running(servo)
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
 }

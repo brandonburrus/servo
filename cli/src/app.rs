@@ -403,6 +403,9 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     let packages = installed_packages(sources, &host);
     let programs = crate::program::found(sources.env.get("PATH"), &host);
     let closed = closed_files(sources, host.project_root());
+    if let Some(agent) = &sources.agent {
+        host = host.with_extension(agent.clone());
+    }
     host.with_extension(packages)
         .with_extension(programs)
         .with_extension(closed)
@@ -513,7 +516,8 @@ pub(crate) fn prepare_from(
     let redaction = plugins
         .redaction()
         .with_seeds(config.credential_values_from_env(&sources.env))
-        .with_seeds(given_server_secrets(&sources.given_servers));
+        .with_seeds(given_server_secrets(&sources.given_servers))
+        .with_seeds(sources.agent.iter().flat_map(crate::described::secrets));
     redaction.withhold(config.secret_env_names());
     let secret_env = plugins.contributions().secret_env();
     redaction.withhold(secret_env.iter().cloned());
@@ -623,7 +627,8 @@ pub(crate) fn sources_at(
 ) -> Result<Sources, Fail> {
     let sources = with_cwd(process_sources().map_err(fail_from)?, cwd);
     if let Some(agent) = &overrides.agent {
-        return crate::described::sources(sources, agent);
+        let sources = crate::described::sources(sources, agent)?;
+        return Ok(sources.with_given_servers(overrides.servers.clone()));
     }
     Ok(sources
         .with_project_config(policy)

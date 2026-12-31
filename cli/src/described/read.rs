@@ -14,7 +14,7 @@ pub(super) const NAME: &str = "read";
 const SUMMARY: &str = "Read a file of a skill, or long output that was saved";
 
 const HELP: &str = "\
-read <file> [--from <byte>]
+read <file> [--from <byte> | --line <line>]
 
 Prints a part of a file, and how to go on where there is more. A file is one of a skill, by its
 whole path, or saved output, such as outputs/bash-1.txt. No other file can be read.";
@@ -42,6 +42,10 @@ impl Read {
             .and_then(|session| session.dir());
         let path = self.find(file, session.as_deref())?;
         let bytes = std::fs::read(&path).map_err(|error| format!("{file}: {error}"))?;
+        let from = match from {
+            From::Byte(at) => at,
+            From::Line(line) => start_of(file, &bytes, line)?,
+        };
         part(file, &bytes, from)
     }
 
@@ -66,18 +70,45 @@ impl Read {
     }
 }
 
+/// Where in a file to begin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum From {
+    Byte(usize),
+    /// Counted from 1.
+    Line(usize),
+}
+
+/// The byte that `line` of `file` begins with.
+fn start_of(file: &str, bytes: &[u8], line: usize) -> std::result::Result<usize, String> {
+    let before = line.checked_sub(1).ok_or("lines are counted from 1")?;
+    if before == 0 {
+        return Ok(0);
+    }
+    let ends = bytes.iter().enumerate().filter(|(_, byte)| **byte == b'\n');
+    let start = ends.map(|(at, _)| at + 1).nth(before - 1);
+    start
+        .filter(|start| *start < bytes.len())
+        .ok_or_else(|| format!("{file} has no line {line}"))
+}
+
 /// The file and the place in it that `argv` names.
-fn asked(argv: &[String]) -> std::result::Result<(&str, usize), String> {
+fn asked(argv: &[String]) -> std::result::Result<(&str, From), String> {
     let words: Vec<&str> = argv.iter().map(String::as_str).collect();
     match words.as_slice() {
-        [file] if !file.starts_with("--") => Ok((file, 0)),
+        [file] if !file.starts_with("--") => Ok((file, From::Byte(0))),
         [file, "--from", from] | ["--from", from, file] => {
             let from = from
                 .parse()
                 .map_err(|_| format!("--from takes a number of bytes, not {from}"))?;
-            Ok((file, from))
+            Ok((file, From::Byte(from)))
         }
-        _ => Err("it takes one file, and --from with a number of bytes".to_owned()),
+        [file, "--line", line] | ["--line", line, file] => {
+            let line = line
+                .parse()
+                .map_err(|_| format!("--line takes a number, not {line}"))?;
+            Ok((file, From::Line(line)))
+        }
+        _ => Err("it takes one file, and --from with a byte or --line with a line".to_owned()),
     }
 }
 

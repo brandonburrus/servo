@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::helpers::front_matter;
 use servo_agent_sdk::packages::{Package, PackageAgent};
+use servo_agent_sdk::protocol::rpc::DescribedSubagent;
 use servo_agent_sdk::{ReasoningEffort, Sha256Hex, SpendLimits};
 use sha2::{Digest, Sha256};
 
@@ -40,6 +41,27 @@ pub(crate) struct Definition {
     /// The hash of the file's text.
     pub(crate) sha256: Sha256Hex,
     pub(crate) path: PathBuf,
+}
+
+impl Definition {
+    /// The one that a program wrote in its code.
+    pub(crate) fn in_code(defined: &DescribedSubagent) -> Self {
+        let written = serde_json::to_string(defined).unwrap_or_default();
+        Self {
+            name: defined.name.clone(),
+            description: defined.about.clone(),
+            instructions: Some(defined.instructions.clone()),
+            model: defined.model.clone(),
+            effort: None,
+            read_only: defined.read_only,
+            worktree: false,
+            commands: defined.commands.clone(),
+            skills: Vec::new(),
+            limits: defined.limits,
+            sha256: hash(&written),
+            path: PathBuf::new(),
+        }
+    }
 }
 
 /// Read the definition `text`, which came from `path`.

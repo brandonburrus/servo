@@ -52,22 +52,24 @@ pub(super) fn check(shell: &DescribedShell) -> Result<(), Fail> {
         }
         return Ok(());
     }
-    if let Some(host) = shell
-        .allow_hosts
-        .iter()
-        .find(|host| HostPort::parse(host).is_none())
-    {
-        return Err(Fail::new(
-            format!("{host} is not a host"),
-            "write example.com, example.com:443, or *.example.com",
-        ));
-    }
+    check_hosts(&shell.allow_hosts)?;
     match sandbox() {
         Some(_) => Ok(()),
         None => Err(Fail::new(
             "this system has no sandbox for the shell of the agent",
             "give the agent no shell, or open one without a sandbox if something else holds \
              this program",
+        )),
+    }
+}
+
+/// Whether each of `hosts` is one that a rule can be about.
+pub(super) fn check_hosts(hosts: &[String]) -> Result<(), Fail> {
+    match hosts.iter().find(|host| HostPort::parse(host).is_none()) {
+        None => Ok(()),
+        Some(host) => Err(Fail::new(
+            format!("{host} is not a host"),
+            "write example.com, example.com:443, or *.example.com",
         )),
     }
 }

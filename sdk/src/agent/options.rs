@@ -25,8 +25,10 @@ pub struct Limits {
 impl Default for Limits {
     /// 50 model requests, and nothing else is limited.
     fn default() -> Self {
-        let mut spend = SpendLimits::default();
-        spend.requests = Some(REQUESTS);
+        let spend = SpendLimits {
+            requests: Some(REQUESTS),
+            ..SpendLimits::default()
+        };
         Self { spend, time: None }
     }
 }
@@ -64,6 +66,11 @@ impl Limits {
     pub fn time(mut self, most: Duration) -> Self {
         self.time = Some(most);
         self
+    }
+
+    /// What may be spent.
+    pub(super) fn spend(self) -> crate::protocol::SpendLimits {
+        self.spend
     }
 
     /// What a run is held to, where `asks` is whether anybody answers a question.
