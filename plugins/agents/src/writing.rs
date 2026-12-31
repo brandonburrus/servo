@@ -94,7 +94,7 @@ fn row(definition: &Definition, project: &[PathBuf], editable: &[PathBuf]) -> De
 pub fn file_of(dir: &Path, name: &str) -> std::io::Result<(PathBuf, Option<String>)> {
     for path in catalog::files(dir, &mut Vec::new()) {
         if let Ok((_, text)) = catalog::open(&path, None)
-            && definition::name_of(&text).as_deref() == Some(name)
+            && definition::name_of(&text, &path).as_deref() == Some(name)
         {
             return Ok((path, Some(text)));
         }

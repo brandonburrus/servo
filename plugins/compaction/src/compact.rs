@@ -220,7 +220,16 @@ pub(crate) async fn compact(session: &dyn SessionOps, run: Run<'_>) -> Result<Ou
     let mut pre = HookPayload::new(HookPoint::PreCompaction);
     pre.trigger = Some(run.trigger.as_str().to_owned());
     pre.tokens_before = info.last_input_tokens;
-    if let HookOutcome::Block { reason } = session.fire_hook(pre).await {
+    let asked = session.fire_hook(pre);
+    let answer = match run.deadline {
+        // The same time the summaries have, so that a slow handler does not run into
+        // the host's limit, which would turn the hook off for the session.
+        Some(deadline) => tokio::time::timeout_at(deadline, asked)
+            .await
+            .map_err(|_| "the pre_compaction hook did not finish in time".to_owned())?,
+        None => asked.await,
+    };
+    if let HookOutcome::Block { reason } = answer {
         return Ok(Outcome::Blocked { reason });
     }
     let running = run.activity.begin();

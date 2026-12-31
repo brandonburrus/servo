@@ -60,8 +60,10 @@ const NARROW_RULES: &[NarrowRule] = &[
     NarrowRule::limit("limits.tokens"),
     NarrowRule::limit("limits.cost"),
     NarrowRule::user_only("allow_unenforced_read_only"),
-    // It says who gets the code.
+    // They say who gets the code: a short name in `critic_model`, or in one of the
+    // owner's definitions, is looked up in `models`.
     NarrowRule::user_only("critic_model"),
+    NarrowRule::user_only("models"),
     // Trust in a project covers no folder outside it.
     NarrowRule::user_only("global_dirs"),
     // It names programs that run outside the sandbox.

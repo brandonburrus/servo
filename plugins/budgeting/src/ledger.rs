@@ -156,8 +156,15 @@ pub(crate) fn read_with(
 ) -> Result<Ledger, LedgerError> {
     let mut parser = Parser::new();
     let visited = servo_agent_sdk::visit_committed(path, |number, bytes| {
-        parser.accept(number, bytes)?;
-        beside(&parser.ledger, Line { number, bytes })
+        let kind = parser.accept(number, bytes)?;
+        beside(
+            &parser.ledger,
+            Line {
+                number,
+                bytes,
+                kind: kind.as_deref(),
+            },
+        )
     });
     match visited {
         Ok(()) => parser.finish(),
@@ -245,12 +252,13 @@ pub(crate) struct Line<'a> {
     /// Counted from 1.
     number: usize,
     bytes: &'a [u8],
+    kind: Option<&'a str>,
 }
 
 impl Line<'_> {
-    /// The type of the record, when it can be told without parsing it.
+    /// The type of the record, as the ledger read it.
     pub(crate) fn kind(&self) -> Option<&str> {
-        fast_kind(self.bytes)
+        self.kind
     }
 
     pub(crate) fn event(&self) -> Result<Event, LedgerError> {
@@ -263,6 +271,16 @@ impl Line<'_> {
 
 fn event_of(line: &[u8]) -> Result<Event, serde_json::Error> {
     Logged::parse_line(line).map(Logged::into_event)
+}
+
+/// The envelope every line has, parsed for types the ledger ignores and for a used
+/// record with no time. Everything else is ignored without allocating it, so a tool
+/// result's payload is not retained just to be dropped.
+#[derive(serde::Deserialize)]
+struct Header<'a> {
+    #[serde(borrow, rename = "type")]
+    kind: Option<Cow<'a, str>>,
+    ts: Option<Value>,
 }
 
 struct Parser {
@@ -289,22 +307,32 @@ impl Parser {
         }
     }
 
-    fn accept(&mut self, line_no: usize, line: &[u8]) -> Result<(), LedgerError> {
-        /// The envelope every line has, parsed for types this reader ignores and for a
-        /// used record with no time. Everything else is ignored without allocating it,
-        /// so a tool result's payload is not retained just to be dropped.
-        #[derive(serde::Deserialize)]
-        struct Header<'a> {
-            #[serde(borrow, rename = "type")]
-            kind: Option<Cow<'a, str>>,
-            ts: Option<Value>,
-        }
+    /// Count what `line` says, and give the type of its record.
+    fn accept<'a>(
+        &mut self,
+        line_no: usize,
+        line: &'a [u8],
+    ) -> Result<Option<Cow<'a, str>>, LedgerError> {
+        let header: Header<'a> =
+            serde_json::from_slice(line).map_err(|error| LedgerError::Line {
+                line: line_no,
+                reason: error.to_string(),
+            })?;
+        let kind = header.kind.clone();
+        self.count(line_no, line, header)?;
+        Ok(kind)
+    }
+
+    fn count(
+        &mut self,
+        line_no: usize,
+        line: &[u8],
+        header: Header<'_>,
+    ) -> Result<(), LedgerError> {
         let bad = |reason: String| LedgerError::Line {
             line: line_no,
             reason,
         };
-        let header: Header<'_> =
-            serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
         if !header.kind.as_deref().is_some_and(|it| USED.contains(&it)) {
             // A resumed run writes new timestamps after records that lost theirs.
             // Those later records cannot supply the day for an undated request from
@@ -522,100 +550,6 @@ pub(crate) fn from_kept(request: &KeptRequest) -> RequestRecord {
         usage: request.usage,
         cache_ttl: request.cache_ttl,
         estimated: request.estimated,
-    }
-}
-
-/// The top-level `"type"` string of a JSON object line, when it is one the reader
-/// recognizes. Looking at the bytes first avoids deserializing a large ignored
-/// payload just to learn its type.
-fn fast_kind(line: &[u8]) -> Option<&str> {
-    fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
-        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-            i += 1;
-        }
-        i
-    }
-    fn string_end(bytes: &[u8], start: usize) -> Option<usize> {
-        if bytes.get(start) != Some(&b'"') {
-            return None;
-        }
-        let mut i = start + 1;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'\\' => i += 2,
-                b'"' => return Some(i),
-                _ => i += 1,
-            }
-        }
-        None
-    }
-    fn skip_value(bytes: &[u8], i: usize) -> Option<usize> {
-        let i = skip_ws(bytes, i);
-        match bytes.get(i)? {
-            b'"' => string_end(bytes, i).map(|end| end + 1),
-            b'{' | b'[' => {
-                let mut depth = 0usize;
-                let mut i = i;
-                while i < bytes.len() {
-                    match bytes[i] {
-                        b'"' => i = string_end(bytes, i)? + 1,
-                        b'{' | b'[' => {
-                            depth += 1;
-                            i += 1;
-                        }
-                        b'}' | b']' => {
-                            depth -= 1;
-                            i += 1;
-                            if depth == 0 {
-                                return Some(i);
-                            }
-                        }
-                        _ => i += 1,
-                    }
-                }
-                None
-            }
-            _ => {
-                let mut i = i;
-                while i < bytes.len() && !matches!(bytes[i], b',' | b'}' | b']') {
-                    i += 1;
-                }
-                Some(i)
-            }
-        }
-    }
-    let mut i = skip_ws(line, 0);
-    if line.get(i) != Some(&b'{') {
-        return None;
-    }
-    i += 1;
-    let mut found = None;
-    loop {
-        i = skip_ws(line, i);
-        match line.get(i)? {
-            b'}' => return found,
-            b',' => {
-                i += 1;
-                continue;
-            }
-            b'"' => {
-                let key_end = string_end(line, i)?;
-                let key = &line[i + 1..key_end];
-                i = skip_ws(line, key_end + 1);
-                if line.get(i) != Some(&b':') {
-                    return None;
-                }
-                i = skip_ws(line, i + 1);
-                if key == b"type" && line.get(i) == Some(&b'"') {
-                    let end = string_end(line, i)?;
-                    found = std::str::from_utf8(&line[i + 1..end]).ok();
-                    i = end + 1;
-                } else {
-                    i = skip_value(line, i)?;
-                }
-            }
-            _ => return None,
-        }
     }
 }
 

@@ -132,10 +132,31 @@ fn read_as(text: &str, path: &Path, agent: Option<&PackageAgent>) -> Result<Defi
     })
 }
 
-/// The name a file gives itself, when that much of it can be read.
-pub(crate) fn name_of(text: &str) -> Option<String> {
-    let mut front = frontmatter(split(text).ok()?.0).ok()?;
-    text_field(&mut front, "name").ok()?
+/// The name a file that is no definition goes by. One that opens with frontmatter means
+/// to be a definition, so where that cannot be read it is what its `name:` line says, or
+/// else what the file at `path` is called.
+pub(crate) fn name_of(text: &str, path: &Path) -> Option<String> {
+    let read = split(text)
+        .ok()
+        .and_then(|(yaml, _)| frontmatter(yaml).ok());
+    if let Some(mut front) = read {
+        return text_field(&mut front, "name").ok()?;
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.lines();
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    let named = lines
+        .take_while(|line| line.trim_end() != "---")
+        .find_map(|line| line.strip_prefix("name:"))
+        .map(|name| name.trim().trim_matches(['"', '\'']))
+        .filter(|name| !name.is_empty());
+    let stem = || {
+        let stem = path.file_stem()?.to_str()?;
+        Some(stem.strip_suffix(".agent").unwrap_or(stem))
+    };
+    named.or_else(stem).map(str::to_owned)
 }
 
 pub(crate) fn hash(text: &str) -> Sha256Hex {
