@@ -6,6 +6,7 @@ import { Problem } from "../model/server";
 import { type Asked, connects, forget, keep, kept, type Kept, signsIn } from "./key";
 import type { SignedIn } from "../model/browsers";
 import { nameOfBrowser, pickOf } from "./browser";
+import { canHave, makes, offered, type Used } from "./passkey";
 import { Shared } from "./tabs";
 
 /** What Servo asks a browser for whose key is good. `away` says that it gave the same one before. */
@@ -14,8 +15,17 @@ export interface Asks {
   left: number;
   away: boolean;
 }
-type Answer = { welcome: { browser: string } } | { password: Asks } | { refused: Refused };
-export type Refused = "password" | "code" | "browser" | "unreadable" | "failed" | "full";
+/** The same of one that has a passkey. `left` is there when the password can stand in for it, and otherwise a code can. */
+export interface AsksPasskey {
+  browser: string;
+  passkey: string;
+  challenge: string;
+  left?: number;
+}
+/** What the owner gives for either. */
+export type Gives = { password: string } | { passkey: Used } | { code: string };
+type Answer = { welcome: { browser: string } } | { password: Asks } | { passkey: AsksPasskey } | { refused: Refused };
+export type Refused = "password" | "passkey" | "code" | "browser" | "unreadable" | "failed" | "full";
 
 /** How long to wait before each try to reach Servo again. The last one goes on. */
 const WAITS = [0, 1000, 2000, 5000, 10_000];
@@ -63,8 +73,10 @@ export class WebHost implements Host {
   /** Asks the owner for a folder of the computer that Servo runs on. */
   folders: Folders | null = null;
 
-  /** Asks the owner for the access password. Without it, a page that needs one starts over. */
-  asks: ((it: Asks, isNew: boolean) => Promise<string>) | null = null;
+  /** Asks the owner for the access password or the passkey. Without it, a page that needs one starts over. */
+  asks: ((it: Asks | AsksPasskey, isNew: boolean) => Promise<Gives>) | null = null;
+  /** The code of the link that the page was opened with, until it is used. */
+  code: string | null = null;
   /** Shows the settings over the page. */
   settles: ((page: string) => void) | null = null;
 
@@ -95,7 +107,8 @@ export class WebHost implements Host {
    * a page has to ask for a code otherwise.
    */
   async enter(): Promise<{ isIn: boolean; hadLink: boolean }> {
-    const code = codeIn(location.hash);
+    const code = codeIn(location.hash) ?? this.code;
+    this.code = code;
     // Neither the history nor a picture of the window should have it.
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
     this.known = await kept();
@@ -129,6 +142,8 @@ export class WebHost implements Host {
     }, async (browser) => {
       // The code is used up, so this also counts when the owner leaves without the password.
       this.known = { browser, servo, key: key! };
+      this.code = null;
+      offered(false);
       await keep(this.known);
     });
   }
@@ -153,18 +168,35 @@ export class WebHost implements Host {
     list: () => this.tell<SignedIn>({ do: "list" }),
     link: async () => (await this.tell<{ link: string }>({ do: "link" })).link,
     forget: (browser: string) => this.tell<SignedIn>({ do: "forget", browser }),
+    ...(canHave() ? {
+      passkey: {
+        add: () => this.asking(async (ask) => {
+          const { passkey } = await ask<{ passkey: { browser: string; challenge: string } }>({ do: "passkey" });
+          const now = await ask<SignedIn>({ do: "keep-passkey", passkey: await makes(passkey, nameOfBrowser(navigator.userAgent)) });
+          offered(true);
+          return now;
+        }),
+        drop: () => this.tell<SignedIn>({ do: "drop-passkey" }),
+      },
+    } : {}),
   };
-  private async tell<T>(what: object): Promise<T> {
+  private tell = <T>(what: object) => this.asking((ask) => ask<T>(what));
+  /** Ask one thing after the other on one connection. */
+  private async asking<T>(does: (ask: <A>(what: object) => Promise<A>) => Promise<T>): Promise<T> {
     const socket = await this.reach("/browsers");
     try {
-      const said = await new Promise<string>((done, fail) => {
-        socket.onmessage = ({ data }) => done(data as string);
-        socket.onclose = () => fail(Problem.gone());
-        socket.send(JSON.stringify(what));
+      return await does(async <A>(what: object) => {
+        const said = await new Promise<string>((done, fail) => {
+          socket.onmessage = ({ data }) => done(data as string);
+          socket.onclose = () => fail(Problem.gone());
+          // One that ended while the owner made a passkey says so no more.
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(what));
+          else fail(Problem.gone());
+        });
+        const answer = JSON.parse(said) as A & { failed?: string };
+        if (answer.failed) throw new Problem(answer.failed);
+        return answer;
       });
-      const answer = JSON.parse(said) as T & { failed?: string };
-      if (answer.failed) throw new Problem(answer.failed);
-      return answer;
     } finally {
       socket.onclose = null;
       socket.close();
@@ -185,6 +217,8 @@ export class WebHost implements Host {
       let hangs = setTimeout(() => fails(new Out("away")), HANGS);
       let asked: Asked | null = null;
       let isNamed = false;
+      /** Whether a code was given in place of the passkey. Servo takes that away with it, so this browser is offered another. */
+      let hasGone = false;
       const isKnown = async (browser: string) => {
         if (isNamed) return;
         isNamed = true;
@@ -200,11 +234,13 @@ export class WebHost implements Host {
           clearTimeout(hangs);
           // What comes before the next one listens would be lost, and nothing does before it is asked.
           socket.onmessage = null;
+          if (hasGone) offered(false);
           void isKnown(said.welcome.browser).then(() => {
             socket.onclose = null;
             done(socket);
           }, fails);
-        } else if ("password" in said) {
+        } else if ("password" in said || "passkey" in said) {
+          const wants = "password" in said ? said.password : said.passkey;
           clearTimeout(hangs);
           const { asks } = this;
           // What the page shows is not for whoever sits here now, so it goes before they are asked.
@@ -212,10 +248,14 @@ export class WebHost implements Host {
           // Servo doesn't wait forever.
           socket.onclose = () => location.reload();
           void (async () => {
-            await isKnown(said.password.browser);
-            const password = await asks(said.password, this.isNew);
+            await isKnown(wants.browser);
+            const gives = await asks(wants, this.isNew);
             hangs = setTimeout(() => fails(new Out("away")), HANGS);
-            socket.send(JSON.stringify({ password }));
+            socket.send(JSON.stringify(gives));
+            if ("code" in gives) {
+              this.code = null;
+              hasGone = true;
+            }
           })().catch(fails);
         } else fails(new Out((said as { refused: Refused }).refused));
       };

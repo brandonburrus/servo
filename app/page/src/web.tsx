@@ -1,14 +1,15 @@
 import { createRoot, type Root } from "react-dom/client";
-import { Out, WRITES, settingsPage, type WebHost } from "./host/web";
+import { hasOwn, offered, uses, wasOffered } from "./host/passkey";
+import { type AsksPasskey, type Gives, Out, WRITES, settingsPage, type WebHost } from "./host/web";
 import type { Desk, Own } from "./model/desk";
 import { Folders } from "./model/folders";
 import type { Looks } from "./model/look";
 import type { Place } from "./model/place";
-import type { Server } from "./model/server";
+import { Problem, type Server } from "./model/server";
 import { Settings } from "./model/settings";
 import { FolderLayer } from "./ui/FolderSheet";
 import { SettingsLayer } from "./ui/SettingsLayer";
-import { Password, SignIn, Stopped } from "./ui/SignIn";
+import { OfferPasskey, Password, SignIn, Stopped, UsePasskey, WithoutPasskey } from "./ui/SignIn";
 
 /** What a browser does beside the page that it shares with the Mac app. */
 
@@ -23,11 +24,33 @@ export async function enters(host: WebHost, looks: Looks, root: Root) {
     return new Promise<never>(() => {});
   };
   let left = 0;
+  /** Why Servo refused what was given for the passkey, which ends the connection. */
+  let wrong: "passkey" | "code" | null = null;
+  const forPasskey = (it: AsksPasskey, done: (gives: Gives) => void) => {
+    const { left: tries } = it;
+    const passkey = (first: string | null = null) => root.render(
+      <UsePasskey
+        key={it.challenge} looks={looks} first={first} other={tries === undefined ? { name: "My passkey is gone", go: () => code(null) } : { name: "Use the password", go: password }}
+        use={() => uses(it).then((used) => (done({ passkey: used }), null), () => UNUSED)}
+      />,
+    );
+    const password = () => root.render(<Password key="stands in" looks={looks} why="away" said={null} give={(it) => done({ password: it })} other={() => passkey()} />);
+    const code = (said: string | null) => root.render(
+      <WithoutPasskey key={`code ${it.challenge}`} looks={looks} code={said ? "" : (host.code ?? "")} said={said} give={(it) => done({ code: it })} back={() => passkey()} />,
+    );
+    if (wrong === "code") code(WRONG);
+    else passkey(wrong && UNUSED);
+    wrong = null;
+  };
   host.asks = (it, isNew) => new Promise((done) => {
+    if ("passkey" in it) {
+      left = it.left ?? 0;
+      return forPasskey(it, done);
+    }
     const more = it.left === 1 ? "One more try" : `${it.left} more tries`;
     const said = it.left < left ? `That isn’t the password. ${more}, then this browser is signed out.` : null;
     ({ left } = it);
-    root.render(<Password looks={looks} why={isNew ? "new" : it.away ? "away" : "set"} said={said} give={done} />);
+    root.render(<Password looks={looks} why={isNew ? "new" : it.away ? "away" : "set"} said={said} give={(password) => done({ password })} />);
   });
   /** A browser that was wrong too often is a new one from then on. */
   const isOut = async () => {
@@ -43,8 +66,20 @@ export async function enters(host: WebHost, looks: Looks, root: Root) {
   if (!crypto.subtle || !("indexedDB" in window))
     return stops("This browser can’t sign in", "Servo needs a current version of Chrome, Edge, Firefox or Safari, and an address that begins with localhost.");
   try {
-    const { isIn, hadLink } = await host.enter();
-    if (isIn) return void (host.asks = null);
+    const comes = async (): Promise<Awaited<ReturnType<WebHost["enter"]>>> => {
+      try {
+        return await host.enter();
+      } catch (error) {
+        if (!(error instanceof Out) || (error.why !== "passkey" && error.why !== "code")) throw error;
+        wrong = error.why;
+        return comes();
+      }
+    };
+    const { isIn, hadLink } = await comes();
+    if (isIn) {
+      host.asks = null;
+      return await offers(host, looks, root);
+    }
     await new Promise<void>((done) => {
       const enter = async (code: string) => {
         try {
@@ -59,6 +94,7 @@ export async function enters(host: WebHost, looks: Looks, root: Root) {
       root.render(<SignIn looks={looks} first={hadLink ? OLD : null} enter={enter} />);
     });
     host.asks = null;
+    await offers(host, looks, root);
   } catch (error) {
     if (error instanceof Out && error.why === "password") return isOut();
     if (!(error instanceof Out)) return stops("This browser can’t sign in", "It keeps no data for this page. A private window or a setting can be the reason.");
@@ -67,8 +103,28 @@ export async function enters(host: WebHost, looks: Looks, root: Root) {
   }
 }
 
+const UNUSED = "The passkey wasn’t used. Try again.";
+
+/** Offer a passkey once to a browser that can make one by itself. */
+async function offers(host: WebHost, looks: Looks, root: Root) {
+  const { passkey } = host.browsers;
+  if (!passkey || wasOffered() || !(await hasOwn())) return;
+  await new Promise<void>((done) => {
+    const add = async () => {
+      try {
+        await passkey.add();
+        done();
+        return null;
+      } catch (error) {
+        return `${Problem.of(error).message}. Try again, or go on without one.`;
+      }
+    };
+    root.render(<OfferPasskey looks={looks} add={add} not={() => (offered(true), done())} />);
+  });
+}
+
 const SAID: Record<Out["why"], string> = {
-  password: WRONG, code: WRONG, browser: WRONG, unreadable: WRONG,
+  password: WRONG, passkey: WRONG, code: WRONG, browser: WRONG, unreadable: WRONG,
   failed: "Servo couldn’t write down this browser. Look at what `servo web` says in the terminal.",
   full: "Too many pages are open. Close Servo in another tab, then try again.",
   away: "Servo isn’t there. Run `servo web`, then try again.",

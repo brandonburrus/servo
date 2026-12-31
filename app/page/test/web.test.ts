@@ -63,6 +63,7 @@ test("the settings list the browsers, and show a link only while it is asked for
   const seen = { address: "http://localhost:5470", since: 0, seen: Date.now() / 1000 - 7200, is_here: false, is_own: false };
   const all: SignedIn = { password: true, browsers: [{ ...seen, id: "a", name: "Safari on Mac", is_here: true, is_own: true }, { ...seen, id: "b", name: "Firefox on Mac", by: "Safari on Mac" }] };
   let isThere = true;
+  let canMake = false;
   const it = new Browsers({
     list: async () => {
       if (!isThere) throw Problem.gone();
@@ -70,21 +71,37 @@ test("the settings list the browsers, and show a link only while it is asked for
     },
     link: async () => "http://localhost:5470/#7K3M-Q9TX-4HBC",
     forget: async (id) => ({ ...all, browsers: all.browsers.filter((one) => one.id !== id) }),
+    passkey: {
+      add: async () => {
+        if (!canMake) throw new Problem("No passkey was added");
+        return { ...all, browsers: all.browsers.map((one) => ({ ...one, has_passkey: one.is_own })) };
+      },
+      drop: async () => all,
+    },
   }, () => {});
   const rows = () => browserGroups(it).flatMap((group) => group.rows.map((row) => `${row.label}: ${row.help}`));
   expect(rows()).toEqual([]);
   await it.read();
   expect(rows().slice(0, 2)).toEqual(["Safari on Mac: localhost:5470, now", "Firefox on Mac: localhost:5470, 2h ago, let in by Safari on Mac"]);
   expect(browserGroups(it)[0]!.rows.map((row) => row.act?.name)).toEqual([undefined, "Forget"]);
+  const passkey = () => browserGroups(it).find((group) => group.name === "Passkey")!.rows[0]!;
+  await it.flipPasskey();
+  expect([passkey().label, passkey().bad, passkey().act!.name]).toEqual(["No passkey in this browser", "No passkey was added", "Add"]);
+  canMake = true;
+  await it.flipPasskey();
+  expect([passkey().label, passkey().bad, passkey().act!.name]).toEqual(["This browser has a passkey", undefined, "Remove"]);
+  expect(rows()[0]).toBe("Safari on Mac: localhost:5470, now, with a passkey");
+  await it.flipPasskey();
+  expect(passkey().act!.name).toBe("Add");
   await it.asksLink();
-  expect(rows().at(3)).toContain("http://localhost:5470/#7K3M-Q9TX-4HBC: Or open localhost:5470 there and type 7K3M-Q9TX-4HBC.");
+  expect(rows().at(4)).toContain("http://localhost:5470/#7K3M-Q9TX-4HBC: Or open localhost:5470 there and type 7K3M-Q9TX-4HBC.");
   await it.asksLink();
-  expect(rows()).toHaveLength(4);
+  expect(rows()).toHaveLength(5);
   await it.forget("b");
   // While Servo is away, what was read stays.
   isThere = false;
   await it.read();
-  expect(rows()).toHaveLength(3);
+  expect(rows()).toHaveLength(4);
 });
 
 describe("a folder", () => {
@@ -321,7 +338,9 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         expect(await own.run("location.pathname")).toBe(path);
 
         // The background jobs of the session, where one is stopped.
-        await own.go(web.address + path.replace(/\/1$/, ""));
+        // An agent that isn't there leaves the session, and its address.
+        await own.go(web.address + path.replace(/1$/, "9"));
+        await own.becomes("the address is that of the session", `location.pathname === ${JSON.stringify(path.replace(/\/1$/, ""))}`);
         await own.shows("Because.");
         await tells("/jobs");
         await own.shows("sh -c");
@@ -331,6 +350,105 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         await web.end();
       }
     }), 60_000);
+
+  test("asks for a passkey after a while away, and goes on without one that is gone", () =>
+    World.with([], "all", async (world) => {
+      let web = await serves(world);
+      const kept = join(world.home, ".servo/web/browsers.json");
+      const away = async () => {
+        await web.end();
+        const all = JSON.parse(readFileSync(kept, "utf8")) as { browsers: { seen: number }[] };
+        for (const it of all.browsers) it.seen -= 13 * 60 * 60;
+        writeFileSync(kept, JSON.stringify(all));
+        web = await serves(world, web.address.split(":")[2]);
+      };
+      try {
+        const own = await tab();
+        const keeper = async (isThere: boolean) => {
+          await own.ask("WebAuthn.disable", {});
+          await own.ask("WebAuthn.enable", {});
+          await own.ask("WebAuthn.addVirtualAuthenticator", {
+            options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: isThere, automaticPresenceSimulation: true },
+          });
+        };
+        await keeper(true);
+        await own.go(web.link);
+        await own.shows("When you come back after 12 hours away");
+        await own.press("Add a passkey");
+        await own.shows("Where is your code?");
+        expect(JSON.parse(says(world, ["status", "--json"])).browsers[0].passkey).toBe(true);
+        // It is not asked for while the browser comes and goes.
+        await own.go("about:blank");
+        await own.go(web.address);
+        await own.shows("Where is your code?");
+        await own.go("about:blank");
+        await away();
+        await own.go(web.address);
+        await own.shows("Use your passkey to go on.");
+        await own.press("Use passkey");
+        await own.shows("Where is your code?");
+
+        // The settings let go of it, and make another.
+        await own.go(`${web.address}/?settings=browsers`);
+        await own.shows("This browser has a passkey");
+        await own.press("Remove");
+        await own.shows("No passkey in this browser");
+        await own.press("Add");
+        await own.shows("This browser has a passkey");
+
+        // It is gone from the computer.
+        await own.go("about:blank");
+        await away();
+        await keeper(true);
+        await own.go(web.address);
+        await own.press("Use passkey");
+        await own.shows("The passkey wasn’t used.");
+        await own.press("My passkey is gone");
+        const gives = async (code: string) => {
+          await own.run(`document.querySelector("input").select()`);
+          await own.type(code);
+          await own.enter();
+        };
+        await own.shows("Go on without the passkey");
+        await gives("0000-0000-0000");
+        await own.shows("This code doesn’t work.");
+        // The passkey stands until a right one, so there is nothing to offer.
+        expect(await own.run(`localStorage.getItem("servo.passkey")`)).toBe("1");
+        await gives(web.link.split("#")[1]!);
+        // It is offered another.
+        await own.shows("When you come back after 12 hours away");
+        await own.press("Not now");
+        await own.shows("Where is your code?");
+        const { browsers } = JSON.parse(says(world, ["status", "--json"])) as { browsers: { passkey: boolean }[] };
+        expect(browsers.map((it) => it.passkey)).toEqual([false]);
+
+        // The password can stand in for a passkey, too.
+        await own.go(`${web.address}/?settings=browsers`);
+        await own.press("Add");
+        await own.shows("This browser has a passkey");
+        says(world, ["password"], "correct horse\n");
+        const types = async (text: string) => {
+          await own.run(`document.querySelector("input[type=password]").focus()`);
+          await own.type(text);
+          await own.enter();
+        };
+        await own.shows("This Servo asks for a password now.");
+        await types("correct horse");
+        await own.shows("This browser has a passkey");
+        await own.go("about:blank");
+        await away();
+        await own.go(web.address);
+        await own.press("Use the password");
+        await types("wrong");
+        await own.shows("That isn’t the password. 4 more tries");
+        await types("correct horse");
+        await own.shows("Where is your code?");
+      } finally {
+        await web.end();
+      }
+    }), 60_000);
+
+  const says = (world: World, args: string[], input = "") => execFileSync(SERVO!, ["web", ...args], { env: world.env, input, encoding: "utf8" });
 
   test("asks for the password after the link, and signs a browser out that guesses", () =>
     World.with([], "all", async (world) => {

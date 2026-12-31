@@ -11,6 +11,8 @@ export interface SeenBrowser {
   seen: number;
   is_here: boolean;
   is_own: boolean;
+  /** Whether it is asked for a passkey when it comes back. An older Servo doesn't say. */
+  has_passkey?: boolean;
 }
 export interface SignedIn {
   browsers: SeenBrowser[];
@@ -24,6 +26,8 @@ export interface BrowsersHost {
   link(): Promise<string>;
   /** It answers who is left. */
   forget(id: string): Promise<SignedIn>;
+  /** The passkey of this browser, where it can have one. */
+  readonly passkey?: { add(): Promise<SignedIn>; drop(): Promise<SignedIn> };
 }
 
 /** The page of the settings about them. */
@@ -31,11 +35,29 @@ export class Browsers {
   now: SignedIn | null = null;
   link: string | null = null;
   problem: Problem | null = null;
+  /** Why there is no passkey. */
+  noPasskey: Problem | null = null;
 
   constructor(private readonly host: BrowsersHost, private readonly changed: () => void) {}
 
   read = () => this.does(async () => (this.now = await this.host.list()));
   forget = (id: string) => this.does(async () => (this.now = await this.host.forget(id)));
+  get canHavePasskey() {
+    return !!this.host.passkey;
+  }
+  /** Have the owner make a passkey for this browser, or let go of the one it has. */
+  async flipPasskey() {
+    const { passkey } = this.host;
+    if (!passkey) return;
+    const has = this.now?.browsers.some((it) => it.is_own && it.has_passkey);
+    this.noPasskey = null;
+    try {
+      this.now = await (has ? passkey.drop() : passkey.add());
+    } catch (error) {
+      this.noPasskey = Problem.of(error);
+    }
+    this.changed();
+  }
   /** Show a link, or put it away. */
   async asksLink() {
     if (this.link) {

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Web interface
-description: "The planned servo web: sessions and conversations in a browser and on a phone, sign-in with a one-time link and a key in place of a cookie, access through Tailscale or SSH only, push notifications, and what comes in the release after the first."
+description: "The planned servo web: sessions and conversations in a browser and on a phone, sign-in with a one-time link and a key in place of a cookie, passkeys, access through Tailscale or SSH only, push notifications, and the changes and agents of a session."
 tags: [spec, tech, web, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -10,11 +10,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Web interface
 
 **Status**: Approved by the owner on 2026-12-24. `servo web` works on this computer and through SSH, and is [not in the help yet](#what-is-built) · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md), [ADR-0175](../adr/0175-a-passkey-comes-on-top-of-the-browsers-key.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
-`servo web` shows Servo in a browser: on this computer, on another one, and on a phone. The first
-release is for sessions and conversations: find one, follow it, steer it, and answer it. Changes and
-agents follow in the second. The [Linux app](linux-app.md), and later the Windows one, are this page
+`servo web` shows Servo in a browser: on this computer, on another one, and on a phone. Sessions and
+conversations are there to be found, followed, steered, and answered, with the changes and the agents
+of each. The [Linux app](linux-app.md), and later the Windows one, are this page
 in a window of their own, without the server.
 
 **Whoever can use the page can run commands on the machine.** So the page is for the owner alone, and
@@ -33,7 +33,8 @@ as signing in, gets a mock first (`S735`).
 ## What is built
 
 `servo web [--port N]` with signing in, the page, a second run that prints a new link, the password,
-`status`, `forget`, and the signed-in browsers in the settings. Not yet: `start`, `stop`, the setting
+passkeys, `status`, `forget`, the signed-in browsers in the settings, and the panel with changes,
+agents, and background jobs. Not yet: `start`, `stop`, the setting
 for the port, Tailscale, phones, notifications, a line that says that the connection is lost, and
 the preview of a hidden page.
 
@@ -71,7 +72,7 @@ Ctrl+C ends it. Your sessions go on.
 - **`stop`** ends it either way, and removes what `start` installed. Signed-in browsers stay known.
 - **`status`** exits `0` when it runs and `1` when it does not. Each browser has a name, such as
   `Safari on iPhone`, the address it signed in at, who let it in, when it was last there, and
-  whether it is there now.
+  whether it is there now. `--json` also says whether it has a passkey.
 - **`forget`** closes the browser's connection at once, deletes its push address, and voids an open
   code. It also forgets every browser that this one let in, or a thief could stay by signing in a
   second. What it already told Servo to do is not undone. With no server running it works too.
@@ -194,9 +195,11 @@ bytes are base64url without padding.
 | Page | `{"do": "sign-in", "code", "key", "name", "signature"}` or `{"do": "connect", "browser", "signature"}` |
 | Servo | `{"password": {"browser", "left", "away"}}` when [one is asked for](#an-access-password), with the tries that are left and whether it was away |
 | Page | `{"password"}` |
+| Servo | `{"passkey": {"browser", "passkey", "challenge", "left"}}` when [that is asked for](#passkeys), with its ID and the tries for a password in its place. Without a password there is no `left` |
+| Page | `{"passkey": {"client", "data", "signature"}}` as WebAuthn makes them, `{"password"}` when there is `left`, or else `{"code"}` |
 | Servo | `{"welcome": {"browser"}}`, or `{"refused": <why>}` and the end |
 
-- **Why** is `code`, `browser`, `password` (the last try was wrong), `unreadable`, `failed` (it could not be kept), or `full`.
+- **Why** is `code`, `browser`, `password` (the last try was wrong), `passkey` (it was not used, or not that one), `unreadable`, `failed` (it could not be kept), or `full`.
 - **What is signed** is these parts, each after its length as 8 bytes, the highest first: `servo web
   1`, `sign-in` or `connect`, Servo's ID, the address, the challenge, and for `sign-in` the code as it
   was sent and the public half as an uncompressed point. The signature is the 64 bytes that WebCrypto
@@ -207,6 +210,9 @@ bytes are base64url without padding.
 - **`/browsers` has the same door**, and behind it the page's settings ask for `{"do": "list"}`,
   `{"do": "link"}`, or `{"do": "forget", "browser"}`. The answer is `{"browsers", "password"}`, with
   whether there is a password, `{"link"}`, or `{"failed": <why>}`. A page cannot set the password.
+  For its own browser it asks for `{"do": "passkey"}`, which is answered with `{"passkey":
+  {"browser", "challenge"}}`, and then `{"do": "keep-passkey", "passkey": {"id", "key", "client",
+  "data"}}` on the same connection, or `{"do": "drop-passkey"}`. Both are answered with the list.
 
 ### An access password
 
@@ -214,10 +220,16 @@ The owner can set a password that is asked for **on top of** the link, never in 
 ([ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md)).
 
 - **It is asked for** right after a browser signs in with a link, and when a signed-in one comes back
-  after 12 hours away. A page that stays connected is not asked again, and one that waits for the
-  password is still away.
+  after 12 hours away. One that has a [passkey](#passkeys) is asked for that when it comes back, and
+  the password can stand in for it.
+- **Away** means that no page of the browser was connected. A page that stays connected is not asked
+  again, nor is another one beside it. One that waits for the password is still away. A computer that
+  slept for 12 hours was away too, although its connection held: Servo sees the gap since that page
+  last was there. One that wakes by itself in between, as some do at night, was not away that long.
+  The settings alone do not count as a page, and a
+  connection of theirs ends after 5 minutes.
 - **`servo web password`** sets it, from the terminal only, with at least 8 characters, typed twice
-  and not shown. `--remove` takes it away. Setting one closes every open page, and all browsers are
+  and not shown. `--remove` takes it away, and whoever still waits to give it starts again. Setting one closes every open page, and all browsers are
   asked for it. It is never an argument, and both are refused for the agent.
 - **Five wrong ones** and the browser is forgotten, with those it let in. A try is counted and kept
   before it is checked, so that cutting the connection gains nothing. A page has 5 minutes to give
@@ -227,13 +239,35 @@ The owner can set a password that is asked for **on top of** the link, never in 
 - **It does not help** against a program that runs as the owner outside the sandbox, nor on a
   connection that is not encrypted.
 
-### Passkeys, later
+### Passkeys
 
-`F162` adds Touch ID, Face ID, or a security key, and later makes it the default. It asks when the
-page is opened after a pause, which protects a phone that is unlocked in someone else's hand. It
-also ends the worth of a copied key. A passkey belongs to one name, so `localhost` and the Tailscale
-name each need one, and a one-time link stays the way to add the first. It gets its own design, with
-how often it asks and what happens to browsers that already have a key.
+A browser can have a passkey: Touch ID, Face ID, Windows Hello, or a security key. It is asked for
+**on top of** the browser's own key, never in its place
+([ADR-0175](../adr/0175-a-passkey-comes-on-top-of-the-browsers-key.md)).
+
+- **It is asked for** when the browser comes back after 12 hours away, as [the
+  password](#an-access-password) is. Whoever sets a new password has it asked for by itself once.
+- **It is offered once**: after a browser signs in, and to one that already was signed in when it is
+  next opened. Only where the computer or phone can check its owner by itself. `Not now` is final,
+  and the settings can still add one, a security key included, or remove it.
+- **When the passkey is gone**, the password stands in for it, with its five tries. Without a
+  password, a new code from `servo web` does, not one from another browser, and the browser
+  forgets the passkey and is offered another. A lost passkey never needs more than the terminal, and never less.
+- **One for each browser.** A passkey belongs to the name `localhost` or the Tailscale name, and not
+  to a port. So Servo asks for the one it keeps for this browser, by its ID, and reads the page's full
+  address in what the browser signed. A dev server on another port can ask for the same passkey, and
+  what it gets is refused here.
+- **What Servo checks** is the kind, the challenge, the address, that no frame of another site asked,
+  the name, that somebody was there and was recognized, and the signature (ES256 only). Each challenge
+  belongs to one connection and works once. A new one is taken without proof of what kind of device
+  made it, and the counter is not read, since passkeys that are synced leave it at zero.
+- **Servo keeps** its ID and the public half with the browser. Nothing of a fingerprint or a face
+  leaves the device.
+- **What it is worth**: a phone that is unlocked in someone else's hand, and a copied key, open
+  nothing once nobody used that browser for 12 hours. Until then they do, a copied key also while a
+  page of that browser is open, and whoever goes on using either is not asked and can remove the
+  passkey. `servo web forget` ends that. So the sandbox still has to deny the browsers' folders,
+  [below](#security).
 
 ## What the server does
 
@@ -394,7 +428,7 @@ tried on a real one before it is promised.
 | Someone else on the tailnet | They get the empty page. They have no key and no code |
 | A sandboxed command | Three rules, below |
 | Text from a model, a file, or a web page | Markdown is drawn with no HTML. A strict content policy allows only Servo's own script. A picture from the network is a link. A link opens only `http`, `https`, and `mailto`, apart from the page and without saying where it came from. HTML and SVG are shown as text, and no file is opened as a page |
-| A lost phone | `servo web forget`. Until then, only the phone's own lock, and later a passkey |
+| A lost phone | `servo web forget`. Until then, only the phone's own lock, and after 12 hours away the passkey or the password |
 
 **What the sandbox gains for this:**
 
@@ -494,6 +528,8 @@ whose `frame-ancestors` is `'self'`.
 | `servo web` ends, or is killed | The same. Sessions go on |
 | The code is wrong, used, or too old | `This link no longer works. Run servo web for a new one.` It does not say which |
 | The browser was forgotten, or threw its key away | The sign-in page, with a field for a code |
+| The passkey was not used, or is not the one | `The passkey wasn’t used. Try again.`, with the other way in beside it |
+| The device makes only passkeys that Servo cannot read | It says so, and the browser goes on without one |
 | No WebCrypto, or no storage for the key | Which browsers work |
 | A session's host crashes, a folder is gone, a project is not trusted | As in the [Mac app](mac-app.md#failure-modes) |
 | The push service refuses | It is tried again for an hour. When the browser has withdrawn, push is turned off for it and `Settings` says so |
@@ -521,6 +557,7 @@ End-to-end tests run a real `servo web` with a scripted model, and a real browse
 |---|---|
 | Journey | From `servo web` in a terminal to a signed-in page, a new session, a message, a steer, an answer, an interrupt, and the same session in the terminal, on a wide screen and on a phone's |
 | Sign-in | A code used twice, after 5 minutes, after a newer one, and guessed; two tabs at once; a signature for another address, another server, another port, and an old challenge; a key used at another address than its own; anything sent before signing in; a forgotten browser with an open page, and one that it had let in; no secret in any log, address, or argument |
+| Passkeys | Made and used for another address, port, name, or challenge; without a check of the owner; asked for after 12 hours, not with a page open, and after a sleep; the password and a code in its place, and neither when it may not be; offered once |
 | Reach | Each wrong `Host` and `Origin`; one of the two loopback addresses taken, and no IPv6; a rebinding name; Funnel on; forged Tailscale headers; `servo web` killed while Tailscale serves; the default port over SSH |
 | Sandbox | A command that reads `~/.servo/web` or a browser's folder, writes a browser to it, connects to the port, and listens on it, in every network mode, with `localhost` allowed, through `::ffff:127.0.0.1`, and with a port given only by `--port`; a port chosen while a job runs that may listen on it, by the mode `open` and by name |
 | Content | HTML, script, SVG, and style in a reply, a title, a file name, and a command; links of each kind; a picture from the network; hidden and direction characters |
@@ -535,7 +572,7 @@ End-to-end tests run a real `servo web` with a scripted model, and a real browse
 | Decision | Why |
 |---|---|
 | Loopback only, with Tailscale or SSH in front | The owner's choice. They bring encryption and a name, and no port is open on a network |
-| A one-time link, then a key in the browser | The owner's choice, with passkeys to follow and later be the default ([ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md)) |
+| A one-time link, then a key in the browser | The owner's choice ([ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md)) |
 | The first release is sessions and conversations | The owner's choice. It is of use sooner, and the terminal shows changes meanwhile |
 | All of it fits a phone | The owner's choice. Answering away from the desk is the main reason for a phone |
 | `servo web`, `start`, `stop`, and `status` | The owner's choice. `forget` is added, because a lost phone has to be shut out from a terminal |
@@ -544,6 +581,7 @@ End-to-end tests run a real `servo web` with a scripted model, and a real browse
 | React | The owner's choice. Most libraries, and what coding agents write best |
 | The Mac app's page and look | The owner's choice. One page to build and to learn |
 | A password only on top of the link | The owner's choice ([ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md)) |
+| A passkey on top of the key, after 12 hours away | The owner's choice, in place of an hour ([ADR-0175](../adr/0175-a-passkey-comes-on-top-of-the-browsers-key.md)) |
 | One WebSocket for everything | Browsers allow six ordinary connections to a server across all tabs, and a cookie would be the only way to guard a picture's address |
 | Hidden pages are previews | A tab that is open behind others would otherwise keep a question waiting as if someone were there |
 | A message has an ID, and nothing is replayed | One small addition makes a phone safe after any break. Keeping the connection's state would cover only short ones |

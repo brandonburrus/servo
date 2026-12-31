@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 **Date**: 2026-12-30
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0084](0084-the-web-interface-signs-in-with-a-key.md)
+**Amended by**: [ADR-0175](0175-a-passkey-comes-on-top-of-the-browsers-key.md)
 
 ## Context
 
