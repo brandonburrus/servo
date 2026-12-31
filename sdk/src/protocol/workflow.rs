@@ -127,6 +127,9 @@ pub enum WorkflowNews {
         workflow: String,
         /// What they typed, with the values that a form added.
         line: String,
+        /// The inputs that it gives a value.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        inputs: Vec<WorkflowGiven>,
     },
     /// The check before a start found something, and the owner said what to do about it.
     #[non_exhaustive]
@@ -266,7 +269,17 @@ impl WorkflowNews {
         Self::Asked {
             workflow: workflow.into(),
             line: line.into(),
+            inputs: Vec::new(),
         }
+    }
+
+    /// A line with the `inputs` that it gives.
+    #[must_use]
+    pub fn with_inputs(mut self, given: Vec<WorkflowGiven>) -> Self {
+        if let Self::Asked { inputs, .. } = &mut self {
+            *inputs = given;
+        }
+        self
     }
 
     #[must_use]

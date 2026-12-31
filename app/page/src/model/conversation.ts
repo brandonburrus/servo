@@ -5,7 +5,7 @@ import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from
 import { Branches } from "./branches";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf, widgetIn } from "./ask";
 import { Changes } from "./changes";
-import type { Desk } from "./desk";
+import type { Desk, Handoff } from "./desk";
 import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
 import { FindInFile } from "./find-in-file";
@@ -1450,6 +1450,25 @@ export class Conversation extends Store {
     if (!id?.startsWith(ASKED)) return null;
     return this.requests.get(id) ?? (order === undefined ? null : readBack(this.besideOf(order).get(FROM_GITHUB)));
   }
+  /** The commands there are here, as far as they are known. */
+  get knownCommands(): Servo.SlashState[] | null {
+    return this.desk.commandsFor(this);
+  }
+  /** Where the names of models are. */
+  get manage() {
+    return this.desk.manage;
+  }
+  /** The sessions that `/handoff` began from this one, the oldest first, with what was typed for each. */
+  get handoffs(): Handoff[] {
+    return this.inside || !this.session ? [] : this.desk.handedOffFrom(this.session);
+  }
+  /** Go to one of them. */
+  goesTo(id: string) {
+    const next = this.desk.conversation(id);
+    if (next) this.desk.shown(next, this);
+  }
+  /** Show the widgets in the settings. */
+  opensWidgets = () => this.desk.host.openSettings("widgets");
   /** Whether the block at `order` is what went with such a message, which shows it. */
   isOfRequest(order: number): boolean {
     return !!this.transcript.lastBlock((it, at) =>

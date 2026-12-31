@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
+use servo_agent_sdk::protocol::{CommandFacts, CommandNews, GoalFacts};
 use servo_agent_sdk::{
     CallId, ChildSpec, CommandDoc, Error, EventStream, ExecutorInfo, FrontendServices, Input,
     ModelInfo, NoticeKind, OpenPage, OwnTurn, OwnerNews, Page, PageAct, PageAnswer, PageContent,
@@ -206,6 +207,7 @@ pub(crate) struct World {
     pub(crate) session: Arc<Session>,
     state: SessionState,
     said: Arc<Mutex<Vec<(NoticeKind, String)>>>,
+    stands: Arc<Mutex<Vec<CommandNews>>>,
     pub(crate) warned: Arc<Mutex<Vec<String>>>,
     pub(crate) hub: Arc<Hub>,
     pub(crate) purse: Arc<Purse>,
@@ -241,6 +243,12 @@ impl World {
         state.set_noticer(Arc::new(move |kind, text| {
             told.lock().unwrap().push((kind, text.to_owned()));
         }));
+        let stands = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&stands);
+        state.set_recorder(Arc::new(move |plugin, kind, data| {
+            let news = CommandNews::read(plugin, kind, &data).expect("news of a command");
+            told.lock().unwrap().push(news);
+        }));
         let warned = Arc::new(Mutex::new(Vec::new()));
         let told = Arc::clone(&warned);
         state.set_warner(Arc::new(move |_, warning| {
@@ -262,6 +270,7 @@ impl World {
             session,
             state,
             said,
+            stands,
             warned,
             hub: Arc::default(),
             purse,
@@ -303,6 +312,21 @@ impl World {
             text
         };
         said.into_iter().map(line).collect()
+    }
+
+    /// How the goal stood each time the conversation was told, since this was last asked, and
+    /// whether that was with the message that set it.
+    pub(crate) fn stood(&self) -> Vec<(bool, GoalFacts)> {
+        let stands = std::mem::take(&mut *self.stands.lock().unwrap());
+        let facts = |news| match news {
+            CommandNews::Stands {
+                begins,
+                facts: CommandFacts::Goal(facts),
+                ..
+            } => (begins, facts),
+            other => panic!("{other:?} is not about the goal"),
+        };
+        stands.into_iter().map(facts).collect()
     }
 
     /// Set `wish`, in a turn that the owner's message starts.

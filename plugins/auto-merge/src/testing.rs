@@ -369,6 +369,8 @@ pub(crate) struct Asked {
 
 pub(crate) struct Session {
     pub(crate) asked: Asked,
+    /// What the command itself wrote into the log.
+    pub(crate) log: Mutex<Vec<(String, Value)>>,
     ctx: OnceLock<SessionCtx>,
     dir: PathBuf,
     cwd: PathBuf,
@@ -408,6 +410,11 @@ impl SessionRef for Session {
 impl SessionOps for Session {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid("not here".to_owned()))
+    }
+
+    fn log_event(&self, _plugin: &str, kind: &str, data: Value) -> Result<()> {
+        self.log.lock().unwrap().push((kind.to_owned(), data));
+        Ok(())
     }
 
     fn plugin_ctx(&self, _plugin: &str) -> Option<SessionCtx> {
@@ -626,6 +633,7 @@ impl World {
         state.set_spending(purse.clone());
         let session = Arc::new(Session {
             asked: Asked::default(),
+            log: Mutex::default(),
             ctx: OnceLock::new(),
             dir,
             cwd: project.clone(),

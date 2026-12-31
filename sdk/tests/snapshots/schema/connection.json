@@ -1059,6 +1059,35 @@
       "description": "Names a file a client uploaded and has not sent yet.",
       "type": "string"
     },
+    "AutoMergeFacts": {
+      "description": "What auto-merge was turned on with.",
+      "properties": {
+        "ci": {
+          "description": "What the model is woken for.",
+          "type": "boolean"
+        },
+        "comments": {
+          "type": "boolean"
+        },
+        "conflicts": {
+          "type": "boolean"
+        },
+        "merges": {
+          "$ref": "#/$defs/WhoMerges",
+          "default": "asks"
+        },
+        "pulls": {
+          "description": "The pull requests. None yet when the model is to open one first.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "AutoMergeOn": {
       "description": "What auto-merge does for a pull request, and has done.",
       "properties": {
@@ -1203,7 +1232,7 @@
           "type": "boolean"
         },
         "merge": {
-          "$ref": "#/$defs/WhoMerges"
+          "$ref": "#/$defs/WhoMerges2"
         },
         "reply": {
           "description": "Whether it may answer them there, under the owner's name.",
@@ -2939,6 +2968,76 @@
       ],
       "type": "object"
     },
+    "CommandFacts": {
+      "description": "What a slash command began, with what is known of it by now.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/CriticFacts",
+          "properties": {
+            "kind": {
+              "const": "critic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/AutoMergeFacts",
+          "properties": {
+            "kind": {
+              "const": "auto_merge",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/GoalFacts",
+          "properties": {
+            "kind": {
+              "const": "goal",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/WorkflowFacts",
+          "properties": {
+            "kind": {
+              "const": "workflow",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One that this build does not know.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "CommandFilter": {
       "description": "Which of the session's commands a child may see.\n\nThe filter applies to both the index line in the prompt and the `PATH` shim, so\na child cannot run a command it was not told about. A name the session does not\nhost is ignored rather than an error: a filter is a wish, and the session it is\nhanded to is the one that knows what it hosts.",
       "oneOf": [
@@ -3549,6 +3648,44 @@
           "type": "integer"
         }
       },
+      "type": "object"
+    },
+    "CriticFacts": {
+      "description": "What a critic was started with.",
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "agent": {
+          "description": "The number of the agent that it is, such as `2`.",
+          "type": "string"
+        },
+        "answer": {
+          "description": "Whether it got the last answer.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "How many changed files it was told of, and the lines in them.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "description": "The model that looks, as `provider/model`.",
+          "type": "string"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "agent"
+      ],
       "type": "object"
     },
     "Data": {
@@ -8550,6 +8687,98 @@
         "covers"
       ],
       "type": "object"
+    },
+    "GoalFacts": {
+      "description": "A goal, and how far it is.",
+      "properties": {
+        "check": {
+          "description": "The command that has to succeed before it is met.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checked": {
+          "description": "Whether that command succeeded when it last ran.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cost_micros": {
+          "description": "What it cost, in millionths of a dollar. Absent when the price of the model is not known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": "string"
+        },
+        "most_cost_micros": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "most_turns": {
+          "default": 0,
+          "description": "How many Servo may start for it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/GoalState",
+          "default": "working"
+        },
+        "turns": {
+          "default": 0,
+          "description": "How many turns worked on it, the one that runs included.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "goal"
+      ],
+      "type": "object"
+    },
+    "GoalState": {
+      "description": "How a goal stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "working",
+            "paused",
+            "met"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "Something else starts the next turn, such as a job that ends.",
+          "type": "string"
+        },
+        {
+          "const": "needs_input",
+          "description": "The owner's next message goes on with it.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "The owner gave it up, or another one took its place.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
     },
     "GrantBlock": {
       "description": "What a [`BlockKind::Grant`] asks for.",
@@ -17393,12 +17622,30 @@
           },
           "type": "array"
         },
+        "command": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the slash command began that the message starts with, as it stands now."
+        },
         "files": {
           "description": "The files that the message names, in the order it names them.",
           "items": {
             "$ref": "#/$defs/NamedFile"
           },
           "type": "array"
+        },
+        "handed_off": {
+          "description": "What the owner typed after `/handoff`, in the message that it wrote for them. It is empty\nwhen they typed nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "message": {
           "description": "What they wrote, without what the session added to it.",
@@ -17413,7 +17660,7 @@
               "type": "null"
             }
           ],
-          "description": "Absent for the slash command that started a workflow, which the model does not read."
+          "description": "Absent for a slash command that sent the model no message, such as `/critic`."
         },
         "queue_id": {
           "anyOf": [
@@ -17728,6 +17975,26 @@
       "type": "object"
     },
     "WhoMerges": {
+      "description": "Who merges a pull request that auto-merge is on for.",
+      "oneOf": [
+        {
+          "const": "owner",
+          "description": "The owner does it themselves.",
+          "type": "string"
+        },
+        {
+          "const": "asks",
+          "description": "Servo does, once the owner has said yes.",
+          "type": "string"
+        },
+        {
+          "const": "servo",
+          "description": "Servo does it by itself.",
+          "type": "string"
+        }
+      ]
+    },
+    "WhoMerges2": {
       "description": "Who merges a pull request once nothing is in the way.",
       "oneOf": [
         {
@@ -18107,6 +18374,31 @@
       },
       "required": [
         "step"
+      ],
+      "type": "object"
+    },
+    "WorkflowFacts": {
+      "description": "What a workflow was started with.",
+      "properties": {
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/WorkflowGiven"
+          },
+          "type": "array"
+        },
+        "steps": {
+          "description": "How many steps it has, with a group as one. 0 until it runs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workflow": {
+          "description": "Its name, as its file has it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflow"
       ],
       "type": "object"
     },

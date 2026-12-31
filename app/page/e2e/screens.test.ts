@@ -5,10 +5,24 @@ import { click, isLevel, open, page, until } from "./screens";
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
 test("the conversation, in every state", async () => {
-  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page"]) {
+  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began"]) {
     await open(`scene=${scene}`);
     await isLevel(scene);
   }
+});
+
+test("what a command began is a card, also where there is little room", async () => {
+  await open("scene=began&widgets=line");
+  await until("the widget is in its card", () => !!document.querySelector(".sym .syo.on .syw") && document.querySelectorAll(".sym").length === 8);
+  // What it leads to waits for the list of the sessions.
+  await until("the handoff says what it was for", () => !!document.querySelector<HTMLElement>(".sym.sy-c1 .syt")?.innerText.startsWith("The refund page"));
+  await isLevel("cards of commands");
+  await page.size(700, 700);
+  await isLevel("cards of commands in a narrow window");
+  expect(await page.run(() => [...document.querySelectorAll(".sym")].filter((it) => it.getBoundingClientRect().right > innerWidth || it.scrollWidth > it.clientWidth + 1).length)).toBe(0);
+  await page.size(1440, 900);
+  await click(".sym .syf");
+  await until("the other session is there", () => !document.querySelector(".sym.sy-c1"));
 });
 
 test("each menu, the search, and the page with all sessions", async () => {

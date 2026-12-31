@@ -15,6 +15,9 @@ export interface Scene {
   hasNoModel?: boolean;
   needs?: Servo.Need;
   queue?: Servo.QueuedInput[];
+  /** A session that this one was handed off to, and what was typed for it. */
+  handed?: Servo.SessionRow;
+  handedFor?: string;
   /** It has agents and background jobs. */
   hasOthers?: boolean;
   cost?: number;
@@ -264,7 +267,33 @@ export const TESTED = [
 ].join("\n") + "\n";
 const tested = TESTED.split("\n");
 
+/** One of each command that began something, and of each kind that a message begins with. */
+const BEGAN: Servo.Block[] = [
+  user("/widgets new a line with the version that staging runs, and how old it is"),
+  block("question", { title: "Turn on staging?", question: "Turn on staging?", question_id: "q", call_id: "c", outcome: "answered", choices: [] }, { folds: true, counts: { questions: 1 }, text: "Turn on staging?" }),
+  reply("The line stands above the message field now. It asks staging once a minute."),
+  user("/critic", { command: { kind: "critic", agent: "critic", model: "anthropic/claude-sonnet-5-6", answer: true, files: 4, added: 212, removed: 18 } }),
+  user("/critic whether two refunds at the same time can go over the amount that is left", { command: { kind: "critic", agent: "critic", model: "openai/gpt-6.2-sol" } }),
+  user("/auto-merge", { command: { kind: "auto_merge", pulls: [89], ci: true, comments: true, conflicts: true, merges: "asks" } }),
+  user("/experiment-loop from=callbacks to=async folder=src/jobs", {
+    command: { kind: "workflow", workflow: "experiment-loop", steps: 4, inputs: [{ name: "from", value: "Callbacks" }, { name: "to", value: "Async" }, { name: "folder", value: "src/jobs" }] },
+  }),
+  user("/goal every refund test passes, with a real database", {
+    command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", checked: true, state: "met", turns: 7, most_turns: 25, cost_micros: 1_180_000, most_cost_micros: 10_000_000 },
+  }),
+  user("/release-notes for everything since 2.40, in the tone of the last ones"),
+  user("/linear:triage the new bugs of the web team"),
+  user("/agents start @tester a test for two refunds at the same time", { agents: ["tester"], at: ago(5) } as object),
+  user("/goal every refund test passes, with a real database", {
+    command: { kind: "goal", goal: "Every refund test passes, with a real database", check: "cargo test --test refunds", state: "working", turns: 3, most_turns: 25, cost_micros: 420_000, most_cost_micros: 10_000_000 },
+  }),
+];
+
 export const SCENES: Record<string, Scene> = {
+  began: {
+    session: "hooks", blocks: BEGAN, isWorking: true, queue: [{ id: "q1", text: "/critic the refund page, once it works", turn_id: "t" }],
+    handed: { ...row("support", "api", "Refund page for support", 0.1), created_at: ago(3), handed_off_from: "hooks" }, handedFor: "the refund page for support",
+  },
   first: { session: "none", blocks: [], isFirst: true },
   nomodel: { session: "none", blocks: [], hasNoModel: true },
   refused: {

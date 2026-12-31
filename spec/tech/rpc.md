@@ -457,7 +457,7 @@ shows the same conversation.
 
 | Kind | Holds |
 |---|---|
-| `user` | What the owner sent: its `message`, the `files`, resources, and issues that it names, each with its `kind`, skills and agents by name, and whether it steered |
+| `user` | What the owner sent: its `message`, the `files`, resources, and issues that it names, each with its `kind`, skills and agents by name, and whether it steered. For a slash command that started something, `command` says what and how it stands now, by its `kind`: `critic`, `auto_merge`, `goal`, or `workflow`. It has no `msg_id` when the command sent the model nothing. `handed_off` is what was typed after `/handoff`, on the message that it wrote |
 | `outside` | A message that is not the owner's, and who sent it. It is never drawn as the owner's words |
 | `skill` | A skill that the agent loaded, by name |
 | `reply` | Markdown, and in `cut` why it stops short, when it does |

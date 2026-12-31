@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use servo_agent_sdk::changes::AROUND;
+use servo_agent_sdk::protocol::{CommandFacts, CriticFacts};
 use servo_agent_sdk::{
     AgentBrief, AssistantBlock, ChangeSet, ChangeStatus, ChangeView, ChangedFile, ContentPart,
     EventPayload, FileDiff, Hunk, LineSide, OutsideText, Result, SessionHandle,
@@ -37,9 +38,19 @@ pub(super) struct Material {
     asked: Vec<String>,
     answer: Option<String>,
     changes: Option<String>,
+    /// How many files those are, and the lines that were added and removed in them.
+    counts: (u64, u64, u64),
 }
 
 impl Material {
+    /// What it is, for the owner's conversation, given to agent `id` on `model`.
+    pub(super) fn facts(&self, model: &str, id: &str) -> CommandFacts {
+        let mut facts = CriticFacts::new(model, id);
+        facts.answer = self.answer.is_some();
+        (facts.files, facts.added, facts.removed) = self.counts;
+        CommandFacts::Critic(facts)
+    }
+
     /// What `session` has to look at now.
     ///
     /// # Errors
@@ -49,7 +60,10 @@ impl Material {
     pub(super) async fn of(session: &dyn SessionHandle) -> Result<Self> {
         let mut material = Self::default();
         material.read_log(session).await?;
-        material.changes = changes(session).await;
+        if let Some((written, counts)) = changes(session).await {
+            material.changes = Some(written);
+            material.counts = counts;
+        }
         Ok(material)
     }
 
@@ -153,7 +167,7 @@ fn cut(text: &str, most: usize) -> String {
 }
 
 /// What the session changed, or what is not committed where nobody keeps what it changed.
-async fn changes(session: &dyn SessionHandle) -> Option<String> {
+async fn changes(session: &dyn SessionHandle) -> Option<(String, (u64, u64, u64))> {
     let views = session.change_views().await.ok()?;
     let view = [ChangeView::Session, ChangeView::Uncommitted];
     let view = view.into_iter().find(|view| views.contains(view))?;
@@ -161,7 +175,12 @@ async fn changes(session: &dyn SessionHandle) -> Option<String> {
     if set.files.is_empty() {
         return None;
     }
-    Some(written(session, &set).await)
+    let lines = set.files.iter().filter_map(|file| file.counts);
+    let (added, removed) = lines.fold((0, 0), |(added, removed), counts| {
+        (added + counts.added, removed + counts.removed)
+    });
+    let counts = (set.files.len() as u64, added, removed);
+    Some((written(session, &set).await, counts))
 }
 
 /// The files of `set` as a unified diff. Those past the limits are named after it.

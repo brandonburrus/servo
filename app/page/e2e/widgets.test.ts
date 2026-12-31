@@ -126,10 +126,15 @@ test("a widget that the model made is on only after a yes to what it does", () =
     await app.click(".askb button", "No");
     await app.says("I will change it.");
     expect(await app.isThere(LINE)).toBe(false);
-    await app.send("Yes, the widget");
+    await app.send("/widgets new the time");
+    await app.box(".sym .syo", "The time");
+    expect(await app.isThere(".sym .syo.on")).toBe(false);
     await app.click(".askb button", "Turn it on");
     await app.says("It is on.");
     await app.box(LINE);
+    // The message that asked for it has it too, and leads to where it is turned off.
+    await app.box(".sym .syo.on .syw", "Ten past nine");
+    await app.box(".sym button.sys", "On");
     await app.until("it says how to turn it off", () => document.body.innerText.includes("You can turn it off in Settings"));
   }));
 
@@ -163,12 +168,13 @@ test("the command stays in the message that asks for a widget, and the model rea
   inApp({ config, replies: [{ text: "I make one." }] }, async (app) => {
     await app.send("/widgets new the time in Tokyo");
     await app.says("I make one.");
-    const said = (await app.talk()).split("\n");
-    expect(said).toContain("/widgets new the time in Tokyo");
+    await app.box(".sym header", "/widgets new");
+    await app.box(".sym .syt", "The time in Tokyo");
     // As it was stored.
     await app.again();
     await app.click('nav[aria-label="Sessions"] [data-id]');
-    await app.says("/widgets new the time in Tokyo");
+    await app.box(".sym header", "/widgets new");
+    await app.box(".sym .syt", "The time in Tokyo");
     const [asked] = app.world.requests();
     expect(asked).toContain("the time in Tokyo");
     expect(asked).not.toContain("/widgets new the time");

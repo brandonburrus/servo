@@ -96,6 +96,9 @@ async fn a_form_asks_for_what_is_missing_until_it_fits() {
     let log = stage.heard.log.lock().unwrap();
     assert_eq!(log[0].0, "workflow.asked");
     assert_eq!(log[0].1["line"], "/fix file=cart.rs goal=sums");
+    let given = |name, value| serde_json::json!({"name": name, "value": value});
+    let inputs = [given("file", "cart.rs"), given("goal", "sums")];
+    assert_eq!(log[0].1["inputs"], serde_json::json!(inputs));
     assert_eq!(log[1].0, "workflow.started");
 }
 

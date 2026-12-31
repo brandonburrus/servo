@@ -458,7 +458,7 @@ How these pages work:
 - **`@`, `#`, and `/` complete** files and agents, pull requests and issues, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
   description for each command. `Tab` completes, `Return` runs what is chosen, and `Esc` closes the list. A command that Servo has under another name, or that a plugin adds, is there too.
   Skills, workflows, and MCP prompts come after the commands, each under a heading of their own and with the icon that the docs give them.
-- **Every slash command works**, one at a time in a session. A command that asks the model something stays in the message as it was typed, such as `/widgets new the time in Tokyo`, and the model reads what the command made of it. What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
+- **Every slash command works**, one at a time in a session. One that asks the model something or starts work is [in the message](#commands-in-the-conversation). What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
   short line stands above the field instead, until it is closed or the next message. A command that can't run gives its line back to the field. `/help`, `/copy`, `/new`, `/sessions`,
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
   `/worktree` open the button that does the same, `/provider`, `/permissions`, `/mcp`, `/plugin`,
@@ -490,6 +490,27 @@ How these pages work:
 - **Waiting messages** are listed above the field, and can be edited or taken back.
 - **Prompts are recalled** with the up arrow in an empty field, and on through older ones while the
   recalled text is unchanged, from the history that the terminal shares.
+
+
+### Commands in the conversation
+
+A slash command that asks the model something or starts work stays in the owner's message as it was typed, and copying the message gives that line. The model reads what the command made of it.
+A command that opens a menu or a page, or sets something, leaves no message, and neither does `/btw`.
+
+**What starts something is a card**, in a color of its own, with the command as its title. What was typed after the command stands in it apart, so it begins with a capital unless it begins with a name such as `src/limit.rs`.
+
+| Command | Color and icon | What the card has |
+|---|---|---|
+| `/widgets new` | Pink, the widget | The words, in a dashed frame. Once the owner turned the widget on, the frame closes, the widget's line stands in it, and `On` opens the widgets in the settings |
+| `/critic` | Orange, an eye | The model that reads, and what was asked. Without words, what it reads: the last answer, and how many files changed |
+| `/handoff` | Teal, an arrow | What was typed, and `Goes on in` with the new session, which it opens. It stands in the earlier session, where the work was handed off |
+| `/goal` | Green, the goal | The goal, the check, and how it stands: the turns, the cost, and a bar for the limit that is nearer. It changes as the work goes on, up to `Met` |
+| `/auto-merge` | Purple, a merge | The pull request, which it opens, what is looked after, and who merges |
+| A workflow | Indigo, the workflow | How many steps it has, and its inputs |
+
+**Any other command is a normal message that begins with it**, in the accent color and with an icon: a skill, a prompt of an MCP server, `/agents start`, and what a plugin adds. A message that waits as `Next` begins with its command too.
+
+What the cards say comes from [`command` on the message](rpc.md#the-conversation-as-blocks). The terminal doesn't draw it.
 
 ### When a turn fails
 

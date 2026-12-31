@@ -1,5 +1,6 @@
 use super::*;
 use crate::testing::{Owner, World, wish};
+use servo_agent_sdk::protocol::GoalState;
 use std::sync::atomic::Ordering;
 
 const MET: &str = "{\"met\": true, \"reason\": \"cargo test passed\"}";
@@ -82,6 +83,41 @@ async fn a_failing_check_shows_the_model_what_it_printed() {
     let says = track.done("done").await.expect_err("not met");
     assert!(says.contains("printed:\ntwo are red"), "{says}");
     assert_eq!(world.goal().checked, Some(false));
+}
+
+#[tokio::test]
+async fn the_conversation_hears_how_it_stands_and_only_what_is_news() {
+    let world = World::new();
+    let mut wanted = wish("x");
+    wanted.check = Some("true".to_owned());
+    let track = world.set(wanted).await;
+    let stood = world.stood();
+    let [(true, begun)] = &stood[..] else {
+        panic!("told once, with the message: {stood:?}");
+    };
+    assert_eq!((begun.goal.as_str(), begun.turns), ("x", 1));
+    assert_eq!(begun.check.as_deref(), Some("true"));
+    assert_eq!((begun.state, begun.checked), (GoalState::Working, None));
+    world.judges(NOT);
+    let _ = track.done("done").await;
+    let stood = world.stood();
+    assert_eq!(stood.len(), 1, "{stood:?}");
+    assert_eq!(stood[0].1.checked, Some(true));
+    track.pause().expect("paused");
+    let stood = world.stood();
+    assert_eq!(stood.len(), 1, "{stood:?}");
+    assert_eq!((stood[0].0, stood[0].1.state), (false, GoalState::Paused));
+    // Another one takes its place, and the message of the first says so.
+    track.wish(wish("y"));
+    track.heard("y").await.expect("set");
+    let stood = world.stood();
+    assert_eq!(stood.len(), 1, "{stood:?}");
+    let first = (stood[0].1.goal.as_str(), stood[0].1.state);
+    assert_eq!(first, ("x", GoalState::Ended));
+    track.say_what_waits();
+    let stood = world.stood();
+    assert_eq!(stood.len(), 1, "{stood:?}");
+    assert_eq!((stood[0].0, stood[0].1.goal.as_str()), (true, "y"));
 }
 
 #[tokio::test]
