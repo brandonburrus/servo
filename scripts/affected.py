@@ -53,6 +53,7 @@ NATIVE_PATHS = (
     "cli/src/sandbox/",
     "cli/src/sandbox.rs",
     "cli/src/widgets.rs",
+    ".github/actions/",
     ".github/workflows/ci.yml",
     "Taskfile.yml",
 )
@@ -91,9 +92,15 @@ UNTESTED_PATHS = (
 UNTESTED_FILES = ("deny.toml", "ruff.toml", "rustfmt.toml", ".gitignore", ".gitattributes")
 # The Mac app, with the types it reads `servo rpc` with, which change with the protocol,
 # what defines its jobs, and the command whose pages it reads and answers in a view of its own.
-APP_PATHS = ("app/", ".github/workflows/ci.yml", "Taskfile.yml", "plugins/checkpoints/")
+APP_PATHS = (
+    "app/",
+    ".github/actions/",
+    ".github/workflows/ci.yml",
+    "Taskfile.yml",
+    "plugins/checkpoints/",
+)
 # These scripts decide what CI runs and what passes.
-CI_SCRIPTS = ("scripts/affected.py", "scripts/check-coverage.py")
+CI_SCRIPTS = ("scripts/affected.py", "scripts/check-coverage.py", "scripts/dependency-key.py")
 # What `Lint` has nothing to say about.
 PROSE_PATHS = ("docs/", "spec/")
 

@@ -44,7 +44,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
-          cache-workspaces: app/shell
+          # A pull request runs this once, and no other branch can restore what it saves: 0.9 GB.
+          cache: false
       - name: Build it
         run: |
           command -v ninja || brew install --quiet ninja
@@ -85,7 +86,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
-      # Nothing of the shell is kept from an earlier run, so this also shows that a first build works.
+          cache: false
+      # Nothing is kept from an earlier run, so this also shows that a first build works.
       - name: Build it
         run: |
           command -v ninja || brew install --quiet ninja
