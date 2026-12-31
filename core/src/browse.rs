@@ -34,7 +34,8 @@ use servo_agent_sdk::protocol::rpc::{
 use servo_agent_sdk::{AttachmentError, AttachmentKind, Error, ErrorCode, RpcError};
 
 use crate::hash::sha256_hex;
-use crate::names::{Folder, files::FILE_LIMIT};
+use crate::names::files::FILE_LIMIT;
+use crate::trust::read_git_pointer;
 
 /// The most entries that one page of a folder has.
 pub const PAGE: usize = 1_000;
@@ -578,28 +579,18 @@ fn kind_of(stat: &FileStat) -> EntryKind {
 }
 
 /// What git ignores in one folder.
+#[derive(Clone, Default)]
 struct Ignored {
     /// The folder is ignored itself, so everything in it is.
     all: bool,
     /// The rules, the ones that count most last.
-    rules: Vec<Gitignore>,
+    rules: Vec<Arc<Gitignore>>,
 }
 
 impl Ignored {
-    /// The rules that hold in the folder at `path`: the owner's own, those of the repository
-    /// that git does not share, and those of each folder on the way.
+    /// The rules that hold in the folder at `path`.
     fn on_the_way(browse: &Browse, path: &str) -> Result<Self> {
-        let mut ignored = Self {
-            all: false,
-            rules: Vec::new(),
-        };
-        // The owner's own file, which can be a link to where they keep such files.
-        let own = gitconfig_excludes_path().and_then(|file| fs::read_to_string(file).ok());
-        if let Some(own) = own {
-            ignored.add_text(&browse.root, &own);
-        }
-        ignored.add(browse, &browse.root, &browse.root.join(".git/info/exclude"));
-        ignored.add(browse, &browse.root, &browse.root.join(".gitignore"));
+        let mut ignored = Self::at_root(browse);
         let mut folder = browse.root.clone();
         for name in path.split('/').filter(|name| !name.is_empty()) {
             folder.push(name);
@@ -610,6 +601,39 @@ impl Ignored {
             ignored.add(browse, &folder, &folder.join(".gitignore"));
         }
         Ok(ignored)
+    }
+
+    /// The rules that hold in the root: those of the repository it is in, from its top down.
+    /// A root that the repository around it ignores has only its own, or everything in it
+    /// would be ignored.
+    fn at_root(browse: &Browse) -> Self {
+        let mut above = browse.root.ancestors();
+        let top = above.find(|folder| folder.join(".git").exists());
+        top.and_then(|top| Self::from_top(browse, top))
+            .or_else(|| Self::from_top(browse, &browse.root))
+            .unwrap_or_default()
+    }
+
+    /// The owner's own rules, those of the repository at `top` that git does not share, and
+    /// those of each folder from there to the root. `None` when they rule out one of these.
+    fn from_top(browse: &Browse, top: &Path) -> Option<Self> {
+        let mut ignored = Self::default();
+        // The owner's own file, which can be a link to where they keep such files.
+        let own = gitconfig_excludes_path().and_then(|file| fs::read_to_string(file).ok());
+        if let Some(own) = own {
+            ignored.add_text(top, &own);
+        }
+        ignored.add(browse, top, &git_dir(top).join("info/exclude"));
+        ignored.add(browse, top, &top.join(".gitignore"));
+        let mut folder = top.to_path_buf();
+        for name in browse.root.strip_prefix(top).ok()?.components() {
+            folder.push(name);
+            if ignored.covers(&folder, true) {
+                return None;
+            }
+            ignored.add(browse, &folder, &folder.join(".gitignore"));
+        }
+        Some(ignored)
     }
 
     fn add(&mut self, browse: &Browse, folder: &Path, file: &Path) {
@@ -624,7 +648,7 @@ impl Ignored {
             // One that git could not read either says nothing.
             let _ = rules.add_line(None, line);
         }
-        self.rules.extend(rules.build().ok());
+        self.rules.extend(rules.build().ok().map(Arc::new));
     }
 
     /// Whether what is at `full`, directly in the last folder on the way, is ignored.
@@ -640,6 +664,24 @@ impl Ignored {
         let said = said.find(|said| !said.is_none());
         matches!(said, Some(Match::Ignore(_)))
     }
+}
+
+/// The folder that holds what the repository at `top` keeps for all its checkouts.
+fn git_dir(top: &Path) -> PathBuf {
+    let dot_git = top.join(".git");
+    // A linked worktree and a submodule have a file that says where.
+    let Some(pointer) = read_git_pointer(&dot_git) else {
+        return dot_git;
+    };
+    let Some(own) = pointer.strip_prefix("gitdir:") else {
+        return dot_git;
+    };
+    let own = top.join(own.trim());
+    let common = match read_git_pointer(&own.join("commondir")) {
+        Some(common) => own.join(common.trim()),
+        None => own,
+    };
+    common.canonicalize().unwrap_or(common)
 }
 
 mod find;
