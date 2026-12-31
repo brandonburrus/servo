@@ -19,5 +19,3 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F41 — Native Windows runtime** (M21) (P5)
   - [ ] **S113** — Define platform equivalents for process control, locks, and hosted command transport.
   - [ ] **S114** — Verify fresh sessions, interrupt, and resume without relying on Unix-only primitives.
-- [ ] **F129 — Security hardening** (M13) (P2) (after `F38`, `F54`, `F9`)
-  - [ ] **S534** — Review the permission check, subagents, and providers as attack surfaces, and fix or record every finding.

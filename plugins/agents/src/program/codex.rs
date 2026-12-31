@@ -336,13 +336,23 @@ impl Codex {
         step.with_news(ProgramNews::Done(self.answer.take()))
     }
 
+    /// `command` as the line that does the same from the folder of the agent, when it runs
+    /// in `folder`.
+    fn line(&self, command: &str, folder: Option<String>) -> String {
+        let line = without_shell(command);
+        match folder.filter(|folder| !folder.is_empty() && Path::new(folder) != self.cwd) {
+            Some(folder) => format!("cd {}; {line}", quoted(&folder)),
+            None => line,
+        }
+    }
+
     /// It asks something, as the request `id`.
     fn asks(&mut self, method: &str, id: &Value, params: &Value, step: ProgramStep) -> ProgramStep {
         let text = |name: &str| params[name].as_str().map(str::to_owned);
         let mut kind = Kind::Decision;
         let wants = match method {
             "item/commandExecution/requestApproval" => match text("command") {
-                Some(command) => ProgramWants::Run(without_shell(&command)),
+                Some(command) => ProgramWants::Run(self.line(&command, text("cwd"))),
                 None => ProgramWants::Use {
                     tool: "the network".to_owned(),
                     input: params["networkApprovalContext"]["host"]
@@ -484,15 +494,31 @@ fn answered(id: &Value, result: Value) -> String {
     json!({ "id": id, "result": result }).to_string()
 }
 
-/// A command without the shell that it is run by: `/bin/bash -lc 'ls -a'` is `ls -a`.
+/// `text` as one word of a line.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// Where a shell is one of the computer's own.
+const SHELLS_AT: [&str; 5] = [
+    "",
+    "/bin",
+    "/usr/bin",
+    "/usr/local/bin",
+    "/opt/homebrew/bin",
+];
+
+/// A command without the shell that it is run by: `/bin/bash -lc 'ls -a'` is `ls -a`. A shell
+/// at any other place could be another program, so that one stays.
 fn without_shell(command: &str) -> String {
     let inner = ["-lc ", "-c "].iter().find_map(|flag| {
         let (shell, rest) = command.split_once(flag)?;
         let shell = shell.trim();
-        let is_shell = !shell.contains(char::is_whitespace)
-            && ["sh", "bash", "zsh"]
-                .iter()
-                .any(|name| shell == *name || shell.ends_with(&format!("/{name}")));
+        let (folder, name) = shell.rsplit_once('/').unwrap_or(("", shell));
+        // One in `/` has the same empty folder as one that is only named.
+        let is_shell = ["sh", "bash", "zsh"].contains(&name)
+            && SHELLS_AT.contains(&folder)
+            && !shell.starts_with(&format!("/{name}"));
         is_shell.then_some(rest)
     });
     let Some(inner) = inner else {
