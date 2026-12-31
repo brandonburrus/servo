@@ -16,6 +16,7 @@ import { BeganCard } from "./Began";
 import { Picture, Shots, StoredPicture } from "./Attached";
 import { FullOutputDialog } from "./FullOutputDialog";
 import { FixCard } from "./FixCard";
+import { PlanNote } from "./PlanCard";
 import { FlowNote } from "./FlowRun";
 import { Icon, Ui, WorkIcon } from "./icons";
 import { SaidText } from "./Mention";
@@ -424,6 +425,7 @@ export const RowView = memo(
       }
       case "note":
         if (block.workflow) return <FlowNote at={at} block={block} />;
+        if (block.plan) return <PlanNote at={at} block={block} />;
         return <Note text={block.text} order={block.order} />;
       default: return <Note text={block.text} order={block.order} />;
     }

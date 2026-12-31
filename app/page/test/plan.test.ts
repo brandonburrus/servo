@@ -1,0 +1,99 @@
+import { describe, expect, test } from "vitest";
+import type { Conversation } from "../src/model/conversation";
+import { isWhole, planLine, tasksIn, wordsOf } from "../src/model/review";
+import { type Reply, SERVO, World, linesOf, until } from "./world";
+
+test("an answer says what was written for its fields", () => {
+  const goal = {
+    id: "goal", label: "Run", says: "At most ${cost}{check}.", with_notes: null,
+    more: { label: "", title: "", fields: [{ id: "cost", label: "Cost", value: "10" }, { id: "check", label: "Check", value: "", said: ", until {} passes" }] },
+  };
+  expect(wordsOf(goal, false).says).toBe("At most $10.");
+  expect(wordsOf(goal, true, { cost: "2", check: "a $& b" }).says).toBe("At most $2, until a $& b passes.");
+  expect(wordsOf({ id: "ok", label: "Approve", says: "Now", with_notes: { label: "With notes", says: "First the notes" } }, true)).toEqual({ label: "With notes", says: "First the notes" });
+});
+
+test("a line about a plan is told apart from what it is about", () => {
+  expect(planLine("Changed plan Move it  1 new, 1 removed\nBecause")).toEqual({ head: "Changed plan", about: "Move it", rest: "1 new, 1 removed", below: "Because" });
+  expect(planLine("Plan approved with notes")).toMatchObject({ head: "Plan approved with notes", about: "" });
+  expect(planLine("Plan mode: Creating a plan")).toMatchObject({ head: "Plan mode:", about: "Creating a plan" });
+  expect(planLine("Planted trees")).toMatchObject({ head: "", about: "Planted trees" });
+});
+
+test("a plan that this version can't show whole approves nothing", () => {
+  expect(isWhole({ tabs: [{ name: "Plan", parts: [{ type: "markdown", text: "" }, { type: "rule" }] }] })).toBe(true);
+  expect(isWhole({ tabs: [{ name: "Plan", parts: [{ type: "unknown" }] }] })).toBe(false);
+});
+
+const WRITE = `cat > "$SESSION/plan/1/plan.md" <<'END'
+---
+title: Greet in two languages
+tasks:
+  - Write the greeting
+  - Translate it
+---
+
+It says hello, as in the [notes](notes.md).
+END
+echo Later > "$SESSION/plan/1/notes.md"; plan propose`;
+const notesOf = (it: Conversation) => linesOf(it).filter((line) => /^(Changed plan|Plan) /.test(line));
+
+/** The app's state against a real \`servo rpc\`. */
+describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
+  const begun = async (world: World) => {
+    const desk = await world.desk();
+    const it = desk.newConversation(await desk.add(world.project));
+    desk.shows(it);
+    it.run("plan", "Greet people");
+    await until("the plan opens by itself", () => it.isReviewing && !!it.review);
+    return { desk, it };
+  };
+  const PLANS: Reply[] = [{ run: [WRITE] }, { text: "Read it, please." }];
+
+  test("is put aside with its notes, approved with them, and followed to its end", () =>
+    World.with([...PLANS, { run: ["plan done 1"] }, { run: ["plan done 2"] }, { text: "It greets." }], "all", async (world) => {
+      const { it } = await begun(world);
+      const { review } = it;
+      expect([review!.tabs.map((tab) => tab.name), tasksIn(it.plan!.tasks!).map((one) => one.words)]).toEqual([["Plan", "Tasks", "notes.md"], ["Write the greeting", "Translate it"]]);
+      expect(it.asks).toEqual([]);
+      review!.write("Say it politely");
+      it.settlesPlan(null);
+      expect(it.isReviewing).toBe(false);
+      await until("it waits no more", () => !it.review && !it.isWorking);
+      expect(it.plan!.state).toBe("waiting");
+      it.write("typed meanwhile");
+      it.opensPlan();
+      await until("it is there again", () => it.isReviewing && !!it.review);
+      expect([it.review!.notes, it.draft]).toEqual(["Say it politely", "typed meanwhile"]);
+      it.settlesPlan(it.review!.answers[0]!);
+      await until("it is completed", () => notesOf(it).some((line) => line.startsWith("Plan completed")));
+      expect([it.plan, it.review, it.isReviewing]).toEqual([null, null, false]);
+      expect(world.requests().at(-1)).toContain("Say it politely");
+    }));
+
+  test("needs notes to be sent back, and is canceled", () =>
+    World.with(PLANS, "all", async (world) => {
+      const { it } = await begun(world);
+      const answer = (id: string) => it.review!.answers.find((one) => one.id === id)!;
+      it.settlesPlan(answer("send_back"));
+      expect([it.review!.wants, it.isReviewing]).toEqual([true, true]);
+      it.settlesPlan(answer("cancel"));
+      await until("it is gone", () => !it.review && !it.plan);
+      expect(notesOf(it).at(-1)).toContain("canceled");
+    }));
+
+  test("is handed off to a session that begins with it", () =>
+    World.with([...PLANS, { to: "Greet in two languages", text: "I begin." }], "all", async (world) => {
+      const { desk, it } = await begun(world);
+      let next: Conversation | null = null;
+      desk.shown = (to) => {
+        next = to;
+        desk.shows(to);
+      };
+      it.settlesPlan(it.review!.answers.find((one) => one.id === "hand_off")!);
+      await until("the other session works", () => !!next && linesOf(next).some((line) => line.startsWith("reply:")));
+      expect(next!.session).not.toBe(it.session);
+      await until("it has the plan", () => next!.plan?.state === "working");
+      expect(it.plan).toBeNull();
+    }));
+});

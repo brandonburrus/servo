@@ -13,6 +13,7 @@ import "./design/inspector.css";
 import "./design/browser.css";
 import "./design/widgets.css";
 import "./design/automate.css";
+import "./design/plan.css";
 import type { WebHost } from "./host/web";
 import { Keeper } from "./model/browser/keeper";
 import { Desk } from "./model/desk";

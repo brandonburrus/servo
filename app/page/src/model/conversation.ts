@@ -23,6 +23,7 @@ import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
 import { Merging } from "./merging";
 import { type PullMark, type Pulls, PullsView, isPending } from "./pulls";
+import { Review } from "./review";
 import { orderOf } from "./rows";
 import { Problem } from "./server";
 import { Slash } from "./slash";
@@ -50,6 +51,9 @@ export type Stage =
   | { is: "needs"; need: Servo.Need }
   /** Its host is gone without a word. */
   | { is: "crashed"; problem: Problem | null };
+
+type Reviewed = Servo.BlockCommon & Servo.QuestionBlock;
+const isReview = (it: Servo.Block): it is Reviewed & { kind: "question" } => it.kind === "question" && !!it.page?.review;
 
 /** What a message sent during a turn does. */
 export type Way = "steer" | "queue";
@@ -114,6 +118,14 @@ export class Conversation extends Store {
   /** How far the owner is in questions that have several steps, and what they typed to answer one that they closed. */
   private steps = new Map<Servo.QuestionId, Steps>();
   private typed = new Map<Servo.QuestionId, string>();
+  /** The plan that is written, waits, or is worked on. */
+  plan: Servo.PlanFacts | null = null;
+  isPlanOpen = false;
+  /** The plan that waits for the owner's answer, and whether they are reading it. */
+  review: Review | null = null;
+  isReviewing = false;
+  /** Whether the owner asked for the next one, which then opens over what they typed too. */
+  private wantsReview = false;
   queue: Servo.QueuedInput[] = [];
   unsent: Servo.UnsentInput[] = [];
   /** The newest turn, when it failed and nothing has happened since. */
@@ -245,7 +257,7 @@ export class Conversation extends Store {
   /** Where a new session works, as the owner or a command wants it. */
   private worktree: Servo.WorktreeChoice | null = null;
   /** What a plugin opens it for, when one does. */
-  private purpose: Pick<Servo.NewSession, "purpose" | "read_only" | "only_command"> = {};
+  private purpose: Pick<Servo.NewSession, "purpose" | "read_only" | "only_command" | "handed_off_from"> = {};
   /** The branch of the pull request that it was started from, until Servo has written that down. */
   fromPull: string | null = null;
   /** The branch that its worktree starts from, when that is not the one its folder is on. */
@@ -285,8 +297,11 @@ export class Conversation extends Store {
   }
 
   /** Have it opened for what the plugin that asked for it says. */
-  isFor({ purpose, read_only, only_command }: Servo.NewSession) {
-    this.purpose = { ...(purpose ? { purpose } : {}), ...(read_only ? { read_only } : {}), ...(only_command ? { only_command } : {}) };
+  isFor({ purpose, read_only, only_command, handed_off_from, model, effort, mode }: Servo.NewSession) {
+    this.purpose = {
+      ...(purpose ? { purpose } : {}), ...(read_only ? { read_only } : {}), ...(only_command ? { only_command } : {}), ...(handed_off_from ? { handed_off_from } : {}),
+    };
+    this.chosen = { ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}) };
   }
 
   /** The conversation of an agent, which is only read. */
@@ -447,7 +462,7 @@ export class Conversation extends Store {
       if (it instanceof Problem) {
         this.comes(false);
         this.fail(it);
-      } else this.show(it.blocks, !!it.older, it.waiting);
+      } else this.show(it.blocks, !!it.older, it.waiting, it.plan);
     });
   }
 
@@ -458,8 +473,9 @@ export class Conversation extends Store {
     this.changed();
   }
 
-  private show(blocks: Servo.Block[], older: boolean, waiting?: Servo.Block[]) {
+  private show(blocks: Servo.Block[], older: boolean, waiting?: Servo.Block[], plan?: Servo.PlanFacts | null) {
     blocks.forEach(this.arrives);
+    this.plan = plan ?? null;
     this.transcript.show(blocks, older, waiting);
     this.isLoaded = true;
     this.isComing = false;
@@ -473,7 +489,10 @@ export class Conversation extends Store {
       this.transcript.lastBlock((it) =>
         it.kind === "command" && it.call_id === call ? it : undefined,
       );
-    this.sorts(this.transcript.waiting.flatMap((it) => askOf(it, ran) ?? []));
+    const { waiting } = this.transcript;
+    const reviewed = waiting.findLast(isReview);
+    this.sorts(waiting.flatMap((it) => (isReview(it) ? [] : (askOf(it, ran) ?? []))));
+    this.reviews(reviewed);
     const { asks } = this;
     if (asks.length && asks[0]!.order !== this.widgets.held?.order) this.widgets.lets();
     this.failed =
@@ -483,6 +502,65 @@ export class Conversation extends Store {
             if (["turn_end", "note", "warning", "hook"].includes(it.kind)) return undefined;
             return it.kind === "failure" ? failedBy(it, order) : null;
           }) ?? null);
+    this.changed();
+  }
+
+  /** Take the plan that waits by now. It opens by itself, unless that would cover what the owner types. */
+  private reviews(block: Reviewed | undefined) {
+    const was = this.review;
+    if (was?.question === block?.question_id) return;
+    this.review = block ? new Review(block.page!.about, block.page!.review!, block.question_id) : null;
+    this.isReviewing = !!block && (this.wantsReview || !this.draft.trim());
+    if (block) this.wantsReview = false;
+    // Somebody else answered it, or it is not asked any more.
+    if (was && !was.isOver && was.unsaved) this.write([this.draft, was.unsaved].filter(Boolean).join("\n\n"), "undone");
+  }
+  /** Show the plan. One that was put aside is asked about again, and one that is worked on has a page. */
+  opensPlan() {
+    if (this.review && !this.review.isOver) this.isReviewing = true;
+    else if (this.plan) {
+      this.wantsReview = this.plan.state === "waiting";
+      void this.slash.run("plan");
+    }
+    this.changed();
+  }
+  /** A picture that a plan shows. It is read from the copy that Servo made for the review. */
+  async readsBeside(tabs: Servo.ReviewTab[], name: string): Promise<Servo.FileContent> {
+    const [found] = tabs.flatMap((tab) => tab.parts).filter((it) => it.type === "picture" && it.name === name) as Servo.ReviewPartPicture[];
+    const at = found?.path.lastIndexOf("/") ?? -1;
+    if (at < 1) throw new Problem("No part of the plan has this name");
+    const { root } = await this.server.ask("folders.open", { path: found!.path.slice(0, at) });
+    return this.server.ask("files.read", { root, path: found!.path.slice(at + 1) });
+  }
+  foldsPlan() {
+    this.isPlanOpen = !this.isPlanOpen;
+    this.changed();
+  }
+  /** Answer the plan with the choice `answer`, or put it aside with the notes that there are. */
+  settlesPlan(answer: Servo.ReviewChoice | null) {
+    const { review } = this;
+    if (!review || review.isBusy) return;
+    if (answer?.needs_notes && !review.isNoted) return review.asksForNotes();
+    if (!this.handle) return review.fails("Servo is starting again");
+    review.waits();
+    if (!answer) this.leavesPlan(review);
+    this.server.callIn(this.handle, "answer", { question_id: review.question!, reply: { reviewed: review.reply(answer?.id ?? null) } }, (it) => {
+      if (it instanceof Problem) {
+        // Somebody else was first, and the plan says so by going.
+        if (it.code === "invalid") return;
+        review.isOver = false;
+        review.fails(it.message);
+        if (!answer) this.fail(it);
+        return;
+      }
+      this.leavesPlan(review);
+      const then = /^\/(\S+)\s*(.*)$/su.exec(answer?.then ?? "");
+      if (then) this.run(then[1]!, then[2]!);
+    });
+  }
+  private leavesPlan(review: Review) {
+    review.isOver = true;
+    if (this.review === review) this.isReviewing = false;
     this.changed();
   }
 
@@ -716,7 +794,7 @@ export class Conversation extends Store {
           this.queue = it.queue ?? [];
           this.unsent = it.unsent ?? [];
           this.shown(this.queue.map((one) => one.id));
-          this.show(it.blocks, !!it.older, it.waiting);
+          this.show(it.blocks, !!it.older, it.waiting, it.plan);
           this.refresh();
         }
         done();
@@ -825,6 +903,7 @@ export class Conversation extends Store {
     this.activity = null;
     this.asks = [];
     this.waitsLater = [];
+    this.reviews(undefined);
     this.takesBack();
     this.queue = [];
     this.slash.drop();
@@ -864,7 +943,7 @@ export class Conversation extends Store {
     // Servo stores no session without a message, so this one would be gone.
     if (this.isBlank) return;
     if (this.browser?.isUsed) return;
-    if (this.asks.length || this.waitsLater.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
+    if (this.asks.length || this.waitsLater.length || this.review || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
     this.server.call("sessions.close", { handle }, () => {});
@@ -905,6 +984,11 @@ export class Conversation extends Store {
       case "view.removed":
         this.transcript.remove((params as Servo.ViewRemoved).id);
         return this.read();
+      case "view.plan": {
+        const plan = params as Servo.PlanFacts;
+        this.plan = ["planning", "waiting", "working"].includes(plan.state ?? "") ? plan : null;
+        return this.changed();
+      }
       case "view.queue": {
         const waiting = params as Servo.ViewQueue;
         this.queue = waiting.queue ?? [];
@@ -1634,6 +1718,11 @@ export class Conversation extends Store {
     if (this.notice && this.notice !== notice && this.notice.code !== "warning") throw this.notice;
   }
 
+  /** Send what a command has the session begin with. Only `typed` is in the owner's words. */
+  begins({ text, typed = "" }: Servo.FirstMessage) {
+    void this.post(text, this.usualWay, this.noneYet(), typed);
+  }
+
   /** Send `text`. The conversation shows `line` until Servo shows it. */
   private post(text: string, way: Way, own: Attachments, line?: string, marks: Mark[] = [], id = `tauri-${crypto.randomUUID()}`) {
     if (!this.slash.said?.isWorking) this.slash.hush();
@@ -1643,11 +1732,11 @@ export class Conversation extends Store {
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
-    const letter: Letter = { id, text, way, attached, marks, ...(line ? { line, own } : {}) };
+    const letter: Letter = { id, text, way, attached, marks, ...(line === undefined ? {} : { line, own }) };
     this.outbox.push(letter);
     this.desk.sends(this, true);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
-    this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: [...attached.of(text), ...loadFor(marks).pictures.map((it) => pictureOf(it.name, it.data))], waits }];
+    this.sending = [...this.sending, { id: letter.id, text: line || (line === undefined ? text : text.split("\n", 1)[0]!), files: [...attached.of(text), ...loadFor(marks).pictures.map((it) => pictureOf(it.name, it.data))], waits }];
     this.changed();
     return this.pump();
   }
@@ -1698,7 +1787,7 @@ export class Conversation extends Store {
         const load = await this.upload(handle, letter);
         // Servo began anew while files were read, and gave the handle to another session.
         if (!load || this.handle !== handle) continue;
-        await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...(letter.line ? { typed: letter.line } : {}), ...load });
+        await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...(letter.line === undefined ? {} : { typed: letter.line }), ...load });
         this.sent.set(letter.id, letter);
         this.outbox.shift();
       }
@@ -1733,7 +1822,7 @@ export class Conversation extends Store {
   /** What was sent and may still be taken back, by the ID of its message. */
   private sent = new Map<string, Letter>();
   /** What the owner typed for a message that waits, as far as this app sent it. */
-  typedForWaiting = ({ id, text }: Servo.QueuedInput): string => this.sent.get(id)?.line ?? text;
+  typedForWaiting = ({ id, text }: Servo.QueuedInput): string => this.sent.get(id)?.line || text;
   /** What a message that waits names. */
   namedByWaiting({ id, text, excerpts = [] }: Servo.QueuedInput): Said[] {
     return saidIn(text, this.sent.get(id)?.attached.of(text) ?? [], { files: excerpts });
@@ -1782,7 +1871,7 @@ export class Conversation extends Store {
     // Nobody typed it, so it does not go into the field. Its button is there again.
     if (this.requests.has(id)) return this.forgets(id);
     this.browser?.marks.back(marks);
-    this.comesBack(line ?? (marks.length ? split(text).text : text), own ?? attached);
+    this.comesBack(line || (marks.length ? split(text).text : text), own ?? attached);
   }
   private comesBack(text: string, own: Attachments) {
     this.wrote(this.attachments.before(this.draft, text, own));

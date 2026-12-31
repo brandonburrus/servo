@@ -26,6 +26,9 @@ import { FlowButton } from "./FlowRun";
 import { FromAutomation } from "./FromAutomation";
 import { AttachedRow } from "./Attached";
 import { HandoffCard } from "./Began";
+import { PlanCard, PlanReady } from "./PlanCard";
+import { PlanPage, PlanReview } from "./PlanReview";
+import { useLight } from "./App";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -38,6 +41,7 @@ import { Grow } from "./Parts";
 import { type Reader, reader } from "./reader";
 import { FixKey } from "./Start";
 import { Message, RowView, Told, wholes } from "./Rows";
+import type { SheetOf } from "../model/slash";
 import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
@@ -64,6 +68,12 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
 
   const need = home.stage.is === "needs" ? home.stage.need : null;
   const homeWidgets = useStore(home.widgets);
+  const slash = useStore(home.slash);
+  const isLight = useLight();
+  const page = slash.sheets.findLast((it) => it.is === "page" && it.content.type === "review") as SheetOf<"page"> | undefined;
+  const review = home.isReviewing ? home.review : null;
+  const isRead = !!(page || review);
+  const waitsForPlan = !!home.review || home.plan?.state === "waiting";
   const ask = need ? null : (home.asks[0] ?? homeWidgets.held);
   const crash = home.stage.is === "crashed" ? (home.stage.problem ?? new Problem("This session stopped without a word")) : null;
 
@@ -72,8 +82,12 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
   const isQuiet = !!(need || ask);
   const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
+  const plan = waitsForPlan ? <PlanReady at={home} /> : home.plan?.state === "working" ? <PlanCard at={home} plan={home.plan} /> : null;
   return (
     <>
+      {review ? <PlanReview key={review.question} at={home} it={review} isLight={isLight} /> : page && <PlanPage key={page.key} at={home} page={page} isLight={isLight} />}
+      {/* It stays as it is behind the plan, so that it is where it was after it. */}
+      <div className={isRead ? "behind" : ""} style={{ display: "contents" }} inert={isRead}>
       {over.length > 0 && (
         <div className="wgtop"><div className="col" style={{ margin: "0 auto" }}><WidgetLines at={at} places={["top", "below_title"]} side="up1" isQuiet={isQuiet} /></div></div>
       )}
@@ -94,10 +108,10 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           <div className="pills"><FlowButton at={home} place={place} /></div>
           <AgentsButton at={home} place={place} />
           {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
-          <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
+          <Grow show={isQuiet || home.waitsLater.length > 0 || !!plan} className="card">
             {need ? <NeedCard at={home} need={need} />
             : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />
-            : home.waitsLater.length > 0 && <LaterCard at={home} all={home.waitsLater} />}
+            : home.waitsLater.length > 0 ? <LaterCard at={home} all={home.waitsLater} /> : plan}
           </Grow>
           <NoticesOffer at={desk.notices} />
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
@@ -119,11 +133,12 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
             </div>
           )}
           <SaidLine at={home} />
-          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} />
+          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} hasPlan={waitsForPlan && !at.inside} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
         </div>
+      </div>
       </div>
       {home.fixes && <FixKey at={home} server={desk.server} />}
       <Tip />
@@ -340,8 +355,8 @@ function useSince(at: Conversation): { newest: number; time: string } | null {
   return since;
 }
 
-function Box({ at, desk, place, offers, isAsking }: {
-  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean;
+function Box({ at, desk, place, offers, isAsking, hasPlan }: {
+  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean; hasPlan: boolean;
 }) {
   const field = useRef<FieldHandle>(null);
   const lit = useRef<HTMLSpanElement>(null);
@@ -409,6 +424,7 @@ function Box({ at, desk, place, offers, isAsking }: {
   const hint =
     answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
     : at.inside ? `Message ${spelled(at.title ?? "the agent")}`
+    : hasPlan ? "Ask about the plan"
     : at.isBlank ? Words.opener(hour.getHours(), hour.getDay() % 6 === 0, pick)
     : Words.nudge(isWorking, pick);
   const stops = isWorking && !isAsking && isEmpty;

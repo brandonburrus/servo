@@ -17,6 +17,8 @@ export const OpenLink = createContext<(url: string) => void>(() => {});
 const NONE: number[] = [];
 const Names = createContext<Named & { id: string }>({ links: new Map(), notes: [], id: "" });
 const InLink = createContext(false);
+/** What a link inside of what is shown does, such as one to another part of a plan. */
+export const Inward = createContext<(link: string) => (() => void) | null>(() => null);
 /** Whether a fence can still be open: that of the last part of a text that is still written. */
 const Unended = createContext(false);
 /** Where the pictures of a file of the project come from. A reply has none. */
@@ -325,7 +327,7 @@ function Grid({ table }: { table: Table }) {
   );
 }
 
-function Code({ code, name, first }: { code: string; name: string | null | undefined; first?: number | undefined }) {
+export function Code({ code, name, first }: { code: string; name: string | null | undefined; first?: number | undefined }) {
   const lines = useMemo(() => colored(spelled(code), name), [code, name]);
   const [isDone, copy] = useCopy(() => code);
   const isOpen = useContext(Unended);
@@ -347,6 +349,12 @@ function Code({ code, name, first }: { code: string; name: string | null | undef
     </div>
   );
 }
+
+/** One line of Markdown among other words. What would be a list or a title is only its words. */
+export const Line = memo(function Line({ text }: { text: string }) {
+  const [only, ...rest] = useMemo(() => parse(text).children, [text]);
+  return only?.type === "paragraph" && !rest.length ? <Spans of={only.children} /> : spelled(text);
+});
 
 const Spans = ({ of }: { of: PhrasingContent[] }) => of.map((it, at) => <Span key={at} it={it} />);
 
@@ -384,6 +392,8 @@ function Link({ to, text, children }: { to: string; text: string; children: Reac
   const openLink = useContext(OpenLink);
   const isInside = useContext(InLink);
   const url = destination(to);
+  const inward = useContext(Inward)(to);
+  if (inward && !isInside) return <InLink.Provider value><button type="button" className="a" onClick={inward}>{children}</button></InLink.Provider>;
   if (!url || isInside) return children;
   return (
     <InLink.Provider value>
