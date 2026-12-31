@@ -183,7 +183,7 @@ async fn a_changed_plan_holds_the_project_until_it_is_answered() {
     );
 
     world.owner(Owner::Answers("keep", "ignored"));
-    track.ask().unwrap();
+    track.ask().await.unwrap();
     world.settles().await;
     assert!(!world.is_held());
     assert_eq!(world.only_told().text, words::KEPT);
@@ -335,10 +335,10 @@ async fn it_all_stays_when_the_process_ends() {
     assert_eq!(world.facts().state, PlanState::Waiting);
     // It waits also when nobody is there.
     world.owner(Owner::IsAway);
-    world.track().ask().unwrap();
+    world.track().ask().await.unwrap();
     world.settles().await;
     world.owner(Owner::Answers("approve", ""));
-    world.track().ask().unwrap();
+    world.track().ask().await.unwrap();
     world.settles().await;
     assert_eq!(review(&world).notes, "Think of me");
     // The process ended before the model read the answer.

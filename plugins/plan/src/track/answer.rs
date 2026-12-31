@@ -1,6 +1,7 @@
 //! What the owner is asked about a plan, and what their answer does.
 
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use servo_agent_sdk::protocol::{PlanAnswered, PlanState};
@@ -10,11 +11,11 @@ use servo_agent_sdk::{
 };
 
 use super::keep::Owed;
-use super::{Said, Track};
+use super::{Model, Said, Track};
 use crate::ID;
 use crate::folder::{self, session_dir};
 use crate::plan::{self, Answered, Copy, Plan};
-use crate::review::{self, APPROVE, CANCEL, GOAL, KEEP, SEND_BACK};
+use crate::review::{self, APPROVE, CANCEL, GOAL, HAND_OFF, KEEP, Offers, SEND_BACK};
 use crate::words::{self, Whole};
 
 /// How much of the model's window a plan may take, at about four bytes a token.
@@ -92,7 +93,7 @@ impl Track {
         let says = says.ok_or("there is no plan any more")?;
         let head = if approved { "Changed plan" } else { "Plan" };
         self.say(PlanNote::Proposed, &format!("{head} {says}"));
-        self.ask()?;
+        self.ask().await?;
         session.tell_owner(OwnerNews::PlanNeedsYou);
         Ok(match approved {
             true => words::CHANGE_PROPOSED,
@@ -104,32 +105,51 @@ impl Track {
     // Asking.
 
     /// Put what waits for the owner in front of them, again if they put it off.
-    pub(crate) fn ask(self: &Arc<Self>) -> Said<()> {
+    ///
+    /// An answer can lead to asking again, so it says by itself that it can be sent.
+    pub(crate) fn ask(self: &Arc<Self>) -> Pin<Box<dyn Future<Output = Said<()>> + Send + '_>> {
+        Box::pin(self.asks())
+    }
+
+    async fn asks(self: &Arc<Self>) -> Said<()> {
         let session = self.session()?;
-        let (request, asks) = match self.waits()? {
+        let offers = Offers {
+            goal: self.goal_offer(),
+            hand: self.hand_offer(&session).await,
+        };
+        let models = offers.hand.as_ref().map(|hand| hand.models.clone());
+        let (request, asks) = match self.waits(&offers)? {
             Asks::Leave(why) => (leaving(&why), None),
             Asks::Review(request, number) => (request, Some(number)),
         };
         let track = Arc::clone(self);
         self.put(&session, request, move |reply| async move {
             match asks {
-                Some(number) => track.reviewed(number, reply).await,
+                Some(number) => {
+                    let models = models.unwrap_or_default();
+                    track.reviewed(number, reply, &offers, &models).await;
+                }
                 None => track.left(reply).await,
             }
         });
         Ok(())
     }
 
-    fn waits(&self) -> Said<Asks> {
+    fn waits(&self, offers: &Offers) -> Said<Asks> {
         let home = self.home()?;
-        let goal = self.goal_offer();
         let state = self.state();
         let plan = state.plan().ok_or("there is no plan")?;
         if let Some(why) = &plan.leave {
             return Ok(Asks::Leave(why.clone()));
         }
         let copy = plan.proposed.as_ref().ok_or("no plan waits")?;
-        let review = review::of_proposed(&home, plan, &state.kept.notes, goal.as_ref())?;
+        let review = review::of_proposed(
+            &home,
+            plan,
+            &state.kept.notes,
+            offers,
+            state.problem.as_deref(),
+        )?;
         let labels = review.answers.iter().map(|answer| answer.label.clone());
         let labels: Vec<String> = labels.collect();
         let title = match plan.approved {
@@ -241,12 +261,18 @@ impl Track {
         // The plan that waits is what the owner is asked next.
         self.tell(self.keeps_planning().to_owned(), None, !waits);
         if waits {
-            let _ = self.ask();
+            let _ = self.ask().await;
         }
     }
 
     /// The owner closed or answered the review of copy `number`.
-    async fn reviewed(self: &Arc<Self>, number: u32, reply: QuestionReply) {
+    async fn reviewed(
+        self: &Arc<Self>,
+        number: u32,
+        reply: QuestionReply,
+        offers: &Offers,
+        models: &[Model],
+    ) {
         let reply = match reply {
             QuestionReply::Reviewed(reply) => reply,
             // From a surface that shows no review.
@@ -255,7 +281,7 @@ impl Track {
                     .state()
                     .plan()
                     .is_some_and(|plan| plan.approved.is_some());
-                let answers = review::answers(changed, self.goal_offer().as_ref());
+                let answers = review::answers(changed, true, offers);
                 let answer = answers
                     .iter()
                     .find(|answer| choices.contains(&answer.label));
@@ -295,6 +321,10 @@ impl Track {
                 Ok(goal) => self.approve(&notes, Some(goal)).await,
                 Err(problem) => Err(problem),
             },
+            Some(HAND_OFF) => {
+                self.hand(number, &notes, &reply.given, models);
+                return;
+            }
             Some(SEND_BACK) => self.send_back(&notes).await,
             Some(KEEP) => self.keep_old().await,
             Some(CANCEL) => {
@@ -398,7 +428,7 @@ impl Track {
     }
 
     /// Whether a text of `bytes` leaves the model enough of its window.
-    async fn fits(&self, bytes: usize) -> bool {
+    pub(super) async fn fits(&self, bytes: usize) -> bool {
         let Ok(session) = self.session() else {
             return true;
         };

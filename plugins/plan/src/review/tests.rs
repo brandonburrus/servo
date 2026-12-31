@@ -28,7 +28,7 @@ fn blocks_that_changed_are_marked_between_those_that_stay() {
 
 #[test]
 fn an_answer_says_what_becomes_of_the_notes() {
-    let first = answers(false, None);
+    let first = answers(false, true, &Offers::default());
     let label = |at: usize, noted| first[at].words(noted, &[]);
     assert_eq!(label(0, true).0, "Approve with notes");
     assert_eq!(label(0, false).1, "Servo starts with the first task.");
@@ -37,5 +37,5 @@ fn an_answer_says_what_becomes_of_the_notes() {
         "Servo stops here and waits for you. Your notes are not sent."
     );
     assert!(first[1].needs_notes);
-    assert_eq!(answers(true, None)[2].id, KEEP);
+    assert_eq!(answers(true, true, &Offers::default())[2].id, KEEP);
 }

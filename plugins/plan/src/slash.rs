@@ -11,6 +11,7 @@ use servo_agent_sdk::{
 
 use crate::review;
 use crate::settings::ID;
+use crate::track::HAND_OFF;
 use crate::track::{Hub, Said, Track};
 
 const SUMMARY: &str = "Have Servo plan with you before it changes anything.";
@@ -104,8 +105,10 @@ impl PlanSlash {
         let track = self.0.track(&ctx);
         let state = track.facts().map(|facts| facts.state);
         match (args, state) {
+            // The review has this run.
+            (HAND_OFF, _) => track.hand_off(services, session).await?,
             ("cancel", _) => track.cancel().await?,
-            ("", Some(PlanState::Waiting)) => track.ask()?,
+            ("", Some(PlanState::Waiting)) => track.ask().await?,
             ("", Some(PlanState::Working)) => return show(&track, services).await,
             ("", Some(_)) => {
                 track.joined();

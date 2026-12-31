@@ -490,6 +490,11 @@ impl HookChain {
         self.inner.state.set_session_dir(dir);
     }
 
+    /// Tell it too where the session is whose work a new one goes on with.
+    pub fn set_handed_off_dir(&self, dir: Option<PathBuf>) {
+        self.inner.state.set_handed_off_dir(dir);
+    }
+
     /// Have the processes plugins start run as the session's commands do.
     pub(crate) fn set_confinement(&self, shell: &crate::Shell) {
         let (executor, env) = shell.confinement();

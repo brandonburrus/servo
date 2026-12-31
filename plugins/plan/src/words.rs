@@ -47,7 +47,7 @@ pub(crate) fn counted(count: usize, thing: &str) -> String {
 }
 
 /// `items` in a sentence, the last one after `last`.
-fn joined(items: &[String], last: &str) -> String {
+pub(crate) fn joined(items: &[String], last: &str) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -170,6 +170,38 @@ pub(crate) fn approved(notes: &str, whole: &Whole<'_>) -> String {
     format!(
         "{start}\n{MARK} The permissions are as before.\n{STAYS}\n\n{}",
         whole.says()
+    )
+}
+
+/// The first message of a session that got the plan from another one, with the `files` that came
+/// with it. The text of the plan is the model's, and the notes are the owner's.
+pub(crate) fn handed(notes: &str, files: &[&str], whole: &Whole<'_>) -> String {
+    let start = "The user approved this plan in another session and handed it to you. You can't \
+                 see that session, and the plan was written so that you don't need it.";
+    let notes = match notes.trim() {
+        "" => String::new(),
+        notes => format!(" Their notes:\n{}\n{FOLLOW}", quoted(notes)),
+    };
+    let folder = folder(1);
+    let here = match files {
+        [] => format!("It is plan 1 here, and its file is {folder}/plan.md."),
+        files => format!(
+            "It is plan 1 here. Its files are in {folder}: {}. Read those that the plan links to \
+             before you start.",
+            files.join(", ")
+        ),
+    };
+    format!(
+        "{start}{notes}\n{here}\n{MARK} The permissions decide as always.\n{STAYS}\n\n{}",
+        whole.says()
+    )
+}
+
+/// What the session reads that handed plan `id` off.
+pub(crate) fn handed_away(id: u32) -> String {
+    format!(
+        "The user approved plan {id} and handed it to a new session, which works on it in this \
+         folder. Don't start on it here. Plan mode is off."
     )
 }
 

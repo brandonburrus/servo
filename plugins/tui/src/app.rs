@@ -1643,6 +1643,8 @@ pub(crate) struct App {
     pub(crate) input: Input,
     /// What vim editing carries from field to field, when it is on.
     pub(crate) hands: Option<Hands>,
+    /// The slash command that the answer to a question has run, once that is given.
+    pub(crate) after_answer: Option<String>,
     pub(crate) history: History,
     /// The workspace of the session being shown, as the title row shows it.
     ///
@@ -1936,6 +1938,7 @@ impl App {
             conversation: Conversation::new(model),
             input: Input::default(),
             hands: None,
+            after_answer: None,
             history,
             cwd: cwd(),
             branch: branch(),
@@ -4277,7 +4280,9 @@ impl App {
         match review.key(keymap, key, settled) {
             Came::Stay | Came::Sent(_) => Action::None,
             Came::Open(path) => Action::OpenPicture(path),
-            Came::Later(reply) | Came::Answered(reply) => {
+            Came::Later(reply) => self.resolve_question(QuestionReply::Reviewed(reply)),
+            Came::Answered(reply) => {
+                self.after_answer = reply.answer.as_deref().and_then(|id| review.then(id));
                 self.resolve_question(QuestionReply::Reviewed(reply))
             }
         }

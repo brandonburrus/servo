@@ -244,6 +244,12 @@ impl SessionRef for Fake {
 
 #[async_trait]
 impl SessionOps for Fake {
+    async fn models(&self, _refresh: bool) -> Result<ModelOffers> {
+        self.offers
+            .clone()
+            .ok_or_else(|| Error::Other("this session offers no models".into()))
+    }
+
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Other("this session starts no children".into()))
     }
@@ -403,12 +409,6 @@ impl SessionDriver for Fake {
         }
         let (provider, model) = spec.split_once('/').unwrap_or(("fake", spec));
         Ok(ModelInfo::new(provider, model, "fake"))
-    }
-
-    async fn models(&self, _refresh: bool) -> Result<ModelOffers> {
-        self.offers
-            .clone()
-            .ok_or_else(|| Error::Other("this session offers no models".into()))
     }
 
     async fn reload(&self) -> Result<ReloadReport> {

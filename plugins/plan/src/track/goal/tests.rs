@@ -5,6 +5,7 @@ use servo_agent_sdk::{GoalLimits, GoalPlans, PlanGoals, ServiceHandle, TurnReaso
 
 use super::*;
 use crate::goal::ForGoals;
+use crate::review::Offers;
 use crate::settings::ModelStarts;
 use crate::testing::{Owner, World};
 
@@ -193,7 +194,11 @@ fn the_owner_reads_what_it_will_do() {
         limits: GoalLimits::new(Some("5.00".to_owned()), "50"),
         replaces: false,
     };
-    let answers = crate::review::answers(false, Some(&offer));
+    let offers = |offer: GoalOffer| Offers {
+        goal: Some(offer),
+        hand: None,
+    };
+    let answers = crate::review::answers(false, true, &offers(offer.clone()));
     let labels: Vec<_> = answers.iter().map(|answer| answer.label.as_str()).collect();
     assert_eq!(
         labels,
@@ -214,12 +219,15 @@ fn the_owner_reads_what_it_will_do() {
             .ends_with("50 turns, and until your check passes.")
     );
     // One that was carried out for a while goes on as it did.
-    assert_eq!(crate::review::answers(true, Some(&offer)).len(), 3);
+    assert_eq!(
+        crate::review::answers(true, true, &offers(offer.clone())).len(),
+        3
+    );
     let offer = GoalOffer {
         limits: GoalLimits::new(None, "50"),
         replaces: true,
     };
-    let answers = crate::review::answers(false, Some(&offer));
+    let answers = crate::review::answers(false, true, &offers(offer.clone()));
     assert!(
         answers[1]
             .says

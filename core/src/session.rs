@@ -6652,6 +6652,10 @@ fn chain_for(settings: &SessionSettings, shell: &Shell, emitter: Emitter) -> Hoo
             .with_depth(settings.depth),
     );
     chain.set_session_dir(settings.session_dir.clone());
+    // The sessions are beside each other.
+    let from = settings.handed_off_from.as_ref();
+    let all = settings.session_dir.as_ref().and_then(|dir| dir.parent());
+    chain.set_handed_off_dir(from.zip(all).map(|(from, all)| all.join(from.as_str())));
     chain.set_confinement(shell);
     chain
 }

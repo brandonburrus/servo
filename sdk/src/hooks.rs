@@ -288,6 +288,12 @@ impl SessionState {
         *lock(&self.cells.session_dir) = dir;
     }
 
+    /// Say which folder the session has whose work a new one goes on with.
+    #[cfg(any(feature = "host", test))]
+    pub fn set_handed_off_dir(&self, dir: Option<PathBuf>) {
+        *lock(&self.cells.handed_off_dir) = dir;
+    }
+
     /// Say what the processes a plugin starts through [`SessionCtx::spawn`] run in: the
     /// executor of the session's commands, and the environment those have.
     ///
@@ -447,6 +453,18 @@ impl SessionCtx {
     #[must_use]
     pub fn plugin_dir(&self) -> Option<PathBuf> {
         lock(&self.state.session_dir)
+            .as_ref()
+            .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
+    }
+
+    /// Where this plugin kept the state of the session that handed its work off to this one.
+    ///
+    /// Only until this session is resumed, so a plugin takes what it needs as soon as it hears
+    /// of the session. The other one can still run, so nothing there may be changed that it
+    /// writes itself.
+    #[must_use]
+    pub fn handed_off_dir(&self) -> Option<PathBuf> {
+        lock(&self.state.handed_off_dir)
             .as_ref()
             .map(|dir| dir.join(PLUGIN_STATE_DIR).join(&self.plugin))
     }
@@ -690,6 +708,7 @@ struct StateMap {
     runner: Mutex<Option<Runner>>,
     /// The session's own directory, from which each plugin's is named.
     session_dir: Mutex<Option<PathBuf>>,
+    handed_off_dir: Mutex<Option<PathBuf>>,
     /// What the processes a plugin starts run in.
     confinement: Mutex<Option<Confinement>>,
     /// Where a plugin's warnings go.

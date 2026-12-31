@@ -7,7 +7,7 @@ use std::sync::Arc;
 use servo_agent_sdk::handoff::{starts_agent, starts_workflow};
 use servo_agent_sdk::{
     Completion, CreateOpts, EndReason, Error, FrontendServices as _, HelpEntry, Input, ModelOffers,
-    PickItem, ReasoningEffort, Result, SessionHandle, Warning, joined,
+    PermissionMode, PickItem, ReasoningEffort, Result, SessionHandle, Warning, joined,
 };
 use tokio::sync::oneshot;
 
@@ -172,26 +172,41 @@ impl Shared {
             let _opening = super::Raised::new(&self.opening);
             self.host.sessions().create(opts).await?
         };
-        // One that may do more than this session did is no place to go on.
         let next = Arc::clone(&opened.session);
-        if next.permissions().await.map(|report| report.mode).ok() != Some(mode)
-            && let Err(error) = next.set_permission_mode(mode).await
-        {
-            let _ = self.host.sessions().close(next, EndReason::Error).await;
-            return Err(error);
-        }
+        self.in_mode(&next, mode).await?;
         let machine = self.app().machine.clone();
         let (input, refused) = read_named(input, &mentions, &*next, machine.as_deref());
         for warning in &refused {
             self.warn(warning);
         }
         self.shows_next(opened).await;
-        let input = input.typed_as(typed.words).with_keyed(typed.keyed.clone());
+        self.hands(input.typed_as(typed.words).with_keyed(typed.keyed.clone()));
+        Ok(Sent::Done)
+    }
+
+    /// Have `next`, which was just opened, be in `mode`. It is closed when it can't, since one
+    /// that may do more than this session did is no place to go on.
+    pub(super) async fn in_mode(
+        &self,
+        next: &Arc<dyn SessionHandle>,
+        mode: PermissionMode,
+    ) -> Result<()> {
+        if next.permissions().await.map(|report| report.mode).ok() != Some(mode)
+            && let Err(error) = next.set_permission_mode(mode).await
+        {
+            let sessions = self.host.sessions();
+            let _ = sessions.close(Arc::clone(next), EndReason::Error).await;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Hold `input` for the session that was opened, as its first message.
+    pub(super) fn hands(&self, input: Input) {
         *self
             .handed
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(input);
-        Ok(Sent::Done)
     }
 
     /// The first message of the session that a handoff opened.

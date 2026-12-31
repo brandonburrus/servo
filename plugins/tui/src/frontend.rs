@@ -1314,6 +1314,10 @@ impl Attended<'_> {
                         hint: "the question is no longer pending; answer the prompt that is on screen",
                     }
                 });
+                let then = self.shared.app().after_answer.take();
+                if let Some(line) = then {
+                    self.run_slash(line);
+                }
                 self.dirty = true;
             }
             Action::ResolvePermission(id, answer) => {

@@ -206,6 +206,10 @@ pub struct ReviewChoice {
     /// What can be said about it first, which `Tab` opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<ReviewMore>,
+    /// A line with a slash command that the surface runs once it gave this answer, for what
+    /// takes a surface, such as opening a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<String>,
 }
 
 /// The words of a [`ReviewChoice`].
@@ -241,6 +245,7 @@ impl ReviewChoice {
     with_fields!(
         with_needs_notes => needs_notes: bool,
         with_more => more: Option<ReviewMore>,
+        with_then => then: Option<String>,
     );
 
     /// Its label and what it does, with notes or without, and with `given` for its fields.
@@ -254,6 +259,8 @@ impl ReviewChoice {
         for field in self.more.iter().flat_map(|more| &more.fields) {
             let given = given.iter().find(|(id, _)| *id == field.id);
             let value = given.map_or(&field.value, |(_, value)| value).trim();
+            // What stands apart in a list, such as a model and its effort.
+            let value = &value.replace("  ", ", ");
             let becomes = match (&field.said, value.is_empty()) {
                 (_, true) => String::new(),
                 (Some(said), false) => said.replace("{}", value),

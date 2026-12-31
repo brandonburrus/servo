@@ -2,6 +2,7 @@
 
 mod answer;
 mod goal;
+mod hand;
 mod keep;
 mod remind;
 mod work;
@@ -24,6 +25,7 @@ use crate::plan::Plan;
 use crate::settings::ModelStarts;
 use crate::{review, words};
 
+pub(crate) use hand::{HAND_OFF, Model};
 use keep::{Keeping, Kept};
 pub(crate) use remind::Told;
 
@@ -45,6 +47,8 @@ enum Pin {
     Command,
     /// It goes with a message of the owner.
     Message,
+    /// The same, when it has a plan that another session handed over.
+    Plan,
 }
 
 #[derive(Default)]
@@ -56,6 +60,12 @@ pub(crate) struct State {
     /// What the owner is asked, while the question is up.
     question: Option<AbortHandle>,
     pin: Option<Pin>,
+    /// Whether the plan came with the session, which the log doesn't say yet.
+    arrived: bool,
+    /// The model that the owner chose for the session that gets the plan, and its effort.
+    chosen: Option<hand::Model>,
+    /// Why the plan could not be handed off, for the review.
+    problem: Option<String>,
     /// Whether what is owed to the model was handed to the session.
     handed: bool,
     /// How many requests this turn has sent since a task was marked.
@@ -462,7 +472,7 @@ impl Track {
                 plan.leave = Some(words::line(why, 500));
             }
         });
-        self.ask()?;
+        self.ask().await?;
         self.show();
         Ok(words::ASKED.to_owned())
     }
@@ -493,10 +503,15 @@ fn highest(plans: &std::path::Path) -> u32 {
 
 /// What runs already and can go on changing files.
 async fn still_writing(session: &dyn SessionOps) -> Vec<String> {
+    running(session, false).await
+}
+
+/// What works beside the session's own turn. With `all` also what only reads.
+async fn running(session: &dyn SessionOps, all: bool) -> Vec<String> {
     let agents = session.agents().await.unwrap_or_default();
     let agents = agents.into_iter().filter(|agent| {
         let works = matches!(agent.state, AgentState::Queued | AgentState::Running);
-        works && !agent.read_only
+        works && (all || !agent.read_only)
     });
     let mut names: Vec<String> = agents.map(|agent| format!("agent {}", agent.id)).collect();
     let others = session.background().map(|jobs| jobs.entries());

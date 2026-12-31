@@ -31,7 +31,9 @@ use crate::manager::{
 };
 use crate::page_actions::OpenPage;
 use crate::protocol::GithubState;
-use crate::protocol::{NoticeKind, PickItem, QuestionReview, ReasoningEffort, SessionId};
+use crate::protocol::{
+    NoticeKind, PermissionMode, PickItem, QuestionReview, ReasoningEffort, SessionId,
+};
 use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
 use crate::snippet::SnippetReader;
@@ -124,9 +126,49 @@ pub struct NewSession {
     /// The session whose `/handoff` wrote its first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handed_off_from: Option<SessionId>,
+    /// The model it starts on, as `provider/model`, and otherwise the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The permission mode it starts in. A session that can't have it isn't opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<PermissionMode>,
+    /// What is sent to it once it is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<FirstMessage>,
+}
+
+/// The first message of a session that a command opens.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FirstMessage {
+    pub text: String,
+    /// The part of it that the owner wrote. The rest is not taken for their word.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub typed: String,
+}
+
+impl FirstMessage {
+    #[must_use]
+    pub fn new(text: impl Into<String>, typed: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            typed: typed.into(),
+        }
+    }
 }
 
 impl NewSession {
+    with_fields!(
+        with_handed_off_from => handed_off_from: Option<SessionId>,
+        with_model => model: Option<String>,
+        with_effort => effort: Option<String>,
+        with_mode => mode: Option<PermissionMode>,
+        with_first => first: Option<FirstMessage>,
+    );
+
     /// The same session, working in `cwd`.
     #[must_use]
     pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {

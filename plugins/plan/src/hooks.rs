@@ -33,7 +33,9 @@ impl TurnStartHook for Own {
     }
 
     async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
-        self.0.track(ctx).turn_started(&input.turn);
+        let track = self.0.track(ctx);
+        track.see_if_taken().await;
+        track.turn_started(&input.turn);
         Ok(TurnStartAnswer::Continue)
     }
 }
@@ -58,6 +60,7 @@ impl UserMessageHook for Own {
             return Ok(UserMessageAnswer::unchanged());
         }
         let track = self.0.track(ctx);
+        track.see_if_taken().await;
         let Some(told) = track.heard() else {
             return Ok(UserMessageAnswer::unchanged());
         };

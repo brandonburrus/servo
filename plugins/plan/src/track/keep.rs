@@ -9,13 +9,14 @@ use servo_agent_sdk::SessionCtx;
 use servo_agent_sdk::helpers::files;
 use tokio::sync::watch;
 
-use super::{Goals, State, Track, lock};
+use super::hand::{self, Handing};
+use super::{Goals, Pin, State, Track, lock};
 use crate::plan::Plan;
 
 /// The file in the plugin's folder of the session.
-const FILE: &str = "plan.json";
+pub(super) const FILE: &str = "plan.json";
 /// The most bytes that are read of it.
-const MOST: u64 = 32 * 1024 * 1024;
+pub(super) const MOST: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +34,9 @@ pub(crate) struct Kept {
     /// The owner's answer, until the model has read it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) owed: Option<Owed>,
+    /// The plan that the owner handed off, which the new session looks for here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) handing: Option<Handing>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,11 +58,21 @@ pub(super) struct Keeping {
 
 impl Track {
     pub(super) fn load(ctx: SessionCtx, goals: Goals) -> Self {
-        let (kept, stuck) = match ctx.plugin_dir() {
-            Some(home) => read_or_move(&ctx, &home.join(FILE)),
-            None => (Kept::default(), false),
+        let home = ctx.plugin_dir();
+        let from = ctx.handed_off_dir();
+        let is_new = home.as_ref().is_some_and(|home| !home.join(FILE).exists());
+        let from = from.filter(|_| is_new);
+        let taken = from
+            .as_ref()
+            .zip(home.as_ref())
+            .and_then(|(from, home)| hand::take(&ctx, from, home));
+        let (kept, stuck) = match (&taken, &home) {
+            (Some(taken), _) => (taken.kept.clone(), false),
+            (None, Some(home)) => read_or_move(&ctx, &home.join(FILE)),
+            (None, None) => (Kept::default(), false),
         };
-        let says = (!stuck && kept == Kept::default())
+        // It is written down that nothing came along, so that it isn't looked for again.
+        let says = (from.is_none() && !stuck && kept == Kept::default())
             .then(|| serde_json::to_vec(&kept).ok())
             .flatten();
         let mut state = State {
@@ -66,14 +80,25 @@ impl Track {
             ..State::default()
         };
         state.shown = state.plan().map(Plan::facts);
-        Self {
+        if let Some(taken) = taken {
+            state.pin = Some(Pin::Plan);
+            state.arrived = true;
+            // The log has nothing of it yet.
+            state.shown = None;
+            state.saying.push(taken.says);
+        }
+        let track = Self {
             ctx,
             state: Mutex::new(state),
             changed: watch::Sender::new(0),
             keeping: Mutex::new(Keeping { stuck, says }),
             one: tokio::sync::Mutex::default(),
             goals,
+        };
+        if from.is_some() {
+            track.update(|_| ());
         }
+        track
     }
 
     /// Change what is known, and keep it.

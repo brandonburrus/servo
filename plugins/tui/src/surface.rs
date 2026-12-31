@@ -1092,7 +1092,17 @@ impl Shared {
                 opts.read_only = new.read_only;
                 opts.only_command = new.only_command;
                 opts.handed_off_from = new.handed_off_from;
-                sessions.create(opts).await?
+                opts.model = new.model;
+                let effort = new.effort.map(servo_agent_sdk::ReasoningEffort::parse);
+                opts.open.effort = effort.transpose()?;
+                let opened = sessions.create(opts).await?;
+                if let Some(mode) = new.mode {
+                    self.in_mode(&opened.session, mode).await?;
+                }
+                if let Some(first) = new.first {
+                    self.hands(servo_agent_sdk::Input::new(first.text).typed_as(first.typed));
+                }
+                opened
             }
             SwitchTo::Aside(aside) => {
                 drop(opening);

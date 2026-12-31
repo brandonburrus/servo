@@ -11,6 +11,7 @@ use servo_agent_sdk::protocol::{
 use crate::folder::{File, Kind};
 use crate::plan::{self, Copy, Plan};
 use crate::tasks::Tasks;
+use crate::track::Model;
 use crate::words::{self, without_title};
 
 /// The most bytes of a text file that are shown.
@@ -18,6 +19,7 @@ const SHOWN: usize = 64 * 1024;
 
 /// The ids of the answers.
 pub(crate) const APPROVE: &str = "approve";
+pub(crate) const HAND_OFF: &str = "hand_off";
 pub(crate) const GOAL: &str = "goal";
 pub(crate) const SEND_BACK: &str = "send_back";
 pub(crate) const CANCEL: &str = "cancel";
@@ -41,6 +43,56 @@ pub(crate) struct GoalOffer {
 pub(crate) const CHECK: &str = "check";
 pub(crate) const COST: &str = "cost";
 pub(crate) const TURNS: &str = "turns";
+
+/// What the owner can be offered about a session that gets the plan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HandOffer {
+    /// The one of this session first.
+    pub(crate) models: Vec<Model>,
+    /// What runs in this session, and stays there.
+    pub(crate) stays: Vec<String>,
+}
+
+/// What can be done with an approved plan beside starting on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Offers {
+    pub(crate) goal: Option<GoalOffer>,
+    pub(crate) hand: Option<HandOffer>,
+}
+
+/// The id of the model that gets the plan.
+pub(crate) const MODEL: &str = "model";
+
+fn hand_off(offer: &HandOffer, files: bool) -> ReviewChoice {
+    let files = if files { ", its files" } else { "" };
+    let mut ends = String::new();
+    if !offer.models.is_empty() {
+        ends.push_str(" It runs on {model}.");
+    }
+    if !offer.stays.is_empty() {
+        let stays = words::joined(&offer.stays, "and");
+        ends.push_str(&format!(" It can't see {stays}, which stay in this one."));
+    }
+    let label = "Approve and hand off";
+    let says = format!("A new session starts with the plan{files}, and nothing else.{ends}");
+    let noted = format!(
+        "A new session starts with the plan{files}, and your notes, and nothing else.{ends}"
+    );
+    let labels: Vec<String> = offer.models.iter().map(|it| it.label.clone()).collect();
+    let more = labels.first().map(|first| {
+        let field = ReviewField::new(MODEL, "Model", first.clone()).with_choices(labels.clone());
+        ReviewMore::new(
+            "Model",
+            "Hand off to a new session",
+            "Which model works on it?",
+            vec![field],
+        )
+    });
+    ReviewChoice::new(HAND_OFF, label, says)
+        .once_noted(label, noted)
+        .with_more(more)
+        .with_then(Some(format!("/plan {}", crate::track::HAND_OFF)))
+}
 
 fn as_goal(offer: &GoalOffer) -> ReviewChoice {
     let mut says = match offer.limits.cost {
@@ -68,7 +120,7 @@ fn as_goal(offer: &GoalOffer) -> ReviewChoice {
 
 /// The answers to a plan. `changed` says that one was approved before, and then it goes on as it
 /// was carried out so far.
-pub(crate) fn answers(changed: bool, goal: Option<&GoalOffer>) -> Vec<ReviewChoice> {
+pub(crate) fn answers(changed: bool, files: bool, offers: &Offers) -> Vec<ReviewChoice> {
     let (starts, noted, again) = match changed {
         true => (
             "Servo goes on with the changed plan.",
@@ -95,7 +147,10 @@ pub(crate) fn answers(changed: bool, goal: Option<&GoalOffer>) -> Vec<ReviewChoi
     };
     let mut answers =
         vec![ReviewChoice::new(APPROVE, "Approve", starts).once_noted("Approve with notes", noted)];
-    answers.extend(goal.filter(|_| !changed).map(as_goal));
+    if !changed {
+        answers.extend(offers.hand.as_ref().map(|offer| hand_off(offer, files)));
+        answers.extend(offers.goal.as_ref().map(as_goal));
+    }
     answers.extend([
         ReviewChoice::new(
             SEND_BACK,
@@ -115,7 +170,8 @@ pub(crate) fn of_proposed(
     home: &Path,
     plan: &Plan,
     notes: &str,
-    goal: Option<&GoalOffer>,
+    offers: &Offers,
+    problem: Option<&str>,
 ) -> Result<QuestionReview, String> {
     let copy = plan.proposed.as_ref().ok_or("no plan waits")?;
     let draft = plan::read(home, plan.id, copy.number)?;
@@ -131,6 +187,9 @@ pub(crate) fn of_proposed(
         _ => changes(new, removed),
     };
     let mut about = Vec::new();
+    if let Some(problem) = problem {
+        about.push(said("It was not handed off", problem));
+    }
     if let Some((_, notes)) = before
         .as_ref()
         .filter(|(_, notes)| !notes.trim().is_empty())
@@ -162,7 +221,11 @@ pub(crate) fn of_proposed(
     Ok(QuestionReview::new(tabs, HINT)
         .with_notes(notes.to_owned())
         .with_wanted(WANTED.to_owned())
-        .with_answers(answers(plan.approved.is_some(), goal)))
+        .with_answers(answers(
+            plan.approved.is_some(),
+            !copy.files.is_empty(),
+            offers,
+        )))
 }
 
 /// An approved plan and how far it is, on the tab of its tasks.

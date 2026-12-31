@@ -44,7 +44,7 @@ use crate::own_model::Own;
 use crate::past::Past;
 use crate::permissions::{Permissions, Surroundings, files_to_give};
 use crate::plugins::RedactionBoundary;
-use crate::session::{Identity, LineHost, Session};
+use crate::session::{Identity, LineHost, OffersAsked, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
 use crate::store::SessionStore;
 use crate::title::chosen_title;
@@ -1954,6 +1954,18 @@ impl SessionOps for Lineage {
         own.ask(question, &self.emitter, &redaction).await
     }
 
+    async fn models(&self, refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+        let providers = self.hosting.own_providers()?.providers;
+        // Asked for something else than this conversation, so its size counts for nothing.
+        let asked = OffersAsked {
+            current: self.model(),
+            efforts: Default::default(),
+            conversation_tokens: 0,
+            refresh,
+        };
+        providers.offers(asked).await
+    }
+
     async fn plugin_settings(
         &self,
         plugin: &str,
@@ -2106,6 +2118,10 @@ macro_rules! session_of_lineage {
 
             fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
                 self.lineage.log_event(plugin, kind, data)
+            }
+
+            async fn models(&self, refresh: bool) -> Result<servo_agent_sdk::ModelOffers> {
+                self.lineage.models(refresh).await
             }
 
             async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>> {

@@ -9,10 +9,12 @@ use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::protocol::{CommandFacts, CommandNews, PlanAnswered, PlanFacts, PlanState};
 use servo_agent_sdk::{
-    ChildSpec, ContextEdit, ContextEntry, ContextInfo, Error, ExecutorInfo, HoldRequest,
-    NoticeKind, OwnerNews, ProcessExecutor, ProjectHold, QuestionReply, QuestionRequest, Result,
-    ReviewReply, SessionCtx, SessionId, SessionOps, SessionRef, Spawned, Told as Message, TurnId,
-    TurnReason,
+    AgentInfo, ChildSpec, CommandDoc, ContextEdit, ContextEntry, ContextInfo, Error, EventStream,
+    ExecutorInfo, FrontendServices, HoldRequest, Input, ModelInfo, ModelOffers, NoticeKind,
+    OfferedModel, OffersState, OwnerNews, PermissionReport, PickItem, ProcessExecutor, ProjectHold,
+    ProviderOffers, QuestionReply, QuestionRequest, Result, ReviewReply, SessionCtx, SessionDriver,
+    SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, SwitchTo,
+    Switched, Told as Message, TurnId, TurnOutcome, TurnReason,
 };
 
 use crate::settings::ModelStarts;
@@ -41,6 +43,7 @@ pub(crate) struct Session {
     pub(crate) sandboxed: AtomicBool,
     pub(crate) context: Mutex<ContextInfo>,
     pub(crate) depth: u8,
+    id: SessionId,
     ctx: OnceLock<SessionCtx>,
     pub(crate) dir: PathBuf,
     cwd: PathBuf,
@@ -48,7 +51,11 @@ pub(crate) struct Session {
 
 impl SessionRef for Session {
     fn id(&self) -> SessionId {
-        SessionId::from("ses_1")
+        self.id.clone()
+    }
+
+    fn model(&self) -> String {
+        "anthropic/opus".to_owned()
     }
 
     fn depth(&self) -> u8 {
@@ -76,6 +83,29 @@ impl SessionOps for Session {
 
     fn plugin_ctx(&self, _plugin: &str) -> Option<SessionCtx> {
         self.ctx.get().cloned()
+    }
+
+    async fn models(&self, _refresh: bool) -> Result<ModelOffers> {
+        let model = |id: &str, called: &str, featured| {
+            let mut model = OfferedModel::new(id);
+            model.display_name = Some(called.to_owned());
+            model.effort = Some("high".to_owned());
+            model.featured = featured;
+            model
+        };
+        let provider = |name: &str, models| ProviderOffers::new(name, OffersState::Listed, models);
+        let others = vec![model("gpt", "GPT", true)];
+        let own = vec![
+            model("opus", "Opus", true),
+            model("haiku", "Haiku", false),
+            model("fable", "Fable", true),
+        ];
+        let providers = vec![provider("openai", others), provider("anthropic", own)];
+        Ok(ModelOffers::new("anthropic/opus", providers))
+    }
+
+    async fn agents(&self) -> Result<Vec<AgentInfo>> {
+        Ok(Vec::new())
     }
 
     async fn hold_project(&self, request: HoldRequest) -> Result<ProjectHold> {
@@ -142,6 +172,88 @@ impl SessionOps for Session {
     }
 }
 
+#[async_trait]
+impl SessionDriver for Session {
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(Error::Invalid("not here".to_owned()))
+    }
+
+    async fn send(&self, _input: Input) -> Result<TurnId> {
+        Err(Error::Invalid("not here".to_owned()))
+    }
+
+    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+        Err(Error::Invalid("not here".to_owned()))
+    }
+
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        Ok(SessionSnapshot::default())
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        Err(Error::Invalid("no turn".to_owned()))
+    }
+
+    async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+        Err(Error::Invalid("not here".to_owned()))
+    }
+
+    async fn permissions(&self) -> Result<PermissionReport> {
+        Ok(PermissionReport::default())
+    }
+}
+
+/// A surface that writes down which session it is to open.
+#[derive(Default)]
+pub(crate) struct Screen {
+    pub(crate) opened: Mutex<Vec<SwitchTo>>,
+    /// Why it can't open one.
+    pub(crate) refuses: Option<&'static str>,
+}
+
+#[async_trait]
+impl FrontendServices for Screen {
+    fn print(&self, _: &str) {}
+
+    fn notice(&self, _: NoticeKind, _: &str) {}
+
+    fn done(&self) {}
+
+    fn submit(&self, _: String) -> Result<()> {
+        Ok(())
+    }
+
+    async fn ask(&self, _: &str) -> Result<String> {
+        Ok(String::new())
+    }
+
+    async fn pick(&self, _: &str, _: Vec<PickItem>) -> Result<Option<usize>> {
+        Ok(None)
+    }
+
+    fn sessions(&self) -> Arc<dyn Sessions> {
+        unreachable!("nothing asks for the sessions")
+    }
+
+    async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {
+        if let Some(why) = self.refuses {
+            return Err(Error::Invalid(why.to_owned()));
+        }
+        self.opened.lock().unwrap().push(to);
+        Ok(Switched::new(SessionId::from("ses_2")))
+    }
+
+    fn slash_docs(&self) -> Vec<CommandDoc> {
+        Vec::new()
+    }
+
+    fn quit(&self) {}
+}
+
 pub(crate) fn redact(text: &str) -> String {
     text.replace("sk-secret", "[redacted]")
 }
@@ -159,21 +271,32 @@ pub(crate) struct World {
 
 impl World {
     pub(crate) fn new() -> Self {
-        Self::at(tempfile::tempdir().expect("a folder"))
+        Self::at(tempfile::tempdir().expect("a folder"), "ses_1", None)
     }
 
     /// The same session in a new process, after one that was killed.
     pub(crate) fn again(self) -> Self {
-        Self::at(self.temp)
+        Self::at(self.temp, "ses_1", None)
     }
 
-    fn at(temp: tempfile::TempDir) -> Self {
+    /// The session that this one hands its work off to.
+    pub(crate) fn next(&self) -> Self {
+        let from = Some(self.session.dir.clone());
+        Self::at(tempfile::tempdir().expect("a folder"), "ses_2", from)
+    }
+
+    pub(crate) fn handle(&self) -> Arc<dyn SessionHandle> {
+        self.session.clone()
+    }
+
+    fn at(temp: tempfile::TempDir, id: &str, from: Option<PathBuf>) -> Self {
         let root = temp.path().canonicalize().expect("a path");
         let project = root.join("project");
         std::fs::create_dir_all(&project).expect("a folder");
         let dir = root.join("session");
         let state = SessionState::new();
         state.set_session_dir(Some(dir.clone()));
+        state.set_handed_off_dir(from);
         let env = vec![("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())];
         let info = ExecutorInfo::new(true, "test");
         state.set_confinement(Arc::new(ProcessExecutor::new("test", info)), env);
@@ -211,12 +334,13 @@ impl World {
             sandboxed: AtomicBool::new(true),
             context: Mutex::new(context),
             depth: 0,
+            id: SessionId::from(id),
             ctx: OnceLock::new(),
             dir,
             cwd: project.clone(),
         });
         state.set_session_handle(Some(session.clone()));
-        let ctx = state.ctx(&SessionId::from("ses_1"), &project, crate::ID);
+        let ctx = state.ctx(&SessionId::from(id), &project, crate::ID);
         let _ = session.ctx.set(ctx);
         Self {
             temp,

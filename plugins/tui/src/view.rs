@@ -7590,7 +7590,9 @@ enum PlanTone {
 /// What became of a plan: how it stands in the color of that, what it is about, and after two
 /// spaces what there is to say about it. The person's own notes are under it.
 fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: usize, ink: Ink) {
-    let safe = servo_agent_sdk::display_safe(text).replace("**", "").replace('`', "");
+    let safe = servo_agent_sdk::display_safe(text)
+        .replace("**", "")
+        .replace('`', "");
     let body = width.saturating_sub(MARK).max(1);
     let (first, below) = safe.split_once('\n').unwrap_or((&safe, ""));
     let (about, after) = match first.find("  ") {

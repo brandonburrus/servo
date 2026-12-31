@@ -193,6 +193,14 @@ impl SessionRef for Session {
 
 #[async_trait]
 impl SessionOps for Session {
+    async fn models(&self, _: bool) -> Result<ModelOffers> {
+        let mut offers = self.offers.lock().unwrap();
+        Ok(match offers.len() {
+            1 => offers[0].clone(),
+            _ => offers.pop_front().unwrap(),
+        })
+    }
+
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         self.fake.spawn(spec).await
     }
@@ -277,14 +285,6 @@ impl SessionDriver for Session {
         let earlier: Vec<Event> = earlier.cloned().collect();
         let at = earlier.len().saturating_sub(2);
         Ok(HistoryPage::new(earlier[at..].to_vec(), at > 0))
-    }
-
-    async fn models(&self, _: bool) -> Result<ModelOffers> {
-        let mut offers = self.offers.lock().unwrap();
-        Ok(match offers.len() {
-            1 => offers[0].clone(),
-            _ => offers.pop_front().unwrap(),
-        })
     }
 
     async fn apply_config(&self) -> Result<ConfigApplied> {

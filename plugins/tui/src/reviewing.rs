@@ -247,6 +247,12 @@ impl Review {
         }
     }
 
+    /// What the surface runs once `answer` was given.
+    pub(crate) fn then(&self, answer: &str) -> Option<String> {
+        let mut answers = self.review.answers.iter();
+        answers.find(|it| it.id == answer)?.then.clone()
+    }
+
     /// Take a key. One that ends the review does nothing until it is `settled`.
     pub(crate) fn key(&mut self, keymap: &Keymap, key: &KeyEvent, settled: bool) -> Came {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);

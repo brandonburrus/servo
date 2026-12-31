@@ -7,6 +7,7 @@ use servo_agent_sdk::{ContextEdit, TurnId, TurnReason};
 
 use super::{Pin, State, Track, Turn};
 use crate::ID;
+use crate::review::APPROVE;
 use crate::words;
 
 /// After how many requests of a turn without a mark the model is reminded.
@@ -92,6 +93,10 @@ impl Track {
     pub(crate) async fn requested(&self, messages: usize) {
         // The owner's message is in the conversation by now.
         self.say_what_waits();
+        if std::mem::take(&mut self.state().arrived) {
+            // Their notes on it are in the message, as their words.
+            self.answered(APPROVE, "");
+        }
         if self.state().handed {
             self.update(|state| {
                 state.kept.owed = None;
@@ -141,10 +146,14 @@ impl Track {
         };
         let entry = context.entries.iter().rev().find(|entry| match pin {
             Pin::Command => entry.role == "assistant" && entry.tool_calls,
-            Pin::Message => entry.role == "user",
+            Pin::Message | Pin::Plan => entry.role == "user",
         });
         if let Some(entry) = entry {
-            let edit = ContextEdit::pin_for(ID, vec![entry.id.clone()], words::PIN_MODE);
+            let says = match pin {
+                Pin::Plan => words::PIN_PLAN,
+                _ => words::PIN_MODE,
+            };
+            let edit = ContextEdit::pin_for(ID, vec![entry.id.clone()], says);
             // It is told either way.
             let _ = session.edit_context(edit).await;
         }
