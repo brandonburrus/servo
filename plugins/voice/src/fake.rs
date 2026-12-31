@@ -11,7 +11,7 @@ use axum::response::Response;
 use axum::routing::get;
 use serde_json::{Value, json};
 
-use crate::recognizer::Speech;
+use crate::recognizer::{PATH, Speech};
 
 #[derive(Clone, Default)]
 pub(crate) struct Program {
@@ -43,7 +43,7 @@ impl Program {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let app = Router::new()
-            .route("/speech", get(open))
+            .route(PATH, get(open))
             .with_state(self.clone());
         let loads = self.loads;
         if loads.is_zero() {
@@ -56,7 +56,8 @@ impl Program {
                 axum::serve(listener, app).await
             });
         }
-        Speech::at(format!("ws://{address}/speech"), language.map(Into::into))
+        // It listens in this process, so this is the program that has to own the port.
+        Speech::at(address.port(), std::process::id(), language.map(Into::into))
     }
 }
 

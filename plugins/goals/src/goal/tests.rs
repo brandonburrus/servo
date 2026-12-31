@@ -60,6 +60,7 @@ fn every_state_has_a_name() {
         (Stands::Working, "Working", true, false),
         (Stands::Waiting, "Waiting", true, false),
         (Stands::NeedsInput, "Needs input", false, false),
+        (Stands::AtLimit, "Needs input", false, false),
         (Stands::Paused, "Paused", false, false),
         (Stands::Met, "Met", false, true),
         (Stands::Ended, "Ended", false, true),

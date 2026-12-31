@@ -3,7 +3,9 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 use servo_agent_core::{BLOBS_DIR, LastReply, NewSession, SessionStore, SinkError, TuiConfig};
-use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
+use servo_agent_sdk::{
+    AgentWorkspace, CommandLevel, Error, Presentation, Reaped, StopKind, StoppedBy,
+};
 
 use crate::args::{Access, Fail, Task};
 use crate::assemble::store_prompt;
@@ -186,7 +188,7 @@ fn a_kind_the_model_is_declared_not_to_take_is_refused_naming_the_model_and_the_
 #[test]
 fn the_command_level_is_the_flag_or_the_setting_and_never_the_flag_default() {
     let configured = TuiConfig {
-        bash_verbosity: CommandLevel::Output,
+        shown: Presentation::default().with_commands(CommandLevel::Output),
         ..TuiConfig::default()
     };
     assert_eq!(
@@ -1678,7 +1680,7 @@ fn only_a_run_a_session_with_permissions_started_asks_it_for_them() {
 #[test]
 fn a_definition_decides_the_worktree_where_the_command_line_does_not() {
     let plain = ChildSpec::new("");
-    let working = ChildSpec::new("").with_worktree(true);
+    let working = ChildSpec::new("").with_workspace(AgentWorkspace::Own);
     let reading = ChildSpec::new("").with_read_only(true);
     let named = || WorktreeChoice::New(Some("fix".to_owned()));
     for (spec, choice, access, expected) in [

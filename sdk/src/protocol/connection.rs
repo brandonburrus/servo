@@ -28,6 +28,7 @@ use crate::auto_merge::{
 use crate::browser::{Browser, Sheet};
 use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::diagram::Diagram;
+use crate::error::ErrorEnvelope;
 use crate::frontend::{
     CommandActivity, CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot,
     PromptAdornmentSpan, SwitchTo, Switched,
@@ -68,7 +69,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;
@@ -2188,19 +2189,35 @@ impl State {
                 *kept = new;
             }
         }
-        take(&mut self.session, change.session);
-        take(&mut self.model, change.model);
-        take(&mut self.activity, change.activity);
-        take(&mut self.guard, change.guard);
-        take(&mut self.permissions, change.permissions);
-        take(&mut self.jobs, change.jobs);
-        take(&mut self.ports, change.ports);
-        take(&mut self.agents, change.agents);
-        take(&mut self.display, change.display);
-        take(&mut self.commands, change.commands);
-        take(&mut self.prompt, change.prompt);
-        take(&mut self.widgets, change.widgets);
-        take(&mut self.surfaces, change.surfaces);
+        // Whole, so that a new group does not compile until it is taken over.
+        let Self {
+            session,
+            model,
+            activity,
+            guard,
+            permissions,
+            jobs,
+            ports,
+            agents,
+            display,
+            commands,
+            prompt,
+            widgets,
+            surfaces,
+        } = change;
+        take(&mut self.session, session);
+        take(&mut self.model, model);
+        take(&mut self.activity, activity);
+        take(&mut self.guard, guard);
+        take(&mut self.permissions, permissions);
+        take(&mut self.jobs, jobs);
+        take(&mut self.ports, ports);
+        take(&mut self.agents, agents);
+        take(&mut self.display, display);
+        take(&mut self.commands, commands);
+        take(&mut self.prompt, prompt);
+        take(&mut self.widgets, widgets);
+        take(&mut self.surfaces, surfaces);
     }
 
     /// The groups that differ from what `told` holds, or `None` when none does.
@@ -2597,7 +2614,7 @@ pub struct Aside {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub error: Option<ErrorEnvelope>,
 }
 
 impl Aside {
@@ -2614,7 +2631,7 @@ impl Aside {
 
     with_fields!(
         with_text => text: Option<String>,
-        with_error => error: Option<String>,
+        with_error => error: Option<ErrorEnvelope>,
     );
 }
 

@@ -995,7 +995,7 @@ fn a_run_has_the_stricter_mode_and_nothing_that_was_allowed_before_it() {
         (All, All, All),
     ] {
         let permissions = restored(vec![chosen(sessions), remembered("git push")]);
-        permissions.hold_run(&run_in(runs));
+        permissions.hold_run(&run_in(runs), true);
         assert_eq!(permissions.policy().mode, holds);
         assert!(answers(&permissions).is_empty());
         let told = permissions.started_by().expect("a fact");
@@ -1018,7 +1018,7 @@ fn a_run_has_the_stricter_mode_and_nothing_that_was_allowed_before_it() {
 #[test]
 fn a_run_without_a_mode_of_its_own_leaves_the_sessions_as_it_is() {
     let permissions = restored(vec![remembered("git push")]);
-    permissions.hold_run(&RunTerms::default());
+    permissions.hold_run(&RunTerms::default(), true);
     assert_eq!(answers(&permissions), ["git push"]);
 }
 
@@ -1034,7 +1034,7 @@ fn a_run_that_was_cut_off_is_held_to_the_same_again() {
     };
     let permissions = restored(log());
     assert_eq!(permissions.policy().mode, PermissionMode::Manual);
-    permissions.hold_run(&run_in(PermissionMode::Manual));
+    permissions.hold_run(&run_in(PermissionMode::Manual), false);
     assert_eq!(
         answers(&permissions),
         ["npm install"],
@@ -1054,7 +1054,7 @@ fn a_run_that_was_cut_off_is_held_to_the_same_again() {
 #[test]
 fn the_owner_can_choose_another_mode_while_a_run_works() {
     let permissions = restored(vec![chosen(PermissionMode::All)]);
-    permissions.hold_run(&run_in(PermissionMode::Manual));
+    permissions.hold_run(&run_in(PermissionMode::Manual), true);
     permissions.choose(PermissionMode::All).expect("chosen");
     assert_eq!(permissions.policy().mode, PermissionMode::All);
 
@@ -1066,7 +1066,7 @@ fn the_owner_can_choose_another_mode_while_a_run_works() {
 fn what_is_forgotten_during_a_run_does_not_come_back_after_it() {
     for (pattern, left) in [(Some("git push"), vec!["ls"]), (None, vec![])] {
         let permissions = restored(vec![remembered("git push"), remembered("ls")]);
-        permissions.hold_run(&run_in(PermissionMode::Manual));
+        permissions.hold_run(&run_in(PermissionMode::Manual), true);
         let gone = permissions.forget(pattern).expect("forgotten");
         assert_eq!(gone, 2 - left.len());
         assert!(answers(&permissions).is_empty());
@@ -1086,4 +1086,47 @@ fn what_is_forgotten_during_a_run_does_not_come_back_after_it() {
         ]);
         assert_eq!(answers(&log), left);
     }
+}
+
+/// A session at work and one that reads its log again come to the same.
+#[test]
+fn a_log_gives_back_what_was_in_force() {
+    let git = || remembered("git push");
+    let answer = [PermissionPattern::command("git push")];
+    let live = restored(vec![git()]);
+    live.hold_run(&run_in(PermissionMode::Manual), true);
+    live.remember(&answer).expect("remembered");
+    assert_eq!(
+        answers(&live),
+        ["git push"],
+        "it was given again in the run"
+    );
+    let log = restored(vec![git(), started(PermissionMode::Manual), git()]);
+    assert_eq!(answers(&log), ["git push"]);
+    live.remember(&[PermissionPattern::command("ls")])
+        .expect("remembered");
+    assert_eq!(live.forget(Some("ls")).expect("forgotten"), 1);
+    assert_eq!(answers(&live), ["git push"]);
+    assert_eq!(live.forget(Some("git push")).expect("forgotten"), 1);
+    live.release_run();
+    assert!(answers(&live).is_empty());
+
+    // Another run that begins puts an end to one that was cut off.
+    let cut_off = vec![git(), started(PermissionMode::Manual)];
+    let live = restored(cut_off.clone());
+    live.hold_run(&run_in(PermissionMode::All), true);
+    let log = restored([cut_off, vec![started(PermissionMode::All)]].concat());
+    assert_eq!(live.policy().mode, log.policy().mode);
+    assert_eq!(live.policy().mode, PermissionMode::All);
+}
+
+#[test]
+fn an_answer_that_cannot_be_read_keeps_none_of_them() {
+    let permissions = restored(Vec::new());
+    let good = PermissionPattern::command("git push");
+    let bad = PermissionPattern::command("");
+    assert!(permissions.remember(&[good.clone(), bad.clone()]).is_err());
+    assert!(permissions.add_entries(&[good, bad]).is_err());
+    assert!(answers(&permissions).is_empty());
+    assert!(permissions.policy().commands.is_empty());
 }

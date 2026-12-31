@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use serde_json::json;
 use servo_agent_sdk::{
     BlobRef, BrowserRow, ChildSpec, ConfigApplied, ConfigScope, EventStream, ModelInfo, Page,
-    PageContent, ReloadReport, SecretsHandle, SessionDriver, SessionId, SessionOps, SessionRef,
-    SessionSnapshot, SettingChange, Sha256Hex, Sheet, Spawned, TurnId, TurnOutcome,
+    PageContent, Registering, ReloadReport, SecretsHandle, SessionDriver, SessionId, SessionOps,
+    SessionRef, SessionSnapshot, SettingChange, Sha256Hex, Sheet, Spawned, TurnId, TurnOutcome,
     host::SecretsSlot,
 };
 use tokio::sync::Notify;
@@ -209,14 +209,14 @@ impl SessionDriver for Session {
         let (hub, secrets) = (Arc::clone(&self.hub), self.secrets.clone());
         let starter = Arc::clone(&self.starter);
         let Some(turn) = self.turn.clone() else {
-            hub.set_up(next, secrets, starter);
+            hub.go_by(&hub.set_up(next, secrets, starter, Registering::Changed));
             let digest = Sha256Hex::new("0".repeat(64));
             let blob = BlobRef::new("blob");
             return Ok(ConfigApplied::Now(ReloadReport::new(digest, blob)));
         };
         tokio::spawn(async move {
             turn.notified().await;
-            hub.set_up(next, secrets, starter);
+            hub.go_by(&hub.set_up(next, secrets, starter, Registering::Changed));
         });
         Ok(ConfigApplied::AfterTurn)
     }
@@ -244,7 +244,12 @@ impl Desk {
     ) -> Self {
         let starter = Arc::new(starter);
         let hub = Arc::<Hub>::default();
-        let setup = hub.set_up(resolved, secrets.clone(), starter.clone());
+        let setup = hub.set_up(
+            resolved,
+            secrets.clone(),
+            starter.clone(),
+            Registering::Anew,
+        );
         let person = Arc::new(Person::default());
         let mut said = Said::with(Edits::default());
         said.person = Some(Arc::clone(&person));
@@ -273,7 +278,6 @@ impl Desk {
         let screen = Screen::new(
             Arc::clone(&self.setup),
             Arc::clone(&self.session.hub),
-            PathBuf::from("/work"),
             &self.said,
             self.session.clone(),
         );
@@ -733,7 +737,7 @@ async fn typed_changes_apply_to_the_session_at_once_and_leave_the_others_running
     let resolved = testing::resolved(&["one"]);
     let desk = Desk::new(resolved, Fake::serving());
     let one = desk.setup.connections.get("one").unwrap();
-    one.tools(std::path::Path::new("/work")).await.expect("up");
+    one.tools().await.expect("up");
     desk.then(testing::resolved(&["one", "two"]));
     let hub = Arc::clone(&desk.session.hub);
     let slash = crate::slash::McpSlash::new(Arc::clone(&desk.setup), Arc::clone(&hub));
@@ -748,15 +752,114 @@ async fn typed_changes_apply_to_the_session_at_once_and_leave_the_others_running
         printed.contains("The model can use it from the next message"),
         "{printed}"
     );
-    let latest = hub.latest().unwrap();
+    let latest = hub.used().unwrap();
     assert!(Arc::ptr_eq(&one, &latest.connections.get("one").unwrap()));
     assert_eq!(desk.starter.open(), 1);
 
     // A reload that nobody asked to keep anything starts them all again.
     let (secrets, starter) = (SecretsHandle::new(), desk.starter.clone());
-    let reloaded = hub.set_up(latest.resolved.clone(), secrets, starter);
+    let anew = Registering::Anew;
+    let reloaded = hub.set_up(latest.resolved.clone(), secrets, starter, anew);
+    // Until that reload has succeeded, the session is as it was.
+    assert!(Arc::ptr_eq(&latest, &hub.used().unwrap()));
+    assert_eq!(desk.starter.open(), 1);
+    hub.go_by(&reloaded);
+    eventually("the server is stopped", || async {
+        desk.starter.open() == 0
+    })
+    .await;
     assert!(!Arc::ptr_eq(
         &one,
         &reloaded.connections.get("one").unwrap()
     ));
+}
+
+/// A reload can register the plugin and then fail on something else.
+#[tokio::test(start_paused = true)]
+async fn a_registration_that_no_session_goes_by_changes_nothing() {
+    let resolved = testing::resolved(&["one"]);
+    let desk = Desk::new(resolved.clone(), Fake::serving());
+    let hub = Arc::clone(&desk.session.hub);
+    desk.setup
+        .connections
+        .get("one")
+        .unwrap()
+        .tools()
+        .await
+        .expect("up");
+    for registering in [Registering::Anew, Registering::Changed] {
+        let next = off(resolved.clone(), "one");
+        drop(hub.set_up(
+            next,
+            SecretsHandle::new(),
+            desk.starter.clone(),
+            registering,
+        ));
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        assert!(Arc::ptr_eq(&desk.setup, &hub.used().unwrap()));
+        assert_eq!(desk.starter.open(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_projects_server_does_not_outlive_what_it_was_confined_by() {
+    use servo_agent_sdk::{Confinement, ExecutorInfo, ProcessExecutor};
+    let held_by = |sandboxed| {
+        let info = ExecutorInfo::new(sandboxed, "for a test");
+        let executor = ProcessExecutor::new("box", info);
+        Some(Confinement::new(Arc::new(executor), Vec::new()))
+    };
+    let mut resolved = of_project(testing::resolved(&["one"]), true);
+    resolved.servers.get_mut("one").unwrap().outside = false;
+    let desk = Desk::new(resolved.clone(), Fake::serving());
+    let hub = Arc::clone(&desk.session.hub);
+    desk.setup
+        .connections
+        .set_cwd(std::path::Path::new("/repo"));
+    desk.setup.connections.confine(move || held_by(false));
+    let one = desk.setup.connections.get("one").unwrap();
+    one.tools().await.expect("up");
+    let changes = || {
+        let secrets = SecretsHandle::new();
+        let next = hub.set_up(
+            resolved.clone(),
+            secrets,
+            desk.starter.clone(),
+            Registering::Changed,
+        );
+        hub.go_by(&next);
+        next
+    };
+
+    let next = changes();
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    assert_eq!(desk.starter.open(), 1, "it runs in the same as before");
+
+    next.connections.confine(move || held_by(true));
+    changes();
+    eventually("it is stopped", || async { desk.starter.open() == 0 }).await;
+    one.tools().await.expect("up again");
+    assert_eq!(desk.starter.attempts(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_stops_while_the_page_is_up_is_started_again_once() {
+    let steps = [Step::Serve, Step::Serve, Step::Serve];
+    let desk = Desk::new(testing::resolved(&["db"]), Fake::scripted(steps));
+    let up = || async { desk.starter.open() == 1 && desk.person.state("db").ends_with("tools") };
+    desk.run(async {
+        eventually("it is up", up).await;
+        desk.starter.hang_up();
+        eventually("it is started again", || async {
+            desk.starter.attempts() == 2
+        })
+        .await;
+        eventually("it is up again", up).await;
+        desk.starter.hang_up();
+        desk.until("db", "Did not start").await;
+        assert_eq!(desk.starter.attempts(), 2);
+        desk.person.does(act::TRY_AGAIN, "server db");
+        desk.says("db works now.").await;
+    })
+    .await;
 }

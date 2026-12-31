@@ -22,21 +22,11 @@ impl Said {
         self.0.splice(0..0, older);
     }
 
-    /// The block at `at` is gone, so the ones after it moved up.
-    pub(super) fn shift(&mut self, at: usize) {
-        self.0.retain_mut(|(_, block)| {
-            let stays = *block != at;
-            if *block > at {
-                *block -= 1;
-            }
-            stays
-        });
-    }
-
-    /// The block of the event `seq`, or of the last one before it.
-    fn block(&self, seq: u64) -> Option<usize> {
+    /// The one of `blocks` that holds the event `seq`, or the last one before it.
+    fn block(&self, seq: u64, blocks: &Blocks) -> Option<usize> {
         let after = self.0.partition_point(|(of, _)| *of <= seq);
-        self.0.get(after.checked_sub(1)?).map(|(_, block)| *block)
+        let mut said = self.0[..after].iter().map(|(_, block)| *block);
+        said.rfind(|&block| blocks.get(block).is_some())
     }
 }
 
@@ -85,9 +75,12 @@ impl Conversation {
         // A reply and a call that were seen being written have their block already.
         let block = match reply {
             true => self.blocks.rposition(is_reply),
-            false => self.blocks.last().map(|_| self.blocks.end() - 1),
+            false => self.blocks.all().last_number(),
         };
-        let new = (from..self.blocks.end()).find(|&at| !reply || is_reply(&self.blocks[at]));
+        let blocks = self.blocks.all();
+        let new = blocks
+            .numbers(from..blocks.end())
+            .find(|&at| !reply || blocks.get(at).is_some_and(is_reply));
         if let Some(block) = new.or(block) {
             self.said.add(seq, block);
         }
@@ -125,7 +118,7 @@ impl App {
             return None;
         }
         Some(Aimed {
-            block: self.said.block(aim.seq)?,
+            block: self.said.block(aim.seq, &self.blocks)?,
             words: &aim.words,
             go: !aim.reached,
         })

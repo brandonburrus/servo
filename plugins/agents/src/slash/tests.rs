@@ -307,3 +307,20 @@ fn help_documents_every_spelling() {
     }
     assert!(!slash.summary().is_empty());
 }
+
+/// What a handoff writes for an agent says what was written, whatever is in it.
+#[test]
+fn a_message_that_was_handed_off_is_the_task() {
+    let message = "--model \"x\" is\n\nnot -- an option";
+    let line = servo_agent_sdk::handoff::starts_agent("reviewer", Some("low"), message);
+    let request = parse_start(line.strip_prefix("start ").unwrap()).unwrap();
+    let Request::Start { options, task } = request else {
+        panic!("it starts one");
+    };
+    assert_eq!(task, message);
+    assert_eq!(options.agent.as_deref(), Some("reviewer"));
+    assert_eq!(
+        options.effort.map(|it| it.to_string()).as_deref(),
+        Some("low")
+    );
+}

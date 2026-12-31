@@ -1,6 +1,6 @@
 //! What is typed after `/auto-merge`.
 
-use crate::settings::{Merge, Settings};
+use crate::settings::{Merge, Settings, Switch};
 
 /// What the owner asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,14 +18,19 @@ pub(crate) enum Asked {
 }
 
 /// The words that turn something on, and what each is for.
-pub(crate) const WORDS: [(&str, &str); 6] = [
-    ("conflicts", "Wake it for conflicts and an outdated branch"),
-    ("ci", "Wake it for failed checks"),
-    ("comments", "Wake it for review comments"),
-    ("resolve", "Let it resolve comments"),
-    ("reply", "Let it reply to comments"),
-    ("all", "All of these"),
-];
+fn turned_on() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let switches = Switch::ALL.into_iter().map(|switch| {
+        let says = match switch {
+            Switch::Conflicts => "Wake it for conflicts and an outdated branch",
+            Switch::Ci => "Wake it for failed checks",
+            Switch::Comments => "Wake it for review comments",
+            Switch::Resolve => "Let it resolve comments",
+            Switch::Reply => "Let it reply to comments",
+        };
+        (switch.name(), says)
+    });
+    switches.chain([(ALL, "All of these")])
+}
 
 /// The first words that ask for something else than to start, and what each is for.
 pub(crate) const VERBS: [(&str, &str); 3] = [
@@ -34,6 +39,7 @@ pub(crate) const VERBS: [(&str, &str); 3] = [
     ("configure", "Change your defaults"),
 ];
 
+const ALL: &str = "all";
 const MERGE: &str = "merge=";
 
 /// The number that `word` writes, with or without a `#`.
@@ -91,17 +97,17 @@ fn start<'a>(words: impl Iterator<Item = &'a str>) -> Result<Asked, String> {
                 .ok_or_else(|| format!("merge={merge} is not one of none, ask, and auto"))?;
             continue;
         }
-        match word {
-            "conflicts" => set.conflicts = true,
-            "ci" => set.ci = true,
-            "comments" => set.comments = true,
-            "resolve" => (set.comments, set.resolve) = (true, true),
-            "reply" => (set.comments, set.reply) = (true, true),
-            "all" => {
-                (set.conflicts, set.ci, set.comments) = (true, true, true);
-                (set.resolve, set.reply) = (true, true);
+        if word == ALL {
+            for switch in Switch::ALL {
+                set.set(switch, true);
             }
-            other => return Err(unknown(other)),
+            continue;
+        }
+        let switch = Switch::named(word).ok_or_else(|| unknown(word))?;
+        set.set(switch, true);
+        // It has to hear of a comment to do something about it.
+        if matches!(switch, Switch::Resolve | Switch::Reply) {
+            set.comments = true;
         }
     }
     Ok(Asked::Start { numbers, settings })
@@ -112,7 +118,7 @@ fn not_a_number(word: &str) -> String {
 }
 
 fn unknown(word: &str) -> String {
-    let words: Vec<&str> = WORDS.iter().map(|(word, _)| *word).collect();
+    let words: Vec<&str> = turned_on().map(|(word, _)| word).collect();
     let verbs: Vec<&str> = VERBS.iter().map(|(word, _)| *word).collect();
     format!(
         "{word} is not one of {}, merge=none|ask|auto, {}, or a pull request's number",
@@ -121,13 +127,16 @@ fn unknown(word: &str) -> String {
     )
 }
 
+/// Where the last word of `args` begins.
+pub(crate) fn last_word(args: &str) -> usize {
+    args.trim_end_matches(|letter: char| !letter.is_whitespace())
+        .len()
+}
+
 /// What can stand where the last word of `args` is: each word with what it is for.
 /// `numbers` are the pull requests that can be named, each with its title.
 pub(crate) fn complete(args: &str, numbers: &[(u64, String)]) -> Vec<(String, String)> {
-    let (before, typed) = match args.rfind(char::is_whitespace) {
-        Some(at) => args.split_at(at + 1),
-        None => ("", args),
-    };
+    let (before, typed) = args.split_at(last_word(args));
     let given: Vec<&str> = before.split_whitespace().collect();
     let hashed = typed.starts_with('#');
     let digits = typed.strip_prefix('#').unwrap_or(typed);
@@ -148,10 +157,9 @@ pub(crate) fn complete(args: &str, numbers: &[(u64, String)]) -> Vec<(String, St
             Some(&"stop") => pulls.collect(),
             Some(&("status" | "configure")) => Vec::new(),
             first => {
-                let mut all: Vec<_> = WORDS
-                    .iter()
+                let mut all: Vec<_> = turned_on()
                     .filter(|(word, _)| !given.contains(word))
-                    .map(own)
+                    .map(|word| own(&word))
                     .collect();
                 if !given.iter().any(|word| word.starts_with(MERGE)) {
                     all.extend(Merge::ALL.iter().map(|merge| {

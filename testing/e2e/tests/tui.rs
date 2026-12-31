@@ -7945,6 +7945,53 @@ fn ctrl_e_writes_the_line_in_the_editor_and_the_surface_comes_back() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// A process that is stopped leaves the shell a terminal that works, and is whole again once
+/// it goes on.
+#[test]
+fn a_stopped_surface_gives_the_terminal_back_until_it_goes_on() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("a draft");
+    surface.wait_for("a draft");
+    let id = surface.child.process_id().expect("it runs").to_string();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("kill")
+            .args([name, &id])
+            .status();
+        assert!(sent.expect("kill runs").success());
+    };
+    surface.raw.clear();
+    signal("-TSTP");
+    surface.wait_for_paint("\x1b[?1049l");
+    assert!(surface.raw.contains("\x1b[?1003l"), "{:?}", surface.raw);
+    let is_stopped = || {
+        let state = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &id])
+            .output()
+            .expect("ps runs");
+        String::from_utf8_lossy(&state.stdout)
+            .trim()
+            .starts_with('T')
+    };
+    let give_up = Instant::now() + PATIENCE;
+    while !is_stopped() {
+        assert!(Instant::now() < give_up, "it never stopped");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    surface.raw.clear();
+    signal("-CONT");
+    surface.wait_for_paint("\x1b[?1049h");
+    surface.wait_for("a draft");
+    surface.type_at(" goes on");
+    surface.wait_for("a draft goes on");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("a draft goes on");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// An editor that fails leaves the line as it was and says so, and a person with no
 /// editor is told how to have one.
 #[test]

@@ -67,6 +67,8 @@ mod closed_files;
 #[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
+mod confined;
+#[cfg(feature = "plugin")]
 mod context;
 #[cfg(feature = "plugin")]
 mod context_sources;
@@ -89,6 +91,8 @@ mod github;
 #[cfg(feature = "plugin")]
 mod given;
 mod grouping;
+#[cfg(feature = "plugin")]
+pub mod handoff;
 #[cfg(all(unix, feature = "helpers"))]
 pub mod helpers;
 #[cfg(feature = "plugin")]
@@ -177,9 +181,12 @@ mod schema;
 #[cfg(feature = "plugin")]
 mod secrets;
 #[cfg(feature = "plugin")]
+mod service;
+#[cfg(feature = "plugin")]
 mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
+#[cfg(feature = "plugin")]
 mod skill_sources;
 #[cfg(feature = "plugin")]
 mod snippet;
@@ -232,8 +239,8 @@ pub use widgets::{WidgetChild, WidgetCosts, WidgetHost, WidgetRun, Widgets};
 
 #[cfg(feature = "plugin")]
 pub use github::{
-    GitHubHandle, GitHubMethod, GitHubNeed, GitHubProblem, GitHubReader, GitHubRefusal,
-    GitHubRepository, GitHubWriter,
+    GitHubMethod, GitHubNeed, GitHubProblem, GitHubReader, GitHubRefusal, GitHubRepository,
+    GitHubWriter,
 };
 pub use grouping::{brief, grouped, joined};
 
@@ -245,7 +252,7 @@ pub use admin::{
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
 #[cfg(feature = "plugin")]
-pub use agent_sources::{AgentDraft, AgentSources, AgentSourcesHandle, KnownAgent};
+pub use agent_sources::{AgentDraft, AgentSources, KnownAgent};
 #[cfg(feature = "plugin")]
 pub use agents::{
     AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
@@ -303,22 +310,22 @@ pub use command::{
     Invocation, PictureHost, QuestionHost, SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
+pub use confined::{Finished, Keep, RunLimits};
+#[cfg(feature = "plugin")]
 pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
 #[cfg(feature = "plugin")]
-pub use context_sources::{
-    ContextDraft, ContextSources, ContextSourcesHandle, ContextStrategy, NoDraft, ProjectContext,
-};
+pub use context_sources::{ContextDraft, ContextSources, ContextStrategy, NoDraft, ProjectContext};
 #[cfg(feature = "plugin")]
 pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramKind, DiagramLink};
 #[cfg(feature = "plugin")]
 pub use dictation::{Dictation, DictationEvent, RecordMode, Recording};
 #[cfg(feature = "protocol")]
 pub use error::{
-    ApiError, Error, ErrorCode, ErrorEnvelope, PluginError, ProviderError, Result, SecretError,
-    SessionError,
+    ApiError, Error, ErrorCode, ErrorEnvelope, FailedPlugin, PluginError, ProviderError, Result,
+    SecretError, SessionError,
 };
 #[cfg(feature = "plugin")]
 pub use events::{DiscardEvents, EventSink};
@@ -342,7 +349,7 @@ pub use given::GivenServers;
 #[cfg(feature = "plugin")]
 pub use home::{home_dir, shown_path, tilde, tilde_said};
 #[cfg(feature = "plugin")]
-pub use hook_sources::{CommandHook, HookSources, HookSourcesHandle};
+pub use hook_sources::{CommandHook, HookSources};
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
 #[cfg(feature = "plugin")]
@@ -356,7 +363,7 @@ pub use hooks::{
     ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
     ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
     TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
-    UserMessagePatch, WarnFn,
+    UserMessagePatch, WarnFn, WorktreeSource,
 };
 #[cfg(feature = "plugin")]
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
@@ -397,10 +404,10 @@ pub use manifest::{
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "plugin")]
-pub use mcp_sources::{KnownServer, KnownTool, McpSources, McpSourcesHandle};
+pub use mcp_sources::{KnownServer, KnownTool, McpSources};
 #[cfg(feature = "plugin")]
 pub use memory_store::{
-    KeptMemory, Memories, MemoryBy, MemoryChange, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed,
+    KeptMemory, Memories, MemoryBy, MemoryChange, MemoryEdit, MemoryMade, MemoryNeed,
     MemoryProblem, MemoryStore, MemoryWhat, SessionMemory,
 };
 #[cfg(feature = "plugin")]
@@ -455,14 +462,13 @@ pub use permissions::{
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
-    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
-    RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation,
-    RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend, RegisteredNameSource,
-    RegisteredOpeningText, RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider,
-    RegisteredRedactor, RegisteredReviewer, RegisteredSecretStore, RegisteredSlashCommand,
-    RegisteredSlashCommandSource, RegisteredSpendingSource, RegisteredStatus, RegisteredUndoCheck,
-    Registry, SettingsLayer,
+    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, OnUsed,
+    Plugin, PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
+    RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredExecutor,
+    RegisteredExternalCommand, RegisteredFrontend, RegisteredNameSource, RegisteredOpeningText,
+    RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredReviewer,
+    RegisteredSlashCommand, RegisteredSlashCommandSource, RegisteredStatus, RegisteredUndoCheck,
+    Registering, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{
@@ -505,15 +511,14 @@ pub use rows::{
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{
-    AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, HostPort,
-    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy, ReadScope,
-    SandboxPosture, TextRedactor, canonical_ip, default_env_allow, env_allowed, web_ports,
+    AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, GIT_STEERS,
+    HostPort, MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy,
+    ReadScope, SandboxPosture, TextRedactor, canonical_ip, default_env_allow, env_allowed,
+    steers_git, web_ports,
 };
 #[cfg(feature = "schema")]
 pub use schema::settings_schema;
 #[cfg(feature = "host")]
-pub use secrets::SecretsSlot;
-#[cfg(all(test, not(feature = "host")))]
 pub use secrets::SecretsSlot;
 #[cfg(feature = "plugin")]
 pub use secrets::{
@@ -521,16 +526,19 @@ pub use secrets::{
     SecretStore, SecretValue, SecretsHandle, StreamRedaction,
 };
 #[cfg(feature = "plugin")]
+pub use service::{Service, ServiceHandle, ServiceSlot};
+#[cfg(feature = "plugin")]
 pub use session::{
-    Activity, AgentBrief, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec,
-    ConfigApplied, Delivery, EventStream, HANDOFF_PURPOSE, HistoryPage, InspectedMessage,
-    Inspection, ModelInfo, Moment, OwnTurn, PromptReport, PromptSize, ReasoningInfo, ReloadReport,
-    ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef, SharedWorktree, Spawned,
-    StayOpen, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TITLE_PURPOSE,
-    TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed, WatchFrom, Watched, WorkOrigin,
-    WorktreeLeft, counts_as_request,
+    Activity, AgentBrief, AgentWorkspace, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE,
+    ChildSpec, ConfigApplied, Delivery, EventStream, HANDOFF_PURPOSE, HistoryPage,
+    InspectedMessage, Inspection, ModelInfo, Moment, OwnTurn, PromptReport, PromptSize,
+    ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef,
+    SharedWorktree, Spawned, StayOpen, StoredRecord, StreamItem, SummarizerReply,
+    SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed,
+    WatchFrom, Watched, WorkOrigin, WorktreeLeft, counts_as_request,
 };
-pub use skill_sources::{KnownSkill, SkillDraft, SkillSources, SkillSourcesHandle};
+#[cfg(feature = "plugin")]
+pub use skill_sources::{KnownSkill, SkillDraft, SkillSources};
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
 #[cfg(feature = "plugin")]
@@ -566,6 +574,6 @@ pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
 #[cfg(feature = "plugin")]
 pub use workflow::{StepAgent, WorkflowHost, WorkflowSupport};
 #[cfg(feature = "plugin")]
-pub use workflow_sources::{KnownWorkflow, WorkflowDraft, WorkflowSources, WorkflowSourcesHandle};
+pub use workflow_sources::{KnownWorkflow, WorkflowDraft, WorkflowSources};
 #[cfg(feature = "plugin")]
 pub use yaml_field::set_yaml_field;

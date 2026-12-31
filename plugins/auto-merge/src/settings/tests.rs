@@ -76,3 +76,21 @@ fn no_project_decides_any_of_it() {
         assert!(keys.iter().any(|rule| rule.contains(key)), "{key}");
     }
 }
+
+#[test]
+fn each_switch_is_its_own_setting() {
+    let names = Switch::ALL.map(Switch::name);
+    for name in names.into_iter().chain(["merge", "limits"]) {
+        assert!(NARROW.contains(&NarrowRule::user_only(name)), "{name}");
+    }
+    let every = Switch::ALL
+        .into_iter()
+        .all(|one| Settings::default().has(one));
+    assert!(every, "each is its own field, and on at first");
+    for switch in Switch::ALL {
+        let mut settings = Settings::NOTHING;
+        settings.set(switch, true);
+        let on = Switch::ALL.into_iter().filter(|one| settings.has(*one));
+        assert!(on.eq([switch]));
+    }
+}

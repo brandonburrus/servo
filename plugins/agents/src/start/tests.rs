@@ -1,8 +1,9 @@
 use serde_json::json;
+use servo_agent_sdk::AgentWorkspace;
 use servo_agent_sdk::ProgramPlace;
 
 use super::*;
-use crate::testing::{Stage, agents, definition, fake, with_programs};
+use crate::testing::{agents, definition, fake, with_programs};
 
 /// The options `args` are, each value taken from the next argument when it is not
 /// written after an `=`.
@@ -137,7 +138,7 @@ fn an_agent_with_no_options_gets_the_settings_and_its_parents_commands() {
     assert_eq!(spec.label, None);
     assert_eq!(spec.definition, None);
     assert_eq!(spec.model, None);
-    assert!(!spec.fork && !spec.worktree && !spec.read_only);
+    assert!(!spec.fork && spec.workspace == AgentWorkspace::Given && !spec.read_only);
     assert!(!spec.allow_unenforced_read_only);
 }
 
@@ -208,7 +209,7 @@ fn an_option_wins_over_the_definition_and_the_definition_over_the_settings() {
     assert_eq!(spec.limits.requests, Some(10));
     assert_eq!(spec.limits.tokens, Some(200));
     assert_eq!(spec.limits.cost_micros, Some(3_000_000));
-    assert!(spec.worktree);
+    assert_eq!(spec.workspace, AgentWorkspace::Own);
     assert_eq!(spec.label.as_deref(), Some("mine"));
 }
 
@@ -312,16 +313,8 @@ fn a_read_only_agent_gets_no_worktree_however_each_was_asked_for() {
     let agents = agents(json!({}), vec![isolated]);
     let said = "a read-only agent cannot have a worktree";
     let both = options(&["--agent=isolated", "--read-only"]).unwrap();
-    assert_eq!(refusal(agents.spec(&fake(0), both, "t".to_owned())), said);
-    let parent = Stage {
-        read_only: true,
-        ..Stage::default()
-    };
-    let inherited = options(&["--worktree"]).unwrap();
-    assert_eq!(
-        refusal(agents.spec(&parent, inherited, "t".to_owned())),
-        said
-    );
+    let both = agents.spec(&fake(0), both, "t".to_owned()).unwrap();
+    assert!(both.check_agent().unwrap_err().to_string().contains(said));
 }
 
 #[test]

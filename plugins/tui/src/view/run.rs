@@ -265,17 +265,17 @@ impl RunOutput {
 
     /// Say a refusal without the advice that only holds in the terminal surface.
     fn refused(&mut self, from: usize) {
-        if self.conversation.blocks.end() <= from {
+        let last = self.conversation.blocks.all().last_number();
+        let Some(last) = last.filter(|&last| last >= from) else {
             return;
-        }
-        let last = self.conversation.blocks.end() - 1;
+        };
         if !matches!(
             self.conversation.blocks.get(last),
             Some(Block::Failure { .. })
         ) {
             return;
         }
-        if let Block::Failure { problem, .. } = self.conversation.remove_block(last)
+        if let Some(Block::Failure { problem, .. }) = self.conversation.remove_block(last)
             && !self.look.quiet
         {
             self.say(&format!("Error: {problem}"));

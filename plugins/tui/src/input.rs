@@ -449,6 +449,17 @@ struct Dictated {
     unsettled: usize,
 }
 
+/// The actions of the prompt that edit a line or move in it.
+pub(crate) const LINE_EDITS: [KeyAction; 7] = [
+    KeyAction::CursorLeft,
+    KeyAction::CursorRight,
+    KeyAction::LineStart,
+    KeyAction::LineEnd,
+    KeyAction::DeleteBackward,
+    KeyAction::DeleteForward,
+    KeyAction::DeleteWord,
+];
+
 #[derive(Default)]
 pub(crate) struct Input {
     text: String,
@@ -777,16 +788,24 @@ impl Input {
     /// Edit a field that has one line with a key of the prompt.
     pub(crate) fn edit_line(&mut self, keymap: &Keymap, key: &KeyEvent) {
         match keymap.focus(key) {
-            Some(KeyAction::CursorLeft) => drop(self.left()),
-            Some(KeyAction::CursorRight) => drop(self.right()),
-            Some(KeyAction::LineStart) => drop(self.line_start()),
-            Some(KeyAction::LineEnd) => drop(self.line_end()),
-            Some(KeyAction::DeleteBackward) => drop(self.backspace()),
-            Some(KeyAction::DeleteForward) => drop(self.delete()),
-            Some(KeyAction::DeleteWord) => drop(self.delete_word()),
-            Some(_) => {}
+            Some(action) => drop(self.edit_by(action)),
             None => self.type_key(key),
         }
+    }
+
+    /// Do what `action` does to a line, if it is one of [`LINE_EDITS`]. Says whether it is.
+    pub(crate) fn edit_by(&mut self, action: KeyAction) -> bool {
+        match action {
+            KeyAction::CursorLeft => self.left(),
+            KeyAction::CursorRight => self.right(),
+            KeyAction::LineStart => self.line_start(),
+            KeyAction::LineEnd => self.line_end(),
+            KeyAction::DeleteBackward => self.backspace(),
+            KeyAction::DeleteForward => self.delete(),
+            KeyAction::DeleteWord => self.delete_word(),
+            _ => return false,
+        };
+        true
     }
 
     /// Put `text` ahead of what is there, and leave the cursor on the same words.

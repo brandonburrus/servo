@@ -133,11 +133,12 @@ impl Live {
         if let Some(why) = &ran.stopped {
             return failed(why.clone());
         }
-        let (step, reads_passed, reads_lines) = {
+        let (step, reads_passed, reads_lines, is_told) = {
             let held = self.held();
             let run = &held.run;
             let reads = |result: &str| run.is_read(work, result);
-            (run.step(work).clone(), reads("passed"), reads("lines"))
+            let (passed, lines) = (reads("passed"), reads("lines"));
+            (run.step(work).clone(), passed, lines, run.is_told(work))
         };
         let passed = ran.status.success();
         if !passed && !reads_passed {
@@ -168,17 +169,20 @@ impl Live {
                 }
             }
         }
-        if reads_lines {
+        if reads_lines || is_told {
             let lines = ran.stdout.lines().filter(|line| !line.trim().is_empty());
             let lines: Vec<String> = lines.map(str::to_owned).collect();
             let bytes: usize = lines.iter().map(String::len).sum();
-            if ran.cut || lines.len() > LIST_MAX || bytes > LIST_BYTES {
+            let is_whole = !ran.cut && lines.len() <= LIST_MAX && bytes <= LIST_BYTES;
+            if is_whole {
+                results.insert("lines".to_owned(), Value::List(lines));
+            } else if reads_lines {
                 return failed(format!(
                     "it printed more than the {LIST_MAX} lines or {} KiB that a list can hold",
                     LIST_BYTES / 1024
                 ));
             }
-            results.insert("lines".to_owned(), Value::List(lines));
+            // A script that asks for lines which are not there hears so.
         }
         results.insert("passed".to_owned(), Value::YesNo(passed));
         results.insert("output".to_owned(), Value::Text(output(ran)));
@@ -210,7 +214,7 @@ impl Live {
     ///
     /// # Errors
     ///
-    /// Every file that cannot be handed on.
+    /// What `workflow finish` would refuse, or every file that cannot be handed on.
     pub(crate) async fn handed_by_hand(
         &self,
         name: &str,
@@ -218,11 +222,47 @@ impl Live {
         session: &dyn SessionOps,
         call: &Invocation,
     ) -> std::result::Result<Given, Vec<String>> {
-        let fields = self.held().run.owed(name).to_vec();
+        let fields = {
+            let held = self.held();
+            let refused = held.run.clone().finish(name, &given).err();
+            // Looked at first, so that no copy is made for what is refused anyway.
+            if let Some(why) = refused {
+                return Err(vec![why]);
+            }
+            held.run.owed(name).to_vec()
+        };
         let own = files::Own::of(session).map_err(|why| vec![why])?;
         let from = own.from(session, call);
         files::take(&fields, &mut given, &from, &self.dir).await?;
         Ok(given)
+    }
+}
+
+impl Live {
+    /// Finish the failed step `name` with what [`handed_by_hand`](Self::handed_by_hand) gave.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be, such as when it was repaired meanwhile. Nothing is kept then.
+    pub(crate) fn finish_by_hand(
+        self: &Arc<Self>,
+        name: &str,
+        given: &Given,
+    ) -> std::result::Result<(), String> {
+        let done = self.change(|run| run.finish(name, given));
+        if done.is_err() {
+            files::discard(&self.dir, given.values().flatten().map(String::as_str));
+        }
+        done
+    }
+
+    /// Remove the copies of files among `results` that a step does not go by.
+    pub(super) fn discard(&self, results: &BTreeMap<String, Value>) {
+        let copies = results.values().filter_map(|value| match value {
+            Value::File(path) | Value::Image(path) => Some(path.as_str()),
+            _ => None,
+        });
+        files::discard(&self.dir, copies);
     }
 }
 

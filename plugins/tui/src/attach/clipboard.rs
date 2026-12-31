@@ -14,7 +14,7 @@ use tokio::io::AsyncReadExt as _;
 use tokio::process::Command;
 
 use super::Refused;
-use crate::clipboard::{Surroundings, explanation};
+use crate::clipboard::{Surroundings, explanation, found};
 
 /// How long all of it may take. A tool that hangs is killed then.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -100,8 +100,9 @@ impl Tool {
 
     /// Read the image, which is the `number`th that this terminal did.
     pub(crate) async fn image(self, number: u64) -> Result<Attachment, Warning> {
-        self.image_from(OsStr::new(self.program()), number, PATIENCE)
-            .await
+        let program = found(self.program());
+        let program = program.map_err(|missing| self.failed(&format!(": {missing}")))?;
+        self.image_from(program.as_os_str(), number, PATIENCE).await
     }
 
     /// [`Tool::image`], where `program` is run for it, with this much `patience`.

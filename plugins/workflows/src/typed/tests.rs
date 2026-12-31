@@ -137,3 +137,15 @@ fn a_form_asks_for_each_type() {
     assert_eq!(asked(5).takes, InputTakes::Several);
     assert!(asked(5).optional && asked(5).default.is_none());
 }
+
+/// What a handoff writes for a workflow says what was written, whatever is in it.
+#[test]
+fn a_message_that_was_handed_off_is_read_whole() {
+    let message = "Say \"hi\" in C:\\x\n\nand score=9 -- --stop \\";
+    let line = servo_agent_sdk::handoff::starts_workflow("improve", "goal", message);
+    let inputs = line.strip_prefix("start improve ").unwrap();
+    assert_eq!(
+        read(&workflow(), inputs).unwrap(),
+        given(&[("goal", &[message])])
+    );
+}

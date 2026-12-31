@@ -238,11 +238,22 @@ struct Sent {
     front: bool,
     /// The message it is, when that was never sent until now.
     unsent: Option<QueueId>,
-    /// The turn that the session answered will read it.
-    turn: Option<TurnId>,
+    stands: Stands,
     hidden: Option<Hidden>,
     /// The message in the list that is taken for it.
     met: Option<QueueId>,
+}
+
+/// What the session has said becomes of a line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Stands {
+    /// Nothing: the answer to it is still out.
+    Asked,
+    /// This turn is to read it.
+    Reads(TurnId),
+    /// The turn that was to read it is over, so one that begins next does. No answer is out
+    /// for it any more, and nobody has said which turn that is.
+    PutBack,
 }
 
 /// Why a line that was sent is not shown, though the session has not answered for it.
@@ -257,10 +268,10 @@ enum Hidden {
 impl Sent {
     fn is(&self, waits: &QueuedInput) -> bool {
         let same = || accepted(&self.says, &waits.text);
-        match &self.turn {
+        match &self.stands {
             // A turn reads any number of steered lines, and one that has a turn to itself.
-            Some(turn) => *turn == waits.turn_id && (!self.steering || same()),
-            None => self.hidden.is_none() && same(),
+            Stands::Reads(turn) => *turn == waits.turn_id && (!self.steering || same()),
+            Stands::Asked | Stands::PutBack => self.hidden.is_none() && same(),
         }
     }
 }
@@ -337,9 +348,10 @@ impl Queue {
             self.placed.insert(waits.id.clone(), sent.shown.clone());
         }
         sent.met = Some(waits.id.clone());
-        match sent.turn.clone() {
-            Some(turn) => self.takes(at, turn),
-            None => sent.hidden = Some(Hidden::As(waits.turn_id.clone())),
+        match sent.stands.clone() {
+            Stands::Reads(turn) => self.takes(at, turn),
+            Stands::PutBack => self.takes(at, waits.turn_id.clone()),
+            Stands::Asked => sent.hidden = Some(Hidden::As(waits.turn_id.clone())),
         }
     }
 
@@ -410,7 +422,7 @@ impl Queue {
             steering,
             front,
             unsent: None,
-            turn: None,
+            stands: Stands::Asked,
             hidden: None,
             met: None,
         });
@@ -437,7 +449,7 @@ impl Queue {
         };
         let taken_for_it = sent.hidden == Some(Hidden::As(turn.clone()));
         sent.steering = steering;
-        sent.turn = Some(turn.clone());
+        sent.stands = Stands::Reads(turn.clone());
         sent.hidden = None;
         let listed = self.waiting.iter().find(|known| sent.is(&known.input));
         if let Some(listed) = listed {
@@ -447,6 +459,9 @@ impl Queue {
         }
         if taken_for_it || listed.is_some() || (begun && !steering) {
             self.takes(at, turn.clone());
+        } else if steering && self.over.as_ref() == Some(turn) {
+            // That one ended before the answer was heard.
+            self.sent[at].put_back();
         }
     }
 
@@ -462,13 +477,16 @@ impl Queue {
     pub(crate) fn is_undecided(&self, turn: Option<&TurnId>) -> bool {
         let is_next = |reads: &TurnId| turn.is_none_or(|turn| turn == reads);
         let answered = self.sent.iter().filter(|sent| !sent.steering);
-        let answered = answered.filter_map(|sent| sent.turn.as_ref());
+        let answered = answered.filter_map(Sent::turn);
         let mut turns = answered.chain(self.taken.opens());
-        self.is_owed_an_answer() || turns.any(is_next)
+        let put_back = |sent: &Sent| sent.stands == Stands::PutBack;
+        self.is_owed_an_answer()
+            || turns.any(is_next)
+            || (turn.is_none() && self.sent.iter().any(put_back))
     }
 
     fn is_owed_an_answer(&self) -> bool {
-        self.sent.iter().any(|sent| sent.turn.is_none())
+        self.sent.iter().any(|sent| sent.stands == Stands::Asked)
     }
 
     /// `turn` began, so the message that opened it does not wait any more. It is the oldest
@@ -479,7 +497,7 @@ impl Queue {
         let opens = |waits: &Waiting| !waits.input.steering && waits.input.turn_id == *turn;
         let known = left.iter().chain(&self.waiting).any(opens);
         self.waiting.retain(|waits| !opens(waits));
-        let opens = |sent: &Sent| !sent.steering && sent.turn.as_ref() == Some(turn);
+        let opens = |sent: &Sent| !sent.steering && sent.turn() == Some(turn);
         let sent = self.sent.iter().position(opens);
         if let Some(at) = sent {
             self.takes(at, turn.clone());
@@ -489,9 +507,14 @@ impl Queue {
         if known || sent.is_some() {
             return;
         }
+        // What the turn before it did not read goes ahead of the rest.
+        let put_back = |sent: &Sent| sent.stands == Stands::PutBack;
+        if let Some(at) = self.sent.iter().position(put_back) {
+            return self.takes(at, turn.clone());
+        }
         let mut unanswered = self.sent.iter_mut();
-        let oldest =
-            unanswered.find(|sent| !sent.steering && sent.turn.is_none() && sent.hidden.is_none());
+        let oldest = unanswered
+            .find(|sent| !sent.steering && sent.stands == Stands::Asked && sent.hidden.is_none());
         if let Some(oldest) = oldest {
             oldest.hidden = Some(Hidden::As(turn.clone()));
         }
@@ -502,8 +525,8 @@ impl Queue {
     pub(crate) fn over(&mut self, turn: &TurnId, reason: TurnReason) {
         self.taken.over(turn, reason);
         for sent in &mut self.sent {
-            if sent.steering && sent.turn.as_ref() == Some(turn) {
-                (sent.steering, sent.front, sent.turn) = (false, true, None);
+            if sent.steering && sent.turn() == Some(turn) {
+                sent.put_back();
             }
         }
         self.over = Some(turn.clone());
@@ -564,7 +587,7 @@ impl Queue {
         let waiting = &self.waiting;
         self.taken
             .give_up(|id| waiting.iter().any(|waits| waits.input.id == *id));
-        self.sent.retain(|sent| sent.turn.is_none());
+        self.sent.retain(|sent| sent.stands == Stands::Asked);
         for sent in &mut self.sent {
             sent.hidden = Some(Hidden::GivenUp);
         }
@@ -684,9 +707,22 @@ impl Sent {
         &self.shown
     }
 
+    /// The turn that the session said will read it.
+    fn turn(&self) -> Option<&TurnId> {
+        match &self.stands {
+            Stands::Reads(turn) => Some(turn),
+            Stands::Asked | Stands::PutBack => None,
+        }
+    }
+
+    /// Its turn is over without it, so it goes ahead of what waits for the next.
+    fn put_back(&mut self) {
+        (self.steering, self.front, self.stands) = (false, true, Stands::PutBack);
+    }
+
     /// Whether it is shown as one that `turn` is to read.
     fn steers(&self, turn: &TurnId) -> bool {
-        self.steering && self.hidden.is_none() && self.turn.as_ref() == Some(turn)
+        self.steering && self.hidden.is_none() && self.turn() == Some(turn)
     }
 }
 

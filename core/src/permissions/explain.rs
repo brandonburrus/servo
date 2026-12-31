@@ -16,9 +16,9 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+use super::examine::{allowing, examine_and_read};
 use super::links::{Links, plain};
-use super::reader::read_line;
-use super::{Allowed, Policy, Surroundings, examine};
+use super::{Policy, Surroundings};
 use crate::config::PermissionsConfig;
 use crate::session::{checkout_of, settle_hosted, spelled};
 
@@ -126,7 +126,7 @@ pub(crate) async fn check_permissions(
 }
 
 async fn explain(line: &str, policy: &Policy, around: &Surroundings) -> Explanation {
-    let mut examined = examine(line, policy, around);
+    let (mut examined, reading) = examine_and_read(line, policy, around);
     settle_hosted(
         &mut examined,
         &around.hosted,
@@ -142,9 +142,9 @@ async fn explain(line: &str, policy: &Policy, around: &Surroundings) -> Explanat
         };
         (policy.mode == PermissionMode::All).then(|| PermissionCause::mode(policy.mode, source))
     };
-    let reading = read_line(line, around);
+    let allowing = allowing(&reading, policy, around);
     let mut parts: Vec<ExplainedPart> = Vec::new();
-    for command in &reading.commands {
+    for (command, allowing) in reading.commands.iter().zip(allowing) {
         let words = command.argv();
         let stands = examined
             .items
@@ -163,23 +163,7 @@ async fn explain(line: &str, policy: &Policy, around: &Surroundings) -> Explanat
                 path: None,
                 access: None,
                 verdict: PermissionVerdict::Allow,
-                cause: policy
-                    .commands
-                    .iter()
-                    .find(|rule| {
-                        rule.verdict == PermissionVerdict::Allow && rule.glob.covers(&words)
-                    })
-                    .map(|rule| PermissionCause::entry(rule.glob.as_str(), rule.source.clone()))
-                    .or_else(|| {
-                        let answers = policy.answers.iter();
-                        let mut globs = answers.filter_map(|answer| match answer {
-                            Allowed::Command(glob) => Some(glob),
-                            _ => None,
-                        });
-                        let glob = globs.find(|glob| glob.covers(&words))?;
-                        Some(PermissionCause::entry(glob.as_str(), None))
-                    })
-                    .or_else(by_mode),
+                cause: allowing.or_else(by_mode),
             },
         };
         if !parts.contains(&part) {

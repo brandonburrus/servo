@@ -411,3 +411,32 @@ fn the_first_item_is_shown_with_nothing_above_it() {
     let rows = reader.rows();
     assert!(!rows[1].contains('⋯'), "{}", rows.join("\n"));
 }
+
+/// A space of more than one byte ends a word as any other does.
+#[test]
+fn a_word_of_the_search_goes_whatever_space_is_before_it() {
+    for space in ['\u{3000}', '\u{a0}', ' '] {
+        let mut log = Log::default();
+        log.turn("asked").reply(None, "An answer.", &[]);
+        let mut reader = Reader::new(&log, 1, TranscriptVerbosity::Full);
+        reader.browses();
+        reader.types("/");
+        reader.types(&format!("one{space}two"));
+        reader.press(KeyCode::Char('w'), CONTROL);
+        let find = reader.app.find().expect("a search");
+        assert_eq!(find.text.text(), format!("one{space}"), "{space:?}");
+        reader.press(KeyCode::Char('u'), CONTROL);
+        assert_eq!(reader.app.find().expect("a search").text.text(), "");
+    }
+}
+
+/// The key that recalls a line moves the cursor of the transcript there.
+#[test]
+fn a_line_given_back_while_reading_names_no_key() {
+    let mut log = Log::default();
+    log.turn("asked").reply(None, "An answer.", &[]);
+    let mut reader = Reader::new(&log, 1, TranscriptVerbosity::Full);
+    assert!(reader.app.recall_key().is_some() || reader.app.up_key().is_none());
+    reader.browses();
+    assert_eq!(reader.app.recall_key(), None);
+}

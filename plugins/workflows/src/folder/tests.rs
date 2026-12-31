@@ -273,3 +273,28 @@ fn a_project_that_is_not_trusted_holds_its_workflows_back() {
     assert!(shelves.holds_back("one") && shelves.find("one").is_none());
     assert!(!shelves.holds_back("two") && !shelves.holds_back("../workflows/one"));
 }
+
+#[test]
+fn a_name_is_replaced_wherever_yaml_has_it() {
+    let rest = "---\n\n# Go\nname: stays\n";
+    for (front, new) in [
+        (
+            "name: old\ndescription: x\n",
+            Some("name: new\ndescription: x\n"),
+        ),
+        ("name : old\ndescription: x\n", Some("name: new\n")),
+        ("description: x\n\"name\": old\n", Some("\"name\": new\n")),
+        ("  name: old\n  description: x\n", Some("  name: new\n")),
+        (
+            "inputs:\n  name (text): a\nname: old\ndescription: x\n",
+            Some("name (text): a\nname: new\n"),
+        ),
+        ("{ name: old, description: x }\n", None),
+        ("name: >\n  old\ndescription: x\n", None),
+    ] {
+        let text = named(&format!("---\n{front}{rest}"), "new").unwrap();
+        assert!(text.ends_with(rest), "{text}");
+        assert!(new.is_none_or(|new| text.contains(new)), "{text}");
+        assert_eq!(parse(&text).unwrap().name, "new", "{text}");
+    }
+}

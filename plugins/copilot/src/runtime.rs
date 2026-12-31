@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -64,6 +65,8 @@ const LAST_WORDS: Duration = Duration::from_millis(500);
 pub(crate) struct Runtime {
     pub(crate) client: Client,
     pub(crate) lives: Lives,
+    /// Whether it left something unanswered for so long that nobody waits for it again.
+    hangs: AtomicBool,
     /// Where the runtime keeps its copy of a conversation, gone with this.
     folder: tempfile::TempDir,
     /// Killed when it is dropped.
@@ -150,19 +153,39 @@ impl Runtime {
         Ok(Arc::new(Self {
             client,
             lives: Lives::default(),
+            hangs: AtomicBool::new(false),
             folder,
             _child: child,
         }))
     }
 
-    /// Whether the program is gone.
-    pub(crate) fn is_closed(&self) -> bool {
-        self.client.connection_closed().is_cancelled()
+    /// Whether the program is gone, or hangs, so that the next request needs another one.
+    pub(crate) fn is_over(&self) -> bool {
+        self.hangs.load(Ordering::SeqCst) || self.client.connection_closed().is_cancelled()
+    }
+
+    /// The program said nothing for longer than it can need.
+    pub(crate) fn gave_no_answer(&self) {
+        self.hangs.store(true, Ordering::SeqCst);
+    }
+
+    /// The program's answer to `method`, which must come in time.
+    pub(crate) async fn answers<T>(
+        &self,
+        method: &str,
+        answer: impl Future<Output = copilot_sdk::Result<T>>,
+    ) -> Result<T> {
+        let answer = within(method, answer).await;
+        if matches!(answer, Err(Error::Timeout(_))) {
+            self.gave_no_answer();
+        }
+        answer
     }
 
     /// Ask for `method` and wait for the answer.
     pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        within(method, self.client.call(method, Some(params))).await
+        let answer = self.client.call(method, Some(params));
+        self.answers(method, answer).await
     }
 
     /// Ask for `method` without waiting, for a caller that is going away.
@@ -197,7 +220,7 @@ impl Runtime {
 }
 
 /// The answer to `method`, which must come within [`CALL_TIMEOUT`].
-pub(crate) async fn within<T>(
+async fn within<T>(
     method: &str,
     answer: impl Future<Output = copilot_sdk::Result<T>>,
 ) -> Result<T> {

@@ -161,12 +161,7 @@ impl ContextOp {
     /// The wire name, as the log spells it.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Drop => "drop",
-            Self::Summarize => "summarize",
-            Self::Pin => "pin",
-            Self::Unpin => "unpin",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -943,8 +938,13 @@ impl<'de> Deserialize<'de> for WakeTrigger {
     }
 }
 
-/// Read the schema header from one complete log line, when it is a
-/// `session.created` record.
+/// Read the schema header from one complete log line, when it is a record that names one: a
+/// `session.created`, or a `session.resumed`, since whoever goes on with a session writes
+/// records of its own schema behind the first. A log is of the highest schema that any of
+/// them names.
+///
+/// What is added to a log without resuming its session, such as `session.moved`, names no
+/// schema, so it must be of a type that an older reader may leave out.
 ///
 /// Only the header is parsed, so a log from a newer version can be named before
 /// any reader tries to decode fields it does not know. A malformed known record
@@ -954,12 +954,14 @@ impl<'de> Deserialize<'de> for WakeTrigger {
 ///
 /// The line is not JSON, or its header fields have the wrong JSON types.
 pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
-    static MARKER: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new("session.created"));
-    if MARKER.find(line).is_none() {
+    const NAMING: [&str; 2] = ["session.created", "session.resumed"];
+    static MARKERS: LazyLock<[Finder<'static>; 2]> = LazyLock::new(|| NAMING.map(Finder::new));
+    if MARKERS.iter().all(|marker| marker.find(line).is_none()) {
         return Ok(None);
     }
     let value: Value = serde_json::from_slice(line)?;
-    if value.get("type").and_then(Value::as_str) != Some("session.created") {
+    let kind = value.get("type").and_then(Value::as_str);
+    if !kind.is_some_and(|kind| NAMING.contains(&kind)) {
         return Ok(None);
     }
     let Some(version) = value
@@ -1206,6 +1208,16 @@ macro_rules! event_payload {
         }
 
         impl CommittedPayload {
+            /// The event type tag as it is written to the log.
+            #[must_use]
+            pub fn event_type(&self) -> &'static str {
+                match self {
+                    $(
+                        Self::$variant { .. } => $tag,
+                    )*
+                }
+            }
+
             /// The committed form of a wire payload, when it has one.
             fn known(value: &EventPayload) -> Option<Self> {
                 match value {
@@ -1459,20 +1471,47 @@ macro_rules! event_payload {
     };
 }
 
-/// The broadcast-only payloads. None of these is ever written to a session
-/// log: streamed output is folded into the committed record that follows it.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "type")]
-#[non_exhaustive]
-pub enum TransientPayload {
+macro_rules! transient_payload {
+    ($(
+        $(#[$meta:meta])*
+        $variant:ident($tag:literal) {
+            $($(#[$field_meta:meta])* $field:ident: $ty:ty),* $(,)?
+        }
+    ),* $(,)?) => {
+        /// The broadcast-only payloads. None of these is ever written to a session
+        /// log: streamed output is folded into the committed record that follows it.
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(tag = "type")]
+        #[non_exhaustive]
+        pub enum TransientPayload {
+            $(
+                $(#[$meta])*
+                #[serde(rename = $tag)]
+                $variant { $($(#[$field_meta])* $field: $ty),* },
+            )*
+        }
+
+        impl TransientPayload {
+            /// The event type tag as it is written to the wire.
+            #[must_use]
+            pub fn event_type(&self) -> &str {
+                match self {
+                    $(Self::$variant { .. } => $tag,)*
+                }
+            }
+        }
+
+        const TRANSIENT_EVENT_TYPES: &[&str] = &[$($tag),*];
+    };
+}
+
+transient_payload! {
     /// Broadcast only: input steered into `from_turn` was not read by it and now
     /// opens `turn_id` as the next turn.
-    #[serde(rename = "steering.requeued")]
-    SteeringRequeued { from_turn: TurnId, turn_id: TurnId },
+    SteeringRequeued("steering.requeued") { from_turn: TurnId, turn_id: TurnId },
     /// Broadcast only: the streamed reasoning, text, and tool-call fragments.
-    #[serde(rename = "model.delta")]
-    ModelDelta {
+    ModelDelta("model.delta") {
         req_id: ReqId,
         /// Which block of the reply `reasoning` or `text` belongs to, for an
         /// endpoint that says: pieces of one kind with the same number join.
@@ -1490,20 +1529,16 @@ pub enum TransientPayload {
         opaque: Option<ProviderOpaque>,
     },
     /// Broadcast only: output as it arrives.
-    #[serde(rename = "tool.output")]
-    ToolOutput { call_id: CallId, data: String },
+    ToolOutput("tool.output") { call_id: CallId, data: String },
     /// Broadcast only: a command's output as it arrives, already redacted.
-    #[serde(rename = "shell.output")]
-    ShellOutput { shell_id: CallId, data: String },
+    ShellOutput("shell.output") { shell_id: CallId, data: String },
     /// Broadcast only: something a plugin is busy with now. The `session.notice` or
     /// warning that says how it went takes its place, so it is never logged: a log
     /// must not say that something is running which no longer is.
-    #[serde(rename = "session.progress")]
-    Progress { kind: NoticeKind, message: String },
+    Progress("session.progress") { kind: NoticeKind, message: String },
     /// Broadcast only: the messages that wait to be read, whole, each time the list
     /// changes.
-    #[serde(rename = "queue.changed")]
-    QueueChanged {
+    QueueChanged("queue.changed") {
         queue: Vec<QueuedInput>,
         /// Those left from when the session was last open, which wait for a person.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1511,8 +1546,7 @@ pub enum TransientPayload {
     },
     /// Broadcast only: the session needs its owner, stopped with an error, or has
     /// finished. A session with nobody to tell, such as a headless run's, sends none.
-    #[serde(rename = "session.attention")]
-    Attention {
+    Attention("session.attention") {
         kind: AttentionKind,
         /// What to show, which is one of a few fixed lines and never holds a command, a
         /// question, or an answer.
@@ -1526,32 +1560,6 @@ pub enum TransientPayload {
         agents: Option<usize>,
     },
 }
-
-impl TransientPayload {
-    /// The event type tag as it is written to the wire.
-    #[must_use]
-    pub fn event_type(&self) -> &str {
-        match self {
-            Self::SteeringRequeued { .. } => "steering.requeued",
-            Self::ModelDelta { .. } => "model.delta",
-            Self::ToolOutput { .. } => "tool.output",
-            Self::ShellOutput { .. } => "shell.output",
-            Self::Progress { .. } => "session.progress",
-            Self::QueueChanged { .. } => "queue.changed",
-            Self::Attention { .. } => "session.attention",
-        }
-    }
-}
-
-const TRANSIENT_EVENT_TYPES: &[&str] = &[
-    "steering.requeued",
-    "model.delta",
-    "tool.output",
-    "shell.output",
-    "session.progress",
-    "queue.changed",
-    "session.attention",
-];
 
 event_payload! {
     SessionCreated("session.created") {
@@ -1610,7 +1618,7 @@ event_payload! {
     SessionResumed("session.resumed") {
         /// The event-log schema version that wrote this record. A resumed run's
         /// `--json` stream starts here, so it is the stream's schema version too.
-        /// A record written before this field existed reads as schema 1.
+        /// A record written before this field existed reads as the current schema.
         @serde(default = "schema_version")
         schema_version: u32,
         /// Committed events the log held when it was opened, including the ones

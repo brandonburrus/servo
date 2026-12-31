@@ -19,14 +19,6 @@ impl Spot {
             Self::Block(at) | Self::Group(at) => at,
         }
     }
-
-    /// The same item once the block at `removed` is gone.
-    pub(super) fn shifted(self, removed: usize) -> Option<Self> {
-        match self {
-            Self::Block(at) => shifted(Some(at), removed).map(Self::Block),
-            Self::Group(at) => shifted(Some(at), removed).map(Self::Group),
-        }
-    }
 }
 
 /// The thoughts and the folded stretches of work that the person opened. A command and an
@@ -65,14 +57,6 @@ impl Opened {
     pub(super) fn clear(&mut self) -> Vec<usize> {
         let Self { replies, groups } = std::mem::take(self);
         replies.into_iter().chain(groups).collect()
-    }
-
-    /// The block at `removed` is gone, so the ones after it moved up.
-    pub(super) fn shift(&mut self, removed: usize) {
-        for all in [&mut self.replies, &mut self.groups] {
-            let kept = std::mem::take(all).into_iter();
-            *all = kept.filter_map(|at| shifted(Some(at), removed)).collect();
-        }
     }
 
     /// The group that began at `seam` begins at `start` now.

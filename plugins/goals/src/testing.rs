@@ -167,6 +167,17 @@ impl SessionDriver for Session {
     }
 }
 
+/// Run the session's commands with `more` in their environment.
+fn confine(state: &SessionState, more: Vec<(String, String)>) {
+    let mut env: Vec<(String, String)> = ["PATH", "HOME"]
+        .map(|name| (name.to_owned(), std::env::var(name).unwrap_or_default()))
+        .to_vec();
+    env.push(("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()));
+    env.extend(more);
+    let info = ExecutorInfo::new(true, "test");
+    state.set_confinement(Arc::new(ProcessExecutor::new("test", info)), env);
+}
+
 pub(crate) fn redact(text: &str) -> String {
     text.replace("sk-secret", "[redacted]")
 }
@@ -231,12 +242,7 @@ impl World {
         let dir = root.join("session");
         let state = SessionState::new();
         state.set_session_dir(Some(dir.clone()));
-        let mut env: Vec<(String, String)> = ["PATH", "HOME"]
-            .map(|name| (name.to_owned(), std::env::var(name).unwrap_or_default()))
-            .to_vec();
-        env.push(("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()));
-        let info = ExecutorInfo::new(true, "test");
-        state.set_confinement(Arc::new(ProcessExecutor::new("test", info)), env);
+        confine(&state, Vec::new());
         state.set_redactor(Some(Arc::new(redact)));
         let said = Arc::new(Mutex::new(Vec::new()));
         let told = Arc::clone(&said);
@@ -279,6 +285,12 @@ impl World {
 
     pub(crate) fn state(&self) -> &SessionState {
         &self.state
+    }
+
+    /// Have git say on standard error what it does.
+    pub(crate) fn traces_git(&self) {
+        let trace = ("GIT_TRACE".to_owned(), "1".to_owned());
+        confine(&self.state, vec![trace]);
     }
 
     pub(crate) fn ctx(&self) -> SessionCtx {
@@ -335,7 +347,7 @@ impl World {
         let text = wish.text.clone();
         track.wish(wish);
         track.turn_started(&TurnId::from("turn_1"));
-        let told = track.heard(&text).await;
+        let told = track.heard(&text, None).await;
         assert!(
             matches!(&told, Some(Told::Brief(brief)) if brief.contains("goal done")),
             "{told:?}"
@@ -424,6 +436,8 @@ pub(crate) struct Screen {
     pub(crate) done: AtomicBool,
     /// Whether it can show no page.
     pub(crate) plain: bool,
+    /// Whether it can send no message.
+    pub(crate) refuses: bool,
 }
 
 impl Screen {
@@ -521,6 +535,9 @@ impl FrontendServices for Screen {
     }
 
     fn submit(&self, text: String) -> Result<()> {
+        if self.refuses {
+            return Err(Error::Invalid("not sent".to_owned()));
+        }
         self.sent.lock().unwrap().push((text, None));
         Ok(())
     }

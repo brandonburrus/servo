@@ -580,6 +580,16 @@ fn executor_reports_its_identity_posture_and_reaps_a_missing_guard() {
     drop(executor);
 }
 
+#[test]
+fn a_command_that_does_not_start_leaves_no_credential() {
+    let executor = executor_with_broker();
+    let spec = SpawnSpec::new("/bin/true", "/")
+        .with_own_state(Some(PathBuf::from("/not/a/folder/of/a/plugin")));
+    assert!(executor.spawn(spec).is_err());
+    let broker = executor.broker.as_ref().expect("broker");
+    assert!(broker.credentials.lock().expect("credentials").is_empty());
+}
+
 #[tokio::test]
 async fn executor_spawn_injects_proxy_environment_and_wraps_the_command() {
     let executor = executor_with_broker();
@@ -4322,6 +4332,37 @@ fn audit_refuses_symlinks_and_uses_private_permissions() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A command can read the record, and whoever reads a file can lock it.
+#[test]
+fn a_denial_is_told_and_written_down_whoever_has_the_record_locked() {
+    let root = tempfile::tempdir().expect("a folder");
+    let path = root.path().join("network-denials.jsonl");
+    std::fs::write(&path, "").expect("a record");
+    let reader = std::fs::File::open(&path).expect("opens");
+    reader.lock().expect("locks");
+    let captured = Arc::new(Captured::default());
+    let audit = Audit {
+        path: Some(path.clone()),
+        sink: Some(captured.clone()),
+        session_id: None,
+        redactor: None,
+    };
+    audit.record("first.test", 443, "not on allowlist", None);
+    let text = std::fs::read_to_string(&path).expect("a record");
+    assert_eq!(text.lines().count(), 1, "{text}");
+
+    // Another Servo that hangs holds nobody up for long, and the session hears of it all the
+    // same.
+    let other = std::fs::File::create(servo_agent_sdk::lock_beside(&path)).expect("opens");
+    other.lock().expect("locks");
+    let started = Instant::now();
+    audit.record("second.test", 443, "not on allowlist", None);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let told = captured.0.lock().expect("captured");
+    let hosts: Vec<_> = told.iter().map(|denial| denial.host.as_str()).collect();
+    assert_eq!(hosts, ["first.test", "second.test"]);
+}
+
 #[test]
 fn a_full_audit_file_is_kept_once_and_a_new_one_begun() {
     let root = tempfile::tempdir().expect("a folder");
@@ -4694,6 +4735,19 @@ fn broker_forwards_plain_http_body_across_reads_without_extra_delimiters() {
 
 #[test]
 fn broker_stop_closes_an_established_tunnel_promptly() {
+    a_tunnel_closes_promptly_when(|broker, pass| {
+        broker.stop();
+        drop(pass);
+    });
+}
+
+/// Something that the command left in the background may still have it open.
+#[test]
+fn a_tunnel_closes_promptly_when_its_command_is_over() {
+    a_tunnel_closes_promptly_when(|_, pass| drop(pass));
+}
+
+fn a_tunnel_closes_promptly_when(over: impl FnOnce(&Broker, Pass)) {
     let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
     let port = upstream.local_addr().expect("addr").port();
     let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
@@ -4720,12 +4774,16 @@ fn broker_stop_closes_an_established_tunnel_promptly() {
         }
     });
     let rule = format!("localhost:{port}");
-    let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+    let broker = Arc::new(start(policy(NetworkMode::Allowlist, &[&rule], &[]), None));
     let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
     client
         .set_read_timeout(Some(Duration::from_secs(2)))
         .expect("timeout");
-    let header = auth(&broker);
+    let mut env = Vec::new();
+    let pass = Pass::name_in(&broker, &mut env, Some("call-1"), Vec::new()).expect("a pass");
+    let token = env[0].1.strip_prefix("http://").expect("an address");
+    let token = token.split_once('@').expect("a login").0;
+    let header = format!("Proxy-Authorization: Basic {}", BASE64.encode(token));
     client
         .write_all(
             format!(
@@ -4755,10 +4813,10 @@ fn broker_stop_closes_an_established_tunnel_promptly() {
     assert_eq!(&pong, b"pong");
 
     let started = Instant::now();
-    broker.stop();
+    over(&broker, pass);
     assert!(
         started.elapsed() < Duration::from_secs(2),
-        "stop took {:?}",
+        "it took {:?}",
         started.elapsed()
     );
     closed_rx
@@ -4769,6 +4827,7 @@ fn broker_stop_closes_an_established_tunnel_promptly() {
         Ok(0) | Err(_) => {}
         Ok(n) => panic!("tunnel still open: read {n} more bytes"),
     }
+    broker.stop();
     server.join().expect("upstream thread");
 }
 

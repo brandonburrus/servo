@@ -5,6 +5,8 @@
 
 use std::ops::Range;
 
+use servo_agent_sdk::helpers::front_matter;
+
 /// One item, or one paragraph.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -43,13 +45,14 @@ pub(crate) fn entries(text: &str) -> Vec<Entry> {
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut goes_on = false;
     let mut fence: Option<&str> = None;
-    let (mut in_comment, mut in_matter) = (false, false);
-    for (at, line) in text.lines().enumerate() {
+    let mut in_comment = false;
+    let matter = match front_matter::split(text) {
+        Ok(matter) => matter.map_or(0, |matter| matter.body_line() - 1),
+        // It does not end, so nothing is known to come after it.
+        Err(_) => return found,
+    };
+    for (at, line) in text.lines().enumerate().skip(matter) {
         let bare = line.trim();
-        if in_matter || at == 0 && bare == "---" {
-            in_matter = at == 0 || bare != "---";
-            continue;
-        }
         if let Some(mark) = fence {
             if bare.starts_with(mark) {
                 fence = None;

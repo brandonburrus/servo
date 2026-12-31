@@ -488,10 +488,10 @@ fn the_warnings_a_session_opened_with_are_the_ones_that_go() {
         &[Warning::new("Opened with this", "do something")],
     );
     app.put_in_front(log.between(1, cut));
-    let (said, count) = (app.startup_warnings.clone(), app.blocks.end());
+    let (said, count) = (app.startup_warnings.clone(), app.blocks.len());
     assert!(matches!(&app.blocks[said.start], Block::Warning { .. }));
     app.clear_startup_warnings();
-    assert_eq!(app.blocks.end(), count - 1);
+    assert_eq!(app.blocks.len(), count - 1);
     let mut whole = opened(log.from(1), app.transcript);
     app.opened("/work/project");
     app.palette = whole.palette.clone();
@@ -640,4 +640,33 @@ fn the_newest_line_and_the_reply_that_is_written_are_found_in_a_part_of_the_log(
         })
         .collect();
     assert_eq!(unmarked, ["third"]);
+}
+
+/// The session records that a turn failed right after the error, so a page can begin between.
+#[test]
+fn a_failure_is_said_once_where_a_page_ends_between_its_two_records() {
+    let mut log = Log::default();
+    log.turn("asked");
+    log.add(CommittedPayload::ModelError {
+        req_id: servo_agent_sdk::ReqId::from("r1".to_owned()),
+        error_kind: servo_agent_sdk::ErrorKind::new(servo_agent_sdk::ErrorKind::STREAM),
+        status: None,
+        message: "it went away".to_owned(),
+    });
+    let cut = log.next();
+    log.add(CommittedPayload::Warning {
+        code: "turn.failed".to_owned(),
+        message: "it went away".to_owned(),
+        hint: Some("try again".to_owned()),
+    });
+    let mut app = opened(log.from(cut), TranscriptVerbosity::Full);
+    let warned = |app: &App| {
+        let warnings = app.blocks.iter();
+        warnings
+            .filter(|block| matches!(block, Block::Warning { .. }))
+            .count()
+    };
+    assert_eq!(warned(&app), 1);
+    app.put_in_front(log.between(1, cut));
+    assert_eq!(warned(&app), 0);
 }
