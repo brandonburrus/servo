@@ -97,6 +97,66 @@ impl HookPoint {
             Self::McpElicitationResult => "mcp_elicitation_result",
         }
     }
+
+    /// Whether an answer here can end the turn.
+    ///
+    /// A turn has nothing to stop before it starts and nothing to stop once the reply is
+    /// committed. What can be ended is the start of a turn, the input it carries, and the
+    /// request it is about to send.
+    #[must_use]
+    pub fn can_stop(self) -> bool {
+        matches!(
+            self,
+            Self::TurnStart | Self::UserMessage | Self::ModelRequest
+        )
+    }
+
+    /// Whether a configured handler can block what happens here, without stopping the turn.
+    #[must_use]
+    pub fn can_block(self) -> bool {
+        matches!(
+            self,
+            Self::PreCompaction
+                | Self::PreTurnEnd
+                | Self::PermissionRequest
+                | Self::WorktreeCreate
+                | Self::WorktreeRemove
+                | Self::PreModelSwitch
+                | Self::McpElicitation
+                | Self::UserMessage
+                | Self::ToolBefore
+        )
+    }
+
+    /// Whether a configured handler can refuse what is asked for here.
+    #[must_use]
+    pub fn can_deny(self) -> bool {
+        matches!(
+            self,
+            Self::ToolBefore | Self::PermissionRequest | Self::McpElicitation
+        )
+    }
+
+    /// Whether a configured handler can allow what is asked for here.
+    #[must_use]
+    pub fn can_allow(self) -> bool {
+        self == Self::PermissionRequest
+    }
+
+    /// Whether a configured handler can leave what is asked for here to the owner.
+    #[must_use]
+    pub fn can_ask(self) -> bool {
+        matches!(self, Self::PermissionRequest | Self::McpElicitation)
+    }
+
+    /// Whether the model reads the text that a configured handler gives here.
+    #[must_use]
+    pub fn takes_context(self) -> bool {
+        matches!(
+            self,
+            Self::SessionStart | Self::UserMessage | Self::ToolAfter
+        )
+    }
 }
 
 impl std::fmt::Display for HookPoint {

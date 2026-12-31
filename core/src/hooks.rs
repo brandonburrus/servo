@@ -1136,7 +1136,7 @@ impl HookChain {
             });
         }
         if !fail_open {
-            if can_stop(point) {
+            if point.can_stop() {
                 return Some(Verdict::Stop {
                     plugin: entry.plugin.clone(),
                     reason: format!("the hook faulted: {message}"),
@@ -1247,34 +1247,6 @@ fn apply_call_patch(
     if let Some(patch) = patch {
         call.args = patch.args;
     }
-}
-
-/// Whether a point in the loop can end its turn.
-///
-/// A turn has nothing to stop before it starts and nothing to stop once the reply
-/// is committed. What a plugin can end is the start of a turn, the input it
-/// carries, and the request it is about to send.
-fn can_stop(point: HookPoint) -> bool {
-    matches!(
-        point,
-        HookPoint::TurnStart | HookPoint::UserMessage | HookPoint::ModelRequest
-    )
-}
-
-/// Whether a point can be blocked without stopping the turn.
-fn can_block(point: HookPoint) -> bool {
-    matches!(
-        point,
-        HookPoint::PreCompaction
-            | HookPoint::PreTurnEnd
-            | HookPoint::PermissionRequest
-            | HookPoint::WorktreeCreate
-            | HookPoint::WorktreeRemove
-            | HookPoint::PreModelSwitch
-            | HookPoint::McpElicitation
-            | HookPoint::UserMessage
-            | HookPoint::ToolBefore
-    )
 }
 
 /// Waits for the turn to be cancelled, or for a caller that has no token.

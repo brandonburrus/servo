@@ -58,7 +58,7 @@ impl ConfiguredHandler {
                         process::ask_confined(confinement, spec, &body).await?
                     }
                 };
-                if ran.code == Some(2) && block_capable(payload.point) {
+                if ran.code == Some(2) && payload.point.can_block() {
                     let stderr = ran.stderr?;
                     let stderr = String::from_utf8_lossy(&stderr);
                     return Ok(Invocation::ExitBlock(bounded_reason(
@@ -175,7 +175,7 @@ impl ConfiguredHook for ConfiguredHandler {
             return Ok(HookOutcome::Continue);
         }
         match self.invoke(&payload, ctx).await {
-            Ok(Invocation::ExitBlock(reason)) => Ok(verdict_block(payload.point, reason)),
+            Ok(Invocation::ExitBlock(reason)) => Ok(HookOutcome::Block { reason }),
             Ok(Invocation::Response(bytes)) => {
                 let outcome = parse_response(&bytes, payload.point, ctx)?;
                 Ok(self.within_scope(outcome.unwrap_or(HookOutcome::Continue), &payload))
@@ -216,10 +216,7 @@ fn script_name(command: &Path, args: &[String]) -> String {
 
 /// The text that a handler gives the model, when its answer has some and lets the event go on.
 fn context(map: &Map<String, Value>, point: HookPoint) -> Result<Option<HookOutcome>> {
-    if !matches!(
-        point,
-        HookPoint::SessionStart | HookPoint::UserMessage | HookPoint::ToolAfter
-    ) {
+    if !point.takes_context() {
         return Ok(None);
     }
     let text = map
@@ -229,29 +226,6 @@ fn context(map: &Map<String, Value>, point: HookPoint) -> Result<Option<HookOutc
     Ok(text.map(|text| HookOutcome::Context {
         text: text.to_owned(),
     }))
-}
-
-fn verdict_block(point: HookPoint, reason: String) -> HookOutcome {
-    if block_capable(point) {
-        HookOutcome::Block { reason }
-    } else {
-        HookOutcome::Continue
-    }
-}
-
-fn block_capable(point: HookPoint) -> bool {
-    matches!(
-        point,
-        HookPoint::UserMessage
-            | HookPoint::ToolBefore
-            | HookPoint::PreTurnEnd
-            | HookPoint::PreCompaction
-            | HookPoint::PermissionRequest
-            | HookPoint::WorktreeCreate
-            | HookPoint::WorktreeRemove
-            | HookPoint::PreModelSwitch
-            | HookPoint::McpElicitation
-    )
 }
 
 fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Option<HookOutcome>> {
@@ -266,9 +240,6 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
         return Ok(None);
     };
     let context = context(map, point)?;
-    if !block_capable(point) {
-        return Ok(context);
-    }
     let recognized = map.contains_key("decision")
         || map.contains_key("continue")
         || map.contains_key("hookSpecificOutput")
@@ -291,22 +262,19 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
             return Err(Error::Invalid("continue must be a boolean".to_owned()));
         }
         if keep_going.as_bool() == Some(false) {
-            if !block_capable(point) {
-                return Err(Error::Invalid(
-                    "continue: false is only accepted on block-capable events".to_owned(),
-                ));
+            if !point.can_block() {
+                return Err(Error::Invalid(format!("{point} takes no continue: false")));
             }
             let stop_reason = map
                 .get("stopReason")
                 .map(|value| expect_string(value, "stopReason"))
                 .transpose()?
                 .map(|reason| ctx.redact(reason));
-            return Ok(Some(verdict_block(
-                point,
-                stop_reason
+            return Ok(Some(HookOutcome::Block {
+                reason: stop_reason
                     .or(reason)
                     .unwrap_or_else(|| "blocked by hook".to_owned()),
-            )));
+            }));
         }
     }
     if let Some(decision) = map.get("decision") {
@@ -316,15 +284,12 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
                 "unknown decision {decision}; expected block"
             )));
         }
-        if !block_capable(point) {
-            return Err(Error::Invalid(
-                "decision: block is only accepted on block-capable events".to_owned(),
-            ));
+        if !point.can_block() {
+            return Err(Error::Invalid(format!("{point} takes no decision: block")));
         }
-        return Ok(Some(verdict_block(
-            point,
-            reason.unwrap_or_else(|| "blocked by hook".to_owned()),
-        )));
+        return Ok(Some(HookOutcome::Block {
+            reason: reason.unwrap_or_else(|| "blocked by hook".to_owned()),
+        }));
     }
     if let Some(specific) = map.get("hookSpecificOutput") {
         let Some(specific) = specific.as_object() else {
@@ -345,7 +310,7 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
                     "unknown permissionDecision {permission}"
                 )));
             }
-            if point == HookPoint::PermissionRequest {
+            if point.can_allow() {
                 return Ok(Some(match permission {
                     "allow" => HookOutcome::Allow {
                         reason: permission_reason.unwrap_or_else(|| "allowed by hook".to_owned()),
@@ -358,14 +323,13 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
                     },
                 }));
             }
-            if point == HookPoint::ToolBefore && permission == "deny" {
+            if point.can_deny() && permission == "deny" {
+                let unsaid = match point {
+                    HookPoint::McpElicitation => "declined by hook",
+                    _ => "denied by hook",
+                };
                 return Ok(Some(HookOutcome::Deny {
-                    reason: permission_reason.unwrap_or_else(|| "denied by hook".to_owned()),
-                }));
-            }
-            if point == HookPoint::McpElicitation && permission == "deny" {
-                return Ok(Some(HookOutcome::Deny {
-                    reason: permission_reason.unwrap_or_else(|| "declined by hook".to_owned()),
+                    reason: permission_reason.unwrap_or_else(|| unsaid.to_owned()),
                 }));
             }
         }

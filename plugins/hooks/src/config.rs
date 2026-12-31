@@ -19,26 +19,26 @@ const DEFAULT_TIMEOUT_S: u64 = 30;
 const MAX_TIMEOUT_S: u64 = 600;
 
 /// The events a handler may name, as config spells them.
-const EVENTS: [(&str, HookPoint); 19] = [
-    ("headless", HookPoint::Headless),
-    ("instructions_loaded", HookPoint::InstructionsLoaded),
-    ("session_start", HookPoint::SessionStart),
-    ("session_end", HookPoint::SessionEnd),
-    ("user_message", HookPoint::UserMessage),
-    ("pre_turn_end", HookPoint::PreTurnEnd),
-    ("turn_end", HookPoint::TurnEnd),
-    ("interrupt", HookPoint::Interrupt),
-    ("tool_before", HookPoint::ToolBefore),
-    ("tool_after", HookPoint::ToolAfter),
-    ("pre_compaction", HookPoint::PreCompaction),
-    ("post_compaction", HookPoint::PostCompaction),
-    ("permission_request", HookPoint::PermissionRequest),
-    ("worktree_create", HookPoint::WorktreeCreate),
-    ("worktree_remove", HookPoint::WorktreeRemove),
-    ("pre_model_switch", HookPoint::PreModelSwitch),
-    ("post_model_switch", HookPoint::PostModelSwitch),
-    ("mcp_elicitation", HookPoint::McpElicitation),
-    ("mcp_elicitation_result", HookPoint::McpElicitationResult),
+const EVENTS: [HookPoint; 19] = [
+    HookPoint::Headless,
+    HookPoint::InstructionsLoaded,
+    HookPoint::SessionStart,
+    HookPoint::SessionEnd,
+    HookPoint::UserMessage,
+    HookPoint::PreTurnEnd,
+    HookPoint::TurnEnd,
+    HookPoint::Interrupt,
+    HookPoint::ToolBefore,
+    HookPoint::ToolAfter,
+    HookPoint::PreCompaction,
+    HookPoint::PostCompaction,
+    HookPoint::PermissionRequest,
+    HookPoint::WorktreeCreate,
+    HookPoint::WorktreeRemove,
+    HookPoint::PreModelSwitch,
+    HookPoint::PostModelSwitch,
+    HookPoint::McpElicitation,
+    HookPoint::McpElicitationResult,
 ];
 
 /// One active handler entry.
@@ -137,7 +137,7 @@ struct HandlerKeys {
 
 #[cfg(feature = "schema")]
 fn event_schema(_: &mut SchemaGenerator) -> Schema {
-    json_schema!({ "type": "string", "enum": EVENTS.map(|(name, _)| name) })
+    json_schema!({ "type": "string", "enum": EVENTS.map(HookPoint::as_str) })
 }
 
 #[cfg(feature = "schema")]
@@ -206,7 +206,7 @@ impl Settings {
             let Transport::Command { command, args, .. } = &entry.transport else {
                 return None;
             };
-            let named = EVENTS.iter().find(|(_, event)| *event == entry.event)?.0;
+            let named = entry.event.as_str();
             let command = command.to_string_lossy();
             let hook = CommandHook::new(named, command, args.clone());
             entry.matcher.is_none().then_some(hook)
@@ -536,8 +536,5 @@ fn is_valid_secret_name(name: &str) -> bool {
 }
 
 fn parse_event(name: &str) -> Option<HookPoint> {
-    EVENTS
-        .iter()
-        .find(|(event, _)| *event == name)
-        .map(|(_, point)| *point)
+    EVENTS.iter().copied().find(|point| point.as_str() == name)
 }

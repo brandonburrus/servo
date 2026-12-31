@@ -1286,6 +1286,25 @@ async fn context_is_given_to_the_model_where_an_event_takes_it() {
     }
 }
 
+/// A handler that thinks it is a gate where there is none hears that it is not.
+#[tokio::test]
+async fn a_block_is_an_error_where_nothing_can_be_blocked() {
+    for (event, point) in [
+        ("tool_after", HookPoint::ToolAfter),
+        ("turn_end", HookPoint::TurnEnd),
+    ] {
+        for answer in [r#"{"decision":"block"}"#, r#"{"continue":false}"#] {
+            let blocks = response_hook(event, answer);
+            let blocked = blocks.call(payload(point), &ctx()).await;
+            let error = blocked.expect_err(answer).to_string();
+            assert!(error.contains(event), "{error}");
+        }
+        let goes_on = response_hook(event, r#"{"continue":true,"reason":"fine"}"#);
+        let went_on = goes_on.call(payload(point), &ctx()).await;
+        assert_eq!(went_on.expect("no block"), HookOutcome::Continue);
+    }
+}
+
 #[tokio::test]
 async fn a_prompt_is_blocked_before_it_gets_context() {
     let both = r#"{"decision":"block","reason":"no","context":"Use staging."}"#;
