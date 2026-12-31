@@ -12,7 +12,7 @@ mod worktree;
 pub(crate) use worktree::{Ground, deleting, release};
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -24,19 +24,19 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
 use servo_agent_sdk::{
-    AgentWorktree, ChildSpawnSpec, ChildSpec, Command, CommandEffect, CommandFilter, CommandIo,
-    CommandSpec, Error, Event, EventPayload, Invocation, PromptLayout, RegisteredCommand,
-    Result as PluginResult, SessionId, Warning,
+    AgentWorkspace, AgentWorktree, ChildSpawnSpec, ChildSpec, Command, CommandEffect,
+    CommandFilter, CommandIo, CommandSpec, Error, Event, EventPayload, Invocation, PromptLayout,
+    RegisteredCommand, Result as PluginResult, SessionId, Warning,
 };
 use tokio::io::AsyncWriteExt as _;
 
 use crate::app;
 use crate::args::Fail;
-use crate::assemble::held::RunApproval;
 use crate::blocking::block_on;
-use crate::child::{ChildSessions, commit_startup_warnings, resolved};
-use crate::plan::{PlanInput, Role, Scope, SessionPlan, Socket};
+use crate::child::{Below, ChildSessions, commit_startup_warnings, new_session};
+use crate::plan::{Role, Scope, SessionPlan};
 use crate::sessions;
+use crate::worktree::UNCOPIED;
 
 /// The sandbox settings of the run, kept current by whatever reloads its config.
 pub(crate) type RunSandbox = Arc<Mutex<SandboxConfig>>;
@@ -155,6 +155,10 @@ impl RunAs {
     }
 }
 
+/// What an agent that goes on is told when its worktree is not the one it left.
+pub(crate) const WORKTREE_MADE_AGAIN: &str = "Your worktree was removed after you ended and has \
+     been made again from your branch. Files that git ignores are gone from it.";
+
 /// Where an agent works, and how it is told so.
 struct Workplace {
     dir: PathBuf,
@@ -191,15 +195,7 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> S
         .to_owned(),
     );
     if let Some(worktree) = &spec.worktree {
-        let copied = worktree.base.as_ref().map_or_else(String::new, |_| {
-            format!(
-                " That branch starts with a commit of the changes that were not committed in {}. \
-                 They are not your work, and a push or a pull request from your branch would \
-                 include them.",
-                worktree.source
-            )
-        });
-        lines.push(worktree_note(worktree, dir, &copied, spec.read_only));
+        lines.push(worktree_note(worktree, dir, spec.read_only));
     } else if forked {
         lines.push(format!("You work in {}.", dir.display()));
     }
@@ -209,9 +205,16 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> S
     lines.join("\n")
 }
 
-/// What an agent is told of the worktree that it works in. `copied` is what its branch
-/// starts with.
-fn worktree_note(worktree: &AgentWorktree, dir: &Path, copied: &str, read_only: bool) -> String {
+/// What an agent is told of the worktree that it works in.
+pub(crate) fn worktree_note(worktree: &AgentWorktree, dir: &Path, read_only: bool) -> String {
+    let copied = worktree.base.as_ref().map_or_else(String::new, |_| {
+        format!(
+            " That branch starts with a commit of the changes that were not committed in {}. \
+             They are not your work, and a push or a pull request from your branch would include \
+             them.",
+            worktree.source
+        )
+    });
     let (dir, branch) = (dir.display(), &worktree.branch);
     if !worktree.shared {
         return format!(
@@ -297,6 +300,11 @@ impl Command for Withheld {
         CommandEffect::Session
     }
 
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, _invocation: Invocation, mut io: CommandIo) -> PluginResult<i32> {
         let line = format!("{}: {}\n", self.spec.name, self.why);
         io.stderr()
@@ -308,15 +316,6 @@ impl Command for Withheld {
 }
 
 impl ChildSessions {
-    /// The directory an agent works in when it has no worktree of its own, and is
-    /// started from when it has.
-    fn agent_dir(&self, request: &ChildRequest<'_>) -> PathBuf {
-        resolved(&request.spec.cwd.clone().map_or_else(
-            || request.parent_cwd.to_path_buf(),
-            |cwd| request.parent_cwd.join(cwd),
-        ))
-    }
-
     /// What `sandbox` is for every session of this run.
     fn run_sandbox(&self) -> SandboxConfig {
         self.sandbox
@@ -331,7 +330,7 @@ impl ChildSessions {
         // on without what trust allows, where a person's own run would stop to say so.
         let policy = match self.policy {
             ProjectConfigPolicy::RequireTrust
-                if request.spec.worktree || request.spec.shared_worktree.is_some() =>
+                if request.spec.workspace != AgentWorkspace::Given =>
             {
                 ProjectConfigPolicy::SkipUntrusted
             }
@@ -345,25 +344,17 @@ impl ChildSessions {
     /// Refuse what can be refused about an agent before it is queued.
     pub(crate) async fn check_agent(&self, request: &ChildRequest<'_>) -> Result<AgentSetup, Fail> {
         let spec = request.spec;
-        let dir = self.agent_dir(request);
+        let dir = self.folder(request);
         if !dir.is_dir() {
             return Err(Fail::new(
                 format!("the directory {} does not exist", dir.display()),
                 "start the agent somewhere that does",
             ));
         }
-        if spec.fork && (spec.model.is_some() || spec.effort.is_some() || spec.definition.is_some())
-        {
-            return Err(Fail::new(
-                "a copy of this conversation keeps its model, effort and instructions",
-                "drop --fork, or drop --agent, --model and --effort",
-            ));
-        }
-        if spec.worktree && spec.read_only {
-            return Err(Fail::new(
-                "an agent with a worktree of its own writes to it, so it cannot be read-only",
-                "drop --worktree or --read-only",
-            ));
+        if spec.program.is_some() {
+            return self
+                .with_worktree(request, &dir, AgentSetup::default())
+                .await;
         }
         let prepared = self.prepare_in(request, &dir)?;
         if let Some(effort) = &spec.effort {
@@ -380,16 +371,29 @@ impl ChildSessions {
         if spec.read_only {
             setup.unenforced = check_read_only(&prepared, spec.allow_unenforced_read_only)?;
         }
-        setup.worktree.clone_from(&spec.shared_worktree);
+        if let AgentWorkspace::Shared(worktree) = &spec.workspace {
+            setup.worktree = Some(worktree.clone());
+        }
         // Last, because it leaves something behind.
-        if spec.worktree {
+        self.with_worktree(request, &dir, setup).await
+    }
+
+    /// `setup` with the worktree that `request` wants for an agent started from `dir`.
+    async fn with_worktree(
+        &self,
+        request: &ChildRequest<'_>,
+        dir: &Path,
+        mut setup: AgentSetup,
+    ) -> Result<AgentSetup, Fail> {
+        let spec = request.spec;
+        if spec.workspace == AgentWorkspace::Own {
             let label = spec
                 .label
                 .as_ref()
                 .or(spec.definition.as_ref().map(|definition| &definition.name))
                 .map(|label| request.parent_redaction.redact_text(label));
             let (worktree, notes) = self
-                .start_worktree(&dir, request.parent_cwd, label, &request.parent)
+                .start_worktree(dir, request.parent_cwd, label, &request.parent)
                 .await?;
             setup.worktree = worktree;
             setup.notes.extend(notes);
@@ -404,6 +408,7 @@ impl ChildSessions {
         open: &AgentOpen<'_>,
         prepared: &app::Prepared,
         cwd: &str,
+        copy: &OnceLock<SessionId>,
     ) -> Result<Stored, Fail> {
         let request = &open.child;
         let store = self.store.clone();
@@ -411,18 +416,14 @@ impl ChildSessions {
             Some(session) => session.clone(),
             None if open.recorded.fork => {
                 let (parent, depth) = (request.parent.clone(), request.depth);
-                blocking(move || store.fork_below(&parent, depth).map_err(sessions::fail))
-                    .await?
-                    .id
+                let made =
+                    blocking(move || store.fork_below(&parent, depth).map_err(sessions::fail));
+                let made = made.await?.id;
+                copy.get_or_init(|| made.clone());
+                made
             }
             None => {
-                let new = servo_agent_core::NewSession {
-                    cwd: cwd.to_owned(),
-                    model: prepared.config.model.id.clone(),
-                    provider: prepared.config.model.provider.clone(),
-                    api: prepared.config.endpoint.api.clone(),
-                    servo_version: crate::version::VERSION.to_owned(),
-                };
+                let new = new_session(prepared, cwd.to_owned());
                 let made = store
                     .create_child(&request.parent, request.depth, new)
                     .map_err(sessions::fail)?;
@@ -430,6 +431,8 @@ impl ChildSessions {
                     open: Arc::new(made),
                     log: StoredLog::default(),
                     findings: None,
+                    rewrite: false,
+                    recovery: Vec::new(),
                 });
             }
         };
@@ -438,40 +441,43 @@ impl ChildSessions {
             // The commands it left running are settled before anything it said is
             // read, as they are for a session a person resumes.
             let locked = lock(&store, &copied)?;
-            let (left_behind, _, unsettled, _) = crate::run::reconcile(&locked);
-            let mut open = locked
-                .into_session()
-                .and_then(OpenSession::scan)
-                .map_err(sessions::fail)?;
-            open.forget_reaped();
+            let (left, recovery) = crate::run::reconcile(&locked);
+            let mut open = locked.into_session().map_err(sessions::fail)?;
             let log = open.take_log();
             Ok(Stored {
                 open: Arc::new(open),
                 log,
                 findings: Some(ResumeFindings {
-                    left_behind,
-                    unsettled,
+                    left_behind: left.left_behind,
+                    unsettled: left.unsettled,
                     descendants: Vec::new(),
+                    background: left.background,
                 }),
+                rewrite: left.rewrite,
+                recovery,
             })
         })
         .await
     }
 
-    pub(crate) async fn open_agent_inner(
-        self: Arc<Self>,
-        open: AgentOpen<'_>,
-    ) -> Result<OpenedAgent, Fail> {
-        let request = &open.child;
-        let recorded = open.recorded;
+    /// The folder an agent that was started works in, and whether its worktree was made for
+    /// that now, with what could not be copied into it.
+    pub(crate) async fn agent_folder(
+        &self,
+        request: &ChildRequest<'_>,
+        recorded: &ChildSpawnSpec,
+    ) -> Result<(PathBuf, bool, Vec<String>), Fail> {
+        let mut uncopied = Vec::new();
         let (dir, made) = match &recorded.worktree {
             Some(worktree) => {
-                let (root, made) = self.open_worktree(worktree).await?;
-                let parent = self.agent_dir(request);
+                let opened = self.open_worktree(worktree).await?;
+                uncopied = opened.problems;
+                let parent = self.folder(request);
                 let source = Path::new(&worktree.source);
-                (worktree::same_folder(&parent, source, &root)?, made)
+                let dir = worktree::same_folder(&parent, source, &opened.path)?;
+                (dir, opened.made)
             }
-            None => (self.agent_dir(request), false),
+            None => (self.folder(request), false),
         };
         if !dir.is_dir() {
             return Err(Fail::new(
@@ -479,6 +485,39 @@ impl ChildSessions {
                 "start a new agent in a directory that exists",
             ));
         }
+        Ok((dir, made, uncopied))
+    }
+
+    pub(crate) async fn open_agent_inner(
+        self: Arc<Self>,
+        open: AgentOpen<'_>,
+    ) -> Result<OpenedAgent, Fail> {
+        let copy = OnceLock::new();
+        let opened = Arc::clone(&self).open_or_copy(open, &copy).await;
+        if opened.is_err()
+            && let Some(copy) = copy.into_inner()
+        {
+            // Nobody has its id, so nobody could ever open it.
+            let store = self.store.clone();
+            let _ = blocking(move || {
+                let locked = lock(&store, &copy)?;
+                store.remove(locked).map_err(sessions::fail)
+            })
+            .await;
+        }
+        opened
+    }
+
+    /// Open the session of an agent, and say in `copy` which one was made for it from what its
+    /// parent said.
+    async fn open_or_copy(
+        self: Arc<Self>,
+        open: AgentOpen<'_>,
+        copy: &OnceLock<SessionId>,
+    ) -> Result<OpenedAgent, Fail> {
+        let request = &open.child;
+        let recorded = open.recorded;
+        let (dir, made, uncopied) = self.agent_folder(request, recorded).await?;
         let closing = request
             .place
             .assignment
@@ -506,7 +545,9 @@ impl ChildSessions {
             open: stored,
             log,
             findings,
-        } = self.agent_session(&open, &prepared, &cwd).await?;
+            rewrite,
+            recovery,
+        } = self.agent_session(&open, &prepared, &cwd, copy).await?;
         let id = stored.meta().id;
         prepared.redaction.inherit_from(request.parent_redaction);
 
@@ -519,6 +560,10 @@ impl ChildSessions {
         fanout.set_log(stored.dir().join(servo_agent_core::EVENTS_FILE));
         let emitter = Emitter::new(fanout.clone());
         let mut warnings = self.attach(&prepared, &emitter, &id);
+        let uncopied = uncopied.iter();
+        let uncopied = uncopied.map(|problem| Warning::new(problem, UNCOPIED));
+        warnings.extend(uncopied.map(|warning| ("session", warning)));
+        warnings.extend(recovery.into_iter().map(|warning| ("session", warning)));
 
         let prompt = if recorded.fork {
             AgentPrompt {
@@ -550,42 +595,23 @@ impl ChildSessions {
             },
         };
         let host: Arc<dyn ChildHost> = self.clone();
-        let plan = SessionPlan::build(PlanInput {
-            open: Arc::clone(&stored),
-            prepared: &prepared,
-            workspace: cwd,
-            role: Role::Child {
-                base: request.spec.system_prompt.clone(),
-                scope,
-                no_tools: request.spec.no_tools,
-                agent: Some(prompt),
+        let plan = SessionPlan::build(self.plan_input(
+            request,
+            &prepared,
+            Below {
+                open: Arc::clone(&stored),
+                workspace: cwd,
+                role: Role::Child {
+                    base: request.spec.system_prompt.clone(),
+                    scope,
+                    no_tools: request.spec.no_tools,
+                    agent: Some(prompt),
+                },
+                effort: request.spec.effort.clone(),
+                emitter: emitter.clone(),
+                host,
             },
-            params: self.params.clone(),
-            effort: request.spec.effort.clone(),
-            parent_id: Some(request.parent.clone()),
-            depth: request.depth,
-            automation: None,
-            purpose: None,
-            source: None,
-            approval: Some(self.unattended()),
-            parent_redaction: Some(request.parent_redaction.clone()),
-            asks: false,
-            approve: RunApproval::default(),
-            socket: Socket::StartOn(self.children.runtime()),
-            emitter: emitter.clone(),
-            host,
-            children: self.children.clone(),
-            policy: self.policy,
-            headless: Arc::clone(&self.headless),
-            permissions: crate::plan::SharedPermissions {
-                held: Arc::clone(&self.permissions),
-                own: false,
-                above: None,
-                hooks: self.hooks.clone(),
-            },
-            sandbox: Arc::clone(&self.sandbox),
-            place: request.place.clone(),
-        })?;
+        ))?;
         let redaction = plan.redaction.clone();
         warnings.extend(
             plan.warnings
@@ -600,15 +626,15 @@ impl ChildSessions {
             Vec::new()
         };
         if made && open.session.is_some() {
-            notes.push(
-                "Your worktree was removed after you ended and has been made again from your \
-                 branch. Files that git ignores are gone from it."
-                    .to_owned(),
-            );
+            notes.push(WORKTREE_MADE_AGAIN.to_owned());
         }
         let session = match findings {
             Some(findings) => {
                 let session = plan.resume(&log, findings);
+                // Only now does its log say what became of what it left running.
+                if rewrite && session.log_failure().is_none() {
+                    stored.forget_reaped();
+                }
                 fanout.restore_history_of(log.events, session.entries());
                 session
             }
@@ -695,6 +721,10 @@ struct Stored {
     log: StoredLog,
     /// What was found of it, when it had said something before.
     findings: Option<ResumeFindings>,
+    /// Whether the file that remembers what it left running goes once the log says it.
+    rewrite: bool,
+    /// What could not be done about what it left running.
+    recovery: Vec<Warning>,
 }
 
 /// How long a session that this process just closed may take to let go of its log: the
@@ -772,7 +802,7 @@ fn sent_prompt(
 }
 
 /// Run work that waits on files or processes off the threads that drive sessions.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, Fail> + Send + 'static,
 ) -> Result<T, Fail> {
     tokio::task::spawn_blocking(work).await.map_err(|error| {

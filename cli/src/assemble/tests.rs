@@ -104,9 +104,7 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
         open,
         workspace: "/work".to_owned(),
         resuming: false,
-        left_behind: Vec::new(),
-        rewrite: true,
-        unsettled: false,
+        left: crate::run::LeftRunning::nothing(),
         descendants: Vec::new(),
         prepared,
         params: serde_json::Map::new(),
@@ -146,6 +144,7 @@ fn created(id: &SessionId) -> servo_agent_sdk::CommittedPayload {
         forked_from: None,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         chat: false,
     }
@@ -535,7 +534,7 @@ fn a_session_the_resumed_one_started_is_stopped_and_read() {
             children: Vec::new(),
         }
     );
-    assert!(node.rewrite, "its own file may be rewritten");
+    assert!(node.left.rewrite, "its own file may be rewritten");
     assert!(node.open.is_some(), "it is held for the repair");
 }
 
@@ -585,6 +584,7 @@ fn finished_once(store: &SessionStore) -> SessionId {
     emitter.commit(servo_agent_sdk::CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,
@@ -663,7 +663,7 @@ fn the_sessions_below_a_child_are_settled_too() {
         panic!("one session below the child");
     };
     assert_eq!(bottom.id, grandchild);
-    assert_eq!(bottom.reaped, [Reaped::Stopped { pid: 77 }]);
+    assert_eq!(bottom.left.left_behind, [Reaped::Stopped { pid: 77 }]);
     assert!(bottom.interrupted);
     assert_eq!(
         middle.summary().children,
@@ -739,7 +739,7 @@ fn a_log_that_names_an_ancestor_does_not_loop() {
     assert_eq!(node.id, child);
     assert!(node.children.is_empty(), "neither itself nor the root");
     assert!(
-        !node.unsettled,
+        !node.left.unsettled,
         "a session already visited is not a lock held"
     );
 }
@@ -812,8 +812,8 @@ fn a_session_whose_log_cannot_be_read_still_reports_what_it_left_running() {
     let [node] = &below.nodes[..] else {
         panic!("it is still reported");
     };
-    assert_eq!(node.reaped, [Reaped::Stopped { pid: 5 }]);
-    assert!(node.unsettled, "its log could not be closed");
+    assert_eq!(node.left.left_behind, [Reaped::Stopped { pid: 5 }]);
+    assert!(node.left.unsettled, "its log could not be closed");
     assert!(!node.interrupted, "it could not be read to say");
     assert!(node.open.is_none());
     assert_eq!(recovery.len(), 1, "{recovery:?}");
@@ -825,7 +825,7 @@ fn a_session_whose_log_cannot_be_read_still_reports_what_it_left_running() {
     let [bottom] = &node.children[..] else {
         panic!("what is below it is still found: a corrupt line hides no child");
     };
-    assert_eq!(bottom.reaped, [Reaped::Stopped { pid: 6 }]);
+    assert_eq!(bottom.left.left_behind, [Reaped::Stopped { pid: 6 }]);
 }
 
 /// A session whose log will not read has nothing to repair, so the resume gives
@@ -962,7 +962,7 @@ fn what_could_not_be_settled_in_a_session_below_names_that_session() {
         recovery[0].message.contains("could not be parsed"),
         "{recovery:?}"
     );
-    assert!(below.nodes[0].unsettled);
+    assert!(below.nodes[0].left.unsettled);
 }
 
 /// No session is nested deeper than a byte can say, so a log that names
@@ -1015,8 +1015,11 @@ fn a_session_at_the_deepest_level_that_started_nothing_is_settled_without_a_warn
     let [node] = &below.nodes[..] else {
         panic!("the child is reported: {}", below.nodes.len());
     };
-    assert_eq!(node.reaped, [Reaped::Stopped { pid: 5 }]);
-    assert!(!node.unsettled, "nothing it could have started is unknown");
+    assert_eq!(node.left.left_behind, [Reaped::Stopped { pid: 5 }]);
+    assert!(
+        !node.left.unsettled,
+        "nothing it could have started is unknown"
+    );
     assert!(node.children.is_empty());
 }
 
@@ -1050,7 +1053,7 @@ fn a_session_whose_children_could_not_be_looked_for_is_not_called_settled() {
     assert!(node.interrupted, "its own log was read");
     assert!(node.open.is_some(), "and is held for the repair");
     assert!(node.children.is_empty(), "what it names is not followed");
-    assert!(node.unsettled, "what that left running is not known");
+    assert!(node.left.unsettled, "what that left running is not known");
     assert_eq!(recovery.len(), 1, "{recovery:?}");
     assert!(recovery[0].message.contains(child.as_str()), "{recovery:?}");
 }
@@ -1148,8 +1151,8 @@ fn a_file_that_could_not_be_rewritten_is_kept_when_the_log_is_closed() {
     fs::write(&pending, b"not an outcome list").expect("a file nothing can read");
 
     let below = settle_below(&store, &root, &mut Vec::new());
-    assert!(!below.nodes[0].rewrite);
-    assert!(below.nodes[0].unsettled);
+    assert!(!below.nodes[0].left.rewrite);
+    assert!(below.nodes[0].left.unsettled);
     settle_descendants(below.nodes);
 
     assert_eq!(fs::read(&pending).expect("kept"), b"not an outcome list");
@@ -1192,7 +1195,10 @@ fn a_log_that_could_not_be_written_keeps_its_turn_open_and_its_verdicts() {
 
     // The next resume finds the same thing and finishes the job.
     let again = settle_below(&store, &root, &mut Vec::new());
-    assert_eq!(again.nodes[0].reaped, [Reaped::Stopped { pid: 4242 }]);
+    assert_eq!(
+        again.nodes[0].left.left_behind,
+        [Reaped::Stopped { pid: 4242 }]
+    );
     assert!(again.nodes[0].interrupted);
     settle_descendants(again.nodes);
     assert!(!kept_pending(&store, &child));
@@ -1270,8 +1276,8 @@ fn a_second_pass_over_a_settled_tree_finds_nothing_and_writes_nothing() {
         panic!("the child is still below the root");
     };
     assert!(!node.interrupted);
-    assert!(node.reaped.is_empty());
-    assert!(!node.unsettled);
+    assert!(node.left.left_behind.is_empty());
+    assert!(!node.left.unsettled);
     settle_descendants(again.nodes);
 
     assert_eq!(
@@ -1308,6 +1314,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
@@ -2491,7 +2498,7 @@ impl servo_agent_sdk::Plugin for LeakyPlugin {
     ) -> servo_agent_sdk::Result<()> {
         config.expect_no_settings()?;
         registry.prompt(Arc::new(LeakyPrompt));
-        registry.redactor(Arc::new(LeakyRedactor));
+        registry.service::<dyn servo_agent_sdk::Redactor>(Arc::new(LeakyRedactor));
         Ok(())
     }
 }
@@ -2575,7 +2582,7 @@ fn a_resume_that_failed_for_another_reason_is_not_an_absence() {
         reason: "not json".to_owned(),
     })
     .into();
-    assert!(matches!(corrupt, Error::Other(_)), "{corrupt}");
+    assert!(matches!(corrupt, Error::Hinted { .. }), "{corrupt}");
 }
 
 #[test]

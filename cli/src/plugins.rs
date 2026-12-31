@@ -22,8 +22,8 @@ use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
     Dictation, Frontend, NameSource, OpeningText, Plugin, PluginConfig, PluginListing,
     PluginToggle, PriceTable, PromptAdornment, PromptAdornmentSlot, Registered,
-    RegisteredDictation, RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus,
-    Registry, Result, SlashCommandEntry, SlashCommandSource, SnippetReader, StatusContribution,
+    RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus, Registry, Result,
+    SlashCommandEntry, SlashCommandSource, SnippetReader, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -57,8 +57,9 @@ pub(crate) fn install(program: &str, plugins: Vec<Arc<dyn Plugin>>) {
 }
 
 /// What a `--simple` start keeps, beside the plugin of each provider: what the person's
-/// rules, keys, and limits are kept by, and what a stored session is read with.
-const SIMPLE: [&str; 7] = [
+/// rules, keys, and limits are kept by, who reviews a command in the mode `auto`, and what
+/// a stored session is read with.
+const SIMPLE: [&str; 8] = [
     "core",
     "tui",
     "secrets",
@@ -66,6 +67,7 @@ const SIMPLE: [&str; 7] = [
     "budgeting",
     "compaction",
     "context",
+    "reviewer",
 ];
 
 /// What a surface says for as long as a `--simple` start lasts.
@@ -88,15 +90,6 @@ pub(crate) fn simple(needed: &[&str]) -> Vec<ConfigOverride> {
             })
         })
         .collect()
-}
-
-/// Whether `overrides` are those of a `--simple` start, which has nothing of an Agent Plugin.
-pub(crate) fn is_simple(overrides: &[ConfigOverride]) -> bool {
-    ["skills", "hooks", "mcp"].iter().all(|id| {
-        overrides
-            .iter()
-            .any(|it| it.key == [*id, "disabled"] && it.value == Value::Bool(true))
-    })
 }
 
 /// Whether `plugin` registers a provider, asked with no settings, which need not be
@@ -172,6 +165,9 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     plugins.push(servo_agent_plugin_reviewer::plugin());
     plugins.push(servo_agent_plugin_automations::plugin(Arc::new(
         crate::automation::host::Runs,
+    )));
+    plugins.push(servo_agent_plugin_widgets::plugin(Arc::new(
+        crate::widgets::Host::default(),
     )));
     let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {
@@ -318,13 +314,7 @@ pub(crate) fn statuses(plugins: &PluginSet) -> Vec<Arc<dyn StatusContribution>> 
 
 /// The source of spoken text the loaded plugins registered, when one did.
 pub(crate) fn dictations(plugins: &PluginSet) -> Vec<Arc<dyn Dictation>> {
-    plugins
-        .contributions()
-        .dictations()
-        .iter()
-        .cloned()
-        .map(RegisteredDictation::into_item)
-        .collect()
+    plugins.contributed().into_iter().collect()
 }
 
 /// The plugin that registers the frontend under `id`, read from the static list.
@@ -559,8 +549,12 @@ pub(crate) fn register_from(
     let host = crate::app::host_context(sources).with_extension(pricing.clone());
     let workflows = crate::workflows::support(settings, &host, sources);
     let host = host.with_extension(workflows);
+    let host = match load {
+        Load::Again(registering) => host.with_extension(registering),
+        Load::Full | Load::Listing => host,
+    };
     match load {
-        Load::Full => block_on(PluginSet::load_in(
+        Load::Full | Load::Again(_) => block_on(PluginSet::load_in(
             builtins,
             settings,
             REQUIRED,
@@ -604,7 +598,7 @@ pub(crate) fn check_settings(
 ) -> Result<(), PluginError> {
     let set = load_settings(settings, runtime, pricing, sources, false)?;
     match runtime.stored_key(None) {
-        Some(key) if set.contributions().secret_stores().is_empty() => Err(PluginError::new(
+        Some(key) if set.secret_store().is_none() => Err(PluginError::new(
             format!(
                 "no plugin provides a secret store, which provider {} reads its key from",
                 key.provider

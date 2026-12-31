@@ -8,6 +8,7 @@
 pub mod agent;
 pub(crate) mod compared;
 mod guard;
+pub mod include;
 pub mod take;
 pub mod turns;
 
@@ -17,10 +18,12 @@ use std::fs;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::OnceLock;
 use std::thread;
 use std::time::SystemTime;
 use std::time::{Duration, Instant};
+
+use servo_agent_sdk::helpers::files;
+use servo_agent_sdk::helpers::git::HostGit;
 
 use self::guard::Guard;
 use crate::activity::ACTIVITY;
@@ -529,35 +532,23 @@ fn run_command_limited(
     })
 }
 
-/// The git to run. The one macOS has in `/usr/bin` only looks up the real one and starts
-/// it, which takes as long again as git does, so there it is looked up once.
-fn program() -> &'static str {
-    static PROGRAM: OnceLock<String> = OnceLock::new();
-    PROGRAM.get_or_init(|| {
-        let found = std::env::var_os("PATH").and_then(|path| {
-            std::env::split_paths(&path)
-                .map(|folder| folder.join("git"))
-                .find(|git| git.is_file())
-        });
-        found
-            .filter(|git| cfg!(target_os = "macos") && git == Path::new("/usr/bin/git"))
-            .and_then(|shim| behind(&shim))
-            .unwrap_or_else(|| "git".to_owned())
-    })
+/// The git to run in `dir`, by its full path, for a command line that runs elsewhere.
+fn program(dir: &Path) -> String {
+    let found = HostGit::at(dir).command(std::iter::empty::<&str>());
+    found
+        .ok()
+        .and_then(|git| git.get_program().to_str().map(str::to_owned))
+        .unwrap_or_else(|| "git".to_owned())
 }
 
-/// The git that `shim` starts: git has a copy of itself in the folder of its commands.
-fn behind(shim: &Path) -> Option<String> {
-    let asked = Command::new(shim)
-        .arg("--exec-path")
-        .env_remove("GIT_EXEC_PATH")
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|asked| asked.status.success())?;
-    let folder = String::from_utf8(asked.stdout).ok()?;
-    let git = Path::new(folder.trim_end_matches('\n')).join("git");
-    (git.is_absolute() && git.is_file()).then(|| git.to_str().map(str::to_owned))?
+/// Why `path` could not be written.
+fn unwritable(path: &Path, error: &std::io::Error) -> Refusal {
+    Refusal::new(format!("could not write {}: {error}", path.display()))
+}
+
+/// Make the folder `path`, and what leads to it, for the owner alone.
+fn private_dir(path: &Path) -> Result<(), Refusal> {
+    files::private_dir(path).map_err(|error| unwritable(path, &error))
 }
 
 /// What a git invocation runs with besides its arguments.
@@ -587,29 +578,32 @@ pub fn init(dir: &Path) -> Result<(), Refusal> {
 /// With a `stdout_limit`, reaching the limit counts as success even when closing
 /// the pipe made git fail, because the partial output is what was asked for.
 ///
-/// The environment variables that would point git at some other repository are
-/// removed, so the directory alone decides which repository is meant, and the
-/// locale is fixed so the messages read back are the ones these parsers expect.
+/// git is run as [`HostGit`] runs it, with `dir` alone deciding which repository is meant
+/// and no lock taken just to look. It has no network unless `with.env` leaves open that
+/// it may fetch.
 fn run_git_with(
     dir: &Path,
     args: &[&str],
     with: With<'_>,
 ) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
-    let mut command = Command::new(program());
-    command
-        .arg("-C")
-        .arg(dir)
-        .args(with.settings)
-        .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .env_remove("GIT_NAMESPACE")
-        .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .envs(with.env.iter().copied());
+    let settings = with.settings.iter().map(String::as_str);
+    let all: Vec<&str> = settings.chain(args.iter().copied()).collect();
+    let mut command = HostGit::at(dir)
+        .command(all)
+        .map_err(|missing| Refusal::hinted(missing.to_string(), missing.hint()))?;
+    if !with
+        .env
+        .iter()
+        .any(|(name, _)| *name == "GIT_NO_LAZY_FETCH")
+    {
+        // Nothing the repository names connects, so git may fetch what it lacks.
+        command.env_remove("GIT_NO_LAZY_FETCH");
+        match std::env::var_os("GIT_ALLOW_PROTOCOL") {
+            Some(allowed) => command.env("GIT_ALLOW_PROTOCOL", allowed),
+            None => command.env_remove("GIT_ALLOW_PROTOCOL"),
+        };
+    }
+    command.envs(with.env.iter().copied());
     finished(&mut command, args, with.stdout_limit, with.stdin)
 }
 
@@ -1028,15 +1022,7 @@ pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> 
     } else {
         "--untracked-files=no"
     };
-    // Looking must not take the index's lock, which would fail what the owner or Servo
-    // does in the repository meanwhile.
-    let args = [
-        "--no-optional-locks",
-        "status",
-        "--porcelain=v1",
-        untracked,
-        SUBMODULES,
-    ];
+    let args = ["status", "--porcelain=v1", untracked, SUBMODULES];
     Ok(git_guarded(dir, &args, &Guard::of(&[dir])?)?
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -1364,7 +1350,7 @@ pub fn create(dir: &Path, name: &str) -> Result<(), Refusal> {
             "choose another name, or switch to it",
         ));
     }
-    git(dir, &["switch", "--quiet", "--no-track", "-c", name, "--"]).map(drop)
+    git_writing(dir, &["switch", "--quiet", "--no-track", "-c", name, "--"]).map(drop)
 }
 
 /// Switch `dir`'s checkout to `name` in place: the local branch, else
@@ -1376,7 +1362,9 @@ pub fn create(dir: &Path, name: &str) -> Result<(), Refusal> {
 /// (named in the refusal), another worktree has the branch checked out, or git
 /// refused.
 pub fn switch(dir: &Path, name: &str) -> Result<Switched, Refusal> {
-    if !git_ok(dir, &["check-ref-format", "--branch", name])? {
+    // As in [`create`]: one that stands for another branch is no name.
+    if name.starts_with('-') || !git_ok(dir, &["check-ref-format", &format!("refs/heads/{name}")])?
+    {
         return Err(Refusal::new(format!("{name} is not a valid branch name")));
     }
     let checkout = Checkout::detect(dir)

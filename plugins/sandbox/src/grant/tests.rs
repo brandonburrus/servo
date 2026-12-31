@@ -300,7 +300,11 @@ fn a_folder_holding_git_or_the_project_file_grants_only_the_path() {
     let project_repos = PROJECT_FILES.map(|name| base.join(name.trim_matches('.')));
     let plain = base.join("plain");
     let editor = base.join("editor/.zed");
-    for folder in project_repos.iter().chain([&git_repo, &plain, &editor]) {
+    let cursor = base.join("cursor/.cursor");
+    for folder in project_repos
+        .iter()
+        .chain([&git_repo, &plain, &editor, &cursor])
+    {
         std::fs::create_dir_all(folder).expect("fixture folder");
     }
     std::fs::create_dir_all(git_repo.join(".git")).expect("git marker");
@@ -311,7 +315,7 @@ fn a_folder_holding_git_or_the_project_file_grants_only_the_path() {
     }
     let fixture = Fixture::new(NetworkMode::Off);
 
-    for folder in project_repos.iter().chain([&git_repo, &editor]) {
+    for folder in project_repos.iter().chain([&git_repo, &editor, &cursor]) {
         let target = folder.join("out.txt");
         let target = target.to_str().expect("utf-8 path");
         assert_eq!(
@@ -339,6 +343,9 @@ fn a_folder_holding_git_or_the_project_file_grants_only_the_path() {
         let file = file.to_str().expect("path");
         assert_eq!(fixture.grant(&[("file-write-create", file)]), None);
     }
+    let servers = cursor.join("mcp.json");
+    let servers = servers.to_str().expect("path");
+    assert_eq!(fixture.grant(&[("file-write-create", servers)]), None);
     let _ = std::fs::remove_dir_all(&base);
 }
 

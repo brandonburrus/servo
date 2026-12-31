@@ -17,10 +17,10 @@ use servo_agent_core::{
 use servo_agent_plugin_budgeting::usage::{self, Query, Scope, SessionSource};
 use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
-    CheckScript, Checked, ChildSpec, DecisionRequest, Error, Event, EventPayload, GitHubReader,
-    GitHubRepository, Input, ModelAnswer, PermissionMode, PriceTable, Result, RunCommit, RunGlance,
-    RunHost, RunOutlook, RunRequest, RunState, RunStatus, Runner, SeenSession, SessionDriver as _,
-    SessionId, StartRun, TurnId, WorktreeChoice,
+    AutomationRun, CheckScript, Checked, ChildSpec, DecisionRequest, Error, Event, EventPayload,
+    GitHubReader, GitHubRepository, Input, ModelAnswer, PermissionMode, PriceTable, Result,
+    RunCommit, RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunStatus, Runner,
+    SeenSession, SessionDriver as _, SessionId, StartRun, TurnId, WorktreeChoice,
 };
 
 use super::service::Service;
@@ -52,7 +52,7 @@ impl RunHost for Runs {
     }
 
     fn user_home(&self) -> Option<PathBuf> {
-        app::user_home(&std::env::vars().collect())
+        app::own_home()
     }
 
     async fn outlook(&self, run: &RunRequest) -> Result<RunOutlook> {
@@ -79,6 +79,11 @@ impl RunHost for Runs {
             Some(begun) => Ok(begun.session),
             None => Err(Error::Other("another process has its session".to_owned())),
         }
+    }
+
+    async fn begun(&self, run: &AutomationRun, since: SystemTime) -> Result<Option<SessionId>> {
+        let run = run.clone();
+        apart(move || begun(&sessions::home()?, &run, since)).await
     }
 
     async fn send(&self, session: &SessionId, input: Input) -> Result<TurnId> {
@@ -183,7 +188,12 @@ impl RunHost for Runs {
     }
 
     async fn install_service(&self) -> Result<()> {
-        apart(|| Service::of_this_home()?.install()).await
+        apart(|| {
+            let service = Service::of_this_home()?;
+            service.may_run()?;
+            service.install()
+        })
+        .await
     }
 
     async fn remove_service(&self) -> Result<()> {
@@ -192,7 +202,7 @@ impl RunHost for Runs {
 }
 
 /// Do `work`, which reads files, on a thread that may wait.
-pub(super) async fn apart<T: Send + 'static>(
+pub(crate) async fn apart<T: Send + 'static>(
     work: impl FnOnce() -> std::result::Result<T, Fail> + Send + 'static,
 ) -> Result<T> {
     let done = tokio::task::spawn_blocking(work).await;
@@ -443,6 +453,40 @@ fn status(
         .with_commits(made(&store, &all, log)))
 }
 
+/// The last session that began at `since` or later for just the automation and the item of
+/// `run`.
+fn begun(
+    home: &Path,
+    run: &AutomationRun,
+    since: SystemTime,
+) -> std::result::Result<Option<SessionId>, Fail> {
+    let store = SessionStore::new(home);
+    let mut found = None;
+    for meta in store.list(None).map_err(sessions::fail)?.entries {
+        let log = store.dir(&meta.id).map(|dir| dir.join(EVENTS_FILE));
+        let changed = log.ok().and_then(|log| std::fs::metadata(log).ok());
+        let changed = changed.and_then(|log| log.modified().ok());
+        if changed.is_none_or(|changed| changed < since) || !store.is_of_automation(&meta.id) {
+            continue;
+        }
+        let log = store.committed(&meta.id).map_err(sessions::fail)?;
+        let Some(first) = log.first() else { continue };
+        let at = first.ts().and_then(|ts| ts.parse::<Timestamp>().ok());
+        let at = at.and_then(|at| SystemTime::try_from(at).ok());
+        let is = |of: &AutomationRun| of.name == run.name && of.item == run.item;
+        let EventPayload::SessionCreated { automation, .. } = &first.payload else {
+            continue;
+        };
+        let (Some(at), true) = (at, automation.as_ref().is_some_and(is)) else {
+            continue;
+        };
+        if at >= since && found.as_ref().is_none_or(|(last, _)| *last < at) {
+            found = Some((at, meta.id));
+        }
+    }
+    Ok(found.map(|(_, session)| session))
+}
+
 /// `log` from where the run began that has `turn`, or nothing while that is not in it.
 fn from_run_of<'a>(log: &'a [Event], turn: &TurnId) -> &'a [Event] {
     let is = |event: &Event| matches!(&event.payload, EventPayload::TurnStarted { turn_id } if turn_id == turn);
@@ -593,7 +637,7 @@ fn prices() -> std::result::Result<PriceTable, Fail> {
 }
 
 /// The owner's own config.
-pub(super) fn owners() -> std::result::Result<LoadedConfig, Fail> {
+pub(crate) fn owners() -> std::result::Result<LoadedConfig, Fail> {
     app::read_at(None, ProjectConfigPolicy::UserOnly, &Given::default())
 }
 

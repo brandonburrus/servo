@@ -1,12 +1,11 @@
+use servo_agent_sdk::ProgramPlace;
+
 use super::*;
 use crate::definition::Definition;
-use crate::testing::definition;
+use crate::testing::{definition, with_programs};
 
 fn index(definitions: Vec<Definition>) -> Option<DefinitionIndex> {
-    DefinitionIndex::new(&Catalog {
-        definitions,
-        ..Catalog::default()
-    })
+    DefinitionIndex::new(&crate::testing::agents(serde_json::json!({}), definitions))
 }
 
 fn env() -> PromptEnv {
@@ -51,7 +50,24 @@ fn with_no_definitions_there_is_no_block() {
 #[test]
 fn a_description_is_cut_after_sixty_words() {
     let words = |count: usize| vec!["word"; count].join(" ");
-    assert_eq!(brief(&words(60)), words(60));
-    assert_eq!(brief(&words(61)), format!("{}...", words(60)));
-    assert_eq!(brief("one"), "one");
+    assert_eq!(brief(&words(60), DESCRIPTION_WORDS), words(60));
+    assert_eq!(
+        brief(&words(61), DESCRIPTION_WORDS),
+        format!("{}...", words(60))
+    );
+    assert_eq!(brief("one", DESCRIPTION_WORDS), "one");
+}
+
+/// The user names a program, or the model does not hear of it, also where one worked before.
+#[tokio::test]
+async fn a_program_is_never_listed() {
+    for allowed in [
+        None,
+        Some(ProgramPlace::Folder),
+        Some(ProgramPlace::Worktree),
+    ] {
+        let index = DefinitionIndex::new(&with_programs(allowed)).unwrap();
+        let text = index.render(&env()).await.unwrap().text;
+        assert!(text.ends_with(":\n\n- reviewer: The reviewer."), "{text}");
+    }
 }

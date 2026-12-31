@@ -1,7 +1,9 @@
 use serde_json::json;
+use servo_agent_sdk::AgentWorkspace;
+use servo_agent_sdk::ProgramPlace;
 
 use super::*;
-use crate::testing::{Stage, agents, definition, fake};
+use crate::testing::{agents, definition, fake, with_programs};
 
 /// The options `args` are, each value taken from the next argument when it is not
 /// written after an `=`.
@@ -136,7 +138,7 @@ fn an_agent_with_no_options_gets_the_settings_and_its_parents_commands() {
     assert_eq!(spec.label, None);
     assert_eq!(spec.definition, None);
     assert_eq!(spec.model, None);
-    assert!(!spec.fork && !spec.worktree && !spec.read_only);
+    assert!(!spec.fork && spec.workspace == AgentWorkspace::Given && !spec.read_only);
     assert!(!spec.allow_unenforced_read_only);
 }
 
@@ -207,7 +209,7 @@ fn an_option_wins_over_the_definition_and_the_definition_over_the_settings() {
     assert_eq!(spec.limits.requests, Some(10));
     assert_eq!(spec.limits.tokens, Some(200));
     assert_eq!(spec.limits.cost_micros, Some(3_000_000));
-    assert!(spec.worktree);
+    assert_eq!(spec.workspace, AgentWorkspace::Own);
     assert_eq!(spec.label.as_deref(), Some("mine"));
 }
 
@@ -259,6 +261,11 @@ fn an_unknown_definition_is_refused_with_the_ones_there_are() {
         refusal(agents(json!({}), Vec::new()).defined("three", None)),
         "no agent definition is called three, and there are no others"
     );
+    // The model reads this too, and hears of a program only when the user names it.
+    assert_eq!(
+        refusal(with_programs(Some(ProgramPlace::Folder)).defined("three", None)),
+        "no agent definition is called three; there is reviewer"
+    );
 }
 
 #[test]
@@ -306,16 +313,8 @@ fn a_read_only_agent_gets_no_worktree_however_each_was_asked_for() {
     let agents = agents(json!({}), vec![isolated]);
     let said = "a read-only agent cannot have a worktree";
     let both = options(&["--agent=isolated", "--read-only"]).unwrap();
-    assert_eq!(refusal(agents.spec(&fake(0), both, "t".to_owned())), said);
-    let parent = Stage {
-        read_only: true,
-        ..Stage::default()
-    };
-    let inherited = options(&["--worktree"]).unwrap();
-    assert_eq!(
-        refusal(agents.spec(&parent, inherited, "t".to_owned())),
-        said
-    );
+    let both = agents.spec(&fake(0), both, "t".to_owned()).unwrap();
+    assert!(both.check_agent().unwrap_err().to_string().contains(said));
 }
 
 #[test]
@@ -326,4 +325,63 @@ fn the_caution_starts_past_the_setting_and_counts_the_ones_still_queued() {
         agents.caution(AgentLoad::new(4, 1)).as_deref(),
         Some("5 agents are running or queued; each adds its own context and cost")
     );
+}
+
+#[test]
+fn a_program_is_started_as_itself_and_core_decides_on_the_options() {
+    let agents = with_programs(None);
+    let given = options(&["--agent", "codex", "--effort", "high", "--name", "look"]).unwrap();
+    let spec = agents.spec(&fake(0), given, "go".to_owned()).unwrap();
+    assert_eq!(spec.program, Some(AgentProgram::Codex));
+    assert_eq!(spec.definition, None);
+    assert_eq!(spec.label.as_deref(), Some("look"));
+    assert!(spec.effort.is_some(), "it is refused there and not dropped");
+    assert_eq!(spec.limits, SpendLimits::default());
+}
+
+#[test]
+fn a_definition_of_the_same_name_stands_before_a_program() {
+    let found = FoundPrograms::new(vec![FoundProgram::new(
+        AgentProgram::Codex,
+        Some("/bin/sh".into()),
+        None,
+    )]);
+    let folder = tempfile::tempdir().unwrap();
+    let load = |settings| {
+        let host = servo_agent_sdk::HostContext::new()
+            .with_servo_home(folder.path())
+            .with_extension(found.clone());
+        Agents::load(&crate::testing::config(settings, host)).unwrap()
+    };
+    assert!(load(json!({})).program("codex").is_some());
+    assert!(
+        load(json!({})).program("claude-code").is_none(),
+        "it is not installed"
+    );
+    let gone = load(json!({ "programs": { "codex": { "path": "/nowhere/codex" } } }));
+    assert!(
+        gone.program("codex").is_none(),
+        "the one that was set is gone"
+    );
+    let off = load(json!({ "programs": { "codex": { "disabled": true } } }));
+    assert!(off.program("codex").is_none());
+    let why = refusal(off.defined("codex", None));
+    assert!(why.contains("the user turned Codex off"), "{why}");
+
+    std::fs::create_dir(folder.path().join("agents")).unwrap();
+    let text = "---\nname: codex\ndescription: Mine.\n---\nHello.\n";
+    std::fs::write(folder.path().join("agents/codex.md"), text).unwrap();
+    let own = load(json!({}));
+    assert!(own.program("codex").is_none());
+    assert!(own.defined("codex", None).is_ok());
+}
+
+/// A step has a result of its own form, and `servo run --agent` a session.
+#[test]
+fn a_program_is_no_definition_for_a_run_or_a_step() {
+    let why = refusal(with_programs(None).defined("codex", None));
+    assert!(why.contains("another program"), "{why}");
+    let step = StepAgent::new().with_definition(Some("claude-code".to_owned()));
+    let why = refusal(with_programs(None).for_step(&step));
+    assert!(why.contains("another program"), "{why}");
 }

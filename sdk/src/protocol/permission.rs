@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::{WorkflowStart, id_type};
+use crate::protocol::{AgentProgram, WorkflowStart, id_type};
 
 id_type! {
     /// Identifies one permission question, so an answer applies to that question
@@ -53,11 +53,7 @@ impl PermissionMode {
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Auto => "auto",
-            Self::Manual => "manual",
-        }
+        crate::protocol::wire_name(&self)
     }
 
     /// The mode after this one, going round.
@@ -96,11 +92,7 @@ impl PermissionVerdict {
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Ask => "ask",
-            Self::Deny => "deny",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -117,10 +109,7 @@ pub enum PermissionKind {
 impl PermissionKind {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Command => "command",
-            Self::File => "file",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -137,10 +126,7 @@ pub enum PermissionAccess {
 impl PermissionAccess {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Write => "write",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -321,11 +307,7 @@ pub enum ReviewResult {
 impl ReviewResult {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Flag => "flag",
-            Self::Failed => "failed",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -358,11 +340,7 @@ impl ReviewContext {
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Minimal => "minimal",
-            Self::Commands => "commands",
-            Self::Scripts => "scripts",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -548,6 +526,10 @@ pub struct AskingAgent {
     /// The folder the line runs in, as the one any link leads to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
+    /// The other program that it is. What it asks is its own question, about something that
+    /// Servo does not run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<AgentProgram>,
 }
 
 impl AskingAgent {
@@ -557,7 +539,14 @@ impl AskingAgent {
             id: id.into(),
             label: label.into(),
             dir: None,
+            program: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_program(mut self, program: Option<AgentProgram>) -> Self {
+        self.program = program;
+        self
     }
 
     /// The same agent, asking about a line that runs in `dir`.
@@ -613,12 +602,7 @@ pub enum PermissionDecision {
 impl PermissionDecision {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Deny => "deny",
-            Self::Once => "once",
-            Self::Session => "session",
-            Self::Always => "always",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 

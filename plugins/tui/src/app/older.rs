@@ -90,6 +90,9 @@ impl Conversation {
         for event in page.events.into_iter().chain(unplaced) {
             before.event(event);
         }
+        // A call that the page breaks off in has its row in what was loaded.
+        before.drop_composing();
+        self.drop_repeated_failure(before.model_failure.as_deref());
         self.older = before.older;
         self.unplaced = before.unplaced;
         self.usage = self.usage.or(before.usage);
@@ -135,7 +138,7 @@ impl Conversation {
         for (id, asked) in before.asked {
             self.asked.entry(id).or_insert(asked);
         }
-        self.blocks.put_in_front(before.blocks.split_off(0));
+        self.blocks.put_in_front(before.blocks);
         self.said.put_in_front(before.said, start);
         self.join_agents(before.agents, start);
         // A group that began in the page goes by where it begins now.
@@ -149,6 +152,21 @@ impl Conversation {
         };
         self.newest = self.newest.map(joined);
         self.cursor = self.cursor.map(joined);
+    }
+
+    /// Take the session's own record that the turn failed off the start of what was loaded, when
+    /// the page before it ends with the `failure` it repeats.
+    fn drop_repeated_failure(&mut self, failure: Option<&str>) {
+        let blocks = self.blocks.all();
+        let repeated = blocks
+            .numbers(blocks.start()..blocks.end())
+            .take_while(|&at| !matches!(blocks[at], Block::Turn(_)))
+            .find(|&at| {
+                matches!(&blocks[at], Block::Warning { message, .. } if Some(message.as_str()) == failure)
+            });
+        if let Some(at) = repeated {
+            self.remove_block(at);
+        }
     }
 
     /// Say of each agent what the page has in it too. `start` is the number of the page's
@@ -179,8 +197,9 @@ impl Conversation {
     /// Put `heading` above the answer at `at`, when it has another one.
     fn retitle(&mut self, at: usize, heading: Heading) {
         let same = |block: &Block| {
-            matches!(block, Block::Report { title, state, took_ms, .. }
-                if (title, state, took_ms) == (&heading.title, &heading.state, &heading.took_ms))
+            matches!(block, Block::Report { title, state, took_ms, program, .. }
+                if (title, state, took_ms, program)
+                    == (&heading.title, &heading.state, &heading.took_ms, &heading.program))
         };
         if self.blocks.get(at).is_none_or(same) {
             return;
@@ -190,12 +209,14 @@ impl Conversation {
             title,
             state,
             took_ms,
+            program,
             ..
         }) = self.blocks.get_mut(at)
         {
             *title = heading.title;
             *state = heading.state;
             *took_ms = heading.took_ms;
+            *program = heading.program;
         }
         // How it ended decides whether it is folded with what is around it.
         self.mark(group_start_at(self.blocks.all(), self.transcript, at));
@@ -329,6 +350,12 @@ impl App {
         if !busy {
             self.turn_since = None;
             self.turn_ms = None;
+            // Nor does the last call or word that the log has go on.
+            self.reviews.rests();
+            self.drop_composing();
+            if !self.person_running() && !self.queue.owes() {
+                self.status = Status::Idle;
+            }
         } else if open && self.status == Status::Idle {
             self.set_status(Status::Working);
         }

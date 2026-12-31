@@ -172,7 +172,7 @@ read-only list:
   word or option leaves open what the line runs, and to write that part out. The next one before the owner's next message is asked about.
 - **MCP tools and Servo commands that act** are reviewed with their arguments. `agent start`
   and `agent send` are not: they change nothing themselves, and every command the agent runs is
-  checked.
+  checked. They are for an agent that is [another program](program-agents.md), whose commands are not.
 - **A Servo command that a script calls** is reviewed when it is invoked, as rules are.
 - `!` commands are the owner's and are never reviewed.
 
@@ -485,7 +485,7 @@ End-to-end tests with a scripted reviewer cover the rows, in `testing/e2e/tests/
 | The default | No mode set: a harmful command is refused, the small model asked and the default model after it fails, `manual` with its reason, `servo run` ending with `2`, `all` without the plugin, the line that is shown once |
 | Choosing | Each role in order; a project's values ignored, `extra_body` included; `-m`; a nested run with `-m`; only a project's model; `flag_above` over 0.5; a decision model as `default` refused |
 | Both kinds | The same command with an ordinary and a decision model; the cutoff from both sides; an ordinary model without structured answers; a backup of the other kind |
-| Reviewed or not | Each row; a line with a rule for one part; unreadable; an MCP tool; `agent start`; a script that calls a Servo command |
+| Reviewed or not | Each row; a line with a rule for one part; unreadable; an MCP tool; `agent start`, for a session and for a program; a script that calls a Servo command |
 | Project edits | Each command and a refused option; a link that leads out; a source outside the project; an ignored file, a tracked one that is also ignored, and a folder holding one; `.git`; a `sed` script that writes, by a command and by the flag `w`, and one with the flag `e`; sandbox off; checkpoints off or failed; undone after more than 50 later calls; an agent in a worktree and in a shared checkout |
 | What is seen | Each level; no output, description, reply, or comment, at any depth of agent; a skill's text, a mention, a reference, and an `/undo` note left out; an `ask-user` answer; a secret redacted; trimming |
 | Policy | `allow` excuses harm; `flag` wins over `allow`; a project's `flag` added, its `allow` refused, and a `flag` entry that claims approval excuses nothing |

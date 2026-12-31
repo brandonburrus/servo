@@ -9,8 +9,10 @@ use std::sync::OnceLock;
 use crate::{Redaction, RedactionStream, Redactor, StreamRedaction};
 
 mod clean;
+mod scrub;
 mod separator;
 
+pub use scrub::Scrub;
 use separator::Around;
 
 /// The fixed placeholder every match is replaced with.
@@ -59,6 +61,26 @@ fn is_credential_like_token(token: &str) -> bool {
     let has_upper = token.bytes().any(|b| b.is_ascii_uppercase());
     let has_lower = token.bytes().any(|b| b.is_ascii_lowercase());
     has_digit || has_symbol || (has_upper && has_lower)
+}
+
+/// Whether `value`, a string in a config, looks like a credential whatever it is named: one
+/// of the shapes that the patterns know, or a long run of letters and digits that no word,
+/// model, or date has.
+#[doc(hidden)]
+#[must_use]
+pub fn looks_like_a_credential(value: &str) -> bool {
+    const RUN: usize = 20;
+    let is_random = |run: &str| {
+        run.len() >= RUN
+            && run.bytes().any(|b| b.is_ascii_digit())
+            && run.bytes().any(|b| b.is_ascii_alphabetic())
+    };
+    value
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(is_random)
+        || PatternRedactor::new()
+            .redact_without_notice(value, &[])
+            .is_some()
 }
 
 fn is_identifier_segment(segment: &str) -> bool {
@@ -227,32 +249,125 @@ fn is_quoted_named_credential_value(value: &str) -> bool {
     is_named_credential_value(inner)
 }
 
-const NAMED_CREDENTIAL: &str = r#"["']?\b(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|secret[_-]?access[_-]?key|secret[_-]?key|access[_-]?key|token|secret|password|passwd)\b["']?"#;
+/// The names that a value after them is a credential for, as patterns. Each ends in one of
+/// [`separator::NAMES`].
+const CREDENTIALS: [&str; 13] = [
+    "api[_-]?key",
+    "access[_-]?token",
+    "refresh[_-]?token",
+    "auth[_-]?token",
+    "id[_-]?token",
+    "client[_-]?secret",
+    "secret[_-]?access[_-]?key",
+    "secret[_-]?key",
+    "access[_-]?key",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+];
+
+/// The pattern of a name in [`CREDENTIALS`], with what may stand before and around it.
+fn named_credential() -> &'static str {
+    static NAMED: OnceLock<String> = OnceLock::new();
+    NAMED.get_or_init(|| {
+        let names = CREDENTIALS.join("|");
+        format!(r#"["']?\b(?:[A-Za-z0-9]+[_-])*(?:{names})\b["']?"#)
+    })
+}
+
+/// A kind of token that is known by how it begins. The rule for a whole text and the hold on a
+/// stream are both made from it.
+struct Token {
+    starts: &'static [&'static str],
+    /// The ranges of a character class.
+    letters: &'static str,
+    /// What else is in it.
+    marks: &'static str,
+    /// How many of them there are, for each part. A dot divides the parts.
+    parts: &'static [&'static str],
+}
+
+const LETTERS: &str = "A-Za-z0-9";
+
+const TOKENS: [Token; 11] = [
+    Token::new(&["sk-", "rk-", "pk-"], LETTERS, "_-", &["{12,}"]),
+    Token::new(
+        &["ghp_", "gho_", "ghu_", "ghs_", "ghr_"],
+        LETTERS,
+        "",
+        &["{20,}"],
+    ),
+    Token::new(&["github_pat_"], LETTERS, "_", &["{20,}"]),
+    Token::new(
+        &["xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-"],
+        LETTERS,
+        "-",
+        &["{10,}"],
+    ),
+    Token::new(&["AKIA"], "0-9A-Z", "", &["{16}"]),
+    Token::new(&["AIza"], LETTERS, "_-", &["{30,}"]),
+    Token::new(&["glpat-", "tvly-"], LETTERS, "_-", &["{16,}"]),
+    Token::new(&["npm_"], LETTERS, "", &["{20,}"]),
+    // Firecrawl, as `tvly-` is Tavily: both are search services.
+    Token::new(&["fc-"], "0-9a-fA-F", "", &["{32}"]),
+    Token::new(&["pypi-"], LETTERS, "_-", &["{20,}"]),
+    Token::new(&["SG."], LETTERS, "_-", &["{16,}", "{16,}"]),
+];
+
+impl Token {
+    const fn new(
+        starts: &'static [&'static str],
+        letters: &'static str,
+        marks: &'static str,
+        parts: &'static [&'static str],
+    ) -> Self {
+        Self {
+            starts,
+            letters,
+            marks,
+            parts,
+        }
+    }
+
+    fn rule(&self) -> Rule {
+        let starts: Vec<String> = self.starts.iter().map(|it| regex::escape(it)).collect();
+        // A `-` at the end of a class is itself.
+        let part = |many: &&str| format!("[{}{}]{many}", self.letters, self.marks);
+        let parts: Vec<String> = self.parts.iter().map(part).collect();
+        let pattern = format!(r"\b(?:{})(?:{})\b", starts.join("|"), parts.join(r"\."));
+        Rule::new(&pattern, None)
+    }
+
+    /// Whether `ch` can be in it after its beginning.
+    fn holds(&self, ch: char) -> bool {
+        let ranges = self.letters.as_bytes().chunks(3);
+        let in_range = |range: &[u8]| (range[0]..=range[2]).any(|at| char::from(at) == ch);
+        ranges.clone().any(in_range)
+            || self.marks.contains(ch)
+            || (self.parts.len() > 1 && ch == '.')
+    }
+
+    /// Whether `text` is one that is not complete, or may go on.
+    fn may_begin(&self, text: &str) -> bool {
+        self.starts.iter().any(|start| {
+            let rest = text.strip_prefix(start);
+            start.starts_with(text)
+                || rest.is_some_and(|rest| rest.chars().all(|ch| self.holds(ch)))
+        })
+    }
+}
 
 fn compiled_rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(|| {
-        let named = NAMED_CREDENTIAL;
-        vec![
+        let named = named_credential();
+        let mut rules = vec![
             // PEM private-key blocks, including a truncated block that never ends.
             Rule::new(
                 r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
                 None,
             ),
-            // Common provider and platform token prefixes.
-            Rule::new(r"\b(?:sk|rk|pk)-[A-Za-z0-9_-]{12,}\b", None),
-            Rule::new(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b", None),
-            Rule::new(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b", None),
-            Rule::new(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b", None),
-            Rule::new(r"\bAKIA[0-9A-Z]{16}\b", None),
-            Rule::new(r"\bAIza[0-9A-Za-z_-]{30,}\b", None),
-            Rule::new(r"\bglpat-[A-Za-z0-9_-]{16,}\b", None),
-            Rule::new(r"\bnpm_[A-Za-z0-9]{20,}\b", None),
-            // The search services Tavily and Firecrawl.
-            Rule::new(r"\btvly-[A-Za-z0-9_-]{16,}\b", None),
-            Rule::new(r"\bfc-[0-9a-fA-F]{32}\b", None),
-            Rule::new(r"\bpypi-[A-Za-z0-9_-]{20,}\b", None),
-            Rule::new(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b", None),
             // Authorization headers and bare bearer/basic tokens.
             Rule::new(
                 r#"(?i)\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})"#,
@@ -285,7 +400,10 @@ fn compiled_rules() -> &'static [Rule] {
             .found_by(Around::Bare(b':')),
             // URL userinfo (`scheme://user:password@host`).
             Rule::new(r"(?i)\b[a-z][a-z0-9+.-]*://([^/\s@]+)@", Some(1)),
-        ]
+        ];
+        // Common provider and platform tokens, after the key blocks that may hold one.
+        rules.splice(1..1, TOKENS.iter().map(Token::rule));
+        rules
     })
 }
 
@@ -409,7 +527,7 @@ impl PatternRedactor {
     /// The longest prefix of `text` that can be emitted while the rest may
     /// still change a match.
     fn stream_cut(&self, text: &str, known: &[String]) -> usize {
-        let mut cut = incomplete_token_start(text);
+        let mut cut = incomplete_token_start(text).min(unfinished_word_start(text));
         if let Some(start) = unresolved_context_start(text) {
             cut = cut.min(start);
         }
@@ -740,7 +858,7 @@ impl RedactionStream for PatternStream {
         match self.redactor.redact_without_notice(&text, &self.known) {
             Some((mut output, count)) => {
                 self.changed = true;
-                output.push_str(&format!("\n[redacted {count} secret(s)]"));
+                output.push_str(&notice(count));
                 output
             }
             None => text,
@@ -769,7 +887,7 @@ impl Redactor for PatternRedactor {
         let Some((mut output, count)) = self.redact_without_notice(text, known) else {
             return Redaction::unchanged(text);
         };
-        output.push_str(&format!("\n[redacted {count} secret(s)]"));
+        output.push_str(&notice(count));
         Redaction {
             text: output,
             count,
@@ -818,58 +936,80 @@ fn incomplete_token_start(text: &str) -> usize {
                 continue;
             }
         }
-        if could_be_secret_token(&token[offset..]) {
+        if TOKENS.iter().any(|kind| kind.may_begin(&token[offset..])) {
             return token_start + offset;
         }
     }
     text.len()
 }
 
-fn could_be_secret_token(suffix: &str) -> bool {
-    type AllowedChar = fn(char) -> bool;
-    const TOKEN_PATTERNS: &[(&str, AllowedChar)] = &[
-        ("sk-", is_auth_token_char),
-        ("rk-", is_auth_token_char),
-        ("pk-", is_auth_token_char),
-        ("ghp_", |ch| ch.is_ascii_alphanumeric()),
-        ("gho_", |ch| ch.is_ascii_alphanumeric()),
-        ("ghu_", |ch| ch.is_ascii_alphanumeric()),
-        ("ghs_", |ch| ch.is_ascii_alphanumeric()),
-        ("ghr_", |ch| ch.is_ascii_alphanumeric()),
-        ("github_pat_", |ch| ch.is_ascii_alphanumeric() || ch == '_'),
-        ("xoxb-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
-        ("xoxa-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
-        ("xoxp-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
-        ("xoxr-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
-        ("xoxs-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
-        ("AKIA", |ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()),
-        ("AIza", |ch| {
-            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
-        }),
-        ("glpat-", |ch| {
-            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
-        }),
-        ("npm_", |ch| ch.is_ascii_alphanumeric()),
-        ("tvly-", |ch| {
-            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
-        }),
-        ("fc-", |ch| ch.is_ascii_hexdigit()),
-        ("pypi-", is_auth_token_char),
-        ("SG.", |ch| {
-            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')
-        }),
-    ];
-    for (literal, allowed) in TOKEN_PATTERNS {
-        if literal.starts_with(suffix) {
-            return true;
-        }
-        if let Some(rest) = suffix.strip_prefix(literal)
-            && rest.chars().all(allowed)
-        {
-            return true;
-        }
+/// The longest word that is held because a secret may come after it.
+const LONGEST_WORD: usize = 64;
+
+/// The schemes of URLs that often have a login in them, which are held before their `:` came.
+/// Any other one is held from the `:` on.
+const SCHEMES: [&str; 20] = [
+    "amqp",
+    "amqps",
+    "ftp",
+    "ftps",
+    "git",
+    "http",
+    "https",
+    "ldap",
+    "ldaps",
+    "mongodb",
+    "mongodb+srv",
+    "mysql",
+    "postgres",
+    "postgresql",
+    "redis",
+    "rediss",
+    "sftp",
+    "smtp",
+    "ssh",
+    "wss",
+];
+
+/// Where the last word starts, when it may be the beginning of what says that a secret follows:
+/// the name of a credential, the scheme of a header or of a URL, or the first line of a key.
+///
+/// Such a word is known only once it is complete, and by then its first half would be gone.
+fn unfinished_word_start(text: &str) -> usize {
+    const KEY: &str = "-----BEGIN";
+    if let Some(length) = (1..KEY.len())
+        .rev()
+        .find(|&end| text.ends_with(&KEY[..end]))
+    {
+        return text.len() - length;
     }
-    false
+    let bare = text.strip_suffix('/').unwrap_or(text);
+    let opens = bare.strip_suffix(':');
+    let words = opens.unwrap_or(text);
+    let in_word = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '+' | '.');
+    let start = words.trim_end_matches(in_word).len();
+    let word = &words[start..];
+    if word.is_empty() || word.len() > LONGEST_WORD {
+        return text.len();
+    }
+    let word = word.to_ascii_lowercase();
+    let begins = |whole: &&str| whole.starts_with(&*word);
+    let is_scheme = opens.is_some() || SCHEMES.iter().any(begins);
+    let is_header = ["authorization", "bearer", "basic"].iter().any(begins);
+    let plain = |name: &str| name.replace(['_', '-'], "");
+    let is_name = word
+        .char_indices()
+        .filter(|&(at, _)| at == 0 || matches!(word.as_bytes()[at - 1], b'_' | b'-' | b'.' | b'+'))
+        .map(|(at, _)| plain(&word[at..]))
+        .any(|part| {
+            CREDENTIALS
+                .iter()
+                .any(|name| plain(&name.replace("[_-]?", "")).starts_with(&*part))
+        });
+    match is_scheme || is_header || is_name {
+        true => start,
+        false => text.len(),
+    }
 }
 
 /// Where a URL that has not yet terminated its userinfo starts.
@@ -918,7 +1058,8 @@ fn redact_url_ranges(text: &str, ranges: &mut Vec<(usize, usize)>) {
 fn named_opening() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
-        Regex::new(&format!(r#"(?i)({NAMED_CREDENTIAL})\s*([:=])\s*(["']?)"#))
+        let named = named_credential();
+        Regex::new(&format!(r#"(?i)({named})\s*([:=])\s*(["']?)"#))
             .expect("named credential opener pattern is valid")
     })
 }
@@ -927,7 +1068,8 @@ fn named_opening() -> &'static Regex {
 fn quoted_opening() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
-        Regex::new(&format!(r#"(?i){NAMED_CREDENTIAL}\s*[:=]\s*(["'])"#))
+        let named = named_credential();
+        Regex::new(&format!(r#"(?i){named}\s*[:=]\s*(["'])"#))
             .expect("quoted credential opener pattern is valid")
     })
 }
@@ -954,7 +1096,8 @@ fn unresolved_context_start(text: &str) -> Option<usize> {
 
     static NAMED_TRAILING: OnceLock<Regex> = OnceLock::new();
     let named_trailing = NAMED_TRAILING.get_or_init(|| {
-        Regex::new(&format!(r#"(?i){NAMED_CREDENTIAL}\s*$"#))
+        let named = named_credential();
+        Regex::new(&format!(r#"(?i){named}\s*$"#))
             .expect("named credential trailing pattern is valid")
     });
     if let Some(found) = named_trailing.find(text) {
@@ -1254,12 +1397,38 @@ enum JsonContainer {
     Array,
 }
 
+const NOTICE_START: &str = "\n[redacted ";
+const NOTICE_END: &str = " secret(s)]";
+
+/// The line that says how much was taken out.
+fn notice(count: usize) -> String {
+    format!("{NOTICE_START}{count}{NOTICE_END}")
+}
+
 fn without_notice(text: String, count: usize) -> String {
-    let notice = format!("\\n[redacted {count} secret(s)]");
-    match text.strip_suffix(&notice) {
+    match text.strip_suffix(&notice(count)) {
         Some(trimmed) => trimmed.to_owned(),
         None => text,
     }
+}
+
+/// `text` without the lines that say how much the [`PatternRedactor`] took out, which it counts
+/// for each string, so they differ between a block and a run of blocks. Another redactor's
+/// notice stays.
+#[must_use]
+pub fn without_notices(text: &str) -> String {
+    let mut parts = text.split(NOTICE_START);
+    let mut kept = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        match part.split_once(NOTICE_END) {
+            Some((count, rest)) if count.parse::<usize>().is_ok() => kept.push_str(rest),
+            _ => {
+                kept.push_str(NOTICE_START);
+                kept.push_str(part);
+            }
+        }
+    }
+    kept
 }
 
 fn json_value_prefix(text: &str) -> Option<&str> {

@@ -1,5 +1,6 @@
 //! The two prompt blocks: root context files, and rules.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,7 +9,9 @@ use servo_agent_sdk::protocol::PromptEnv;
 use servo_agent_sdk::{InstructionSource, PromptBlock, PromptContribution, PromptEntry};
 
 use crate::Config;
-use crate::files::{self, Excerpt, Seen};
+use crate::files::{self, Seen, Shown};
+use crate::gate::Gate;
+use crate::imports::Importer;
 use crate::rules::{self, Kind, Mode, Problem, Rule};
 
 /// Follows the command index (100), so the model reads what it can run before
@@ -36,17 +39,18 @@ impl PromptContribution for RootFiles {
     }
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
-        let root = Path::new(&env.workspace_root);
-        let limits = self.config.limits;
-        let mut read = Seen::default();
-        let own = self
-            .servo_home
-            .as_deref()
-            .map(|home| files::user_files(home, limits, &mut read))
-            .unwrap_or_default();
-        let found = files::root_files(root, &self.config.files, limits, &mut read);
-        let nested =
-            self.config.read_nested && crate::ahead::has_nested(root, &self.config.nested_names);
+        let (config, home) = (Arc::clone(&self.config), self.servo_home.clone());
+        let root = PathBuf::from(&env.workspace_root);
+        // Files are read, and git is asked about those that a link or an import leads to.
+        let reading = tokio::task::spawn_blocking(move || {
+            let mut read = Seen::default();
+            let own = home.map(|home| files::user_files(&home, config.limits, &mut read));
+            let found = config.root_files(&root, &mut read);
+            let nested =
+                config.read_nested && crate::ahead::has_nested(&root, &config.nested_names);
+            (own.unwrap_or_default(), found, nested)
+        });
+        let (own, found, nested) = reading.await.ok()?;
         if own.is_empty() && found.is_empty() && !nested {
             return None;
         }
@@ -57,8 +61,7 @@ impl PromptContribution for RootFiles {
                  repository's context files win where they differ, and the user's own request wins \
                  over both.\n",
             );
-            own.iter()
-                .for_each(|(label, excerpt)| out.push_str(&section(label, excerpt)));
+            own.iter().for_each(|file| out.push_str(&section(file)));
         }
         if !found.is_empty() || nested {
             if !out.is_empty() {
@@ -69,26 +72,29 @@ impl PromptContribution for RootFiles {
                  user's own request wins where they differ.\n",
             );
         }
-        found
-            .iter()
-            .for_each(|(label, excerpt)| out.push_str(&section(label, excerpt)));
+        found.iter().for_each(|file| out.push_str(&section(file)));
         let entries = own
             .iter()
             .chain(&found)
-            .map(|(label, excerpt)| {
+            .map(|file| {
                 PromptEntry::document(
                     "context file",
-                    label.clone(),
-                    section(label, excerpt).trim().to_owned(),
+                    file.label.clone(),
+                    section(file).trim().to_owned(),
                 )
             })
             .collect();
         let loaded = own
             .iter()
             .chain(&found)
-            .map(|(label, excerpt)| {
-                InstructionSource::new(label.clone(), "files", "context_file", excerpt.total)
-                    .with_truncated(excerpt.truncated())
+            .map(|file| {
+                InstructionSource::new(
+                    file.label.clone(),
+                    "files",
+                    "context_file",
+                    file.excerpt.total,
+                )
+                .with_truncated(file.excerpt.truncated())
             })
             .collect();
         if nested {
@@ -102,6 +108,33 @@ impl PromptContribution for RootFiles {
                 .with_instructions(loaded)
                 .with_entries(entries),
         )
+    }
+}
+
+impl Config {
+    pub(crate) fn importer<'a>(&'a self, root: &'a Path) -> Importer<'a> {
+        Importer::new(
+            root,
+            self.home.as_deref(),
+            self.closed.as_ref(),
+            self.limits,
+        )
+    }
+
+    /// The files of the workspace that are in the prompt, without what `read` has.
+    pub(crate) fn root_files(&self, root: &Path, read: &mut Seen) -> Vec<Shown> {
+        // These are in the prompt on their own, so an import adds nothing.
+        let rules = load_all(root, self);
+        let always = rules
+            .rules
+            .iter()
+            .filter(|rule| matches!(rule.mode, Mode::Always));
+        for rule in always {
+            if let Ok(real) = fs::canonicalize(root.join(&rule.path)) {
+                read.skip(real);
+            }
+        }
+        files::root_files(root, &self.files, &self.importer(root), self.limits, read)
     }
 }
 
@@ -120,7 +153,9 @@ impl PromptContribution for Rules {
     }
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
-        let loaded = load_all(Path::new(&env.workspace_root), &self.0);
+        let (config, root) = (Arc::clone(&self.0), PathBuf::from(&env.workspace_root));
+        let reading = tokio::task::spawn_blocking(move || load_all(&root, &config));
+        let loaded = reading.await.ok()?;
         let (rules, problems) = (&loaded.rules, &loaded.problems);
         if rules.is_empty() && problems.is_empty() {
             return None;
@@ -138,7 +173,7 @@ impl PromptContribution for Rules {
                 InstructionSource::new(rule.path.clone(), "rules", "rule", rule.body_total)
                     .with_truncated(excerpt.truncated()),
             );
-            let text = section(&rule.path, &excerpt);
+            let text = headed(&rule.path, &excerpt.render(&rule.path));
             out.push_str(&text);
             entries.push(PromptEntry::document(
                 "rule",
@@ -186,7 +221,7 @@ impl PromptContribution for Rules {
     }
 }
 
-/// Every rule from both formats, sorted by path.
+/// Every rule from all formats, sorted by path.
 #[derive(Debug)]
 pub(crate) struct LoadedRules {
     pub(crate) rules: Vec<Rule>,
@@ -204,12 +239,21 @@ pub(crate) fn load_all(root: &Path, config: &Config) -> Arc<LoadedRules> {
     {
         return Arc::clone(loaded);
     }
-    let (mut rules, mut problems) = rules::load(root, &config.rule_directories, Kind::Cursor);
-    let (more, more_problems) = rules::load(root, &config.instruction_directories, Kind::Copilot);
-    rules.extend(more);
-    problems.extend(more_problems);
+    let kinds = [
+        (&config.rule_directories, Kind::Cursor),
+        (&config.instruction_directories, Kind::Copilot),
+        (&config.claude_rule_directories, Kind::Claude),
+    ];
+    let (mut rules, mut problems) = (Vec::new(), Vec::new());
+    let gate = Gate::new(root, config.closed.as_ref());
+    for (directories, kind) in kinds {
+        let (more, more_problems) = rules::load(&gate, directories, kind);
+        rules.extend(more);
+        problems.extend(more_problems);
+    }
     rules.sort_by(|a, b| a.path.cmp(&b.path));
     problems.sort_by(|a, b| a.path.cmp(&b.path));
+    let rules = rules::without_copies(rules);
     let loaded = Arc::new(LoadedRules { rules, problems });
     config
         .rules_cache
@@ -224,7 +268,7 @@ pub(crate) fn load_all(root: &Path, config: &Config) -> Arc<LoadedRules> {
 const INDEX_TEXT_LIMIT: usize = 200;
 
 /// `text` on one line, cut on a character boundary with an ellipsis when long.
-fn shorten(text: &str) -> String {
+pub(crate) fn shorten(text: &str) -> String {
     let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if one_line.len() <= INDEX_TEXT_LIMIT {
         return one_line;
@@ -236,8 +280,12 @@ fn shorten(text: &str) -> String {
     format!("{}...", &one_line[..end])
 }
 
-fn section(label: &str, excerpt: &Excerpt) -> String {
-    format!("\n## {label}\n{}\n", excerpt.render(label))
+fn section(file: &Shown) -> String {
+    headed(&file.label, &file.render())
+}
+
+fn headed(label: &str, text: &str) -> String {
+    format!("\n## {label}\n{text}\n")
 }
 
 #[cfg(test)]

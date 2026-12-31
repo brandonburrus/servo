@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{HookPoint, Message, OpeningText, TranscriptEntry, hook_words, removed_ids};
+use servo_agent_sdk::{HookPoint, Message, OpeningText, TranscriptEntry, hook_words};
 use tokio_util::sync::CancellationToken;
 
 use super::Session;
@@ -71,7 +71,7 @@ impl Session {
         if held.peek().is_none() {
             return Standing::Never;
         }
-        let removed = removed_ids(self.transcript.edits());
+        let removed = self.removed();
         match held.any(|entry| entry.id.as_ref().is_some_and(|id| !removed.contains(id))) {
             true => Standing::There,
             false => Standing::Lost,

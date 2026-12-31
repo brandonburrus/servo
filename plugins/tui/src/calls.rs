@@ -19,12 +19,12 @@ use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     Delivery, EndReason, Error, HistoryPage, PermissionReport, Result, SessionHandle, Sessions,
-    TurnId, Warning,
+    TurnId, Warning, WidgetAnswer,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::frontend::command::Ran;
+use crate::frontend::command::{JobId, Ran};
 use crate::frontend::queue;
 use crate::held::{Ahead, Position, Work};
 use crate::queue::Ticket;
@@ -105,8 +105,13 @@ pub(crate) enum Came {
     },
     /// What came of copying an answer that is not in the conversation.
     Copied(String),
+    /// What `widget` said to its button.
+    Widget {
+        widget: String,
+        answer: Result<WidgetAnswer>,
+    },
     /// The command came to an end.
-    Ran(Ran),
+    Ran(JobId, Ran),
 }
 
 /// A call that was answered.

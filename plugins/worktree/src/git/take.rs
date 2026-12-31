@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::changes::AROUND;
 use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::{ChangedFile, FileDiff, PROJECT_FILES};
+use servo_agent_sdk::{CURSOR_MCP_FILE, ChangedFile, FileDiff, PROJECT_FILES};
 
 use super::agent::{FORKS, Repo, Sandbox, Scratch, TAKEN, as_now, quoted, unfinished};
 use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, reason};
@@ -210,6 +210,18 @@ impl Changes {
             left_out: left_out.into_iter().map(|file| file.path).collect(),
             way,
         })
+    }
+
+    /// The same changes the other way: out of the checkout again, or back into it.
+    #[must_use]
+    pub fn reversed(&self) -> Self {
+        Self {
+            way: match self.way {
+                Way::Into => Way::BackOut,
+                Way::BackOut => Way::Into,
+            },
+            ..self.clone()
+        }
     }
 
     /// The checkout they are for.
@@ -499,7 +511,9 @@ pub(super) fn is_protected(path: &str) -> bool {
         folder.is_some_and(|folder| beside.into_iter().any(|dir| dir.ends_with(folder)))
     };
     let named = |file: &&str| Path::new(path).ends_with(file) || is_beside(file);
-    PROJECT_FILES.iter().any(named) || path.split('/').any(|part| part.ends_with(".git"))
+    PROJECT_FILES.iter().any(named)
+        || Path::new(path).ends_with(CURSOR_MCP_FILE)
+        || path.split('/').any(|part| part.ends_with(".git"))
 }
 
 /// The submodules that differ between two trees.

@@ -20,10 +20,31 @@ export type Refused = "password" | "code" | "browser" | "unreadable" | "failed" 
 /** How long to wait before each try to reach Servo again. The last one goes on. */
 const WAITS = [0, 1000, 2000, 5000, 10_000];
 /** A try that hangs is given up. */
-const HANGS = 10_000;
+const HANGS = 5000;
+/** A connection that held for so long was a good one, so the next is tried at once. */
+const HOLDS = 10_000;
+/**
+ * How often to say something empty. Servo takes a page for gone after 30 seconds without a word, and
+ * over a slow line its question waits behind all that it sends.
+ */
+const SAYS = 10_000;
 /** The most that goes in one message. */
 const PART = 1024 * 1024;
 const LOOK: Look = { glass: false, lights: "monotone", theme: "system" };
+
+/** Wait `ms`, or until the page is shown again. */
+function untilShown(ms: number): Promise<void> {
+  return new Promise((done) => {
+    const over = () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shows);
+      done();
+    };
+    const shows = () => document.visibilityState === "visible" && over();
+    const timer = setTimeout(over, ms);
+    document.addEventListener("visibilitychange", shows);
+  });
+}
 
 /** Servo let this page in, or why not. */
 export class Out extends Error {
@@ -35,6 +56,10 @@ export class Out extends Error {
 /** A browser, which reaches Servo through `servo web` on a connection that it signs. */
 export class WebHost implements Host {
   readonly isAway = true;
+  readonly triesAgain = true;
+  /** How often it was tried since a connection held, and when the last one began. */
+  private tried = 0;
+  private reachedAt = 0;
   /** Asks the owner for a folder of the computer that Servo runs on. */
   folders: Folders | null = null;
 
@@ -200,8 +225,9 @@ export class WebHost implements Host {
   async start(heard: (lines: string[]) => void, over: (said: string) => void) {
     let socket = this.ready;
     this.ready = null;
-    for (let tried = 0; !socket || socket.readyState !== WebSocket.OPEN; tried += 1) {
-      await new Promise((done) => setTimeout(done, WAITS[Math.min(tried, WAITS.length - 1)]));
+    if (Date.now() - this.reachedAt > HOLDS) this.tried = 0;
+    for (; !socket || socket.readyState !== WebSocket.OPEN; this.tried += 1) {
+      await untilShown(WAITS[Math.min(this.tried, WAITS.length - 1)]!);
       try {
         socket = await this.reach();
       } catch (error) {
@@ -216,6 +242,7 @@ export class WebHost implements Host {
       }
     }
     this.socket = socket;
+    this.reachedAt = Date.now();
     const decoder = new TextDecoder();
     let rest = "";
     socket.onmessage = ({ data }) => {
@@ -223,7 +250,12 @@ export class WebHost implements Host {
       rest = lines.pop()!;
       if (lines.length) heard(lines);
     };
-    socket.onclose = () => over("");
+    const on = socket;
+    const says = setInterval(() => on.send(""), SAYS);
+    socket.onclose = () => {
+      clearInterval(says);
+      over("");
+    };
   }
   send(line: string) {
     // When it can't be sent, the connection has ended, and `over` says so.
@@ -283,6 +315,10 @@ export class WebHost implements Host {
     const folder = await this.folders?.ask("Save");
     return folder ? `${folder === "/" ? "" : folder}/${name}` : null;
   }
+  // Servo refuses to write over a file, and nothing in a browser lets the owner choose one to replace.
+  async saved(out: string) {
+    return out;
+  }
   chooseFiles() {
     return new Promise<Given[]>((done) => {
       const field = Object.assign(document.createElement("input"), { type: "file", multiple: true });
@@ -330,8 +366,12 @@ export class WebHost implements Host {
         else heard(name);
       }, { capture: true, signal });
     window.addEventListener("focus", () => heard("active"), { signal });
+    if (!this.isSettings) window.addEventListener(WRITES, (it) => heard(`write ${(it as CustomEvent<string>).detail}`), { signal });
     // For the page this is what the app's shell says after a change, and the settings only read again.
     this.told.onmessage = () => heard(this.isSettings ? "active" : "settings");
+  }
+  writeMessage(text: string) {
+    window.dispatchEvent(new CustomEvent(WRITES, { detail: text }));
   }
   settingsChanged() {
     this.told.postMessage("settings");
@@ -372,6 +412,8 @@ export class WebHost implements Host {
 }
 
 /** The page of the settings that the address names, or `null` when they are not open. */
+/** The settings ask with this for words in the message field. */
+export const WRITES = "servo-writes";
 export const settingsPage = () => new URLSearchParams(location.search).get("settings");
 const hasSettings = () => settingsPage() !== null;
 

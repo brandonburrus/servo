@@ -9,6 +9,7 @@
 mod arguments;
 mod catalog;
 mod command;
+mod files;
 mod load;
 mod packaged;
 mod preload;
@@ -16,22 +17,26 @@ mod prompt;
 mod settings;
 mod skill;
 mod slash;
+mod sources;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
     Command, CommandSpec, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
-    SlashCommandOptions,
+    SkillSources, SlashCommandOptions,
 };
 
 use crate::catalog::{Catalog, SKILL_FILE, Skill, discover};
 pub use crate::command::{Audience, DrawTable};
 use crate::command::{Form, SkillCommand};
+use crate::files::CommandFiles;
+pub use crate::files::FOLDER as COMMANDS_FOLDER;
 pub use crate::preload::{preload, preload_from};
 use crate::prompt::SkillsIndex;
 use crate::settings::Dirs;
 use crate::slash::SkillSlash;
+use crate::sources::Sources;
 
 /// The manifest id, which is also the top-level config key.
 pub const PLUGIN_ID: &str = "skills";
@@ -118,7 +123,9 @@ impl Plugin for Skills {
             }
         }
         warn_untypeable(registry, &untypeable);
+        registry.service::<dyn SkillSources>(Arc::new(Sources(Dirs::resolve(config)?)));
         packaged::register(registry, &dirs.packages, &catalog);
+        packaged::register_files(registry, &catalog.commands.found);
 
         // Nothing for the model to load means nothing to tell it and no command to
         // spend an index line on.
@@ -195,6 +202,7 @@ fn report(registry: &mut Registry, dirs: &Dirs, catalog: &Catalog) {
              directory",
         );
     }
+    report_commands(registry, dirs, &catalog.commands);
     if !catalog.skipped.is_empty() {
         registry.warning(
             format!(
@@ -212,6 +220,41 @@ fn report(registry: &mut Registry, dirs: &Dirs, catalog: &Catalog) {
                 catalog.shadowed.len()
             ),
             "run servo skill ls and rename the shadowed skills so their names are unique",
+        );
+    }
+}
+
+/// The same for the commands that are files.
+fn report_commands(registry: &mut Registry, dirs: &Dirs, commands: &CommandFiles) {
+    if let Some(root) = dirs.project_root.as_ref().filter(|_| commands.withheld > 0) {
+        registry.warning(
+            format!(
+                "{} command(s) in {} were not loaded because it is not trusted; run servo trust \
+                 grant there to load them",
+                commands.withheld,
+                root.join(files::FOLDER).display()
+            ),
+            "trust the project with servo trust grant, or move the commands into \
+             ~/.claude/commands",
+        );
+    }
+    if !commands.skipped.is_empty() {
+        registry.warning(
+            format!(
+                "{} command file(s) were skipped as invalid; servo skill ls says why",
+                commands.skipped.len()
+            ),
+            "run servo skill ls, then fix or rename each listed file",
+        );
+    }
+    if !commands.shadowed.is_empty() {
+        registry.warning(
+            format!(
+                "{} command file(s) share a name with a skill or another command and were not \
+                 loaded; servo skill ls says which",
+                commands.shadowed.len()
+            ),
+            "run servo skill ls and rename the shadowed files so their names are unique",
         );
     }
 }

@@ -121,20 +121,32 @@ pub struct Size {
     pub tokens: u64,
 }
 
+/// Where a prompt is from, which decides what is known of it beside its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Origin {
+    /// Rendered here, with what it says part by part but for the base.
+    Rendered {
+        pieces: Vec<Piece>,
+        /// How many sections stand before the command index, or would if there was one.
+        index_at: usize,
+    },
+    /// Read back from a log, with its sections.
+    Recorded,
+    /// A text that somebody else rendered, with the bytes of it that they said to share.
+    Foreign { shared: Option<usize> },
+}
+
 /// A rendered system prompt and what it cost.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
     text: String,
     sizes: Vec<Size>,
+    /// Empty where no range in the text can be trusted.
     sections: Vec<PromptSection>,
-    /// See [`shared`](Self::shared).
-    shared: Option<usize>,
     sources: Vec<InstructionSource>,
     /// The directory it names as the one to work in.
     cwd: String,
-    /// What it says part by part, without the base. `None` where that is not known, as of
-    /// a text that somebody else rendered.
-    pieces: Option<Vec<Piece>>,
+    origin: Origin,
     system_prompt_warn_limit: u64,
 }
 
@@ -163,22 +175,33 @@ impl Prompt {
     /// How many bytes of [`text`](Self::text) come before what is only so in its folder. A
     /// provider that caches where it is told to is asked to cache them on their own.
     pub fn shared(&self) -> Option<usize> {
-        self.shared
+        match self.origin {
+            Origin::Foreign { shared } => shared,
+            Origin::Rendered { .. } | Origin::Recorded => shared_bytes(&self.sections),
+        }
     }
 
     /// The prompt with the text and the [`shared`](Self::shared) part of the one that the
-    /// session `text` was copied from sent.
+    /// session `text` was copied from sent. A `layout` that does not fit the text shares
+    /// nothing.
     #[must_use]
     pub fn copied(&self, text: impl Into<String>, layout: Option<&PromptLayout>) -> Self {
+        let text = text.into();
+        let shared = layout
+            .filter(|layout| fits(&layout.sections, &text))
+            .and_then(|layout| shared_bytes(&layout.sections));
         Self {
-            shared: layout.and_then(|layout| shared_bytes(&layout.sections)),
+            origin: Origin::Foreign { shared },
             ..self.with_text(text)
         }
     }
 
     /// What it says part by part, where that is known.
     pub(crate) fn pieces(&self) -> Option<&[Piece]> {
-        self.pieces.as_deref()
+        match &self.origin {
+            Origin::Rendered { pieces, .. } => Some(pieces),
+            Origin::Recorded | Origin::Foreign { .. } => None,
+        }
     }
 
     /// The directory it names as the one to work in.
@@ -188,34 +211,37 @@ impl Prompt {
 
     /// What a log keeps of it beside its text, where its parts are known.
     pub(crate) fn layout(&self) -> Option<PromptLayout> {
-        let parts = self.pieces.as_ref()?.iter().map(Piece::part).collect();
+        let parts = self.pieces()?.iter().map(Piece::part).collect();
         Some(PromptLayout::new(&self.cwd, self.sections.clone(), parts))
     }
 
     /// The prompt a log kept as `text` and `layout`, measured against the limit of this
-    /// one. The files it was loaded from are not in the log.
-    pub(crate) fn recorded(&self, text: String, layout: &PromptLayout) -> Self {
+    /// one. The files it was loaded from are not in the log. `None` where the layout is not
+    /// that of the text, as after a file of the session was damaged.
+    pub(crate) fn recorded(&self, text: String, layout: &PromptLayout) -> Option<Self> {
+        if !fits(&layout.sections, &text) {
+            return None;
+        }
         let mut sizes = Vec::new();
         let mut end = 0;
         for section in &layout.sections {
             push_size(&mut sizes, &section.id, section.end.saturating_sub(end));
             end = section.end;
         }
-        Self {
+        Some(Self {
             text,
             sizes,
             sections: layout.sections.clone(),
-            shared: shared_bytes(&layout.sections),
             sources: Vec::new(),
             cwd: layout.cwd.clone(),
-            pieces: None,
+            origin: Origin::Recorded,
             system_prompt_warn_limit: self.system_prompt_warn_limit,
-        }
+        })
     }
 
     /// Name `command` in the index, last, or no longer. Nothing changes when it is as said.
     pub(crate) fn lists(&mut self, command: &IndexEntry, is_there: bool) {
-        let Some(pieces) = &mut self.pieces else {
+        let Origin::Rendered { pieces, .. } = &mut self.origin else {
             return;
         };
         let line = index_entry(command);
@@ -225,42 +251,107 @@ impl Prompt {
         if pieces.iter().any(is_it) == is_there {
             return;
         }
-        let index = self.sections.iter().position(|it| it.id == CORE_INDEX);
-        let (start, end) = index.map_or((self.text.len(), self.text.len()), |at| {
-            (self.sections[at].start, self.sections[at].end)
-        });
-        let written = format!("\n{}", line.text);
-        let before = self.text.len();
         if is_there {
-            self.text.insert_str(end, &written);
-            let piece = piece_of(CORE_INDEX, &line);
             let last = pieces.iter().rposition(|it| it.block == CORE_INDEX);
-            pieces.insert(last.map_or(pieces.len(), |at| at + 1), piece);
+            let at = last.map_or(pieces.len(), |at| at + 1);
+            pieces.insert(at, piece_of(CORE_INDEX, &line));
         } else {
             pieces.retain(|piece| !is_it(piece));
-            let index = &self.text[start..end];
-            let at = index.match_indices(&written).find(|(at, _)| {
-                let rest = &index[at + written.len()..];
-                rest.is_empty() || rest.starts_with('\n')
-            });
-            if let Some((at, _)) = at {
-                let at = start + at;
-                self.text.replace_range(at..at + written.len(), "");
+        }
+        let lines: Vec<&str> = pieces
+            .iter()
+            .filter(|piece| piece.block == CORE_INDEX && piece.kind.is_some())
+            .map(|piece| piece.text.as_str())
+            .collect();
+        let index = index_text(&lines);
+        // The block is told apart by its lines, so one that comes or goes with them is no
+        // piece of news beside them.
+        let whole = pieces
+            .iter_mut()
+            .find(|piece| piece.block == CORE_INDEX && piece.kind.is_none());
+        if let Some(whole) = whole {
+            whole.text.clone_from(&index);
+        }
+        self.place_index(&index);
+    }
+
+    /// Put `index` in the place of the command index, with the blank line that joins it to
+    /// what is before it. An empty one takes the block out.
+    fn place_index(&mut self, index: &str) {
+        let Origin::Rendered { index_at, .. } = self.origin else {
+            return;
+        };
+        let at = self.sections.iter().position(|it| it.id == CORE_INDEX);
+        // Where it is, with its blank line: the one before it, or for the first block the one
+        // after it.
+        let (start, end) = match at {
+            Some(at) if self.sections[at].start >= 2 => {
+                (self.sections[at].start - 2, self.sections[at].end)
             }
-        }
-        let after = self.text.len();
-        let moved = |place: usize| (place + after) - before;
-        if let Some(at) = index {
-            self.sections[at].end = moved(end);
-            for section in &mut self.sections[at + 1..] {
-                section.start = moved(section.start);
-                section.end = moved(section.end);
+            Some(at) => match self.sections.get(at + 1) {
+                Some(next) => (0, next.start),
+                None => (0, self.text.len()),
+            },
+            None => {
+                // Without sections, nothing says where the closing line begins.
+                let before = index_at.min(self.sections.len()).checked_sub(1);
+                let end = match before {
+                    Some(at) => self.sections[at].end,
+                    None if self.sections.is_empty() => self.text.len(),
+                    None => 0,
+                };
+                (end, end)
             }
+        };
+        let is_first = start == 0;
+        let is_last = end == self.text.len();
+        let written = match (index.is_empty(), is_first, is_last) {
+            (true, ..) => String::new(),
+            (false, false, _) => format!("\n\n{index}"),
+            (false, true, false) => format!("{index}\n\n"),
+            (false, true, true) => index.to_owned(),
+        };
+        self.text.replace_range(start..end, &written);
+
+        let knows_sections = !self.sections.is_empty();
+        let place = at.unwrap_or(index_at.min(self.sections.len()));
+        if let Some(at) = at {
+            self.sections.remove(at);
         }
-        if let Some(size) = self.sizes.iter_mut().find(|size| size.id == CORE_INDEX) {
-            size.bytes = moved(size.bytes);
-            size.tokens = estimate_tokens(size.bytes);
+        for section in &mut self.sections[place..] {
+            section.start = section.start - end + start + written.len();
+            section.end = section.end - end + start + written.len();
         }
+        if knows_sections && !index.is_empty() {
+            let from = if is_first { start } else { start + 2 };
+            let section = PromptSection::new(CORE_INDEX, from, from + index.len());
+            self.sections.insert(place, section);
+        }
+
+        let size = self.sizes.iter().position(|size| size.id == CORE_INDEX);
+        if index.is_empty() {
+            if let Some(at) = size {
+                self.sizes.remove(at);
+            }
+            return;
+        }
+        let bytes = index.len() + if is_first { 0 } else { 2 };
+        let at = size.unwrap_or_else(|| {
+            let before = place.checked_sub(1).map(|at| &self.sections[at].id);
+            let before = self.sizes.iter().position(|it| Some(&it.id) == before);
+            let at = before.map_or(0, |at| at + 1);
+            self.sizes.insert(
+                at,
+                Size {
+                    id: CORE_INDEX.to_owned(),
+                    bytes: 0,
+                    tokens: 0,
+                },
+            );
+            at
+        });
+        self.sizes[at].bytes = bytes;
+        self.sizes[at].tokens = estimate_tokens(bytes);
     }
 
     /// A copy carrying different text, for a caller that must scrub secrets
@@ -276,10 +367,9 @@ impl Prompt {
             text: text.into(),
             sizes: self.sizes.clone(),
             sections: Vec::new(),
-            shared: None,
             sources: self.sources.clone(),
             cwd: self.cwd.clone(),
-            pieces: None,
+            origin: Origin::Foreign { shared: None },
             system_prompt_warn_limit: self.system_prompt_warn_limit,
         }
     }
@@ -318,26 +408,25 @@ impl Prompt {
         if pieced != unannounced(&self.text, &text) {
             sections.clear();
         }
-        let pieces = self.pieces.as_ref().map(|pieces| {
-            let mut pieces = pieces.clone();
-            for piece in &mut pieces {
-                piece.text = rewritten(&piece.text);
-                piece.name = rewritten(&piece.name);
+        let mut origin = self.origin.clone();
+        match &mut origin {
+            Origin::Rendered { pieces, .. } => {
+                for piece in pieces {
+                    piece.text = rewritten(&piece.text);
+                    piece.name = rewritten(&piece.name);
+                }
             }
-            pieces
-        });
-        // A copy of another session's prompt has no sections to go by.
-        let shared = match self.shared {
-            Some(at) if self.sections.is_empty() => {
-                let before = rewritten(&self.text[..at]);
-                text.starts_with(&before).then_some(before.len())
+            Origin::Recorded => {}
+            Origin::Foreign { shared } => {
+                *shared = shared.and_then(|at| {
+                    let before = rewritten(&self.text[..at]);
+                    text.starts_with(&before).then_some(before.len())
+                });
             }
-            _ => shared_bytes(&sections),
-        };
+        }
         Self {
-            shared,
             sections,
-            pieces,
+            origin,
             ..self.with_text(text)
         }
     }
@@ -392,6 +481,16 @@ impl Prompt {
             self.system_prompt_warn_limit
         ))
     }
+}
+
+/// Whether `sections` are ranges of `text`, in order.
+fn fits(sections: &[PromptSection], text: &str) -> bool {
+    let mut at = 0;
+    sections.iter().all(|section| {
+        let is_next = at <= section.start && text.get(section.start..section.end).is_some();
+        at = section.end;
+        is_next
+    })
 }
 
 /// Where the block that says where a session works begins, unless nothing is before it.
@@ -537,6 +636,8 @@ pub struct Said<'a> {
     /// The text in place of the closing line. After an empty one the prompt ends with its
     /// last block.
     pub output_instructions: Option<&'a str>,
+    /// Whether the blocks of plugins are left out, but for those of the host itself.
+    pub bare: bool,
 }
 
 /// Render the prompt as [`render_with`] does, with everything the host says itself.
@@ -551,12 +652,16 @@ pub async fn render_with_blocks(
         base,
         added,
         output_instructions,
+        bare,
     } = said;
     let mut replaced = false;
     let mut sources = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     for registered in contributions.prompts() {
         let id = format!("{}.{}", registered.plugin(), registered.item().id());
+        if bare && !matches!(id.as_str(), CORE_BASE | CORE_ENVIRONMENT) {
+            continue;
+        }
         // The replacement takes the place the original block would have had,
         // order and priority included: a base a caller chose renders exactly
         // where the registered one would, and the rest of the prompt is
@@ -631,6 +736,7 @@ pub async fn render_with_blocks(
     let mut sizes: Vec<Size> = Vec::new();
     let mut sections = Vec::new();
     let mut pieces = Vec::new();
+    let mut index_at = 0;
     for block in &blocks {
         let separator = if text.is_empty() { 0 } else { 2 };
         if separator > 0 {
@@ -641,6 +747,9 @@ pub async fn render_with_blocks(
         // A block with nothing in it has no lines to name.
         if !block.text.is_empty() {
             sections.push(PromptSection::new(&block.id, start, text.len()));
+            if block.order <= INDEX_ORDER && block.id != CORE_INDEX {
+                index_at = sections.len();
+            }
             // The base is Servo's own words, or those an agent was started with, and a
             // session goes on with the ones it has. A new folder is told on its own.
             if block.id != CORE_BASE && block.id != CORE_ENVIRONMENT {
@@ -673,13 +782,12 @@ pub async fn render_with_blocks(
     }
 
     Prompt {
-        shared: shared_bytes(&sections),
         text,
         sizes,
         sections,
         sources,
         cwd: env.workspace_root.clone(),
-        pieces: Some(pieces),
+        origin: Origin::Rendered { pieces, index_at },
         system_prompt_warn_limit,
     }
 }
@@ -729,15 +837,17 @@ fn push_size(sizes: &mut Vec<Size>, id: &str, bytes: usize) {
 /// An index with no entries would leave the model reading a heading about commands
 /// that are not there, so the whole section goes, not just the lines.
 fn index_block(commands: &[IndexEntry]) -> String {
-    if commands.is_empty() {
+    let lines: Vec<String> = commands.iter().map(|it| index_entry(it).text).collect();
+    index_text(&lines)
+}
+
+/// The index of these `lines`.
+fn index_text<S: AsRef<str>>(lines: &[S]) -> String {
+    if lines.is_empty() {
         return String::new();
     }
-    let lines = commands
-        .iter()
-        .map(|entry| index_entry(entry).text)
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("{INDEX_INTRODUCTION}\n\n{lines}")
+    let lines: Vec<&str> = lines.iter().map(AsRef::as_ref).collect();
+    format!("{INDEX_INTRODUCTION}\n\n{}", lines.join("\n"))
 }
 
 #[cfg(test)]

@@ -41,17 +41,26 @@ fn failed(why: String) -> RpcError {
 
 impl From<Settings> for AutoMergeSettings {
     fn from(settings: Settings) -> Self {
-        let merge = match settings.merge {
+        // Every one by name, so that none is forgotten.
+        let Settings {
+            conflicts,
+            ci,
+            comments,
+            resolve,
+            reply,
+            merge,
+        } = settings;
+        let merge = match merge {
             Merge::None => WhoMerges::None,
             Merge::Ask => WhoMerges::Ask,
             Merge::Auto => WhoMerges::Auto,
         };
         Self::new(merge)
-            .with_conflicts(settings.conflicts)
-            .with_ci(settings.ci)
-            .with_comments(settings.comments)
-            .with_resolve(settings.resolve)
-            .with_reply(settings.reply)
+            .with_conflicts(conflicts)
+            .with_ci(ci)
+            .with_comments(comments)
+            .with_resolve(resolve)
+            .with_reply(reply)
     }
 }
 
@@ -230,7 +239,7 @@ impl AutoMerge for App {
                 return Ok(AutoMergeStarted::new(asks));
             }
             if pull.set_to_merge {
-                let writer = track.writer(&way.repository).await.map_err(failed)?;
+                let writer = track.writer().await.map_err(failed)?;
                 let off = writer.leave_merging_to_us(&pull.id).await;
                 off.map_err(|refusal| {
                     let why = track.ctx.redact(&refusal.says);
@@ -329,13 +338,6 @@ async fn open_one(track: &Track, way: &Way, settings: Option<Settings>, draft: b
             ErrorCode::Exists,
             format!("This branch has a pull request: #{number}"),
             "send its number",
-        ));
-    }
-    if !track.has_work().await {
-        return Err(refused(
-            ErrorCode::Invalid,
-            "There is no pull request, and nothing to open one with",
-            "have the model change something first",
         ));
     }
     track.prepare(way, settings, draft).await.map_err(failed)

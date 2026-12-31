@@ -1,6 +1,7 @@
 use servo_agent_sdk::{
-    BlobRef, ContentPart, FinishReason, Message, MsgId, ReqId, SessionId, Sha256Hex, ToolCall,
-    Usage,
+    ApprovalBy, ApprovalDecision, ApprovalId, BlobRef, ContentPart, FinishReason, InvocationId,
+    Message, MsgId, PermissionDecision, QuestionId, QuestionOutcome, ReqId, SessionId, Sha256Hex,
+    ToolCall, Usage,
 };
 
 use super::*;
@@ -27,6 +28,7 @@ fn user(msg_id: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
             text: "run it".to_owned(),
@@ -131,6 +133,7 @@ fn created() -> CommittedPayload {
         forked_from: None,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         chat: false,
     }

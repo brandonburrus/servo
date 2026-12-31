@@ -181,7 +181,7 @@ async fn what_can_not_be_done_says_why() {
     let mut other = there.app.around.clone();
     other.trusted = false;
     let there = App {
-        hub: Arc::new(Hub::new(crate::write::Programs::known(None, None))),
+        hub: Arc::default(),
         around: other,
     };
     let status = there.look(session()).await.expect("it is answered");
@@ -196,11 +196,11 @@ async fn one_that_the_model_opens_is_shown_as_such() {
     let there = There::new().await;
     let track = there.world.track().await;
     track.update(|state| {
-        state.opening = Some(Opening {
-            turn: TurnId::new("turn-1"),
-            settings: Some(Settings::default()),
-            draft: false,
-        });
+        state.opening = Some(Opening::new(
+            TurnId::new("turn-1"),
+            Some(Settings::default()),
+            false,
+        ));
     });
     assert!(there.known().opening);
     let session = there.world.handle();
@@ -225,9 +225,6 @@ async fn a_pull_request_can_be_opened_without_auto_merge() {
         hub: Arc::clone(&world.hub),
         around: world.around.clone(),
     };
-    let said = app.open(world.handle(), asked).await;
-    assert_eq!(code(said), ErrorCode::Invalid, "there is no work yet");
-    world.commit("wait", "b.txt", "b\n", "B");
     app.open(world.handle(), asked).await.expect("it is asked");
     let opening = track
         .state()

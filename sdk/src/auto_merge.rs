@@ -60,6 +60,8 @@ pub trait AutoMerge: Send + Sync + 'static {
     ) -> Result<(), RpcError>;
 }
 
+crate::service::services!(dyn AutoMerge => "what looks after pull requests");
+
 /// Read how the session's pull requests stand. [`AutoMergeStatus`] is told from then on,
 /// whenever it is another.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,0 +1,142 @@
+---
+title: servo automation
+description: "List, write, turn on, try, run, and delete the tasks that Servo starts by itself."
+order: 13
+---
+
+`servo automation` manages your [automations](/docs/use/automations/), the tasks that Servo starts at
+set times or when something new turns up. Each is a file in `~/.servo/automations/`, described in
+[Automations](/reference/built-in-plugins/automations/#the-file).
+
+## Synopsis
+
+```text
+servo automation [ls] [--json]
+servo automation show <name> [--json]
+servo automation add <name>
+servo automation enable <name>
+servo automation disable <name>
+servo automation run <name>
+servo automation test <name> [--json]
+servo automation log <name> [--limit N] [--json]
+servo automation rm <name> [--yes]
+servo automation serve
+```
+
+On a terminal the output has colors, and tables keep to its width, as they do for other
+[`servo`](/reference/commands/) commands. A pipe gets plain text with nothing cut.
+
+The short forms are `-j` for `--json`, `-l` for `--limit`, and `-y` for `--yes`.
+
+## `servo automation ls [--json]`
+
+Alias: `list`. Lists each automation with its [state](/reference/built-in-plugins/automations/#what-you-approved),
+its next time, how its last run ended, and what it cost today. `--json` prints one object with
+`automations` and `today`.
+
+## `servo automation show <name> [--json]`
+
+Prints one automation: its state, its last check, its next three times, its task, its script, what a run
+may do and cost, and its last runs. It also says when a run could not start now, and why.
+
+## `servo automation add <name>`
+
+Opens a template in `$VISUAL` or `$EDITOR`, set to the folder you are in. When you save it, Servo keeps
+the file and goes on as `enable` does. Leaving the template as it is saves nothing.
+
+## `servo automation enable <name>`
+
+Prints the whole automation, or what is different since you approved it, and asks whether to turn it
+on. It needs a terminal, because there is no option that answers for you. The first automation that is
+on installs the [background service](/reference/built-in-plugins/automations/#the-service).
+
+## `servo automation disable <name>`
+
+Turns it off. A run that is at work goes on.
+
+## `servo automation run <name>`
+
+Starts a run now and prints the ID of its session, for
+[`servo session wait`](/reference/commands/session/) for example. The run counts toward the limits of
+the day. The automation can be off, but you must have turned it on once, and its file must still be
+what you approved.
+
+When a limit of the day is reached, it says which one and asks whether to run it anyway. Where nobody can
+be asked, it is refused with exit `2`.
+
+```sh
+servo session wait "$(servo automation run new-issues)"
+```
+
+## `servo automation test <name> [--json]`
+
+Looks once for what would start the automation, and prints what it found. No run starts, and nothing
+counts as seen, so you can try it as often as you like. The automation can be off.
+
+```text
+2 found, 1 new
+
+STATE  ID          TITLE
+new    order-4182  Price fell below 40
+seen   order-4100  Price fell below 40
+```
+
+| State | Meaning |
+|---|---|
+| `new` | It would start a run. |
+| `seen` | An earlier check found it. |
+| `first` | The automation has not checked yet, and its first check starts nothing. |
+| `ignored` | An automation did it, so it starts nothing. |
+
+A [check script](/reference/built-in-plugins/automations/#check-scripts) runs with the same limits as in the
+background, on a copy of its notes. If you have not approved it as it is, Servo shows you the automation
+and asks first. When it fails, you see what it wrote to standard error, and the exit status is `1`.
+
+A [GitHub check](/reference/built-in-plugins/automations/#github) lists what is there with your login. For a
+failed check the ID is the start of the commit's hash.
+
+For an automation that starts at set times it prints the next three. `--json` prints one object with
+`found` and `next`.
+
+## `servo automation log <name> [--limit N] [--json]`
+
+Lists the last 20 entries, or `N`, with the oldest first. Each says when, how it ended, what it cost,
+its session, and its answer or the reason. `--json` prints one object on each line.
+
+| Outcome | Meaning |
+|---|---|
+| `completed` | The run finished. |
+| `stopped` | You or a limit stopped it. |
+| `failed` | It ended with an error. |
+| `skipped` | It did not start. The note says why, such as `gave up after 3 tries`. |
+| `ignored` | A check found something that an automation did, or a model decided that there was nothing to do. |
+
+## `servo automation rm <name> [--yes]`
+
+Aliases: `remove`, `delete`. Deletes the file, its log, and its script after a question, which
+`--yes` leaves out. A script that another automation uses stays, and so do the sessions of its runs.
+
+## `servo automation serve`
+
+Does the work of the background service until no automation is on. Use it where Servo cannot install the
+service, such as in a container without systemd. When the service runs already, it says so and ends.
+
+## Exit status
+
+| Exit | When |
+|---|---|
+| `0` | It worked. |
+| `1` | You answered no, a check failed in `test`, or the service could not go on. |
+| `2` | Bad usage, a name that does not exist, an automation that cannot run, or a question that nobody can answer. |
+
+## Agent access
+
+From a `bash` call in a session, `servo automation`, `ls`, and `show` work. Everything else is refused
+with exit `2`. The model proposes an automation, or asks
+you to turn one on, with its [own command](/reference/built-in-plugins/automations/#the-automation-command).
+
+## Related
+
+- [Automations guide](/docs/use/automations/)
+- [`/automation`](/reference/slash-commands/automation/)
+- [`servo session`](/reference/commands/session/)

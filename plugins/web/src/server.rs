@@ -186,8 +186,7 @@ impl Web {
         let known = self.browsers.list(SystemTime::now());
         let is_gone = |id: &str| known.iter().all(|it| it.id != id);
         self.codes.void(is_gone);
-        let there = self.rooms.there().into_iter();
-        self.rooms.end(&there.filter(|it| is_gone(it)).collect());
+        self.rooms.end(is_gone);
     }
 
     /// Sign out `browser` and those it let in, end their pages, and void a code that one of
@@ -199,7 +198,7 @@ impl Web {
     pub fn forget(&self, browser: &str) -> io::Result<usize> {
         let gone = self.browsers.forget(browser)?;
         self.codes.void(|by| gone.contains(by));
-        self.rooms.end(&gone);
+        self.rooms.end(|it| gone.contains(it));
         Ok(gone.len())
     }
 
@@ -213,7 +212,7 @@ impl Web {
         let is_set = password.is_some();
         let count = self.browsers.set_password(password, SystemTime::now())?;
         if is_set {
-            self.rooms.end(&self.rooms.there());
+            self.rooms.end(|_| true);
         }
         Ok(count)
     }
@@ -256,7 +255,7 @@ impl Web {
         };
         let there = self.rooms.there();
         self.rooms.end_all();
-        // They were there until now, so nobody who comes back soon is asked for the password.
+        // They were in until now, so nobody who comes back soon is asked for the password.
         for browser in there {
             let _ = self.browsers.see(&browser, SystemTime::now());
         }
@@ -404,6 +403,10 @@ async fn enter(here: &Here, socket: &mut WebSocket, room: &Room) -> Option<Strin
         }
         None => false,
     };
+    if !room.enter() {
+        let _ = say(socket, &Answer::Refused(Refused::Full)).await;
+        return None;
+    }
     // It can have been forgotten before it had a place that could be ended.
     if web.browsers.find(&browser.id, SystemTime::now()).is_none() {
         let _ = say(socket, &Answer::Refused(Refused::Browser)).await;
@@ -529,7 +532,7 @@ async fn say(socket: &mut WebSocket, what: &impl serde::Serialize) -> Option<()>
     socket.send(Message::Text(text.into())).await.ok()
 }
 
-/// See who it is, and give them a place. It answers whether it signed in just now.
+/// See who it is. It answers whether it signed in just now.
 async fn greet(here: &Here, socket: &mut WebSocket, room: &Room) -> Option<(Browser, bool)> {
     let web = &here.web;
     let door = Door::new(here.address.clone()).ok()?;
@@ -545,10 +548,10 @@ async fn greet(here: &Here, socket: &mut WebSocket, room: &Room) -> Option<(Brow
         tokio::task::spawn_blocking(hears).await.ok()?
     };
     let refused = match heard {
-        Ok(known) if room.enter(&known.browser.id) => {
+        Ok(known) => {
+            room.is_of(&known.browser.id);
             return Some((known.browser, known.is_new));
         }
-        Ok(_) => Refused::Full,
         Err(refused) => refused,
     };
     let _ = say(socket, &Answer::Refused(refused)).await;
@@ -567,7 +570,8 @@ async fn talk(socket: WebSocket, pipe: DuplexStream, room: &Room) {
 }
 
 async fn hear(mut page: SplitStream<WebSocket>, mut servo: WriteHalf<DuplexStream>) {
-    // An answer to what `tell` asks counts as a word.
+    // An answer to what `tell` asks counts as a word. Over a slow line that question waits behind
+    // all that is sent, so a page also says something empty by itself.
     while let Ok(Some(Ok(said))) = tokio::time::timeout(GONE, page.next()).await {
         let written = match &said {
             Message::Text(text) => servo.write_all(text.as_bytes()).await,

@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # GitHub Copilot
 
-**Status**: Built, and all three Fusion tiers were run on a real account. [Some of it](#testing) is still to be seen there (`S1064`) · **Owner**: @brandonburrus
+**Status**: Built, and seen on a real account: all three Fusion tiers and [what they did not show](#testing) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F185`) · **Decision**: [ADR-0106](../adr/0106-github-copilot-through-its-own-runtime.md)
 
 A Copilot subscription is a provider like any other: its models are in `/model`, and `fusion` is
@@ -25,7 +25,8 @@ one of them. The `copilot` plugin serves it through the Copilot CLI that the use
   folder of `PATH`. No config key names it, so a project cannot choose what is run.
 - **How it runs.** `copilot --server --stdio --no-auto-update`, started on the first use, in an
   empty folder of its own, and shared by every session of the process that uses the same sign-in.
-  It ends when Servo does, a crash included, because it stops when its input closes.
+  It ends when Servo does, a crash included, because it stops when its input closes. One that leaves a
+  call unanswered for a minute, or a reply for 15, is let go of, and the next request starts another.
 - **How Servo speaks to it.** Through GitHub's Rust SDK, `copilot-sdk`, over the program's input and
   output. Its features that start or embed a program are off, and its version is pinned.
 - **Which version.** The program has to speak the protocol of that SDK version, which is 4. An older
@@ -66,7 +67,7 @@ user messages.
 - **When none does**, after a resume, a compaction, `context drop`, a fork, or a model switch, a new
   one is made and the earlier turns are imported, with their call IDs and images. Thinking is not.
 - **A request without tools**, such as a title, makes a conversation that is deleted after it.
-- At most 32 are kept, and the least recent goes first. A reply that is cancelled, fails, or is
+- At most 32 are kept, and the least recent goes first, also one that waits for a result. A reply that is cancelled, fails, or is
   dropped ends its conversation, because what it holds is no longer known.
 
 A message sent while commands run is queued in the runtime before the results are handed over, so
@@ -124,7 +125,7 @@ The others have the catalog's name, and before that has one the name in Copilot'
 |---|---|
 | The CLI is not installed, or nobody is signed in | The turn is not recorded, and the message says what to run |
 | The program stops | The reply fails with its last words, and is retried with a new program if it had said nothing |
-| It says nothing for 15 minutes | The reply fails as a timeout |
+| It says nothing for 15 minutes | The reply fails as a timeout, and the next request starts another program |
 | The quota is used up | Kind `quota`, not retried |
 | GitHub limits the account | Kind `rate_limit`, waiting as long as it asks |
 | A plan or an organization forbids the model | A 403, not retried |
@@ -144,8 +145,9 @@ COPILOT_CLI_PATH=/path/to/copilot cargo test -p servo-agent-plugin-copilot -- --
 None of these can run Fusion, which exists only on GitHub's side. The owner asked a question on Fusion
 Standard, High, and Max with a real account on 2026-12-26. Each was answered in one reply without a command, and High and
 Max chose the Single pattern, as their logs say. On High the owner then had a turn run 8 commands: Single again, and
-Copilot named the one model it used. They ran Standard and Max again and found both good on 2026-12-30. `S1064` is what is
-left for a signed-in account to show:
+Copilot named the one model it used. They ran Standard and Max again and found both good on 2026-12-30.
+
+A signed-in account has since shown the rest:
 
 - Cascade and Critique finish a turn that runs commands with `bash` as the only tool, and the commands of the steps that review the
   work reach Servo.

@@ -10,6 +10,7 @@ use objc2_foundation::NSString;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
+    borrow::Cow,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -19,6 +20,7 @@ use std::{
 use tauri::{
     AppHandle, Emitter, LogicalPosition, Manager, Theme, TitleBarStyle, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
+    http::{HeaderValue, Request, Response},
     utils::config::BackgroundThrottlingPolicy,
     window::{Effect, EffectState, EffectsBuilder},
 };
@@ -252,12 +254,27 @@ pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String>
     }
     app.state::<Marks>().set(&new);
     crate::quick::follow(app, &new);
-    new.save(app);
-    app.emit("look", new).map_err(|error| error.to_string())
+    // Another change may have come meanwhile, so the last one to get here keeps and shows what is chosen now.
+    let state = app.state::<Mutex<Look>>();
+    let look = state.lock().map_err(|error| error.to_string())?;
+    look.save(app);
+    app.emit("look", &*look).map_err(|error| error.to_string())
 }
 
 fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
     Some(app.path().app_data_dir().ok()?.join("look.json"))
+}
+
+/// Tauri gives its policy only with a page, and a worker has none but that of its own script.
+const OF_SCRIPTS: &str = include_str!("../script-policy.txt");
+
+/// Give each script of the app the policy that a worker needs. A page heeds only its own.
+pub fn guard(_: Request<Vec<u8>>, response: &mut Response<Cow<'static, [u8]>>) {
+    let policy = "content-security-policy";
+    if !response.headers().contains_key(policy) {
+        let value = HeaderValue::from_static(OF_SCRIPTS.trim_ascii_end());
+        response.headers_mut().insert(policy, value);
+    }
 }
 
 pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -275,6 +292,7 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         // The page is its own and never leaves for another one.
         .on_navigation(|url| url.scheme() == "tauri")
+        .on_web_resource_request(guard)
         .build()?;
     open_anyway(&window);
     Ok(window)
@@ -394,6 +412,7 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     .transparent(true)
     .visible(false)
     .on_navigation(|url| url.scheme() == "tauri")
+    .on_web_resource_request(guard)
     .build()?;
     corners(app)?;
     let look = app

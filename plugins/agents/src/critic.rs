@@ -10,6 +10,7 @@ mod material;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::protocol::CommandNews;
 use servo_agent_sdk::{
     ChildSpec, CommandActivity, ConfigApplied, Error, FrontendServices, NoticeKind, Result,
     SessionHandle, SlashCommand, SpendLimits,
@@ -96,7 +97,7 @@ impl Agents {
         };
         let mut setup = self.of(definition, Some(model))?;
         // It reads what is there, and an edit of its own is none it was asked for.
-        setup.worktree = false;
+        setup.workspace = servo_agent_sdk::AgentWorkspace::Given;
         let mut spec = self.placed_below(session, setup, options, task)?;
         spec.commands = without_agent(spec.commands);
         Ok(spec)
@@ -143,6 +144,11 @@ impl CriticSlash {
             .with_brief(material.brief(session));
         let agent = session.start_child(spec).await?;
         let id = agent.info().await.id;
+        let line = format!("/{CRITIC} {words}");
+        let line = session.redact_text(line.trim_end());
+        let (kind, data) = CommandNews::ran(line, material.facts(&model, &id)).event();
+        // The critic runs all the same.
+        let _ = session.log_event(PLUGIN_ID, &kind, data);
         session.leave_note(&note(&id))?;
         let mut said = format!("Started the critic on {model}, as agent {id}");
         if chosen {

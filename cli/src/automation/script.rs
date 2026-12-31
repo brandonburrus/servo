@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::net::ToSocketAddrs as _;
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "linux"))]
 use std::process::{Command, Stdio};
@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use servo_agent_core::{LocalExecutor, PluginSet, ProjectConfigPolicy, SandboxConfig};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{
     AUTOMATIONS_DIR, CheckScript, Checked, Executor, ExecutorFactory, HostPort, NetworkMode,
     NetworkPolicy, ReadScope, Runner, SESSION_TMP_DIR, Signal, SpawnSpec, check_variable,
@@ -37,6 +38,9 @@ const SAID: usize = 4 * 1024;
 /// How long the certificates of the system are good for, once they are written out.
 const ROOTS_LAST: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How old the folder of a trial is that was cut off.
+const TRIALS_LAST: Duration = Duration::from_secs(24 * 60 * 60);
+
 const CHECKS_DIR: &str = "checks";
 const ROOTS_FILE: &str = "roots.pem";
 const SAID_FILE: &str = "error";
@@ -48,15 +52,15 @@ const THEIRS: [&str; 4] = ["PATH", "HOME", "LANG", "TZ"];
 /// What a stored value reads as wherever a script prints it.
 const HIDDEN: &str = "[secret]";
 
-/// The owner's settings that a script runs under. No project has a say in it.
-struct Setup {
+/// The owner's settings that a script or a widget runs under. No project has a say in it.
+pub(crate) struct Setup {
     plugins: PluginSet,
-    sandbox: SandboxConfig,
-    paths: SandboxPaths,
+    pub(crate) sandbox: SandboxConfig,
+    pub(crate) paths: SandboxPaths,
 }
 
 impl Setup {
-    fn read() -> Result<Self, Fail> {
+    pub(crate) fn read() -> Result<Self, Fail> {
         let loaded = owners()?;
         let setup = loaded.sandbox_setup();
         let (sources, _, plugins) = app::load_at(
@@ -73,12 +77,29 @@ impl Setup {
     }
 
     /// What makes the sandbox of a script, when the owner's own sandbox can.
-    fn closes(&self) -> Option<&dyn ExecutorFactory> {
+    pub(crate) fn closes(&self) -> Option<&dyn ExecutorFactory> {
         let factory = self.plugins.executor(&self.sandbox.mode)?.item();
         (factory.availability().is_ok() && factory.enforces_read_scope()).then_some(factory)
     }
 
-    fn servo_home(&self) -> Result<&Path, Fail> {
+    /// The network of a program that reaches only `hosts`, over HTTPS.
+    pub(crate) fn reaches(&self, hosts: &[String]) -> NetworkPolicy {
+        if hosts.is_empty() {
+            return NetworkPolicy::default().with_mode(NetworkMode::Off);
+        }
+        let hosts = hosts.iter().filter_map(|host| HostPort::parse(host));
+        let hosts = hosts.map(|mut host| {
+            host.port = Some(443);
+            host
+        });
+        NetworkPolicy::default()
+            .with_mode(NetworkMode::Allowlist)
+            .with_allow(hosts.collect())
+            // What the owner denies stays denied.
+            .with_deny(self.sandbox.network.deny.clone())
+    }
+
+    pub(crate) fn servo_home(&self) -> Result<&Path, Fail> {
         let home = self.paths.servo_home.as_deref();
         home.ok_or_else(|| Fail::new("the home folder is not known", "set HOME"))
     }
@@ -158,10 +179,7 @@ impl Ready {
         let folder = Folder::of(setup.servo_home()?, check)?;
 
         let mut hidden = Vec::new();
-        let mut env: Vec<(String, String)> = THEIRS
-            .into_iter()
-            .filter_map(|name| Some((name.to_owned(), std::env::var(name).ok()?)))
-            .collect();
+        let mut env = theirs();
         for name in &check.secrets {
             let store = secrets::store_of(&setup.plugins)?;
             let value = store.get(name).map_err(secrets::store_error)?;
@@ -190,7 +208,7 @@ impl Ready {
             Some(factory) => {
                 give("OPENSSL_CONF", Path::new("/dev/null"));
                 if has_hosts {
-                    let roots = folder.roots()?;
+                    let roots = roots(&folder.whole)?;
                     give("SSL_CERT_FILE", &roots);
                     give("NODE_EXTRA_CA_CERTS", &roots);
                 }
@@ -299,7 +317,7 @@ impl Folder {
         // No automation can have such a name. It is apart, because the service can run the same
         // check meanwhile, and what a trial notes is not to count.
         let whole = match check.trial {
-            true => whole.join(format!("{}.test", check.automation)),
+            true => trial(&whole, &check.automation).map_err(|error| no_folder(&whole, &error))?,
             false => kept.clone(),
         };
         let notes = whole.join(SESSION_TMP_DIR);
@@ -317,26 +335,51 @@ impl Folder {
             true => copy(&kept.join(SESSION_TMP_DIR), &folder.notes),
             false => Ok(()),
         });
-        made.and_then(|()| write(&folder.script, check.text.as_bytes()))
+        made.and_then(|()| files::replace(&folder.script, check.text.as_bytes()))
             .map_err(|error| no_folder(&folder.whole, &error))?;
         Ok(folder)
     }
+}
 
-    /// The certificates that the system trusts, in a file. The programs of a script cannot ask
-    /// the keychain of macOS for them, or read the folder where Linux has them.
-    fn roots(&self) -> Result<PathBuf, Fail> {
-        let file = self.whole.join(ROOTS_FILE);
-        let written = fs::metadata(&file).and_then(|meta| meta.modified());
-        let age = written
-            .ok()
-            .and_then(|at| SystemTime::now().duration_since(at).ok());
-        if age.is_some_and(|age| age < ROOTS_LAST) {
-            return Ok(file);
+/// A folder in `checks` for one trial of a check of `automation`, which no other has. Those that
+/// a trial left behind which was cut off are taken away.
+fn trial(checks: &Path, automation: &str) -> std::io::Result<PathBuf> {
+    let name = format!("{automation}.test.");
+    files::private_dir(checks)?;
+    for old in fs::read_dir(checks)?.flatten() {
+        let is_one = old.file_name().to_string_lossy().starts_with(&name);
+        let at = old.metadata().and_then(|meta| meta.modified()).ok();
+        let age = at.and_then(|at| at.elapsed().ok());
+        if is_one && age.is_some_and(|age| age > TRIALS_LAST) {
+            let _ = fs::remove_dir_all(old.path());
         }
-        let trusted = trusted().map_err(|error| no_folder(&file, &error))?;
-        write(&file, &trusted).map_err(|error| no_folder(&file, &error))?;
-        Ok(file)
     }
+    let folder = tempfile::Builder::new().prefix(&name).tempdir_in(checks)?;
+    Ok(folder.keep())
+}
+
+/// The variables of the owner that a script or a widget gets.
+pub(crate) fn theirs() -> Vec<(String, String)> {
+    THEIRS
+        .into_iter()
+        .filter_map(|name| Some((name.to_owned(), std::env::var(name).ok()?)))
+        .collect()
+}
+
+/// The certificates that the system trusts, in a file in `folder`. A program in the sandbox
+/// cannot ask the keychain of macOS for them, or read the folder where Linux has them.
+pub(crate) fn roots(folder: &Path) -> Result<PathBuf, Fail> {
+    let file = folder.join(ROOTS_FILE);
+    let written = fs::metadata(&file).and_then(|meta| meta.modified());
+    let age = written
+        .ok()
+        .and_then(|at| SystemTime::now().duration_since(at).ok());
+    if age.is_some_and(|age| age < ROOTS_LAST) {
+        return Ok(file);
+    }
+    let trusted = trusted().map_err(|error| no_folder(&file, &error))?;
+    files::replace(&file, &trusted).map_err(|error| no_folder(&file, &error))?;
+    Ok(file)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -385,16 +428,6 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Put `bytes` at `path` in one step.
-fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let new = path.with_extension("new");
-    let mut options = fs::File::options();
-    let options = options.write(true).create(true).truncate(true).mode(0o600);
-    options.open(&new)?.write_all(bytes)?;
-    fs::rename(new, path)
-}
-
 fn no_folder(path: &Path, error: &std::io::Error) -> Fail {
     Fail::new(
         format!("{} could not be written: {error}", path.display()),
@@ -409,19 +442,7 @@ fn context(
     folder: &Folder,
     needs: Needs,
 ) -> servo_agent_sdk::ExecutorContext {
-    let hosts = check.hosts.iter().filter_map(|host| HostPort::parse(host));
-    let hosts = hosts.map(|mut host| {
-        host.port = Some(443);
-        host
-    });
-    let policy = match check.hosts.is_empty() {
-        true => NetworkPolicy::default().with_mode(NetworkMode::Off),
-        false => NetworkPolicy::default()
-            .with_mode(NetworkMode::Allowlist)
-            .with_allow(hosts.collect())
-            // What the owner denies stays denied.
-            .with_deny(setup.sandbox.network.deny.clone()),
-    };
+    let policy = setup.reaches(&check.hosts);
     let paths = SandboxPaths {
         cwd: folder.notes.clone(),
         ..setup.paths.clone()

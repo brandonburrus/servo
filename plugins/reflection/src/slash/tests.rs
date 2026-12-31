@@ -1,13 +1,12 @@
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
-use servo_agent_sdk::{
-    BrowserRow, ContextSourcesHandle, MemoryBy, MemoryHandle, PageContent, Sheet,
-};
+use servo_agent_sdk::{BrowserRow, MemoryBy, PageContent, ServiceHandle, Sheet};
 
 use super::*;
 use crate::kept::Shown;
 use crate::suggest::{self, Does as Does2};
+use crate::testing::at_once;
 use crate::testing::{Does, HOUR, Screen, World, drawn, lines, typed};
 
 async fn runs(slash: &ReflectSlash, args: &str, screen: &Screen, world: &World) {
@@ -75,7 +74,7 @@ pub(crate) fn offered(world: &World) -> Vec<String> {
     let both = [(0, line), (1, rule)].map(|(at, does)| suggest::new("one", at, does, &said));
     let ids = both.iter().map(|one| one.id.clone()).collect();
     let past = world.had("one", 5 * HOUR, vec![typed(1, "use pnpm")]);
-    let mut about = kept.about(&past.id);
+    let mut about = kept.about(&past.id).unwrap();
     let offered = both.iter().map(|one| suggest::Offered {
         id: one.id.clone(),
         says: one.says(),
@@ -92,8 +91,7 @@ pub(crate) fn offered(world: &World) -> Vec<String> {
     }];
     kept.keep(&past.id, &mut about).unwrap();
     let project = &world.reflection.project;
-    kept.change_suggestions(project, |there| there.extend(both))
-        .unwrap();
+    at_once(kept.change_suggestions(project, |there| there.extend(both))).unwrap();
     ids
 }
 
@@ -201,6 +199,44 @@ async fn a_suggestion_shows_its_whole_change_and_what_speaks_for_it() {
 }
 
 #[tokio::test]
+async fn a_hook_says_what_it_does_and_can_be_edited() {
+    let world = suggest::tests::world("- Be kind\n");
+    let ids = offered(&world);
+    let kept = &world.reflection.kept;
+    kept.change_suggestions(&world.reflection.project, |there| {
+        there[0].does = Does2::Hook {
+            command: "task fmt".to_owned(),
+        };
+    })
+    .await
+    .unwrap();
+    let screen = Screen::doing([
+        act(page::EDIT, &ids[0]),
+        Does::Types("task format"),
+        act(page::ACCEPT, &ids[0]),
+        Does::Back,
+    ]);
+    runs(&on(&world), "", &screen, &world).await;
+    let pages = screen.shown.pages.lock().unwrap();
+    let list = drawn(&pages[0]);
+    assert!(
+        list.contains("Run task fmt at the end of each turn: hook"),
+        "{list}"
+    );
+    let PageContent::Browser { sheets, .. } = &pages[0].content else {
+        panic!("rows are shown");
+    };
+    let shown = lines(sheets.read(1, Sheet::default())).join("\n");
+    assert!(shown.contains("+turn_end task fmt"), "{shown}");
+    assert!(
+        shown.contains("runs once when the model is done"),
+        "{shown}"
+    );
+    let hooks = screen.set.hooks.lock().unwrap();
+    assert_eq!(hooks[0].args, ["format"]);
+}
+
+#[tokio::test]
 async fn the_session_behind_a_memory_can_be_opened() {
     let world = learned().await;
     let screen = Screen::doing([
@@ -292,18 +328,19 @@ async fn what_a_review_changed_is_told_and_not_accepted_unseen() {
             one.before.get_or_insert(before);
             one.note = Some("only in the tests".to_owned());
         };
-        world.reflection.kept.change_suggestions(project, change)
+        at_once(world.reflection.kept.change_suggestions(project, change))
     };
     reword("Use pnpm in web").unwrap();
     let screen = Screen::doing([act(page::EDIT, &ids[0]), Does::Types("Use pnpm 9")]);
     let slash = on(&world);
     let shown = {
-        let up = Up {
+        let mut up = Up {
             reflection: Arc::clone(&world.reflection),
             session: world.handle(),
             redact: Arc::new(str::to_owned),
             sessions: world.session.past.list.lock().unwrap().clone(),
             config: screen.config(),
+            drafts: Drafts::default(),
         };
         let look = up.look().await.unwrap();
         let PageContent::Browser { sheets, .. } = look.page().content else {
@@ -315,6 +352,7 @@ async fn what_a_review_changed_is_told_and_not_accepted_unseen() {
         let said = up
             .decide(
                 page.as_ref(),
+                &screen,
                 page::ACCEPT,
                 look.offer(&format!("suggestion:{}", ids[0])).unwrap(),
             )
@@ -382,13 +420,21 @@ async fn what_it_cannot_show_is_said() {
         kept: world.reflection.kept.clone(),
         project: String::new(),
         settings: world.reflection.settings.clone(),
-        memories: MemoryHandle::default(),
+        memories: ServiceHandle::default(),
         root: None,
-        context: ContextSourcesHandle::default(),
+        context: ServiceHandle::default(),
+        workflows: ServiceHandle::default(),
+        agents: ServiceHandle::default(),
+        skills: ServiceHandle::default(),
+        hooks: ServiceHandle::default(),
+        servers: ServiceHandle::default(),
         hub: Arc::default(),
     };
-    let without = ReflectSlash::On(Arc::new(without));
-    assert!(says(&without, "", false).await.contains("memory is off"));
+    // The rest works without the memory plugin.
+    assert_eq!(
+        says(&ReflectSlash::On(Arc::new(without)), "", true).await,
+        "Reflection has read no session yet"
+    );
 }
 
 #[test]
@@ -396,8 +442,11 @@ fn help_says_what_it_is() {
     let slash = ReflectSlash::Refused;
     assert_eq!(
         (slash.name(), slash.usage(), slash.opens()),
-        ("reflect", "[review|setup]", true)
+        ("reflect", "[here|review|setup]", true)
     );
     assert!(slash.details().contains("/reflect setup"));
-    assert_eq!(slash.activity(), CommandActivity::new("Opening reflection"));
+    assert_eq!(
+        slash.activity(),
+        CommandActivity::new("Opening reflection").with_form("here", "Reading this session")
+    );
 }

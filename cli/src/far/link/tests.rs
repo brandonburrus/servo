@@ -280,3 +280,18 @@ async fn an_answer_that_makes_no_sense_is_an_error() {
         assert!(error.contains(&problem), "{error}");
     }
 }
+
+/// Another build can write the fields of a message in another order.
+#[test]
+fn a_message_is_known_by_what_it_has_and_not_by_how_it_begins() {
+    for (line, starts) in [
+        (r#"{"jsonrpc":"2.0","id":1,"result":{}}"#, Some(0)),
+        (r#"{"id":1,"result":{"a":{}},"jsonrpc":"2.0"}"#, Some(0)),
+        (r#"no line end {"id":1,"jsonrpc":"2.0"}"#, Some(12)),
+        (r#"{odd} {"id":1,"jsonrpc":"2.0"}"#, Some(6)),
+        (r#"{"id":1}"#, None),
+        (r#"we speak "jsonrpc" here {}"#, None),
+    ] {
+        assert_eq!(message_in(line.as_bytes()), starts, "{line}");
+    }
+}

@@ -134,7 +134,7 @@ pub(crate) fn hosted(manager: &Arc<Manager>, own: Own) -> Result<Option<Arc<Host
     if !in_use() {
         return Ok(None);
     }
-    let hosted = Hosted::new(Arc::clone(manager), hosts()?, own);
+    let hosted = Hosted::new(Arc::clone(manager), hosts()?.with_widgets(), own);
     Ok(Some(Arc::new(hosted)))
 }
 
@@ -178,12 +178,7 @@ fn program_now() -> io::Result<PathBuf> {
     if let Some(program) = PROGRAM.get() {
         return Ok(program.clone());
     }
-    let program = std::env::current_exe()?;
-    // Linux says so of one that was replaced while it runs.
-    let replaced = program
-        .to_str()
-        .and_then(|path| path.strip_suffix(" (deleted)"));
-    let program = replaced.map_or(program.clone(), PathBuf::from);
+    let program = servo_agent_sdk::paths::this_program()?;
     // A link to it on `PATH` stays where it is when a package manager moves the program.
     let path = std::env::var_os("PATH").unwrap_or_default();
     Ok(linked(&program, &path).unwrap_or(program))
@@ -231,7 +226,8 @@ fn serve() -> Result<Option<Answer>, Fail> {
         .map_err(|error| failure("the session's process could not read what to open", &error))?;
     // Before there is a child that would stay behind.
     let _ = leaving.join();
-    let start: Start = serde_json::from_slice(&asked)
+    // Before anything reads the config, which finds the key among its variables.
+    let start = start::heard(&asked)
         .map_err(|error| failure("the session's process could not read what to open", &error))?;
     crate::driving_runtime()?.block_on(host(start))
 }
@@ -359,6 +355,8 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Begin
             run: run.map(|run| run.terms.clone()),
             purpose: start.purpose,
             read_only_if_held: start.read_only_if_held,
+            only_command: start.only_command,
+            handed_off_from: start.handed_off_from,
             automation: by.map(|by| by.automation.clone()),
             source,
             last_answer: by.and_then(|by| by.last_answer.clone()),
@@ -644,8 +642,8 @@ impl Host {
             NotifyDetached::Off => None,
         };
         let of = match &self.started_by {
-            Some(automation) => notify::told_of(tui.notifications, automation.tells),
-            None => tui.notifications,
+            Some(automation) => notify::told_of(tui.shown.notifications, automation.tells),
+            None => tui.shown.notifications,
         };
         let telling = Telling::new(by, of, &self.home);
         match self.has_workflow {

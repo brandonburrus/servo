@@ -76,9 +76,15 @@ pub fn redacted_url(url: &str) -> String {
 /// Request headers whose values name a client, a session, or an API version and
 /// never authenticate anyone. An everyday name in one, such as a project's, stays
 /// readable in the paths and replies that also use it.
-const PUBLIC_HEADERS: [&str; 5] = [
+const PUBLIC_HEADERS: [&str; 11] = [
+    "accept",
+    "accept-language",
     "anthropic-beta",
     "api-revision",
+    "content-type",
+    "http-referer",
+    "openai-beta",
+    "referer",
     "user-agent",
     "x-opencode-session",
     "x-title",
@@ -102,8 +108,10 @@ pub fn secret_header_values(headers: &BTreeMap<String, String>) -> impl Iterator
 /// session redaction.
 ///
 /// The derivation covers URL userinfo, query, and fragment tails, the resolved
-/// API key, header values, and string leaves in `extra_body`. Values shorter
-/// than the shared thresholds are ignored so ordinary words are not mangled.
+/// API key, header values, and the strings in `extra_body` that a name there calls a
+/// credential or that look like one. The other strings there are settings, such as a
+/// provider to route to, and stay readable. Values shorter than the shared thresholds
+/// are ignored so ordinary words are not mangled.
 #[derive(Clone, Debug, Default)]
 pub struct EndpointSecrets {
     replacements: Vec<(String, String)>,
@@ -176,8 +184,10 @@ impl EndpointSecrets {
         for value in header_values {
             put(value, 4, REDACTED);
         }
-        for value in extra_body.values() {
-            collect_json_strings(value, &mut |value| put(value, 8, REDACTED));
+        for (name, value) in extra_body {
+            collect_credentials(value, names_a_credential(name), &mut |value| {
+                put(value, 8, REDACTED);
+            });
         }
         let mut replacements: Vec<(String, String)> = map.into_iter().collect();
         replacements.sort_by(|a, b| {
@@ -204,6 +214,18 @@ impl EndpointSecrets {
             endpoint.api_key.as_deref(),
             secret_header_values(&endpoint.headers),
             &endpoint.extra_body,
+        )
+    }
+
+    /// Derive only what signs a request to the endpoint in: its key and the
+    /// credentials in its URL, not what else is configured beside them.
+    #[must_use]
+    pub fn of_sign_in(endpoint: &ProviderEndpoint) -> Self {
+        Self::derive(
+            endpoint.base_url.as_deref(),
+            endpoint.api_key.as_deref(),
+            std::iter::empty(),
+            &Map::new(),
         )
     }
 
@@ -241,21 +263,54 @@ impl EndpointSecrets {
     }
 }
 
-fn collect_json_strings(value: &Value, visit: &mut impl FnMut(&str)) {
+/// Every string in `value` that may be a credential: each one under a name that says so,
+/// and elsewhere those that look like one.
+fn collect_credentials(value: &Value, named: bool, visit: &mut impl FnMut(&str)) {
     match value {
-        Value::String(text) => visit(text),
+        Value::String(text) if named || crate::redaction::looks_like_a_credential(text) => {
+            visit(text);
+        }
         Value::Array(items) => {
             for item in items {
-                collect_json_strings(item, visit);
+                collect_credentials(item, named, visit);
             }
         }
         Value::Object(object) => {
-            for item in object.values() {
-                collect_json_strings(item, visit);
+            for (name, item) in object {
+                collect_credentials(item, named || names_a_credential(name), visit);
             }
         }
         _ => {}
     }
+}
+
+/// Whether the field `name` of a request body says that it holds a credential. A name such
+/// as `prompt_cache_key` or `max_tokens` does not.
+fn names_a_credential(name: &str) -> bool {
+    let name: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    let holds = [
+        "secret",
+        "password",
+        "passwd",
+        "passphrase",
+        "credential",
+        "authorization",
+        "authentication",
+        "bearer",
+        "cookie",
+        "signature",
+        "apikey",
+        "accesskey",
+        "privatekey",
+    ];
+    let ends = ["token", "tokens", "auth", "jwt"];
+    matches!(name.as_str(), "key" | "keys")
+        || holds.iter().any(|part| name.contains(part))
+        || ends.iter().any(|end| name.ends_with(end))
 }
 
 /// The key, the base URL, header values, and body values can all carry

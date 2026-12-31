@@ -3,13 +3,13 @@
 //! and what the owner said in it with it.
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files::FileLock;
 use servo_agent_sdk::{PLUGIN_STATE_DIR, SESSIONS_DIR, SessionId};
 
 use crate::files;
@@ -50,6 +50,48 @@ pub(crate) enum Shown {
     },
     /// What the model said about itself.
     Reply(String),
+    /// Work of several steps that they directed by hand.
+    Directed {
+        what: String,
+        /// When, in seconds since the epoch. The last one is that of `said`.
+        days: Vec<i64>,
+        /// What they typed the last time.
+        said: Vec<String>,
+        /// How many agents were told what to do then.
+        agents: usize,
+    },
+    /// They had to say something again that was written down.
+    Again {
+        rule: String,
+        /// The file that says it and since when, or `None` for a memory.
+        file: Option<String>,
+        since: Option<i64>,
+        /// When they said it again.
+        on: i64,
+        /// The command that went against it.
+        ran: String,
+        said: Vec<String>,
+    },
+    /// A question of the model that they said yes to.
+    Agreed {
+        asked: String,
+        said: Vec<String>,
+    },
+    /// A helper that they asked for and described each time.
+    Asked {
+        what: String,
+        /// As in `Directed`.
+        days: Vec<i64>,
+        said: Vec<String>,
+    },
+    /// A job that the model did more than once.
+    Job {
+        what: String,
+        /// As in `Directed`.
+        days: Vec<i64>,
+        /// What ran the last time.
+        commands: Vec<String>,
+    },
 }
 
 /// What became of a lesson.
@@ -95,6 +137,9 @@ pub(crate) struct Outcome {
     /// The command that the owner forbids, or with `false` wants to be asked about.
     #[serde(skip)]
     pub(crate) stops: Option<(String, bool)>,
+    /// The command that the owner wants to run each time.
+    #[serde(skip)]
+    pub(crate) runs: Option<String>,
 }
 
 /// One time that a session was read.
@@ -161,24 +206,24 @@ impl Kept {
     }
 
     /// The one pass that runs on this machine holds this. `None` while another does.
-    pub(crate) fn lock(&self) -> io::Result<Option<File>> {
+    pub(crate) fn lock(&self) -> io::Result<Option<FileLock>> {
         files::private_dir(&self.folder())?;
         files::lock(&self.folder().join(LOCK_FILE))
     }
 
-    pub(crate) fn state(&self) -> State {
-        let mut state: State = files::read(&self.folder().join(STATE_FILE)).unwrap_or_default();
+    fn state(&self) -> io::Result<State> {
+        let mut state: State = files::read(&self.folder().join(STATE_FILE))?.unwrap_or_default();
         let today = today();
         if state.day != today {
             (state.day, state.micros) = (today, 0);
         }
-        state
+        Ok(state)
     }
 
     /// Change what is kept. Only who has the lock calls this.
     fn put(&self, change: impl FnOnce(&mut State)) -> io::Result<()> {
         files::private_dir(&self.folder())?;
-        let mut state = self.state();
+        let mut state = self.state()?;
         change(&mut state);
         files::write(&self.folder().join(STATE_FILE), &state)
     }
@@ -190,9 +235,10 @@ impl Kept {
         })
     }
 
-    /// When `project` was last looked at. 0 when it was not.
+    /// When `project` was last looked at. 0 when it was not, or nothing can say it.
     pub(crate) fn looked(&self, project: &str) -> i64 {
-        self.state().looked.get(project).copied().unwrap_or(0)
+        let state = self.state().unwrap_or_default();
+        state.looked.get(project).copied().unwrap_or(0)
     }
 
     /// `project` is looked at now.
@@ -204,14 +250,18 @@ impl Kept {
         })
     }
 
-    pub(crate) fn spent(&self) -> u64 {
-        self.state().micros
+    pub(crate) fn spent(&self) -> io::Result<u64> {
+        Ok(self.state()?.micros)
     }
 
     /// What is this plugin's in the folder of `session`.
     pub(crate) fn session_folder(&self, session: &SessionId) -> PathBuf {
         let folder = self.home.join(SESSIONS_DIR).join(session.as_str());
         folder.join(PLUGIN_STATE_DIR).join(crate::ID)
+    }
+
+    pub(crate) fn has_session(&self, session: &SessionId) -> bool {
+        self.home.join(SESSIONS_DIR).join(session.as_str()).is_dir()
     }
 
     /// Make that folder, unless the session is gone, which this then says.
@@ -232,8 +282,9 @@ impl Kept {
         self.session_folder(session).join(PASSES_FILE)
     }
 
-    pub(crate) fn about(&self, session: &SessionId) -> About {
-        files::read(&self.passes_file(session)).unwrap_or_default()
+    /// What is known of `session`. An error is no reason to read it once more, which costs.
+    pub(crate) fn about(&self, session: &SessionId) -> io::Result<About> {
+        Ok(files::read(&self.passes_file(session))?.unwrap_or_default())
     }
 
     /// Replace what is kept of `session`. Nothing is kept of one that is gone.

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use servo_agent_sdk::{GitHubReader, GitHubRepository};
+use servo_agent_sdk::{GitHubReader, GitHubRepository, end_of};
 
 use crate::pull::{Check, Note, Pull, Stands, Talk, line};
 use crate::settings::Settings;
@@ -412,13 +412,6 @@ fn push(all: &mut Vec<(String, String)>, room: &mut usize, name: String, text: &
     }
 }
 
-/// The last `most` bytes of `text`, from the start of a character.
-fn end_of(text: &str, most: usize) -> &str {
-    let from = text.len().saturating_sub(most);
-    let from = (from..=text.len()).find(|at| text.is_char_boundary(*at));
-    from.and_then(|from| text.get(from..)).unwrap_or_default()
-}
-
 /// What failed checks say.
 pub(crate) async fn logs(
     reader: &dyn GitHubReader,
@@ -552,15 +545,17 @@ pub(crate) fn to_open(repository: &GitHubRepository, base: &str, merges: bool) -
         "The user {asked}, and this session has no pull request yet. Prepare one for \
          {repository} that goes into its default branch, {}:\n\
          1. Make a branch with a fitting name if the default branch is checked out.\n\
-         2. Commit the work of this session that belongs in it, and nothing else.\n\
+         2. Commit the work of this session that belongs in it, and nothing else. If the work is in \
+         another checkout, such as a worktree, do all of this there.\n\
          3. Write the description to a file outside the checkout, such as one in the temporary \
          folder: what changes and why, for somebody who reviews it. Follow the repository's \
          template for pull requests, if it has one.\n\
          4. Run `auto-merge open --title TITLE --body-file FILE` in the checkout.\n\n\
          That pushes the branch and opens the pull request under the user's name. If it fails, put \
          right what it says and run it again. It works in later turns too, until the pull request \
-         is open, so ask the user first if something is unclear. If there is nothing that belongs \
-         in a pull request, say so instead.",
+         is open, so ask the user first if something is unclear. If the work has an open pull \
+         request already, or if there is nothing that belongs in one, open none and tell the user \
+         so.",
         quoted(base)
     )
 }

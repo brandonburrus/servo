@@ -15,9 +15,9 @@ use servo_agent_sdk::{
 };
 use tokio::time::{Instant, sleep};
 
+use crate::here;
 use crate::kept::now;
 use crate::pass::{FILES, Hub, NotRead, Reflection};
-use crate::review::PURPOSE;
 use crate::suggest::{State, Suggestion};
 
 /// How long after the first message the first round comes, so that it does not slow the start
@@ -60,7 +60,7 @@ impl SessionStartHook for Rounds {
         if !ctx.session().is_some_and(|it| is_owners(it.as_ref())) {
             return go_on;
         }
-        if self.0.has_news() {
+        if self.0.has_news().await {
             ctx.notice(NoticeKind::Feedback, NEWS);
         }
         let hub = &self.0.hub;
@@ -131,7 +131,7 @@ fn has_rested(session: &PastSession, now: i64, idle: Duration) -> bool {
 
 impl Reflection {
     /// Whether there are suggestions that the owner has not heard of. They have after this.
-    fn has_news(&self) -> bool {
+    async fn has_news(&self) -> bool {
         let is_new = |one: &Suggestion| one.state == State::Waits && !one.told;
         if !self.suggestions().iter().any(is_new) {
             return false;
@@ -143,7 +143,7 @@ impl Reflection {
             // Another session can have told them meanwhile.
             new.map(|one| one.told = true).count() > 0
         });
-        told.unwrap_or(false)
+        told.await.unwrap_or(false)
     }
 
     /// How long it is until the project's sessions are looked at again, by any process.
@@ -157,18 +157,19 @@ impl Reflection {
     /// Read the sessions whose turn it is. Says what kept it from reading one, as the owner
     /// would like to know it.
     pub(crate) async fn round(&self, session: &dyn SessionOps) -> Option<String> {
-        let store = self.memories.store()?;
+        let store = self.memories.get();
         // Whoever has it reads the same sessions.
         let _held = self.kept.lock().ok()??;
         self.kept.look(&self.project).ok()?;
         let sessions = session.past_sessions().ok()?.list().await.ok()?;
-        self.make_room(store.as_ref(), &sessions).await;
+        if let Some(store) = &store {
+            self.make_room(store.as_ref(), &sessions).await;
+        }
         let now = now();
         let (mut read, mut attempts, mut held) = (0, 0, None);
         for past in sessions
             .iter()
-            // It would learn from the talk about its own suggestions.
-            .filter(|past| past.purpose.as_deref() != Some(PURPOSE))
+            .filter(|past| !here::is_ours(past))
             .filter(|past| has_rested(past, now, self.settings.idle))
         {
             if read == READS || attempts == ATTEMPTS {
@@ -177,7 +178,7 @@ impl Reflection {
             if !self.is_due(past) {
                 continue;
             }
-            match self.read(store.as_ref(), session, past).await {
+            match self.read(store.as_deref(), session, past).await {
                 Ok(true) => (read, attempts) = (read + 1, attempts + 1),
                 Ok(false) => {}
                 Err(why) => {
@@ -214,7 +215,10 @@ impl Reflection {
         if self.was_let_be(&past.id) {
             return false;
         }
-        let about = self.kept.about(&past.id);
+        // One that cannot be told to have been read is not paid for once more.
+        let Ok(about) = self.kept.about(&past.id) else {
+            return false;
+        };
         about.seen != past.updated_at || (1..TRIES).contains(&about.tries)
     }
 }

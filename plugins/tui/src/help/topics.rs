@@ -1,11 +1,12 @@
 //! What the `/help` screen lists: every command under its topic, then the agents and the
 //! skills, and the order a search puts them in.
 
+use crate::commands::order::IN_TOPICS;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{CommandDoc, HelpEntry, HelpTopic};
 
 /// The topics in the order they are listed, with what each one is about.
-const TOPICS: [(HelpTopic, &str, &str); 7] = [
+const TOPICS: [(HelpTopic, &str, &str); 8] = [
     (
         HelpTopic::Sessions,
         "Sessions",
@@ -36,6 +37,12 @@ const TOPICS: [(HelpTopic, &str, &str); 7] = [
          a command that keeps running in the background.",
     ),
     (
+        HelpTopic::Memory,
+        "Memory",
+        "Servo remembers what is worth knowing in later sessions, and can learn from the ones \
+         that are over. See what it keeps, and change it.",
+    ),
+    (
         HelpTopic::Permissions,
         "Permissions",
         "Permissions decide which commands run without asking you. The sandbox limits what a \
@@ -55,44 +62,6 @@ const SKILLS: &str = "Instructions that the model reads when a task needs them. 
      name to use it yourself.";
 const NO_SKILLS: &str = "You have none yet. A skill is a folder with a `SKILL.md` file in it, in \
      `~/.agents/skills/`, or in `.agents/skills/` for one project.";
-
-/// The commands in the order their topics list them. One that is not here follows them.
-const ORDER: [&str; 34] = [
-    "new",
-    "sessions",
-    "fork",
-    "rename",
-    "detach",
-    "quit",
-    "btw",
-    "copy",
-    "compact",
-    "inspect",
-    "cost",
-    "usage",
-    "voice",
-    "model",
-    "provider",
-    "effort",
-    "diff",
-    "undo",
-    "branch",
-    "worktree",
-    "agents",
-    "jobs",
-    "permissions",
-    "sandbox",
-    "config",
-    "theme",
-    "keybinds",
-    "plugin",
-    "mcp",
-    "storage",
-    "reload",
-    "update",
-    "changelog",
-    "help",
-];
 
 /// A character that starts something in the prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +134,8 @@ pub(super) struct Item {
     pub(super) subcommands: Vec<Item>,
     /// What choosing it writes in the prompt.
     pub(super) insert: String,
+    /// The heading that it stands under, below the items without one.
+    pub(super) group: String,
     /// Whether it is a command rather than something that a command starts.
     pub(super) command: bool,
 }
@@ -210,8 +181,8 @@ pub(super) fn topics(docs: Vec<CommandDoc>, clean: &dyn Fn(&str) -> String) -> V
     let mut docs = docs;
     // A stable sort, so what has no place keeps the order it was registered in.
     docs.sort_by_key(|doc| {
-        let place = ORDER.iter().position(|name| *name == doc.name);
-        place.unwrap_or(ORDER.len())
+        let place = IN_TOPICS.iter().position(|name| *name == doc.name);
+        place.unwrap_or(IN_TOPICS.len())
     });
     for doc in docs {
         if let Some(section) = &doc.section {
@@ -352,6 +323,7 @@ fn set_up(entry: &HelpEntry, clean: &dyn Fn(&str) -> String) -> Item {
             .map(|(label, says)| (line(label, clean), line(says, clean)))
             .collect(),
         text: clean(&entry.text),
+        group: line(&entry.group, clean),
         // It is typed for the person, so it is never what is hidden from them, and a line
         // break in it would be a line they did not write.
         insert: servo_agent_sdk::display_safe(&entry.insert).replace(['\n', '\t'], " "),

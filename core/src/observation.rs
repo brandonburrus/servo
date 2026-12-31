@@ -8,12 +8,14 @@
 use std::borrow::Cow;
 use std::cell::LazyCell;
 
+use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
     AssistantBlock, CallId, ChildKind, ContentPart, ContextEdit, EventPayload, HookPoint, Message,
     PermissionAccess, PermissionKind, ReapOutcome, SessionId, ToolCall, TurnId, TurnReason,
 };
 
 use crate::config::LogLevel;
+use crate::redact::Redactions;
 
 /// One thing that happened: what to call it, how much it matters, and the
 /// values it carries.
@@ -31,6 +33,8 @@ pub(crate) struct Field<'a> {
     pub(crate) log: Option<&'static str>,
     pub(crate) trace: Option<&'static str>,
     pub(crate) value: FieldValue<'a>,
+    /// Whether it is words of a person, a model, a tool, or a plugin, which are redacted.
+    pub(crate) is_content: bool,
 }
 
 /// A value before either sink has written it, so each redacts and encodes it
@@ -44,6 +48,38 @@ pub(crate) enum FieldValue<'a> {
     Bool(bool),
     Argv(&'a [String]),
     ToolCalls(Vec<ToolCall>),
+}
+
+impl FieldValue<'_> {
+    /// A value of several parts as JSON, or `None` for one that is plain.
+    ///
+    /// Each text in it is redacted before it is encoded, because a quote or a line break in a
+    /// secret is written differently in JSON, and nothing would find it there.
+    pub(crate) fn json(&self, redactions: &Redactions) -> Option<String> {
+        let value: serde_json::Value = match self {
+            Self::Argv(argv) => argv.iter().map(|arg| redactions.sanitize(arg)).collect(),
+            Self::ToolCalls(calls) => calls
+                .iter()
+                .map(|call| tool_call(call, redactions))
+                .collect(),
+            _ => return None,
+        };
+        Some(sorted(value).to_string())
+    }
+}
+
+/// A call without what its provider keeps in it. Arguments that do not parse are left out, since
+/// nothing can be told of what is in them.
+fn tool_call(call: &ToolCall, redactions: &Redactions) -> serde_json::Value {
+    let arguments = match serde_json::from_str::<serde_json::Value>(&call.arguments_raw) {
+        Ok(value) => redactions.sanitize(&redactions.sanitize_json(value).to_string()),
+        Err(_) => "[unparseable]".to_owned(),
+    };
+    serde_json::json!({
+        "call_id": redactions.sanitize(call.call_id.as_str()),
+        "name": redactions.sanitize(&call.name),
+        "arguments_raw": arguments,
+    })
 }
 
 /// What a field can be made from. `None` records nothing.
@@ -120,7 +156,12 @@ impl<'a> Observation<'a> {
         value: impl IntoField<'a>,
     ) -> Self {
         if let Some(value) = value.into_field() {
-            self.safe.push(Field { log, trace, value });
+            self.safe.push(Field {
+                log,
+                trace,
+                value,
+                is_content: false,
+            });
         }
         self
     }
@@ -148,7 +189,12 @@ impl<'a> Observation<'a> {
         if self.include_content
             && let Some(value) = value().into_field()
         {
-            self.content.push(Field { log, trace, value });
+            self.content.push(Field {
+                log,
+                trace,
+                value,
+                is_content: true,
+            });
         }
         self
     }
@@ -161,6 +207,10 @@ impl<'a> Observation<'a> {
 
     pub(crate) fn panicked(at: &'a str) -> Self {
         Self::new("process.panicked", LogLevel::Error, false).log("at", at)
+    }
+
+    pub(crate) fn unread(method: &'a str) -> Self {
+        Self::new("connection.unread", LogLevel::Warn, false).log("method", method)
     }
 
     /// `boundary` is the hook point and plugin, which only the log repeats at
@@ -981,3 +1031,5 @@ fn exit_level(failed: bool) -> LogLevel {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::every_event;

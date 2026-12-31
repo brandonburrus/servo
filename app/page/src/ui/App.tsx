@@ -173,7 +173,8 @@ export function App({ desk, place, looks, shellAnswered }: {
         const at = document.activeElement;
         if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
-      } else if (!looks.zoom(name)) acts[name]?.();
+      } else if (name.startsWith("write ")) place.writes(name.slice("write ".length));
+      else if (!looks.zoom(name)) acts[name]?.();
     });
   }, [desk, place, looks]);
   useZoomKey(looks);
@@ -344,7 +345,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
   return (
     <main className={isGone ? "gone" : ""} style={{ flex: 1, minWidth: 0, position: "relative" }}>
       {state.is === "failed" ? (
-        <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
+        <Page title={state.problem.message} text={state.problem.hint} {...(state.isOther ? {} : { act: "Try again", press: () => void desk.server.start() })} />
       ) : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
       : view && (
         <>
@@ -528,11 +529,11 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
   );
 }
 
-const Page = ({ title, text, act, press }: { title: string; text?: string | undefined; act: string; press: () => void }) => (
+const Page = ({ title, text, act, press }: { title: string; text?: string | undefined; act?: string; press?: () => void }) => (
   <div className="page">
     <h2>{title}</h2>
     {text && <p>{text}</p>}
-    <button type="button" className="ch go" onClick={press}>{act}</button>
+    {act && <button type="button" className="ch go" onClick={press}>{act}</button>}
   </div>
 );
 

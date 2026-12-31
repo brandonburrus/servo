@@ -94,7 +94,7 @@ fn a_property_added_inside_one_line_objects_opens_them_all() {
     );
     assert_eq!(
         updated,
-        "{\n  \"providers\": {\n    \"local\": {\n      \"base_url\": \"x\",\n      \"models\": {\n        \"m\": {\n          \"context_window\": 9\n        }\n      },\n    },\n  }, // p\n}\n"
+        "{\n  \"providers\": {\n    \"local\": {\n      \"base_url\": \"x\",\n      \"models\": {\n        \"m\": {\n          \"context_window\": 9,\n        },\n      },\n    },\n  }, // p\n}\n"
     );
     // Replacing a value that is there keeps a one-line object on one line.
     let replaced = set("{ \"a\": { \"b\": 1 } }", &["a", "b"], json!(2));
@@ -497,6 +497,18 @@ fn a_created_file_names_its_schema_first_and_an_existing_one_gains_none() {
 
 #[test]
 fn the_new_file_is_config_that_names_the_published_schema() {
-    let settings = parse(Path::new("new"), NEW_CONFIG_FILE).expect("JSONC");
+    let settings = files::parse_settings(Path::new("new"), NEW_CONFIG_FILE).expect("JSONC");
     assert_eq!(settings, json!({ "$schema": SCHEMA_URL }));
+}
+
+#[test]
+fn an_edit_that_changes_nothing_leaves_the_file_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    fs::write(&path, "{\"a\": 1}\n").unwrap();
+    let before = fs::metadata(&path).unwrap().modified().unwrap();
+    let edits = [(key(&["a"]), Some(json!(1))), (key(&["b"]), None)];
+    let edit = edit_keys_if(&path, &edits, |_, _| Ok::<_, ConfigError>(())).unwrap();
+    assert!(!edit.changed);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
 }

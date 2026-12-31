@@ -10,12 +10,12 @@ mod apply;
 mod config;
 mod effort;
 mod fork;
+mod import;
 mod inspect;
 mod model;
 mod names;
 mod permissions;
 mod plugin;
-mod prompt;
 mod provider;
 mod reload;
 mod rename;
@@ -68,7 +68,7 @@ impl Plugin for Commands {
                 // What they put up is drawn by the terminal's own process, and what they need
                 // of the session they ask it.
                 // What `/update` replaces is the program that the terminal was started from.
-                model::NAME | provider::NAME | update::NAME => options.for_surface(),
+                import::NAME | model::NAME | provider::NAME | update::NAME => options.for_surface(),
                 _ => options,
             };
             registry.slash_command_with(command, options);
@@ -94,6 +94,7 @@ fn by_topic(prices: PriceTable) -> Vec<(HelpTopic, Arc<dyn SlashCommand>)> {
         ),
         (HelpTopic::Model, Arc::new(effort::Effort)),
         (HelpTopic::Model, Arc::new(provider::Provider)),
+        (HelpTopic::Setup, Arc::new(import::Import)),
         (HelpTopic::Setup, Arc::new(plugin::Plugin)),
         (HelpTopic::Permissions, Arc::new(permissions::Permissions)),
         (HelpTopic::Permissions, Arc::new(sandbox::Sandbox)),

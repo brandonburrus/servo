@@ -5,10 +5,11 @@ order: 38
 ---
 
 `/reflect` shows what [reflection](/reference/built-in-plugins/reflection/) made of the sessions it read in this
-project, and lets you decide on its suggestions. The page asks no model and sends nothing. Reflection is experimental, and off by default.
+project, and lets you decide on its suggestions. The page asks no model and sends nothing. [`/reflect here`](#here) reads the session you are in. Reflection is experimental, and off by default.
 
 ```text
 /reflect
+/reflect here
 /reflect review
 /reflect setup
 ```
@@ -20,6 +21,7 @@ project, and lets you decide on its suggestions. The page asks no model and send
 | Reading | The session that is being read now |
 | To decide | [Suggestions](/reference/built-in-plugins/reflection/#what-it-suggests) for the project, at most five at a time |
 | Accepted | Those you accepted |
+| Did not help | Accepted lines that you [had to say again](/reference/built-in-plugins/reflection/#a-line-that-did-not-help), with the day and your words |
 | Memory it changed | Memories that it saved, changed, or removed |
 | Waits in /memory | Those you have to approve in [`/memory`](/reference/slash-commands/memory/), and why |
 | Speaks against a memory of yours | What you said later that doesn't fit a memory you wrote. That memory was left as it is |
@@ -28,17 +30,21 @@ project, and lets you decide on its suggestions. The page asks no model and send
 | Sessions it read | Each session, with the model, the cost, what came of it, and why something was dropped |
 
 The details of a suggestion show each file with the exact change, and then the words you typed or the commands that
-ran. A suggestion to remove an entry shows why instead. Those of a memory show the same evidence. The title row says
-what reflection cost today. When less was read than there is, an empty page says why, such as a daily limit that is
-used up.
+ran. For a workflow they also show its steps and its limits, and what you did by hand, on which days. For an agent
+definition they show whether it can change files, and how you asked for it. For a skill they show the commands that the
+model ran, and on which days. For a hook they say when its
+command runs. For a ticket they show what is wrong and what is right, and name the MCP server that makes the change. A rule for a line that didn't help
+shows the line, the command that ran all the same, and what you said again. A suggestion to remove an entry shows why
+instead. Those of a memory show the same evidence. The title row says what reflection cost today. When less was read
+than there is, an empty page says why, such as a daily limit that is used up.
 
 ## Keys
 
 | Key | Action |
 |---|---|
-| `Enter` | Accept a suggestion and change the files, once the end of its details was on screen |
+| `Enter` | Accept a suggestion, once the end of its details was on screen. Servo changes the files. For a ticket, it starts a [session in the background](/reference/built-in-plugins/reflection/#something-that-an-mcp-server-gave) that asks before it sends anything |
 | `r` | [Review](#review) a suggestion together with Servo |
-| `e` | Edit the line or the command of a suggestion |
+| `e` | Edit the line or the command of a suggestion, or what is right in a ticket. A workflow, an agent definition, and a skill have no `e` |
 | `d` | Decline a suggestion. Reflection doesn't make it again |
 | `u` | Undo the change to a memory, which reflection doesn't make again, or take a declined suggestion back |
 | `o` | Open the session it came from |
@@ -46,6 +52,22 @@ used up.
 | `/` | Search |
 | `Ctrl+K` | List everything that can be done |
 | `Esc` | Close the page |
+
+## Here
+
+`/reflect here` reads the session you are in at once, without the wait for it to rest. It works while reflection is off
+too, and turns nothing on. You can go on working. The conversation says what came of it:
+
+```text
+This session was read: 1 memory, 2 suggestions. Look through it with /reflect
+```
+
+The text goes to the [same model](/reference/built-in-plugins/reflection/#who-receives-the-text) as in the background,
+and the cost counts toward the daily limit. When Servo reads another session at that time, this one comes after it. If
+you leave the session before it was read, run the command again when you are back.
+
+Run it again later, and only what is new in the session can lead to something. When nothing is new, no model is asked. A session without a message,
+one that is not saved, and one of an agent or an automation can't be read, and neither can a review.
 
 ## Review
 

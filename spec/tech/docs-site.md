@@ -127,6 +127,10 @@ Markdown of a page links to it. The posters and captions are in `docs/public/vid
 Both have a folder for each docs section, and a video has its page's path, such as
 `start/install`.
 
+The captions join a video only once its metadata is there, and leave it before the theme
+changes its file. Browsers on iPhones with iOS 27 fail with `MEDIA_ERR_SRC_NOT_SUPPORTED`
+when a video that starts to load has an English `<track>`.
+
 The videos are on the `doc-videos` branch, which shares no history with `main`, so that a
 checkout does not hold them. `docs/videos.json` names one commit of that branch and the
 SHA-256 of each file. `docs/scripts/videos.mjs` downloads what is missing from that commit

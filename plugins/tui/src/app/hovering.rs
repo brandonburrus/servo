@@ -10,6 +10,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::protocol::WidgetPress;
 
 use super::modal::Shown;
 use super::{App, Front};
@@ -82,6 +83,7 @@ impl App {
         let front = self.front();
         let covered = match front {
             Front::Diff | Front::Cost | Front::Usage | Front::Agents | Front::Sessions => true,
+            Front::Modal if self.handing_off().is_some_and(|it| !it.lists()) => false,
             Front::Modal => !matches!(self.shown(), Some(Shown::List { .. } | Shown::Ask { .. })),
             _ => false,
         };
@@ -96,7 +98,15 @@ impl App {
                 Press::Waiting(_) if front == Front::Prompt => {
                     Some(Hover::place(area, Some("Edit")))
                 }
+                Press::Widget(_, does) if front == Front::Prompt => {
+                    let does = match does {
+                        WidgetPress::Fill { .. } => "Fill in",
+                        _ => "Press",
+                    };
+                    Some(Hover::place(area, Some(does)))
+                }
                 Press::Row(_)
+                | Press::Widget(..)
                 | Press::Waiting(_)
                 | Press::Beside
                 | Press::Text(..)

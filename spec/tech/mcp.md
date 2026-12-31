@@ -74,9 +74,11 @@ connects. Secret values never live in config, and a resolved value is redacted
 from model-visible text like any other secret the process has read. A reference
 to a missing secret fails that server's connection with a hint naming
 `servo secret set <name>`; with the `secrets` plugin disabled, every reference
-fails the same way. `oauth.client_secret` accepts only a reference. A reference
-name starting `mcp/` is refused: that prefix is reserved for the plugin's stored
-OAuth logins, and `servo secret set` refuses it too.
+fails the same way. `oauth.client_secret` accepts only a reference. Whose a secret is
+follows from its name (`SecretName::owner` in the SDK). A reference to one that starts
+`mcp/` is refused: that prefix is reserved for the plugin's stored
+OAuth logins, and `servo secret set` refuses it too. A project's file cannot name one that starts
+`provider/` or `github/` either: those are the owner's logins to a provider and to GitHub.
 
 **Names.** A server name matches `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and is at most
 28 characters, so `mcp-<name>` is a valid command name of at most 32.
@@ -93,7 +95,7 @@ block is checked on its own, before precedence is applied.
 
 ### Scopes and precedence
 
-A server is defined in **user** config, in **project** config, or in the project root's `.mcp.json`:
+A server is defined in **user** config, in **project** config, or in the project root's `.mcp.json` or `.cursor/mcp.json`:
 
 - **User:** `SERVO_CONFIG`, else `$SERVO_HOME/config.json`, else
   `~/.servo/config.json`, over the shared `~/.agents/servo.json` when it exists.
@@ -107,9 +109,10 @@ A server is defined in **user** config, in **project** config, or in the project
   started, and registering the plugin leaves it out entirely. `servo mcp
   approve <name>` records an approval for the exact SHA-256 of the anchored
   definition (all effective fields, including transport, command, args, env,
-  cwd, url, insecure, headers, OAuth settings, description, and `start` when
-  eager) in the trust
-  store. Any change to the definition changes that digest and invalidates the
+  cwd, url, insecure, headers, OAuth settings, description, `timeout_s`, and `start` when
+  eager) and of the variables that Servo fills in it, in the trust
+  store. The digest, what the approval shows, and what `add` writes come from one JSON form, so no
+  field can be in one and not in another. Any change to the definition changes that digest and invalidates the
   approval; a trust grant is required for the current content before approving.
   A linked worktree that qualifies to inherit its checkout's trust also has the
   checkout's approvals, a relative `command` or `cwd` matched as it anchors in
@@ -117,7 +120,7 @@ A server is defined in **user** config, in **project** config, or in the project
   ([ADR-0072](../adr/0072-linked-worktrees-inherit-trust.md)).
   User-scope servers are always approved.
 - **Project `.mcp.json`** ([ADR-0127](../adr/0127-project-mcp-json-interoperability.md)): the project
-  root's `.mcp.json`, in Claude Code's shape, is the lowest server source. The
+  root's `.mcp.json`, in Claude Code's shape, comes after every Servo config. The
   root is the git repository root, or the workspace alone outside a repository.
   The file is a JSON object whose `mcpServers` map holds the servers:
   - **Fields.** `type` is `stdio`, `http`, its alias `streamable-http`, or `sse`; it
@@ -140,6 +143,8 @@ A server is defined in **user** config, in **project** config, or in the project
     a path, and a header run on the filled value. A server with a variable that has no
     value does not start, and says which. A filled value is never written, shown, or
     logged.
+    The owner's own config has its variables filled in the same way, and a `.servo.json`
+    does not.
   - **Trust and approval.** It is project scope: without the trust grant it
     contributes no servers, and each server still needs its own exact-definition
     approval. The approval shows the definition unfilled and names each variable, and
@@ -151,10 +156,13 @@ A server is defined in **user** config, in **project** config, or in the project
     `.servo.json` ([surfaces](#surfaces)). `servo mcp ls` names `.mcp.json` as
     the source.
 
+- **Project `.cursor/mcp.json`** ([other harnesses](other-harnesses.md#mcp-servers)): read from the same root by the same rules, for
+  trust, approval, and writes too. `${env:NAME}` is `${NAME}`, `${workspaceFolder}` the project root, and `${userHome}` the home directory.
+
 When the same name is defined in more than one file, the **nearest** definition
 wins whole: a project file nearer the working directory beats a farther one,
 every project `.servo.json` beats user config, user config beats the project
-root's `.mcp.json`, and `.mcp.json` is the lowest source. Definitions are never
+root's `.mcp.json`, and `.cursor/mcp.json` is the lowest source. Definitions are never
 merged field by field. Every losing definition is reported as `shadowed` with
 the file that won, by `servo mcp ls` and `/mcp ls`.
 
@@ -352,10 +360,13 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   exited or the stream ended while idle) is dropped and made again. A start that
   fails in a way worth retrying (a remote server that is not answering yet) is tried
   again up to three times, after 0.5, 1, and 2 seconds, within 75 seconds for the
-  whole attempt, then fails the request. The failure is remembered for 5 seconds, so
+  whole attempt, then fails the request. The failure is remembered for 5 seconds, and so is that of any
+  attempt that took 5 seconds or longer, such as a handshake that never ends, so
   callers queued behind it fail at once; a request after that starts a fresh cycle,
   so a server that recovers is picked up without a reload. A tool call that has no result after the server's `timeout_s` (120 seconds
-  unless set) or a tool listing after 60 seconds drops the connecting generation and fails with a reconnect hint. A
+  unless set) or a tool listing after 60 seconds drops the connecting generation and fails with a reconnect hint. The time in which
+  the owner has a question of that connection to answer is not counted. When a call is given up before it is answered, as when its
+  command is cancelled, and no other call is out, the server gets 2 seconds to answer a `ping`, and a connection that does not is dropped. A
   request that is in flight when the connection closes or times out is not repeated,
   because a tool call may already have taken effect: it exits 1 and says to run the
   command again. A late failure from an older generation does not drop a newer
@@ -368,10 +379,14 @@ parent's ([ADR-0005](../adr/0005-process-per-session.md)).
   after 3 seconds, and what is still running is killed when the connection drops.
 - **Reload.** `/reload` registers the plugin again, which builds fresh connections
   and stops the old ones; each server starts again the first time a command needs it.
-  After a change made in `/mcp` the session reloads by itself, and a server whose
+  When the session takes in a changed config by itself, after `/mcp` or any other command that writes one
+  ([`apply_config`](plugin-system.md#session-api)), a server whose
   definition is the same goes on running under the new registration, with what it holds.
-  The one that changed or is gone is stopped. This works because the host registers the
-  same plugin instance again ([plugin system](plugin-system.md)); nothing is process-global.
+  The one that changed or is gone is stopped, and so is a project's server that was started in a
+  [sandbox](#containment) other than the one that commands have now. Nothing is replaced or stopped before the
+  session goes by the new registration, so one that fails leaves every server as it was. This works because the host registers the
+  same plugin instance again, says what for, and calls it once the registration is used
+  ([plugin system](plugin-system.md#lifecycle)); nothing is process-global.
 
 ## Prompts and resources
 
@@ -381,7 +396,9 @@ the kinds that the server says it has, and keeps at most 2,000 of each and 2,000
 **Kept between sessions.** What a server listed is written to `~/.servo/cache/mcp/<name>-<digest>.json`
 (directory `0700`, file `0600`), where the digest is of the server's whole definition, so that prompts and
 resources can be offered before the server has started. It holds names, titles, descriptions, addresses, and
-arguments, and never what a prompt or a resource holds.
+arguments, and never what a prompt or a resource holds. The names of its tools, and whether each is tagged read-only and not
+destructive, are in `<name>-<digest>.tools.json` beside it, for a plugin that asks which servers can change something
+(`HostContext::service::<dyn McpSources>`, as [reflection](reflection.md#something-wrong-outside-the-project) does) without connecting.
 
 **Prompts.** The prompts of an approved server are the slash commands `/<server>:<prompt>`, through a
 [slash command source](plugin-system.md). A character of a prompt's name that a command cannot have is typed `_`.
@@ -402,7 +419,7 @@ the model. Both only read, so a read-only session has them and no permission que
 
 ## OAuth
 
-Remote servers (`http`, `sse`) that answer `401` need a login. Servo implements
+Remote servers (`http`, `sse`) that answer `401` need a login, whether or not the answer has a challenge. Servo implements
 the MCP authorization flow through rmcp's `AuthorizationManager`. OAuth discovery,
 metadata, registration, and token requests go through Servo's workspace `reqwest`
 client (rustls with compiled-in roots and ring, never the system certificate
@@ -506,7 +523,7 @@ servo mcp approve <name>
   entry is validated before anything is written.
 - **`add-json`** takes one server's object, or an `mcpServers` object that holds one, and writes what
   `add` would, with the same validation and refusals. A name given before the JSON wins over the one in
-  `mcpServers`. A `url` with no `type` is `http`. It reads the JSON from standard input with `-`, and refuses a key
+  `mcpServers`. A `url` with no `type` is `http`. In project scope, `add` and `add-json` refuse a `${NAME}`, since a `.servo.json` does not fill it. It reads the JSON from standard input with `-`, and refuses a key
   beside `mcpServers`, more than one server, and a field that no server takes, each by name. `/mcp` has no form of it.
 - **`rm`** (aliases `remove`, `delete`) removes the entry from the given scope
   (default `user`); in project scope, from the nearest `.servo.json` that defines
@@ -531,7 +548,8 @@ servo mcp approve <name>
   stays, and the output says so.
 - **`approve <name>`** records an exact-definition approval for one project
   server in the trust store, as approving it in [`/mcp`](#the-page) does. It prints the definition that it
-  approved, and the page shows all of one before the approval, plain header values included. It refuses an untrusted project (with the
+  approved, and the page shows all of one before the approval: every field, plain header values, and
+  the variables that are filled from the environment. It refuses an untrusted project (with the
   `servo trust grant` hint), an unknown name, and a user-scope server (always
   approved), naming the problem. Success says the server starts with the next
   session or after `/reload`.
@@ -558,13 +576,14 @@ A surface without pages prints the table of `/mcp ls` instead.
 - **Servers** stand in three groups: what needs the person (approval, a login, a server that did not start), ready, and
   off. The side shows the chosen one's state, what went wrong with the last lines it wrote, its program or address, what it sets, and
   where it is defined. Values of variables whose names look like secrets and all plain header values
-  are not shown. Opening the page starts the approved servers.
+  are not shown. Opening the page starts the approved servers. One that stops while the page is up is started again
+  once, and is then shown as one that did not start.
 - **Inside a server** are its tools, prompts, and resources. The description and arguments of each are beside it. `/` searches
   over all servers and everything they offer, from what is known without asking them. A prompt is put
   into the field, as `/server:prompt `, for the person to go on with. A resource shows its address, and `v` shows what it holds.
 - **Actions**, also under `Ctrl+K`: approve, log in, log out, try again or restart, turn off or on, add, and remove. `Enter` does
   what the row needs most. Removing asks first. Restarting stops one server and starts it again.
-- **Approving** shows the exact program and arguments, or the address, before it records the approval for that
+- **Approving** shows every field of the definition, as the digest covers it, before it records the approval for that
   definition. It is the one approval outside a terminal command, and no model-run command reaches it.
 - **Logging in** opens the browser and shows its address, and waits behind a question that offers to stop waiting. Stopping stores
   nothing.
@@ -611,13 +630,13 @@ person starts from a shell does. A server of an [Agent Plugin](agent-plugins.md#
 - Project config needs a trust grant plus an exact-definition approval for each
   server before its program starts; an approval covers only the approved
   definition and any effective change invalidates it. Secret references cannot
-  name the reserved `mcp/` login namespace. The MCP `roots` response tells a
+  name the reserved `mcp/` login namespace, nor the owner's logins under `provider/` and `github/`. The MCP `roots` response tells a
   server the project root but gives it no additional filesystem access.
 - Remote URLs are `https` unless the person sets `insecure: true` (or
   `--insecure`), which allows cleartext `http` even on loopback.
 - The `macos` executor write-protects every `.servo.json` under the working
   directory and from the project root down to it, and the project root's
-  `.mcp.json`, so a sandboxed command cannot ordinarily plant a server in a
+  `.mcp.json` and `.cursor/mcp.json`, so a sandboxed command cannot ordinarily plant a server in a
   trusted project and have it run after the next reload. The
   protection has a known limit: Seatbelt checks the path being created, so a
   command that builds a directory tree outside the workspace and renames it in
@@ -639,6 +658,8 @@ The plugin uses these additive `servo-agent-sdk` contributions, documented in
 the [plugin system](plugin-system.md):
 
 - `Command::help`, for help computed when asked.
+- `Command::preview`, for what the owner reads before a call in [a session with one command](permissions.md#a-session-with-one-command):
+  the tool, every argument, and the lines that differ from the item as the session read it last, when that answer was JSON with a field of the same name.
 - `PluginConfig::extension::<Vec<SettingsLayer>>()` (with `ConfigScope`), each
   file's own settings with its scope and path.
 - `HostContext::secrets()` (a `SecretsHandle`), the build's secret store, readable

@@ -1427,6 +1427,8 @@ fn files_the_sandbox_protects_are_written_before_it_runs() {
     commit(&world.repo, "a/.servo.json", "{}\n", "config");
     commit(&world.repo, ".zed/settings.json", "{}\n", "editor");
     commit(&world.repo, "b/.zed/tasks.json", "[]\n", "tasks");
+    commit(&world.repo, ".cursor/mcp.json", "{}\n", "servers");
+    commit(&world.repo, ".cursor/rules/a.mdc", "r\n", "rules");
     std::os::unix::fs::symlink("a/.servo.json", world.repo.join(".servo.json")).expect("link");
     script(
         &world.repo.join("fixtures/bare.git/hooks/pre-push"),
@@ -1443,6 +1445,8 @@ fn files_the_sandbox_protects_are_written_before_it_runs() {
         assert!(!path.join("plain").exists());
         assert_eq!(read(&path, "a/.servo.json"), "{}\n");
         assert_eq!(read(&path, ".zed/settings.json"), "{}\n");
+        assert_eq!(read(&path, ".cursor/mcp.json"), "{}\n");
+        assert!(!path.join(".cursor/rules").exists());
         // A command could not make the folder.
         assert_eq!(read(&path, "b/.zed/tasks.json"), "[]\n");
         assert_eq!(
@@ -1839,7 +1843,7 @@ fn a_lock_that_is_a_link_is_not_read() {
     let path = world.open(&held);
     let checkout = Checkout::detect(&path).expect("a checkout");
     let outside = world.base.join("outside");
-    fs::write(&outside, MARK).expect("write");
+    fs::write(&outside, WORKTREE_MARK).expect("write");
     std::os::unix::fs::symlink(&outside, checkout.git_dir.join("locked")).expect("link");
     assert!(!is_marked(&path));
 }

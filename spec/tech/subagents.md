@@ -142,7 +142,9 @@ failure.
 | `interrupted` | Servo exited while it ran | |
 
 An agent whose parent is an agent that has ended cannot be continued: nobody would read its
-answer. `agent send` is refused and says to continue the parent first.
+answer. `agent send` is refused and says to continue the parent first. A parent that is
+closing counts as ended: whether it still goes on is decided in the same step that queues the
+agent.
 
 `finished` is decided under the same lock that `agent send` and a result's arrival take. An
 agent whose last child just ended therefore reads that result before it can finish, and a
@@ -257,7 +259,8 @@ model needs the command because the sandbox hides session files from it.
 - **The caution** is one line in the output of `agent start`, stating how many are running
   and that each adds its own context and cost. It does not tell the model what to do.
 - **A trusted project may only lower** `max_depth`, `caution_at`, `max_running`, and
-  `limits`. `allow_unenforced_read_only`, `critic_model`, and `global_dirs` are user-only. An agent can start
+  `limits`. `allow_unenforced_read_only`, `critic_model`, `models`, and `global_dirs` are user-only.
+  A short model name in a project's definition is looked up in the owner's `models`. An agent can start
   none deeper than its own start allowed, whatever the config of its directory says.
 
 ## Budgets
@@ -457,7 +460,7 @@ Read the diff first. Report only problems you can explain with a failing case.
 | `limits` | `requests`, `tokens`, `cost` |
 
 **Where they are read from**, first match wins: `agents/` under `.servo`, `.agents`,
-`.claude`, `.gemini`, `.opencode`, `.github`, and `.copilot` in the project, then under the
+`.claude`, `.gemini`, `.opencode`, `.github`, `.copilot`, and `.cursor` in the project, then under the
 same names in the home directory. Project folders are read only when the project is trusted.
 A name found twice is reported with both paths. `agents.project_dirs` may name only an `agents/`
 folder under one of these names, anywhere in the project but `.git`, `worktrees`, and `.worktrees`,
@@ -506,7 +509,8 @@ started with, or `inherit`, and the description is cut to its first sentence and
 
 - It is a [page to look through](../DESIGN.md#a-page-to-look-through): the agents at work, then the ones that
   ended, the newest first in each, with an agent under the one that started it. A diamond in the mention
-  purple marks one at work. The definitions come last, under `You can start`.
+  purple marks one at work. The definitions come last, under `You can start`, and [other
+  programs](program-agents.md) below them, under `External Agents`.
 - Beside the list are the agent's task, what it is doing now, its state, model, cost, requests, branch, and
   number, and its answer once it has ended. The answer is read from its log for the row the cursor is on.
 - Enter opens one agent's live transcript. From there the owner can type a message to it. On a definition it

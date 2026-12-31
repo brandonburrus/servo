@@ -2,11 +2,11 @@
 //! already. Nothing that lets a command through is answered with one.
 
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-use unicode_width::UnicodeWidthChar;
 
 use super::hovering::Under;
 use super::modal::Shown;
 use super::{Action, App, Block, Copying, Front};
+use crate::cells;
 use crate::clicks::{Clicked, Press};
 use crate::flash::Lit;
 use crate::keymap::KeyAction;
@@ -44,6 +44,13 @@ impl App {
         {
             let outcome = screen.click(event);
             return Some(self.agents_said(outcome));
+        }
+        if is_click(event)
+            && self.modal_seen().is_none()
+            && self.front() == Front::Prompt
+            && let Some(Press::Widget(widget, does)) = self.pressed(event)
+        {
+            return Some(self.presses_widget(widget, does));
         }
         if is_click(event)
             && let Some(Hit::Code { block, tag }) = self.hit_clicked(event)
@@ -105,6 +112,7 @@ impl App {
                 .and_then(|screen| screen.click_open(event)),
             // A list and an ask leave the conversation in view.
             Front::Modal => match self.shown() {
+                Some(Shown::Handoff { screen, .. }) if !screen.lists() => None,
                 Some(Shown::List { .. } | Shown::Ask { .. }) => None,
                 _ => Some(self.click_modal(event)),
             },
@@ -149,7 +157,7 @@ impl App {
             Press::Row(row) if front == Front::Modal => self.click_list(row),
             Press::Row(row) if front == Front::Prompt => self.click_row(row),
             Press::Text(from, len) => {
-                let asks = matches!(self.shown(), Some(Shown::Ask { .. }));
+                let asks = self.shown().is_some_and(Shown::has_the_field);
                 if front != Front::Prompt && !asks {
                     return Clicked::Missed;
                 }
@@ -164,7 +172,7 @@ impl App {
             Press::Waiting(action) if front == Front::Prompt => {
                 Clicked::key(self.keymap.first(action))
             }
-            Press::Row(_) | Press::Waiting(_) | Press::Over => Clicked::Missed,
+            Press::Row(_) | Press::Waiting(_) | Press::Widget(..) | Press::Over => Clicked::Missed,
         }
     }
 
@@ -243,8 +251,8 @@ fn is_click(event: &MouseEvent) -> bool {
 /// The byte of `row` that is drawn `along` columns into it, or its end.
 fn byte_at(row: &str, along: usize) -> usize {
     let mut drawn = 0;
-    for (at, character) in row.char_indices() {
-        drawn += character.width().unwrap_or(0);
+    for ((at, _), (_, wide)) in row.char_indices().zip(cells::steps(row)) {
+        drawn += wide;
         if drawn > along {
             return at;
         }

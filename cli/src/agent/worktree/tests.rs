@@ -2,13 +2,14 @@ use std::sync::Mutex;
 
 use serde_json::Map;
 use servo_agent_core::{
-    AgentOpen, ChildHost as _, ChildRequest, Children, Place, ProjectContent, RedactionBoundary,
-    SessionStore, TRUST_FILE, TrustStore,
+    AgentOpen, ChildHost as _, ChildRequest, Children, Place, ProgramOpen, ProjectContent,
+    RedactionBoundary, SessionStore, TRUST_FILE, TrustStore,
 };
 #[cfg(target_os = "macos")]
 use servo_agent_core::{GuardedFile, PermissionsConfig};
 use servo_agent_sdk::{
-    AgentDefinition, ApprovalReport, ChildSpawnSpec, ChildSpec, Sha256Hex, protocol::ApprovalPolicy,
+    AgentDefinition, AgentProgram, AgentWorkspace, ApprovalReport, ChildSpawnSpec, ChildSpec,
+    ProgramPlace, Sha256Hex, protocol::ApprovalPolicy,
 };
 
 use super::*;
@@ -52,22 +53,22 @@ impl World {
                 })
                 .expect("a parent"),
         );
-        let host = ChildSessions::new(
+        let host = Arc::new(ChildSessions {
             store,
-            Children::new(),
-            Map::new(),
-            TelemetryCell::default(),
-            LoggingCell::default(),
-            ProjectConfigPolicy::RequireTrust,
-            Given::default(),
-            Arc::new(Mutex::new(ApprovalReport::new(ApprovalPolicy::Never))),
-            Arc::<Permissions>::default(),
-            Arc::new(Mutex::new(SandboxConfig {
+            children: Children::new(),
+            params: Map::new(),
+            telemetry: TelemetryCell::default(),
+            logging: LoggingCell::default(),
+            policy: ProjectConfigPolicy::RequireTrust,
+            overrides: Given::default(),
+            headless: Arc::new(Mutex::new(ApprovalReport::new(ApprovalPolicy::Never))),
+            permissions: Arc::<Permissions>::default(),
+            sandbox: Arc::new(Mutex::new(SandboxConfig {
                 mode: mode.to_owned(),
                 ..SandboxConfig::default()
             })),
-            Default::default(),
-        );
+            hooks: Default::default(),
+        });
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -231,7 +232,7 @@ impl World {
 
 fn spec(label: &str) -> ChildSpec {
     ChildSpec::new("go")
-        .with_worktree(true)
+        .with_workspace(AgentWorkspace::Own)
         .with_label(Some(label.to_owned()))
 }
 
@@ -332,7 +333,7 @@ fn an_agent_is_called_by_its_label_or_its_definition() {
                 setup.worktree.expect("a worktree").branch
             };
             let named = ChildSpec::new("go")
-                .with_worktree(true)
+                .with_workspace(AgentWorkspace::Own)
                 .with_definition(Some(AgentDefinition::new("reviewer", Sha256Hex::new("00"))));
             assert_eq!(branch(&named), "agents/reviewer");
             assert_eq!(
@@ -353,8 +354,6 @@ fn an_agent_that_cannot_have_a_worktree_is_refused_and_leaves_nothing() {
             let refused = |spec: &ChildSpec, cwd: &Path| {
                 world.prepare(spec, cwd).expect_err("refused").to_string()
             };
-            let both = refused(&spec("parser").with_read_only(true), &world.project);
-            assert!(both.contains("cannot be read-only"), "{both}");
             let outside = refused(&spec("parser"), &world.home);
             assert!(outside.contains("is not in a git checkout"), "{outside}");
             put(
@@ -1075,6 +1074,88 @@ fn a_worktree_of_a_run_is_shared_and_ends_when_the_run_says_so() {
             let folder = world.home.join("no-repository");
             std::fs::create_dir_all(&folder).expect("a folder");
             assert!(wait(&folder).is_err());
+        },
+    );
+}
+
+const PROGRAM: &str = "#!/bin/sh\n\
+    case $1 in\n\
+    --version) echo '2.1.358 (Claude Code)' ;;\n\
+    auth) echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}' ;;\n\
+    esac\n";
+
+#[test]
+fn a_program_works_where_the_user_said_and_by_no_settings_of_the_project() {
+    in_world(
+        "a_program_works_where_the_user_said_and_by_no_settings_of_the_project",
+        "none",
+        |world| {
+            use std::os::unix::fs::PermissionsExt as _;
+            put(&world.home, "claude", PROGRAM);
+            let program = world.home.join("claude");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("a program");
+            let mut config: serde_json::Value = serde_json::from_str(CONFIG).expect("JSON");
+            config["experimental"] = serde_json::json!({
+                "agents": { "programs": { "claude-code": { "path": program } } }
+            });
+            put(&world.home, ".servo/config.json", &config.to_string());
+            world.write("AGENTS.md", "Use tabs.\n");
+
+            let claude = AgentProgram::ClaudeCode;
+            let spec = spec("Claude").with_program(Some(claude));
+            let redaction = RedactionBoundary::new(None, None);
+            let find = |dir: &Path| {
+                let request = world.request(&spec, dir, &redaction);
+                world.runtime.block_on(world.host.find_program(&request))
+            };
+            let refused = find(&world.project).expect_err("no trust").to_string();
+            assert!(refused.contains("not trusted"), "{refused}");
+            let gone = find(&world.home.join("gone")).expect_err("no folder");
+            assert!(gone.to_string().contains("does not exist"), "{gone}");
+
+            world.grant();
+            let found = find(&world.project).expect("found");
+            assert_eq!(found.version.version, "2.1.358");
+            assert_eq!((found.allowed, found.in_git), (None, true));
+            let allow = |place| {
+                let allowed = world.host.allow_program(&world.project, claude, place);
+                world.runtime.block_on(allowed).expect("kept");
+            };
+            allow(ProgramPlace::Folder);
+            allow(ProgramPlace::Worktree);
+            let found = find(&world.project).expect("found");
+            assert_eq!(found.allowed, Some(ProgramPlace::Worktree));
+
+            let setup = world.prepare(&spec, &world.project).expect("prepared");
+            let mut recorded = ChildSpawnSpec::new("go");
+            recorded.worktree = setup.worktree;
+            recorded.program = Some(found.version);
+            let open = |session: Option<&str>| {
+                let open = world.host.clone().open_program(ProgramOpen {
+                    child: world.request(&spec, &world.project, &redaction),
+                    recorded: &recorded,
+                    session,
+                    side: world.home.join("side.sock"),
+                });
+                world.runtime.block_on(open).expect("opened")
+            };
+            let launch = open(None);
+            assert_eq!(launch.program, program);
+            assert_eq!(launch.cwd, world.place("claude"));
+            assert!(launch.about.contains("were not loaded"), "{}", launch.about);
+            assert_eq!(launch.notes, Vec::<String>::new());
+            let env = |name: &str| launch.env.iter().any(|(given, _)| given == name);
+            assert!(env("HOME") && !env("WORKTREE_TEST_KEY"));
+
+            world.retire(&recorded);
+            let launch = open(Some("abc"));
+            assert!(launch.notes[0].contains("made again"), "{:?}", launch.notes);
+            let resumes = ["--resume", "abc"].map(str::to_owned);
+            assert!(launch.args.ends_with(&resumes), "{:?}", launch.args);
+
+            let log = world.host.program_log(&world.parent.meta().id, 3);
+            assert!(log.expect("a path").ends_with("agents/3.jsonl"));
         },
     );
 }

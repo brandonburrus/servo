@@ -28,7 +28,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -64,15 +64,20 @@ use crate::pictures;
 use crate::queue::{End, Labelled};
 use crate::readout::script::Printed;
 use crate::readout::{Facts, Filled, Item, Which, Word};
+use crate::widgets::Lines as WidgetLines;
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::GoalNote;
 use servo_agent_sdk::PermissionMode;
+use servo_agent_sdk::ProgramVersion;
 use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
-use servo_agent_sdk::protocol::{RunningWorkflow, TurnReason, WorkflowInk, WorkflowNews};
+use servo_agent_sdk::protocol::{
+    QuestionLine, RunningWorkflow, ShownWidget, TurnReason, WidgetPlace,
+};
+use servo_agent_sdk::protocol::{WorkflowInk, WorkflowNews};
 use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptLights};
 
@@ -231,6 +236,9 @@ pub(crate) struct View<'a> {
     pub(crate) help: Option<&'a crate::help::Screen>,
     /// The `/model` screen, when it is over the surface.
     pub(crate) models: Option<&'a crate::models::Models>,
+    /// The message that `/handoff` wrote, while it is in the field or the list of who can get
+    /// it is over that.
+    pub(crate) handoff: Option<&'a crate::handoff::Screen>,
     /// A step a command leads the person through, which takes the same band.
     pub(crate) form: Option<&'a crate::form::Form>,
     /// The inputs a command asks for, in the field's place.
@@ -260,12 +268,20 @@ pub(crate) struct View<'a> {
     pub(crate) background_jobs: usize,
     /// How many agents below the session are queued or working.
     pub(crate) live_agents: usize,
+    /// What the agents of the session itself that work were started from.
+    pub(crate) working: Vec<&'a str>,
     /// The workflow that is running.
     pub(crate) workflow: Option<&'a RunningWorkflow>,
     /// Whether the pop-up asking to force-stop the jobs is open.
     pub(crate) force_stop: bool,
     /// How much of each command is drawn before it is expanded.
     pub(crate) commands: CommandLevel,
+    /// What the owner's widgets show.
+    pub(crate) widgets: &'a [ShownWidget],
+    /// Whether something else than the field is to be looked at now, and widgets are quiet.
+    pub(crate) widgets_quiet: bool,
+    /// The slash commands there are.
+    pub(crate) candidates: &'a [Candidate],
     /// The list the field has open, while it is naming a command.
     pub(crate) menu: Option<Menu>,
     /// The list a command is asking a person to choose from, while it waits.
@@ -364,6 +380,26 @@ impl View<'_> {
         }
     }
 
+    /// How the rows of widgets look now.
+    fn widget_look(&self) -> crate::widgets::Look<'_> {
+        crate::widgets::Look {
+            palette: self.palette,
+            turning: spinner((self.adornment_ticks / WEDGE) as u8),
+            quiet: self.widgets_quiet,
+            commands: self.candidates,
+        }
+    }
+
+    /// Whether what widgets have beside the model stands on the status line, which says
+    /// something else on a screen and while an earlier prompt is looked for.
+    fn shows_entries(&self) -> bool {
+        self.sessions.is_none()
+            && self.recall.is_none()
+            && self.way_back.is_none()
+            && !self.on_a_screen()
+            && self.page.is_none()
+    }
+
     /// Whether what is asked could let something through, which takes the key itself: a
     /// click on the hint of that key does nothing.
     fn guarded(&self) -> bool {
@@ -412,7 +448,11 @@ pub(crate) fn prompt_marks(
     } else if !draft.text.starts_with(['/', '!']) {
         // Ahead of the files, because the first mark over a place wins.
         let agents = crate::mention::agents(draft, agents).into_iter();
-        marks.extend(agents.map(|(range, _)| (range, Role::Agent)));
+        marks.extend(agents.map(|(range, _)| {
+            let name = draft.text[range.clone()].trim_start_matches('@');
+            let role = Role::of_agent(name);
+            (range, role)
+        }));
         marks.extend(
             crate::mention::ranges(draft)
                 .into_iter()
@@ -512,12 +552,8 @@ fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Ra
 impl View<'_> {
     /// Whether something other than the field has the keyboard, so that its keys are taught
     /// whatever the status line shows.
-    fn boxed(&self) -> bool {
-        self.on_a_screen()
-            || self.agents.is_some()
-            || self.diff.is_some()
-            || self.sessions.is_some()
-            || self.page.is_some()
+    pub(crate) fn boxed(&self) -> bool {
+        self.screened()
             || self.picker.is_some()
             || self.inputs.is_some()
             || self.aside.is_some()
@@ -530,6 +566,23 @@ impl View<'_> {
             || self.dictating
     }
 
+    /// Whether any screen has the band between the title and the status row: a command's
+    /// page, or one of [`View::own_screen`]. Ask this or that, and never list the screens
+    /// again, so that a new one is added here alone.
+    fn screened(&self) -> bool {
+        self.own_screen() || self.page.is_some()
+    }
+
+    /// The screens that are not a command's page.
+    fn own_screen(&self) -> bool {
+        self.on_a_screen()
+            || self.agents.is_some()
+            || self.diff.is_some()
+            || self.cost.is_some()
+            || self.used.is_some()
+            || self.sessions.is_some()
+    }
+
     /// Whether a screen a command opened has the band between the title and the status
     /// row, and the caret with it.
     fn on_a_screen(&self) -> bool {
@@ -537,6 +590,12 @@ impl View<'_> {
             || self.help.is_some()
             || self.models.is_some()
             || self.form.is_some()
+            || self.handing_off_to().is_some()
+    }
+
+    /// The list of who can get the message that is handed off, while it is up.
+    fn handing_off_to(&self) -> Option<&crate::handoff::Screen> {
+        self.handoff.filter(|screen| screen.lists())
     }
 }
 
@@ -557,7 +616,11 @@ impl<'a> From<&'a App> for View<'a> {
         // A command's list, page or screen, which hides whatever floats over the
         // transcript as well. An ask has the field, and the field its own list.
         let up = app.shown();
-        let writing = matches!(up, None | Some(Shown::Ask { .. }));
+        let handoff = app.handing_off();
+        let writing = match handoff {
+            Some(screen) => !screen.lists(),
+            None => up.is_none_or(Shown::has_the_field),
+        };
         let (marks, written) = app.marked(&draft);
         let doubts = app.doubts(&draft, &marks, &written);
         Self {
@@ -578,7 +641,7 @@ impl<'a> From<&'a App> for View<'a> {
             flash: app.flash(),
             hover: app.hover,
             since: app.since,
-            lights: (app.lights, app.look.lights),
+            lights: (app.lights, app.look.prompt_lights),
             holds: app.look.motion,
             thinking: app.look.thinking,
             rows: &app.look.rows,
@@ -650,6 +713,7 @@ impl<'a> From<&'a App> for View<'a> {
                 Some(Shown::Models { screen, .. }) => Some(screen),
                 _ => None,
             },
+            handoff,
             form: match up {
                 Some(Shown::Form { form, .. }) => Some(form),
                 _ => None,
@@ -671,9 +735,13 @@ impl<'a> From<&'a App> for View<'a> {
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
             live_agents: app.live_agents,
+            working: app.working.values().map(String::as_str).collect(),
             workflow: app.workflow.as_ref(),
             force_stop: app.force_stop && up.is_none(),
             commands: app.commands,
+            widgets: &app.widgets,
+            widgets_quiet: front != Front::Prompt,
+            candidates: &app.candidates,
             menu: app.list().filter(|_| writing),
             picker: match up {
                 Some(Shown::List { picker, .. }) => Some(picker),
@@ -948,13 +1016,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     view.begins();
     let whole = frame.area();
     // A screen has the whole width, and so have the lines around it.
-    let screened = view.on_a_screen()
-        || view.agents.is_some()
-        || view.diff.is_some()
-        || view.cost.is_some()
-        || view.used.is_some()
-        || view.sessions.is_some()
-        || view.page.is_some();
+    let screened = view.screened();
     let (band, beside) = match view.aside.is_some() && !screened {
         true => columns(whole, view.max_width),
         false => (column(whole, view.max_width), None),
@@ -993,7 +1055,15 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // on; any other takes the field's place.
     let listed = view.picker.filter(|open| !open.typing);
     let over = view.picker.filter(|open| open.typing && !modal);
-    let floor = if listing > 0 { 1 } else { TRANSCRIPT_FLOOR };
+    let floor = match view.handoff.filter(|_| listing == 0) {
+        // A long message leaves room for what is said of it.
+        Some(screen) => {
+            let said = crate::handoff::header(screen, area.width as usize, view.palette).len();
+            said.min(area.height as usize / 3).max(TRANSCRIPT_FLOOR)
+        }
+        None if listing > 0 => 1,
+        None => TRANSCRIPT_FLOOR,
+    };
     let listing = over.map_or(listing, |open| open.shown(LISTED).len() + 2);
     // The earlier prompts take the list's rows, and their search the field's.
     let listing = match view.recall {
@@ -1031,17 +1101,59 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // The title and status rows are always there, so the transcript gives way
     // first: a surface without its chrome would not say where it is or what the
     // keys do, and an idle screen has nothing to show but its own last rows.
-    let layout = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(if modal { 0 } else { floor as u16 }),
-        Constraint::Length(dock as u16),
-        Constraint::Length(activity as u16),
-        Constraint::Length(listing as u16),
-        Constraint::Length((rows + 2) as u16),
-        Constraint::Length(1),
-        Constraint::Length(1),
-    ])
-    .split(area);
+    // Widgets have what is left once the transcript has its rows, and no place on a screen.
+    let taken = chrome(listing, around, floor) + rows;
+    let lines = match screened {
+        true => WidgetLines::within(&[], 0),
+        false => WidgetLines::within(view.widgets, (area.height as usize).saturating_sub(taken)),
+    };
+    let of_widgets = |place| Some(lines.rows(place)).filter(|rows| *rows > 0);
+    let of_widgets = |place| of_widgets(place).map(Constraint::Length);
+    let heights = [
+        of_widgets(WidgetPlace::Top),
+        Some(Constraint::Length(1)),
+        of_widgets(WidgetPlace::BelowTitle),
+        Some(Constraint::Min(if modal { 0 } else { floor as u16 })),
+        Some(Constraint::Length(dock as u16)),
+        Some(Constraint::Length(activity as u16)),
+        of_widgets(WidgetPlace::AboveField),
+        Some(Constraint::Length(listing as u16)),
+        Some(Constraint::Length((rows + 2) as u16)),
+        of_widgets(WidgetPlace::BelowField),
+        Some(Constraint::Length(1)),
+        Some(Constraint::Length(1)),
+        of_widgets(WidgetPlace::Bottom),
+    ];
+    // A place without a line is left out: on a screen too short for the rest it would have a
+    // say in what gives way.
+    let layout = Layout::vertical(heights.into_iter().flatten()).split(area);
+    let mut areas = layout.iter().copied();
+    let [
+        top,
+        title,
+        below_title,
+        transcript,
+        dock_area,
+        activity_area,
+        above_field,
+        list_area,
+        field,
+        below_field,
+        attention,
+        status,
+        bottom,
+    ] = heights.map(|height| height.and_then(|_| areas.next()).unwrap_or_default());
+    for (area, place) in [
+        (top, WidgetPlace::Top),
+        (below_title, WidgetPlace::BelowTitle),
+        (above_field, WidgetPlace::AboveField),
+        (below_field, WidgetPlace::BelowField),
+        (bottom, WidgetPlace::Bottom),
+    ] {
+        lines.draw(frame, area, place, view.widget_look(), |area, press| {
+            view.press(area, 0, press);
+        });
+    }
 
     let wide = |row: Rect| match screened {
         true => Rect {
@@ -1051,7 +1163,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         },
         false => row,
     };
-    draw_line(frame, wide(layout[0]), view, Which::Title);
+    draw_line(frame, wide(title), view, Which::Title);
     // The marks of the transcript hang in a cell of their own, so the margin at its left is
     // already there. The band of a message goes to both edges.
     let hang = |rect: Rect| Rect {
@@ -1059,27 +1171,43 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         width: band.width.saturating_sub(band.right() - area.right()),
         ..rect
     };
-    let mut settled = draw_transcript(frame, hang(layout[1]), view);
-    settled.answer_top = modal.then_some(layout[5].y);
-    draw_dock(frame, hang(layout[2]), view);
-    draw_activity(frame, hang(layout[3]), view);
+    let mut settled = draw_transcript(frame, hang(transcript), view);
+    settled.answer_top = modal.then_some(field.y);
+    // Where the message comes from stands in place of the conversation, which it is about.
+    if let Some(screen) = view.handoff.filter(|_| !modal && !screened) {
+        view.covers(hang(transcript));
+        settled.hits = Hits::default();
+        frame.render_widget(Clear, hang(transcript));
+        frame
+            .buffer_mut()
+            .set_style(hang(transcript), view.palette.page_style());
+        let above = Rect {
+            y: transcript.y,
+            height: transcript.height,
+            ..inset(hang(transcript))
+        };
+        let lines = crate::handoff::header(screen, above.width as usize, view.palette);
+        frame.render_widget(Paragraph::new(lines), above);
+    }
+    draw_dock(frame, hang(dock_area), view);
+    draw_activity(frame, hang(activity_area), view);
     for x in area.right()..band.right() {
-        for y in layout[1].y..layout[2].bottom() {
+        for y in transcript.y..dock_area.bottom() {
             let bg = frame.buffer_mut()[(x - 1, y)].bg;
             frame.buffer_mut()[(x, y)].set_bg(bg);
         }
     }
     if let Some(open) = over {
-        draw_list(frame, layout[4], view, open);
+        draw_list(frame, list_area, view, open);
     } else if let Some(open) = &menu {
-        draw_menu(frame, layout[4], view, open);
+        draw_menu(frame, list_area, view, open);
     }
     if asking {
-        draw_startup(frame, layout[5], view, rows);
+        draw_startup(frame, field, view, rows);
     } else if let Some(ask) = view.permission {
         permission::draw(
             frame,
-            layout[5],
+            field,
             view,
             ask,
             rows,
@@ -1088,53 +1216,45 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     } else if questioning {
         draw_question(
             frame,
-            layout[5],
+            field,
             view,
             rows,
             !view.on_a_screen() && view.browse.is_none(),
         );
     } else if let Some(recall) = view.recall {
-        let rows = recall.draw(frame, layout[4], view.palette);
+        let rows = recall.draw(frame, list_area, view.palette);
         for (row, at) in rows {
-            view.press(layout[4], row, Press::Row(at));
+            view.press(list_area, row, Press::Row(at));
         }
-        let caret = recall.draw_search(frame, layout[5], view.palette);
+        let caret = recall.draw_search(frame, field, view.palette);
         frame.set_cursor_position(caret);
     } else if view.force_stop {
-        settled.force_stop_shown = draw_force_stop(frame, layout[5], view);
+        settled.force_stop_shown = draw_force_stop(frame, field, view);
     } else if let Some(open) = listed {
-        draw_list(frame, layout[5], view, open);
+        draw_list(frame, field, view, open);
     } else if let Some(fill) = view.inputs {
-        if let Some(caret) = crate::fill::draw(frame, layout[5], fill, view.palette) {
+        if let Some(caret) = crate::fill::draw(frame, field, fill, view.palette) {
             frame.set_cursor_position(caret);
         }
     } else {
         draw_prompt(
             frame,
-            layout[5],
+            field,
             view,
             rows,
             // Under a list that came up in the middle of a line, that is still where
             // letters go.
-            !view.on_a_screen()
-                && view.agents.is_none()
-                && view.diff.is_none()
-                && view.cost.is_none()
-                && view.used.is_none()
-                && view.sessions.is_none()
-                && view.aside.is_none()
-                && view.browse.is_none()
-                && view.page.is_none(),
+            !view.screened() && view.aside.is_none() && view.browse.is_none(),
         );
     }
     if view.browse.is_some() {
-        dimmed(frame, layout[5], view.palette);
+        dimmed(frame, field, view.palette);
     }
     // A screen takes the whole band between the title and the status row, field and
     // all: it is a surface of its own and not a box on the transcript.
     let band = Rect {
-        height: layout[6].y.saturating_sub(layout[1].y),
-        ..wide(layout[1])
+        height: attention.y.saturating_sub(transcript.y),
+        ..wide(transcript)
     };
     if screened {
         view.covers(band);
@@ -1154,6 +1274,11 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     {
         frame.set_cursor_position(caret);
     }
+    if let Some(screen) = view.handing_off_to()
+        && let Some(caret) = crate::handoff::draw(frame, band, screen, view.palette)
+    {
+        frame.set_cursor_position(caret);
+    }
     if let Some(form) = view.form
         && let Some(caret) = crate::form::draw(frame, band, form, view.palette)
     {
@@ -1162,7 +1287,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(screen) = view.agents {
         // The list is a page and reaches as far down as one. A conversation leaves the
         // line of what needs the person free, as the prompt does.
-        let under = u16::from(screen.list().is_some()) * layout[6].height;
+        let under = u16::from(screen.list().is_some()) * attention.height;
         let band = Rect {
             height: band.height + under,
             ..band
@@ -1196,8 +1321,8 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             None => {
                 // Down to the field, over the rows between it and the transcript.
                 let band = Rect {
-                    height: layout[5].y.saturating_sub(layout[1].y),
-                    ..layout[1]
+                    height: field.y.saturating_sub(transcript.y),
+                    ..transcript
                 };
                 view.covers(band);
                 crate::aside::draw(frame, band, open, view.palette);
@@ -1205,18 +1330,18 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         }
     }
     if view.agents.is_none_or(|screen| screen.list().is_none()) {
-        draw_attention(frame, wide(layout[6]), view);
+        draw_attention(frame, wide(attention), view);
     }
     // After the answer, which says as it is drawn whether there is more of it to scroll to.
-    draw_line(frame, wide(layout[7]), view, Which::Status);
-    settled.line = wide(layout[7]).width;
+    draw_line(frame, wide(status), view, Which::Status);
+    settled.line = wide(status).width;
     settled.screen = whole.height;
     // A page is the whole band between the title and the status row: it is what is
     // being read, not a box over the conversation, so the field, the dock and the
     // activity row are underneath it and come back as they were.
     if let Some(open) = view.page {
         let band = Rect {
-            height: layout[7].y.saturating_sub(layout[1].y),
+            height: status.y.saturating_sub(transcript.y),
             ..band
         };
         view.covers(band);
@@ -1228,7 +1353,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         && let Some(reading) = &question.reading
     {
         let band = Rect {
-            height: layout[7].y.saturating_sub(layout[1].y),
+            height: status.y.saturating_sub(transcript.y),
             ..band
         };
         view.covers(band);
@@ -1312,8 +1437,8 @@ fn joined(pieces: &[Piece], palette: &Palette) -> Piece {
 struct RightPiece {
     spans: Piece,
     durable: bool,
-    /// The key it teaches, which a click on it is.
-    press: Option<KeyEvent>,
+    /// What a click on it does, with the first cell of it and how many have it.
+    press: Option<(usize, usize, Press)>,
 }
 
 impl RightPiece {
@@ -1574,6 +1699,9 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
     };
     let (mut left, mut center, right) =
         (pieces(line.left), pieces(line.center), pieces(line.right));
+    if which == Which::Status && view.shows_entries() {
+        left.extend(entries(view));
+    }
     let told = browsed(view).and_then(Browser::told);
     let working = view.page.and_then(Pager::working);
     if let Some(said) = told.or(working).filter(|_| which == Which::Status) {
@@ -1600,11 +1728,29 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
         Which::Status if boxed => Give::LeftBeforeRight,
         Which::Status => Give::RightBeforeLeft,
     };
-    for (at, width, key) in draw_groups(frame, area, left, center, right, give) {
+    for (at, width, press) in draw_groups(frame, area, left, center, right, give) {
         let x = area.x + at as u16;
         let piece = Rect::new(x, area.y, width as u16, 1).intersection(area);
-        view.press(piece, 0, Press::Key(key));
+        view.press(piece, 0, press);
     }
+}
+
+/// What widgets have beside the model, each a piece that goes before anything else does.
+fn entries<'a>(view: &'a View<'_>) -> impl Iterator<Item = RightPiece> + 'a {
+    let shown = view.widgets.iter().filter(|it| !it.entry.is_empty());
+    shown.map(|widget| {
+        let mut piece = RightPiece::sheds_first(Vec::new());
+        let mut at = 0;
+        for (span, does) in crate::widgets::parts(&widget.entry, view.widget_look()) {
+            let wide = span.width();
+            if let Some(does) = does.filter(|_| piece.press.is_none()) {
+                piece.press = Some((at, wide, Press::Widget(widget.name.clone(), does)));
+            }
+            at += wide;
+            piece.spans.push(span);
+        }
+        piece
+    })
 }
 
 /// The cells that a folder and a branch keep while they are cut for the figures beside them.
@@ -1644,9 +1790,10 @@ fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
         let key = key.filter(|key| !guarded || !key.is_plain(KeyCode::Enter));
         let named = hint.keys.join("+");
         let key = key.filter(|_| !page.is_some_and(|page| page.takes_key(&named, &hint.verb)));
+        let wide = piece.iter().map(Span::width).sum();
         RightPiece {
             durable: !browses || hint.keys.iter().any(|key| Browser::keeps(key)),
-            press: key.map(Key::event),
+            press: key.map(|key| (0, wide, Press::Key(key.event()))),
             ..RightPiece::durable(piece)
         }
     });
@@ -1655,7 +1802,8 @@ fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
 
 /// Draw three groups of pieces on one row, the center one in the middle of it.
 ///
-/// What does not fit goes whole: the center from its last piece, then the right from its
+/// What does not fit goes whole: what a widget has beside the model from its last piece,
+/// then the center from its last, then the right from its
 /// first, so that the key that leaves goes last, then the left from its last while one
 /// remains, which is cut. `give` says where that differs.
 ///
@@ -1667,7 +1815,7 @@ fn draw_groups(
     mut center: Vec<RightPiece>,
     mut right: Vec<RightPiece>,
     give: Give,
-) -> Vec<(usize, usize, KeyEvent)> {
+) -> Vec<(usize, usize, Press)> {
     let room = area.width as usize;
     let taken = |group: &[RightPiece]| right_pieces_width(group, GAP);
     let fits = |left: &[RightPiece], center: &[RightPiece], right: &[RightPiece]| {
@@ -1686,7 +1834,9 @@ fn draw_groups(
             <= room
     };
     while !fits(&left, &center, &right) {
-        if center.pop().is_some() {
+        if let Some(at) = left.iter().rposition(|piece| !piece.durable) {
+            left.remove(at);
+        } else if center.pop().is_some() {
         } else if let Some(at) = right.iter().position(|piece| !piece.durable) {
             right.remove(at);
         } else if give == Give::LeftBeforeRight && !left.is_empty() {
@@ -1707,8 +1857,9 @@ fn draw_groups(
                 spans.push(Span::raw(" ".repeat(GAP)));
                 from += GAP;
             }
-            let width = piece.spans.iter().map(Span::width).sum();
-            presses.extend(piece.press.map(|key| (from, width, key)));
+            let width: usize = piece.spans.iter().map(Span::width).sum();
+            let press = piece.press;
+            presses.extend(press.map(|(at, wide, press)| (from + at, wide, press)));
             from += width;
             spans.extend(piece.spans);
         }
@@ -1897,10 +2048,17 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             }
         };
     }
+    if let Some(form) = view.form {
+        let hints = form.hints().into_iter().map(|(keys, verb)| Hint {
+            keys: crate::keymap::caps(keys),
+            verb,
+        });
+        return hints.collect();
+    }
     let screen = view.models.map(crate::models::Models::hints);
-    let step = || view.form.map(crate::form::Form::hints);
     let inputs = || view.inputs.map(crate::fill::Fill::hints);
-    if let Some(hints) = screen.or_else(step).or_else(inputs) {
+    let handoff = || view.handoff.map(crate::handoff::Screen::hints);
+    if let Some(hints) = screen.or_else(inputs).or_else(handoff) {
         let hints = hints.into_iter().map(|(keys, verb)| Hint {
             keys: crate::keymap::caps(keys),
             verb: verb.into(),
@@ -2454,9 +2612,10 @@ fn browse_row(view: &View<'_>, browse: &Browse) -> Vec<Piece> {
     let Some(find) = &browse.find else {
         return Vec::new();
     };
+    let (before, after) = find.text.text().split_at(find.text.cursor());
     let caret = if find.typing { "▏" } else { "" };
     let mut row = vec![vec![Span::styled(
-        format!("/ {}{caret}", plain(&find.text)),
+        format!("/ {}{caret}{}", plain(before), plain(after)),
         palette.style(Role::Prose),
     )]];
     let said = match find.count() {
@@ -2867,9 +3026,16 @@ fn unit_of(sheet: &Sheet<'_>, block: usize) -> Option<usize> {
 }
 
 /// How many rows there are from `top` to the end of `block`, or none when it is above.
-fn rows_to(sheet: &mut Sheet<'_>, top: Pos, block: usize) -> Option<usize> {
+/// Counting stops past `most`, since no unit under a window is laid out for it.
+fn rows_to(sheet: &mut Sheet<'_>, top: Pos, block: usize, most: usize) -> Option<usize> {
     let last = unit_of(sheet, block).filter(|&last| last >= top.unit)?;
-    let rows: usize = (top.unit..=last).map(|unit| sheet.shown(unit).len()).sum();
+    let mut rows = 0;
+    for unit in top.unit..=last {
+        rows += sheet.shown(unit).len();
+        if rows > most + top.row {
+            break;
+        }
+    }
     rows.checked_sub(top.row)
 }
 
@@ -3035,7 +3201,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let fading = written
         .filter(|_| fade.goes_on())
         .and_then(|(written, rows)| {
-            let end = rows_to(&mut sheet, top, written.block)? + usize::from(marker);
+            let end = rows_to(&mut sheet, top, written.block, height)? + usize::from(marker);
             (end <= height).then(|| (end.saturating_sub(rows).max(usize::from(marker)), end))
         });
     let captured = sheet.anchor(top);
@@ -3093,12 +3259,12 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     }
     if let Some(ticks) = view.logo
-        && view.blocks.start() == view.blocks.end()
+        && view.blocks.is_empty()
     {
         crate::logo::draw(frame, area, ticks, view.palette);
     }
     if let Some(tip) = view.tip
-        && view.blocks.start() == view.blocks.end()
+        && view.blocks.is_empty()
         && height > 0
     {
         crate::tips::draw(frame, area, tip, view.palette, view.keys);
@@ -3251,7 +3417,7 @@ fn pinned(
     // What it takes under the gap above it.
     let first = Pos { unit, row: 0 };
     let blank = gap(&sheet.shown(unit));
-    let count = if top.unit - unit > COUNTED {
+    let count = if top.unit - unit > COUNTED || !sheet.counts(first, top) {
         "↑".to_owned()
     } else {
         let up = sheet
@@ -3449,6 +3615,14 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         ];
         return frame.render_widget(Paragraph::new(lines), area);
     }
+    if let Some(screen) = view.handoff
+        && view.startup.is_none()
+        && view.permission.is_none()
+        && view.question.is_none()
+    {
+        let line = Line::from(crate::handoff::line_above(screen, view.palette));
+        return frame.render_widget(Paragraph::new(line), area);
+    }
     let covered = view.startup.is_some() && !view.approving && !view.leaving;
     let kept = covered && !view.prompt.trim().is_empty();
     let plugin = view.plugin_status;
@@ -3473,12 +3647,17 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let activity = surface
         .map(str::to_owned)
         .or_else(|| view.status.activity());
+    let is_busy = plugin.is_some() || waiting.is_some() || activity.is_some();
+    let programs = (!is_busy && !view.on_a_screen())
+        .then(|| waits_for_programs(view))
+        .flatten();
     let above_left = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveLeft);
     let above_right = prompt_adornment_pieces(view, PromptAdornmentSlot::AboveRight);
     if !kept
         && plugin.is_none()
         && waiting.is_none()
         && activity.is_none()
+        && programs.is_none()
         && above_left.is_empty()
         && above_right.is_empty()
         && (view.turn_ms.is_none() || view.hide_timers)
@@ -3520,6 +3699,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             Span::styled(word, palette.style(tone)),
         ]);
     }
+    left.extend(programs);
     left.extend(above_left);
     // What goes on beside the turn reads as one thing where there is room for all of it. Where
     // there is not, each part can give way by itself.
@@ -3555,15 +3735,46 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     draw_row_inner(frame, area, GAP, left, right);
 }
 
+/// Which agents an idle session waits for, when another program is one of them. Nothing else on
+/// the screen says that somebody's plan is at work.
+fn waits_for_programs(view: &View<'_>) -> Option<Piece> {
+    let palette = view.palette;
+    let mut names: Vec<&str> = Vec::new();
+    for name in &view.working {
+        if !names.contains(name) {
+            names.push(name);
+        }
+    }
+    names
+        .iter()
+        .find(|name| Role::of_agent(name) != Role::Agent)?;
+    let dim = palette.style(Role::Dim);
+    let mut piece = vec![
+        Span::raw(" "),
+        Span::styled(
+            spinner((view.adornment_ticks / WEDGE) as u8).to_string(),
+            palette.style(Role::Accent),
+        ),
+        Span::styled(" Waiting for ", dim),
+    ];
+    for (at, name) in names.iter().enumerate() {
+        let joint = match at {
+            0 => "",
+            _ if at + 1 == names.len() => " and ",
+            _ => ", ",
+        };
+        piece.push(Span::styled(joint, dim));
+        let name = format!("@{}", one_line(name, usize::MAX));
+        let role = Role::of_agent(&name[1..]);
+        piece.push(Span::styled(name, palette.style(role)));
+    }
+    Some(piece)
+}
+
 /// The row under the field: what waits for the person, what stays to be said about this
 /// start of the surface, and the prompt adornments, which a screen hides.
 fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.on_a_screen()
-        || view.agents.is_some()
-        || view.sessions.is_some()
-        || view.diff.is_some()
-        || view.cost.is_some()
-        || view.used.is_some();
+    let screen = view.own_screen();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
@@ -3748,6 +3959,8 @@ struct Ink {
     steer: Style,
     accent: Style,
     agent: Style,
+    /// Claude Code and Codex.
+    programs: [Style; 2],
     workflow: Style,
     /// What GitHub draws as open, as merged, and as closed.
     github: [Style; 3],
@@ -3778,6 +3991,7 @@ impl Ink {
             steer: palette.style(Role::Steer),
             accent: palette.style(Role::Accent),
             agent: palette.style(Role::Agent),
+            programs: [Role::ClaudeCode, Role::Codex].map(|role| palette.style(role)),
             workflow: palette.style(Role::Workflow),
             github: [Role::GithubOpen, Role::GithubMerged, Role::GithubClosed]
                 .map(|role| palette.style(role)),
@@ -3801,6 +4015,15 @@ impl Ink {
             Role::Steer => self.steer,
             Role::Dim => self.dim,
             _ => self.accent,
+        }
+    }
+
+    /// The style of the agent called `name`.
+    fn agent(&self, name: &str) -> Style {
+        match Role::of_agent(name) {
+            Role::ClaudeCode => self.programs[0],
+            Role::Codex => self.programs[1],
+            _ => self.agent,
         }
     }
 
@@ -3861,7 +4084,9 @@ fn group_summary_text(
     {
         let named = (start..end)
             .filter_map(|at| match blocks.get(at) {
-                Some(Block::Tool(tool)) if tool.state == ToolState::Ok => {
+                Some(Block::Tool(tool))
+                    if matches!(tool.state, ToolState::Ok | ToolState::Failed) =>
+                {
                     Some(tool.description.trim().to_owned())
                 }
                 _ => None,
@@ -4939,19 +5164,45 @@ fn question_inner(width: usize) -> usize {
     width.saturating_sub(FIELD_INSET * 2).max(1)
 }
 
-/// The question's text, wrapped after stripping terminal instructions, and after it what is
-/// not as usual about it. The agent that asks stands above it, with an empty row between.
-fn question_lines(view: &View<'_>, inner: usize) -> Vec<String> {
+/// The question's text, wrapped after stripping terminal instructions, what is told with it,
+/// and after it what is not as usual about it. The agent that asks stands above it, with an
+/// empty row between.
+fn question_lines(view: &View<'_>, inner: usize) -> Vec<Piece> {
     let Some(question) = view.question else {
-        return vec![String::new()];
+        return vec![Piece::new()];
     };
-    let mut lines = Vec::new();
+    let palette = view.palette;
+    let said = |text: String, role: Role| vec![Span::styled(text, palette.style(role))];
+    let mut lines: Vec<Piece> = Vec::new();
     if let Some(agent) = question_agent(question, inner) {
-        lines.push(agent.into_iter().map(|(text, _)| text).collect());
-        lines.push(String::new());
+        let parts = agent.into_iter();
+        lines.push(parts.flat_map(|(text, role)| said(text, role)).collect());
+        lines.push(Piece::new());
     }
     let text = servo_agent_sdk::without_escapes(&question.text);
-    let asks = text.split('\n').flat_map(|line| {
+    let told = &question.look.lines;
+    // The edge of the box says it already.
+    if told.is_empty() || text != question_label(question) {
+        let rows = question_words(&text, inner);
+        lines.extend(rows.into_iter().map(|row| said(row, Role::Prose)));
+        if !told.is_empty() {
+            lines.push(Piece::new());
+        }
+    }
+    lines.extend(question_told(view, told, inner));
+    if let Some(warning) = question_warning(question, inner) {
+        let role = match question.look.refused {
+            true => Role::Alert,
+            false => Role::Warn,
+        };
+        lines.push(said(warning, role));
+    }
+    lines
+}
+
+/// `text` in rows of `inner` cells.
+fn question_words(text: &str, inner: usize) -> Vec<String> {
+    let rows = text.split('\n').flat_map(|line| {
         let mut rows = wrap(line, inner);
         // The space that a row was broken at does not open the next one.
         for row in rows.iter_mut().skip(1) {
@@ -4959,8 +5210,55 @@ fn question_lines(view: &View<'_>, inner: usize) -> Vec<String> {
         }
         rows
     });
-    lines.extend(asks);
-    lines.extend(question_warning(question, inner));
+    rows.collect()
+}
+
+/// What is told with a question, with the names of its facts in a column of their own.
+fn question_told(view: &View<'_>, told: &[QuestionLine], inner: usize) -> Vec<Piece> {
+    let palette = view.palette;
+    let clean = servo_agent_sdk::without_escapes;
+    let names = told.iter().filter_map(|line| match line {
+        QuestionLine::Field { name, .. } => Some(cells(&clean(name))),
+        _ => None,
+    });
+    let column = (names.max().unwrap_or(0) + GAP).min(inner / 2);
+    let mut lines: Vec<Piece> = Vec::new();
+    for line in told {
+        let (words, role) = match line {
+            QuestionLine::Field { name, value, warns } => {
+                let role = if *warns { Role::Warn } else { Role::Prose };
+                let mut name = clip(&clean(name), column.saturating_sub(GAP));
+                for row in question_words(&clean(value), (inner - column).max(1)) {
+                    let pad = " ".repeat(column - cells(&name));
+                    lines.push(vec![
+                        Span::styled(name + &pad, palette.style(Role::Dim)),
+                        Span::styled(row, palette.style(role)),
+                    ]);
+                    name = String::new();
+                }
+                continue;
+            }
+            QuestionLine::Row { row, widget } => {
+                let look = crate::widgets::Look {
+                    quiet: false,
+                    ..view.widget_look()
+                };
+                lines.push(crate::widgets::told(row, widget.as_deref(), look, inner));
+                continue;
+            }
+            QuestionLine::Text { text, .. } => (clean(text), Role::Prose),
+            QuestionLine::Note { text } => (clean(text), Role::Dim),
+            QuestionLine::Added { text } => (format!("+ {}", clean(text)).into(), Role::User),
+            QuestionLine::Removed { text } => (format!("- {}", clean(text)).into(), Role::Alert),
+            // What this version does not know is said to be missing, and never left out.
+            _ => (crate::browser::reading::MISSING.into(), Role::Warn),
+        };
+        let rows = question_words(&words, inner);
+        lines.extend(
+            rows.into_iter()
+                .map(|row| vec![Span::styled(row, palette.style(role))]),
+        );
+    }
     lines
 }
 
@@ -4976,9 +5274,10 @@ fn question_agent(question: &Question, inner: usize) -> Option<Vec<(String, Role
     let parts = [
         (lead.to_owned(), Role::Dim),
         (agent.id.clone(), Role::Accent),
-        (format!(" {}", agent.label), Role::Prose),
+        (" ".to_owned(), Role::Prose),
     ];
-    let cut = parts.into_iter().map_while(|(text, role)| {
+    let parts = parts.into_iter().chain(asking_name(agent));
+    let cut = parts.map_while(|(text, role)| {
         if room == 0 {
             return None;
         }
@@ -4987,6 +5286,19 @@ fn question_agent(question: &Question, inner: usize) -> Option<Vec<(String, Role
         Some((text, role))
     });
     Some(cut.collect())
+}
+
+/// What an agent that asks is called, where another program is known by its color.
+fn asking_name(agent: &servo_agent_sdk::AskingAgent) -> Vec<(String, Role)> {
+    let label = &agent.label;
+    let Some(program) = agent.program.map(servo_agent_sdk::AgentProgram::as_str) else {
+        return vec![(label.clone(), Role::Prose)];
+    };
+    let mut name = vec![(format!("@{program}"), Role::of_agent(program))];
+    if label != program {
+        name.push((format!(" {label}"), Role::Prose));
+    }
+    name
 }
 
 /// The one line that stands out in the question's box, if it has one.
@@ -5182,15 +5494,15 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
 
 /// A line of the question, marked with an ellipsis when later lines fell outside
 /// the box's rows.
-fn question_drawn_line(lines: &[String], index: usize, shown: usize, inner: usize) -> String {
+fn question_drawn_line(lines: &[Piece], index: usize, shown: usize, inner: usize) -> Piece {
     let line = lines.get(index).cloned().unwrap_or_default();
     if index + 1 == shown && shown < lines.len() {
-        if inner > 1 {
-            let mut cut = clamp(&line, inner - 1);
-            cut.push('…');
-            return cut;
+        let mut cut = cut_spans(line, inner.saturating_sub(1));
+        let style = cut.last().map(|span| span.style).unwrap_or_default();
+        if !cut.last().is_some_and(|span| span.content.ends_with('…')) {
+            cut.push(Span::styled("…", style));
         }
-        return clamp(&line, inner);
+        return cut;
     }
     line
 }
@@ -5238,12 +5550,14 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         .map(|index| question_choice(view, index, inner))
         .collect();
     let laid = choice_rows(question);
-    let detail = choice_detail(question, inner);
+    let detail: Vec<Piece> = choice_detail(question, inner)
+        .into_iter()
+        .map(|line| vec![Span::styled(line, palette.style(Role::Dim))])
+        .collect();
     let detail_total = detail.len() + usize::from(!detail.is_empty());
     let answer = question_answer(question, inner);
     let takes_context = choice && !question.look.only_choices;
     let context_input = takes_context.then(|| question_input(&question.context, inner));
-    let warned = usize::from(question.look.warning.is_some());
     let mut cursor_col = answer.cursor_col;
     let placeholder = (!choice && answer.empty).then_some(match question.blank {
         _ if question.look.secret => ("Paste it here", Role::Dim),
@@ -5345,19 +5659,8 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         let mut text_width = 0usize;
         if y < q_rows {
             let line = question_drawn_line(&q_lines, y, q_rows, inner);
-            text_width = cells(&line);
-            let role = match y + warned >= q_lines.len() {
-                true if question.look.refused => Role::Alert,
-                true => Role::Warn,
-                false => Role::Prose,
-            };
-            match question_agent(question, inner).filter(|_| y == 0) {
-                Some(agent) => {
-                    let parts = agent.into_iter();
-                    spans.extend(parts.map(|(text, role)| Span::styled(text, palette.style(role))));
-                }
-                None => spans.push(Span::styled(line, palette.style(role))),
-            }
+            text_width = line.iter().map(Span::width).sum();
+            spans.extend(line);
         } else if y >= body_start && y < body_start + body_rows {
             let at = y - body_start;
             if choice {
@@ -5383,8 +5686,8 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
                     }
                 } else if at >= detail_start && at < alert_start {
                     let line = question_drawn_line(&detail, at - detail_start, detail_rows, inner);
-                    text_width = cells(&line);
-                    spans.push(Span::styled(line, palette.style(Role::Dim)));
+                    text_width = line.iter().map(Span::width).sum();
+                    spans.extend(line);
                 } else if alert_rows == 1 && at == alert_start {
                     let line = clamp("Select at least one choice.", inner);
                     text_width = cells(&line);
@@ -5603,6 +5906,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
         drawn.push(Line::from(spans));
     }
     drawn.push(field_edge('╰', '╯', width, border));
+    spread(&mut drawn);
     frame.render_widget(Paragraph::new(drawn), area);
     // A border that says something, such as that the line goes to the shell, keeps its color.
     let (lights, kind) = view.lights;
@@ -5854,10 +6158,10 @@ fn elapsed(ms: u64) -> String {
 
 /// `text` in at most `room` cells, ended with an ellipsis when it does not fit.
 ///
-/// Counted the way the terminal counts, one character at a time, so the result is
-/// never wider than the room it was given and never splits a character in half.
+/// Counted the way the terminal counts, so the result is never wider than the room it
+/// was given and never splits a symbol in half.
 pub(crate) fn clip(text: &str, room: usize) -> String {
-    if Span::raw(text).width() <= room {
+    if cells(text) <= room {
         return text.to_owned();
     }
     if room == 0 {
@@ -5866,9 +6170,7 @@ pub(crate) fn clip(text: &str, room: usize) -> String {
     // The ellipsis is a cell of its own, so the text keeps `room - 1`.
     let mut out = String::new();
     let mut used = 0;
-    for character in text.chars() {
-        let mut buffer = [0u8; 4];
-        let width = Span::raw(character.encode_utf8(&mut buffer).to_owned()).width();
+    for (character, width) in crate::cells::steps(text) {
         if used + width > room - 1 {
             break;
         }
@@ -6316,19 +6618,11 @@ fn lead(mark: char, style: Style) -> Vec<Span<'static>> {
 /// Returns the block's arrival count — its own rows before any gap — or zero if
 /// it drew nothing, so the caller can find the block before the next one
 /// without an empty reply resetting the rhythm.
-#[allow(clippy::too_many_arguments)]
 fn spaced(
     out: &mut Vec<Line<'static>>,
     block: &Block,
     after_tool: bool,
-    width: usize,
-    ink: Ink,
-    commands: CommandLevel,
-    live: usize,
-    expanded: bool,
-    suppress_thought: bool,
-    hide_timers: bool,
-    thinking_as: ThinkingVerbosity,
+    showing: Showing,
     stream: &mut ThoughtStream,
     cache: &mut MarkdownCache,
 ) -> (usize, usize) {
@@ -6337,24 +6631,12 @@ fn spaced(
     // a gap above nothing would be a second blank row where its neighbours only
     // asked for one.
     let mut lines = Vec::new();
-    let content = block_lines_stream(
-        &mut lines,
-        block,
-        width,
-        ink,
-        commands,
-        live,
-        expanded,
-        suppress_thought,
-        hide_timers,
-        thinking_as,
-        stream,
-        cache,
-    );
+    let content = block_lines_stream(&mut lines, block, showing, stream, cache);
     if lines.is_empty() {
         return (0, 0);
     }
-    let adjacent = commands == CommandLevel::Description && listed_command(block) && after_tool;
+    let adjacent =
+        showing.commands == CommandLevel::Description && listed_command(block) && after_tool;
     let gap = if adjacent { 0 } else { BLOCK_GAP };
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
@@ -6404,38 +6686,83 @@ fn block_lines(
     live: usize,
     expanded: bool,
 ) -> usize {
-    block_lines_stream(
-        out,
-        block,
+    let showing = Showing {
         width,
         ink,
         commands,
         live,
         expanded,
-        false,
-        false,
-        ThinkingVerbosity::Block,
+        suppress_thought: false,
+        hide_timers: false,
+        thinking: ThinkingVerbosity::Block,
+    };
+    block_lines_stream(
+        out,
+        block,
+        showing,
         &mut ThoughtStream::default(),
         &mut MarkdownCache::default(),
     )
 }
 
 /// One block's lines, keeping the streaming thought's bounded tail in `stream`.
-#[allow(clippy::too_many_arguments)]
-fn block_lines_stream(
-    out: &mut Vec<Line<'static>>,
-    block: &Block,
+/// How a block is drawn: what the frame and the settings say of it.
+#[derive(Clone, Copy)]
+struct Showing {
     width: usize,
     ink: Ink,
     commands: CommandLevel,
+    /// The rows a running command or thought may take.
     live: usize,
     expanded: bool,
     suppress_thought: bool,
     hide_timers: bool,
-    thinking_as: ThinkingVerbosity,
+    thinking: ThinkingVerbosity,
+}
+
+/// The rows of a block, ready to draw.
+fn block_lines_stream(
+    out: &mut Vec<Line<'static>>,
+    block: &Block,
+    showing: Showing,
     stream: &mut ThoughtStream,
     cache: &mut MarkdownCache,
 ) -> usize {
+    let before = out.len();
+    let arrived = block_rows(out, block, showing, stream, cache);
+    spread(&mut out[before..]);
+    arrived
+}
+
+/// Write the tabs of `lines` as the spaces they were measured as, since the renderer
+/// draws a tab as nothing.
+fn spread(lines: &mut [Line<'_>]) {
+    for line in lines {
+        for span in &mut line.spans {
+            if span.content.contains('\t') {
+                span.content = span.content.replace('\t', crate::cells::TAB).into();
+            }
+        }
+    }
+}
+
+fn block_rows(
+    out: &mut Vec<Line<'static>>,
+    block: &Block,
+    showing: Showing,
+    stream: &mut ThoughtStream,
+    cache: &mut MarkdownCache,
+) -> usize {
+    let Showing {
+        width,
+        ink,
+        commands,
+        live,
+        expanded,
+        suppress_thought,
+        hide_timers,
+        thinking: thinking_as,
+    } = showing;
     let before = out.len();
     match block {
         Block::User {
@@ -6452,7 +6779,13 @@ fn block_lines_stream(
                     .iter()
                     .map(|(at, role)| (at.clone(), ink.typed(*role)))
                     .collect(),
-                false => agents.iter().map(|at| (at.clone(), ink.agent)).collect(),
+                false => agents
+                    .iter()
+                    .map(|at| {
+                        let name = text[at.clone()].trim_start_matches('@');
+                        (at.clone(), ink.agent(name))
+                    })
+                    .collect(),
             };
             marks.extend(numbers_of(text, files, ink));
             let marks = sent_marks(text, marks, ink);
@@ -6527,10 +6860,12 @@ fn block_lines_stream(
             words,
             state,
             took_ms,
+            program,
             expanded,
         } => {
             let took = took_ms.filter(|_| !hide_timers);
-            return report_lines(out, (title, *state, took), words, *expanded, width, ink);
+            let title = (title.as_str(), *state, took, program.as_ref());
+            return report_lines(out, title, words, *expanded, width, ink);
         }
     }
     out.len() - before
@@ -6544,7 +6879,12 @@ fn block_lines_stream(
 /// because neither the person nor this session's model said them.
 fn report_lines(
     out: &mut Vec<Line<'static>>,
-    (title, state, took): (&str, Option<AgentState>, Option<u64>),
+    (title, state, took, program): (
+        &str,
+        Option<AgentState>,
+        Option<u64>,
+        Option<&ProgramVersion>,
+    ),
     words: &str,
     expanded: bool,
     width: usize,
@@ -6560,12 +6900,22 @@ fn report_lines(
     if let Some((mark, style)) = mark {
         status.push(Span::styled(mark, style));
         status.extend(took.map(|took| Span::styled(format!(" {}", elapsed(took)), ink.dim)));
+        // What it cost is between its user and whoever they have a plan with.
+        let paid = program.map(|it| Span::styled(format!("  {}", it.paid_by()), ink.dim));
+        status.extend(paid);
     }
     let status_width: usize = status.iter().map(Span::width).sum();
     let title = clip(title, width.saturating_sub(MARK + status_width + 2));
     let between = width.saturating_sub(MARK + cells(&title) + status_width);
     let mut line = lead(CALL, ink.accent);
-    line.push(Span::styled(title, ink.prose));
+    let name = program.map(|it| it.name.as_str());
+    match name.and_then(|name| Some((name, title.strip_prefix('@')?.strip_prefix(name)?))) {
+        Some((name, rest)) => {
+            line.push(Span::styled(format!("@{name}"), ink.agent(name)));
+            line.push(Span::styled(rest.to_owned(), ink.prose));
+        }
+        None => line.push(Span::styled(title, ink.prose)),
+    }
     line.push(Span::raw(" ".repeat(between)));
     line.extend(status);
     out.push(Line::from(line));
@@ -7914,8 +8264,10 @@ fn wrap_cells_guarded<T: Copy>(
     let mut current: Vec<(char, T)> = Vec::new();
     let mut used = 0usize;
     let mut index = 0usize;
+    let text: String = cells.iter().map(|&(ch, _)| ch).collect();
+    let wides: Vec<usize> = crate::cells::steps(&text).map(|(_, wide)| wide).collect();
     while let Some(&(ch, style)) = cells.get(index) {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        let wide = wides[index];
         if used + wide > width && used > 0 {
             // If the overflow is a word, start it on the next row when the
             // current row has a space to end on. A space that overflows stays
@@ -7928,10 +8280,7 @@ fn wrap_cells_guarded<T: Copy>(
                 .filter(|&at| at > guard);
             if let Some(at) = split {
                 let tail = current.split_off(at);
-                used = tail
-                    .iter()
-                    .map(|&(c, _)| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
-                    .sum();
+                used = wides[index - tail.len()..index].iter().sum();
                 rows.push(std::mem::take(&mut current));
                 current = tail;
                 continue;
@@ -7953,8 +8302,8 @@ fn wrap_cells_guarded<T: Copy>(
 fn clamp_styled(cells: &[(char, Style)], width: usize) -> Vec<(char, Style)> {
     let mut out = Vec::new();
     let mut used = 0usize;
-    for &(ch, style) in cells {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    let text: String = cells.iter().map(|&(ch, _)| ch).collect();
+    for (&(ch, style), (_, wide)) in cells.iter().zip(crate::cells::steps(&text)) {
         if used + wide > width {
             out.push(('…', style));
             break;
@@ -8015,9 +8364,7 @@ pub(crate) fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize
 /// How many cells a line occupies, which is what the terminal measures: a
 /// character wider than one cell takes more of the row than it is long.
 fn cells(line: &str) -> usize {
-    line.chars()
-        .map(|ch| unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0))
-        .sum()
+    crate::cells::width(line)
 }
 
 /// How many rows the prompt needs, capped at what the layout gives it.
@@ -8065,12 +8412,13 @@ pub(crate) fn one_line(text: &str, width: usize) -> String {
 /// stop short of the whole line.
 fn prompt_clamp(line: &str, width: usize) -> (&str, bool) {
     let mut used = 0usize;
-    for (at, ch) in line.char_indices() {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    let mut at = 0;
+    for (ch, wide) in crate::cells::steps(line) {
         if used + wide > width {
             return (&line[..at], true);
         }
         used += wide;
+        at += ch.len_utf8();
     }
     (line, false)
 }
@@ -8078,8 +8426,7 @@ fn prompt_clamp(line: &str, width: usize) -> (&str, bool) {
 fn clamp(line: &str, width: usize) -> String {
     let mut out = String::new();
     let mut used = 0usize;
-    for ch in line.chars() {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    for (ch, wide) in crate::cells::steps(line) {
         if used + wide > width {
             out.push('…');
             break;

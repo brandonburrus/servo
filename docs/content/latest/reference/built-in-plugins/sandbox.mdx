@@ -67,7 +67,7 @@ Protected paths are denied for read and write:
 | From | Paths |
 |---|---|
 | The user's home (`HOME`, falling back to the account home when unset or empty) | `~/.ssh`, `~/.gnupg`, and `~/Library/Keychains` |
-| The Servo home (`SERVO_HOME`, defaulting to `~/.servo`) | `secrets.json`, `credentials.json`, `deleted`, `run`, `locks`, `packages-data`, and every `*.lock` file directly in it |
+| The Servo home (`SERVO_HOME`, defaulting to `~/.servo`) | `secrets.json`, `credentials.json`, `deleted`, `run`, `locks`, `packages-data`, `widget-state`, and every `*.lock` file directly in it |
 
 Three kinds of file in `~/.ssh` can be read, because `ssh` and git read them before they
 ask for a key: `config`, `known_hosts`, and public keys (`*.pub`). The folder cannot be
@@ -78,7 +78,7 @@ These can be read and never written, whatever a rerun grants:
 - In the Servo home:
 
   `config.json`, `keybinds.json`, `trust.json`, `trust-files.json`, `grants.json`,
-  `workspaces.json`, `sessions`, `usage`, `history`, `logs`, `automations`, `plugins`
+  `workspaces.json`, `sessions`, `usage`, `history`, `logs`, `automations`, `widgets`, `plugins`
 
   `plugins` holds [memory](/reference/built-in-plugins/memory/). Lock files in these folders cannot
   be read.
@@ -188,8 +188,8 @@ ancestors from being renamed, removed, or replaced even when the surrounding
 path would otherwise allow them. Host-side session and audit file opens refuse
 symlinks.
 
-`.servo.json` files from the project root to the working directory, the `.mcp.json` of the
-project root, and files of either name anywhere under the working directory are
+`.servo.json` files from the project root to the working directory, the `.mcp.json` and
+`.cursor/mcp.json` of the project root, and files of these names anywhere under the working directory are
 write-protected. So a sandboxed command cannot add project configuration that Servo would
 later act on outside the sandbox.
 `.zed/settings.json` files are protected the same way, because an editor can read MCP
@@ -197,8 +197,8 @@ servers from one and [send them to Servo](/reference/commands/acp/#mcp-servers).
 
 Each of these files in a folder from the nearest directory holding `.git` down to the
 working directory (the working directory alone outside a repository) gets a
-literal write deny, whether or not the file exists, as the root's `.mcp.json` does. A
-regex deny covers `.servo.json`, `.mcp.json`, and `.zed/settings.json` at any depth below
+literal write deny, whether or not the file exists, as the root's `.mcp.json` and `.cursor/mcp.json` do. A
+regex deny covers `.servo.json`, `.mcp.json`, `.cursor/mcp.json`, and `.zed/settings.json` at any depth below
 the working directory.
 
 The denies come after every allow, so a grant does not lift them. A file with a

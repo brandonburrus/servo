@@ -9,14 +9,14 @@ use futures::StreamExt as _;
 use servo_agent_sdk::{
     ApprovalRecord, ApprovalReport, ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, CreateOpts,
     EndReason, Error, Event, EventPayload, EventStream, FileDiff, ForkChanges, ForkOpts,
-    FrontendServices, HistoryPage, Inspection, ListFilter, ModelInfo, ModelOffers, ModelPick,
-    NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion,
-    PermissionCheck, PermissionMode, PermissionReport, PickItem, PluginAdmin, PriceTable,
-    PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo, ReloadReport,
-    Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId, SessionMeta,
-    SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, Sheet, SlashCommand,
-    SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, Taken, TurnId, TurnOutcome,
-    TurnReason, Warning,
+    FrontendServices, HistoryPage, ImportReport, Inspection, ListFilter, ModelInfo, ModelOffers,
+    ModelPick, NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageContent, PagePart,
+    PageQuestion, PermissionCheck, PermissionMode, PermissionReport, PickItem, PluginAdmin,
+    PriceTable, PromptAdornment, PromptReport, ProviderAdmin, ProviderSetUp, ReasoningInfo,
+    ReloadReport, Result, ResumeOpts, ResumeTarget, SessionDriver, SessionHandle, SessionId,
+    SessionMeta, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, Sheet,
+    SlashCommand, SlashCommandEntry, Spawned, StatusContribution, SwitchTo, Switched, Taken,
+    TurnId, TurnOutcome, TurnReason, Warning,
 };
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -458,10 +458,6 @@ impl Sessions for NoManager {
         Ok(servo_agent_sdk::Listing::default())
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
@@ -593,10 +589,6 @@ impl Sessions for Manager {
 
     async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
         Ok(servo_agent_sdk::Listing::default().with_entries(self.stored.clone()))
-    }
-
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {
@@ -811,6 +803,9 @@ pub(crate) struct Said {
     pub(crate) providers: Option<Arc<dyn ProviderAdmin>>,
     /// What the person sets up, when they are led through it.
     pub(crate) set_up: Option<ProviderSetUp>,
+    /// What the person brings from other tools, on a surface that can.
+    pub(crate) imported: Option<Option<ImportReport>>,
+    imports: Mutex<Vec<String>>,
     /// The row the person takes of a list, and what the lists were called.
     pub(crate) takes: Option<usize>,
     pub(crate) offered: Mutex<Vec<String>>,
@@ -850,6 +845,8 @@ impl Said {
             picks: None,
             providers: None,
             set_up: None,
+            imported: None,
+            imports: Mutex::default(),
             takes: None,
             offered: Mutex::new(Vec::new()),
             rows: Mutex::default(),
@@ -960,6 +957,11 @@ impl Said {
             .clone()
     }
 
+    /// Which tools were asked for, one by one.
+    pub(crate) fn imports(&self) -> Vec<String> {
+        self.imports.lock().expect("not poisoned").clone()
+    }
+
     pub(crate) fn warnings(&self) -> Vec<Warning> {
         self.warnings
             .lock()
@@ -1053,6 +1055,14 @@ impl FrontendServices for Said {
 
     async fn set_up_provider(&self) -> Result<Option<ProviderSetUp>> {
         Ok(self.set_up.clone())
+    }
+
+    async fn import_setup(&self, only: Option<&str>) -> Result<Option<ImportReport>> {
+        let only = only.unwrap_or("all").to_owned();
+        self.imports.lock().expect("not poisoned").push(only);
+        self.imported
+            .clone()
+            .ok_or_else(|| Error::Invalid("this surface brings nothing".to_owned()))
     }
 
     async fn pick_model(&self, _offers: ModelOffers) -> Result<Option<ModelPick>> {

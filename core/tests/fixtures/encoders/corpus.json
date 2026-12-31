@@ -35,19 +35,10 @@
       },
       "media": [],
       "expected": {
-        "1": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false}"
-        },
-        "2": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
         "3": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "4": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
-        "5": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "6": {
@@ -140,19 +131,10 @@
       },
       "media": [],
       "expected": {
-        "1": {
-          "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\n\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":\"thanks\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false,\"stream_options\":{\"include_usage\":true},\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
-        },
-        "2": {
-          "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\n\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":\"thanks\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
-        },
         "3": {
           "body": "{\"messages\":[{\"content\":\"System prompt.\",\"role\":\"system\"},{\"content\":\"list files\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a.txt\\n\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":\"thanks\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
         },
         "4": {
-          "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
-        },
-        "5": {
           "body": "{\"messages\":[{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"System prompt.\",\"type\":\"text\"}],\"role\":\"system\"},{\"content\":[{\"text\":\"list files\",\"type\":\"text\"}],\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"a.txt\\n\",\"type\":\"text\"}],\"role\":\"tool\",\"tool_call_id\":\"call_1\"},{\"content\":\"one file\",\"role\":\"assistant\"},{\"content\":[{\"cache_control\":{\"type\":\"ephemeral\"},\"text\":\"thanks\",\"type\":\"text\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"reasoning_effort\":\"high\",\"stream\":false,\"temperature\":0.2,\"tools\":[{\"function\":{\"description\":\"Run a command\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
         },
         "6": {
@@ -210,19 +192,10 @@
         }
       ],
       "expected": {
-        "1": {
-          "error": "Invalid: image/png image input is not supported by this encoder"
-        },
-        "2": {
-          "error": "Invalid: image/png image input is not supported by this encoder"
-        },
         "3": {
           "error": "Invalid: image/png image input is not supported by this encoder"
         },
         "4": {
-          "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
-        "5": {
           "body": "{\"messages\":[{\"content\":\"Read attachments.\",\"role\":\"system\"},{\"content\":[{\"text\":\"what are these?\",\"type\":\"text\"},{\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\"},\"type\":\"image_url\"},{\"file\":{\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKbW9jayBwZGYgYnl0ZXMK\",\"filename\":\"report.pdf\"},\"type\":\"file\"}],\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "6": {
@@ -261,19 +234,10 @@
       },
       "media": [],
       "expected": {
-        "1": {
-          "error": "Invalid: image/png image input is not supported by this encoder"
-        },
-        "2": {
-          "error": "Invalid: image/png image input is not supported by this encoder"
-        },
         "3": {
           "error": "Invalid: image/png image input is not supported by this encoder"
         },
         "4": {
-          "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
-        },
-        "5": {
           "error": "Invalid: the bytes of attachment sha256:3333333333333333333333333333333333333333333333333333333333333333 were not supplied with the request"
         },
         "6": {
@@ -317,19 +281,10 @@
         }
       ],
       "expected": {
-        "1": {
-          "error": "Invalid: this kind of content is not supported by this encoder version"
-        },
-        "2": {
-          "error": "Invalid: this kind of content is not supported by this encoder version"
-        },
         "3": {
           "error": "Invalid: this kind of content is not supported by this encoder version"
         },
         "4": {
-          "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
-        },
-        "5": {
           "error": "Invalid: text/plain documents are not supported by this encoder; it sends application/pdf only"
         },
         "6": {
@@ -367,20 +322,11 @@
         }
       },
       "expected": {
-        "1": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":false}"
-        },
-        "2": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
         "3": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "4": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"}],\"model\":\"test-model\",\"n\":2,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
-        "5": {
-          "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
         },
         "6": {
           "error": "Invalid: this encoder returns only one choice; n above 1 is refused"
@@ -441,19 +387,10 @@
         "params": {}
       },
       "expected": {
-        "1": {
-          "error": "Invalid: this encoder version writes a tool result as one text part"
-        },
-        "2": {
-          "error": "Invalid: this encoder version writes a tool result as one text part"
-        },
         "3": {
           "error": "Invalid: this encoder version writes a tool result as one text part"
         },
         "4": {
-          "error": "Invalid: this encoder version writes a tool result as one text part"
-        },
-        "5": {
           "error": "Invalid: this encoder version writes a tool result as one text part"
         },
         "6": {
@@ -522,19 +459,10 @@
         }
       ],
       "expected": {
-        "1": {
-          "error": "Invalid: this encoder version writes a tool result as one text part"
-        },
-        "2": {
-          "error": "Invalid: this encoder version writes a tool result as one text part"
-        },
         "3": {
           "error": "Invalid: this encoder version writes a tool result as one text part"
         },
         "4": {
-          "error": "Invalid: this encoder version writes a tool result as one text part"
-        },
-        "5": {
           "error": "Invalid: this encoder version writes a tool result as one text part"
         },
         "6": {
@@ -578,19 +506,10 @@
         ]
       },
       "expected": {
-        "1": {
-          "error": "Invalid: this kind of message is not supported by this encoder"
-        },
-        "2": {
-          "error": "Invalid: this kind of message is not supported by this encoder"
-        },
         "3": {
           "error": "Invalid: this kind of message is not supported by this encoder"
         },
         "4": {
-          "error": "Invalid: this kind of message is not supported by this encoder"
-        },
-        "5": {
           "error": "Invalid: this kind of message is not supported by this encoder"
         },
         "6": {
@@ -636,19 +555,10 @@
       },
       "media": [],
       "expected": {
-        "1": {
-          "error": "Invalid: this kind of message is not supported by this encoder"
-        },
-        "2": {
-          "error": "Invalid: this kind of message is not supported by this encoder"
-        },
         "3": {
           "error": "Invalid: this kind of message is not supported by this encoder"
         },
         "4": {
-          "error": "Invalid: this kind of message is not supported by this encoder"
-        },
-        "5": {
           "error": "Invalid: this kind of message is not supported by this encoder"
         },
         "6": {
@@ -705,19 +615,10 @@
         }
       ],
       "expected": {
-        "1": {
-          "error": "Invalid: this kind of message is not supported by this encoder"
-        },
-        "2": {
-          "error": "Invalid: this kind of message is not supported by this encoder"
-        },
         "3": {
           "error": "Invalid: this kind of message is not supported by this encoder"
         },
         "4": {
-          "error": "Invalid: this kind of message is not supported by this encoder"
-        },
-        "5": {
           "error": "Invalid: this kind of message is not supported by this encoder"
         },
         "6": {
@@ -770,19 +671,10 @@
       },
       "media": [],
       "expected": {
-        "1": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":false}"
-        },
-        "2": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
         "3": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "4": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
-        "5": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "6": {
@@ -838,19 +730,10 @@
       },
       "media": [],
       "expected": {
-        "1": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":false}"
-        },
-        "2": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
         "3": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "4": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
-        "5": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":\"mine\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "6": {
@@ -906,19 +789,10 @@
       },
       "media": [],
       "expected": {
-        "1": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":false}"
-        },
-        "2": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
         "3": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "4": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
-        },
-        "5": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"hi\",\"role\":\"user\"},{\"content\":\"hello\",\"reasoning_content\":\"plan first\",\"role\":\"assistant\"},{\"content\":\"again\",\"role\":\"user\"}],\"model\":\"test-model\",\"prompt_cache_key\":null,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         },
         "6": {
@@ -1011,19 +885,10 @@
       },
       "media": [],
       "expected": {
-        "1": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":false,\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
-        },
-        "2": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
-        },
         "3": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
         },
         "4": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
-        },
-        "5": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
         },
         "6": {
@@ -1119,20 +984,11 @@
       },
       "media": [],
       "expected": {
-        "1": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":false,\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
-        },
-        "2": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
-        },
         "3": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
         },
         "4": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":[\"object\",\"null\"]},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"command\",\"limits\",\"why\"],\"type\":\"object\"},\"strict\":true},\"type\":\"function\"}]}"
-        },
-        "5": {
-          "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":\"object\"},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"why\",\"command\"],\"type\":\"object\"}},\"type\":\"function\"}]}"
         },
         "6": {
           "body": "{\"messages\":[{\"content\":\"You are servo.\",\"role\":\"system\"},{\"content\":\"go\",\"role\":\"user\"},{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"arguments\":\"{\\\"why\\\":\\\"List\\\",\\\"limits\\\":{\\\"time\\\":1,\\\"lines\\\":2},\\\"command\\\":\\\"ls\\\"}\",\"name\":\"bash\"},\"id\":\"call_1\",\"type\":\"function\"}]},{\"content\":\"a\",\"role\":\"tool\",\"tool_call_id\":\"call_1\"}],\"model\":\"test-model\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[{\"function\":{\"description\":\"Runs.\",\"name\":\"bash\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"command\":{\"type\":\"string\"},\"limits\":{\"properties\":{\"lines\":{\"type\":\"integer\"},\"time\":{\"type\":\"integer\"}},\"type\":[\"object\",\"null\"]},\"why\":{\"description\":\"Why.\",\"type\":\"string\"}},\"required\":[\"command\",\"limits\",\"why\"],\"type\":\"object\"},\"strict\":true},\"type\":\"function\"}]}"

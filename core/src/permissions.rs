@@ -29,6 +29,7 @@ mod line;
 mod lineage;
 mod links;
 mod listen;
+mod literal;
 mod old_bash;
 mod options;
 mod plain;
@@ -57,12 +58,13 @@ pub use explain::{ExplainedPart, Explanation, PermissionPlace, explain_permissio
 #[cfg(feature = "fuzz")]
 pub use fuzz::LineCheck;
 pub(crate) use git::hardened_git_env;
-pub(crate) use history::{Before, Flag, History, Who};
+pub(crate) use history::{Before, Flag, History, Tried, Who};
 pub use inherit::Inherited;
 pub(crate) use inherit::METHOD_INHERIT;
 #[cfg(test)]
 pub(crate) use line::LineInput;
 pub use lineage::Lineage;
+pub(crate) use literal::literal;
 pub(crate) use policy::{Allowed, Policy};
 pub(crate) use refused::{Refused, sort as sort_refused};
 pub(crate) use sites::files_to_give;

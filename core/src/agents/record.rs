@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use servo_agent_sdk::{
-    AgentState, ChildSpawnSpec, Event, EventPayload, Message, SessionId, TurnId,
+    AgentState, ChildSpawnSpec, Event, EventPayload, Message, SessionId, TurnId, TurnReason,
 };
 
 use super::mail::Directed;
@@ -45,21 +45,53 @@ impl Recorded {
     pub(crate) fn unmade(&self) -> bool {
         self.state == Some(AgentState::Failed)
             && self.session.is_none()
+            // A program has none, and ran when it had a turn.
+            && self.turn.is_none()
             && self.spec.worktree.is_some()
     }
 }
 
-/// Read `path`, when it is `from` or below it, as the same place under `to`.
+/// Where `path` is once the folder `from` is at `to`, or `None` when it is not in it.
+#[must_use]
+pub fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
+    let below = Path::new(path).strip_prefix(from).ok()?;
+    // `join` leaves a separator behind when there is nothing to add.
+    Some(match below.as_os_str().is_empty() {
+        true => to.to_owned(),
+        false => Path::new(to).join(below).display().to_string(),
+    })
+}
+
 fn follow(path: &mut String, from: &str, to: &str) {
-    if let Ok(below) = Path::new(path.as_str()).strip_prefix(from) {
-        let there = Path::new(to).join(below);
-        // `join` leaves a separator behind when there is nothing to add.
-        *path = if below.as_os_str().is_empty() {
-            to.to_owned()
-        } else {
-            there.display().to_string()
-        };
+    if let Some(there) = moved_path(path, from, to) {
+        *path = there;
     }
+}
+
+/// Whether `events`, the log of a session that no process has open, leaves an agent undone:
+/// one that was still at work, or one with an answer that no message has carried.
+///
+/// Whoever opens a session settles what was left before, so only what came after that counts.
+/// A stop is no crash: what an agent had when a stop of the whole turn ended it is not owed.
+#[must_use]
+pub fn leaves_agents(events: &[Event]) -> bool {
+    let events = own(events);
+    let opened = events
+        .iter()
+        .rposition(|event| matches!(event.payload, EventPayload::SessionResumed { .. }));
+    let since = &events[opened.unwrap_or(0)..];
+    let was_stopped = since
+        .iter()
+        .rev()
+        .find_map(|event| match &event.payload {
+            EventPayload::TurnFinished { reason, .. } => Some(*reason == TurnReason::Interrupted),
+            _ => None,
+        })
+        .unwrap_or(false);
+    fold(since).values().any(|agent| {
+        let is_owed = |owed: &Owed| !(was_stopped && owed.state == AgentState::Stopped);
+        agent.state.is_none() || agent.owed.iter().any(is_owed)
+    })
 }
 
 /// The agents `events` started, by number.
@@ -67,8 +99,12 @@ fn follow(path: &mut String, from: &str, to: &str) {
 /// Records a fork copied are its source's history: the agents they name are the
 /// source's, so they are passed over.
 pub(crate) fn recorded(events: &[Event]) -> BTreeMap<u64, Recorded> {
+    fold(own(events))
+}
+
+fn fold(events: &[Event]) -> BTreeMap<u64, Recorded> {
     let mut agents: BTreeMap<u64, Recorded> = BTreeMap::new();
-    for event in own(events) {
+    for event in events {
         let at = event.ts().and_then(millis_of);
         match &event.payload {
             EventPayload::AgentQueued { id, label, spec } => {
@@ -116,7 +152,11 @@ pub(crate) fn recorded(events: &[Event]) -> BTreeMap<u64, Recorded> {
                 ..
             } => {
                 if let Some(agent) = known(&mut agents, id) {
-                    let after = std::mem::replace(&mut agent.turn, turn.clone());
+                    let after = agent.turn.clone();
+                    // An ending with no turn leaves the last one that ran the last one.
+                    if turn.is_some() {
+                        agent.turn.clone_from(turn);
+                    }
                     if !reported {
                         agent.owed.push(Owed {
                             state: *state,

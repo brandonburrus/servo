@@ -1,18 +1,19 @@
 //! The `mcp-<server>` command the model runs.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use rmcp::model::Tool;
 use servo_agent_sdk::{
-    Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result, SessionOps,
+    Command, CommandEffect, CommandIo, CommandPreview, CommandSpec, Error, Invocation, Result,
+    SessionOps,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::args;
 use crate::connection::{Connections, Server};
 use crate::error::{Kind, McpError};
+use crate::preview::Reads;
 use crate::render;
 use crate::resources;
 
@@ -156,6 +157,8 @@ fn can_be_named(tool: &str) -> bool {
 pub(crate) struct McpCommand {
     server: Arc<Server>,
     connections: Arc<Connections>,
+    /// What a session with only this command has read of the items it may change.
+    reads: Reads,
 }
 
 impl McpCommand {
@@ -163,6 +166,7 @@ impl McpCommand {
         Self {
             server,
             connections,
+            reads: Reads::default(),
         }
     }
 
@@ -178,32 +182,30 @@ impl McpCommand {
     /// again, and the connection that listed them is given too.
     async fn tools(
         &self,
-        cwd: &Path,
         read_only: bool,
     ) -> std::result::Result<(Arc<Vec<Tool>>, Option<u64>), McpError> {
         if read_only {
-            let (tools, connection) = self.server.current_tools(cwd).await?;
+            let (tools, connection) = self.server.current_tools().await?;
             Ok((tools, Some(connection)))
         } else {
-            Ok((self.server.tools(cwd).await?, None))
+            Ok((self.server.tools().await?, None))
         }
     }
 
     /// The listing `--help` and a bare `mcp-<server>` print.
     async fn listing(
         &self,
-        cwd: &Path,
         hold: Option<&Hold>,
         with_usage: bool,
         narrow: render::Narrow<'_>,
     ) -> Outcome {
-        let (tools, _) = match self.tools(cwd, hold.is_some()).await {
+        let (tools, _) = match self.tools(hold.is_some()).await {
             Ok(tools) => tools,
             Err(error) => return Outcome::failed(&error),
         };
         // The first time it is not known yet, and the tools are no less for it.
         if self.server.unknown() {
-            let _ = self.server.current_offers(cwd).await;
+            let _ = self.server.current_offers().await;
         }
         Outcome::ok(render::tool_list_matching(
             self.server.name(),
@@ -215,8 +217,8 @@ impl McpCommand {
         ))
     }
 
-    async fn resources(&self, cwd: &Path, narrow: render::Narrow<'_>) -> Outcome {
-        match self.server.current_offers(cwd).await {
+    async fn resources(&self, narrow: render::Narrow<'_>) -> Outcome {
+        match self.server.current_offers().await {
             Ok(offers) => Outcome::ok(render::resource_list(
                 self.server.name(),
                 &offers.resources,
@@ -226,8 +228,8 @@ impl McpCommand {
         }
     }
 
-    async fn read_resource(&self, cwd: &Path, address: &str) -> Outcome {
-        match self.server.read(cwd, address).await {
+    async fn read_resource(&self, address: &str) -> Outcome {
+        match self.server.read(address).await {
             Ok(answer) => {
                 let mut text = resources::text(&answer.contents);
                 if !text.ends_with('\n') {
@@ -306,17 +308,16 @@ impl McpCommand {
         &self,
         argv: &[String],
         stdin: Option<&[u8]>,
-        cwd: &Path,
         hold: Option<&Hold>,
     ) -> Outcome {
         let (name, arguments) = match self.read(argv) {
-            Ok(Request::List(narrow)) => return self.listing(cwd, hold, false, narrow).await,
-            Ok(Request::Resources(narrow)) => return self.resources(cwd, narrow).await,
-            Ok(Request::Read(address)) => return self.read_resource(cwd, address).await,
+            Ok(Request::List(narrow)) => return self.listing(hold, false, narrow).await,
+            Ok(Request::Resources(narrow)) => return self.resources(narrow).await,
+            Ok(Request::Read(address)) => return self.read_resource(address).await,
             Ok(Request::Tool { name, arguments }) => (name, arguments),
             Err(error) => return Outcome::failed(&error),
         };
-        let (tools, checked_on) = match self.tools(cwd, hold.is_some()).await {
+        let (tools, checked_on) = match self.tools(hold.is_some()).await {
             Ok(tools) => tools,
             Err(error) => return Outcome::failed(&error),
         };
@@ -340,7 +341,7 @@ impl McpCommand {
         };
         let called = match checked_on {
             Some(connection) => self.server.call_checked(connection, name, arguments).await,
-            None => self.server.call(cwd, name, arguments).await,
+            None => self.server.call(name, arguments).await,
         };
         match called {
             Ok(result) => {
@@ -366,19 +367,11 @@ impl Command for McpCommand {
     fn spec(&self) -> CommandSpec {
         let def = &self.server.entry().def;
         let name = def.command_name();
+        let summary = def.summary();
         let help = format!(
-            "{summary}\n\n\
-             Usage:\n  \
-             {name}                            list the server's tools\n  \
-             {name} --all                      list every tool\n  \
-             {name} --grep <pattern>           list tools whose name or description matches\n  \
-             {name} --resources                list what can be read, with --grep and --all too\n  \
-             {name} --read <address>           read one resource\n  \
-             {name} <tool> --help              show a tool's description and input schema\n  \
-             {name} <tool> --json '<object>'   call a tool with a JSON object\n  \
-             {name} <tool> --json -            call a tool with a JSON object from stdin\n  \
-             {name} <tool> --<property> <value>  call a tool with scalar properties\n",
-            summary = def.summary(),
+            "{summary}\n\nUsage:\n  {name} {:27}  list the server's tools\n{}",
+            "",
+            render::usage(&name)
         );
         CommandSpec::new(name, def.summary(), help)
     }
@@ -403,10 +396,10 @@ impl Command for McpCommand {
             Ok(_) => return CommandEffect::Session,
             Err(_) => return CommandEffect::Acts,
         };
-        let Some(cwd) = self.connections.known_cwd() else {
+        if !self.connections.knows_cwd() {
             return CommandEffect::Acts;
-        };
-        let Ok((tools, _)) = self.server.current_tools(&cwd).await else {
+        }
+        let Ok((tools, _)) = self.server.current_tools().await else {
             return CommandEffect::Acts;
         };
         match tools.iter().find(|tool| tool.name == name).map(unfit) {
@@ -420,19 +413,57 @@ impl Command for McpCommand {
         true
     }
 
+    async fn preview(&self, argv: &[String], stdin: &[u8]) -> Result<Option<CommandPreview>> {
+        let told =
+            |error: &McpError| Error::Invalid(format!("{}: {}", error.problem(), error.hint()));
+        let request = self.read(argv).map_err(|error| told(&error))?;
+        let Request::Tool {
+            name,
+            arguments: Some(arguments),
+        } = request
+        else {
+            return Ok(None);
+        };
+        if !self.connections.knows_cwd() {
+            return Ok(None);
+        }
+        let tools = self.server.tools().await.map_err(|error| told(&error))?;
+        let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
+            let server = self.server.name();
+            return Err(Error::Invalid(format!(
+                "{name} is not a tool of the {server} server"
+            )));
+        };
+        let stdin = (!stdin.is_empty()).then_some(stdin);
+        let arguments = args::parse(&tool.input_schema, arguments, stdin);
+        let arguments = arguments.map_err(|error| told(&error))?;
+        let question = format!(
+            "Send this change through the {} MCP server?",
+            self.server.name()
+        );
+        let about = self.reads.about(name, &arguments);
+        Ok(Some(CommandPreview::new(question, about)))
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         self.connections
             .elicitation()
             .attach(invocation.session.clone());
-        let cwd = self.connections.cwd_or(&invocation.cwd);
-        let outcome = self
-            .run(
-                &invocation.argv,
-                invocation.stdin.as_deref(),
-                &cwd,
-                self.hold(&invocation).as_ref(),
-            )
-            .await;
+        self.connections.called_from(&invocation.cwd);
+        let hold = self.hold(&invocation);
+        let stdin = invocation.stdin.as_deref();
+        let run = self.run(&invocation.argv, stdin, hold.as_ref());
+        let outcome = tokio::select! {
+            outcome = run => outcome,
+            () = invocation.cancel.cancelled() => {
+                self.server.abandoned().await;
+                return Err(Error::Other("the call was cancelled".to_owned()));
+            }
+        };
+        let session = invocation.session.as_ref();
+        if outcome.exit_code == 0 && session.is_some_and(|it| it.only_command().is_some()) {
+            self.reads.note(&invocation.argv, &outcome.stdout);
+        }
         write(io.stdout(), &outcome.stdout).await?;
         write(io.stderr(), &outcome.stderr).await?;
         Ok(outcome.exit_code)
@@ -443,10 +474,9 @@ impl Command for McpCommand {
         self.connections
             .elicitation()
             .attach(invocation.session.clone());
-        let cwd = self.connections.cwd_or(&invocation.cwd);
+        self.connections.called_from(&invocation.cwd);
         let outcome = self
             .listing(
-                &cwd,
                 self.hold(&invocation).as_ref(),
                 true,
                 render::Narrow::default(),

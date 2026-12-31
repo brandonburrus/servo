@@ -9,12 +9,13 @@ pub(crate) mod deleting;
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use servo_agent_core::{
     AgentWork, LinePlace, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig,
     Shell, ShellCall, ShellSettings, Standing, load_permissions_config, load_sandbox_config,
 };
+use servo_agent_plugin_worktree::git::include::Included;
 use servo_agent_plugin_worktree::git::take::{Changes, Since};
 use servo_agent_plugin_worktree::git::turns::{self, Snapshot};
 use servo_agent_plugin_worktree::git::{Checkout, agent};
@@ -31,7 +32,7 @@ use crate::args::Fail;
 use crate::bare_hooks::BareHooks;
 use crate::blocking::block_on;
 use crate::child::ChildSessions;
-use crate::forks::make_below;
+use crate::forks::{Links, place_in_worktree};
 use crate::sandbox::{self, SandboxPaths};
 use crate::verbs::Load;
 use crate::worktree::{Worktrees, refused};
@@ -60,6 +61,43 @@ const REFS: [&str; 6] = [
     "packed-refs.new",
     "reftable",
 ];
+
+/// The worktree of an agent, ready to work in.
+#[derive(Debug)]
+pub(super) struct Opened {
+    pub(super) path: PathBuf,
+    /// Whether it had to be made.
+    pub(super) made: bool,
+    /// What could not be copied to it.
+    pub(super) problems: Vec<String>,
+}
+
+/// A worktree that was made for an agent, a fork, or a session that moves.
+#[derive(Debug)]
+pub(crate) struct Filled {
+    pub(crate) path: PathBuf,
+    /// Why it is not trusted, when its source is.
+    pub(crate) untrusted: Option<String>,
+    /// The files that git ignores and that it got all the same.
+    pub(crate) included: Included,
+}
+
+impl Filled {
+    /// What a person who asked for it is told besides.
+    pub(crate) fn notes(&self) -> Vec<String> {
+        let root = self.path.display();
+        let untrusted = self.untrusted.iter().map(|why| {
+            format!(
+                "Its worktree is not trusted: {why}. To trust it as it is, run servo trust \
+                 grant in {root}."
+            )
+        });
+        let problems = self.included.problems.iter();
+        untrusted
+            .chain(problems.map(|problem| format!("{problem}.")))
+            .collect()
+    }
+}
 
 /// What working on the worktree of an agent or a fork takes.
 pub(crate) struct Ground {
@@ -395,28 +433,35 @@ impl Ground {
         Ok((started.worktree, notes))
     }
 
-    /// The worktree of an agent, made on its branch when it is not there. The flag says
-    /// whether it was made.
-    fn open(&self, held: &AgentWorktree) -> Result<(PathBuf, bool), Fail> {
+    /// The worktree of an agent, made on its branch when it is not there.
+    fn open(&self, held: &AgentWorktree) -> Result<Opened, Fail> {
         let root = self.worktrees.root()?;
         let tree = agent::Tree::find(held, Some(&root))
             .map_err(refused)?
             .ok_or_else(|| gone(&held.source))?;
         if let Some(path) = tree.path() {
-            return Ok((path.to_path_buf(), false));
+            return Ok(Opened {
+                path: path.to_path_buf(),
+                made: false,
+                problems: Vec::new(),
+            });
         }
-        self.make(&tree, held, None).map(|(path, _)| (path, true))
+        let made = self.make(&tree, held, None)?;
+        Ok(Opened {
+            path: made.path,
+            made: true,
+            problems: made.included.problems,
+        })
     }
 
-    /// Make the worktree `tree` found no files of, and say why it is not trusted when its
-    /// source is. What its source had not committed since `loose` is not committed there
-    /// either, when that is given.
+    /// Make the worktree `tree` found no files of. What its source had not committed since
+    /// `loose` is not committed there either, when that is given.
     fn make(
         &self,
         tree: &agent::Tree<'_>,
         held: &AgentWorktree,
         loose: Option<&str>,
-    ) -> Result<(PathBuf, Option<String>), Fail> {
+    ) -> Result<Filled, Fail> {
         let refs = self.refs(Path::new(&held.source))?;
         let path = tree.attach(&|line| refs.run(line)).map_err(refused)?;
         let ready = self
@@ -438,10 +483,20 @@ impl Ground {
                 let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
                 tree.steady(&path, &unread, &run).map_err(refused)
             })
-            .and_then(|()| self.worktrees.settle_trust(Path::new(&held.source), &path))
-            .and_then(|why| tree.settle(&path).map(|()| why).map_err(refused));
+            .and_then(|()| self.include(Path::new(&held.source), &path))
+            .and_then(|included| {
+                let untrusted = self
+                    .worktrees
+                    .settle_trust(Path::new(&held.source), &path)?;
+                tree.settle(&path).map_err(refused)?;
+                Ok((untrusted, included))
+            });
         match ready {
-            Ok(why) => Ok((path, why)),
+            Ok((untrusted, included)) => Ok(Filled {
+                path,
+                untrusted,
+                included,
+            }),
             Err(fail) => {
                 // One that stays is marked as unfinished, and goes the next time.
                 let _ = tree.take_down(&path);
@@ -450,15 +505,34 @@ impl Ground {
         }
     }
 
+    /// Copy to the new worktree at `path` what `.worktreeinclude` names, less what the
+    /// session these are made for may not read.
+    fn include(&self, source: &Path, path: &Path) -> Result<Included, Fail> {
+        let Some(main) = Checkout::detect(source).and_then(|checkout| checkout.main()) else {
+            return Ok(Included::default());
+        };
+        let unread = self.unread(&main)?;
+        let denied = app::read_denied(
+            &self.env.iter().cloned().collect(),
+            self.paths.servo_home.as_deref(),
+            self.paths.user_config.as_deref(),
+            &self.sandbox.read_deny,
+        );
+        let denied: Vec<PathBuf> = denied.iter().map(|path| resolve_links(path)).collect();
+        Ok(self.worktrees.include(source, path, &|file| {
+            unread.iter().any(|files| files.is_match(file))
+                || denied.iter().any(|denied| file.starts_with(denied))
+        }))
+    }
+
     /// Make the worktree of the fork `session` of a session that works in `cwd`, with its
-    /// files as they are now, and say why it is not trusted when its source is. Nothing of
-    /// it stays when this fails.
+    /// files as they are now. Nothing of it stays when this fails.
     pub(crate) fn fork(
         &self,
         cwd: &Path,
         session: &SessionId,
         files: Option<&Snapshot>,
-    ) -> Result<(AgentWorktree, PathBuf, Option<String>), Fail> {
+    ) -> Result<(AgentWorktree, Filled), Fail> {
         let root = self.worktrees.root()?;
         let owner = agent::Owner::Fork(self.worktrees.prefix(), files);
         let held = self.begin(cwd, cwd, owner, session)?.worktree;
@@ -467,7 +541,7 @@ impl Ground {
             .and_then(|tree| tree.ok_or_else(|| gone(&held.source)))
             .and_then(|tree| self.make(&tree, &held, None));
         match made {
-            Ok((path, why)) => Ok((held, path, why)),
+            Ok(made) => Ok((held, made)),
             Err(fail) => {
                 self.unfork(&held, session);
                 Err(fail)
@@ -482,7 +556,7 @@ impl Ground {
         &self,
         cwd: &Path,
         key: &SessionId,
-    ) -> Result<(AgentWorktree, PathBuf, Option<String>), Fail> {
+    ) -> Result<(AgentWorktree, Filled), Fail> {
         let root = self.worktrees.root()?;
         let owner = agent::Owner::Fork(self.worktrees.prefix(), None);
         let held = self.begin(cwd, cwd, owner, key)?.worktree;
@@ -496,7 +570,7 @@ impl Ground {
                 Ok(made)
             });
         match made {
-            Ok((path, why)) => Ok((held, path, why)),
+            Ok(made) => Ok((held, made)),
             Err(fail) => {
                 self.unfork(&held, key);
                 Err(fail)
@@ -695,15 +769,17 @@ impl Ground {
             .unwrap_or_default()
     }
 
-    /// Say what an agent left, and remove what is no longer needed. `unmade` is an agent
-    /// whose worktree could not be made.
-    fn end(&self, held: &AgentWorktree, retire: bool, unmade: bool) -> AgentWork {
+    /// Say what an agent left, and remove what is no longer needed.
+    fn end(&self, held: &AgentWorktree, retire: bool) -> AgentWork {
         let root = self.worktrees.root().ok();
         let end = || {
             let Some(tree) = agent::Tree::find(held, root.as_deref())? else {
                 return Ok(agent::Left::default());
             };
             let path = tree.path().map(Path::to_path_buf);
+            // Where a branch that holds changes has no worktree, none could be made. One that
+            // is over has neither.
+            let unmade = path.is_none() && held.base.is_some();
             // Resolved while the worktree is still there: a directory that is gone has
             // no trust identity.
             let trusted = path
@@ -831,17 +907,8 @@ pub(super) fn same_folder(dir: &Path, source: &Path, root: &Path) -> Result<Path
             .and_then(|checkout| dir.strip_prefix(checkout.root).ok().map(Path::to_path_buf))
             .ok_or_else(refused)?,
     };
-    if below.as_os_str().is_empty() {
-        return Ok(root.to_path_buf());
-    }
-    let folder = root.join(&below);
-    make_below(&folder, root);
     // A link there could lead anywhere, the top of the worktree included.
-    let expected = root.canonicalize().map_err(|_| refused())?.join(&below);
-    match folder.canonicalize() {
-        Ok(real) if real == expected && real.is_dir() => Ok(real),
-        _ => Err(refused()),
-    }
+    place_in_worktree(&below, root, Links::Refused).ok_or_else(refused)
 }
 
 /// Where git keeps what it writes about the checkout of `branch` at `path`. The
@@ -886,10 +953,17 @@ fn gone(source: &str) -> Fail {
 }
 
 impl ChildSessions {
-    /// What working on a worktree of the checkout at `source` takes.
-    fn ground(&self, source: &Path) -> Result<Ground, Fail> {
+    /// Do `work` with what working on a worktree of the checkout at `source` takes. That is
+    /// read from the disk each time, as it is then, and git takes long, so both are done
+    /// where a wait is no harm.
+    async fn on<T: Send + 'static>(
+        &self,
+        source: impl AsRef<Path>,
+        work: impl FnOnce(Ground) -> Result<T, Fail> + Send + 'static,
+    ) -> Result<T, Fail> {
         let bounds = (self.run_sandbox(), Arc::clone(&self.permissions));
-        Ground::of(source, &self.overrides, Some(bounds))
+        let (source, overrides) = (source.as_ref().to_path_buf(), self.overrides.clone());
+        blocking(move || work(Ground::of(&source, &overrides, Some(bounds))?)).await
     }
 
     /// Make what an agent with a worktree of its own starts from.
@@ -900,16 +974,14 @@ impl ChildSessions {
         label: Option<String>,
         session: &SessionId,
     ) -> Result<(Option<AgentWorktree>, Vec<String>), Fail> {
-        let ground = self.ground(source)?;
-        let (source, parent_cwd) = (source.to_path_buf(), parent_cwd.to_path_buf());
+        let (from, parent_cwd) = (source.to_path_buf(), parent_cwd.to_path_buf());
         let session = session.clone();
-        let (mut made, notes) = blocking(move || {
-            let (worktree, notes) =
-                ground.start(&source, &parent_cwd, label.as_deref(), &session)?;
+        let started = self.on(source, move |ground| {
+            let (worktree, notes) = ground.start(&from, &parent_cwd, label.as_deref(), &session)?;
             let worktree = Some(worktree);
             Ok((Unclaimed { ground, worktree }, notes))
-        })
-        .await?;
+        });
+        let (mut made, notes) = started.await?;
         Ok((made.worktree.take(), notes))
     }
 
@@ -924,8 +996,8 @@ impl ChildSessions {
         let (made, notes) = self.start_worktree(cwd, cwd, label, session).await?;
         let held = made.ok_or_else(|| gone(&cwd.display().to_string()))?;
         let held = held.with_shared(true);
-        let opened = self.open_worktree(&held).await.and_then(|(root, _)| {
-            let dir = same_folder(cwd, Path::new(&held.source), &root)?;
+        let opened = self.open_worktree(&held).await.and_then(|opened| {
+            let dir = same_folder(cwd, Path::new(&held.source), &opened.path)?;
             Ok(SharedWorktree::new(held.clone(), dir, notes))
         });
         if opened.is_err() {
@@ -942,37 +1014,31 @@ impl ChildSessions {
         cwd: &Path,
         session_dir: Option<PathBuf>,
     ) -> Result<LinePlace, Fail> {
-        let (root, _) = self.open_worktree(held).await?;
-        let dir = same_folder(cwd, Path::new(&held.source), &root)?;
-        let ground = self.ground(Path::new(&held.source))?;
-        let rules = self.permissions.agent_file_rules(&dir).map_err(unguarded)?;
-        let paths = SandboxPaths {
-            cwd: dir.clone(),
-            ..ground.paths.clone()
-        };
-        let context = sandbox::context(&ground.sandbox, &paths)
-            .with_session_dir(session_dir)
-            .with_audit(Some(Arc::new(Unheard)))
-            .with_file_rules(rules);
-        let executor = app::create_executor(&ground.plugins, &ground.sandbox.mode, &context)?;
-        Ok(LinePlace { dir, executor })
+        let (worktree, cwd) = (held.clone(), cwd.to_path_buf());
+        let permissions = Arc::clone(&self.permissions);
+        self.on(&held.source, move |ground| {
+            let root = ground.open(&worktree)?.path;
+            let dir = same_folder(&cwd, Path::new(&worktree.source), &root)?;
+            let rules = permissions.agent_file_rules(&dir).map_err(unguarded)?;
+            let paths = SandboxPaths {
+                cwd: dir.clone(),
+                ..ground.paths.clone()
+            };
+            let context = sandbox::context(&ground.sandbox, &paths)
+                .with_session_dir(session_dir)
+                .with_audit(Some(Arc::new(Unheard)))
+                .with_file_rules(rules);
+            let executor = app::create_executor(&ground.plugins, &ground.sandbox.mode, &context)?;
+            Ok(LinePlace { dir, executor })
+        })
+        .await
     }
 
-    /// The directory of an agent's worktree, and whether it had to be made.
-    pub(super) async fn open_worktree(
-        &self,
-        held: &AgentWorktree,
-    ) -> Result<(PathBuf, bool), Fail> {
-        let ground = self.ground(Path::new(&held.source))?;
+    /// The directory of an agent's worktree.
+    pub(super) async fn open_worktree(&self, held: &AgentWorktree) -> Result<Opened, Fail> {
         let worktree = held.clone();
-        let opened = blocking(move || ground.open(&worktree)).await;
-        let mut unmade = self.unmade.lock().unwrap_or_else(PoisonError::into_inner);
-        if opened.is_err() && held.base.is_some() {
-            unmade.insert(held.branch.clone());
-        } else {
-            unmade.remove(&held.branch);
-        }
-        opened
+        self.on(&held.source, move |ground| ground.open(&worktree))
+            .await
     }
 
     /// Settle the worktree of an agent that ended, or of one whose parent's session is
@@ -988,16 +1054,12 @@ impl ChildSessions {
                 held.source, held.branch
             ));
         }
-        let unmade = self
-            .unmade
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&held.branch);
         let worktree = held.clone();
-        let ended = match self.ground(Path::new(&held.source)) {
-            Ok(ground) => blocking(move || Ok(ground.end(&worktree, retire, unmade))).await,
-            Err(fail) => Err(fail),
-        };
+        let ended = self.on(
+            &held.source,
+            move |ground| Ok(ground.end(&worktree, retire)),
+        );
+        let ended = ended.await;
         ended.unwrap_or_else(|_| {
             said(format!(
                 "Its worktree on branch {} was left as it is, because Servo's config could \
@@ -1009,26 +1071,22 @@ impl ChildSessions {
 
     /// The files that an agent has not committed in its worktree.
     pub(crate) async fn uncommitted_files(&self, held: &AgentWorktree) -> Vec<String> {
-        let Ok(ground) = self.ground(Path::new(&held.source)) else {
-            return Vec::new();
-        };
         let worktree = held.clone();
-        blocking(move || Ok(ground.uncommitted(&worktree)))
-            .await
-            .unwrap_or_default()
+        let files = self.on(
+            &held.source,
+            move |ground| Ok(ground.uncommitted(&worktree)),
+        );
+        files.await.unwrap_or_default()
     }
 
     /// Take back what [`start_worktree`](Self::start_worktree) made.
     pub(crate) async fn forget_worktree(&self, held: &AgentWorktree) {
-        let Ok(ground) = self.ground(Path::new(&held.source)) else {
-            return;
-        };
         let worktree = held.clone();
-        let _ = blocking(move || {
+        let forgotten = self.on(&held.source, move |ground| {
             ground.forget(&worktree);
             Ok(())
-        })
-        .await;
+        });
+        let _ = forgotten.await;
     }
 }
 

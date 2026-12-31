@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use servo_agent_sdk::helpers::files::{FileId, open_pinned};
+
 use super::MESSAGE_LIMIT;
 
 /// The most one file may be, in bytes. A mention is for a file read in full, and a
@@ -142,10 +144,9 @@ pub(super) fn allowed(
 /// The text of the file at `canonical`, opened once and at most `most` bytes of it.
 pub(super) fn read(canonical: &Path, most: u64) -> Result<(std::fs::Metadata, String), Refused> {
     use std::io::Read;
-    #[cfg(unix)]
-    let mut file = pinned(canonical).map_err(|_| Refused::Changed)?;
-    #[cfg(not(unix))]
-    let mut file = std::fs::File::open(canonical).map_err(|_| Refused::Changed)?;
+    // Each folder on the way is held open while the next is looked up in it, so what is read
+    // is the file under the folders that were checked, whatever is renamed above it meanwhile.
+    let mut file = open_pinned(canonical, |_| Ok(())).map_err(|_| Refused::Changed)?;
     let meta = file.metadata().map_err(|_| Refused::Missing)?;
     if meta.is_dir() {
         return Err(Refused::Directory);
@@ -172,59 +173,7 @@ pub(super) fn read(canonical: &Path, most: u64) -> Result<(std::fs::Metadata, St
     Ok((meta, body))
 }
 
-/// Open `canonical` one directory at a time, from the root, each through the one
-/// before it and none by following a link.
-///
-/// The path was resolved a moment ago, so there is no link in it: one now is a swap,
-/// and the walk refuses it where it stands. Opening the whole path by name would
-/// follow a link in a directory above the file, and `O_NOFOLLOW` on the last name
-/// does not look at those. Holding each directory open as the next is looked up in
-/// it is what makes the file that is read the one under the directories that were
-/// checked, whatever is renamed above them meanwhile. Not waiting for a writer: a
-/// pipe would otherwise hold the turn until somebody opened the other end.
-#[cfg(unix)]
-fn pinned(canonical: &Path) -> std::io::Result<std::fs::File> {
-    use nix::fcntl::{OFlag, open, openat};
-    use nix::sys::stat::Mode;
-    use std::path::Component;
-
-    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
-    let mut names = canonical.components().peekable();
-    if names.next() != Some(Component::RootDir) {
-        return Err(refused());
-    }
-    let mut held = open(
-        "/",
-        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
-        Mode::empty(),
-    )?;
-    while let Some(component) = names.next() {
-        let Component::Normal(name) = component else {
-            return Err(refused());
-        };
-        let last = names.peek().is_none();
-        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        let flags = match last {
-            true => flags | OFlag::O_NONBLOCK,
-            false => flags | OFlag::O_DIRECTORY,
-        };
-        let opened = openat(&held, name, flags, Mode::empty())?;
-        if last {
-            return Ok(std::fs::File::from(opened));
-        }
-        held = opened;
-    }
-    Err(refused())
-}
-
 /// Whether the file at `path` is the one `opened` was taken from.
-#[cfg(unix)]
 pub(super) fn same_file(opened: &std::fs::Metadata, path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).is_ok_and(|now| now.dev() == opened.dev() && now.ino() == opened.ino())
-}
-
-#[cfg(not(unix))]
-pub(super) fn same_file(_opened: &std::fs::Metadata, path: &Path) -> bool {
-    path.is_file()
+    std::fs::metadata(path).is_ok_and(|now| FileId::of(&now) == FileId::of(opened))
 }

@@ -44,11 +44,10 @@ reason `stopped` and the plugin, the reason, and what the stop was for in
 {"seq":9,"ts":"2026-12-18T10:03:41.120Z","type":"turn.finished","turn_id":"turn_1","reason":"stopped","stopped_by":{"plugin":"budgeting","reason":"budget reached: 2 of 2 requests","kind":"limit","hint":"raise or remove the limit under `budgeting.limits` in your config, then resume the session with `servo run -r`"}}
 ```
 
-The hook timeout is the host default, which `budgeting.hook_timeout_s` changes.
-The first hook of a session reads the session's log in one blocking call that
-never yields, so no timeout can interrupt it, and it holds the runtime until the
-read is done: about half a second for a 150 MB log in a release build, once per
-session and again after each `/reload`.
+The hooks get 120 seconds, which `budgeting.hook_timeout_s` changes.
+The first hook of a session reads the session's log and the logs of the sessions
+below it, once per session and again after each `/reload`. For one 150 MB log in a
+release build that takes about half a second.
 
 When registered, the budgeting hooks at `TurnStart` and `ModelRequest` are
 gating hooks and fail closed: if one fails or times out, the hook stays active,
@@ -253,8 +252,8 @@ It reads only these records and ignores the rest, including record types a newer
   even when it would parse.
 - A fork's copied records, up to the `seq` its `session.created` names, are
   skipped, so a session's totals are the requests it sent.
-- A `model.side_request` with the purpose `review`, `title`, or `btw` adds its tokens and
-  cost and is not counted as a request.
+- A `model.side_request` with the purpose `review`, `title`, `btw`, or `handoff` adds its
+  tokens and cost and is not counted as a request.
 - Retries of one round are one request. A `model.unfinished` adds the estimated tokens and
   cost of a try that was cut off, and no request. A round that the provider refused counts as
   a request with no tokens.

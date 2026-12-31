@@ -54,6 +54,7 @@ impl Pair {
             let said = CommittedPayload::UserMessage {
                 keyed: Vec::new(),
                 typed: None,
+                drafted: false,
                 msg_id: MsgId::from(format!("msg_{turn}")),
                 content: vec![ContentPart::Text {
                     text: "é\n".repeat(size / 4),
@@ -181,4 +182,41 @@ async fn a_reader_that_fell_far_behind_is_given_the_old_events() {
             }
         }
     }
+}
+
+/// A page of a stored log is cut by what each record says of itself, and one of a running
+/// session by the events.
+#[test]
+fn a_page_can_start_at_the_same_events_in_a_log() {
+    let mut steered = serde_json::json!({"type": "user.message", "msg_id": "msg_1",
+        "content": [], "steered": true});
+    let mut events = crate::observation::every_event();
+    events.push(steered.clone());
+    steered["type"] = "outside.message".into();
+    steered["from"] = "a chat".into();
+    events.push(steered);
+    let mut again = events
+        .iter()
+        .find(|event| event["type"] == "model.request")
+        .expect("a request")
+        .clone();
+    again["attempt"] = 2.into();
+    events.push(again);
+
+    let home = tempfile::tempdir().expect("temp");
+    let path = home.path().join(EVENTS_FILE);
+    let mut lines = String::new();
+    let mut expected = Vec::new();
+    for (seq, mut event) in (1..).zip(events) {
+        let payload: CommittedPayload = serde_json::from_value(event.clone()).expect("a payload");
+        expected.push(Starts::of(&EventPayload::from(payload)));
+        event["seq"] = seq.into();
+        event["ts"] = "2026-12-31T10:00:00.000Z".into();
+        lines.push_str(&format!("{event}\n"));
+    }
+    std::fs::write(&path, lines).expect("a log");
+
+    let history = History::of_log(&path).expect("it is read");
+    let found: Vec<Starts> = (0..history.len()).map(|at| history.starts(at)).collect();
+    assert_eq!(found, expected);
 }

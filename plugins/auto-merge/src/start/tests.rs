@@ -188,10 +188,13 @@ async fn one_can_be_opened_in_a_later_turn_and_another_only_after_a_yes() {
     let refused = open(&world, &track).await.expect_err("refused");
     assert!(refused.contains("is the default branch"), "{refused}");
     track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
+    world.heard.take();
+    world.step().await;
     assert_eq!(
         world.heard.take(),
-        "No pull request is open yet. Auto-Merge starts once the model opens it"
+        "No pull request is open yet. Auto-Merge starts once there is one"
     );
+    assert!(!world.is_held(), "nothing is left to look for");
     world.commit("retry", ".github/ci.yml", "on: push\n", "B");
     world.gh_says("echo '{\"number\":330}'");
     let idle = open(&world, &track).await.expect_err("refused");
@@ -221,7 +224,136 @@ async fn one_can_be_opened_in_a_later_turn_and_another_only_after_a_yes() {
     world.gh_says("echo '{\"number\":331}'");
     open(&world, &track).await.expect("opened");
     assert_eq!(world.questions()[1].look.warning, None);
-    assert!(track.state().kept.followed.contains_key(&331));
+    let kept = track.state().kept.clone();
+    assert!(!kept.followed.contains_key(&331), "nobody turned it on");
+    let heard = world.heard.all();
+    assert!(heard.contains(". /auto-merge 331 tracks it"), "{heard}");
+}
+
+/// The model pushes and opens `number` by itself, from a checkout that Servo doesn't look at.
+fn opens(world: &World, number: u64, change: impl FnOnce(&mut crate::testing::Fake)) {
+    world.opened(number, "retry");
+    git(&world.project, &["checkout", "--quiet", "main"]);
+    world.on_github(number, change);
+}
+
+#[tokio::test]
+async fn one_that_the_model_opens_in_its_own_way_is_followed_when_the_turn_ends() {
+    let world = World::new();
+    let track = asked(&world).await;
+    opens(&world, 330, |_| {});
+    track.printed("As in https://github.com/you/shop/pull/99999, which is none");
+    track.printed("Creating it\nhttps://github.com/You/shop/pull/330\n");
+    world.step().await;
+    assert!(track.state().kept.followed.is_empty(), "its turn runs");
+    track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
+    assert!(world.is_held(), "it stays until it has looked");
+    world.step().await;
+    let kept = track.state().kept.clone();
+    assert_eq!(kept.followed[&330].settings, Settings::NOTHING);
+    assert!(kept.followed[&330].doubts.is_empty());
+    let heard = world.heard.all();
+    assert!(heard.contains("Opened #330 Change retry"), "{heard}");
+    assert!(heard.contains("Auto-Merge is on for #330"), "{heard}");
+    assert!(!heard.contains("No pull request is open yet"), "{heard}");
+    assert!(track.state().opening.is_none());
+}
+
+#[tokio::test]
+async fn one_on_a_branch_of_the_session_needs_no_address() {
+    let world = World::new();
+    let track = asked(&world).await;
+    world.commit("retry", ".github/ci.yml", "on: push\n", "B");
+    world.publish("retry");
+    track.on_branch(&world.project);
+    let fake = crate::testing::Fake::new(330, "retry");
+    world.hall.pulls.lock().unwrap().push(fake);
+    track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
+    world.step().await;
+    let doubts = track.state().kept.followed[&330].doubts.clone();
+    assert!(
+        doubts.iter().any(|says| says.contains(".github/ci.yml")),
+        "{doubts:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_address_that_a_command_printed_makes_no_other_one_the_sessions() {
+    let old = |fake: &mut crate::testing::Fake| fake.created = jiff::Timestamp::UNIX_EPOCH;
+    let theirs = |fake: &mut crate::testing::Fake| fake.by = "sam".to_owned();
+    let forked = |fake: &mut crate::testing::Fake| fake.forked = true;
+    let merged = |fake: &mut crate::testing::Fake| fake.state = "MERGED";
+    let changes: [fn(&mut crate::testing::Fake); 4] = [old, theirs, forked, merged];
+    for change in changes {
+        let world = World::new();
+        let track = asked(&world).await;
+        opens(&world, 330, change);
+        track.printed("https://github.com/you/shop/pull/330");
+        track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
+        world.step().await;
+        let state = track.state();
+        assert!(state.kept.followed.is_empty() && state.kept.numbers.is_empty());
+        assert!(state.pulls.is_empty() && state.opening.is_some());
+        drop(state);
+        let heard = world.heard.all();
+        assert!(heard.contains("No pull request is open yet"), "{heard}");
+    }
+}
+
+#[tokio::test]
+async fn one_that_the_owner_has_to_agree_to_is_only_offered() {
+    let set = |fake: &mut crate::testing::Fake| fake.set_to_merge = true;
+    let others = |fake: &mut crate::testing::Fake| {
+        fake.others.push(("Add retry".to_owned(), "sam".to_owned()));
+    };
+    let changes: [fn(&mut crate::testing::Fake); 2] = [set, others];
+    for change in changes {
+        let world = World::new();
+        let track = asked(&world).await;
+        opens(&world, 330, change);
+        track.printed("https://github.com/you/shop/pull/330");
+        track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
+        world.step().await;
+        assert!(track.state().kept.followed.is_empty());
+        let heard = world.heard.all();
+        assert!(heard.contains("/auto-merge 330 tracks it"), "{heard}");
+    }
+}
+
+#[tokio::test]
+async fn only_addresses_of_this_repository_count_and_only_while_one_is_asked_for() {
+    let world = World::new();
+    let track = asked(&world).await;
+    track.printed(
+        "https://github.com/you/shop/pull/12/files https://github.com/me/shop/pull/13 \
+         https://github.com/you/shop/pull/ https://github.com/you/shop/pull/x",
+    );
+    let named = track.state().opening.as_ref().expect("asked").named.clone();
+    assert_eq!(named, std::collections::BTreeSet::from([12]));
+    track.state().opening = None;
+    track.printed("https://github.com/you/shop/pull/14");
+    assert!(track.state().opening.is_none());
+}
+
+#[tokio::test]
+async fn the_owner_hears_when_github_cannot_say_whether_there_is_one() {
+    let world = World::new();
+    let track = asked(&world).await;
+    track.turn_ended(&TurnId::from("own_1"), TurnReason::Completed);
+    *world.hall.down.lock().unwrap() = Some(servo_agent_sdk::GitHubProblem::RateLimit);
+    world.step().await;
+    world.step().await;
+    let heard = world.heard.all();
+    let says = "couldn't look for the new pull request";
+    assert_eq!(heard.matches(says).count(), 1, "{heard}");
+    assert!(!world.is_held());
+    // It is still followed once it is found.
+    *world.hall.down.lock().unwrap() = None;
+    opens(&world, 330, |_| {});
+    track.on_branch(&world.project);
+    track.printed("https://github.com/you/shop/pull/330");
+    world.step().await;
+    assert!(track.state().kept.followed.contains_key(&330));
 }
 
 #[tokio::test]
@@ -242,4 +374,23 @@ async fn one_that_the_owner_only_wants_opened_is_not_followed() {
     let state = track.state();
     assert!(state.opening.is_none() && state.kept.followed.is_empty());
     assert!(state.kept.numbers.contains(&330));
+}
+
+#[tokio::test]
+async fn one_that_was_worked_on_in_another_folder_is_the_sessions() {
+    let world = World::new();
+    world.opened(330, "elsewhere");
+    git(&world.project, &["checkout", "--quiet", "main"]);
+    let track = world.track().await;
+    track.on_branch(&world.project);
+    track.look().await.expect("GitHub answers");
+    assert!(!track.state().pulls.contains_key(&330));
+    world
+        .hall
+        .worked
+        .lock()
+        .unwrap()
+        .push("elsewhere".to_owned());
+    track.look().await.expect("GitHub answers");
+    assert!(track.state().pulls.contains_key(&330));
 }

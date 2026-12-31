@@ -32,9 +32,14 @@ palette = ["plugin"]
 # Model pricing tables and cost arithmetic.
 pricing = ["plugin"]
 # The host-process executor, which uses Unix pipes and process signals.
-process = ["plugin", "dep:nix", "tokio/process", "tokio/net"]
+process = ["plugin", "helpers", "tokio/process", "tokio/net"]
 # Reading a file without following a link to it.
-files = ["dep:nix", "nix/fs"]
+files = ["helpers"]
+# What Servo does itself with files, other programs and git, for core and the plugins
+# alike. No part of the plugin contract.
+helpers = ["plugin", "dep:nix", "nix/fs"]
+# The YAML at the top of a file, as one of the helpers.
+front-matter = ["helpers", "dep:serde-saphyr"]
 # Derives JSON Schema for the protocol wire types. Off by default so plugins do
 # not pay for schemars; the contract snapshot test enables it, and so does a
 # plugin's `schema` feature, for `settings_schema`.
@@ -50,6 +55,7 @@ futures = { workspace = true, optional = true }
 memchr.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde-saphyr = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["io-util", "time", "sync", "signal", "rt"] }
@@ -57,7 +63,7 @@ tokio-util = { workspace = true, optional = true, features = ["rt"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-nix = { workspace = true, optional = true, features = ["signal", "process"] }
+nix = { workspace = true, optional = true, features = ["signal", "process", "time"] }
 
 [dev-dependencies]
 insta.workspace = true

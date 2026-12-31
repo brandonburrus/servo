@@ -8,7 +8,9 @@ mod process;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    CommandHook, HookSources, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
+};
 
 use config::Settings;
 use hook::ConfiguredHandler;
@@ -22,6 +24,15 @@ const NARROW_RULES: &[NarrowRule] = &[NarrowRule::user_only(config::OUTSIDE)];
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(Hooks)
+}
+
+/// What the config's handlers run.
+struct Programs(Vec<CommandHook>);
+
+impl HookSources for Programs {
+    fn find(&self) -> Vec<CommandHook> {
+        self.0.clone()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -42,6 +53,7 @@ impl Plugin for Hooks {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         let secrets = config.host().secrets();
+        registry.service::<dyn HookSources>(Arc::new(Programs(settings.programs())));
         for (index, entry) in settings.handlers.into_iter().enumerate() {
             registry.hook_configured(Arc::new(ConfiguredHandler::new(
                 index,

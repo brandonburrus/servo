@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::protocol::{AutoMergeFacts, CommandFacts, CommandNews, WhoMerges};
 use servo_agent_sdk::{
     CommandActivity, CommandDoc, Completion, ConfigAdmin, FrontendServices, GitHubNeed,
     GitHubReader, GitHubRepository, NoticeKind, Page, PageAnswer, PickItem, Result, SessionHandle,
@@ -12,7 +13,7 @@ use servo_agent_sdk::{
 use crate::form::{self, For};
 use crate::pages;
 use crate::pull::Pull;
-use crate::settings::{ID, Settings};
+use crate::settings::{ID, Merge, Settings, Switch};
 use crate::track::{Around, Hub, Track};
 use crate::words::{self, Asked};
 use crate::work::Way;
@@ -106,9 +107,7 @@ impl SlashCommand for AutoMergeSlash {
             .filter(|pull| shows_all || pull.is_open())
             .map(|pull| (pull.number, pull.title.clone()))
             .collect();
-        let before = args
-            .rfind(char::is_whitespace)
-            .map_or("", |at| &args[..=at]);
+        let before = &args[..words::last_word(args)];
         words::complete(args, &named)
             .into_iter()
             .map(|(word, says)| {
@@ -141,6 +140,8 @@ struct Run<'a> {
     track: Arc<Track>,
     services: &'a dyn FrontendServices,
     session: Arc<dyn SessionHandle>,
+    /// What the owner typed.
+    line: String,
 }
 
 impl AutoMergeSlash {
@@ -164,6 +165,7 @@ impl AutoMergeSlash {
             hub: &self.hub,
             track,
             services,
+            line: session.redact_text(format!("/{} {args}", self.name()).trim_end()),
             session,
         };
         match asked {
@@ -369,9 +371,10 @@ impl Run<'_> {
                 },
             }
         };
-        for number in numbers {
-            self.follow(&way, number, settings).await?;
+        for number in &numbers {
+            self.follow(&way, *number, settings).await?;
         }
+        self.leave_line(numbers, settings);
         // What it says is said by the plugin, as it happens.
         self.services.done();
         Ok(())
@@ -415,12 +418,27 @@ impl Run<'_> {
     }
 
     async fn prepare(&self, way: &Way, settings: Settings) -> Said<()> {
-        if !self.track.has_work().await {
-            return Err("There is no pull request, and nothing to open one with".to_owned());
-        }
         self.track.prepare(way, Some(settings), false).await?;
+        self.leave_line(Vec::new(), settings);
         self.services.done();
         Ok(())
+    }
+
+    /// Have the conversation show the owner's line, and what it turned on for `pulls`.
+    fn leave_line(&self, pulls: Vec<u64>, settings: Settings) {
+        let mut facts = AutoMergeFacts::default();
+        facts.pulls = pulls;
+        facts.ci = settings.ci;
+        facts.comments = settings.comments;
+        facts.conflicts = settings.conflicts;
+        facts.merges = match settings.merge {
+            Merge::None => WhoMerges::Owner,
+            Merge::Ask => WhoMerges::Asks,
+            Merge::Auto => WhoMerges::Servo,
+        };
+        let (kind, data) = CommandNews::ran(&*self.line, CommandFacts::AutoMerge(facts)).event();
+        // It is on all the same.
+        let _ = self.session.log_event(ID, &kind, data);
     }
 
     /// Follow `number`, once the owner has agreed to what is not as usual about it.
@@ -469,7 +487,7 @@ pub(crate) async fn follow(
                 );
                 return Ok(());
             }
-            let writer = track.writer(&way.repository).await?;
+            let writer = track.writer().await?;
             let off = writer.leave_merging_to_us(&pull.id).await;
             off.map_err(|refusal| format!("GitHub didn't turn its own off: {}", refusal.says))?;
         }
@@ -508,15 +526,9 @@ fn listed(numbers: &[u64]) -> String {
 
 /// Write `settings` to the owner's config.
 async fn write(config: &dyn ConfigAdmin, settings: Settings) -> Said<()> {
-    let on = |on: bool| on.to_string();
-    let keys = [
-        ("conflicts", on(settings.conflicts)),
-        ("ci", on(settings.ci)),
-        ("comments", on(settings.comments)),
-        ("resolve", on(settings.resolve)),
-        ("reply", on(settings.reply)),
-        ("merge", settings.merge.name().to_owned()),
-    ];
+    let switches = Switch::ALL.map(|switch| (switch.name(), settings.has(switch).to_string()));
+    let merge = ("merge", settings.merge.name().to_owned());
+    let keys = switches.into_iter().chain([merge]);
     for (key, value) in keys {
         let place = format!("{ID}.{key}");
         let set = config.config_set(&place, &value).await;

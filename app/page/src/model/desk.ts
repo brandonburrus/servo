@@ -9,7 +9,7 @@ import { Notices } from "./notices";
 import { Pulls } from "./pulls";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
-import { type Listener, Problem, Server } from "./server";
+import { type Listener, Problem, Server, within } from "./server";
 import { type Item, type Lists, VIEW, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, rootOf } from "./sidebar";
 import { Manage } from "./manage";
 import { Start } from "./start";
@@ -38,11 +38,21 @@ export const ownLists = (own: Own, row: Servo.SessionRow, showsTerminal: boolean
 export const ownSpaces = (own: Pick<Own, "roots">, known: Servo.Workspace[]): Servo.Workspace[] =>
   own.roots.map((root) => known.find((it) => it.root === root) ?? { name: nameOf(root), root });
 
+/** A session that `/handoff` began, and when. `words` is what was typed for it, once that is known. */
+export interface Handoff {
+  id: string;
+  title: string;
+  at: string;
+  words: string;
+}
+
 /** The open files of so many sessions are kept. */
 const TABS_OF = 300;
 const draftOfNew = (root: string) => `new:${root}`;
 /** How many conversations stay in memory when nothing shows them. */
 const MOST_KEPT = 6;
+/** So long saving the owner's files may hold up the end of the app, in milliseconds. */
+const SAVES = 5000;
 
 /** All that the app knows: the sessions there are, and those it has open. */
 export class Desk extends Store implements Listener {
@@ -89,6 +99,12 @@ export class Desk extends Store implements Listener {
   private commands = new Map<string, Servo.SlashState[]>();
   /** The conversation that was shown last is at the end. */
   private recent: Conversation[] = [];
+  /** Those with a message that has not reached Servo. One that never opened is in no other list. */
+  private unsent = new Set<Conversation>();
+  /** Every one there is, shown or not. */
+  private get everyone() {
+    return new Set([...this.conversations.values(), ...this.fresh.values(), ...this.recent, ...this.unsent]);
+  }
 
   constructor(readonly host: Host) {
     super();
@@ -148,7 +164,8 @@ export class Desk extends Store implements Listener {
 
   async leave() {
     this.notices.leave();
-    await this.edits.save();
+    // What could not be saved is kept with the rest, for the next start.
+    await within(SAVES, this.edits.save());
     await this.saveAll();
     await this.server.leave();
     // A message that was not sent comes back as a draft meanwhile.
@@ -205,8 +222,16 @@ export class Desk extends Store implements Listener {
   private async save(file: StoreFile) {
     clearTimeout(this.saving.get(file));
     this.saving.delete(file);
-    await this.host.write(file, JSON.stringify({ drafts: this.drafts, edits: this.edits.unsaved, tabs: this.tabs, workspaces: this.own }[file]));
+    const writes = () => this.host.write(file, JSON.stringify({ drafts: this.drafts, edits: this.edits.unsaved, tabs: this.tabs, workspaces: this.own }[file]));
+    // Two at once could end the other way around, with the older one kept.
+    const now = this.writing.get(file)?.then(writes) ?? writes();
+    const over = now.catch(() => {}).then(() => {
+      if (this.writing.get(file) === over) this.writing.delete(file);
+    });
+    this.writing.set(file, over);
+    await now;
   }
+  private writing = new Map<StoreFile, Promise<void>>();
 
   tabsOf = (session: string): KeptTabs | null => this.tabs[session] ?? null;
 
@@ -249,7 +274,8 @@ export class Desk extends Store implements Listener {
     this.readGitHub();
     void this.list();
     this.readSettings();
-    for (const it of this.recent) {
+    this.readWidgets();
+    for (const it of this.everyone) {
       if (it.viewers > 0) it.look();
       // What was on its way is sent again, in the same words and once.
       it.pump();
@@ -258,10 +284,20 @@ export class Desk extends Store implements Listener {
 
   lost() {
     this.listing += 1;
-    for (const it of this.recent) it.wasLost();
+    // Also the ones that nobody looks at. What was open has no handle any more, and the next Servo gives the same ones again.
+    for (const it of this.everyone) it.wasLost();
   }
 
   /** Read what the owner set for apps, which they may have changed since. */
+  /** Whether any widget is on. Sessions in view are open then, since widgets only run in those. */
+  hasWidgets = false;
+  readWidgets() {
+    this.server.call("widgets.list", {}, (it) => {
+      this.hasWidgets = !(it instanceof Problem) && it.unavailable == null && it.widgets.some((one) => one.state === "on");
+      for (const one of this.recent) one.opensForWidgets();
+    });
+  }
+
   readSettings() {
     this.server.call("config.app", {}, (it) => {
       // An older Servo has none.
@@ -276,8 +312,9 @@ export class Desk extends Store implements Listener {
   /** The owner changed Servo's settings here, so what is open takes them over, after its turn if it works. */
   takeSettings() {
     this.readSettings();
+    this.readWidgets();
     this.readGitHub();
-    for (const one of this.recent)
+    for (const one of this.conversations.values())
       if (one.handle) this.server.callIn(one.handle, "apply", {}, () => {});
     this.changes += 1;
     this.changed();
@@ -468,6 +505,25 @@ export class Desk extends Store implements Listener {
     return row ? itemOf(row, this.known) : null;
   }
   row = (id: string) => this.rows.get(id);
+  handedOffFrom(id: string): Handoff[] {
+    const all = [...this.rows.values()].filter((it) => it.handed_off_from === id);
+    return all.sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((it) => ({ id: it.id, title: itemOf(it, this.known).name, at: it.created_at, words: this.wordsFor(it) }));
+  }
+  /** What was typed after `/handoff` for the session `row`, which its first message has. It is read once that is there. */
+  private wordsFor({ id, updated_at }: Servo.SessionRow): string {
+    const known = this.handedWords.get(id);
+    if (known && (known.isRead || known.at === updated_at)) return known.words;
+    this.handedWords.set(id, { at: updated_at, words: "", isRead: false });
+    this.server.call("sessions.read", { id, after: "0.0", limit: 20 }, (it) => {
+      const first = it instanceof Problem ? null : it.blocks.find((block) => block.kind === "user");
+      if (first?.kind !== "user") return;
+      this.handedWords.set(id, { at: updated_at, words: first.handed_off ?? "", isRead: true });
+      if (first.handed_off) this.changed();
+    });
+    return "";
+  }
+  private handedWords = new Map<string, { at: string; words: string; isRead: boolean }>();
   /** The branches there are to filter by. */
   get branches(): string[] {
     return [...new Set(this.items().flatMap((it) => it.branch ?? []))].sort((a, b) => a.localeCompare(b));
@@ -489,6 +545,7 @@ export class Desk extends Store implements Listener {
     it?.terminals?.end();
     this.conversations.delete(id);
     this.recent = this.recent.filter((one) => one !== it);
+    if (it) this.sends(it, false);
     this.keepDraft(id, "");
     this.keepTabs(id, null);
     if (this.own.sessions.includes(id)) this.owns({ sessions: this.own.sessions.filter((one) => one !== id) });
@@ -529,6 +586,10 @@ export class Desk extends Store implements Listener {
     }
   }
 
+  /** Whether the list stays as it is, because the pointer is over it. */
+  get isHeld() {
+    return this.holds;
+  }
   /** While the pointer is over the sidebar, nothing in it moves. */
   holdOrder(holds: boolean) {
     if (this.holds === holds) return;
@@ -674,6 +735,9 @@ export class Desk extends Store implements Listener {
       if (!find()) await this.list();
       const id = find();
       next = id ? this.conversation(id) : null;
+    } else if (to.type === "aside") {
+      // Servo starts it by itself, and the list then has it.
+      throw new Problem("That session is not there any more");
     } else {
       const cwd = to.cwd ?? at.cwd;
       const { root } = cwd === at.cwd ? at : await this.server.ask("folders.open", { path: cwd });
@@ -743,6 +807,12 @@ export class Desk extends Store implements Listener {
     } finally {
       this.server.call("sessions.close", { handle }, () => {});
     }
+  }
+
+  /** It has a message to send, or has none any more. */
+  sends(it: Conversation, is: boolean) {
+    if (is) this.unsent.add(it);
+    else this.unsent.delete(it);
   }
 
   opened(it: Conversation, id: string) {

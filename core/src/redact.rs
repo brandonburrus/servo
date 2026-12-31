@@ -1,6 +1,5 @@
 //! Configured values and credential patterns stripped from free-form content.
 
-use opentelemetry::{KeyValue, StringValue, Value};
 use servo_agent_sdk::GivenServers;
 use servo_agent_sdk::protocol::connection::ServerReached;
 use servo_agent_sdk::redaction::{MARKER, MIN_EXACT_LEN, PatternRedactor};
@@ -101,33 +100,6 @@ impl Redactions {
         let mut values = self.values.clone();
         values.extend(boundary.known_values());
         ordered(values)
-    }
-
-    pub(crate) fn filter_attrs(&self, attrs: Vec<KeyValue>) -> Vec<KeyValue> {
-        let values = self.snapshot();
-        attrs
-            .into_iter()
-            .map(|mut attr| {
-                if !attr.key.as_str().starts_with("servo.content.") {
-                    return attr;
-                }
-                if !matches!(attr.value, Value::String(_)) {
-                    return attr;
-                }
-                let Value::String(value) = std::mem::replace(&mut attr.value, Value::Bool(false))
-                else {
-                    return attr;
-                };
-                let original = value.as_str();
-                let sanitized = self.sanitize_with(&values, original);
-                attr.value = if sanitized == original {
-                    Value::String(value)
-                } else {
-                    Value::String(StringValue::from(sanitized))
-                };
-                attr
-            })
-            .collect()
     }
 
     pub(crate) fn sanitize(&self, input: &str) -> String {

@@ -143,6 +143,7 @@ fn a_sign_in_to_a_server_is_told_once_unless_something_ends_it() {
             let begins = |app: &Arc<App>| {
                 let app = Arc::clone(app);
                 async move {
+                    let mine = app.signing_in.next("docs");
                     let (opens, opened) = oneshot::channel();
                     let (end, ended) = oneshot::channel();
                     let signs_in = async move {
@@ -151,7 +152,7 @@ fn a_sign_in_to_a_server_is_told_once_unless_something_ends_it() {
                             .expect("waited for");
                         Ok(ended.await.expect("it ends"))
                     };
-                    let page = app.wait_for_sign_in("docs".to_owned(), opened, signs_in);
+                    let page = app.wait_for_sign_in("docs".to_owned(), mine, opened, signs_in);
                     assert_eq!(page.await.expect("a page").url, "https://a.example/");
                     end
                 }
@@ -168,6 +169,15 @@ fn a_sign_in_to_a_server_is_told_once_unless_something_ends_it() {
             let answer = other.call("mcp.cancel", json!({"name": "docs"})).await;
             assert_eq!(answer["result"], json!({}));
             cancelled.closed().await;
+
+            // One that waits for the server's page has no task yet to end.
+            let mine = app.signing_in.next("docs");
+            other.call("mcp.cancel", json!({"name": "docs"})).await;
+            let (opens, opened) = oneshot::channel();
+            opens.send("https://a.example/".to_owned()).expect("kept");
+            let signs_in = std::future::pending();
+            let page = app.wait_for_sign_in("docs".to_owned(), mine, opened, signs_in);
+            assert_eq!(page.await, Err(crate::rpc::signing::cancelled()));
 
             for method in ["mcp.sign_in", "mcp.sign_out"] {
                 let answer = other.call(method, json!({"name": "nobody"})).await;

@@ -61,8 +61,8 @@ Each handler names an event and one of two ways to reach it, a `command` or an
 }
 ```
 
-A `command` handler runs an absolute executable path directly, never through a
-shell. The event arrives as JSON on stdin, and the handler may print a JSON
+A `command` handler runs a program directly, never through a shell. Name it by its absolute
+path, or by its name when it is on `PATH`, such as `task`. The event arrives as JSON on stdin, and the handler may print a JSON
 decision on stdout. Its environment is a short allowlist rather than your whole
 shell environment.
 

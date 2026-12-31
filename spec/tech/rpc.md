@@ -56,7 +56,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"servo-mac","version":"0.15.0"}}}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":4}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":5}}
 ```
 
 - **The number changes only when it must**, by the rule of [versions and
@@ -107,7 +107,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.search` | `text`, `project?`, `since?`, `limit?` (50) | `sessions`, each with its row as `session`, its `matches`, and how many `more`, and the `skipped`. Another search ends the one before, which answers what it found with `cut: true` |
 | `sessions.rename` | `id`, `name` | `title`, the name as it is kept |
 | `sessions.seen` | `id` | `{}`. Its row has no `ended` any more |
-| `sessions.keep`, `sessions.archive` | `id`, and `kept` or `archived` | `{}` |
+| `sessions.keep`, `sessions.archive` | `id`, and `kept` or `archived` | `changed`, which is `false` when it was so already |
 | `sessions.deletion` | `id` | What would go with the session and what stays. It changes nothing |
 | `sessions.delete` | `agreed`, that answer as it was shown | What is `left` for the next start and what a hook `kept`. Refused with `changed` when something else would go now |
 
@@ -177,8 +177,8 @@ Also for the [Mac app](mac-app.md):
   `id`, `seen`, and a `path`, and answers how that file differs.
 - **`sessions.take`** takes `id` and `seen` and brings those files. It is refused with `changed` when they are no longer
   the same. `sessions.untake` puts the last ones back. A row of `sessions.list` says `forked_from`.
-- **`sessions.export`** takes `id`, `format` (`markdown` or `json`), `thinking?`, and `out?`, an absolute path where there is no
-  file, and answers `path` and `bytes`. Without `out` it goes to the `exports` of the Servo home, named after the title. It writes what `servo session export` does.
+- **`sessions.export`** takes `id`, `format` (`markdown` or `json`), `thinking?`, and `out?`, a path where there is no
+  file, and answers `path` and `bytes`. It goes to the `exports` of the Servo home when `out` is not absolute, and without `out` it is named after the title there. It writes what `servo session export` does.
 - **A row has `root`**, by which surfaces group: the main checkout of its repository, as in the
   [sessions screen](sessions-screen.md), or its folder.
 - **`sessions.card`** takes `id`, and answers what [the card about a session](mac-app.md#a-card-about-a-session) needs beyond its row: `text` {`from`, `text`}, the start
@@ -224,6 +224,7 @@ A workspace is such a `root` with what the owner calls it.
 - **`pulls.choices`** takes `root` and answers `people`, the logins that can be asked for a review, and `labels`, or `why` and `reason`. Teams are left out, since the sign-in may not list them.
 - **`pulls.change`** takes `root`, `number`, and any of `text`, `label` and `unlabel`, `ask` and `unask`, and `ready`, which ends a draft. `text` has the new text and `was`, the one that it was made from. It is refused with `changed` when
   GitHub has another text now, and with `invalid` when what the owner saw was cut or had something hidden, since saving it would lose that.
+  A refusal names the parts that were done before it, and the same call can be made again.
 - **`pulls.log`** takes `root` and the `job` of a check, and answers the last 256 KiB of its log without times and colors, the `step` that failed, and `failed_line`. It goes through the redactor.
 - **`pulls.rerun`** takes `root` and `job`, and has GitHub Actions run it again.
 - **These write with the [sign-in that auto-merge uses](auto-merge.md#logins)**, for a trusted project, and only what the owner pressed ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)).
@@ -270,7 +271,7 @@ It starts no host.
 
 | Method | Params | Answer |
 |---|---|---|
-| `inspect.open` | `id` | `inspect`, a handle, with the `views`, the `rows` with the time and cost of each, and the totals, in the form of a page of type `browser` |
+| `inspect.open` | `id` | `inspect`, a handle, with the `views`, the `rows` with the time and cost of each, and the totals, in the form of a page of type `browser`. The `id` of a command's row ends in `:` and its `call_id` |
 | `inspect.read` | `inspect`, `row`, `sheet` (`details`, `records`, `request`, `request_body`, `review`, or `review_body`) | `parts`, as from `page.detail` |
 | `inspect.find` | `inspect`, `text` | `rows` |
 | `inspect.close` | `inspect` | `{}` |
@@ -297,8 +298,8 @@ one recording at a time and refuses another with `busy`. The settings are read a
 the helper, which reports how loud it is only to `servo rpc`.
 
 **It is only for an app on the same machine.** `voice.*` is refused with `not_available` unless `hello`
-had `local_voice: true`, and always when `SSH_CONNECTION` is set. [`servo web`](web.md) never says it and
-refuses these calls from a page, so a phone that is signed in cannot turn on this machine's microphone.
+had `local_voice: true`, and always when `SSH_CONNECTION` is set. [`servo web`](web.md)
+refuses these calls from every page, so a phone that is signed in cannot turn on this machine's microphone.
 `voice.start` is for a person's click or key only.
 
 ### About GitHub
@@ -380,6 +381,20 @@ follows their rules, and only names what the terminal can do already. A session 
 - **Removing or replacing a server of the owner deletes the values that were given for it.** Those of a project's server stay, since another checkout can use them.
 - **A project's server is only written while the project is trusted**, and stays approved for exactly that change. Saving one that waited for approval approves it.
 
+### About widgets
+
+The owner's [widgets](widgets.md), for a settings page. What they show in a session comes over [its connection](#what-the-session-connection-gains).
+
+| Method | Params | Answer |
+|---|---|---|
+| `widgets.list` | none | Each one: `name`, `state` (`on`, `off`, `changed`, `new`, or `broken` with its `problem`), what it is about, its `place`, and the `facts` of its question. `unavailable?` says why none can run on this machine. It starts none |
+| `widgets.look` | `name` | What the owner has to know before it is on: the `lines` of the question, the program or what changed in it as `sections`, and the `digest` of these files. It is tried first, without its sites |
+| `widgets.turn_on` | `name`, `digest`, `without_messages?` | `{}`. Files that no longer have that digest are refused |
+| `widgets.set` | `name`, `on?`, `place?` | `{}`. One that is new or changed is turned on only with `widgets.turn_on` |
+| `widgets.remove` | `name` | `{}`. Its files and what it saved are deleted |
+
+A change reaches every session that is open. None of these can be called from a command of the model, except `widgets.list`.
+
 ### About Servo
 
 Each takes `cwd` where the answer depends on the project.
@@ -443,7 +458,7 @@ shows the same conversation.
 
 | Kind | Holds |
 |---|---|
-| `user` | What the owner sent: its `message`, the `files`, resources, and issues that it names, each with its `kind`, skills and agents by name, and whether it steered |
+| `user` | What the owner sent: its `message`, the `files`, resources, and issues that it names, each with its `kind`, skills and agents by name, and whether it steered. For a slash command that started something, `command` says what and how it stands now, by its `kind`: `critic`, `auto_merge`, `goal`, or `workflow`. It has no `msg_id` when the command sent the model nothing. `handed_off` is what was typed after `/handoff`, on the message that it wrote |
 | `outside` | A message that is not the owner's, and who sent it. It is never drawn as the owner's words |
 | `skill` | A skill that the agent loaded, by name |
 | `reply` | Markdown, and in `cut` why it stops short, when it does |
@@ -510,6 +525,7 @@ shows the same conversation.
 | `servers.give` | `servers`, the MCP servers of this client, in place of the ones given before. The answer has `waits` when a turn has to end first, and what came of each: its `command`, or why it is left out |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `jobs.list`, `jobs.log`, `jobs.stop` | The commands that run in the background, the end of what one printed, and an end to it. The terminal has `/jobs` for the same, which is a page and shows a job and its log apart |
+| `widgets` in `hello`, `widget.press`, `widget.page` | Whether this client draws [widgets](widgets.md). It then hears what they show with each change, and can press a button. A page has only its title, its command, and a `version` there. `widget.page` reads its rows |
 | `warnings` in the answer to `open` | What startup had to say. `sessions.open` gives the same ones for a session that it starts, so an app shows them once |
 
 `output.read`, `blob.read`, `present`, `send_id`, `servers.give`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, `jobs.*`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
@@ -529,7 +545,8 @@ Servo's own, and both machines need Servo.
 
 - **The terminal starts `ssh <machine>` with `servo rpc`** in a login shell, with `~/.local/bin` added to
   `PATH`, since a shell that is not one mostly finds neither `servo` nor a provider's key. `ssh` may ask
-  for a passphrase before anything is drawn. `Ctrl+C` in the session does not reach it.
+  for a passphrase before anything is drawn. `Ctrl+C` in the session does not reach it. Three minutes
+  without an answer from the other Servo end the attempt.
 - **The terminal keeps its own drawing.** It opens the session with `sessions.open`, takes what is said about
   it out of its handle, and gives it to the client of a session on this machine, unchanged. That client's
   `hello` is answered here, `present` and `leave` become `sessions.present` and `sessions.close`, and
@@ -556,12 +573,13 @@ Servo's own, and both machines need Servo.
   its Servo is another one now. The terminal then ends with the reason.
 - **`-r` opens the newest session there**, or one by its ID or title. `--cwd` starts one, and the project is
   trusted by the same question. `--fork`, `--agent`, `--read-only`, and `--simple` are refused, as are
-  `/provider` and `/update`, which would act on this machine.
+  `/provider`, `/import`, and `/update`, which would act on this machine.
 - **Without either it opens the list of the sessions there**, of every project, under `Sessions on <machine>`.
   `/sessions` over a session shows the same list as on that machine, with its project first. Search, preview,
   a new session, and everything else in the list act there, and so do `/usage` and `/storage`. An export is a
-  file there. The list reads the projects from the rows, so a folder that is typed for a new session is only
-  checked when it starts. If the connection is lost while there is only the list, that connects again too.
+  file there, in the exports folder unless a path there is given. The list reads the projects from the
+  rows, so a folder that is typed for a new session is only checked when it starts. If the connection is
+  lost while there is only the list, that connects again too.
 - **`servo session ls --on <machine>`** prints the sessions of every folder there, with `--running`,
   `--archived`, `--limit`, and `--json` as here. It is refused for the agent, as every use of `--on` is.
 
@@ -646,5 +664,5 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 ## Out of scope
 
 - **A public, stable API for other people's programs.** The protocol is for Servo's own apps until a
-  version says otherwise. Scripts have `servo run` and `servo session send`.
+  version says otherwise. Scripts have `servo run` and `servo session send`. The planned [SDK for agents](agent-sdk.md) speaks it for a developer's program, with a few methods of its own.
 - **Serving a network port.** That is the [web interface](web.md).

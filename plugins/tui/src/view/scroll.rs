@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use ratatui::text::Line;
 
-use super::cache::{Laid, Stop};
+use super::cache::{KEPT_ABOVE, Laid, Stop};
 use super::{Anchor, BlocksRef, Rendered, Reveal, Snapshot, Spot, Unit};
 use crate::words::Words;
 
@@ -182,6 +182,21 @@ impl Sheet<'_> {
     /// The number of the row at `at`.
     pub(super) fn row_of(&self, at: Pos) -> usize {
         (0..at.unit).map(|unit| self.height(unit)).sum::<usize>() + at.row
+    }
+
+    /// Whether the rows between two positions can be counted without laying out ones
+    /// that were let go. Those are far above the view, and counting them would lay them
+    /// out on every frame only for them to be let go again.
+    pub(super) fn counts(&mut self, from: Pos, to: Pos) -> bool {
+        let mut rows = to.row;
+        for unit in (from.unit..to.unit).rev() {
+            let near = rows <= KEPT_ABOVE / 2;
+            if !near && self.kept.is_none() && !self.rendered.is_laid(unit) {
+                return false;
+            }
+            rows += self.measure(unit);
+        }
+        true
     }
 
     /// The rows from `from` down to `to`.

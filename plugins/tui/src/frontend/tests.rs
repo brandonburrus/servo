@@ -1,14 +1,17 @@
 use super::*;
 use crate::app::{Block, NoteKind};
 use crate::opening::tests::unsent;
+use crate::sessions::fake::FakeLibrary;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
+    AsideSession, NewSession, StartupAnswer, StartupStep, SwitchTo, WorktreeChoice,
+};
+use servo_agent_sdk::{
     CommandActivity, CommittedPayload, Completion, Completions, Event, HistoryPage, Moment,
     SlashCommand, StoredSession, WatchFrom, Watched,
 };
-use servo_agent_sdk::{NewSession, StartupAnswer, StartupStep, SwitchTo, WorktreeChoice};
 
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
 
@@ -204,7 +207,7 @@ async fn a_session_that_refuses_to_complete_offers_no_file() {
 
     assert!(offered(&attended.shared).is_empty());
     assert!(!attended.shared.app().files.reading());
-    assert!(!attended.files.is_waiting());
+    assert!(!attended.shown.files.is_waiting());
 }
 
 /// A workspace that is still being read is asked about again, a tick later, until it has all
@@ -247,7 +250,7 @@ async fn another_session_is_asked_anew_for_the_file_that_is_being_named() {
     let mut attended = attended(&mut session, Signals::none());
     attended.shared.app().input.insert("fix @mai");
     attended.follow_files();
-    assert!(attended.files.is_waiting());
+    assert!(attended.shown.files.is_waiting());
 
     attended.open(next.clone(), None, None);
     ends(&mut attended).await;
@@ -924,10 +927,6 @@ impl Sessions for Where {
 
     async fn list(&self, _filter: ListFilter) -> Result<Listing> {
         Ok(Listing::default())
-    }
-
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
@@ -1735,6 +1734,8 @@ pub(super) struct Taking {
     log: Vec<servo_agent_sdk::Event>,
     /// How often the whole history was asked for.
     snapshots: std::sync::atomic::AtomicUsize,
+    /// What it was told of whether the person has it in view.
+    pub(super) in_view: std::sync::Mutex<Vec<bool>>,
 }
 
 impl Taking {
@@ -1755,6 +1756,7 @@ impl Taking {
             refuses: std::sync::Mutex::new(None),
             log: Vec::new(),
             snapshots: std::sync::atomic::AtomicUsize::new(0),
+            in_view: std::sync::Mutex::default(),
         })
     }
 
@@ -1793,6 +1795,7 @@ impl Taking {
                 forked_from: None,
                 automation: None,
                 purpose: None,
+                handed_off_from: None,
                 source: None,
                 chat: false,
             },
@@ -1885,6 +1888,13 @@ impl SessionOps for Taking {
 
 #[async_trait]
 impl SessionDriver for Taking {
+    fn set_in_view(&self, in_view: bool) {
+        self.in_view
+            .lock()
+            .expect("the record is not poisoned")
+            .push(in_view);
+    }
+
     async fn ask(&self, _task: &str) -> Result<String> {
         Err(Error::Other("this session takes no tasks".into()))
     }
@@ -2010,7 +2020,7 @@ async fn driven(
         attended.land(landed.expect("the work is out"));
     };
     *monitor = std::mem::take(&mut attended.monitor);
-    let stream = attended.stream;
+    let stream = attended.shown.stream;
     ended.map(|()| (!Arc::ptr_eq(&before, attended.session)).then_some(stream))
 }
 
@@ -2807,6 +2817,28 @@ async fn switching_to_a_stored_session_resumes_it_by_id_and_says_its_warnings() 
     );
 }
 
+/// The session on screen stays, and the other one works where nobody looks.
+#[tokio::test]
+async fn a_session_beside_this_one_starts_in_the_background() {
+    let manager = Arc::new(Where::default());
+    let new = NewSession::default().with_cwd("/work");
+    let aside = || SwitchTo::Aside(AsideSession::new(new.clone(), "fix it"));
+    let refused = surface(&manager, None).switch_to(aside()).await;
+    let refused = refused.expect_err("nothing keeps such sessions");
+    assert!(refused.to_string().contains("in the background"));
+
+    let library = FakeLibrary::of([], []);
+    let sessions = Arc::clone(&manager) as Arc<dyn servo_agent_sdk::Sessions>;
+    let host = servo_agent_sdk::FrontendHost::new(sessions)
+        .with_library(Arc::clone(&library) as Arc<dyn servo_agent_sdk::SessionLibrary>);
+    let app = App::new("a/model".to_owned(), History::at(None));
+    let shared = Arc::new(Shared::detached_with(app, host));
+    let started = shared.switch_to(aside()).await.expect("it starts");
+    assert_eq!(library.did(), ["started in /work: fix it"]);
+    assert_eq!(started.id.as_str(), "fresh-0");
+    assert!(shared.take_switch().is_none());
+}
+
 /// A command can ask twice. Only the last session is shown, so the one before
 /// it is closed rather than left open with nothing that will ever close it.
 #[tokio::test]
@@ -2893,9 +2925,7 @@ pub(super) fn attended_on<'a>(
         session,
         caps: caps(manager),
         signals: Arc::new(signals),
-        stream: Box::pin(futures::stream::pending()),
-        over: false,
-        followed: false,
+        shown: OnScreen::saying(Box::pin(futures::stream::pending())),
         reaching: Reaching::default(),
         said_of_it: None,
         gives_up: false,
@@ -2903,6 +2933,7 @@ pub(super) fn attended_on<'a>(
         chosen: None,
         monitor: Monitor::default(),
         running: None,
+        jobs: Default::default(),
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         cost: crate::cost::Watch::default(),
@@ -2910,26 +2941,32 @@ pub(super) fn attended_on<'a>(
         diff: crate::diff::Watch::default(),
         upkeep: Default::default(),
         choosing: crate::sessions::Watch::default(),
-        offers: Offers::default(),
         reading: super::Reading::default(),
-        files: Asking::default(),
-        numbers: Asking::default(),
         resolving: None,
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
         branch: BranchRead::default(),
         leaving: None,
         parting: None,
-        pressed: None,
-        refused: None,
-        stopped: false,
-        enter_again: false,
         listening: Listening::default(),
         telling: Telling::default(),
         dirty: false,
         arrived: false,
         resized: false,
     }
+}
+
+/// Leave as the loop does, for `failure` or for what the app says.
+pub(super) async fn leaves(attended: Attended<'_>, failure: Option<Error>) -> Result<u8> {
+    let why = match failure {
+        Some(error) => Why::Failed(error),
+        None => match attended.quits() {
+            Some(why) => why,
+            None if attended.shown.over => Why::Over,
+            None => Why::Gone,
+        },
+    };
+    attended.leave(why).await
 }
 
 /// Do what a command came to, as the loop does once it has ended.
@@ -3155,6 +3192,15 @@ async fn a_session_that_goes_on_is_left_and_the_exit_code_says_how_it_went() {
             0,
             Some(EndReason::Completed),
         ),
+        // The signal came while what they sent was still on its way.
+        (
+            signalled,
+            Parting::Detached,
+            None,
+            false,
+            0,
+            Some(EndReason::Completed),
+        ),
         (quits, Parting::Ends, None, true, 3, None),
         (
             signalled,
@@ -3209,7 +3255,7 @@ async fn a_session_that_goes_on_is_left_and_the_exit_code_says_how_it_went() {
         attended.shared.app().quit = quit;
         attended.shared.app().parting = parting;
         let case = format!("{parting:?} {failure:?} {ends}");
-        let went = within(attended.leave(failure)).await;
+        let went = within(leaves(attended, failure)).await;
         assert_eq!(went, Ok(code), "{case}");
         assert_eq!(
             manager.closed().len(),
@@ -3241,7 +3287,7 @@ async fn quitting_ends_a_session_that_was_opened_and_not_shown_yet_when_it_is_at
         shared.keep_unshown(opened);
         let attended = attended_on(shared, &manager, &mut session, Signals::none());
         attended.shared.app().quit = quit;
-        within(attended.leave(None)).await.expect("it leaves");
+        within(leaves(attended, None)).await.expect("it leaves");
         let case = format!("{surfaces} surfaces, empty: {empty}, quit: {quit}");
         let closed = usize::from(quit) + usize::from(ends);
         assert_eq!(manager.closed().len(), closed, "{case}");
@@ -3327,7 +3373,9 @@ async fn only_a_person_who_quits_ends_the_session() {
         let shared = surface(&manager, None);
         let attended = attended_on(shared, &manager, &mut session, signals);
         attended.shared.app().quit = quit;
-        attended.leave(failure).await.expect("it says how it went");
+        leaves(attended, failure)
+            .await
+            .expect("it says how it went");
         assert_eq!(manager.closed().len(), ended);
         assert_eq!(manager.left(), Vec::from_iter(left));
     }
@@ -3356,7 +3404,7 @@ async fn a_signal_ends_the_wait_for_a_turn_nobody_sees() {
             tokio::time::sleep(Duration::from_secs(turn)).await;
             tree.turn.send_replace(false);
         });
-        assert_eq!(attended.leave(None).await.expect("it leaves"), code);
+        assert_eq!(leaves(attended, None).await.expect("it leaves"), code);
         assert_eq!(manager.left(), [reason]);
     }
 }
@@ -3382,7 +3430,7 @@ async fn the_signal_that_ends_the_wait_does_not_end_the_process() {
         tokio::time::sleep(Duration::from_millis(50)).await;
         signals.raise();
     });
-    assert_eq!(attended.leave(None).await, Ok(3));
+    assert_eq!(leaves(attended, None).await, Ok(3));
     assert_eq!(manager.left(), [EndReason::Interrupted]);
 }
 

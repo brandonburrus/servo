@@ -1,6 +1,7 @@
 //! Sandbox policy and posture: what a selected executor enforces, and what the
 //! surfaces show a person about it.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{Executor, SessionId, WEB_DIR, WEB_PORTS_FILE};
+
+/// Why a host that an allowlist does not name is refused.
+pub const NOT_ON_ALLOWLIST: &str = "not on allowlist";
+/// The type of the record of a connection that was refused.
+pub const NETWORK_DENIED: &str = "network.denied";
 
 /// How much network a command may use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,13 +165,21 @@ fn normalize_host(host: &str) -> String {
     host
 }
 
-fn canonical_ip(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V6(address) => address
-            .to_ipv4_mapped()
-            .map_or(IpAddr::V6(address), IpAddr::V4),
-        IpAddr::V4(address) => IpAddr::V4(address),
-    }
+/// The one form of `address` that rules and checks compare: an IPv4 address that is written as
+/// an IPv6 one, `::ffff:a.b.c.d` or the `64:ff9b::a.b.c.d` of a network without IPv4, is that
+/// IPv4 address.
+#[must_use]
+pub fn canonical_ip(address: IpAddr) -> IpAddr {
+    let IpAddr::V6(v6) = address else {
+        return address;
+    };
+    let translated = || {
+        let [.., a, b, c, d] = v6.octets();
+        let is = v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+        is.then(|| Ipv4Addr::new(a, b, c, d))
+    };
+    let v4 = v6.to_ipv4_mapped().or_else(translated);
+    v4.map_or(address, IpAddr::V4)
 }
 
 fn local_host(host: &str) -> bool {
@@ -230,6 +244,36 @@ pub fn web_ports(servo_home: Option<&Path>) -> Vec<u16> {
     ports.sort_unstable();
     ports.dedup();
     ports
+}
+
+/// Refuse a list of ports that no job could be allowed to listen on. `web` is the web
+/// interface's ports, from [`web_ports`].
+pub fn check_listen(ports: &[u16], web: &[u16]) -> crate::Result<()> {
+    let refuse = |message: String| Err(crate::Error::Invalid(message));
+    for (at, port) in ports.iter().enumerate() {
+        if ports[..at].contains(port) {
+            return refuse(format!("port {port} was named twice"));
+        }
+        if *port == 0 {
+            return refuse("a job may not listen on port 0".to_owned());
+        }
+        if *port < MIN_UNPRIVILEGED_PORT {
+            return refuse(format!(
+                "port {port} is below {MIN_UNPRIVILEGED_PORT}, which a job may not listen on"
+            ));
+        }
+        if web.contains(port) {
+            return refuse(format!(
+                "port {port} is Servo's own, which a job may not listen on"
+            ));
+        }
+    }
+    if ports.len() > MAX_LISTEN_PORTS {
+        return refuse(format!(
+            "a job may listen on at most {MAX_LISTEN_PORTS} ports"
+        ));
+    }
+    Ok(())
 }
 
 /// The network policy a session runs under.
@@ -351,7 +395,7 @@ impl NetworkPolicy {
         } else {
             Some(match self.mode {
                 NetworkMode::Off => "network off",
-                NetworkMode::Allowlist => "not on allowlist",
+                NetworkMode::Allowlist => NOT_ON_ALLOWLIST,
                 NetworkMode::Open => "denied",
             })
         }
@@ -613,6 +657,32 @@ pub fn env_allowed(name: &str, patterns: &[String]) -> bool {
             Some(prefix) => name.starts_with(prefix),
             None => name == pattern,
         })
+}
+
+/// What in a git directory decides which programs git runs. No sandboxed command writes
+/// these.
+pub const GIT_STEERS: [&str; 4] = ["config.worktree", "config", "hooks", "commondir"];
+
+/// Whether `path`, relative to the workspace, is one of [`GIT_STEERS`] or below one, and so
+/// kept from every sandboxed command. An executor closes at least these.
+///
+/// They count right in a folder whose name ends in `.git`, anywhere under its `modules`, and
+/// in the entry of a linked worktree under its `worktrees`.
+#[must_use]
+pub fn steers_git(path: &Path) -> bool {
+    let names: Vec<_> = path.iter().map(OsStr::to_string_lossy).collect();
+    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
+    let steers = |below: &[&str]| below.first().is_some_and(|name| GIT_STEERS.contains(name));
+    (0..names.len()).any(|at| {
+        let below = &names[at + 1..];
+        names[at].ends_with(".git")
+            && (steers(below)
+                || match below.split_first() {
+                    Some((&"modules", rest)) => (0..rest.len()).any(|at| steers(&rest[at..])),
+                    Some((&"worktrees", [_, rest @ ..])) => steers(rest),
+                    _ => false,
+                })
+    })
 }
 
 /// Per-session context an executor factory builds an executor for.

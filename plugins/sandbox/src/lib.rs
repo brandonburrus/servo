@@ -57,8 +57,8 @@ use servo_agent_sdk::{
     SpawnSpec,
 };
 
-use crate::broker::Broker;
 use crate::broker::upstream::Resolver;
+use crate::broker::{Broker, Pass};
 use crate::denials::Watcher;
 use crate::file_rules::FileRules;
 use crate::grant::{Rules, narrow_grant};
@@ -250,33 +250,6 @@ fn layout(context: &ExecutorContext) -> Result<Layout> {
     }
 }
 
-/// Check the local ports a spawn names are ones a job could be allowed.
-fn check_listen(ports: &[u16]) -> Result<()> {
-    if ports.len() > servo_agent_sdk::MAX_LISTEN_PORTS {
-        return Err(Error::Invalid(
-            "a spawn may listen on at most four ports".to_owned(),
-        ));
-    }
-    let mut seen = Vec::new();
-    for port in ports {
-        if *port < servo_agent_sdk::MIN_UNPRIVILEGED_PORT {
-            return Err(Error::Invalid(format!(
-                "port {port} is below 1024, which a job may not listen on"
-            )));
-        }
-        if *port == servo_agent_sdk::DEFAULT_WEB_PORT {
-            return Err(Error::Invalid(format!(
-                "port {port} is Servo's own, which a job may not listen on"
-            )));
-        }
-        if seen.contains(port) {
-            return Err(Error::Invalid(format!("port {port} was named twice")));
-        }
-        seen.push(*port);
-    }
-    Ok(())
-}
-
 /// Reject a policy the seatbelt profile or broker cannot enforce.
 fn validate_policy(policy: &NetworkPolicy) -> Result<()> {
     if policy.mode == NetworkMode::Open && !policy.deny.is_empty() {
@@ -382,8 +355,7 @@ struct SandboxedChild {
     tag: String,
     /// `None` when nothing asks what was refused.
     watcher: Option<Arc<Watcher>>,
-    broker: Option<Arc<Broker>>,
-    token: Option<String>,
+    credential: Option<Pass>,
 }
 
 #[async_trait::async_trait]
@@ -422,10 +394,9 @@ impl ExecChild for SandboxedChild {
 
     async fn denials(&mut self) -> Vec<Denial> {
         let mut denials = self
-            .broker
+            .credential
             .as_ref()
-            .zip(self.token.as_deref())
-            .map(|(broker, token)| broker.refusals(token))
+            .map(Pass::refusals)
             .unwrap_or_default();
         let Some(watcher) = self.watcher.clone() else {
             return denials;
@@ -435,18 +406,6 @@ impl ExecChild for SandboxedChild {
         let logged = tokio::task::spawn_blocking(move || watcher.collect(&tag)).await;
         denials.extend(logged.unwrap_or_default());
         denials
-    }
-}
-
-impl Drop for SandboxedChild {
-    fn drop(&mut self) {
-        // A credential must not outlive its spawn: a child left in the
-        // background would keep the allowlist or its extra hosts.
-        if let Some(broker) = &self.broker
-            && let Some(token) = &self.token
-        {
-            broker.revoke(token);
-        }
     }
 }
 
@@ -526,7 +485,8 @@ impl Executor for MacosExecutor {
 
     #[cfg(unix)]
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-        check_listen(&spec.listen)?;
+        let web = servo_agent_sdk::web_ports(self.servo_home.as_deref());
+        servo_agent_sdk::check_listen(&spec.listen, &web)?;
         let capabilities = match spec.grant.take() {
             None => None,
             Some(Grant::Capabilities(capabilities)) => Some(capabilities),
@@ -544,10 +504,10 @@ impl Executor for MacosExecutor {
             self.watcher.start();
         }
         let tag = self.watcher.tag();
-        // Before a credential is made, which would outlive a spawn that fails here.
         let granted = capabilities.as_ref().map_or(&[][..], |grant| &grant.write);
         let file_denies = self.files.render(&spec, granted, &tag)?;
-        let mut token = None;
+        // It ends with this function when the spawn fails.
+        let mut credential = None;
         if let Some(broker) = self.broker.as_ref().filter(|_| !spec.offline) {
             let hosts = match capabilities.as_ref().and_then(|c| c.network.as_ref()) {
                 Some(NetworkGrant::Hosts(hosts)) => hosts
@@ -556,7 +516,8 @@ impl Executor for MacosExecutor {
                     .collect(),
                 _ => Vec::new(),
             };
-            token = Some(broker.name_in(&mut spec.env, spec.command_id.as_deref(), hosts)?);
+            let command = spec.command_id.as_deref();
+            credential = Some(Pass::name_in(broker, &mut spec.env, command, hosts)?);
         }
         let socket = spec
             .env
@@ -594,17 +555,7 @@ impl Executor for MacosExecutor {
         args.extend(spec.args);
         spec.program = "/usr/bin/sandbox-exec".to_owned();
         spec.args = args;
-        let child = match self.inner.spawn(spec) {
-            Ok(child) => child,
-            Err(error) => {
-                if let Some(broker) = &self.broker
-                    && let Some(token) = &token
-                {
-                    broker.revoke(token);
-                }
-                return Err(error);
-            }
-        };
+        let child = self.inner.spawn(spec)?;
         if capabilities.is_some() {
             self.grants.fetch_add(1, Ordering::Relaxed);
         }
@@ -612,8 +563,7 @@ impl Executor for MacosExecutor {
             inner: child,
             tag,
             watcher: self.reads_denials.then(|| Arc::clone(&self.watcher)),
-            broker: self.broker.clone(),
-            token,
+            credential,
         }))
     }
 

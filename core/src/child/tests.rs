@@ -294,6 +294,7 @@ fn session_named_reasoning(
             depth: 0,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             cwd: cwd.display().to_string(),
             model: "echo".to_owned(),
@@ -3036,4 +3037,21 @@ fn an_answer_to_text_from_elsewhere_is_not_taken_from_before_it() {
     let asked = Message::outside("acme/app#7", Vec::new());
     let messages = [Message::user("one"), Message::assistant("first"), asked];
     assert_eq!(since(&messages, 0), None);
+}
+
+#[tokio::test]
+async fn a_driver_that_ended_is_let_go_of_and_its_failure_kept() {
+    let children = Children::new();
+    let ended =
+        tokio::spawn(async { Some(servo_agent_sdk::Error::Other("not recorded".to_owned())) });
+    while !ended.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    children.started(ended, CancellationToken::new());
+    children.started(tokio::spawn(async { None }), CancellationToken::new());
+
+    let watched = children.started.lock().unwrap().running.len();
+    assert_eq!(watched, 1, "the one that ended is gone");
+    let failure = children.shutdown().await.expect("it is still reported");
+    assert!(failure.to_string().contains("not recorded"), "{failure}");
 }

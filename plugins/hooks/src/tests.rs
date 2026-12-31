@@ -65,7 +65,7 @@ fn bad_entries_are_refused_and_name_the_key() {
             "event",
         ),
         (
-            serde_json::json!({"handlers": [{"event": "tool_before", "type": "command", "command": "true"}]}),
+            serde_json::json!({"handlers": [{"event": "tool_before", "type": "command", "command": "bin/true"}]}),
             "command",
         ),
         (
@@ -242,6 +242,35 @@ fn headers_with_bad_secret_names_are_refused() {
         error.to_string().contains("headers.Authorization"),
         "{error}"
     );
+}
+
+#[test]
+fn a_secret_name_is_read_as_the_store_reads_it() {
+    let naming = |secret: &str, host: HostContext| {
+        let settings = serde_json::json!({"handlers": [{
+            "event": "session_start", "type": "http", "url": "https://example.invalid",
+            "headers": {"Authorization": {"secret": secret}}
+        }]});
+        registered(settings, host).map(drop)
+    };
+    naming("servo-agent/servo-agent/x", HostContext::new()).expect_err("two prefixes");
+    let longest = format!("servo-agent/{}", "a".repeat(200));
+    naming(&longest, HostContext::new()).expect("the prefix does not count");
+    let layer = SettingsLayer::new(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        object(serde_json::json!({"handlers": [{
+            "event": "session_start", "type": "http", "url": "https://example.invalid",
+            "headers": {"Authorization": {"secret": "servo-agent/hooks-token"}}
+        }]})),
+    );
+    let mut registry = Registry::new(PLUGIN_ID);
+    let config = PluginConfig::new(Map::new())
+        .with_extension(vec![layer])
+        .with_host(HostContext::new().with_project("/repo", true));
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+        .expect("registration waits on nothing")
+        .expect("a project's own secret, with the prefix");
 }
 
 fn hook_for(event: &str, script: &str) -> Arc<dyn ConfiguredHook> {
@@ -1486,4 +1515,33 @@ fn only_the_owner_names_programs_that_run_outside() {
             .iter()
             .any(|rule| *rule == NarrowRule::user_only("outside_sandbox"))
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_is_found_by_its_name_in_an_absolute_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a folder");
+    let put = |folder: &str, mode: u32| {
+        let folder = dir.path().join(folder);
+        std::fs::create_dir(&folder).expect("a folder");
+        let file = folder.join("fmt-it");
+        std::fs::write(&file, "").expect("a file");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).expect("a mode");
+        folder
+    };
+    let (text, real) = (put("text", 0o644), put("real", 0o755));
+    let name = std::path::Path::new("fmt-it");
+    let find = |folders: &[&std::path::Path]| {
+        crate::process::program(name, Some(std::env::join_paths(folders).expect("a PATH")))
+    };
+    let found = find(&[std::path::Path::new("."), &text, &real]);
+    assert_eq!(found.expect("it is there"), real.join("fmt-it"));
+    for none in [find(&[&text]), crate::process::program(name, None)] {
+        let error = none.expect_err("there is none").to_string();
+        assert!(error.contains("no program fmt-it on PATH"), "{error}");
+    }
+    let whole = std::path::Path::new("/no/such/program");
+    let same = crate::process::program(whole, None).expect("as it is written");
+    assert_eq!(same, whole);
 }

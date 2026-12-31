@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use nix::errno::Errno;
@@ -17,6 +17,8 @@ use reqwest::header::{CONTENT_RANGE, RANGE};
 use reqwest::{Client, Response, StatusCode};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt as _;
+
+use crate::helper::{IN_USE, TURN};
 
 /// How often a terminal that waits for another one's download looks again.
 const LOOK_AGAIN: Duration = Duration::from_millis(200);
@@ -169,7 +171,9 @@ impl Store {
         })
     }
 
-    /// Delete all of it, and say how many bytes that was.
+    /// Delete all of it, and say how many bytes that was. A download that runs is
+    /// [`WouldBlock`](io::ErrorKind::WouldBlock), and a helper that stays is
+    /// [`ResourceBusy`](io::ErrorKind::ResourceBusy).
     pub(crate) fn remove(&self) -> io::Result<u64> {
         let lock = match std::fs::File::options()
             .write(true)
@@ -182,9 +186,31 @@ impl Store {
         };
         let _alone = Flock::lock(lock, FlockArg::LockExclusiveNonblock)
             .map_err(|(_, errno)| io::Error::from(errno))?;
+        let _quiet = self.take_in_use()?;
         let bytes = size(&self.dir)?;
         std::fs::remove_dir_all(&self.dir)?;
         Ok(bytes)
+    }
+
+    /// Take the lock a helper holds, waiting for one that is about to end.
+    fn take_in_use(&self) -> io::Result<Flock<std::fs::File>> {
+        let mut file = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join(IN_USE))?;
+        let since = Instant::now();
+        loop {
+            match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+                Ok(lock) => return Ok(lock),
+                Err((back, Errno::EWOULDBLOCK | Errno::EINTR)) if since.elapsed() < TURN => {
+                    file = back;
+                }
+                Err((_, Errno::EWOULDBLOCK)) => return Err(io::ErrorKind::ResourceBusy.into()),
+                Err((_, errno)) => return Err(errno.into()),
+            }
+            std::thread::sleep(LOOK_AGAIN);
+        }
     }
 
     async fn fetch_one(

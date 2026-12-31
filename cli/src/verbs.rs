@@ -10,6 +10,7 @@
 use std::ffi::OsString;
 
 use servo_agent_core::ProjectConfigPolicy;
+use servo_agent_sdk::Registering;
 
 use crate::args::{
     self, Access, AutomationArgs, Command, ConfigArgs, Fail, GitHubArgs, HelpTopic, McpArgs,
@@ -18,9 +19,9 @@ use crate::args::{
 };
 use crate::completions;
 use crate::takes::{
-    self, AGENT, APIS, ATTACH, BASE, CWD, EFFORT, FORK, FROM, JSON, LISTS_SESSIONS, MODEL, NAME,
-    NO_WORDS, NO_WORKTREE, ONLY_JSON, PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY, RESUME,
-    SCOPE, SESSIONS, SIMPLE, Takes, Value, always, switch, takes,
+    self, AGENT, APIS, ATTACH, BASE, CWD, EFFORT, FORK, FROM, IMPORT_FROM, JSON, LISTS_SESSIONS,
+    MODEL, NAME, NO_WORDS, NO_WORKTREE, ONLY_JSON, PERMISSION_MODE, PERMISSIONS, PROMPT, READ_ONLY,
+    RESUME, SCOPE, SESSIONS, SIMPLE, Takes, Value, always, switch, takes,
 };
 
 /// Whether a verb is available to a bash tool call.
@@ -69,6 +70,7 @@ pub(crate) enum Denial {
     App,
     Web,
     Update,
+    Import,
     Uninstall,
     Undocumented,
 }
@@ -243,6 +245,10 @@ impl Denial {
                 "servo update is not available from a bash tool call",
                 "ask the user to update servo",
             ),
+            Self::Import => Fail::new(
+                "servo import is not available from a bash tool call",
+                "ask the user to run it, or /import",
+            ),
             Self::Uninstall => Fail::new(
                 "servo uninstall is not available from a bash tool call",
                 "ask the user to remove servo",
@@ -282,6 +288,8 @@ pub(crate) enum Trust {
 pub(crate) enum Load {
     /// Every program a plugin names has to be able to run.
     Full,
+    /// The same, for a session that reloads.
+    Again(Registering),
     /// For listing, toggling, and reading: a missing program is not fatal.
     Listing,
 }
@@ -1228,6 +1236,21 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Root,
+        name: "import",
+        aliases: &[],
+        topic: HelpTopic::Import,
+        access: denied(Denial::Import),
+        parse: args::import,
+        help: args::IMPORT_HELP,
+        needs: PROVIDER_EDIT,
+        plugin: None,
+        takes: takes(
+            &[IMPORT_FROM],
+            &[switch(&["--dry-run"]), switch(&["--yes", "-y"])],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Root,
         name: "update",
         aliases: &[],
         topic: HelpTopic::Update,
@@ -1334,6 +1357,8 @@ pub(crate) const VERBS: &[Verb] = &[
                 ATTACH,
                 READ_ONLY,
                 SIMPLE,
+                BASE,
+                always(&["--on"], Value::Text),
             ],
         ),
     },

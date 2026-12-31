@@ -53,7 +53,7 @@ a configuration error naming the file and key.
 |---|---|---|
 | `event` | string | One of the 19 configurable event names below. Required. |
 | `type` | `"command"` \| `"http"` | The transport. Required. |
-| `command` | string | An absolute program path, run directly and never through a shell. Required for `command`. |
+| `command` | string | A program, run directly and never through a shell: an absolute path, or a name such as `task`, which is the first of that name in an absolute folder of `PATH`. Required for `command`. |
 | `args` | array of strings | Arguments passed unchanged. Default `[]`. Command only. |
 | `url` | string | An `https` URL or a loopback `http` URL (`localhost`, `127.0.0.1`, `::1`) with no user name or password. Required for `http`. |
 | `headers` | object | Extra request headers. Each value is a literal string or `{ "secret": "<name>" }`, resolved through the secret store under the same name rules as MCP headers. In a project's config, the name must start with `hooks-` or `hooks/`. HTTP only. |
@@ -70,7 +70,7 @@ a project file that sets one is refused naming the file and key.
 A command handler of a project runs with the session's
 [sandbox](/reference/built-in-plugins/sandbox/), in the session's directory. With no
 sandbox executor to run it in, it fails without running. `outside_sandbox` lets a program
-out: an object of lists of `command` paths by project folder, such as
+out: an object of lists of `command` values as the project writes them, by project folder, such as
 `{ "~/work/api": ["/usr/local/bin/audit"] }`. A folder is absolute or starts with `~/`, and
 a linked git worktree counts as its main checkout.
 

@@ -144,12 +144,13 @@ async fn check_over(
     }
     alone.servers.insert(name.to_owned(), entry);
     let connections = Connections::new(alone, secrets, starter);
+    connections.called_from(cwd);
     connections.confine(move || confinement.clone());
     let server = connections.get(name).expect("it was just put there");
     let asked = tokio::time::timeout(PROBE_TIMEOUT, async {
-        let tools = server.tools(cwd).await?;
+        let tools = server.tools().await?;
         // Its tools are what a server is for, so it is ready without the rest.
-        let offers = server.current_offers(cwd).await.unwrap_or_default();
+        let offers = server.current_offers().await.unwrap_or_default();
         Ok((tools, offers))
     })
     .await;

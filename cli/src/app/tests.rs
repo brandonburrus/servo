@@ -23,6 +23,7 @@ fn prepare_from(
 const NOBODY: Reader = Reader {
     owner: false,
     step: false,
+    bare: false,
 };
 
 const USER_CONFIG: &str = r#"{
@@ -50,14 +51,14 @@ const NO_MODEL_CONFIG: &str = r#"{
 fn the_command_level_comes_from_the_workspace_that_asked_for_it() {
     let dir = tree(&[(".servo.json", r#"{"tui": {"bash_verbosity": "output"}}"#)]);
     assert_eq!(
-        tui_of(&Sources::new(dir.path())).bash_verbosity,
+        tui_of(&Sources::new(dir.path())).shown.commands,
         CommandLevel::Output
     );
     // A workspace with no setting of its own says nothing, and the level a
     // run with no flag shows is the one left over.
     let quiet = tree(&[]);
     assert_eq!(
-        tui_of(&Sources::new(quiet.path())).bash_verbosity,
+        tui_of(&Sources::new(quiet.path())).shown.commands,
         CommandLevel::default()
     );
 }
@@ -69,12 +70,12 @@ fn the_transcript_verbosity_comes_from_the_workspace_that_asked_for_it() {
         r#"{"tui": {"transcript_verbosity": "full"}}"#,
     )]);
     assert_eq!(
-        tui_of(&Sources::new(dir.path())).transcript_verbosity,
+        tui_of(&Sources::new(dir.path())).shown.transcript,
         TranscriptVerbosity::Full
     );
     let quiet = tree(&[]);
     assert_eq!(
-        tui_of(&Sources::new(quiet.path())).transcript_verbosity,
+        tui_of(&Sources::new(quiet.path())).shown.transcript,
         TranscriptVerbosity::Condensed
     );
     let broken = tree(&[(
@@ -82,7 +83,7 @@ fn the_transcript_verbosity_comes_from_the_workspace_that_asked_for_it() {
         r#"{"tui": {"transcript_verbosity": "nope"}}"#,
     )]);
     assert_eq!(
-        tui_of(&Sources::new(broken.path())).transcript_verbosity,
+        tui_of(&Sources::new(broken.path())).shown.transcript,
         TranscriptVerbosity::Condensed
     );
 }
@@ -96,13 +97,15 @@ fn the_submit_mode_comes_from_the_user_config_and_a_bad_one_leaves_the_default()
     let sources =
         Sources::new(queueing.path()).with_user_config(queueing.path().join("home/config.json"));
     assert_eq!(
-        tui_of(&sources).submit_while_running,
+        tui_of(&sources).shown.submit_while_running,
         SubmitWhileRunning::Queue
     );
 
     let quiet = tree(&[]);
     assert_eq!(
-        tui_of(&Sources::new(quiet.path())).submit_while_running,
+        tui_of(&Sources::new(quiet.path()))
+            .shown
+            .submit_while_running,
         SubmitWhileRunning::Steer,
         "a workspace with no setting of its own steers"
     );
@@ -113,7 +116,7 @@ fn the_submit_mode_comes_from_the_user_config_and_a_bad_one_leaves_the_default()
     let sources =
         Sources::new(broken.path()).with_user_config(broken.path().join("home/config.json"));
     assert_eq!(
-        tui_of(&sources).submit_while_running,
+        tui_of(&sources).shown.submit_while_running,
         SubmitWhileRunning::Steer,
         "a config that will not load is a display setting's failure, not a refusal to open"
     );
@@ -201,6 +204,41 @@ fn the_host_context_places_a_plugin_set_in_the_sessions_workspace() {
         !host.project_trusted(),
         "nothing is trusted until it is granted"
     );
+}
+
+#[test]
+fn a_plugin_is_told_which_files_the_config_closes() {
+    let config = r#"{
+        "permissions": { "files": {
+            "**/*.pem": { "read": "deny" },
+            "ask.md": { "read": "ask" },
+            "kept.md": { "write": "deny" }
+        } },
+        "sandbox": { "read_deny": ["~/private"] }
+    }"#;
+    let dir = tree(&[
+        ("home/config.json", config),
+        ("home/private/a.md", ""),
+        ("repo/.git/HEAD", ""),
+    ]);
+    let root = dir.path().canonicalize().expect("a root");
+    let home = root.join("home");
+    let sources = sources_in(&root, "repo").with_env("HOME", home.to_str().expect("utf-8"));
+    let closed = |path: &str| {
+        let host = host_context(&sources);
+        let files = host.extension::<ClosedFiles>().expect("they are told");
+        files.has(&root.join(path))
+    };
+
+    for path in ["repo/a/key.pem", "repo/ask.md", "home/private/a.md"] {
+        assert!(closed(path), "{path}");
+    }
+    for path in ["repo/kept.md", "repo/README.md", "home/other.md"] {
+        assert!(!closed(path), "{path}");
+    }
+
+    fs::write(root.join("home/config.json"), "{").expect("write");
+    assert!(closed("repo/README.md"), "a config that cannot be read");
 }
 
 #[test]
@@ -1861,4 +1899,36 @@ fn a_directory_that_cannot_be_walked_is_tried_once() {
 
     assert_eq!(host.project_root(), None);
     assert_eq!(servo_agent_core::project_walks(&plain), 1);
+}
+
+#[test]
+fn an_environment_that_is_not_utf8_is_read_all_the_same() {
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let vars = super::from_env([
+        (OsString::from("PATH"), OsString::from("/usr/bin")),
+        (
+            OsString::from("SERVO_TOKEN"),
+            OsString::from_vec(b"tok\xff".to_vec()),
+        ),
+        (
+            OsString::from_vec(b"SERVO_\xff".to_vec()),
+            OsString::from("x"),
+        ),
+    ]);
+    assert_eq!(
+        vars.get("SERVO_TOKEN").map(String::as_str),
+        Some("tok\u{fffd}"),
+        "a variable is there even when its value is not text"
+    );
+    assert_eq!(
+        vars.get("PATH").map(String::as_str),
+        Some("/usr/bin"),
+        "every other one is as it was"
+    );
+    assert_eq!(
+        vars.len(),
+        2,
+        "a non-UTF-8 name is left out, and nothing panics"
+    );
 }

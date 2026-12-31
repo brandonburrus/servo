@@ -15,14 +15,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use async_trait::async_trait;
+use futures::FutureExt as _;
 use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
 use servo_agent_sdk::{
-    AgentBrief, AgentInfo, AgentLoad, Assignment, AutomationRun, BackgroundProcesses, ChildHandle,
-    ChildSpec, CommandFilter, EndReason, Error, EventStream, Executor, HostedJob, HostedWork,
-    JobPost, LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn, PastSessions, PluginLine,
-    QuestionReply, QuestionRequest, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps,
-    SessionRef, SharedWorktree, Spawned, StartRequest, StayOpen, SummarizerReply,
-    SummarizerRequest, TurnOutcome, Warning, WorkOrigin, WorktreeLeft,
+    AgentInfo, AgentLoad, AgentProgram, Assignment, AutomationRun, BackgroundProcesses,
+    ChildHandle, ChildSpec, CommandFilter, EndReason, Error, EventStream, Executor, HostedJob,
+    HostedWork, JobPost, LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn, PastSessions,
+    PluginLine, ProgramLaunch, ProgramPlace, ProgramVersion, QuestionReply, QuestionRequest,
+    ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef, SharedWorktree,
+    Spawned, StartRequest, StayOpen, SummarizerReply, SummarizerRequest, TurnOutcome, Warning,
+    WorkOrigin, WorktreeLeft,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -86,6 +88,8 @@ pub struct Place {
     pub agents: AgentTable,
     /// Whether it has no write access to its project.
     pub read_only: bool,
+    /// The one command that its model can run, when it was started like that.
+    pub only_command: Option<Arc<str>>,
     /// The depth it was itself held to when it was started. `None` for a top session.
     pub max_depth: Option<u8>,
     /// What the top session calls it, when it is an agent with only agents above it.
@@ -265,6 +269,39 @@ pub trait ChildHost: Send + Sync {
         Err(Error::Invalid("this host makes no worktrees".to_owned()))
     }
 
+    /// Look for the program that `request` wants as an agent, and say why it cannot be one
+    /// there.
+    async fn find_program(&self, _request: &ChildRequest<'_>) -> Result<ProgramFound> {
+        Err(Error::Invalid(
+            "this host starts no other programs".to_owned(),
+        ))
+    }
+
+    /// Keep the owner's word that `program` may work at `place`, for the project of the
+    /// session that works in `cwd`.
+    async fn allow_program(
+        &self,
+        _cwd: &Path,
+        _program: AgentProgram,
+        _place: ProgramPlace,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Get ready to start the program that an agent is.
+    async fn open_program(self: Arc<Self>, _open: ProgramOpen<'_>) -> Result<ProgramLaunch> {
+        Err(Error::Invalid(
+            "this host starts no other programs".to_owned(),
+        ))
+    }
+
+    /// The file that has what agent `number` of `session` did, when that is a program.
+    fn program_log(&self, session: &SessionId, _number: u64) -> Result<PathBuf> {
+        Err(Error::Other(format!(
+            "what the agents of {session} did cannot be read"
+        )))
+    }
+
     /// The events a session has in the store.
     fn stored(&self, _session: &SessionId) -> Result<Vec<Event>> {
         Ok(Vec::new())
@@ -283,12 +320,70 @@ pub trait ChildHost: Send + Sync {
     }
 }
 
+/// A program that can be an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramFound {
+    pub version: ProgramVersion,
+    /// The owner's earlier answer for the project.
+    pub allowed: Option<ProgramPlace>,
+    /// Whether it can have a worktree there.
+    pub in_git: bool,
+}
+
+/// What a program is started with.
+#[derive(Debug)]
+pub struct ProgramOpen<'a> {
+    pub child: ChildRequest<'a>,
+    pub recorded: &'a ChildSpawnSpec,
+    /// What the program calls the conversation that goes on.
+    pub session: Option<&'a str>,
+    /// Where a socket can be, for something that the program starts.
+    pub side: PathBuf,
+}
+
 /// A child's driver, and the token that cuts short the turn it is running.
 struct Running {
     driver: JoinHandle<Option<Error>>,
     /// Cancelled by [`Children::shutdown`] so a turn waiting on its provider ends
     /// with the process rather than holding it open.
     interrupt: CancellationToken,
+}
+
+/// The drivers a [`Children`] watches.
+#[derive(Default)]
+struct Drivers {
+    running: Vec<Running>,
+    /// The first failure of those that ended and were dropped from `running`.
+    failed: Option<Error>,
+}
+
+impl Drivers {
+    /// Keep why a driver failed, when it did and none failed before it.
+    fn note(&mut self, ended: std::result::Result<Option<Error>, tokio::task::JoinError>) {
+        let error = ended.unwrap_or_else(|error| {
+            Some(Error::Other(format!(
+                "a child session driver ended unexpectedly: {error}"
+            )))
+        });
+        if self.failed.is_none() {
+            self.failed = error;
+        }
+    }
+
+    /// Drop the drivers that have ended, which otherwise stay in memory until the
+    /// process is over.
+    fn reap(&mut self) {
+        for mut running in std::mem::take(&mut self.running) {
+            let ended = running.driver.is_finished().then(|| {
+                // Outside the task's budget, which can answer that a finished one is not.
+                tokio::task::unconstrained(&mut running.driver).now_or_never()
+            });
+            match ended.flatten() {
+                Some(ended) => self.note(ended),
+                None => self.running.push(running),
+            }
+        }
+    }
 }
 
 /// The child sessions this process started, so they can be ended before it exits.
@@ -299,7 +394,7 @@ struct Running {
 /// Cloned into every handle that can start a child, at any depth.
 #[derive(Clone)]
 pub struct Children {
-    started: Arc<Mutex<Vec<Running>>>,
+    started: Arc<Mutex<Drivers>>,
     /// Tells a driver to stop between turns, whatever handles it still has.
     stopping: watch::Sender<bool>,
     /// How many children are being built right now. A build registers a driver
@@ -342,7 +437,7 @@ impl Children {
     pub fn new() -> Self {
         let (stopping, _) = watch::channel(false);
         Self {
-            started: Arc::new(Mutex::new(Vec::new())),
+            started: Arc::default(),
             stopping,
             building: Arc::new(AtomicUsize::new(0)),
             built: Arc::new(Notify::new()),
@@ -401,7 +496,10 @@ impl Children {
             let building = self.building.load(Ordering::SeqCst);
             let drivers: Vec<Running> = {
                 let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
-                std::mem::take(&mut *started)
+                if let Some(error) = started.failed.take() {
+                    failure.get_or_insert(error);
+                }
+                std::mem::take(&mut started.running)
             };
             // Every one of them before any is awaited: the driver that is running a
             // turn only ends once its token is cancelled, so cancelling them one at
@@ -438,10 +536,9 @@ impl Children {
     /// Watch a driver until it ends, so a child a driver started while shutting
     /// down is waited for too.
     pub(crate) fn started(&self, driver: JoinHandle<Option<Error>>, interrupt: CancellationToken) {
-        self.started
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(Running { driver, interrupt });
+        let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
+        started.reap();
+        started.running.push(Running { driver, interrupt });
     }
 
     /// Begin building a child. A shutdown that started first is a refusal, and one
@@ -964,39 +1061,23 @@ pub(crate) struct Lent {
 }
 
 impl Lineage {
+    /// Add `payload` to the log now, also while a turn runs.
+    fn committed(&self, payload: CommittedPayload) -> Result<()> {
+        self.emitter.commit(payload);
+        match self.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn lend(&self) -> Lent {
         Lent {
             commands: self.hosting.commands(),
             model: self.hosting.model.get(),
             redaction: self.hosting.redaction(),
         }
-    }
-
-    async fn run_line(
-        &self,
-        line: PluginLine,
-        cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<LineOutcome> {
-        let (lines, around) = self.hosting.context.lines()?;
-        let Some(worktree) = &line.worktree else {
-            return lines.run(line, around, cancel).await;
-        };
-        let held = self.hosting.dir.clone();
-        let place = self.host.line_place(worktree, &self.hosting.cwd, held);
-        lines.run_in(place.await?, line, around, cancel).await
-    }
-
-    async fn start_worktree(&self, label: &str) -> Result<SharedWorktree> {
-        if self.hosting.place.read_only {
-            return Err(Error::Invalid(
-                "a read-only session makes no worktrees".to_owned(),
-            ));
-        }
-        let label = self.hosting.redaction().redact_text(label);
-        let hosting = &self.hosting;
-        self.host
-            .start_shared(&hosting.id, &hosting.cwd, &label)
-            .await
     }
 
     pub(crate) fn request<'a>(
@@ -1029,17 +1110,6 @@ pub struct CurrentSession {
 }
 
 impl CurrentSession {
-    /// Add `payload` to the log now, also while a turn runs.
-    fn committed(&self, payload: CommittedPayload) -> Result<()> {
-        self.lineage.emitter.commit(payload);
-        match self.lineage.emitter.failure() {
-            Some(error) => Err(Error::Other(format!(
-                "the session log could not be written: {error}"
-            ))),
-            None => Ok(()),
-        }
-    }
-
     /// The handle to hand a command that runs inside `hosting`'s session.
     ///
     /// `emitter` must be the one that writes the session's log: `child.spawned`
@@ -1129,7 +1199,18 @@ impl Hosting {
         }
     }
 
-    fn is_offline(&self) -> bool {
+    /// The directory the session runs in.
+    pub(crate) fn cwd_path(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// What a line of a plugin runs with and where, unless the session is over.
+    pub(crate) fn lines(&self) -> Result<(Arc<LineHost>, Surroundings)> {
+        self.context.lines()
+    }
+
+    /// Whether the run at work must have no network.
+    pub(crate) fn is_offline(&self) -> bool {
         self.place.offline.load(Ordering::SeqCst)
     }
 
@@ -1434,89 +1515,86 @@ impl fmt::Debug for CurrentSession {
 }
 
 #[async_trait]
-impl SessionRef for CurrentSession {
+impl SessionRef for Lineage {
     fn id(&self) -> SessionId {
-        self.lineage.hosting.id.clone()
+        self.hosting.id.clone()
     }
 
     fn depth(&self) -> u8 {
-        self.lineage.hosting.depth
+        self.hosting.depth
     }
 
     fn model(&self) -> String {
-        self.lineage.hosting.model().get()
+        self.hosting.model().get()
     }
 
     fn cwd(&self) -> Option<PathBuf> {
-        Some(self.lineage.hosting.cwd.clone())
+        Some(self.hosting.cwd.clone())
     }
 
     fn dir(&self) -> Option<PathBuf> {
-        self.lineage.hosting.dir.clone()
+        self.hosting.dir.clone()
     }
 
     fn top_id(&self) -> SessionId {
-        self.lineage.hosting.top().id
+        self.hosting.top().id
     }
 
     fn top_plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
-        self.lineage.hosting.top().plugin_dir(plugin)
+        self.hosting.top().plugin_dir(plugin)
     }
 
     fn hooks_active(&self, plugin: &str) -> bool {
-        !self.lineage.hosting.faults.is_off(plugin)
+        !self.hosting.faults.is_off(plugin)
     }
 
     fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
-        self.lineage.hosting.posture()
+        self.hosting.posture()
     }
 
     fn is_offline(&self) -> bool {
-        self.lineage.hosting.is_offline()
+        self.hosting.is_offline()
     }
 
     fn read_denied(&self) -> Option<Vec<PathBuf>> {
-        self.lineage.hosting.read_denied()
+        self.hosting.read_denied()
     }
 
     fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
-        self.lineage.hosting.background()
+        self.hosting.background()
     }
 
     fn redact_text(&self, text: &str) -> String {
-        self.lineage.hosting.redaction().redact_text(text)
+        self.hosting.redaction().redact_text(text)
     }
 
     fn assignment(&self) -> Option<Assignment> {
-        self.lineage.hosting.place().assignment.clone()
+        self.hosting.place().assignment.clone()
     }
 
     fn hosted_work(&self, plugin: &str) -> Option<Arc<dyn HostedWork>> {
-        self.lineage.hosting.place().agents.hosted_work(plugin)
+        self.hosting.place().agents.hosted_work(plugin)
     }
 
     fn reasoning(&self) -> ReasoningInfo {
-        self.lineage.hosting.reasoning().get()
+        self.hosting.reasoning().get()
     }
 
     fn automation(&self) -> Option<AutomationRun> {
-        self.lineage.hosting.automation()
+        self.hosting.automation()
     }
 }
 
 #[async_trait]
-impl SessionOps for CurrentSession {
+impl SessionOps for Lineage {
     async fn fire_hook(
         &self,
         payload: servo_agent_sdk::HookPayload,
     ) -> servo_agent_sdk::HookOutcome {
-        match self.lineage.hosting.hooks.get() {
+        match self.hosting.hooks.get() {
             Some(runner) => {
                 if runner.runs_at(payload.point) {
-                    self.lineage
-                        .hosting
-                        .identity
-                        .ensure_created(&self.lineage.emitter);
+                    self.hosting.identity.ensure_created(&self.emitter);
                 }
                 runner.fire(payload).await
             }
@@ -1525,14 +1603,14 @@ impl SessionOps for CurrentSession {
     }
 
     fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
-        self.lineage.hosting.hooks.get()?.plugin_ctx(plugin)
+        self.hosting.hooks.get()?.plugin_ctx(plugin)
     }
 
     async fn elicit(
         &self,
         request: servo_agent_sdk::ElicitationRequest,
     ) -> servo_agent_sdk::ElicitationOutcome {
-        match self.lineage.hosting.hooks.get() {
+        match self.hosting.hooks.get() {
             Some(runner) => runner.elicit(request).await,
             None => {
                 servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
@@ -1541,25 +1619,25 @@ impl SessionOps for CurrentSession {
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
-        spawn_child(&self.lineage, spec).await
+        spawn_child(self, spec).await
     }
 
     async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
-        let agent = crate::agents::start(&self.lineage, spec).await?;
+        let agent = crate::agents::start(self, spec).await?;
         Ok(Arc::new(agent))
     }
 
     async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
-        crate::agents::host(&self.lineage, job).await
+        crate::agents::host(self, job).await
     }
 
     async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
-        let agents = &self.lineage.hosting.place().agents;
+        let agents = &self.hosting.place().agents;
         Ok(agents.stop_job(id, by_owner).await)
     }
 
     fn leave_note(&self, line: &str) -> Result<()> {
-        self.lineage.hosting.place().agents.mail().note(line);
+        self.hosting.place().agents.mail().note(line);
         Ok(())
     }
 
@@ -1568,15 +1646,30 @@ impl SessionOps for CurrentSession {
         line: PluginLine,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<LineOutcome> {
-        self.lineage.run_line(line, cancel).await
+        let (lines, around) = self.hosting.context.lines()?;
+        let Some(worktree) = &line.worktree else {
+            return lines.run(line, around, cancel).await;
+        };
+        let held = self.hosting.dir.clone();
+        let place = self.host.line_place(worktree, &self.hosting.cwd, held);
+        lines.run_in(place.await?, line, around, cancel).await
     }
 
     async fn start_worktree(&self, label: &str) -> Result<SharedWorktree> {
-        self.lineage.start_worktree(label).await
+        if self.hosting.place.read_only {
+            return Err(Error::Invalid(
+                "a read-only session makes no worktrees".to_owned(),
+            ));
+        }
+        let label = self.hosting.redaction().redact_text(label);
+        let hosting = &self.hosting;
+        self.host
+            .start_shared(&hosting.id, &hosting.cwd, &label)
+            .await
     }
 
     async fn end_worktree(&self, worktree: &AgentWorktree) -> WorktreeLeft {
-        self.lineage.host.end_shared(worktree).await
+        self.host.end_shared(worktree).await
     }
 
     async fn allow_start(
@@ -1585,34 +1678,38 @@ impl SessionOps for CurrentSession {
         call_id: Option<&servo_agent_sdk::CallId>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
-        let (lines, around) = self.lineage.hosting.context.lines()?;
+        let (lines, around) = self.hosting.context.lines()?;
         lines.allow_start(start, call_id, around, cancel).await
     }
 
     async fn agents(&self) -> Result<Vec<AgentInfo>> {
-        Ok(crate::agents::list(&self.lineage).await)
+        Ok(crate::agents::list(self).await)
     }
 
     async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
-        Ok(crate::agents::find(&self.lineage, id)
+        Ok(crate::agents::find(self, id)
             .await
             .map(|agent| Arc::new(agent) as Arc<dyn ChildHandle>))
     }
 
     fn agent_load(&self) -> AgentLoad {
-        self.lineage.hosting.place.tree.load()
+        self.hosting.place.tree.load()
     }
 
     fn read_only(&self) -> bool {
-        self.lineage.hosting.place.read_only
+        self.hosting.place.read_only
+    }
+
+    fn only_command(&self) -> Option<Arc<str>> {
+        self.hosting.place.only_command.clone()
     }
 
     fn work_origin(&self) -> Option<WorkOrigin> {
-        Some(self.lineage.hosting.work_origin())
+        Some(self.hosting.work_origin())
     }
 
     fn allowed_by_name(&self, argv: &[String]) -> bool {
-        let permissions = &self.lineage.hosting.permissions;
+        let permissions = &self.hosting.permissions;
         permissions.policy().allows_by_name(argv)
     }
 
@@ -1623,10 +1720,9 @@ impl SessionOps for CurrentSession {
         call_id: Option<&servo_agent_sdk::CallId>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<Vec<u16>> {
-        let posture = self.lineage.hosting.posture();
-        let agent = self.lineage.hosting.place().agent.clone();
-        self.lineage
-            .hosting
+        let posture = self.hosting.posture();
+        let agent = self.hosting.place().agent.clone();
+        self.hosting
             .permissions
             .grant_listen(
                 ports,
@@ -1645,7 +1741,7 @@ impl SessionOps for CurrentSession {
         call_id: Option<&servo_agent_sdk::CallId>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<servo_agent_sdk::BrowserAllowed> {
-        let hosting = &self.lineage.hosting;
+        let hosting = &self.hosting;
         let agent = hosting.place().agent.clone();
         let files = match &wants {
             servo_agent_sdk::GrantRequest::Upload { files, .. } => {
@@ -1670,18 +1766,17 @@ impl SessionOps for CurrentSession {
     // reads what the session published and commits an edit to the log, and the
     // next request is the one that carries it. Neither waits for the turn.
     async fn context(&self) -> Result<ContextInfo> {
-        let mut info = self.lineage.hosting.context.get();
-        info.edits = self.lineage.emitter.history().edits;
+        let mut info = self.hosting.context.get();
+        info.edits = self.emitter.edits();
         Ok(info)
     }
 
     async fn context_text(&self, ids: &[MsgId]) -> Result<String> {
-        self.lineage.hosting.context.read(ids)
+        self.hosting.context.read(ids)
     }
 
     async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
         let known: Vec<MsgId> = self
-            .lineage
             .hosting
             .context
             .get()
@@ -1692,15 +1787,15 @@ impl SessionOps for CurrentSession {
         edit.check(&known)?;
         // The summary is text somebody wrote: it crosses the session's redaction
         // boundary like a user message does, before the log and the stream see it.
-        let redaction = self.lineage.hosting.redaction();
-        self.lineage.emitter.commit(CommittedPayload::ContextEdit {
+        let redaction = self.hosting.redaction();
+        self.emitter.commit(CommittedPayload::ContextEdit {
             edit: ContextEdit::new(
                 edit.op,
                 edit.msg_ids,
                 edit.text.map(|text| redaction.redact_text(&text)),
             ),
         });
-        match self.lineage.emitter.failure() {
+        match self.emitter.failure() {
             Some(error) => Err(Error::Other(format!(
                 "the session log could not be written: {error}"
             ))),
@@ -1709,7 +1804,7 @@ impl SessionOps for CurrentSession {
     }
 
     async fn warn_owner(&self, code: &str, warning: &Warning) -> Result<()> {
-        let hosting = &self.lineage.hosting;
+        let hosting = &self.hosting;
         let above = hosting.place.top.as_ref();
         let Some((emitter, above)) = above.and_then(|_| hosting.permissions.owners_log()) else {
             return self.log_warning(code, warning).await;
@@ -1730,16 +1825,16 @@ impl SessionOps for CurrentSession {
     }
 
     async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()> {
-        let hosting = &self.lineage.hosting;
+        let hosting = &self.hosting;
         let redaction = hosting.redaction();
         // A log opens with the session's own record.
-        hosting.identity.ensure_created(&self.lineage.emitter);
-        self.lineage.emitter.commit(CommittedPayload::Warning {
+        hosting.identity.ensure_created(&self.emitter);
+        self.emitter.commit(CommittedPayload::Warning {
             code: code.to_owned(),
             message: redaction.redact_text(&warning.message),
             hint: Some(redaction.redact_text(&warning.hint)),
         });
-        match self.lineage.emitter.failure() {
+        match self.emitter.failure() {
             Some(error) => Err(Error::Other(format!(
                 "the session log could not be written: {error}"
             ))),
@@ -1748,19 +1843,19 @@ impl SessionOps for CurrentSession {
     }
 
     async fn start_turn(&self, turn: OwnTurn) -> Result<TurnId> {
-        let hosting = &self.lineage.hosting;
+        let hosting = &self.hosting;
         hosting.place.own.start(turn, &hosting.redaction())
     }
 
     fn apply_config_later(&self) -> Result<()> {
-        self.lineage.hosting.place.own.apply_config()
+        self.hosting.place.own.apply_config()
     }
 
     fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
-        let hosting = &self.lineage.hosting;
+        let hosting = &self.hosting;
         // A log opens with the session's own record.
-        hosting.identity.ensure_created(&self.lineage.emitter);
-        self.lineage.emitter.commit(CommittedPayload::PluginEvent {
+        hosting.identity.ensure_created(&self.emitter);
+        self.emitter.commit(CommittedPayload::PluginEvent {
             plugin: plugin.to_owned(),
             kind: kind.to_owned(),
             data,
@@ -1769,19 +1864,19 @@ impl SessionOps for CurrentSession {
     }
 
     async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>> {
-        let hosting = &self.lineage.hosting;
+        let hosting = &self.hosting;
         // A log opens with the session's own record.
-        hosting.identity.ensure_created(&self.lineage.emitter);
+        hosting.identity.ensure_created(&self.emitter);
         let redaction = hosting.redaction();
         let own = &hosting.place.own;
-        own.ask(question, &self.lineage.emitter, &redaction).await
+        own.ask(question, &self.emitter, &redaction).await
     }
 
     async fn plugin_settings(
         &self,
         plugin: &str,
     ) -> Result<serde_json::Map<String, serde_json::Value>> {
-        self.lineage.hosting.place.own.plugin_settings(plugin).await
+        self.hosting.place.own.plugin_settings(plugin).await
     }
 
     async fn save_plugin_settings(
@@ -1789,24 +1884,24 @@ impl SessionOps for CurrentSession {
         plugin: &str,
         settings: Vec<(Vec<String>, serde_json::Value)>,
     ) -> Result<PathBuf> {
-        let own = &self.lineage.hosting.place.own;
+        let own = &self.hosting.place.own;
         own.save_plugin_settings(plugin, settings).await
     }
 
     fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
-        self.lineage.hosting.place.own.tell_owner(news);
+        self.hosting.place.own.tell_owner(news);
     }
 
     fn goes_on(&self) -> bool {
-        self.lineage.hosting.place.own.goes_on()
+        self.hosting.place.own.goes_on()
     }
 
     fn stay_open(&self) -> Option<StayOpen> {
-        self.lineage.hosting.place.own.stay_open()
+        self.hosting.place.own.stay_open()
     }
 
     fn own_model(&self, choice: &OwnChoice) -> Result<Arc<dyn OwnModel>> {
-        let hosting = &self.lineage.hosting;
+        let hosting = &self.hosting;
         let own = hosting.own_providers()?;
         Ok(Arc::new(Own {
             served: own.providers.own_model(choice)?,
@@ -1816,7 +1911,7 @@ impl SessionOps for CurrentSession {
     }
 
     fn past_sessions(&self) -> Result<Arc<dyn PastSessions>> {
-        let hosting = &self.lineage.hosting;
+        let hosting = &self.hosting;
         let home = hosting.own_providers()?.providers.home();
         let home = home.ok_or_else(|| Error::Invalid("there is no Servo home".to_owned()))?;
         Ok(Arc::new(Past {
@@ -1828,18 +1923,18 @@ impl SessionOps for CurrentSession {
     }
 
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {
-        let hosting = &self.lineage.hosting;
+        let hosting = &self.hosting;
         let summarizer = hosting.context.summarizer().ok_or_else(|| {
             Error::Invalid("this session has no summarizer model to ask".to_owned())
         })?;
         // What the request uses is recorded, and a log opens with the session's own
         // record.
-        hosting.identity.ensure_created(&self.lineage.emitter);
+        hosting.identity.ensure_created(&self.emitter);
         ask_summarizer(
             &summarizer,
             &hosting.redaction(),
             &Meter::new(
-                self.lineage.emitter.clone(),
+                self.emitter.clone(),
                 hosting.place().tree.clone(),
                 hosting.id.clone(),
             ),
@@ -1853,12 +1948,12 @@ impl SessionOps for CurrentSession {
     async fn rename(&self, title: &str) -> Result<()> {
         // What the person typed crosses the redaction boundary like a message
         // does, before it is a title anyone can read.
-        let redacted = self.lineage.hosting.redaction().redact_text(title);
+        let redacted = self.hosting.redaction().redact_text(title);
         let title =
             chosen_title(&redacted).map_err(|refusal| Error::Invalid(refusal.to_string()))?;
         // `written` is true only once `session.created` is in the log, so a name
         // never lands ahead of the record that names the session.
-        if !self.lineage.hosting.identity.written() {
+        if !self.hosting.identity.written() {
             return Err(Error::Invalid(
                 "the session has no log yet: send a message, then rename it".to_owned(),
             ));
@@ -1872,12 +1967,295 @@ impl SessionOps for CurrentSession {
     // From here for the same reason. Whoever asks keeps every turn of the fork from
     // starting, so one that waits must not be waited for.
     async fn record_take(&self, take: ForkTake) -> Result<()> {
-        if !self.lineage.hosting.identity.written() {
+        if !self.hosting.identity.written() {
             return Err(Error::Invalid("the session has no log yet".to_owned()));
         }
         self.committed(taken(take)?)
     }
 }
+
+/// Give a handle the session traits by way of its [`Lineage`], which holds what they do
+/// once. With `everything`, those that only the session a command runs inside has as well.
+macro_rules! session_of_lineage {
+    ($handle:ty) => {
+        session_of_lineage!($handle, ref {} ops {});
+    };
+    ($handle:ty, everything) => {
+        session_of_lineage!($handle, ref {
+            fn assignment(&self) -> Option<Assignment> {
+                self.lineage.assignment()
+            }
+
+            fn hosted_work(&self, plugin: &str) -> Option<Arc<dyn HostedWork>> {
+                self.lineage.hosted_work(plugin)
+            }
+
+            fn automation(&self) -> Option<AutomationRun> {
+                self.lineage.automation()
+            }
+        } ops {
+            async fn context(&self) -> Result<ContextInfo> {
+                self.lineage.context().await
+            }
+
+            async fn context_text(&self, ids: &[MsgId]) -> Result<String> {
+                self.lineage.context_text(ids).await
+            }
+
+            async fn edit_context(&self, edit: ContextEdit) -> Result<()> {
+                self.lineage.edit_context(edit).await
+            }
+
+            async fn warn_owner(&self, code: &str, warning: &Warning) -> Result<()> {
+                self.lineage.warn_owner(code, warning).await
+            }
+
+            async fn log_warning(&self, code: &str, warning: &Warning) -> Result<()> {
+                self.lineage.log_warning(code, warning).await
+            }
+
+            async fn start_turn(&self, turn: OwnTurn) -> Result<TurnId> {
+                self.lineage.start_turn(turn).await
+            }
+
+            fn apply_config_later(&self) -> Result<()> {
+                self.lineage.apply_config_later()
+            }
+
+            fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
+                self.lineage.log_event(plugin, kind, data)
+            }
+
+            async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>> {
+                self.lineage.ask_owner(question).await
+            }
+
+            async fn plugin_settings(
+                &self,
+                plugin: &str,
+            ) -> Result<serde_json::Map<String, serde_json::Value>> {
+                self.lineage.plugin_settings(plugin).await
+            }
+
+            async fn save_plugin_settings(
+                &self,
+                plugin: &str,
+                settings: Vec<(Vec<String>, serde_json::Value)>,
+            ) -> Result<PathBuf> {
+                self.lineage.save_plugin_settings(plugin, settings).await
+            }
+
+            fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+                self.lineage.tell_owner(news)
+            }
+
+            fn goes_on(&self) -> bool {
+                self.lineage.goes_on()
+            }
+
+            fn stay_open(&self) -> Option<StayOpen> {
+                self.lineage.stay_open()
+            }
+
+            fn own_model(&self, choice: &OwnChoice) -> Result<Arc<dyn OwnModel>> {
+                self.lineage.own_model(choice)
+            }
+
+            fn past_sessions(&self) -> Result<Arc<dyn PastSessions>> {
+                self.lineage.past_sessions()
+            }
+
+            async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {
+                self.lineage.ask_summarizer(request).await
+            }
+
+            async fn rename(&self, title: &str) -> Result<()> {
+                self.lineage.rename(title).await
+            }
+
+            async fn record_take(&self, take: ForkTake) -> Result<()> {
+                self.lineage.record_take(take).await
+            }
+        });
+    };
+    ($handle:ty, ref { $($more_ref:tt)* } ops { $($more_ops:tt)* }) => {
+        #[async_trait]
+        impl SessionRef for $handle {
+            fn id(&self) -> SessionId {
+                self.lineage.id()
+            }
+
+            fn depth(&self) -> u8 {
+                self.lineage.depth()
+            }
+
+            fn model(&self) -> String {
+                self.lineage.model()
+            }
+
+            fn cwd(&self) -> Option<PathBuf> {
+                self.lineage.cwd()
+            }
+
+            fn dir(&self) -> Option<PathBuf> {
+                self.lineage.dir()
+            }
+
+            fn top_id(&self) -> SessionId {
+                self.lineage.top_id()
+            }
+
+            fn top_plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
+                self.lineage.top_plugin_dir(plugin)
+            }
+
+            fn hooks_active(&self, plugin: &str) -> bool {
+                self.lineage.hooks_active(plugin)
+            }
+
+            fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+                self.lineage.sandbox()
+            }
+
+            fn is_offline(&self) -> bool {
+                self.lineage.is_offline()
+            }
+
+            fn read_denied(&self) -> Option<Vec<PathBuf>> {
+                self.lineage.read_denied()
+            }
+
+            fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
+                self.lineage.background()
+            }
+
+            fn redact_text(&self, text: &str) -> String {
+                self.lineage.redact_text(text)
+            }
+
+            fn reasoning(&self) -> ReasoningInfo {
+                self.lineage.reasoning()
+            }
+            $($more_ref)*
+        }
+
+        #[async_trait]
+        impl SessionOps for $handle {
+            async fn fire_hook(
+                &self,
+                payload: servo_agent_sdk::HookPayload,
+            ) -> servo_agent_sdk::HookOutcome {
+                self.lineage.fire_hook(payload).await
+            }
+
+            fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+                self.lineage.plugin_ctx(plugin)
+            }
+
+            async fn elicit(
+                &self,
+                request: servo_agent_sdk::ElicitationRequest,
+            ) -> servo_agent_sdk::ElicitationOutcome {
+                self.lineage.elicit(request).await
+            }
+
+            async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
+                self.lineage.spawn(spec).await
+            }
+
+            async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
+                self.lineage.start_child(spec).await
+            }
+
+            async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
+                self.lineage.host_job(job).await
+            }
+
+            async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
+                self.lineage.stop_job(id, by_owner).await
+            }
+
+            fn leave_note(&self, line: &str) -> Result<()> {
+                self.lineage.leave_note(line)
+            }
+
+            async fn run_line(
+                &self,
+                line: PluginLine,
+                cancel: &tokio_util::sync::CancellationToken,
+            ) -> Result<LineOutcome> {
+                self.lineage.run_line(line, cancel).await
+            }
+
+            async fn start_worktree(&self, label: &str) -> Result<SharedWorktree> {
+                self.lineage.start_worktree(label).await
+            }
+
+            async fn end_worktree(&self, worktree: &AgentWorktree) -> WorktreeLeft {
+                self.lineage.end_worktree(worktree).await
+            }
+
+            async fn allow_start(
+                &self,
+                start: StartRequest,
+                call_id: Option<&servo_agent_sdk::CallId>,
+                cancel: &tokio_util::sync::CancellationToken,
+            ) -> Result<()> {
+                self.lineage.allow_start(start, call_id, cancel).await
+            }
+
+            async fn agents(&self) -> Result<Vec<AgentInfo>> {
+                self.lineage.agents().await
+            }
+
+            async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
+                self.lineage.agent(id).await
+            }
+
+            fn agent_load(&self) -> AgentLoad {
+                self.lineage.agent_load()
+            }
+
+            fn read_only(&self) -> bool {
+                self.lineage.read_only()
+            }
+
+            fn only_command(&self) -> Option<Arc<str>> {
+                self.lineage.only_command()
+            }
+
+            fn work_origin(&self) -> Option<WorkOrigin> {
+                self.lineage.work_origin()
+            }
+
+            fn allowed_by_name(&self, argv: &[String]) -> bool {
+                self.lineage.allowed_by_name(argv)
+            }
+
+            async fn grant_listen(
+                &self,
+                ports: &[u16],
+                command: &str,
+                call_id: Option<&servo_agent_sdk::CallId>,
+                cancel: &tokio_util::sync::CancellationToken,
+            ) -> Result<Vec<u16>> {
+                self.lineage.grant_listen(ports, command, call_id, cancel).await
+            }
+
+            async fn ask_browser(
+                &self,
+                wants: servo_agent_sdk::GrantRequest,
+                call_id: Option<&servo_agent_sdk::CallId>,
+                cancel: &tokio_util::sync::CancellationToken,
+            ) -> Result<servo_agent_sdk::BrowserAllowed> {
+                self.lineage.ask_browser(wants, call_id, cancel).await
+            }
+            $($more_ops)*
+        }
+    };
+}
+
+session_of_lineage!(CurrentSession, everything);
 
 /// What the log of a fork says of `take`.
 ///
@@ -1917,227 +2295,7 @@ impl fmt::Debug for ChildSession {
     }
 }
 
-#[async_trait]
-impl SessionRef for ChildSession {
-    fn id(&self) -> SessionId {
-        self.lineage.hosting.id.clone()
-    }
-
-    fn depth(&self) -> u8 {
-        self.lineage.hosting.depth
-    }
-
-    fn model(&self) -> String {
-        self.lineage.hosting.model().get()
-    }
-
-    fn cwd(&self) -> Option<PathBuf> {
-        Some(self.lineage.hosting.cwd.clone())
-    }
-
-    fn dir(&self) -> Option<PathBuf> {
-        self.lineage.hosting.dir.clone()
-    }
-
-    fn top_id(&self) -> SessionId {
-        self.lineage.hosting.top().id
-    }
-
-    fn top_plugin_dir(&self, plugin: &str) -> Option<PathBuf> {
-        self.lineage.hosting.top().plugin_dir(plugin)
-    }
-
-    fn hooks_active(&self, plugin: &str) -> bool {
-        !self.lineage.hosting.faults.is_off(plugin)
-    }
-
-    fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
-        self.lineage.hosting.posture()
-    }
-
-    fn is_offline(&self) -> bool {
-        self.lineage.hosting.is_offline()
-    }
-
-    fn read_denied(&self) -> Option<Vec<PathBuf>> {
-        self.lineage.hosting.read_denied()
-    }
-
-    fn background(&self) -> Option<Arc<dyn BackgroundProcesses>> {
-        self.lineage.hosting.background()
-    }
-
-    fn redact_text(&self, text: &str) -> String {
-        self.lineage.hosting.redaction().redact_text(text)
-    }
-
-    fn reasoning(&self) -> ReasoningInfo {
-        self.lineage.hosting.reasoning().get()
-    }
-}
-
-#[async_trait]
-impl SessionOps for ChildSession {
-    async fn fire_hook(
-        &self,
-        payload: servo_agent_sdk::HookPayload,
-    ) -> servo_agent_sdk::HookOutcome {
-        match self.lineage.hosting.hooks.get() {
-            Some(runner) => {
-                if runner.runs_at(payload.point) {
-                    self.lineage
-                        .hosting
-                        .identity
-                        .ensure_created(&self.lineage.emitter);
-                }
-                runner.fire(payload).await
-            }
-            None => servo_agent_sdk::HookOutcome::Continue,
-        }
-    }
-
-    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
-        self.lineage.hosting.hooks.get()?.plugin_ctx(plugin)
-    }
-
-    async fn elicit(
-        &self,
-        request: servo_agent_sdk::ElicitationRequest,
-    ) -> servo_agent_sdk::ElicitationOutcome {
-        match self.lineage.hosting.hooks.get() {
-            Some(runner) => runner.elicit(request).await,
-            None => {
-                servo_agent_sdk::ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
-            }
-        }
-    }
-
-    async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
-        spawn_child(&self.lineage, spec).await
-    }
-
-    async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
-        let agent = crate::agents::start(&self.lineage, spec).await?;
-        Ok(Arc::new(agent))
-    }
-
-    async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
-        crate::agents::host(&self.lineage, job).await
-    }
-
-    async fn stop_job(&self, id: &str, by_owner: bool) -> Result<bool> {
-        let agents = &self.lineage.hosting.place().agents;
-        Ok(agents.stop_job(id, by_owner).await)
-    }
-
-    fn leave_note(&self, line: &str) -> Result<()> {
-        self.lineage.hosting.place().agents.mail().note(line);
-        Ok(())
-    }
-
-    async fn run_line(
-        &self,
-        line: PluginLine,
-        cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<LineOutcome> {
-        self.lineage.run_line(line, cancel).await
-    }
-
-    async fn start_worktree(&self, label: &str) -> Result<SharedWorktree> {
-        self.lineage.start_worktree(label).await
-    }
-
-    async fn end_worktree(&self, worktree: &AgentWorktree) -> WorktreeLeft {
-        self.lineage.host.end_shared(worktree).await
-    }
-
-    async fn allow_start(
-        &self,
-        start: StartRequest,
-        call_id: Option<&servo_agent_sdk::CallId>,
-        cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<()> {
-        let (lines, around) = self.lineage.hosting.context.lines()?;
-        lines.allow_start(start, call_id, around, cancel).await
-    }
-
-    async fn agents(&self) -> Result<Vec<AgentInfo>> {
-        Ok(crate::agents::list(&self.lineage).await)
-    }
-
-    async fn agent(&self, id: &str) -> Result<Option<Arc<dyn ChildHandle>>> {
-        Ok(crate::agents::find(&self.lineage, id)
-            .await
-            .map(|agent| Arc::new(agent) as Arc<dyn ChildHandle>))
-    }
-
-    fn agent_load(&self) -> AgentLoad {
-        self.lineage.hosting.place.tree.load()
-    }
-
-    fn read_only(&self) -> bool {
-        self.lineage.hosting.place.read_only
-    }
-
-    fn work_origin(&self) -> Option<WorkOrigin> {
-        Some(self.lineage.hosting.work_origin())
-    }
-
-    fn allowed_by_name(&self, argv: &[String]) -> bool {
-        let permissions = &self.lineage.hosting.permissions;
-        permissions.policy().allows_by_name(argv)
-    }
-
-    async fn grant_listen(
-        &self,
-        ports: &[u16],
-        command: &str,
-        call_id: Option<&servo_agent_sdk::CallId>,
-        cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<Vec<u16>> {
-        let posture = self.lineage.hosting.posture();
-        let agent = self.lineage.hosting.place().agent.clone();
-        self.lineage
-            .hosting
-            .permissions
-            .grant_listen(
-                ports,
-                command,
-                call_id,
-                agent.as_ref(),
-                posture.as_ref(),
-                cancel,
-            )
-            .await
-    }
-
-    async fn ask_browser(
-        &self,
-        wants: servo_agent_sdk::GrantRequest,
-        call_id: Option<&servo_agent_sdk::CallId>,
-        cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<servo_agent_sdk::BrowserAllowed> {
-        let hosting = &self.lineage.hosting;
-        let agent = hosting.place().agent.clone();
-        let files = match &wants {
-            servo_agent_sdk::GrantRequest::Upload { files, .. } => {
-                let cwd = servo_agent_sdk::SessionRef::cwd(self);
-                files_to_give(files, cwd.as_deref(), hosting.read_denied().as_deref())?
-            }
-            _ => Vec::new(),
-        };
-        let wants = match wants {
-            servo_agent_sdk::GrantRequest::Upload { site, .. } => {
-                servo_agent_sdk::GrantRequest::upload(site, files.clone())
-            }
-            other => other,
-        };
-        let asked = hosting
-            .permissions
-            .ask_browser(wants, call_id, agent.as_ref(), cancel);
-        Ok(asked.await?.with_files(files))
-    }
-}
+session_of_lineage!(ChildSession);
 
 #[async_trait]
 impl SessionDriver for ChildSession {
@@ -2336,24 +2494,8 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A process on its way out does not start children: `Children::shutdown` ends
     // them, and this one would be driven after it had returned.
     let building = lineage.children.begin_build()?;
-    // What only an agent is given is refused rather than dropped: the log would say
-    // that this one is held to it.
-    let worktree = spec.worktree || spec.shared_worktree.is_some();
-    if spec.fork || worktree || spec.read_only || spec.effort.is_some() {
-        return Err(Error::Invalid(
-            "only an agent can be a copy, have a worktree, be read-only, or have an effort of \
-             its own; start one with start_child"
-                .to_owned(),
-        ));
-    }
-    let has_brief = spec.brief != AgentBrief::default();
-    if spec.instructions.is_some() || !spec.skills.is_empty() || has_brief {
-        return Err(Error::Invalid(
-            "only an agent takes instructions, skills, or a brief; start one with \
-             start_child, or give the child a system_prompt"
-                .to_owned(),
-        ));
-    }
+    // Refused rather than dropped: the log would say that this one is held to it.
+    spec.check_child()?;
     let depth = child_depth(&lineage.hosting, &spec)?;
 
     // A session that has never been used still has to be named before anything is
@@ -2378,6 +2520,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         seat: None,
         agents: AgentTable::default(),
         read_only: above.read_only,
+        only_command: above.only_command.clone(),
         max_depth: above.max_depth,
         agent: None,
         top: Some(lineage.hosting.top()),
@@ -2528,61 +2671,7 @@ pub(crate) fn spec_json(
     granted: Option<&[String]>,
     redaction: &RedactionBoundary,
 ) -> ChildSpawnSpec {
-    let mut logged = ChildSpawnSpec::new(redaction.redact_text(&spec.task));
-    logged.granted = granted.map(<[String]>::to_vec);
-    logged.commands = spec.commands.clone();
-    logged.cwd = spec.cwd.as_ref().map(|cwd| cwd.display().to_string());
-    logged.model = spec.model.clone();
-    logged.no_tools = spec.no_tools;
-    if spec.model_role != servo_agent_sdk::ModelRole::Default {
-        logged.model_role = Some(spec.model_role);
-    }
-    logged.system_prompt = spec
-        .system_prompt
-        .as_deref()
-        .map(|prompt| redaction.redact_text(prompt));
-    logged.max_depth = spec.max_depth;
-    logged.instructions = spec
-        .instructions
-        .as_deref()
-        .map(|instructions| redaction.redact_text(instructions));
-    logged.skills = spec
-        .skills
-        .iter()
-        .map(|name| redaction.redact_text(name))
-        .collect();
-    logged.effort.clone_from(&spec.effort);
-    logged.definition.clone_from(&spec.definition);
-    logged.fork = spec.fork;
-    logged.read_only = spec.read_only;
-    logged.limits = spec.limits;
-    logged.step = spec.step.as_deref().map(|step| redaction.redact_text(step));
-    logged
-}
-
-/// What an agent is opened with: `task`, and otherwise what was recorded when it was
-/// started.
-pub(crate) fn spec_from(recorded: &ChildSpawnSpec, task: String) -> ChildSpec {
-    let mut spec = ChildSpec::new(task)
-        .with_commands(recorded.commands.clone())
-        .with_max_depth(recorded.max_depth)
-        .with_instructions(recorded.instructions.clone())
-        .with_skills(recorded.skills.clone())
-        .with_effort(recorded.effort.clone())
-        .with_definition(recorded.definition.clone())
-        .with_fork(recorded.fork)
-        .with_worktree(recorded.worktree.as_ref().is_some_and(|held| !held.shared))
-        .with_shared_worktree(recorded.worktree.clone().filter(|held| held.shared))
-        .with_read_only(recorded.read_only)
-        .with_allow_unenforced_read_only(recorded.unenforced)
-        .with_limits(recorded.limits)
-        .with_step(recorded.step.clone());
-    spec.system_prompt.clone_from(&recorded.system_prompt);
-    spec.model.clone_from(&recorded.model);
-    spec.model_role = recorded.model_role.unwrap_or_default();
-    spec.no_tools = recorded.no_tools;
-    spec.cwd = recorded.cwd.as_ref().map(PathBuf::from);
-    spec
+    spec.record(granted, |text| redaction.redact_text(text))
 }
 
 /// The commands a spawn actually gave the child, if the log records them.

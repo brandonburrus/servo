@@ -60,7 +60,7 @@ impl Store {
     /// The page at `address`, when it was read less than fifteen minutes before `now`.
     pub(crate) fn find(&self, address: &Address, now: SystemTime) -> Option<Kept> {
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-        let entries = self.entries();
+        let entries = self.entries().unwrap_or_default();
         let is_it =
             |entry: &&Entry| entry.asked == address.as_str() || entry.from == address.as_str();
         let entry = entries.iter().rev().find(is_it)?;
@@ -94,8 +94,14 @@ impl Store {
             .recursive(true)
             .mode(0o700)
             .create(&self.folder)?;
-        let mut entries = self.entries();
-        let number = entries.last().map_or(1, |entry| entry.number + 1);
+        let (mut entries, number) = match self.entries() {
+            Some(entries) => {
+                let number = entries.last().map_or(1, |entry| entry.number + 1);
+                (entries, number)
+            }
+            // The files stay as they are, for an earlier result can name any of them.
+            None => (Vec::new(), self.highest()? + 1),
+        };
         let file = self.file(number);
         write(&file, &page.text)?;
         entries.push(Entry {
@@ -119,9 +125,26 @@ impl Store {
         self.folder.join(format!("{number}.md"))
     }
 
-    fn entries(&self) -> Vec<Entry> {
-        let text = fs::read_to_string(self.folder.join(INDEX)).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
+    /// What the index lists, nothing when there is none yet, and `None` when there is one
+    /// that cannot be read.
+    fn entries(&self) -> Option<Vec<Entry>> {
+        match fs::read_to_string(self.folder.join(INDEX)) {
+            Ok(text) => serde_json::from_str(&text).ok(),
+            Err(error) => (error.kind() == io::ErrorKind::NotFound).then(Vec::new),
+        }
+    }
+
+    /// The highest number that a page file has, or 0 without one.
+    fn highest(&self) -> io::Result<u64> {
+        let mut highest = 0;
+        for file in fs::read_dir(&self.folder)? {
+            let name = file?.file_name();
+            let number = name.to_str().and_then(|name| name.strip_suffix(".md"));
+            if let Some(number) = number.and_then(|number| number.parse().ok()) {
+                highest = highest.max(number);
+            }
+        }
+        Ok(highest)
     }
 }
 
@@ -135,6 +158,8 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
         .mode(0o600)
         .open(&temporary)?;
     file.write_all(text.as_bytes())?;
+    // Or a power cut can leave the new name on a file that is empty.
+    file.sync_all()?;
     fs::rename(&temporary, path)
 }
 

@@ -22,13 +22,14 @@ use servo_agent_sdk::protocol::rpc::{
     Ending, IN_SESSION, InSession, SessionEnded, SessionMoved, Shown,
 };
 use servo_agent_sdk::{
-    ErrorCode, Result, RpcError, SessionId, StoredSession, SwitchTo, Switched, WarnParams, Warning,
+    ErrorCode, Result, RpcError, SessionId, SessionLibrary, StoredSession, SwitchTo, Switched,
+    WarnParams, Warning,
 };
 use tokio::io::ReadHalf;
 use tokio::net::UnixStream;
 use tokio::sync::oneshot;
 
-use super::{App, ENDS, LETS_GO, UNREAD_MOST};
+use super::{App, ENDS, Gone, LETS_GO, UNREAD_MOST};
 use crate::host::{Hosts, Joining, Start};
 
 /// How many calls to one session can wait for their answers.
@@ -186,6 +187,14 @@ impl Link {
         now.to_host.close();
     }
 
+    /// Let go of the session as the app that is `gone` does.
+    pub(super) async fn end(&self, gone: Gone) {
+        match gone {
+            Gone::OnPurpose => self.leave(false).await,
+            Gone::Lost => self.now().to_host.close(),
+        }
+    }
+
     /// The session it is on now.
     pub(super) fn session(&self) -> SessionId {
         self.now().session.clone()
@@ -325,7 +334,21 @@ impl App {
                 Who::Us(oneshot::channel().0),
             );
         }
-        self.open().links.insert(handle, Arc::clone(&link));
+        let gone = {
+            let mut open = self.open();
+            if open.gone.is_none() {
+                open.links.insert(handle, Arc::clone(&link));
+            }
+            open.gone
+        };
+        if let Some(gone) = gone {
+            // It went while this was opened. Nobody reads the answer of the host.
+            if gone == Gone::OnPurpose {
+                joint.begin_leaving(false, oneshot::channel().0);
+            }
+            joint.to_host.close();
+            return;
+        }
         tell();
         self.follow(link, joint, from_host);
     }
@@ -351,9 +374,13 @@ impl App {
         loop {
             // A host that is not read holds back, and drops pieces that the log has whole.
             self.out.below(UNREAD_MOST).await;
-            let Ok(Some(said)) = from_host.next().await else {
-                break;
+            let said = tokio::select! {
+                biased;
+                // One that hangs would keep this app for as long as it does.
+                () = self.over.cancelled() => break,
+                said = from_host.next() => said,
             };
+            let Ok(Some(said)) = said else { break };
             match said {
                 Incoming::Reply { id, result } => {
                     self.host_answers(link, joint, id, result).await;
@@ -477,6 +504,21 @@ impl App {
             self.move_to(link, joint, next, false).await;
             return;
         }
+        // The app shows nothing for it but a row, which the list has by itself.
+        if method == SwitchTo::METHOD
+            && let Ok(SwitchTo::Aside(aside)) = serde_json::from_str(params.get())
+        {
+            let (app, joint) = (Arc::clone(self), Arc::clone(joint));
+            tokio::spawn(async move {
+                let cwd = aside.session.cwd.clone();
+                let answer = match app.library.start(aside.session, &aside.task).await {
+                    Ok(started) => encode_reply(id, &Switched::new(started).with_cwd(cwd)),
+                    Err(error) => encode_refusal(Some(id), &RpcError::failed(&error)),
+                };
+                joint.to_host.push(Lane::Quick, answer);
+            });
+            return;
+        }
         let mut asked = self.asked();
         asked.last += 1;
         let number = asked.last;
@@ -586,8 +628,9 @@ impl App {
         }
         self.follow(Arc::clone(link), next, host.from_host);
         if !open {
-            // The app closed it meanwhile, and left only the old one.
-            link.leave(false).await;
+            // The app closed it meanwhile, or went, and left only the old one.
+            let gone = self.open().gone;
+            link.end(gone.unwrap_or(Gone::OnPurpose)).await;
         }
     }
 }

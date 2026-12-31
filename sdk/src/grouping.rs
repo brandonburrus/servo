@@ -32,9 +32,25 @@ pub fn grouped<T, K: PartialEq>(items: impl IntoIterator<Item = (T, K)>) -> Vec<
     groups
 }
 
+/// `text` on one line, with at most `most` words and `...` where it was cut.
+#[must_use]
+pub fn brief(text: &str, most: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    match words.get(..most) {
+        Some(kept) if words.len() > most => format!("{}...", kept.join(" ")),
+        _ => words.join(" "),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_text_is_cut_after_a_word() {
+        assert_eq!(brief(" one\n two ", 2), "one two");
+        assert_eq!(brief("one two three", 2), "one two...");
+    }
 
     #[test]
     fn names_read_as_a_sentence_has_them() {

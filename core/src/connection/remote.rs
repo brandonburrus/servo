@@ -7,22 +7,25 @@
 //! from. A call returns once what the host said before its answer has been taken, so a
 //! surface finds what it asked for as soon as it is told that it has it.
 
+use super::Lane;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, PoisonError, Weak};
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::AssistantBlock;
+use servo_agent_sdk::protocol::connection::PressWidget;
 use servo_agent_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckGlob, CheckPermissions, ClientKind, Complete,
-    Data, DeliveryKind, DropQueued, History, Interrupt, Leave, Moved, Open, OutputPart, Phase,
-    Place, Present, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData,
-    ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RetryTurn,
-    RunShell, SendInput, SendUnsent, Set, SetBudget, Settled, State, SteerInput, Stop, TakeQueued,
+    Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave,
+    MessageBody, Moved, Open, OutputPart, Phase, Place, Present, ReadBlob, ReadChangeViews,
+    ReadChanges, ReadContextUse, ReadData, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
+    ReadSpendingTotals, Reload, RetryTurn, RunShell, SendInput, SendUnsent, Set, SetBudget,
+    Settled, State, SteerInput, Stop, StopHandoff, TakeQueued, WriteHandoff,
 };
+use servo_agent_sdk::protocol::{AssistantBlock, ShownWidget, WidgetAnswer};
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
@@ -80,9 +83,25 @@ pub struct RemoteSession {
     turnstile: Arc<Mutex<()>>,
     kept: Arc<Kept>,
     following: JoinHandle<()>,
-    /// Whether the session goes on, once this surface has let go of it. How the connection
-    /// ends says nothing about that then.
-    goes_on: OnceLock<bool>,
+}
+
+/// A session that is being joined. Dropping this takes leave of it: a connection that only
+/// ends is a terminal that was lost, for which a session may have to end.
+struct Unshown(Option<Client>);
+
+impl Unshown {
+    fn shows(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unshown {
+    fn drop(&mut self) {
+        if let Some(client) = self.0.take() {
+            // Written before the connection closes.
+            let _ = client.begin(Leave::default(), Lane::Ordered);
+        }
+    }
 }
 
 /// What a wait for a session to be [finished](Standing::finished) came to.
@@ -92,6 +111,8 @@ pub enum Waited {
     Finished(Option<TurnId>),
     /// The session was ended before that.
     Ended,
+    /// This session took its place before that, and is the one to wait for.
+    Moved(SessionId),
     /// The connection ended without a word of the session, as when its host crashed.
     Lost,
 }
@@ -118,21 +139,79 @@ struct Seen {
     starting: bool,
     /// Whether the connection has ended, and everything that came over it was taken.
     over: bool,
-    /// The session that took the place of this one.
-    moved: Option<SessionId>,
-    /// What was wrong with how the session ended.
-    ended_badly: Option<String>,
+    life: Life,
+    /// Whether the session goes on, once this surface has let go of it. How the connection
+    /// ends says nothing about that then.
+    let_go: Option<bool>,
+}
+
+/// What has become of the session, as far as the host said.
+#[derive(Debug, Default)]
+enum Life {
+    #[default]
+    Goes,
+    /// Another session took its place. How this one ends is not said any more.
+    Moved(SessionId),
+    /// The session ended, with what was wrong with that.
+    Ended(Option<String>),
+    /// The connection ended without a word of the session.
+    Lost,
+}
+
+impl Life {
+    /// Another session, `to`, took its place.
+    fn moves(&mut self, to: SessionId) {
+        *self = Self::Moved(to);
+    }
+
+    /// The host says that it ended. One that moved goes on as the other.
+    fn ends(&mut self, badly: Option<String>) {
+        if !matches!(self, Self::Moved(_)) {
+            *self = Self::Ended(badly);
+        }
+    }
+
+    /// Nothing more comes over the connection.
+    fn is_cut_off(&mut self) {
+        if matches!(self, Self::Goes) {
+            *self = Self::Lost;
+        }
+    }
 }
 
 impl Seen {
-    fn phase(&self) -> Option<Phase> {
-        self.state.activity.as_ref().map(|activity| activity.phase)
+    fn is_working(&self) -> bool {
+        let activity = self.state.activity.as_ref();
+        activity.is_some_and(|activity| activity.phase == Phase::Working)
+    }
+
+    /// Whether the host said that the session ended.
+    fn has_ended(&self) -> bool {
+        matches!(self.life, Life::Ended(_))
+    }
+
+    fn moved(&self) -> Option<&SessionId> {
+        match &self.life {
+            Life::Moved(to) => Some(to),
+            _ => None,
+        }
+    }
+
+    /// Whether the session is over for whoever holds it here. One that moved goes on
+    /// elsewhere, unless it was let go of for good.
+    fn is_over(&self) -> bool {
+        match (self.let_go, &self.life) {
+            (Some(false), _) | (_, Life::Ended(_)) => true,
+            (_, Life::Moved(_)) | (Some(true), _) => false,
+            (None, Life::Lost) => true,
+            (None, Life::Goes) => false,
+        }
     }
 
     fn busy(&self) -> bool {
         let last = self.last.as_ref().map(|last| &last.turn_id);
         self.sending > 0
-            || self.phase() == Some(Phase::Working)
+            || self.is_working()
             || self.turn.as_ref().is_some_and(|turn| last != Some(turn))
     }
 
@@ -163,7 +242,7 @@ impl Seen {
         }
         self.commands += u64::from(change.commands.is_some());
         self.state.merge(change);
-        self.starting &= self.phase() == Some(Phase::Working);
+        self.starting &= self.is_working();
     }
 }
 
@@ -246,6 +325,8 @@ impl RemoteSession {
                 )));
             }
         };
+        // Whoever gives up from here on never showed the session.
+        let unshown = Unshown(Some(client.clone()));
         let (place, moment) = client.call_in_place(Open::default()).await?;
         let log = Arc::new(Log::joined(moment));
         let mut seen = Seen::default();
@@ -260,9 +341,10 @@ impl RemoteSession {
             }
             seen.taken += 1;
         }
-        if seen.moved.is_some() {
+        if seen.moved().is_some() {
             log.fanout.release();
         }
+        unshown.shows();
         let seen = Arc::new(watch::Sender::new(seen));
         let agents = Arc::<Agents>::default();
         let slash = Arc::<Slash>::default();
@@ -288,7 +370,6 @@ impl RemoteSession {
             turnstile: Arc::default(),
             kept,
             following,
-            goes_on: OnceLock::new(),
         }))
     }
 
@@ -301,16 +382,16 @@ impl RemoteSession {
             // Its host is gone, or about to be.
             Err(error) => {
                 let seen = self.seen.borrow();
-                match &seen.moved {
-                    Some(moved) => Settled::default().with_moved(Some(Moved::new(moved.clone()))),
-                    None if seen.phase() == Some(Phase::Ended) => Settled::default(),
-                    None => return Err(error),
+                match &seen.life {
+                    Life::Moved(to) => Settled::default().with_moved(Some(Moved::new(to.clone()))),
+                    Life::Ended(_) => Settled::default(),
+                    Life::Goes | Life::Lost => return Err(error),
                 }
             }
         };
         if let Some(moved) = &settled.moved {
             let moved = moved.session_id.clone();
-            self.seen.send_modify(|seen| seen.moved = Some(moved));
+            self.seen.send_modify(|seen| seen.life.moves(moved));
         }
         Ok(settled)
     }
@@ -319,7 +400,7 @@ impl RemoteSession {
     /// goes on as the other, which [`place`](Self::place) names.
     #[must_use]
     pub fn is_moved(&self) -> bool {
-        self.seen.borrow().moved.is_some()
+        self.seen.borrow().moved().is_some()
     }
 
     /// The next message was typed in `session`, whose place this one took, so what it names
@@ -347,6 +428,30 @@ impl RemoteSession {
         stopped.map(drop)
     }
 
+    /// Leave, and end the session unless another surface has it, which the host decides in
+    /// one look at who is there. Whether it goes on. One that ends is waited for, as by
+    /// [`stop`](Self::stop).
+    pub async fn leave_ending(&self) -> Result<bool> {
+        self.slash.leaves();
+        let leave = Leave::default().with_end(true);
+        // Past a file that is still going out, as `stop` goes.
+        let left = match self.client.begin(leave, Lane::PastLong) {
+            Ok(called) => self.answered(called).await,
+            Err(error) => Err(error),
+        };
+        match left {
+            Ok(left) if left.goes_on => {
+                self.lets_go(true);
+                Ok(true)
+            }
+            Err(error) if !self.client.is_lost() => Err(error),
+            left => match self.ends().await {
+                true => self.ended_well().map(|()| false),
+                false => left.map(|left| left.goes_on),
+            },
+        }
+    }
+
     /// Let go of the session, which goes on. Leaving one whose connection has ended is no
     /// error, unless the host said that something was wrong with how the session ended.
     pub async fn leave(&self) -> Result<()> {
@@ -359,22 +464,29 @@ impl RemoteSession {
             return self.ended_well();
         }
         left?;
-        let _ = self.goes_on.set(true);
+        self.lets_go(true);
         Ok(())
     }
 
     fn ended_well(&self) -> Result<()> {
-        match &self.seen.borrow().ended_badly {
-            Some(wrong) => Err(Error::Other(wrong.clone())),
-            None => Ok(()),
+        match &self.seen.borrow().life {
+            Life::Ended(Some(wrong)) => Err(Error::Other(wrong.clone())),
+            _ => Ok(()),
         }
+    }
+
+    /// This surface lets go of the session, which `goes_on` or not. The first word counts.
+    fn lets_go(&self, goes_on: bool) {
+        self.seen.send_modify(|seen| {
+            seen.let_go.get_or_insert(goes_on);
+        });
     }
 
     /// Let go of the session without a word, as a terminal that is lost does. `goes_on` is
     /// what comes of that, since the host will not say: from here on the session has ended
     /// unless it does. One whose host was lost before has ended all the same.
     pub fn hang_up(&self, goes_on: bool) {
-        let _ = self.goes_on.set(goes_on && !self.client.is_lost());
+        self.lets_go(goes_on && !self.client.is_lost());
         self.slash.leaves();
         self.client.hang_up();
     }
@@ -382,7 +494,7 @@ impl RemoteSession {
     /// Whether this surface has let go of the session, by leaving it or by hanging up.
     #[must_use]
     pub fn was_let_go(&self) -> bool {
-        self.goes_on.get().is_some()
+        self.seen.borrow().let_go.is_some()
     }
 
     /// The slash commands of the session's plugins. Each runs in the host, and does what it
@@ -416,20 +528,25 @@ impl RemoteSession {
     /// Wait until the session is finished, or until it cannot be any more.
     pub async fn until_finished(&self) -> Waited {
         let mut seen = self.seen.subscribe();
-        let seen = seen.wait_for(|seen| seen.over || self.stands(seen).finished);
-        match seen.await {
-            Ok(seen) if !seen.over => {
+        let seen =
+            seen.wait_for(|seen| seen.over || seen.moved().is_some() || self.stands(seen).finished);
+        let Ok(seen) = seen.await else {
+            return Waited::Lost;
+        };
+        match &seen.life {
+            Life::Moved(to) => Waited::Moved(to.clone()),
+            Life::Goes | Life::Ended(_) if !seen.over => {
                 Waited::Finished(seen.last.as_ref().map(|last| last.turn_id.clone()))
             }
-            Ok(seen) if seen.phase() == Some(Phase::Ended) => Waited::Ended,
-            _ => Waited::Lost,
+            Life::Ended(_) => Waited::Ended,
+            Life::Goes | Life::Lost => Waited::Lost,
         }
     }
 
     /// How the session stands by what was `seen` of it.
     fn stands(&self, seen: &Seen) -> Standing {
         let activity = seen.state.activity.as_ref();
-        let ended = seen.phase() == Some(Phase::Ended);
+        let ended = seen.has_ended();
         match activity.and_then(|activity| activity.standing) {
             Some(told) if ended || !(seen.over || seen.busy()) => told,
             // The events, and a message on its way, are ahead of what was told.
@@ -445,7 +562,7 @@ impl RemoteSession {
     async fn ends(&self) -> bool {
         let mut seen = self.seen.subscribe();
         let seen = seen.wait_for(|seen| seen.over).await;
-        seen.is_ok_and(|seen| seen.phase() == Some(Phase::Ended))
+        seen.is_ok_and(|seen| seen.has_ended())
     }
 
     /// Call the host, and return once what it said before its answer has been taken.
@@ -510,13 +627,17 @@ impl RemoteSession {
 
     /// Why nothing more comes of this session.
     fn gone(&self, seen: &Seen) -> Error {
-        match &seen.moved {
-            Some(moved) => Error::Other(format!("{} goes on as session {moved}", self.id)),
-            None if seen.phase() == Some(Phase::Ended) => {
-                Error::Other(format!("{} is no longer running", self.id))
-            }
-            None => lost(),
+        match &seen.life {
+            Life::Moved(to) => Error::Other(format!("{} goes on as session {to}", self.id)),
+            Life::Ended(_) => Error::Other(format!("{} is no longer running", self.id)),
+            Life::Goes | Life::Lost => self.client.lost(),
         }
+    }
+
+    /// Have `log` write down what the host told and this surface could not read, by its
+    /// method.
+    pub fn on_unread(&self, log: impl Fn(&str) + Send + 'static) {
+        self.client.on_unread(log);
     }
 }
 
@@ -571,9 +692,13 @@ async fn follow(
         }
         seen.send_modify(|seen| {
             if let Some(change) = change {
+                let activity = change.activity.as_ref();
+                let ends = activity.is_some_and(|activity| activity.phase == Phase::Ended);
                 seen.merge(change, fanout);
-                // A host that warns of something and ends says why.
-                seen.ended_badly = warned_before.filter(|_| seen.phase() == Some(Phase::Ended));
+                if ends {
+                    // A host that warns of something and ends says why.
+                    seen.life.ends(warned_before);
+                }
             }
             seen.starting &= turn.is_none();
             seen.turn = turn.or_else(|| seen.turn.take());
@@ -581,7 +706,10 @@ async fn follow(
         });
     }
     // First, so that whoever sees a stream end finds the session over.
-    seen.send_modify(|seen| seen.over = true);
+    seen.send_modify(|seen| {
+        seen.over = true;
+        seen.life.is_cut_off();
+    });
     fanout.release();
     agents.end();
     slash.end();
@@ -592,7 +720,7 @@ fn goes(seen: &mut Seen, to: &SwitchTo, answering: Answering<SwitchTo>) {
     match to {
         SwitchTo::Stored(StoredSession { id, .. }) => {
             let id = SessionId::from(id.as_str());
-            seen.moved = Some(id.clone());
+            seen.life.moves(id.clone());
             answering.answer(&Switched::new(id));
         }
         _ => answering.refuse(&cannot("make a session of its own")),
@@ -665,6 +793,12 @@ impl SessionRef for RemoteSession {
         0
     }
 
+    /// As it is: what is held back is known to the host alone, which takes it out of all that
+    /// it says, its errors too.
+    fn redact_text(&self, text: &str) -> String {
+        text.to_owned()
+    }
+
     fn model(&self) -> String {
         self.told(|state| Some(state.model.as_ref()?.name.clone()))
             .unwrap_or_default()
@@ -701,13 +835,7 @@ impl SessionRef for RemoteSession {
 
     fn activity(&self) -> Activity {
         let seen = self.seen.borrow();
-        // One that moved goes on elsewhere, unless it was let go of for good.
-        let ended = match self.goes_on.get() {
-            Some(false) => true,
-            _ if seen.moved.is_some() => false,
-            Some(true) => seen.phase() == Some(Phase::Ended),
-            None => seen.over || seen.phase() == Some(Phase::Ended),
-        };
+        let ended = seen.is_over();
         let fanout = &self.log.fanout;
         // One that ran when this surface joined began before the events that it is told.
         let state = seen.state.activity.as_ref();
@@ -778,6 +906,24 @@ impl SessionOps for RemoteSession {
     }
 }
 
+/// A handoff that the host is writing. Whoever stops waiting for it wants it stopped, which
+/// the host cannot see.
+struct Writing<'a> {
+    client: &'a Client,
+    over: bool,
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        if !self.over {
+            // Nobody waits for the answer, and a host that cannot be told is gone.
+            let _ = self
+                .client
+                .begin(StopHandoff::new(), lane_of::<StopHandoff>());
+        }
+    }
+}
+
 #[async_trait]
 impl SessionDriver for RemoteSession {
     async fn ask(&self, task: &str) -> Result<String> {
@@ -817,40 +963,24 @@ impl SessionDriver for RemoteSession {
     async fn send(&self, input: Input) -> Result<TurnId> {
         let message = self.message();
         let first = Arc::clone(&self.turnstile).lock_owned().await;
-        let (files, hashes) = self.upload(&input.attachments).await?;
-        let sent = SendInput::new(input.text)
-            .with_attachments(files)
-            .with_expand(input.expand)
-            .with_keyed(input.keyed)
-            .with_excerpts(input.excerpts)
-            .with_front(input.front)
-            .with_from(input.from)
-            .with_typed(input.typed)
-            .with_send_id(input.send_id)
-            .with_terms(input.terms.map(|terms| *terms))
-            .with_beside(input.beside);
+        let (wire, attached) = MessageBody::of(input);
+        let (files, hashes) = self.upload(&attached).await?;
+        let sent = SendInput::of(wire).with_attachments(files);
         let sent = message.hand_over(first, sent, |sent| &sent.turn_id).await?;
-        self.keep(input.attachments, hashes);
+        self.keep(attached, hashes);
         Ok(sent.turn_id)
     }
 
     async fn steer(&self, input: Input) -> Result<Delivery> {
         let message = self.message();
         let first = Arc::clone(&self.turnstile).lock_owned().await;
-        let (files, hashes) = self.upload(&input.attachments).await?;
-        let steered = SteerInput::new(input.text)
-            .with_attachments(files)
-            .with_expand(input.expand)
-            .with_keyed(input.keyed)
-            .with_excerpts(input.excerpts)
-            .with_from(input.from)
-            .with_typed(input.typed)
-            .with_send_id(input.send_id)
-            .with_beside(input.beside);
+        let (wire, attached) = MessageBody::of(input);
+        let (files, hashes) = self.upload(&attached).await?;
+        let steered = SteerInput::of(wire).with_attachments(files);
         let steered = message
             .hand_over(first, steered, |steered| &steered.turn_id)
             .await?;
-        self.keep(input.attachments, hashes);
+        self.keep(attached, hashes);
         match steered.delivery {
             DeliveryKind::Steered => Ok(Delivery::Steered(steered.turn_id)),
             DeliveryKind::Queued => Ok(Delivery::Queued(steered.turn_id)),
@@ -966,12 +1096,7 @@ impl SessionDriver for RemoteSession {
         for file in taken.attachments {
             held.add(file.attachment_id);
         }
-        Ok(Input::new(taken.text)
-            .with_attachments(files)
-            .with_expand(taken.expand)
-            .with_keyed(taken.keyed)
-            .with_excerpts(taken.excerpts)
-            .with_beside(taken.beside))
+        Ok(taken.message.into_input(files))
     }
 
     async fn drop_queued(&self, id: &QueueId) -> Result<()> {
@@ -1012,7 +1137,7 @@ impl SessionDriver for RemoteSession {
             .wait_for(|seen| seen.over || !seen.busy())
             .await
             .map_err(|_| lost())?;
-        if seen.over || seen.phase() == Some(Phase::Ended) {
+        if seen.over || seen.has_ended() {
             return Err(self.gone(&seen));
         }
         seen.last.as_deref().cloned().ok_or_else(|| {
@@ -1048,6 +1173,16 @@ impl SessionDriver for RemoteSession {
             now_model,
             api.unwrap_or_default(),
         ))
+    }
+
+    async fn handoff(&self, next: &str, to: &HandoffTo) -> Result<HandoffDraft> {
+        let mut writing = Writing {
+            client: &self.client,
+            over: false,
+        };
+        let draft = self.call(WriteHandoff::new(next, to.clone())).await;
+        writing.over = true;
+        draft
     }
 
     async fn models(&self, refresh: bool) -> Result<ModelOffers> {
@@ -1090,6 +1225,15 @@ impl SessionDriver for RemoteSession {
     async fn read_output(&self, seq: u64, offset: u64, limit: Option<usize>) -> Result<OutputPart> {
         self.call(ReadOutput::new(seq, offset).with_limit(limit))
             .await
+    }
+
+    fn widgets(&self) -> Vec<ShownWidget> {
+        let seen = self.seen.borrow();
+        seen.state.widgets.clone().unwrap_or_default()
+    }
+
+    async fn press_widget(&self, widget: &str, id: &str) -> Result<WidgetAnswer> {
+        self.call(PressWidget::new(widget, id)).await
     }
 
     async fn read_blob(&self, blob: &BlobRef) -> Result<Vec<u8>> {

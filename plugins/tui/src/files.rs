@@ -6,6 +6,7 @@
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{CompletionKind, Completions};
 
 use crate::menu::{Candidate, Kind};
@@ -104,7 +105,10 @@ impl Files {
             let whole = row.kind == Kind::Dir && row.name == typed;
             !whole && row.name.to_ascii_lowercase().contains(&query)
         });
-        rows.cloned().collect()
+        let mut rows: Vec<Candidate> = rows.cloned().collect();
+        // The other programs come after the files too.
+        rows.sort_by_key(|row| row.kind == Kind::Agent && Role::of_agent(&row.name) != Role::Agent);
+        rows
     }
 }
 

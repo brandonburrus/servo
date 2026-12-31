@@ -548,3 +548,35 @@ async fn every_form_only_touches_the_session() {
         }
     }
 }
+
+/// Only a person runs the commands that are files, so only they are told of one that lost.
+#[tokio::test]
+async fn a_command_file_that_is_left_out_is_told_to_a_person_alone() {
+    let mut catalog = catalog_of(Vec::new());
+    catalog.commands.shadowed = vec![Shadowed {
+        name: "ship".to_owned(),
+        scope: Scope::Project,
+        dir: PathBuf::from("/p/.claude/commands/ship.md"),
+        by: PathBuf::from("/p/.claude/skills/ship"),
+        model_invocable: false,
+    }];
+    catalog.commands.skipped = vec![Skipped {
+        dir: PathBuf::from("/p/.claude/commands/2.md"),
+        problem: "p".to_owned(),
+    }];
+    let (_, person, _) = run_as(Audience::Person, catalog.clone(), &["ls"]).await;
+    assert!(
+        person.contains(
+            "- ship (project) /p/.claude/commands/ship.md is shadowed by /p/.claude/skills/ship\n"
+        ),
+        "{person}"
+    );
+    assert!(
+        person.contains("- /p/.claude/commands/2.md: p\n"),
+        "{person}"
+    );
+    for args in [&["ls"][..], &["ls", "--json"]] {
+        let (_, model, _) = run_as(Audience::Model, catalog.clone(), args).await;
+        assert!(!model.contains("commands"), "{model}");
+    }
+}

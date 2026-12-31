@@ -9,12 +9,18 @@ use objc2_app_kit::{NSFontManager, NSFontTraitMask, NSPasteboard};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
+    collections::HashMap,
     fs,
     io::Write,
     os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, mpsc},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Channel};
 use tauri_plugin_dialog::DialogExt;
@@ -73,20 +79,33 @@ pub async fn write(app: AppHandle, name: String, text: String) -> Answer<()> {
 }
 
 /// Replace a file at once, readable only by the owner.
-pub fn keep(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub fn keep(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    let new = path.with_extension("new");
+    let new = beside(path);
     let mut out = fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&new)?;
-    out.write_all(text.as_bytes())?;
-    out.sync_all()?;
-    fs::rename(new, path)
+    let is_kept = out
+        .write_all(text.as_bytes())
+        .and_then(|()| out.sync_all())
+        .and_then(|()| fs::rename(&new, path));
+    if is_kept.is_err() {
+        let _ = fs::remove_file(new);
+    }
+    is_kept
+}
+
+/// A name next to `path` that nothing else has, also not another write of the same file.
+fn beside(path: &Path) -> PathBuf {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let n = LAST.fetch_add(1, Ordering::Relaxed);
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = since.unwrap_or_default().as_nanos();
+    path.with_file_name(format!(".servo-{now:x}-{n}.new"))
 }
 
 #[tauri::command]
@@ -104,8 +123,38 @@ pub async fn choose_folder(app: AppHandle) -> Option<String> {
     .flatten()
 }
 
-/// Where the owner wants to save a file that is called `name` at first. The panel of macOS has asked them
-/// before it lets them take the place of another file, and Servo writes only where there is none.
+/// The files that the owner lets Servo replace, by where it writes the new ones.
+#[derive(Default)]
+pub struct Saves(Mutex<HashMap<PathBuf, PathBuf>>);
+
+impl Saves {
+    fn all(&self) -> MutexGuard<'_, HashMap<PathBuf, PathBuf>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Where to write what comes to `path`. Servo writes only where there is nothing, so the new file waits
+    /// beside an old one, which stays until the new one is whole. A folder stays, and Servo refuses it.
+    fn place(&self, path: PathBuf) -> PathBuf {
+        if !fs::symlink_metadata(&path).is_ok_and(|it| !it.is_dir()) {
+            return path;
+        }
+        let out = beside(&path);
+        self.all().insert(out.clone(), path);
+        out
+    }
+    /// Put what was written to `out` where the owner wants it. It says where that is.
+    fn put(&self, out: PathBuf) -> std::io::Result<PathBuf> {
+        let Some(path) = self.all().remove(&out) else {
+            return Ok(out);
+        };
+        fs::rename(&out, &path).inspect_err(|_| {
+            let _ = fs::remove_file(&out);
+        })?;
+        Ok(path)
+    }
+}
+
+/// Where to write a file that is called `name` at first, as the owner chooses. The panel of macOS has asked them
+/// before it lets them take the place of another file. [`saved`] puts it there.
 #[tauri::command]
 pub async fn choose_save(app: AppHandle, name: String) -> Answer<Option<String>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -114,19 +163,18 @@ pub async fn choose_save(app: AppHandle, name: String) -> Answer<Option<String>>
             return Ok(None);
         };
         let path = chosen.into_path().map_err(|error| error.to_string())?;
-        make_room(&path).map_err(|error| error.to_string())?;
-        Ok(Some(path.to_string_lossy().into_owned()))
+        let out = app.state::<Saves>().place(path);
+        Ok(Some(out.to_string_lossy().into_owned()))
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
-/// Take away the file that the owner chose to replace. A folder stays, and Servo refuses it.
-fn make_room(path: &std::path::Path) -> std::io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(it) if !it.is_dir() => fs::remove_file(path),
-        _ => Ok(()),
-    }
+/// The file that the owner wanted is written to `out`. It says where it is now.
+#[tauri::command]
+pub async fn saved(saves: State<'_, Saves>, out: String) -> Answer<String> {
+    let path = saves.put(out.into()).map_err(|error| error.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// The files that the owner chooses for a message.
@@ -269,6 +317,18 @@ pub async fn settings_changed(app: AppHandle) -> Answer<()> {
         .map_err(|error| error.to_string())
 }
 
+/// Put `text` in the message field of the main window, which comes to the front in place of the settings.
+#[tauri::command]
+pub async fn write_message(app: AppHandle, text: String) -> Answer<()> {
+    app.emit_to(look::MAIN, "picked", format!("write {text}"))
+        .map_err(|error| error.to_string())?;
+    look::front(&app);
+    match app.get_webview_window(look::SETTINGS) {
+        Some(settings) => settings.close().map_err(|error| error.to_string()),
+        None => Ok(()),
+    }
+}
+
 #[tauri::command]
 pub async fn show(app: AppHandle) {
     look::front(&app);
@@ -296,19 +356,53 @@ pub async fn quit(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{make_room, path_of};
+    use super::{Saves, keep, path_of};
+    use std::{fs, path::PathBuf, thread};
+
+    fn folder(name: &str) -> PathBuf {
+        let it = std::env::temp_dir().join(format!("servo-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&it);
+        fs::create_dir_all(&it).unwrap();
+        it
+    }
 
     #[test]
-    fn only_a_file_makes_room() {
-        let folder = std::env::temp_dir().join(format!("servo-room-{}", std::process::id()));
-        let file = folder.join("a.md");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(&file, "old").unwrap();
-        make_room(&file).unwrap();
-        make_room(&file).unwrap();
-        make_room(&folder).unwrap();
-        assert!(!file.exists() && folder.is_dir());
-        std::fs::remove_dir(folder).unwrap();
+    fn an_old_file_stays_until_the_new_one_is_there() {
+        let folder = folder("saves");
+        let (file, saves) = (folder.join("a.md"), Saves::default());
+        // Nothing is there yet, or a folder.
+        for free in [&file, &folder] {
+            assert_eq!(&saves.place(free.clone()), free);
+            assert_eq!(&saves.put(free.clone()).unwrap(), free);
+        }
+        fs::write(&file, "old").unwrap();
+        let out = saves.place(file.clone());
+        assert!(out != file && !out.exists());
+        // It was not written.
+        assert!(saves.put(out).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "old");
+        let out = saves.place(file.clone());
+        fs::write(&out, "new").unwrap();
+        assert_eq!(saves.put(out).unwrap(), file);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn two_writes_of_a_file_leave_one_of_them_whole() {
+        let folder = folder("keeps");
+        let file = folder.join("drafts.json");
+        let texts = ["a", "b", "c", "d"].map(|it| it.repeat(100_000));
+        thread::scope(|all| {
+            for text in &texts {
+                let file = &file;
+                all.spawn(move || (0..10).for_each(|_| keep(file, text).unwrap()));
+            }
+        });
+        assert!(texts.contains(&fs::read_to_string(&file).unwrap()));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -815,6 +815,22 @@ async fn the_names_in_a_message_go_with_it_and_come_back_with_it() {
 }
 
 #[tokio::test]
+async fn a_message_comes_back_with_the_line_that_was_typed_for_it() {
+    let host = Host::start();
+    let (session, _left) = joined(&host).await;
+    session.send(Input::new("one")).await.expect("it starts");
+    host.model.reply(0).await;
+    let mut input = Input::new("Review the change.\n\n/review").with_keyed(names::one(0..7));
+    input.typed = Some("/review".to_owned());
+    session.send(input.clone()).await.expect("it waits");
+    let watched = session.watch(WatchFrom::Newest(1)).await.unwrap();
+    let waits = watched.moment.queue.last().expect("it is listed");
+
+    let taken = session.take_queued(&waits.id).await;
+    assert_eq!(taken.expect("nobody read it"), input);
+}
+
+#[tokio::test]
 async fn file_names_are_completed_by_the_host() {
     let host = Host::start();
     std::fs::write(host.cwd.join("a.txt"), "alpha").expect("a file");
@@ -1238,7 +1254,7 @@ impl Mute {
                 let method = call["method"].as_str().unwrap().to_owned();
                 let answer = match method.as_str() {
                     "hello" => serde_json::json!({
-                        "protocol": 4, "version": "1.2.3", "session_id": "sess_mute",
+                        "protocol": 5, "version": "1.2.3", "session_id": "sess_mute",
                         "running": {"turn": false, "queued": 0, "jobs": 0},
                     }),
                     "open" => serde_json::to_value(&moment).unwrap(),

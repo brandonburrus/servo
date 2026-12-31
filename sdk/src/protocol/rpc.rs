@@ -40,6 +40,7 @@ mod packages;
 mod pulls;
 mod settings;
 mod voice;
+mod widgets;
 mod workspaces;
 
 pub use agents::{
@@ -64,7 +65,8 @@ pub use library::{
     ArchiveSession, CardChanges, CardFrom, CardText, DeleteSession, ExportSession, ForkAnswer,
     ForkSession, ForkTaken, FoundRow, FoundSessions, KeepSession, NewFork, PinSession, ReadCard,
     ReadDeletion, ReadForkChanges, ReadForkFile, RenameSession, SearchSessions, SeeSession,
-    SessionCard, SessionExported, SessionRenamed, StartFromPull, TakeFork, UntakeFork,
+    SessionCard, SessionExported, SessionMarked, SessionRenamed, StartFromPull, TakeFork,
+    UntakeFork,
 };
 pub use mcp::{
     CancelMcpSignIn, CheckMcpServer, ListMcpServers, McpArgument, McpCheckState, McpChecked,
@@ -90,6 +92,10 @@ pub use voice::{
     CancelVoice, InstallVoice, ReadVoice, RemoveVoice, StartVoice, StopVoice, VoiceEnded,
     VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
 };
+pub use widgets::{
+    ListWidgets, LookAtWidget, OwnWidget, OwnWidgetState, OwnWidgets, RemoveWidget, SetWidget,
+    TurnOnWidget, WidgetOffer,
+};
 pub use workspaces::{
     AttachFile, BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent,
     FileEntry, FileList, FileToAttach, FilesChanged, FindFiles, FindReferences, FolderList,
@@ -110,13 +116,14 @@ pub const LIST_LIMIT: usize = 200;
 
 macro_rules! methods {
     (
-        calls { $($params:ty => $method:literal -> $reply:ty,)+ }
+        calls { $($params:ty => $method:literal $(holds_a_key = $holds:literal)? -> $reply:ty,)+ }
         tells_servo { $($bye:ty => $word:literal,)+ }
         tells_app { $($told:ty => $name:literal,)+ }
     ) => {
         $(impl Call for $params {
             const METHOD: &'static str = $method;
             type Reply = $reply;
+            $(const HOLDS_A_KEY: bool = $holds;)?
         })+
         $(impl Tell for $bye {
             const METHOD: &'static str = $word;
@@ -172,7 +179,7 @@ methods! {
         ReadSession => "sessions.read" -> BlockPage,
         ReadEvents => "sessions.events" -> HistoryPage,
         ReadSessionBlob => "sessions.blob" -> BlobPart,
-        OpenSession => "sessions.open" -> Opening,
+        OpenSession => "sessions.open" holds_a_key = true -> Opening,
         PresentSession => "sessions.present" -> EmptyResult,
         TellOwner => "sessions.tell" -> EmptyResult,
         CloseSession => "sessions.close" -> EmptyResult,
@@ -180,8 +187,8 @@ methods! {
         SearchSessions => "sessions.search" -> FoundSessions,
         RenameSession => "sessions.rename" -> SessionRenamed,
         SeeSession => "sessions.seen" -> EmptyResult,
-        KeepSession => "sessions.keep" -> EmptyResult,
-        ArchiveSession => "sessions.archive" -> EmptyResult,
+        KeepSession => "sessions.keep" -> SessionMarked,
+        ArchiveSession => "sessions.archive" -> SessionMarked,
         PinSession => "sessions.pin" -> EmptyResult,
         StartFromPull => "sessions.started_from" -> EmptyResult,
         ReadCard => "sessions.card" -> SessionCard,
@@ -197,10 +204,10 @@ methods! {
         UntakeFork => "sessions.untake" -> ForkTaken,
         ListProviders => "providers.list" -> ProviderList,
         ListChoices => "providers.presets" -> ProviderChoices,
-        CheckProvider => "providers.check" -> ProviderChecked,
-        AddProvider => "providers.add" -> ProviderAdded,
-        SetProviderKey => "providers.set_key" -> ProviderChecked,
-        ListReviewers => "providers.reviewers" -> ReviewerChoices,
+        CheckProvider => "providers.check" holds_a_key = true -> ProviderChecked,
+        AddProvider => "providers.add" holds_a_key = true -> ProviderAdded,
+        SetProviderKey => "providers.set_key" holds_a_key = true -> ProviderChecked,
+        ListReviewers => "providers.reviewers" holds_a_key = true -> ReviewerChoices,
         RemoveProvider => "providers.remove" -> ProviderRemoved,
         TestProvider => "providers.test" -> ProviderTested,
         ListModels => "models.list" -> ModelOffers,
@@ -270,12 +277,17 @@ methods! {
         ChangePackage => "packages.set" -> EmptyResult,
         RemovePackage => "packages.remove" -> EmptyResult,
         ListMcpServers => "mcp.list" -> McpServers,
-        CheckMcpServer => "mcp.check" -> McpChecked,
-        SaveMcpServer => "mcp.save" -> ConfigChange,
+        CheckMcpServer => "mcp.check" holds_a_key = true -> McpChecked,
+        SaveMcpServer => "mcp.save" holds_a_key = true -> ConfigChange,
         RemoveMcpServer => "mcp.remove" -> McpServerRemoved,
         SignInToMcp => "mcp.sign_in" -> McpSignInPage,
         CancelMcpSignIn => "mcp.cancel" -> EmptyResult,
         SignOutOfMcp => "mcp.sign_out" -> EmptyResult,
+        ListWidgets => "widgets.list" -> OwnWidgets,
+        LookAtWidget => "widgets.look" -> WidgetOffer,
+        TurnOnWidget => "widgets.turn_on" -> EmptyResult,
+        SetWidget => "widgets.set" -> EmptyResult,
+        RemoveWidget => "widgets.remove" -> EmptyResult,
     }
     tells_servo {
         Bye => "bye",
@@ -329,6 +341,9 @@ pub struct Hello {
     /// Whether the person who uses it is at this machine, so that its microphone is theirs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_voice: bool,
+    /// Whether it draws what the owner's widgets show. None runs for an app that does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub widgets: bool,
 }
 
 impl Hello {
@@ -339,12 +354,14 @@ impl Hello {
             protocol: PROTOCOL,
             client,
             local_voice: false,
+            widgets: false,
         }
     }
 
     with_fields!(
         with_protocol => protocol: u32,
         with_local_voice => local_voice: bool,
+        with_widgets => widgets: bool,
     );
 }
 
@@ -796,6 +813,12 @@ pub struct StartSession {
     /// Whether it only reads, where the sandbox can hold it to that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// The one command that its model can run, as `ui.switch` said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_command: Option<String>,
+    /// The session whose `session.handoff` wrote its first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_from: Option<SessionId>,
 }
 
 impl StartSession {
@@ -824,6 +847,8 @@ impl StartSession {
         with_base => base: Option<String>,
         with_purpose => purpose: Option<String>,
         with_read_only => read_only: bool,
+        with_only_command => only_command: Option<String>,
+        with_handed_off_from => handed_off_from: Option<SessionId>,
     );
 }
 

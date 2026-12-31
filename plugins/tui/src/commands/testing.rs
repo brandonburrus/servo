@@ -121,6 +121,7 @@ pub(crate) fn shipped() -> Vec<Arc<SlashCommandEntry>> {
                 sub("unset", "<key>", &[]),
             ],
         ),
+        stands_in("import", None, "[tool]", vec![]),
         stands_in("reload", None, "", vec![]),
         stands_in(
             "update",

@@ -128,7 +128,8 @@ action checks both before it installs anything:
   `admin`. An answer that cannot be had counts as no, and so does a bot, such as Dependabot.
 - **A run that is not trusted stops** with the status `usage`, and says who or what makes it so.
 - **`allow-untrusted: true`** goes on with a warning in the log, on a runner that GitHub hosts. It never makes the run trusted: the
-  project's config is not trusted, and `result` can only be `outputs`.
+  project's config is not trusted, and `result` can only be `outputs`. The checkout may not keep the job's token then: the
+  action stops before Servo starts and names `persist-credentials: false`.
 - **The check is about who started it, not what it reads.** A scheduled task that goes through new
   issues, a `repository_dispatch` that carries a customer's text, or a task that opens a web page
   gives an outsider's words to the model in a trusted run. The docs say so, and say to use `result:
@@ -148,7 +149,7 @@ up for good:
 | `github-token`, and the token that the runner holds | Nothing. The runner's processes, its folder, and its temporary folder are not there |
 | `ACTIONS_*` tokens and GitHub's files for passing values to later steps | Nothing. The variables are removed and the files are not there |
 | The tools and files of the runner | All that the user can read. A write outside the checkout works, and is thrown away with everything else when Servo ends |
-| The checkout | Everything, `.git` included. The action warns when `actions/checkout` left its credentials there |
+| The checkout | Everything, `.git` included. The action warns when `actions/checkout` left its credentials there, and does not start with `allow-untrusted` |
 | Other variables of the job | All but `SERVO_*`, `INPUT_*`, `GH_*TOKEN`, and those of the runner's temporary folder, because a project's tools need theirs. The docs say to put no secret there |
 | The network | Everything, the runner's own ports included |
 

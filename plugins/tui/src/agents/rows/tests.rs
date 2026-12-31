@@ -156,3 +156,24 @@ fn the_question_before_a_stop_counts_the_agents_that_stop_too() {
     assert!(stopping(1).starts_with("The agent it started"));
     assert!(stopping(3).starts_with("The 3 agents below it"));
 }
+
+#[test]
+fn the_other_programs_stand_last_in_their_own_colors() {
+    let entry = |name: &str, group: &str| HelpEntry::new(name, "Works").with_group(group);
+    let starts = [
+        entry("claude-code", "External Agents"),
+        entry("codex", "External Agents"),
+        entry("reviewer", ""),
+    ];
+    let listed = Listed::of(Some(&agents()), &starts, &HashMap::new(), NOW, None);
+    let rows = listed.rows.iter().map(|row| (row.text.as_str(), row.tone));
+    let last: Vec<_> = rows.skip(listed.rows.len() - 5).collect();
+    let expected = [
+        ("You can start", None),
+        ("reviewer", None),
+        ("External Agents", None),
+        ("claude-code", Some(Role::ClaudeCode)),
+        ("codex", Some(Role::Codex)),
+    ];
+    assert_eq!(last, expected);
+}

@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Conversation } from "../src/model/conversation";
@@ -75,6 +75,7 @@ export class NodeHost implements Host {
   }
   openSettings() {}
   settingsChanged() {}
+  writeMessage() {}
   drawn() {}
   /** Each notice that is there now, and the text of each that ever was. */
   readonly notices = new Map<string, Notice>();
@@ -111,8 +112,15 @@ export class NodeHost implements Host {
   show() {
     this.shown += 1;
   }
+  /** As the app does: the new file waits beside an old one until it is whole. */
   async chooseSave() {
-    return this.chosen;
+    const { chosen } = this;
+    return chosen && existsSync(chosen) ? `${chosen}.new` : chosen;
+  }
+  async saved(out: string) {
+    if (out !== `${this.chosen}.new`) return out;
+    renameSync(out, this.chosen!);
+    return this.chosen!;
   }
   async chooseFiles() {
     return [];

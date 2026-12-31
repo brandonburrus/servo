@@ -1,4 +1,4 @@
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::sync::atomic::Ordering;
 
 use super::*;
@@ -39,8 +39,10 @@ fn agents(world: &World) -> String {
 
 fn maker(world: &World, screen: &Screen) -> Maker {
     Maker {
+        root: world.reflection.root.clone(),
         project: world.reflection.project(),
         config: Some(screen.set.clone()),
+        servers: world.reflection.servers.get(),
         session: world.handle(),
     }
 }
@@ -214,6 +216,44 @@ async fn a_rule_goes_through_the_host() {
     assert!(matches!(maker.draft(&line("x")).await, Draft::Not(_)));
 }
 
+#[tokio::test]
+async fn a_hook_goes_through_the_host_and_has_plain_words() {
+    let (world, screen) = (world(""), Screen::default());
+    let mut maker = maker(&world, &screen);
+    let runs = |command: &str| Does::Hook {
+        command: command.to_owned(),
+    };
+    let draft = maker.draft(&runs("task fmt")).await;
+    assert_eq!(draft.edits()[0].new, "turn_end task fmt\n");
+    assert_eq!(maker.make(&runs("task fmt"), &draft).await, Ok(true));
+    assert_eq!(maker.draft(&runs("task fmt")).await, Draft::There);
+    let shell = maker.draft(&runs("task fmt && ls")).await;
+    assert!(matches!(shell, Draft::Not(why) if why.contains("No shell")));
+    maker.config = None;
+    assert!(matches!(maker.draft(&runs("x")).await, Draft::Not(_)));
+}
+
+#[tokio::test]
+async fn a_command_that_a_hook_runs_already_is_not_suggested() {
+    let world = world("- Be kind\n");
+    world.had(
+        "one",
+        5 * HOUR,
+        vec![typed(1, "always make the docs"), ran(2, "task docs", true)],
+    );
+    world.says(&json!({ "lessons": [{
+        "kind": "said", "quotes": [{ "n": 1, "text": "always make the docs" }],
+        "failed": null, "passed": null, "memory": null,
+    }] }));
+    world.says(&json!({ "notes": [{
+        "id": 0, "keep": true, "name": "docs", "about": "Make the docs", "details": "",
+        "all_said": true, "changes": "new", "for": "everybody", "stops": "no", "command": "",
+        "always_runs": "task docs",
+    }] }));
+    assert_eq!(world.round().await, None);
+    assert!(world.edits().is_empty() && world.reflection.suggestions().is_empty());
+}
+
 #[test]
 fn nothing_is_written_outside_the_project_or_through_a_link() {
     let (root, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -296,7 +336,7 @@ async fn what_everybody_needs_is_suggested_and_not_saved() {
     let asked = world.asked();
     assert!(asked[1].instructions.contains("`for`") && asked[1].instructions.contains("`stops`"));
     assert!(asked[2].input.contains("- Be kind"), "{}", asked[2].input);
-    let about = world.reflection.kept.about(&"one".into());
+    let about = world.reflection.kept.about(&"one".into()).unwrap();
     assert_eq!(about.passes[0].offered[0].id, there[0].id);
 }
 
@@ -325,6 +365,21 @@ async fn a_lesson_falls_to_what_can_carry_it() {
     teaches(&own, json!({ "for": "user" }));
     own.round().await;
     assert_eq!((own.edits().len(), own.asked().len()), (1, 2));
+
+    // It is to run each time, by a command that the session has.
+    for (picks, says) in [
+        ("pnpm i", "Run pnpm i at the end of each turn"),
+        ("pnpm x", "Use pnpm"),
+    ] {
+        let always = world("- Be kind\n");
+        teaches(&always, json!({ "always_runs": picks }));
+        placed(&always, json!({}));
+        always.round().await;
+        let there = always.reflection.suggestions();
+        assert_eq!((there.len(), there[0].says()), (1, says.to_owned()));
+        let input: Value = serde_json::from_str(&always.asked()[1].input).unwrap();
+        assert_eq!(input["commands_that_passed"], json!(["pnpm i"]));
+    }
 
     // They forbid it.
     let never = world("- Be kind\n");
@@ -357,10 +412,36 @@ async fn a_kind_that_is_off_is_not_asked_about() {
     let world = only(&[Change::Permissions]);
     teaches(&world, json!({}));
     world.round().await;
-    let about = world.reflection.kept.about(&"one".into());
+    let about = world.reflection.kept.about(&"one".into()).unwrap();
     assert!(
         world.edits().is_empty(),
         "no memory, and nothing else carries it"
     );
     assert!(about.passes[0].dropped[0].contains("memories are not"));
+}
+
+/// Two texts go together, so the first is taken back when the second cannot be written. What
+/// somebody else wrote there since stays.
+#[test]
+fn texts_that_go_together_are_all_written_or_none_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let (first, new) = (
+        folder.path().join("AGENTS.md"),
+        folder.path().join("new.md"),
+    );
+    fs::write(&first, "old\n").unwrap();
+    // The file before it is where its folder would be.
+    let edit = |file: &Path, old: Option<&str>| Edit {
+        file: file.to_owned(),
+        old: old.map(str::to_owned),
+        new: "changed\n".to_owned(),
+    };
+    let cannot = edit(&folder.path().join("new.md/below.md"), None);
+    let edits = [edit(&first, Some("old\n")), edit(&new, None), cannot];
+    assert!(write_all(folder.path(), &edits).is_err());
+    assert_eq!(fs::read_to_string(&first).unwrap(), "old\n");
+    assert!(!new.exists());
+
+    take_back(&edits[0]);
+    assert_eq!(fs::read_to_string(&first).unwrap(), "old\n");
 }

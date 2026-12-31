@@ -20,6 +20,13 @@ use crate::protocol::{
 pub use command_glob::CommandGlob;
 pub use path_glob::{PathGlob, PathMatcher, PathPlaces};
 
+/// The argument a tool call gives to ask for more than its sandbox lets it do.
+pub const ASKED_FOR: &str = "asked_for";
+/// The setting that names a model to review commands.
+pub const CHOSEN_BY_PERMISSIONS: &str = "model.permissions";
+/// What [`ReviewerReport::chosen_by`] says when no setting named the reviewer.
+pub const CHOSEN_BY_SERVO: &str = "Servo";
+
 /// Whether names on this system's usual file system ignore case, so that `RM`
 /// runs `rm`. A case-sensitive volume is then held to rules a little stricter
 /// than it needs, never looser.

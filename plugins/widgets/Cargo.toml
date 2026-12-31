@@ -1,0 +1,30 @@
+[package]
+name = "servo-agent-plugin-widgets"
+description = "Servo agent harness widgets built-in plugin: runs small programs that add lines, entries, pages, and commands to the interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = true
+license = "FSL-1.1-MIT"
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+jiff.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+servo-agent-sdk.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+
+[dev-dependencies]
+# Tests construct registries and session state with the host-side SDK APIs.
+servo-agent-sdk = { workspace = true, features = ["host", "process"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["fs", "macros", "rt", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

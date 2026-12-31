@@ -81,6 +81,17 @@ pub struct LineCounts {
     pub removed: u64,
 }
 
+impl std::iter::Sum for LineCounts {
+    fn sum<I: Iterator<Item = Self>>(counts: I) -> Self {
+        counts.fold(Self::default(), |sum, counts| {
+            Self::new(
+                sum.added.saturating_add(counts.added),
+                sum.removed.saturating_add(counts.removed),
+            )
+        })
+    }
+}
+
 impl LineCounts {
     #[must_use]
     pub fn new(added: u64, removed: u64) -> Self {

@@ -1,0 +1,61 @@
+---
+title: /memory
+description: "Look through what Servo remembers, and edit, approve, move, remove, or undo it."
+order: 38
+---
+
+`/memory` opens a page with the [memories](/reference/built-in-plugins/memory/) of this project and those
+for every project. It takes no arguments and sends nothing to the model.
+
+## Groups
+
+| Group | Holds |
+|---|---|
+| To approve | Changes that wait for you: those that [`memory.approve`](/reference/configuration/plugin-settings/#memory) holds, and some that [reflection](/reference/built-in-plugins/reflection/#what-may-become-a-memory) learned from a finished session |
+| This project | The project's memories |
+| In every project | Those you have everywhere |
+| Removed | What was removed in the last 90 days |
+| From a folder that is gone | Memories of a project whose folder no longer exists |
+
+The details of a memory say who saved it and when, on which branch, and in which session. When not
+all memories fit in [the list a session starts with](/reference/built-in-plugins/memory/#what-a-session-starts-with),
+they also say why this one is in it or not, such as `needed in 4 sessions, last on Dec 20`. `Marked: important by Reflection`
+means that [reflection](/reference/built-in-plugins/reflection/#which-memories-are-listed-first) set the mark.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `Enter` | Approve what waits, once its end was on screen. On a folder that is gone, move its memories to this project |
+| `d` | Decline what waits, or remove a memory |
+| `e` | Edit it in your editor, with the fact on the first line and the details after it |
+| `u` | Undo the last change to it, or bring back a removed one |
+| `m` | Move it to every project, or to this one |
+| `i` | Mark it as important, or take the mark off |
+| `o` | Open the session it came from |
+| `/` | Search |
+| `Ctrl+K` | List everything that can be done |
+| `Esc` | Close the page |
+
+The keys of the page itself, such as those that scroll, are in the
+[keybinds reference](/reference/configuration/keybinds/).
+
+## Editing
+
+`e` opens the program in `VISUAL` or `EDITOR`. A memory you edited is yours: the model can no longer change or
+remove it. An edit is refused, with the reason and your text kept, when the first line is empty or the
+details are over 4 KiB. If the memory changed while you were editing, the page shows what it says now and asks
+which one to keep.
+
+## When it does not open
+
+- In a project you [declined to trust](/docs/customize/configuration-and-trust/), it says so. Such a project
+  has no memories.
+- With the `memory` plugin off, `/memory` is an unknown command.
+
+## Related
+
+- [Memory](/docs/use/memory/)
+- [`servo memory`](/reference/commands/memory/)
+- [`/reflect`](/reference/slash-commands/reflect/)
+- [Memory plugin](/reference/built-in-plugins/memory/)

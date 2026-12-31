@@ -166,6 +166,24 @@ tools does. An answer for the session does not count either, and "always" does, 
 the tool still come first, so a tool with an `ask` entry is asked about, and a yes does not open it without the
 `allow` entry.
 
+### A session with one command
+
+A plugin can start a session whose model can run one Servo command and nothing else (`NewSession::with_only_command`).
+[Reflection](reflection.md#something-wrong-outside-the-project) does it for a change that others see under the owner's name.
+
+- **A line runs only when it is that command, written out**: literal words, plain quotes, and at most one here-document with a quoted
+  end after them. Expansions, operators, assignments, and redirections are refused, and so is a line that the reader is not sure of.
+- **The owner is asked before each call that does more than touch the session** (`Command::effect`). They read `Command::preview`, else the
+  line and its standard input, and answer `No` or `Once`. No mode, `allow` entry, earlier answer, or reviewer settles it. A hook can refuse and
+  not allow. `deny` entries hold as everywhere. Where nobody can answer, it does not run.
+- **It runs only from the model's own line**, and not from a job or a script.
+- **Nothing that plugins add is in it**: no blocks in the prompt, no opening text, no news of changes, and no hooks but the owner's and those of
+  the plugin that has the command.
+- `session.only_command` records it, so a resume keeps it. A fork does not have it. It is not started on another machine, since a Servo there that does not know of it would leave
+  the limit out.
+
+### When a script calls a Servo command
+
 **A Servo command is checked again when it is invoked**, because a script can call one where
 no parser sees it. Each `bash` call, job, and `!` command gets its own token in its
 environment, and the shim sends it back:
@@ -368,7 +386,7 @@ first.
 
 - **For "session" and "always"** Servo suggests a glob and the owner can edit it before
   accepting. The suggestion is the command and its subcommand, such as `cargo test`, or the
-  command alone when it has none. While it is edited, the box shows whether it still covers
+  command alone when it has none. Options before the subcommand are kept, as in `git -C app push`. While it is edited, the box shows whether it still covers
   the command. A file question suggests the path.
 - **"Always" is left out** when an `ask` entry raised the question, because that entry would
   still win, and when the question is about a file.
@@ -376,6 +394,8 @@ first.
   then ask for one glob per command.
 - **A question can wait as long as it needs.** The shell's timeout has not started, or is
   paused for a Servo command that a script called.
+- **An answer that the log cannot take is none.** The line does not run, and the model is told that the answer
+  could not be saved.
 - **Interrupting the turn** answers no, unless the owner has answered already. That answer is recorded, and the line does
   not run either.
 
@@ -458,7 +478,7 @@ Nothing is run and no model is asked.
 - `--approve` is unchanged. It answers sandbox reruns and nothing here.
 
 **A nested `servo run` gets no more than its parent.** One started from a `bash` call takes
-the calling session's mode, rules, and answers from its dispatcher. It adds only what narrows: its
+the calling session's mode, rules, and answers from its dispatcher, as they are when it starts. It adds only what narrows: its
 own `ask` and `deny` entries, and a project's or a flag's stricter mode. A looser `--permissions`
 is refused, and `servo config` is refused from any `bash` call. It may resume another session,
 which then runs under the caller's permissions: the answers in that session's own log are left out,

@@ -277,9 +277,9 @@ so a plugin that keeps it sees a price change after `/reload`.
 
 ```rust
 impl Registry {
-    // `new`, `with_priority`, and `into_contributions` need the `host` feature.
+    // `new`, `prioritized`, and `into_contributions` need the `host` feature.
     pub fn new(plugin: impl Into<String>) -> Self;
-    pub fn with_priority(mut self, priority: crate::PluginPriority) -> Self;
+    pub fn prioritized(plugin: impl Into<String>, priority: crate::PluginPriority) -> Self;
     pub fn plugin_id(&self) -> &str;
     pub fn command(&mut self, command: Arc<dyn Command>);
     pub fn hook_session_start(&mut self, hook: Arc<dyn SessionStartHook>);
@@ -307,15 +307,9 @@ impl Registry {
     pub fn name_source(&mut self, source: Arc<dyn NameSource>);
     pub fn opening_text(&mut self, text: Arc<dyn OpeningText>);
     pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>);
-    pub fn secret_store(&mut self, store: Arc<dyn SecretStore>);
-    pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
+    pub fn service<T: Service + ?Sized>(&mut self, service: Arc<T>);
     pub fn status(&mut self, status: Arc<dyn StatusContribution>);
-    pub fn dictation(&mut self, source: Arc<dyn Dictation>);
     pub fn change_source(&mut self, source: Arc<dyn ChangeSource>);
-    pub fn spending_source(&mut self, source: Arc<dyn SpendingSource>);
-    pub fn github_reader(&mut self, reader: Arc<dyn GitHubReader>);
-    pub fn auto_merge(&mut self, looks_after: Arc<dyn AutoMerge>);
-    pub fn jobs(&mut self, jobs: Arc<dyn SessionJobs>);
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>);
@@ -328,9 +322,9 @@ impl Registry {
 }
 ```
 
-`with_priority` is set by the host from the manifest's load priority and tags
+The host calls `prioritized` with the load priority of the manifest, which tags
 every contribution this plugin adds. Duplicate command names, slash command
-names and aliases, frontend ids, secret stores, redactors, dictation sources, executor ids,
+names and aliases, frontend ids, services of one type, executor ids,
 provider `api` ids, context-policy ids, and external-command names across
 plugins are refused when the set is frozen, naming both plugins.
 
@@ -339,15 +333,31 @@ These methods are described on pages of their own:
 | Method | Adds | Described in |
 |---|---|---|
 | `prompt_adornment` | A prompt adornment, with a slot, ordering, and rendering. | [Front-ends](/reference/plugin-sdk/frontends/#prompt-adornments) |
-| `dictation` | A source of spoken text for the prompt field. | [Dictation](/reference/plugin-sdk/dictation/) |
+| `service::<dyn Dictation>` | A source of spoken text for the prompt field. | [Dictation](/reference/plugin-sdk/dictation/) |
 | `slash_command_source`, `name_source` | Commands and `@` names that a plugin learns of while a session runs. | [Front-ends](/reference/plugin-sdk/frontends/#commands-and-names-that-come-and-go) |
 | `opening_text` | Text a conversation starts with. | [Below](#text-at-the-start-of-a-conversation) |
 | `change_source` | A source of changed files. | [Changed files](/reference/plugin-sdk/changes/) |
-| `spending_source` | A count of what sessions spend. | [Spending](/reference/plugin-sdk/spending/) |
-| `github_reader` | What answers questions about the project's repository on GitHub. | [Reading GitHub](#reading-github) |
-| `memory_store` | What keeps the notes that outlast a session. | [Other sessions and memories](/reference/plugin-sdk/sessions/#change-memories) |
-| `auto_merge` | What looks after a session's pull requests for an app that `servo rpc` serves. | [Below](#auto-merge-for-an-app) |
-| `jobs` | What knows a session's background jobs for an app that `servo rpc` serves. | [Below](#background-jobs-for-an-app) |
+| `service::<dyn SpendingSource>` | A count of what sessions spend. | [Spending](/reference/plugin-sdk/spending/) |
+| `service::<dyn GitHubReader>` | What answers questions about the project's repository on GitHub. | [Reading GitHub](#reading-github) |
+| `service::<dyn MemoryStore>` | What keeps the notes that outlast a session. | [Other sessions and memories](/reference/plugin-sdk/sessions/#change-memories) |
+| `service::<dyn AutoMerge>` | What looks after a session's pull requests for an app that `servo rpc` serves. | [Below](#auto-merge-for-an-app) |
+| `service::<dyn SessionJobs>` | What knows a session's background jobs for an app that `servo rpc` serves. | [Below](#background-jobs-for-an-app) |
+
+### Services
+
+A service is what one plugin does for the others, such as keeping secrets or reading GitHub. Offer one by the
+`dyn` type of its trait, and read one that another plugin offers through a handle:
+
+```rust
+registry.service::<dyn MemoryStore>(Arc::new(MyNotes));
+
+// In a plugin that uses it. Keep the handle: it is empty while plugins register.
+let memories = config.host().service::<dyn MemoryStore>();
+if let Some(store) = memories.get() { /* ... */ }
+```
+
+- A build has at most one of each. A second one stops startup with an error that names both plugins.
+- `get()` returns `None` until every plugin has registered, and when no enabled plugin offers the service.
 
 ### Text at the start of a conversation
 
@@ -543,7 +553,7 @@ the limit that leaves no room for it.
 
 A plugin registers before the secrets plugin may have, so asking for the secret
 store inside `register` finds nothing. `config.host().secrets()` returns a
-`SecretsHandle` for the plugin to keep and read later, when a command runs or a
+`SecretsHandle`, the [handle](#services) of the secret store, for the plugin to keep and read later, when a command runs or a
 connection opens:
 
 ```rust
@@ -554,7 +564,7 @@ impl SecretsHandle {
 ```
 
 The host fills the handle once, after every plugin has registered, through
-`SecretsSlot`, which exists only with the `host` feature. `store()` returns
+`ServiceSlot`, which exists only with the `host` feature. `store()` returns
 `None` when no enabled plugin contributed a store, or while the set is still
 registering. `waiting_for_user()` says that the store is blocked asking the user,
 such as at a keychain prompt.
@@ -639,7 +649,7 @@ For a redactor, `known` holds those resolved values:
 ## Reading GitHub
 
 The [`github`](/reference/built-in-plugins/github/) plugin registers a `GitHubReader`, and another plugin
-reaches it through `HostContext::github()` once registration is over:
+reaches it through `HostContext::service::<dyn GitHubReader>()` once registration is over:
 
 ```rust
 #[async_trait]
@@ -658,7 +668,7 @@ the log of an Actions job.
 ## Auto-merge for an app
 
 The [`auto_merge`](/reference/built-in-plugins/auto-merge/) plugin registers an `AutoMerge`, which answers the
-`auto_merge` calls of [`servo rpc`](/reference/commands/rpc/). The first one registered is asked:
+`auto_merge` calls of [`servo rpc`](/reference/commands/rpc/):
 
 ```rust
 #[async_trait]
@@ -678,7 +688,7 @@ pub trait AutoMerge: Send + Sync + 'static {
 ## Background jobs for an app
 
 The [`jobs`](/reference/built-in-plugins/jobs/) plugin registers a `SessionJobs`, which answers the
-`jobs` calls of [`servo rpc`](/reference/commands/rpc/). The first one registered is asked:
+`jobs` calls of [`servo rpc`](/reference/commands/rpc/):
 
 ```rust
 #[async_trait]

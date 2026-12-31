@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use servo_agent_sdk::Stays;
@@ -86,7 +86,7 @@ impl World {
         Worktrees::read(
             &servo_agent_core::PluginSettings::default(),
             true,
-            &std::env::vars().collect(),
+            &crate::app::process_env(),
             Some(self.home.join(".servo")),
         )
         .expect("settings")

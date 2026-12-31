@@ -254,6 +254,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         keybinds: None,
         help: None,
         models: None,
+        handoff: None,
         form: None,
         inputs: None,
         workflow: None,
@@ -267,8 +268,12 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         adornments: crate::adornments::builtin_slice(),
         background_jobs: 0,
         live_agents: 0,
+        working: Vec::new(),
         force_stop: false,
         commands: CommandLevel::Command,
+        widgets: &[],
+        widgets_quiet: false,
+        candidates: &[],
         menu: None,
         picker: None,
         aside: None,
@@ -4479,19 +4484,22 @@ fn a_reused_reply_starts_its_thought_window_over() {
         thought: Some(Duration::from_millis(1_000)),
         thinking: true,
     };
+    let showing = Showing {
+        width: 80,
+        ink: ink(),
+        commands: level(),
+        live: 20,
+        expanded: false,
+        suppress_thought: false,
+        hide_timers: false,
+        thinking: ThinkingVerbosity::Block,
+    };
     let mut stream = ThoughtStream::default();
     let mut rows = Vec::new();
     block_lines_stream(
         &mut rows,
         &reply(&old),
-        80,
-        ink(),
-        level(),
-        20,
-        false,
-        false,
-        false,
-        ThinkingVerbosity::Block,
+        showing,
         &mut stream,
         &mut MarkdownCache::default(),
     );
@@ -4499,14 +4507,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
     block_lines_stream(
         &mut rows,
         &reply(""),
-        80,
-        ink(),
-        level(),
-        20,
-        false,
-        false,
-        false,
-        ThinkingVerbosity::Block,
+        showing,
         &mut stream,
         &mut MarkdownCache::default(),
     );
@@ -4514,14 +4515,7 @@ fn a_reused_reply_starts_its_thought_window_over() {
     block_lines_stream(
         &mut rows,
         &reply(&new),
-        80,
-        ink(),
-        level(),
-        20,
-        false,
-        false,
-        false,
-        ThinkingVerbosity::Block,
+        showing,
         &mut stream,
         &mut MarkdownCache::default(),
     );
@@ -6940,6 +6934,31 @@ fn running_tool() -> Tool {
     tool
 }
 
+/// What a failed command printed is in the way of a reader who has the answer. It is one
+/// key away.
+#[test]
+fn a_failed_command_folds_and_opens_as_one_that_failed() {
+    let mut failed = finished("no such file\n");
+    failed.state = ToolState::Failed;
+    failed.exit = Some(2);
+    let blocks = vec![pure_thought(1_200, "Look first."), Block::Tool(failed)];
+    let status = Status::Idle;
+    let mut screen = view(&blocks, &status);
+    screen.transcript = TranscriptVerbosity::Condensed;
+    let closed = drawn_at(&screen, 80, 16);
+    assert!(
+        closed.contains("Thought for 1.2s, then: run the tests"),
+        "{closed}"
+    );
+    assert!(!closed.contains("no such file"), "{closed}");
+    let first = group_open(0);
+    screen.opened = &first;
+    let open = drawn_at(&screen, 80, 16);
+    for part in ["✗", "(exit 2)", "no such file"] {
+        assert!(open.contains(part), "{part}: {open}");
+    }
+}
+
 /// A closed group of pure thinking and clean commands is one line in the
 /// condensed transcript: the detail is folded, and the sentence says what it
 /// added up to.
@@ -8695,6 +8714,7 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
             words: "Fine.".to_owned(),
             state: Some(AgentState::Finished),
             took_ms: Some(3_240),
+            program: None,
             expanded: false,
         },
         Block::Reply {
@@ -9487,6 +9507,7 @@ fn an_agents_answer_is_drawn_as_a_commands_output_is() {
         words: words.to_owned(),
         state,
         took_ms: Some(3_240),
+        program: None,
         expanded,
     };
     let report = |expanded| {

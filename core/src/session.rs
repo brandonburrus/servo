@@ -32,13 +32,14 @@ use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
     EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelOffers, ModelRequestInput,
     ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
-    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, SlashCommandEntry,
-    ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput, UserMessageInput, hook_words,
-    removed_ids,
+    Registering, ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput,
+    SlashCommandEntry, ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput,
+    UserMessageInput, hook_words, removed_ids,
 };
 use tokio_util::sync::CancellationToken;
 
 mod backup;
+mod before_tool;
 mod cache_lifetime;
 mod elicit;
 mod escalation;
@@ -50,14 +51,17 @@ mod permission;
 mod person_shell;
 mod phase;
 mod reasoning;
+mod reply;
 mod review;
 pub(crate) use review::KEPT_DIR;
 mod run;
 mod standing_prompt;
+mod stream_redaction;
 pub(crate) mod thinking;
 mod turn_state;
 
 use backup::Cause;
+use before_tool::{RefusedByHook, show_to_hooks};
 use cache_lifetime::LastRequest;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
@@ -70,19 +74,23 @@ pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
 pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;
-use permission::{Asked, Permitted, Settled, Subject};
+use permission::Permitted;
+pub(crate) use permission::{Asked, Settled, Subject};
 pub(crate) use permission::{
     Checkpoint, Desk, Refusal, checkout_of, not_run, settle_hosted, spelled,
 };
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
+use reply::{Reply, ReplyBlock, ToolCallSlots};
 pub(crate) use review::Reviews;
 pub use run::{AnswerCheck, HeldRun};
 pub(crate) use run::{RunAtWork, RunTime};
 use standing_prompt::{MARKERS_CHANGED, PROMPT_CHANGED, Reopened, StandingPrompt};
+use stream_redaction::{RedactingTap, StreamedReply, delta_event, redacted_tool_call_events};
 use thinking::{Recipient, Switch, ThinkingMemory};
 pub use turn_state::LastReply;
-use turn_state::{Ending, TurnState};
+pub(crate) use turn_state::{CancelCause, CancelSource};
+use turn_state::{Ending, ToolMode, TurnState};
 
 use crate::Attachment;
 use crate::accounts::SpendingSources;
@@ -128,18 +136,41 @@ use servo_agent_sdk::AttachmentKind;
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = servo_agent_sdk::EVENT_SCHEMA_VERSION;
 
-struct HandedBackground {
+/// The background jobs of a session, reconciled before it was rebuilt. Whoever opens a session
+/// settles process groups and background guards before it can read the log or build the live
+/// shell, so it hands the reconciled service over instead of having the same guards reconciled
+/// a second time, which would lose the job ids and unverified statuses the first pass found.
+/// Dropping it lets go of both.
+#[derive(Clone)]
+pub struct HandedBackground {
     service: Arc<Background>,
     reconciliation: BackgroundReconciliation,
 }
 
-/// Background reconciliation already done before a session was rebuilt. The CLI
-/// settles process groups and background guards before it can read the log or
-/// build the live shell, so it hands the reconciled service across that boundary
-/// instead of reconciling the same guards a second time and losing the job ids
-/// and unverified statuses the first pass found.
-static HANDED_BACKGROUNDS: LazyLock<Mutex<HashMap<SessionId, HandedBackground>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+impl HandedBackground {
+    #[must_use]
+    pub fn new(service: Arc<Background>, reconciliation: BackgroundReconciliation) -> Self {
+        Self {
+            service,
+            reconciliation,
+        }
+    }
+
+    /// What the pass found.
+    #[must_use]
+    pub fn reconciliation(&self) -> &BackgroundReconciliation {
+        &self.reconciliation
+    }
+}
+
+impl fmt::Debug for HandedBackground {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HandedBackground")
+            .field("reconciliation", &self.reconciliation)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The service a resumed session adopted from the early pass. Weak because the
 /// session's shell owns it; a handle that asks for the session's background uses
 /// this instead of the fresh service its shell was built with before resume.
@@ -579,7 +610,12 @@ pub struct RefreshedPermissions {
 /// Rebuilds the host-owned parts of a session for an explicit reload.
 pub trait SessionRefresher: Send + Sync {
     /// Re-read config and environment and build everything `settings` still names.
-    fn refresh(&self, settings: &SessionSettings) -> Result<SessionRefresh>;
+    /// The plugins are told that they are registered for `registering`.
+    fn refresh(
+        &self,
+        settings: &SessionSettings,
+        registering: Registering,
+    ) -> Result<SessionRefresh>;
 
     /// Re-read only what config says about permissions, for a session that asks `model`
     /// and cannot take the rest before its turn ends. `None` when it follows its parent's.
@@ -627,6 +663,8 @@ pub struct SessionSettings {
     pub automation: Option<AutomationRun>,
     /// What a plugin opens it for, when one does.
     pub purpose: Option<String>,
+    /// The session whose handoff its first message is.
+    pub handed_off_from: Option<SessionId>,
     /// Where the session was started.
     pub source: Option<SessionSource>,
     pub cwd: String,
@@ -922,6 +960,8 @@ pub struct ResumeFindings {
     /// The sessions it started, each with what the opening found of it, which the
     /// resume records against the session it settled them for.
     pub descendants: Vec<crate::recover::Descendant>,
+    /// Its background jobs, when they were reconciled already. Else the resume does it.
+    pub background: Option<HandedBackground>,
 }
 
 /// Closes any questions a finished call left pending, so a background command
@@ -1015,6 +1055,23 @@ struct Typed {
     text: String,
     /// What of it came from the keyboard.
     keyed: Vec<Range<usize>>,
+    /// Whether the message is a handoff, which a model wrote.
+    drafted: bool,
+}
+
+/// What a person sent, next to the text the model reads.
+struct FromPerson {
+    /// The stored files that came with it. They go first, ahead of the text, which is how
+    /// the model reads them and how an endpoint expects them. Redaction is a text pass and
+    /// never reads them.
+    attachments: Vec<ContentPart>,
+    /// Recorded when it is not the text.
+    typed: Typed,
+    /// Whether it joined a turn at work, rather than opening one. The model reads both the
+    /// same way.
+    steered: bool,
+    sent: Option<Moment>,
+    queue_id: Option<QueueId>,
 }
 
 /// One running conversation.
@@ -1076,8 +1133,8 @@ pub struct Session {
     phase: SessionPhase,
     /// What announces this session: startup, resume, or reload.
     announce_source: &'static str,
-    /// Why the running turn was cancelled: 0 turn, 1 session end.
-    cancel_source: Arc<std::sync::atomic::AtomicU8>,
+    /// Why the running turn was cancelled.
+    cancel_source: CancelSource,
     /// The selector a child session inherits, when a surface installed one.
     selector: Option<ModelSelector>,
     /// Per-model reasoning effort memory and the selector a surface reads it through.
@@ -1132,12 +1189,9 @@ pub struct Session {
     /// the next answer from the endpoint, and not read back from the log on a
     /// resume. See [`Session::set_rejected_for_length`].
     rejected_for_length: bool,
-    /// Whether the model is offered no tool. See [`Session::disable_tools`].
-    tools_disabled: bool,
-    /// The tools another session offers, where this one asks the way that one does.
-    tools_copied: Option<Vec<ToolDefinition>>,
-    /// Whether every call the model makes is refused. See [`Session::refuse_tools`].
-    tools_refused: bool,
+    /// What the model is offered. See [`Session::disable_tools`] and
+    /// [`Session::refuse_tools`].
+    tools: ToolMode,
     /// Whether every request asks for no `response_format`. See
     /// [`Session::omit_response_format`].
     response_format_omitted: bool,
@@ -1173,7 +1227,7 @@ pub struct Session {
     title_task: Option<tokio::task::JoinHandle<()>>,
     /// Where what this session used is recorded, when it is a copy that answers a side
     /// question of another one.
-    beside: Option<Meter>,
+    beside: Option<(Meter, &'static str)>,
     /// What a copy of this session is built from, published for the handle that
     /// has to make one while a turn holds the session.
     aside: AsideSeed,
@@ -1205,37 +1259,6 @@ fn save_session_usage(emitter: &Emitter, dir: Option<&std::path::Path>) {
 }
 
 impl Session {
-    /// Hand background reconciliation done before this session was rebuilt to the
-    /// session that will adopt it.
-    #[doc(hidden)]
-    pub fn remember_background_handoff(
-        id: SessionId,
-        service: Arc<Background>,
-        reconciliation: BackgroundReconciliation,
-    ) {
-        HANDED_BACKGROUNDS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(
-                id,
-                HandedBackground {
-                    service,
-                    reconciliation,
-                },
-            );
-    }
-
-    /// Take the background reconciliation handed to `id`, if this process has one.
-    #[doc(hidden)]
-    pub fn take_background_handoff(
-        id: &SessionId,
-    ) -> Option<(Arc<Background>, BackgroundReconciliation)> {
-        HANDED_BACKGROUNDS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id)
-            .map(|handed| (handed.service, handed.reconciliation))
-    }
     /// Open a session, and commit its `session.created` when it is first used.
     pub fn start(
         settings: SessionSettings,
@@ -1254,10 +1277,17 @@ impl Session {
                 .reasoning
                 .insert(key, session.settings.api.clone(), effort.clone());
         }
-        session.install_elicitation();
-        session.set_permissions(Arc::default());
-        session.publish_aside();
+        session.wire();
         session
+    }
+
+    /// The last step of every constructor: what needs the session as it is going to be,
+    /// with its ids and its settings in place. It is one list so that a session that is
+    /// started and one that is resumed cannot come to differ in it.
+    fn wire(&mut self) {
+        self.install_elicitation();
+        self.set_permissions(Arc::default());
+        self.publish_aside();
     }
 
     /// A session nothing has been said to yet. `written` says whether the log
@@ -1301,7 +1331,7 @@ impl Session {
             identity,
             phase: SessionPhase::Unannounced,
             announce_source: "startup",
-            cancel_source: Arc::new(std::sync::atomic::AtomicU8::new(0)),
+            cancel_source: CancelSource::default(),
             selector: None,
             reasoning: ReasoningMemory::new(),
             thinking: Arc::default(),
@@ -1325,9 +1355,7 @@ impl Session {
             last_request: Mutex::default(),
             measured_edits: 0,
             rejected_for_length: false,
-            tools_disabled: false,
-            tools_copied: None,
-            tools_refused: false,
+            tools: ToolMode::default(),
             response_format_omitted: false,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
@@ -1377,6 +1405,7 @@ impl Session {
             left_behind,
             unsettled,
             descendants,
+            background,
         } = findings;
         let recovery = repair(
             &emitter,
@@ -1477,6 +1506,7 @@ impl Session {
             &settings.session_id,
             &left_behind,
             &descendants,
+            background,
         );
 
         // The repairs are committed payloads that were never logged, so they
@@ -1504,14 +1534,15 @@ impl Session {
         if let Some(blobs) = &session.settings.blobs {
             session.left.measure(blobs.as_ref());
         }
-        session.set_permissions(Arc::default());
+        session.wire();
+        // After the permissions above, which are only there until the caller sets the
+        // session's own: those are the ones that read what was done before.
         session.past = log
             .events
             .iter()
             .filter(|event| History::reads(&event.payload))
             .cloned()
             .collect();
-        session.publish_aside();
         if let Some((old, encoder_version, dialect)) = previous {
             let old_request = session.preview_request(dialect);
             let new_request = session.preview_request(session.settings.reasoning.dialect);
@@ -1561,6 +1592,7 @@ impl Session {
         id: &SessionId,
         left_behind: &[Reaped],
         descendants: &[crate::recover::Descendant],
+        handed: Option<HandedBackground>,
     ) {
         // A record can only belong to the call the log says was running, and the
         // group it named is a fact the transcript would otherwise lose: the
@@ -1570,16 +1602,15 @@ impl Session {
         // resumed session's log is the one the person and the model read, and a
         // middle level does not repeat what a grandchild left.
         record_descendants(emitter, descendants);
-        let handoff = Self::take_background_handoff(id);
-        let background = match &handoff {
-            Some((_, reconciliation)) => reconciliation.clone(),
+        let background = match &handed {
+            Some(handed) => handed.reconciliation.clone(),
             None => shell
                 .background()
                 .map(|service| service.reconcile())
                 .unwrap_or_default(),
         };
         report_background(emitter, &background);
-        if let Some((service, _)) = handoff {
+        if let Some(HandedBackground { service, .. }) = handed {
             shell.adopt_background(Some(Arc::clone(&service)));
             ADOPTED_BACKGROUNDS
                 .lock()
@@ -1658,9 +1689,9 @@ impl Session {
     }
 
     /// Record what is used from here on with `meter`, that of the session whose side
-    /// question this one answers.
-    pub(crate) fn answer_beside(&mut self, meter: Meter) {
-        self.beside = Some(meter);
+    /// question this one answers, as used for `purpose`.
+    pub(crate) fn answer_beside(&mut self, meter: Meter, purpose: &'static str) {
+        self.beside = Some((meter, purpose));
     }
 
     /// How many sessions sit above this one.
@@ -2160,7 +2191,7 @@ impl Session {
     /// request simply carries no tool, and a call that arrives is answered with a
     /// refusal so the conversation stays valid.
     pub fn disable_tools(&mut self) {
-        self.tools_disabled = true;
+        self.tools = ToolMode::Offerless;
         self.publish_aside();
         self.publish_prompt();
     }
@@ -2202,29 +2233,24 @@ impl Session {
             blobs: self.settings.blobs.as_ref().map(Arc::downgrade),
             prompt: self.prompt.clone(),
             provider: Arc::clone(&self.provider),
+            providers: self.settings.providers.clone(),
             context_policy: Arc::clone(&self.context_policy),
             redaction: self.redaction.clone(),
-            tools_disabled: self.tools_disabled,
+            tools_disabled: matches!(self.tools, ToolMode::Offerless),
             tools: self.request_tools(),
             meter: self.meter(),
         });
     }
 
-    /// Answer every call the model makes with a refusal, and offer the tool anyway.
+    /// Offer the model `tools`, word for word, in place of what this session's own settings
+    /// and commands would have the tool say, and answer every call with a refusal.
     ///
     /// For a session that must not act but has to ask the model the way another
     /// does: the schema is part of the request a provider caches its prefix over,
     /// so removing it, as [`disable_tools`](Self::disable_tools) does, would make
     /// the two sessions' requests differ from the first byte after the prompt.
-    pub(crate) fn refuse_tools(&mut self) {
-        self.tools_refused = true;
-        self.publish_prompt();
-    }
-
-    /// Offer the model `tools`, word for word, in place of what this session's own
-    /// settings and commands would have the tool say.
-    pub(crate) fn copy_tools(&mut self, tools: Vec<ToolDefinition>) {
-        self.tools_copied = Some(tools);
+    pub(crate) fn refuse_tools(&mut self, tools: Vec<ToolDefinition>) {
+        self.tools = ToolMode::Refuses(tools);
         self.publish_aside();
         self.publish_prompt();
     }
@@ -2370,19 +2396,18 @@ impl Session {
     /// The tool definitions a request carries before a hook has had its say: the
     /// `bash` tool, or none for a session started without tools.
     fn request_tools(&self) -> Vec<ToolDefinition> {
-        if self.tools_disabled {
-            Vec::new()
-        } else if let Some(tools) = &self.tools_copied {
-            tools.clone()
-        } else {
-            let settings = self.shell.settings();
-            let seconds = applied_timeout(None, settings.default_timeout_s, settings.max_timeout_s);
-            ToolDefinition::bash_with_timeout(if self.has_jobs() {
-                DefaultTimeout::BecomesJob(seconds)
-            } else {
-                DefaultTimeout::Kills(seconds)
-            })
+        match &self.tools {
+            ToolMode::Offerless => return Vec::new(),
+            ToolMode::Refuses(tools) => return tools.clone(),
+            ToolMode::Runs => {}
         }
+        let settings = self.shell.settings();
+        let seconds = applied_timeout(None, settings.default_timeout_s, settings.max_timeout_s);
+        ToolDefinition::bash_with_timeout(if self.has_jobs() {
+            DefaultTimeout::BecomesJob(seconds)
+        } else {
+            DefaultTimeout::Kills(seconds)
+        })
     }
 
     /// Tell the hooks the model and its window and publish the context a command
@@ -2598,6 +2623,15 @@ impl Session {
         self.record_beside_identity(CommittedPayload::SessionReadOnly {});
     }
 
+    /// Record that `command` is all that this session can run, which a resume reads back with
+    /// [`recorded_only_command`].
+    ///
+    /// Only the record: what holds the session to it is its [`Place`].
+    pub fn record_only_command(&mut self, command: &str) {
+        let command = command.to_owned();
+        self.record_beside_identity(CommittedPayload::SessionOnlyCommand { command });
+    }
+
     /// Give this session the name a person chose for it before its first message,
     /// which no generated title then replaces. Answers the name as it is shown.
     pub fn name(&mut self, name: &str) -> std::result::Result<String, NameRefusal> {
@@ -2740,6 +2774,7 @@ impl Session {
             seat: self.place.seat.clone(),
             hooks: self.hooks.clone(),
             read_only: self.place.read_only,
+            only: self.place.only_command.clone(),
             reviews: Reviews {
                 session: self.settings.session_id.clone(),
                 tree: self.place.tree.clone(),
@@ -3005,10 +3040,20 @@ impl Session {
     /// declares it, and withdrawn otherwise, as a switch and a resume do. A
     /// level the reloaded provider cannot carry refuses the reload.
     pub async fn reload(&mut self) -> Result<ReloadReport> {
+        self.reload_for(Registering::Anew).await
+    }
+
+    /// [`reload`](Self::reload) because config changed: what plugins run for the session and
+    /// the change does not touch goes on running.
+    pub async fn apply_config(&mut self) -> Result<ReloadReport> {
+        self.reload_for(Registering::Changed).await
+    }
+
+    async fn reload_for(&mut self, registering: Registering) -> Result<ReloadReport> {
         let refresher = self.refresher.clone().ok_or_else(|| {
             Error::Other("this session has no reload wiring installed".to_owned())
         })?;
-        let mut refresh = refresher.refresh(&self.settings)?;
+        let mut refresh = refresher.refresh(&self.settings, registering)?;
         let StagedReload {
             replaces,
             prompt_sha256,
@@ -3040,6 +3085,7 @@ impl Session {
             }
         }
 
+        refresh.redaction.inherit_from(&self.redaction);
         let mut report = reload_report(&mut refresh, &prompt_sha256, &prompt_blob);
         let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
         // A prepared first dispatcher is bound and shimmed, but not yet
@@ -3150,8 +3196,9 @@ impl Session {
         // A key resolved for a model since switched away from is still in the
         // transcript, so the new boundary has to know it before it redacts
         // anything, the rebuilt prompt included. It keeps this session's
-        // redactor when the reloaded set brought none.
-        refresh.redaction.inherit_from(&self.redaction);
+        // redactor when the reloaded set brought none. The session's own boundary stays as
+        // it is until nothing can refuse the reload any more.
+        refresh.redaction.learn_from(&self.redaction);
         refresh.shell.withhold(refresh.redaction.withheld());
         refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
         let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
@@ -3505,10 +3552,19 @@ impl Session {
         turn_id: TurnId,
         input: &str,
         attachments: Vec<ContentPart>,
-        origin: TurnOrigin,
+        mut origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.ensure_created();
+        // A model wrote it, so nothing in it is the owner's word unless their surface says so.
+        if self.settings.handed_off_from.is_some()
+            && self.has_no_message()
+            && let TurnOrigin::User {
+                from: None, typed, ..
+            } = &mut origin
+        {
+            typed.get_or_insert_default();
+        }
         // Open from the first moment the turn is running, start hooks included,
         // so an input that arrives while they run is steered rather than queued.
         // The task that drives the session closes it when the turn is over.
@@ -3633,19 +3689,15 @@ impl Session {
     }
 
     /// The shared cell that names why the running turn was cancelled.
-    pub(crate) fn cancel_source(&self) -> Arc<std::sync::atomic::AtomicU8> {
-        Arc::clone(&self.cancel_source)
+    pub(crate) fn cancel_source(&self) -> CancelSource {
+        self.cancel_source.clone()
     }
 
+    /// What a handler reads about an interrupted turn.
     fn interrupt_source(&self) -> &'static str {
-        if self
-            .cancel_source
-            .load(std::sync::atomic::Ordering::Relaxed)
-            == 2
-        {
-            "session_end"
-        } else {
-            "turn"
+        match self.cancel_source.get() {
+            CancelCause::SessionEnd => "session_end",
+            CancelCause::Interrupt | CancelCause::OutOfTime => "turn",
         }
     }
 
@@ -3839,14 +3891,27 @@ impl Session {
         if found.peek().is_none() {
             return false;
         }
-        let removed = removed_ids(self.transcript.edits());
+        let removed = self.removed();
         found.any(|entry| entry.id.as_ref().is_some_and(|id| !removed.contains(id)))
+    }
+
+    /// The messages that edits took out of the model's view. The log's history has every
+    /// edit: a command commits its own there, past the session's transcript.
+    fn removed(&self) -> BTreeSet<MsgId> {
+        removed_ids(&self.emitter.history().edits)
     }
 
     /// Say what a message that was just recorded does not carry though it names it.
     fn warn_unread(&self, unread: Option<Warning>) {
         if let Some(unread) = unread {
             self.warn_of_names("mention_unread", unread);
+        }
+    }
+
+    /// Say what a reload has for the owner, once nobody waits for the answer.
+    pub(crate) fn config_applied(&self, report: ReloadReport) {
+        for warning in report.attention {
+            self.warn_of_names("config_applied", warning);
         }
     }
 
@@ -3983,8 +4048,6 @@ impl Session {
         // while the writer is still here to record its `command.finished`.
         let stopped = self.stop_commands().await;
         let info = self.info();
-        let mut payload = self.hook_payload(HookPoint::SessionEnd);
-        payload.reason = Some(reason.as_str().to_owned());
         self.hooks
             .run_session_end(SessionEndInput::new(info, reason), None)
             .await;
@@ -4212,11 +4275,20 @@ impl Session {
 
     /// End a turn that was cut short before its message was recorded.
     ///
-    /// An interrupt is a person's word on the message too. The end of the session is
-    /// nobody's, so the log goes on saying that the message waits.
-    async fn finish_unread(&mut self, turn_id: &TurnId, origin: &TurnOrigin) -> Turn {
-        if self.interrupt_source() != "session_end" {
-            self.withdraw(origin.queue_id(), Withdrawal::Interrupted);
+    /// An interrupt is a person's word on the message too, and a run with no time left takes
+    /// none. The end of the session is nobody's, so the log goes on saying that the message
+    /// waits.
+    ///
+    /// What the harness says is recorded all the same, for the next turn to read: nobody
+    /// would say it again. Mail stays in its box, which the next turn empties.
+    async fn finish_unread(&mut self, turn_id: &TurnId, input: &str, origin: &TurnOrigin) -> Turn {
+        if let TurnOrigin::Developer { trigger } = origin {
+            self.record_developer_message(input.to_owned(), trigger.clone(), false);
+        }
+        match self.cancel_source.get() {
+            CancelCause::SessionEnd => {}
+            CancelCause::Interrupt => self.withdraw(origin.queue_id(), Withdrawal::Interrupted),
+            CancelCause::OutOfTime => self.withdraw(origin.queue_id(), Withdrawal::Refused),
         }
         self.turn_started(turn_id);
         self.finish_interrupted(turn_id).await
@@ -4251,89 +4323,80 @@ impl Session {
         self.run_note = None;
     }
 
-    /// Commit `text` as a message from the person and add it to the transcript, or as one
-    /// `from` somewhere else, which the model is told is not theirs.
+    /// Commit `text` as a message from the person and add it to the transcript.
     ///
     /// The one place a person's words enter the log, so the message that opens a
-    /// turn and one steered into it are redacted and recorded alike. `steered` says
-    /// only which of the two it was: the model reads both the same way. What comes
+    /// turn and one steered into it are redacted and recorded alike. What comes
     /// back is the text as it was recorded, after redaction.
-    ///
-    /// `typed` is what the person typed, which is recorded when it is not the text, and what
-    /// of it came from the keyboard.
-    ///
-    /// `attachments` are the stored files that came with it. They go first, ahead
-    /// of the text, which is how the model reads them and how an endpoint expects
-    /// them; redaction is a text pass and never reads them.
-    #[allow(clippy::too_many_arguments)]
-    fn record_user_message(
-        &mut self,
-        mut text: String,
-        attachments: Vec<ContentPart>,
-        typed: Option<Typed>,
-        steered: bool,
-        sent: Option<Moment>,
-        queue_id: Option<QueueId>,
-        mut from: Option<String>,
-    ) -> String {
-        let typed = typed.map(|typed| {
-            let logged = self.redaction.redact_text(&typed.text);
-            let keyed = keyed::moved(&typed.text, &logged, &typed.keyed);
-            (logged, keyed)
-        });
+    fn record_user_message(&mut self, mut text: String, message: FromPerson) -> String {
+        let FromPerson {
+            attachments,
+            typed,
+            steered,
+            sent,
+            queue_id,
+        } = message;
+        let logged = self.redaction.redact_text(&typed.text);
+        let keyed = keyed::moved(&typed.text, &logged, &typed.keyed);
         // An agent's messages belong to the work of the session the owner opened, which
         // hears of the ones that are the owner's where they are sent.
         if let Some(sent) = sent
             && self.depth() == 0
-            && from.is_none()
         {
             self.place.tree.attention().owner_spoke(sent);
         }
-        if from.is_none()
-            && let Some(background) = self.shell.background()
-        {
+        if let Some(background) = self.shell.background() {
             background.heard_owner();
         }
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
-            if let Some(from) = &mut from {
-                pass.name(from);
-            }
         }
-        let (typed, keyed) = typed.unzip();
-        let typed = typed.filter(|typed| *typed != text);
-        let keyed = keyed.unwrap_or_default();
-        let msg_id = MsgId::from(self.mint("msg"));
-        let payload = match from {
-            Some(from) => {
-                self.place.outside.store(true, Ordering::SeqCst);
-                CommittedPayload::OutsideMessage {
-                    msg_id,
-                    content: outside::fenced(&from, attachments, text.clone()),
-                    from,
-                    steered,
-                    queue_id,
-                }
-            }
-            None => {
-                let mut content = attachments;
-                // A provider may refuse a part that says nothing, and files are a message.
-                if !text.trim().is_empty() || content.is_empty() {
-                    content.push(ContentPart::Text { text: text.clone() });
-                }
-                CommittedPayload::UserMessage {
-                    msg_id,
-                    content,
-                    typed,
-                    keyed,
-                    steered,
-                    queue_id,
-                }
-            }
-        };
+        let drafted = typed.drafted;
+        let mut content = attachments;
+        // A provider may refuse a part that says nothing, and files are a message.
+        if !text.trim().is_empty() || content.is_empty() {
+            content.push(ContentPart::Text { text: text.clone() });
+        }
+        self.record_message(CommittedPayload::UserMessage {
+            msg_id: MsgId::from(self.mint("msg")),
+            content,
+            typed: (drafted || logged != text).then_some(logged),
+            drafted,
+            keyed,
+            steered,
+            queue_id,
+        });
+        text
+    }
+
+    /// Record text from outside the session that `from` names, fenced so that the model
+    /// reads it as nobody's word. Answers the text as it was recorded.
+    fn record_outside_message(
+        &mut self,
+        mut from: String,
+        mut text: String,
+        attachments: Vec<ContentPart>,
+        steered: bool,
+        queue_id: Option<QueueId>,
+    ) -> String {
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut text);
+            pass.name(&mut from);
+        }
+        self.place.outside.store(true, Ordering::SeqCst);
+        self.record_message(CommittedPayload::OutsideMessage {
+            msg_id: MsgId::from(self.mint("msg")),
+            content: outside::fenced(&from, attachments, text.clone()),
+            from,
+            steered,
+            queue_id,
+        });
+        text
+    }
+
+    fn record_message(&mut self, payload: CommittedPayload) {
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
-        text
     }
 
     /// Record that the message `queue_id` names leaves the queue without being sent, if
@@ -4440,16 +4503,17 @@ impl Session {
         })
     }
 
-    /// Store what a call's commands handed over, and say which parts its result holds. One
-    /// that cannot be stored is left out, and the user is told: the command itself is done.
+    /// Store what a call's commands handed over, and say which parts its result holds. When
+    /// one cannot be kept, all of them are left out, and the user is told: the command itself
+    /// is done.
     async fn keep_pictures(&self, pictures: Vec<Attachment>) -> Vec<ContentPart> {
         match self.prepare_attachments(pictures).await {
             Ok(parts) => parts,
             Err(error) => {
                 self.emitter.commit(CommittedPayload::Warning {
                     code: ATTACHMENTS_WARNING.to_owned(),
-                    message: self.scrubbed(format!("a command's picture was left out: {error}")),
-                    hint: Some("free some disk space, then ask for the picture again".to_owned()),
+                    message: self.scrubbed(format!("a command's pictures were left out: {error}")),
+                    hint: Some("fix what it names, then ask for the pictures again".to_owned()),
                 });
                 Vec::new()
             }
@@ -4638,20 +4702,25 @@ impl Session {
                 queue_id,
                 ..
             } = message;
-            self.record_user_message(
-                text,
-                files,
-                Some(Typed {
+            if let Some(from) = input.from {
+                self.record_outside_message(from, text, files, true, queue_id);
+            } else {
+                let typed = Typed {
                     text: input.typed.unwrap_or(input.text),
                     keyed: input.keyed,
-                }),
-                true,
-                sent,
-                queue_id,
-                input.from,
-            );
+                    drafted: false,
+                };
+                let message = FromPerson {
+                    attachments: files,
+                    typed,
+                    steered: true,
+                    sent,
+                    queue_id,
+                };
+                self.record_user_message(text, message);
+            }
             for OutsideText { from, text, .. } in input.beside {
-                self.record_user_message(text, Vec::new(), None, true, None, None, Some(from));
+                self.record_outside_message(from, text, Vec::new(), true, None);
             }
             self.note_names(notes, manuals, true);
             self.tell_of_hosted_work(true);
@@ -4748,37 +4817,30 @@ impl Session {
         self.turn.begin();
         self.place.outside.store(outside, Ordering::SeqCst);
         // A turn cancelled before it starts asks nothing of the provider, so nobody knows
-        // the key that a person's message may have in it. What the harness says is recorded
-        // all the same, because nobody would say it again.
-        let preparation = if cancel.is_cancelled() {
-            if matches!(origin, TurnOrigin::User { .. }) {
-                return Ok(self.finish_unread(&turn_id, &origin).await);
-            }
-            None
-        } else if let Some(refused) = origin.refused() {
-            Some(Err(refused))
+        // the key that a person's message may have in it.
+        if cancel.is_cancelled() {
+            return Ok(self.finish_unread(&turn_id, input, &origin).await);
+        }
+        let preparation = if let Some(refused) = origin.refused() {
+            Err(refused)
         } else {
             // Resolve anything the provider needs, such as a keychain-backed key,
             // before the input or redaction snapshots are written. The wait runs as
             // an awaited task off the actor so an interrupt still reaches it.
             let Some(result) = prepare_unless_cancelled(self.provider.as_ref(), cancel).await
             else {
-                return Ok(self.finish_unread(&turn_id, &origin).await);
+                return Ok(self.finish_unread(&turn_id, input, &origin).await);
             };
-            Some(result)
+            result
         };
 
         let mut text = input.to_owned();
         let mut unread = None;
         let (mut notes, mut manuals) = (Vec::new(), Vec::new());
-        // Not for a turn that was cancelled before it started: nobody waits for it, so
-        // its message is recorded as it was typed.
-        if preparation.is_some()
-            && let TurnOrigin::User { names, .. } = &mut origin
-        {
+        if let TurnOrigin::User { names, .. } = &mut origin {
             let names = std::mem::take(&mut **names);
             let Some(read) = self.read_names(text, names, cancel).await else {
-                return Ok(self.finish_unread(&turn_id, &origin).await);
+                return Ok(self.finish_unread(&turn_id, input, &origin).await);
             };
             let read = match read {
                 Ok(read) => read,
@@ -4828,16 +4890,10 @@ impl Session {
         self.warn_unread(unread);
 
         self.turn_started(&turn_id);
-        let Some(preparation) = preparation else {
-            return Ok(self.finish_interrupted(&turn_id).await);
-        };
         let mut preparation = Some(preparation);
         // True until the turn's first request is built, which is the one that may
         // force a tool call.
         let mut opening = true;
-        // Whether the last reply asked for no work, so that the turn goes on only for
-        // input that was steered into it, or for an agent's answer.
-        let mut answered = false;
 
         loop {
             // Before the model is asked again, not after: a log with a hole in it
@@ -4865,16 +4921,18 @@ impl Session {
                 ControlFlow::Break(verdict) => {
                     return Ok(self.finish_stopped(&turn_id, &verdict).await);
                 }
-                // That input was taken back, so there is nothing to ask the model, unless
-                // an agent's answer is what the turn goes on for.
+                // The last reply asked for no work, and the input that the turn went on for
+                // was taken back. So there is nothing to ask the model, unless an agent's
+                // answer is what it goes on for.
                 ControlFlow::Continue(false)
-                    if answered && !cancel.is_cancelled() && !self.agents().mail().waiting() =>
+                    if self.turn.ending != Ending::Working
+                        && !cancel.is_cancelled()
+                        && !self.agents().mail().waiting() =>
                 {
                     if let Some(turn) = self.end_answered(&turn_id, cancel).await {
                         return Ok(turn);
                     }
                     // Kept going by a hook, whose reason is read next.
-                    answered = self.turn.ending != Ending::Working;
                     continue;
                 }
                 ControlFlow::Continue(_) => {}
@@ -4922,7 +4980,6 @@ impl Session {
             if let Some(turn) = self.take_reply(&turn_id, reply, cancel).await? {
                 return Ok(turn);
             }
-            answered = self.turn.ending != Ending::Working;
         }
     }
 
@@ -4948,7 +5005,7 @@ impl Session {
                 .user_message_hooks(text, typed, "user", origin.from(), cancel)
                 .await;
             if cancel.is_cancelled() {
-                return ControlFlow::Break(self.finish_unread(turn_id, origin).await);
+                return ControlFlow::Break(self.finish_unread(turn_id, input, origin).await);
             }
             if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
                 self.withdraw(origin.queue_id(), Withdrawal::Refused);
@@ -4968,7 +5025,7 @@ impl Session {
                 .run_turn_start(TurnStartInput::new(turn_id.clone(), messages), Some(cancel))
                 .await;
             if cancel.is_cancelled() {
-                return ControlFlow::Break(self.finish_unread(turn_id, origin).await);
+                return ControlFlow::Break(self.finish_unread(turn_id, input, origin).await);
             }
             if verdict.is_stop() {
                 self.withdraw(origin.queue_id(), Withdrawal::Refused);
@@ -4976,6 +5033,18 @@ impl Session {
             }
         }
         ControlFlow::Continue(said)
+    }
+
+    /// Whether nobody has written to the session yet, a developer message aside.
+    fn has_no_message(&self) -> bool {
+        !self.transcript.entries().iter().any(|entry| {
+            let written = matches!(
+                entry.message,
+                Message::User { .. } | Message::Outside { .. }
+            );
+            let id = entry.id.as_ref();
+            written && !id.is_some_and(|id| self.transcript.is_directions(id))
+        })
     }
 
     /// Commit the message that opens a turn.
@@ -5000,32 +5069,26 @@ impl Session {
                 // brings a person's history with it and keeps the title it has. One that
                 // began with text from somewhere else is called by where that came from,
                 // which a title a model made of it would not say.
-                let written = |message: &Message| {
-                    matches!(message, Message::User { .. } | Message::Outside { .. })
-                };
-                let entries = self.transcript.entries();
-                let for_agents = |entry: &TranscriptEntry| {
-                    let id = entry.id.as_ref();
-                    id.is_some_and(|id| self.transcript.is_directions(id))
-                };
-                let first = from.is_none()
-                    && !entries
-                        .iter()
-                        .any(|entry| written(&entry.message) && !for_agents(entry));
-                let text = self.record_user_message(
-                    text,
-                    attachments,
-                    Some(Typed {
+                let first = from.is_none() && self.has_no_message();
+                let text = if let Some(from) = from {
+                    self.record_outside_message(from, text, attachments, false, queue_id)
+                } else {
+                    let typed = Typed {
                         text: typed.map_or_else(|| input.to_owned(), Into::into),
                         keyed,
-                    }),
-                    false,
-                    sent,
-                    queue_id,
-                    from,
-                );
+                        drafted: first && self.settings.handed_off_from.is_some(),
+                    };
+                    let message = FromPerson {
+                        attachments,
+                        typed,
+                        steered: false,
+                        sent,
+                        queue_id,
+                    };
+                    self.record_user_message(text, message)
+                };
                 for (from, text) in std::mem::take(&mut self.beside_first) {
-                    self.record_user_message(text, Vec::new(), None, true, None, None, Some(from));
+                    self.record_outside_message(from, text, Vec::new(), true, None);
                 }
                 if let Some(note) = self.run_note.take() {
                     self.tell_once(note, false);
@@ -5075,7 +5138,7 @@ impl Session {
         // log records that the model was asked and nothing came back,
         // not an empty message the transcript would have to carry.
         let calls = if !reply.text().is_empty() || !reply.calls().is_empty() {
-            self.record(reply, true, cancel).await?
+            self.record(reply, true, cancel).await
         } else {
             Vec::new()
         };
@@ -5114,7 +5177,7 @@ impl Session {
                 finish: Some(FinishReason::new(FinishReason::ERROR)),
                 ..said
             };
-            self.record(text_only, true, cancel).await?;
+            self.record(text_only, true, cancel).await;
         }
         // Only an answer from the endpoint replaces what the last one
         // said: a failure before the request left, or on the wire, is
@@ -5158,7 +5221,7 @@ impl Session {
             && !self.asks_before_end()
             && !self.agents().mail().waiting()
             && self.turn.steering.close_if_empty();
-        let calls = self.record(reply, false, cancel).await?;
+        let calls = self.record(reply, false, cancel).await;
 
         // A cancel that arrived while the reply was being recorded — a
         // `model.response` hook is where one does — ends the turn here. A reply
@@ -5290,6 +5353,14 @@ impl Session {
             self.tell_once(reminder, steered);
         }
         self.tell_of_hooks(said.texts);
+        // A log that failed did not keep them, so whoever opens the session next is told.
+        if self.emitter.failure().is_some() {
+            return;
+        }
+        for patch in said.patches {
+            // One that panics said its part, and is no reason to lose the turn.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| patch.was_told()));
+        }
     }
 
     /// Record what hooks gave the model, leaving out a text that the conversation still has
@@ -5471,10 +5542,10 @@ impl Session {
     /// (`opening`): forced on every round, no reply could be the turn's last.
     fn request_params(&self, opening: bool) -> serde_json::Map<String, serde_json::Value> {
         let mut params = self.settings.reasoning.request.clone();
-        if self.tools_disabled {
+        if matches!(self.tools, ToolMode::Offerless) {
             params.remove("tool_choice");
             params.remove("parallel_tool_calls");
-        } else if (self.tools_refused || !opening)
+        } else if (matches!(self.tools, ToolMode::Refuses(_)) || !opening)
             && params
                 .get("tool_choice")
                 .and_then(serde_json::Value::as_str)
@@ -5792,7 +5863,7 @@ impl Session {
         // A session that was offered no tool answers a call it makes anyway with a
         // refusal, the way it answers one it cannot parse: nothing runs. One that
         // was offered the tool and told to refuse it says the same.
-        if self.tools_disabled || self.tools_refused {
+        if !matches!(self.tools, ToolMode::Runs) {
             Err("tools are disabled in this session; reply in text".to_owned())
         } else if call.name != BASH_TOOL_NAME {
             Err(self.not_a_tool(&call.name))
@@ -5831,32 +5902,14 @@ impl Session {
     /// once a hook refused it and the refusal is recorded.
     async fn before_tool(
         &mut self,
-        mut call: BashCall,
+        call: BashCall,
         call_id: &CallId,
         cancel: &CancellationToken,
     ) -> Option<BashCall> {
-        if !self.hooks.has(HookPoint::ToolBefore) {
-            return Some(call);
-        }
-        let (edited, mut verdict) = self
-            .hooks
-            .run_tool_before(ToolBeforeInput::new(call), Some(cancel))
-            .await;
-        call = edited.call;
-        if matches!(verdict, Verdict::Continue) {
-            let mut payload = self.hook_payload(HookPoint::ToolBefore);
-            payload.call_id = Some(call.call_id.to_string());
-            payload.tool_name = Some("bash".to_owned());
-            payload.tool_input = serde_json::to_value(&call.args).ok();
-            verdict = self.hooks.observe(payload, Some(cancel)).await;
-        }
-        if let Verdict::Deny { plugin, reason } | Verdict::Block { plugin, reason } = verdict {
-            let mut plugin = plugin;
-            let mut reason = reason;
-            if let Some(pass) = self.redaction.pass() {
-                pass.text(&mut plugin);
-                pass.text(&mut reason);
-            }
+        let payload = self.hook_payload(HookPoint::ToolBefore);
+        let (call, refused) =
+            show_to_hooks(&self.hooks, &self.redaction, payload, call, cancel).await;
+        if let Some(RefusedByHook { plugin, reason }) = refused {
             // A refused call never ran, so it gets no `tool.started`: what it
             // would have run is in the reply that asked for it, and the model is
             // told who refused and why.
@@ -6256,6 +6309,19 @@ fn recorded_cache_key(events: &[servo_agent_sdk::Event]) -> Option<String> {
 ///
 /// Built from the settings rather than from the session, so the handle a command
 /// spawns through can write it before the session's first turn.
+/// The level that a resume of the session with `events` gives its `model`, as far as the log
+/// says. Nothing for the model's own default.
+pub(crate) fn chosen_effort(
+    events: &[servo_agent_sdk::Event],
+    provider: &str,
+    model: &str,
+) -> Option<ReasoningEffort> {
+    let key = (provider.to_owned(), model.to_owned());
+    ReasoningMemory::from_events(events)
+        .remembered(&key)
+        .cloned()
+}
+
 /// The explicit efforts a session log remembers for each provider/model.
 #[cfg(test)]
 fn reasoning_memory(events: &[servo_agent_sdk::Event]) -> BTreeMap<ModelKey, ReasoningEffort> {
@@ -6283,6 +6349,7 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt: &Prompt) -> Commit
         forked_from: None,
         automation: settings.automation.clone(),
         purpose: settings.purpose.clone(),
+        handed_off_from: settings.handed_off_from.clone(),
         source: settings.source,
         chat: settings.parent_id.is_none() && is_chat(&settings.cwd, &settings.session_id),
     }
@@ -6297,6 +6364,22 @@ pub fn recorded_read_only(events: &[servo_agent_sdk::Event]) -> bool {
     events.iter().any(|event| {
         matches!(event.payload, EventPayload::SessionReadOnly {})
             && event.seq().is_some_and(|seq| seq > copied_through)
+    })
+}
+
+/// The one command that the session of this log can run, when it was started like that.
+///
+/// A record that a fork copied from its source is about the source.
+#[must_use]
+pub fn recorded_only_command(events: &[servo_agent_sdk::Event]) -> Option<String> {
+    let copied_through = copied_through(events);
+    events.iter().find_map(|event| match &event.payload {
+        EventPayload::SessionOnlyCommand { command }
+            if event.seq().is_some_and(|seq| seq > copied_through) =>
+        {
+            Some(command.clone())
+        }
+        _ => None,
     })
 }
 
@@ -6566,11 +6649,17 @@ impl crate::recover::Descendant {
     /// and nothing of its own is rebuilt, only what the kill left unfinished is
     /// closed. What was found below it feeds the note on the call that was running,
     /// and what it left running is recorded without a session id, since it is its
-    /// own. What its children left is recorded by the resumed session, once.
+    /// own. What its children left is recorded by the resumed session, once. `background` is
+    /// what became of its background jobs.
     ///
     /// A commit that fails latches on `emitter`, and the caller decides what that
     /// means for the files that remember what was found.
-    pub fn settle(&self, log: &crate::recover::StoredLog, emitter: &Emitter) {
+    pub fn settle(
+        &self,
+        log: &crate::recover::StoredLog,
+        background: Option<&HandedBackground>,
+        emitter: &Emitter,
+    ) {
         repair(
             emitter,
             log,
@@ -6578,10 +6667,9 @@ impl crate::recover::Descendant {
             &self.children,
         );
         record_reaped(emitter, &self.reaped, None);
-        let background = Session::take_background_handoff(&self.id)
-            .map(|(_, reconciliation)| reconciliation)
-            .unwrap_or_default();
-        report_background(emitter, &background);
+        if let Some(background) = background {
+            report_background(emitter, background.reconciliation());
+        }
     }
 }
 
@@ -6731,715 +6819,6 @@ fn finish_of(reply: &Reply) -> FinishReason {
         .unwrap_or_else(|| FinishReason::new(FinishReason::STOP))
 }
 
-/// The broadcast view of one delta, or `None` for a delta that carries no content
-/// of its own: `finish` is the reply's, and the reply is what `model.response`
-/// records.
-/// Where a running command's live output is shown.
-pub(super) enum TapTarget {
-    Tool(CallId),
-    Shell(CallId),
-}
-
-/// A running command's output, sent as it arrives and dropped with the command.
-///
-/// Both a model's tool call and a person's `!` command use this tap: the output
-/// is redacted before it is shown, with the stream redactor that holds back a
-/// tail that may still become a secret, so a secret split across two reads is
-/// not shown by the read that completes it.
-pub(super) struct RedactingTap<'a> {
-    emitter: &'a Emitter,
-    target: TapTarget,
-    pass: Option<RedactionPass>,
-    held: Mutex<StreamedField>,
-}
-
-impl<'a> RedactingTap<'a> {
-    pub(super) fn tool(emitter: &'a Emitter, call_id: CallId, pass: Option<RedactionPass>) -> Self {
-        Self::new(emitter, TapTarget::Tool(call_id), pass)
-    }
-
-    pub(super) fn shell(
-        emitter: &'a Emitter,
-        shell_id: CallId,
-        pass: Option<RedactionPass>,
-    ) -> Self {
-        Self::new(emitter, TapTarget::Shell(shell_id), pass)
-    }
-
-    fn new(emitter: &'a Emitter, target: TapTarget, pass: Option<RedactionPass>) -> Self {
-        Self {
-            emitter,
-            target,
-            pass,
-            held: Mutex::default(),
-        }
-    }
-
-    fn show(&self, data: String) {
-        match &self.target {
-            TapTarget::Tool(call_id) => {
-                self.emitter.transient(TransientPayload::ToolOutput {
-                    call_id: call_id.clone(),
-                    data,
-                });
-            }
-            TapTarget::Shell(shell_id) => {
-                self.emitter.transient(TransientPayload::ShellOutput {
-                    shell_id: shell_id.clone(),
-                    data,
-                });
-            }
-        }
-    }
-
-    /// Show what the redactor was still holding back, now that nothing more comes.
-    pub(super) fn finish(&self) {
-        let Some(pass) = &self.pass else { return };
-        let rest = self
-            .held
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .finish(pass);
-        if let Some(rest) = rest {
-            self.show(rest);
-        }
-    }
-}
-
-impl OutputTap for RedactingTap<'_> {
-    fn output(&self, data: &str) {
-        let Some(pass) = &self.pass else {
-            return self.show(data.to_owned());
-        };
-        let safe = self
-            .held
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(data, pass);
-        if let Some(safe) = safe {
-            self.show(safe);
-        }
-    }
-}
-
-/// Cap on a fallback redactor's held text. A redactor that does not expose a
-/// bounded stream has its partial field shown as a marker at this point and
-/// the rest withheld, so a huge open construct cannot grow memory or leak.
-const MAX_FALLBACK_HOLD: usize = 16 * 1024;
-
-/// A streamed field with a redactor active: safe prefixes leave as they arrive
-/// and the held-back tail is flushed when the stream ends.
-#[derive(Default)]
-struct StreamedField {
-    pending: String,
-    stream: Option<Box<dyn servo_agent_sdk::RedactionStream>>,
-    withheld: bool,
-}
-
-impl StreamedField {
-    fn has_pending(&self) -> bool {
-        !self.pending.is_empty() || self.stream.as_ref().is_some_and(|stream| stream.holding())
-    }
-
-    fn push(&mut self, fragment: &str, pass: &RedactionPass) -> Option<String> {
-        if self.withheld {
-            return None;
-        }
-        if self.stream.is_none() {
-            self.stream = pass.streamer();
-        }
-        if let Some(stream) = self.stream.as_mut() {
-            let emitted = stream.push(fragment);
-            return (!emitted.is_empty()).then_some(emitted);
-        }
-        self.pending.push_str(fragment);
-        let mut emitted = String::new();
-        loop {
-            let redaction = pass.stream(&self.pending);
-            if redaction.consumed == 0 {
-                break;
-            }
-            emitted.push_str(&redaction.text);
-            let consumed = redaction.consumed.min(self.pending.len());
-            self.pending.drain(..consumed);
-            if self.pending.is_empty() {
-                break;
-            }
-        }
-        if !self.pending.is_empty() && self.pending.len() > MAX_FALLBACK_HOLD {
-            self.pending.clear();
-            self.withheld = true;
-            if emitted.is_empty() {
-                emitted.push_str("[redacted]");
-            }
-        }
-        (!emitted.is_empty()).then_some(emitted)
-    }
-
-    fn finish(&mut self, pass: &RedactionPass) -> Option<String> {
-        if self.withheld {
-            return None;
-        }
-        if let Some(stream) = self.stream.as_mut() {
-            let text = stream.finish();
-            return (!text.is_empty()).then_some(text);
-        }
-        if self.pending.is_empty() {
-            return None;
-        }
-        let mut text = std::mem::take(&mut self.pending);
-        pass.text(&mut text);
-        (!text.is_empty()).then_some(text)
-    }
-}
-
-/// One kind of prose on its way through the redactor.
-///
-/// Every block of the kind goes through one field, so a secret split across two
-/// blocks is matched as it would be in one. The price is in the labels: words
-/// held back at the end of a block are shown with the first words of the next,
-/// under its number. The committed reply keeps every block's own words.
-#[derive(Default)]
-struct StreamedProse {
-    field: StreamedField,
-    /// The block the newest piece named.
-    block: Option<u32>,
-    /// Provider data waiting to leave with the next words of that block.
-    opaque: Option<ProviderOpaque>,
-    /// The numbered blocks shown so far.
-    numbered: BTreeSet<u32>,
-    /// What the field was given, for reading what comes late beside it.
-    raw: String,
-    /// What came after a tool call took over from words still held back.
-    late: Option<String>,
-}
-
-/// Words and provider data ready to be shown.
-type Shown = Option<(String, Option<ProviderOpaque>)>;
-
-impl StreamedProse {
-    /// Move to `block`, giving the provider data still waiting for the one being
-    /// left: a signature shown under another block's number would be joined to it.
-    /// Whether `block` is one the stream has already moved past.
-    ///
-    /// A consumer joins live pieces by their number, so showing more of an
-    /// earlier block would put together words the redactor never saw side by
-    /// side. The committed record has the rest of it, redacted whole.
-    fn returns(&self, block: Option<u32>) -> bool {
-        block != self.block && block.is_some_and(|number| self.numbered.contains(&number))
-    }
-
-    fn turn_to(&mut self, block: Option<u32>) -> Option<(Option<u32>, ProviderOpaque)> {
-        if block == self.block {
-            return None;
-        }
-        let left = self.opaque.take().map(|opaque| (self.block, opaque));
-        self.block = block;
-        self.numbered.extend(block);
-        left
-    }
-
-    fn push(
-        &mut self,
-        fragment: &str,
-        opaque: Option<&ProviderOpaque>,
-        pass: &RedactionPass,
-    ) -> Shown {
-        if let Some(opaque) = opaque {
-            self.opaque = Some(opaque.clone());
-        }
-        if let Some(late) = &mut self.late {
-            late.push_str(fragment);
-            return self
-                .opaque
-                .take()
-                .map(|opaque| (String::new(), Some(opaque)));
-        }
-        self.raw.push_str(fragment);
-        if let Some(text) = self.field.push(fragment, pass) {
-            return Some((text, self.opaque.take()));
-        }
-        if self.field.has_pending() {
-            return None;
-        }
-        self.opaque
-            .take()
-            .map(|opaque| (String::new(), Some(opaque)))
-    }
-
-    /// Take a piece that nothing follows before [`finish`](Self::finish). A
-    /// redactor with no stream of its own redacts the field whole there, so the
-    /// cap on what it may hold mid-stream does not apply.
-    fn push_last(
-        &mut self,
-        fragment: &str,
-        opaque: Option<&ProviderOpaque>,
-        pass: &RedactionPass,
-    ) -> Shown {
-        if self.late.is_some()
-            || self.field.withheld
-            || self.field.stream.is_some()
-            || pass.streamer().is_some()
-        {
-            return self.push(fragment, opaque, pass);
-        }
-        if let Some(opaque) = opaque {
-            self.opaque = Some(opaque.clone());
-        }
-        self.raw.push_str(fragment);
-        self.field.pending.push_str(fragment);
-        None
-    }
-
-    /// Show the words still held back, because a tool call follows them and is not
-    /// to wait for the end of the reply. Any that come later are shown there.
-    fn settle(&mut self, pass: &RedactionPass) -> Shown {
-        if !self.field.has_pending() {
-            return None;
-        }
-        let shown = self.finish(pass);
-        self.field = StreamedField::default();
-        self.late = Some(String::new());
-        shown
-    }
-
-    fn finish(&mut self, pass: &RedactionPass) -> Shown {
-        let opaque = self.opaque.take();
-        let text = match self.late.take() {
-            Some(late) => self.beside_what_was_shown(&late, pass),
-            None => self.field.finish(pass),
-        };
-        match text {
-            Some(text) => Some((text, opaque)),
-            None => opaque.map(|opaque| (String::new(), Some(opaque))),
-        }
-    }
-
-    /// `late` as it is redacted right after the words before it. `None` where the two
-    /// hold a secret between them, half of which was shown: the committed record has
-    /// the rest, redacted whole.
-    fn beside_what_was_shown(&self, late: &str, pass: &RedactionPass) -> Option<String> {
-        if late.is_empty() {
-            return None;
-        }
-        let mut shown = self.raw.clone();
-        pass.text(&mut shown);
-        let mut whole = format!("{}{late}", self.raw);
-        pass.text(&mut whole);
-        whole.strip_prefix(&shown).map(str::to_owned)
-    }
-}
-
-/// The ordered live stream of a reply when a redactor is active.
-///
-/// Reasoning precedes answer text, and both precede tool calls. Text that arrives
-/// while reasoning still holds buffered bytes is deferred, so redacting one field
-/// never lets a later field overtake it on screen. A tool call lets go of what the two
-/// hold instead, because its arguments can take minutes to write.
-#[derive(Default)]
-struct StreamedReply {
-    reasoning: StreamedProse,
-    text: StreamedProse,
-    deferred_text: Vec<TextDelta>,
-    tool_calls: StreamedToolCalls,
-}
-
-impl StreamedReply {
-    fn push(
-        &mut self,
-        req_id: &ReqId,
-        delta: &ModelDelta,
-        pass: &RedactionPass,
-    ) -> Vec<TransientPayload> {
-        let mut events = Vec::new();
-        match delta {
-            ModelDelta::Reasoning(ReasoningDelta {
-                text,
-                block,
-                opaque,
-                ..
-            }) => {
-                if self.reasoning.returns(*block) {
-                    if let Some(opaque) = opaque.clone() {
-                        show_thought(req_id, *block, (String::new(), Some(opaque)), &mut events);
-                    }
-                } else {
-                    if let Some((left, opaque)) = self.reasoning.turn_to(*block) {
-                        show_thought(req_id, left, (String::new(), Some(opaque)), &mut events);
-                    }
-                    if let Some(shown) = self.reasoning.push(text, opaque.as_ref(), pass) {
-                        show_thought(req_id, self.reasoning.block, shown, &mut events);
-                    }
-                }
-                self.release_deferred_text(req_id, pass, &mut events);
-            }
-            ModelDelta::Text(delta) => {
-                if self.reasoning.field.has_pending() {
-                    self.deferred_text.push(delta.clone());
-                } else {
-                    self.push_text(req_id, delta, pass, &mut events);
-                }
-            }
-            ModelDelta::ToolCall { .. } => {
-                if let Some(shown) = self.reasoning.settle(pass) {
-                    show_thought(req_id, self.reasoning.block, shown, &mut events);
-                }
-                self.release_deferred_text(req_id, pass, &mut events);
-                if let Some(shown) = self.text.settle(pass) {
-                    show_text(req_id, self.text.block, shown, &mut events);
-                }
-                events.extend(self.tool_calls.push(req_id, delta, pass));
-            }
-            ModelDelta::Served(_)
-            | ModelDelta::Notice { .. }
-            | ModelDelta::Usage(_)
-            | ModelDelta::Finish { .. } => {}
-            _ => {}
-        }
-        events
-    }
-
-    fn push_text(
-        &mut self,
-        req_id: &ReqId,
-        delta: &TextDelta,
-        pass: &RedactionPass,
-        events: &mut Vec<TransientPayload>,
-    ) {
-        if self.text.returns(delta.block) {
-            if let Some(opaque) = delta.opaque.clone() {
-                show_text(req_id, delta.block, (String::new(), Some(opaque)), events);
-            }
-            return;
-        }
-        if let Some((left, opaque)) = self.text.turn_to(delta.block) {
-            show_text(req_id, left, (String::new(), Some(opaque)), events);
-        }
-        if let Some(shown) = self.text.push(&delta.text, delta.opaque.as_ref(), pass) {
-            show_text(req_id, self.text.block, shown, events);
-        }
-    }
-
-    fn release_deferred_text(
-        &mut self,
-        req_id: &ReqId,
-        pass: &RedactionPass,
-        events: &mut Vec<TransientPayload>,
-    ) {
-        if self.reasoning.field.has_pending() {
-            return;
-        }
-        for delta in std::mem::take(&mut self.deferred_text) {
-            self.push_text(req_id, &delta, pass, events);
-        }
-    }
-
-    fn finish(&mut self, req_id: &ReqId, pass: &RedactionPass) -> Vec<TransientPayload> {
-        let mut events = Vec::new();
-        if let Some(shown) = self.reasoning.finish(pass) {
-            show_thought(req_id, self.reasoning.block, shown, &mut events);
-        }
-        for delta in std::mem::take(&mut self.deferred_text) {
-            if self.text.returns(delta.block) {
-                continue;
-            }
-            if let Some((left, opaque)) = self.text.turn_to(delta.block) {
-                show_text(req_id, left, (String::new(), Some(opaque)), &mut events);
-            }
-            if let Some(shown) = self
-                .text
-                .push_last(&delta.text, delta.opaque.as_ref(), pass)
-            {
-                show_text(req_id, self.text.block, shown, &mut events);
-            }
-        }
-        if let Some(shown) = self.text.finish(pass) {
-            show_text(req_id, self.text.block, shown, &mut events);
-        }
-        events
-    }
-}
-
-fn show_thought(
-    req_id: &ReqId,
-    block: Option<u32>,
-    (text, opaque): (String, Option<ProviderOpaque>),
-    events: &mut Vec<TransientPayload>,
-) {
-    let delta = ReasoningDelta::new(text)
-        .with_block(block)
-        .with_opaque(opaque);
-    events.extend(delta_event(req_id, &ModelDelta::Reasoning(delta)));
-}
-
-fn show_text(
-    req_id: &ReqId,
-    block: Option<u32>,
-    (text, opaque): (String, Option<ProviderOpaque>),
-    events: &mut Vec<TransientPayload>,
-) {
-    let delta = TextDelta::new(text).with_block(block).with_opaque(opaque);
-    events.extend(delta_event(req_id, &ModelDelta::Text(delta)));
-}
-
-/// What of the tool calls streams while the redactor holds the arguments.
-///
-/// Arguments must be redacted as a whole document, so they stay buffered until
-/// the attempt ends. The call's id and name carry no command content and can
-/// still open the composing row at once, and a description written ahead of the
-/// command follows as soon as it is whole, so the surface says what the call does
-/// while its command arrives.
-#[derive(Default)]
-struct StreamedToolCalls {
-    seen: BTreeMap<u32, ToolCallMeta>,
-    descriptions: BTreeMap<u32, StreamedDescription>,
-}
-
-type ToolCallMeta = (Option<CallId>, Option<String>, Option<ProviderOpaque>);
-
-/// The start of a call's arguments, up to the end of a description that comes first.
-enum StreamedDescription {
-    /// What was written so far of one that may still be coming.
-    Writing(String),
-    /// How much of the arguments it took, and how it was shown.
-    Shown { len: usize, text: String },
-    /// Something else came first.
-    None,
-}
-
-impl StreamedDescription {
-    /// Take in more of the arguments, and answer what can be shown once it can.
-    fn push(&mut self, fragment: &str, pass: &RedactionPass) -> Option<String> {
-        let Self::Writing(raw) = self else {
-            return None;
-        };
-        raw.push_str(fragment);
-        match leading_description(raw) {
-            Leading::Unfinished => None,
-            Leading::Other => {
-                *self = Self::None;
-                None
-            }
-            Leading::Ends(len) => {
-                // Closed, it is a document of its own, so it is redacted the way the
-                // whole one will be.
-                let mut text = format!("{}}}", &raw[..len]);
-                pass.arguments(&mut text);
-                // A notice about what was taken out would follow the brace.
-                let shown = text.strip_suffix('}').map(str::to_owned);
-                *self = match &shown {
-                    Some(text) => Self::Shown {
-                        len,
-                        text: text.clone(),
-                    },
-                    None => Self::None,
-                };
-                shown
-            }
-        }
-    }
-}
-
-/// Whether a call's arguments start with a description.
-enum Leading {
-    Unfinished,
-    /// The offset right after its closing quote.
-    Ends(usize),
-    Other,
-}
-
-fn leading_description(raw: &str) -> Leading {
-    let mut rest = raw;
-    for token in ["{", "\"description\"", ":", "\""] {
-        rest = rest.trim_start_matches([' ', '\t', '\n', '\r']);
-        match rest.strip_prefix(token) {
-            Some(after) => rest = after,
-            None if token.starts_with(rest) => return Leading::Unfinished,
-            None => return Leading::Other,
-        }
-    }
-    let mut escaped = false;
-    for (at, byte) in rest.bytes().enumerate() {
-        match byte {
-            _ if escaped => escaped = false,
-            b'\\' => escaped = true,
-            b'"' => return Leading::Ends(raw.len() - rest.len() + at + 1),
-            _ => {}
-        }
-    }
-    Leading::Unfinished
-}
-
-impl StreamedToolCalls {
-    fn push(
-        &mut self,
-        req_id: &ReqId,
-        delta: &ModelDelta,
-        pass: &RedactionPass,
-    ) -> Option<TransientPayload> {
-        let ModelDelta::ToolCall {
-            index,
-            id,
-            name,
-            arguments,
-            opaque,
-        } = delta
-        else {
-            return None;
-        };
-        let description = arguments.as_deref().and_then(|fragment| {
-            self.descriptions
-                .entry(*index)
-                .or_insert_with(|| StreamedDescription::Writing(String::new()))
-                .push(fragment, pass)
-        });
-        // A legacy decoder reports a cumulative name, so a name partway through
-        // `https://user:secret@host` can look like arbitrary text until `@host`
-        // makes the credential recognizable. Only the fixed supported tool name
-        // streams live; every other name waits for the whole-field-redacted call.
-        if name.as_deref().is_some_and(|name| name != BASH_TOOL_NAME) {
-            return None;
-        }
-        let (prior_id, prior_name, prior_opaque) =
-            self.seen.get(index).cloned().unwrap_or((None, None, None));
-        let id = id.clone();
-        let id_changed = id.is_some() && id != prior_id;
-        let name = name.clone().map(|mut name| {
-            pass.text(&mut name);
-            name
-        });
-        let name_changed = name.is_some() && name != prior_name;
-        let opaque_changed = opaque.is_some() && *opaque != prior_opaque;
-        if !id_changed && !name_changed && !opaque_changed && description.is_none() {
-            return None;
-        }
-        self.seen.insert(
-            *index,
-            (
-                if id_changed { id.clone() } else { prior_id },
-                if name_changed {
-                    name.clone()
-                } else {
-                    prior_name
-                },
-                if opaque_changed {
-                    opaque.clone()
-                } else {
-                    prior_opaque
-                },
-            ),
-        );
-        let metadata = ModelDelta::ToolCall {
-            index: *index,
-            id: if id_changed { id } else { None },
-            name: if name_changed { name } else { None },
-            arguments: description,
-            opaque: if opaque_changed { opaque.clone() } else { None },
-        };
-        delta_event(req_id, &metadata)
-    }
-
-    /// The part of a call's arguments that has not been shown, redacted.
-    fn rest(&self, index: u32, arguments: &str, pass: &RedactionPass) -> String {
-        let mut whole = arguments.to_owned();
-        pass.arguments(&mut whole);
-        let Some(StreamedDescription::Shown { len, text }) = self.descriptions.get(&index) else {
-            return whole;
-        };
-        if let Some(rest) = whole.strip_prefix(text.as_str()) {
-            return rest.to_owned();
-        }
-        // Arguments that were cut off are redacted as text, which can come out
-        // differently. What was shown stays, and what follows is read by itself.
-        let mut rest = arguments.get(*len..).unwrap_or_default().to_owned();
-        pass.text(&mut rest);
-        rest
-    }
-}
-
-/// The transient deltas for buffered tool calls, redacted as whole fields so a
-/// secret split across provider chunks is matched before the frontend sees it.
-fn redacted_tool_call_events(
-    req_id: &ReqId,
-    reply: &Reply,
-    streamed: &StreamedToolCalls,
-    pass: &RedactionPass,
-) -> Vec<TransientPayload> {
-    let mut events = Vec::new();
-    for (index, call) in &reply.calls {
-        let mut name = call.name.clone();
-        pass.optional(&mut name);
-        let arguments = streamed.rest(*index, &call.arguments, pass);
-        if name.is_none() && arguments.is_empty() {
-            continue;
-        }
-        let delta = ModelDelta::ToolCall {
-            index: *index,
-            id: call.call_id.clone(),
-            name,
-            arguments: (!arguments.is_empty()).then_some(arguments),
-            opaque: call.opaque.clone(),
-        };
-        if let Some(event) = delta_event(req_id, &delta) {
-            events.push(event);
-        }
-    }
-    events
-}
-
-fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
-    let (block, reasoning, text, tool_call_delta, opaque) = match delta {
-        // A delta that carries only structured entries has no thought to draw,
-        // and an empty one is a blank row on a surface.
-        ModelDelta::Reasoning(ReasoningDelta {
-            text, opaque: None, ..
-        }) if text.is_empty() => return None,
-        ModelDelta::Reasoning(ReasoningDelta {
-            text,
-            block,
-            opaque,
-            ..
-        }) => (*block, Some(text.clone()), None, None, opaque.clone()),
-        // Who served the reply is a fact for the committed record, not something
-        // a surface draws as it streams.
-        ModelDelta::Served(_) | ModelDelta::Notice { .. } => return None,
-        ModelDelta::Text(TextDelta {
-            text,
-            block,
-            opaque,
-            ..
-        }) => (*block, None, Some(text.clone()), None, opaque.clone()),
-        ModelDelta::ToolCall {
-            index,
-            id,
-            name,
-            arguments,
-            opaque,
-        } => (
-            None,
-            None,
-            None,
-            Some(ToolCallDelta::new(
-                *index,
-                id.clone(),
-                name.clone(),
-                arguments.clone(),
-            )),
-            opaque.clone(),
-        ),
-        ModelDelta::Usage(_) | ModelDelta::Finish { .. } => return None,
-        _ => return None,
-    };
-    Some(TransientPayload::ModelDelta {
-        req_id: req_id.clone(),
-        block,
-        reasoning,
-        text,
-        tool_call_delta,
-        opaque,
-    })
-}
-
 /// What one model round produced.
 enum Round {
     Reply(Reply),
@@ -7498,361 +6877,6 @@ fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
 /// the session is opened.
 pub(crate) fn store_error(error: SinkError) -> Error {
     Error::Other(format!("the session log could not be written: {error}"))
-}
-
-/// One block of a reply as it is assembled from deltas.
-#[derive(Clone, Debug)]
-enum ReplyBlock {
-    Reasoning {
-        number: Option<u32>,
-        text: String,
-        opaque: Option<ProviderOpaque>,
-    },
-    Text {
-        number: Option<u32>,
-        text: String,
-        opaque: Option<ProviderOpaque>,
-    },
-    ToolCall {
-        index: u32,
-    },
-}
-
-/// What the model said, assembled from its deltas.
-///
-/// Blocks stay in the order the provider emitted them, so a thought that follows
-/// text or a call that precedes a later thought is sent back the same way.
-#[derive(Clone, Debug)]
-struct Reply {
-    req_id: ReqId,
-    blocks: Vec<ReplyBlock>,
-    /// The field the reasoning arrived in, when all of it came from somewhere
-    /// other than `reasoning_content`.
-    reasoning_field: Option<ReasoningField>,
-    /// The structured entries that came with the reasoning, in arrival order.
-    reasoning_details: Option<Vec<serde_json::Value>>,
-    /// Who the endpoint said served the reply. Event-only: it never reaches the
-    /// transcript or the parsed-reply blob.
-    served: Option<servo_agent_sdk::ServedBy>,
-    calls: BTreeMap<u32, PartialCall>,
-    finish: Option<FinishReason>,
-    usage: Usage,
-    /// How many context edits the request it answers carried.
-    context_edits: usize,
-    latency_ms: u64,
-    /// How long it reasoned before it produced anything. Measured once, at the
-    /// first thought, so the number says what the wait was rather than what the
-    /// whole round cost.
-    thought_ms: Option<u64>,
-}
-
-impl Default for Reply {
-    fn default() -> Self {
-        Self {
-            req_id: ReqId::from("req_unknown"),
-            blocks: Vec::new(),
-            reasoning_field: None,
-            reasoning_details: None,
-            served: None,
-            calls: BTreeMap::new(),
-            finish: None,
-            usage: Usage::default(),
-            context_edits: 0,
-            latency_ms: 0,
-            thought_ms: None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-struct PartialCall {
-    call_id: Option<CallId>,
-    name: Option<String>,
-    arguments: String,
-    opaque: Option<ProviderOpaque>,
-}
-
-/// Assigns each streamed call an index no other call holds.
-///
-/// The wire index identifies a call only among an endpoint's own stream. An
-/// endpoint that sends every parallel call whole with index 0 or no index
-/// would merge them, so a non-empty id that differs from the call holding the
-/// index opens a new slot; fragments without an id keep writing the latest
-/// call for their index.
-#[derive(Default)]
-struct ToolCallSlots {
-    entries: Vec<StreamedCallSlot>,
-    used: BTreeSet<u32>,
-}
-
-struct StreamedCallSlot {
-    source: u32,
-    id: Option<CallId>,
-    index: u32,
-}
-
-impl ToolCallSlots {
-    fn admit(&mut self, delta: ModelDelta) -> ModelDelta {
-        let ModelDelta::ToolCall {
-            index: source,
-            id,
-            name,
-            arguments,
-            opaque,
-        } = delta
-        else {
-            return delta;
-        };
-        let id = id.filter(|id| !id.as_str().is_empty());
-        let found = match &id {
-            Some(wanted) => self
-                .entries
-                .iter()
-                .position(|slot| slot.id.as_ref() == Some(wanted))
-                .or_else(|| {
-                    self.entries
-                        .iter()
-                        .rposition(|slot| slot.source == source && slot.id.is_none())
-                }),
-            None => self.entries.iter().rposition(|slot| slot.source == source),
-        };
-        let index = match found {
-            Some(at) => {
-                let slot = &mut self.entries[at];
-                if slot.id.is_none() {
-                    slot.id.clone_from(&id);
-                }
-                slot.source = source;
-                slot.index
-            }
-            None => {
-                let index = if self.used.insert(source) {
-                    source
-                } else {
-                    let mut candidate = self
-                        .used
-                        .iter()
-                        .next_back()
-                        .map_or(0, |max| max.saturating_add(1));
-                    while !self.used.insert(candidate) {
-                        // Wraps, because an endpoint can use the last index there is.
-                        candidate = candidate.wrapping_add(1);
-                    }
-                    candidate
-                };
-                self.entries.push(StreamedCallSlot {
-                    source,
-                    id: id.clone(),
-                    index,
-                });
-                index
-            }
-        };
-        ModelDelta::ToolCall {
-            index,
-            id,
-            name,
-            arguments,
-            opaque,
-        }
-    }
-}
-
-impl Reply {
-    /// Whether nothing of it arrived.
-    fn is_empty(&self) -> bool {
-        self.blocks.is_empty() && self.calls.is_empty()
-    }
-
-    fn apply(&mut self, delta: ModelDelta) {
-        match delta {
-            ModelDelta::Reasoning(ReasoningDelta {
-                text,
-                block,
-                opaque,
-                details,
-                field,
-                ..
-            }) => {
-                // Marked only when every fragment carried the mark: one fragment
-                // of `reasoning_content` makes the whole thought that.
-                if !text.is_empty() {
-                    let first = !self.blocks.iter().any(|block| {
-                        matches!(block, ReplyBlock::Reasoning { text, .. } if !text.is_empty())
-                    });
-                    self.reasoning_field = if first {
-                        field
-                    } else {
-                        self.reasoning_field.and(field)
-                    };
-                }
-                if let Some(details) = details {
-                    crate::reasoning_details::append(
-                        self.reasoning_details.get_or_insert_with(Vec::new),
-                        details,
-                    );
-                }
-                // Entries alone make no block: with no text and nothing opaque
-                // there is no thought to draw or send back.
-                if text.is_empty() && opaque.is_none() {
-                    return;
-                }
-                if let Some(ReplyBlock::Reasoning {
-                    text: last,
-                    opaque: last_opaque,
-                    ..
-                }) = self.joined(block, true)
-                {
-                    last.push_str(&text);
-                    if opaque.is_some() {
-                        *last_opaque = opaque;
-                    }
-                } else {
-                    self.blocks.push(ReplyBlock::Reasoning {
-                        number: block,
-                        text,
-                        opaque,
-                    });
-                }
-            }
-            ModelDelta::Served(served) => self.served = Some(served),
-            ModelDelta::Text(TextDelta {
-                text,
-                block,
-                opaque,
-                ..
-            }) => {
-                if let Some(ReplyBlock::Text {
-                    text: last,
-                    opaque: last_opaque,
-                    ..
-                }) = self.joined(block, false)
-                {
-                    last.push_str(&text);
-                    if opaque.is_some() {
-                        *last_opaque = opaque;
-                    }
-                } else {
-                    self.blocks.push(ReplyBlock::Text {
-                        number: block,
-                        text,
-                        opaque,
-                    });
-                }
-            }
-            ModelDelta::ToolCall {
-                index,
-                id,
-                name,
-                arguments,
-                opaque,
-            } => {
-                if !self.blocks.iter().any(
-                    |block| matches!(block, ReplyBlock::ToolCall { index: other } if *other == index),
-                ) {
-                    self.blocks.push(ReplyBlock::ToolCall { index });
-                }
-                let call = self.calls.entry(index).or_default();
-                if let Some(id) = id {
-                    call.call_id = Some(id);
-                }
-                if let Some(name) = name {
-                    call.name = Some(name);
-                }
-                if let Some(arguments) = arguments {
-                    call.arguments.push_str(&arguments);
-                }
-                if opaque.is_some() {
-                    call.opaque = opaque;
-                }
-            }
-            ModelDelta::Finish {
-                finish_reason,
-                usage,
-            } => {
-                self.finish = Some(finish_reason);
-                self.usage = usage;
-            }
-            _ => {}
-        }
-    }
-
-    /// The block a piece joins: the one of its kind with its number, wherever
-    /// that is, or with no number the newest block when it is of that kind.
-    fn joined(&mut self, number: Option<u32>, thought: bool) -> Option<&mut ReplyBlock> {
-        let fits = |block: &ReplyBlock| match block {
-            ReplyBlock::Reasoning { number: own, .. } => {
-                thought && number.is_none_or(|number| *own == Some(number))
-            }
-            ReplyBlock::Text { number: own, .. } => {
-                !thought && number.is_none_or(|number| *own == Some(number))
-            }
-            ReplyBlock::ToolCall { .. } => false,
-        };
-        match number {
-            Some(_) => self.blocks.iter_mut().rev().find(|block| fits(block)),
-            None => self.blocks.last_mut().filter(|block| fits(block)),
-        }
-    }
-
-    /// The blocks in the order the model produced them.
-    fn blocks(&self) -> Vec<AssistantBlock> {
-        self.blocks
-            .iter()
-            .filter_map(|block| match block {
-                ReplyBlock::Reasoning { text, opaque, .. } => {
-                    Some(AssistantBlock::reasoning(text.clone(), opaque.clone()))
-                }
-                ReplyBlock::Text { text, opaque, .. } => Some(AssistantBlock::Text(
-                    TextBlock::new(text.clone()).with_opaque(opaque.clone()),
-                )),
-                ReplyBlock::ToolCall { index } => self.calls.get(index).map(|call| {
-                    AssistantBlock::tool_call(
-                        ToolCall::new(
-                            call.call_id
-                                .clone()
-                                .unwrap_or_else(|| CallId::from("call_unknown")),
-                            call.name.clone().unwrap_or_default(),
-                            call.arguments.clone(),
-                        )
-                        .with_opaque(call.opaque.clone()),
-                    )
-                }),
-            })
-            .collect()
-    }
-
-    /// The answer text, without thoughts or calls.
-    fn text(&self) -> String {
-        self.blocks
-            .iter()
-            .filter_map(|block| match block {
-                ReplyBlock::Text { text, .. } => Some(text.as_str()),
-                ReplyBlock::Reasoning { .. } | ReplyBlock::ToolCall { .. } => None,
-            })
-            .collect()
-    }
-
-    /// The calls in the order the model made them. A call that arrived without an
-    /// id still counts, so the transcript keeps one result per call.
-    fn calls(&self) -> Vec<ToolCall> {
-        self.blocks
-            .iter()
-            .filter_map(|block| match block {
-                ReplyBlock::ToolCall { index } => self.calls.get(index).map(|call| {
-                    ToolCall::new(
-                        call.call_id
-                            .clone()
-                            .unwrap_or_else(|| CallId::from("call_unknown")),
-                        call.name.clone().unwrap_or_default(),
-                        call.arguments.clone(),
-                    )
-                    .with_opaque(call.opaque.clone())
-                }),
-                ReplyBlock::Reasoning { .. } | ReplyBlock::Text { .. } => None,
-            })
-            .collect()
-    }
 }
 
 impl Drop for Session {

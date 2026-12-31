@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde_json::Value;
@@ -34,6 +35,32 @@ pub(crate) fn forwarded_env(
     vars.into_iter()
         .filter(|(name, _)| name.to_str().is_some_and(|name| BASE_ENV.contains(&name)))
         .collect()
+}
+
+/// The program that a handler names: by its whole path, or by its name as the first of an
+/// absolute folder in `path`. Another folder there would depend on where Servo was started.
+pub(crate) fn program(named: &Path, path: Option<OsString>) -> Result<PathBuf> {
+    if named.is_absolute() {
+        return Ok(named.to_path_buf());
+    }
+    let path = path.unwrap_or_default();
+    let mut there = std::env::split_paths(&path)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(named));
+    there
+        .find(|file| is_program(file))
+        .ok_or_else(|| Error::Invalid(format!("there is no program {} on PATH", named.display())))
+}
+
+fn is_program(file: &Path) -> bool {
+    let Ok(there) = file.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    let may_run = std::os::unix::fs::PermissionsExt::mode(&there.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    let may_run = true;
+    there.is_file() && may_run
 }
 
 /// What a program did with its question. Its exit code can say all there is to know, so

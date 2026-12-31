@@ -4,7 +4,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use servo_agent_sdk::{
@@ -18,14 +18,22 @@ use crate::file::{Asking, Automation, Flow, GoesTo, Missed, Tell};
 use crate::limits::dollars;
 use crate::log::{By, Line, Outcome};
 use crate::state::{
-    Approved, Entry, Fix, Full, Going, LINE_MAX, Place, Recent, Run, Spent, State, StateError,
-    Store, TRIES, Tries, Waiting,
+    Approved, Began, Entry, Fix, Full, LINE_MAX, Place, Recent, Run, Spent, State, StateError,
+    Store, TRIES, Waiting,
 };
 
 mod dispatch;
 
-/// How late a time may be looked at and still be on time.
+/// How late a time may be looked at and still be on time, where nobody says since when the
+/// service was there to look.
 const LATE: SignedDuration = SignedDuration::from_secs(60);
+
+/// How long a session may take to start before it is looked for, in case whoever started it was
+/// stopped before they wrote it down.
+const LOST: SignedDuration = SignedDuration::from_secs(60);
+
+/// How long a run that no longer works is kept when nothing can say how it went.
+const UNREAD: SignedDuration = SignedDuration::from_hours(24);
 
 /// How long a session may take to start before the run counts as cut off.
 const STARTING: SignedDuration = SignedDuration::from_secs(10 * 60);
@@ -52,6 +60,8 @@ pub(crate) struct Desk {
     pub(crate) host: Arc<dyn RunHost>,
     /// What all automations may cost in a day.
     pub(crate) day_cost_micros: u64,
+    /// Since when the service has looked without a break, when it is the service.
+    pub(crate) awake_since: Option<Timestamp>,
 }
 
 impl std::fmt::Debug for Desk {
@@ -123,46 +133,73 @@ impl Desk {
     }
 
     /// Do all that there is to do `now`, and say when the next time comes, if one is known.
+    ///
+    /// The owner can change any of them while this waits for a session to start or for a check,
+    /// so each is taken as it is at its turn.
     pub(crate) async fn tick(&self, now: &ZonedDateTime) -> Result<Option<Timestamp>, StateError> {
         self.settle(now).await?;
-        let mut next: Option<Timestamp> = None;
         let state = self.store.read()?;
-        let mut on = Vec::new();
-        for (name, entry) in state.automations.iter().filter(|(_, entry)| entry.on) {
-            let automation = match self.standing(name, Some(entry)) {
-                Some(Standing::On(automation)) => automation,
-                Some(Standing::Changed(_, script)) => {
-                    let what = script.unwrap_or_else(|| "its file".to_owned());
-                    let why = format!("{what} has changed since you turned it on");
-                    self.turn_off(name, &why, true).await?;
-                    continue;
-                }
-                Some(Standing::Broken(why)) => {
-                    self.turn_off(name, &why, true).await?;
-                    continue;
-                }
-                Some(Standing::Off(..)) => continue,
-                None => {
-                    self.turn_off(name, "its file is gone", true).await?;
-                    continue;
-                }
+        let on = state.automations.into_iter().filter(|(_, entry)| entry.on);
+        let mut names = Vec::new();
+        for (name, _) in on {
+            let Some((entry, automation)) = self.still_on(&name).await? else {
+                continue;
             };
-            self.look(&automation, now)?;
-            self.start_next(&automation, now).await?;
-            on.push((entry, automation));
+            self.look(&automation, now).await?;
+            self.start_next(&automation, entry.since, now).await?;
+            names.push(name);
         }
+        let mut next: Option<Timestamp> = None;
         // After every time that has come, because a script can take a minute.
-        for (entry, automation) in on {
-            let checks = self.look_at_checks(&automation, entry, now).await?;
-            self.start_next(&automation, now).await?;
+        for name in names {
+            let Some((entry, automation)) = self.still_on(&name).await? else {
+                continue;
+            };
+            let checks = self.look_at_checks(&automation, &entry, now).await?;
+            self.start_next(&automation, entry.since, now).await?;
             let coming = upcoming(&automation, entry.since, now, 1);
             let coming = coming.first().map(ZonedDateTime::timestamp);
             match coming.into_iter().chain(checks).min() {
                 Some(at) => next = Some(next.map_or(at, |next| next.min(at))),
-                None => self.retire(&automation.name).await?,
+                None if automation.checks.is_empty() => self.retire(&name, entry.since).await?,
+                None => {}
             }
         }
         Ok(next)
+    }
+
+    /// The automation `name` as it is now, if it is on. One that is not what was approved is
+    /// turned off.
+    async fn still_on(&self, name: &str) -> Result<Option<(Entry, Box<Automation>)>, StateError> {
+        let entry = self.store.read()?.automations.remove(name);
+        let Some(entry) = entry.filter(|entry| entry.on) else {
+            return Ok(None);
+        };
+        match self.standing(name, Some(&entry)) {
+            Some(Standing::On(automation)) => return Ok(Some((entry, automation))),
+            Some(Standing::Off(..)) => return Ok(None),
+            _ => {}
+        }
+        // Decided again with nobody in between, who could have approved another version.
+        let off = self.store.change(|state| {
+            let entry = state.automations.get_mut(name);
+            let entry = entry.filter(|entry| entry.on)?;
+            let why = match self.standing(name, Some(entry)) {
+                Some(Standing::On(_) | Standing::Off(..)) => return None,
+                Some(Standing::Changed(_, script)) => {
+                    let what = script.unwrap_or_else(|| "its file".to_owned());
+                    format!("{what} has changed since you turned it on")
+                }
+                Some(Standing::Broken(why)) => why,
+                None => "its file is gone".to_owned(),
+            };
+            entry.turn_off(Some(why.clone()));
+            Some(why)
+        });
+        if let Some(why) = off.await? {
+            self.tell_off(name, &why).await;
+        }
+        Ok(None)
     }
 
     /// Whether [`Desk::tick`] would do anything `now`. It is asked every few seconds, so it
@@ -205,7 +242,7 @@ impl Desk {
         let since = now.timestamp().duration_since(run.looked);
         let looked = run.looked.to_zoned_datetime(now.time_zone().clone());
         let Some(session) = &run.session else {
-            return now.timestamp().duration_since(run.started) > STARTING;
+            return now.timestamp().duration_since(run.started) > LOST;
         };
         match self.host.glance(session) {
             RunGlance::Working => run.needs_you || since > RECOUNT || looked.date() != now.date(),
@@ -215,7 +252,7 @@ impl Desk {
     }
 
     /// Put the times that have come since the last look in line.
-    fn look(&self, automation: &Automation, now: &ZonedDateTime) -> Result<(), StateError> {
+    async fn look(&self, automation: &Automation, now: &ZonedDateTime) -> Result<(), StateError> {
         let name = &automation.name;
         let dropped = self.store.change(|state| {
             let Some(entry) = state.automations.get_mut(name) else {
@@ -234,19 +271,19 @@ impl Desk {
             let Some(due) = due else {
                 return Vec::new();
             };
-            let late = now.timestamp().duration_since(due) > LATE;
+            let late = now.timestamp().duration_since(due) > LATE
+                && self.awake_since.is_none_or(|since| due < since);
             if late && automation.missed == Missed::Skip {
                 let why = "the machine was off or asleep at that time";
                 return vec![Line::skipped(due, By::Time, Outcome::Skipped, why)];
             }
             entry.line.push_back(Waiting {
                 due,
-                late,
                 ..Waiting::default()
             });
             shorten(entry)
-        })?;
-        self.log_all(name, dropped)
+        });
+        self.log_all(name, dropped.await?).await
     }
 
     /// Ask the checks that are due, and put what they found in line. Says when one is due next.
@@ -272,7 +309,7 @@ impl Desk {
             worked: &worked,
             now: at,
         };
-        let known = self.store.memories(name);
+        let known = self.store.memories(name)?;
         let look = check::look(&automation.checks, around, known).await;
         let mut lines: Vec<_> = look
             .passed
@@ -317,15 +354,15 @@ impl Desk {
             let news = look.problem.filter(|why| before.as_ref() != Some(why));
             dropped.extend(shorten(entry));
             Some((dropped, news))
-        })?;
-        let Some((dropped, problem)) = put else {
+        });
+        let Some((dropped, problem)) = put.await? else {
             return Ok(None);
         };
         self.store.remember(name, &look.memories)?;
         lines.extend(dropped);
-        self.log_all(name, lines)?;
+        self.log_all(name, lines).await?;
         if let Some(why) = look.stop {
-            self.turn_off(name, &why, true).await?;
+            self.stop_since(name, since, &why).await?;
             return Ok(None);
         }
         if let Some(why) = problem.filter(|_| automation.tell != Tell::Never) {
@@ -335,19 +372,23 @@ impl Desk {
         Ok(look.next)
     }
 
-    fn log_all(&self, name: &str, lines: Vec<Line>) -> Result<(), StateError> {
-        lines.iter().try_for_each(|line| self.store.log(name, line))
+    async fn log_all(&self, name: &str, lines: Vec<Line>) -> Result<(), StateError> {
+        for line in &lines {
+            self.store.log(name, line).await?;
+        }
+        Ok(())
     }
 
     /// Start the run that is first in line and can go where it is to go, unless one works or
-    /// too many wait for the owner.
+    /// too many wait for the owner. `since` is when that was turned on which `automation` is.
     async fn start_next(
         &self,
         automation: &Automation,
+        since: Timestamp,
         now: &ZonedDateTime,
     ) -> Result<(), StateError> {
         loop {
-            let (first, place) = match self.next(automation, now)? {
+            let (first, place) = match self.next(automation, since, now).await? {
                 Next::Nothing => return Ok(()),
                 Next::Pick(waiting) => {
                     self.pick(automation, &waiting, now).await?;
@@ -359,23 +400,28 @@ impl Desk {
                 }
                 Next::Start(first, place) => (first, place),
             };
-            let start = Start::Due(Box::new(first.clone()), place);
+            let start = Start::Due {
+                first: Box::new(first.clone()),
+                place,
+                since,
+            };
             match self.start(automation, start, now).await? {
                 Ok(_) => return Ok(()),
                 // Somebody was faster. It is looked at again.
                 Err(Kept::Held) => {
-                    return self.store.change(|state| {
-                        let entry = state.automations.get_mut(&automation.name);
-                        if let Some(entry) = entry.filter(|entry| entry.on) {
+                    let put_back = self.store.change(|state| {
+                        if let Some(entry) = state.on_since(&automation.name, since) {
                             entry.line.push_front(first);
                         }
                     });
+                    return put_back.await;
                 }
                 Err(kept) => {
                     let (due, item) = (first.due, first.item.as_ref());
                     let mut line = Line::skipped(due, by(item), kept.outcome(), kept.to_string());
                     line.what = first.fix.as_ref().map(Fix::what);
-                    self.store.log(&automation.name, &line.about(item))?;
+                    let line = line.about(item);
+                    self.store.log(&automation.name, &line).await?;
                     return self.tell_of(automation, &kept, now).await;
                 }
             }
@@ -383,14 +429,19 @@ impl Desk {
     }
 
     /// What is to be done about the line of `automation`.
-    fn next(&self, automation: &Automation, now: &ZonedDateTime) -> Result<Next, StateError> {
+    async fn next(
+        &self,
+        automation: &Automation,
+        since: Timestamp,
+        now: &ZonedDateTime,
+    ) -> Result<Next, StateError> {
         let at = now.timestamp();
-        self.store.change(|state| {
+        let next = self.store.change(|state| {
             let State {
                 automations, made, ..
             } = state;
             let entry = automations.get_mut(&automation.name);
-            let Some(entry) = entry.filter(|entry| entry.on) else {
+            let Some(entry) = entry.filter(|entry| entry.on && entry.since == since) else {
                 return Next::Nothing;
             };
             if entry.works() || entry.is_full_of_waiting() {
@@ -441,7 +492,8 @@ impl Desk {
                 return Next::Start(waiting, Place::New);
             }
             Next::Nothing
-        })
+        });
+        next.await
     }
 
     /// Whether something in line can start, as far as its session goes.
@@ -478,7 +530,7 @@ impl Desk {
     ) -> Result<(), StateError> {
         let name = &automation.name;
         let Some(item) = &waiting.item else {
-            return self.place(name, waiting, Place::New, None);
+            return self.place(name, waiting, Place::New, None).await;
         };
         let state = self.store.read()?;
         let Some(entry) = state.automations.get(name) else {
@@ -491,7 +543,7 @@ impl Desk {
                 "in a new session, because the model has picked {} times today",
                 dispatch::MOST
             );
-            return self.place(name, waiting, Place::New, Some(why));
+            return self.place(name, waiting, Place::New, Some(why)).await;
         }
         let question = dispatch::question(automation, item, &recent, now.timestamp());
         let answer = self.host.ask_model(question).await;
@@ -502,27 +554,24 @@ impl Desk {
                 tokens: answer.tokens,
             },
         );
-        self.store.change(|state| {
+        let paid = self.store.change(|state| {
             state.turn_to(now.date());
             state.pay(name, spent);
             if let Some(entry) = state.automations.get_mut(name) {
                 entry.day.asked += 1;
             }
-        })?;
+        });
+        paid.await?;
         let decision = match answer {
             Ok(answer) => answer.decision,
             Err(error) => {
                 let why = format!("in a new session, because no model could pick one: {error}");
-                return self.place(name, waiting, Place::New, Some(why));
+                return self.place(name, waiting, Place::New, Some(why)).await;
             }
         };
         if let Some(place) = dispatch::picked(&decision, &recent) {
-            return self.place(
-                name,
-                waiting,
-                place,
-                decision.reason.map(|why| format!("picked: {why}")),
-            );
+            let why = decision.reason.map(|why| format!("picked: {why}"));
+            return self.place(name, waiting, place, why).await;
         }
         let was_there = self.store.change(|state| {
             let entry = state.automations.get_mut(name);
@@ -531,8 +580,8 @@ impl Desk {
                 entry.line.remove(at)
             });
             at.is_some()
-        })?;
-        if !was_there {
+        });
+        if !was_there.await? {
             return Ok(());
         }
         let (outcome, why) = dispatch::passed_over(decision.reason.as_deref());
@@ -543,18 +592,18 @@ impl Desk {
             what: waiting.fix.as_ref().map(Fix::what),
             ..line
         };
-        self.store.log(name, &line)
+        self.store.log(name, &line).await
     }
 
     /// Write down that `waiting` goes to `place`, because of `note`.
-    fn place(
+    async fn place(
         &self,
         name: &str,
         waiting: &Waiting,
         place: Place,
         note: Option<String>,
     ) -> Result<(), StateError> {
-        self.store.change(|state| {
+        let placed = self.store.change(|state| {
             let entry = state.automations.get_mut(name);
             let line = entry.map(|entry| &mut entry.line);
             let kept = line.and_then(|line| line.iter_mut().find(|kept| *kept == waiting));
@@ -562,7 +611,8 @@ impl Desk {
                 kept.place = Some(place);
                 kept.note = note;
             }
-        })
+        });
+        placed.await
     }
 
     /// Leave the branch alone that `waiting` was to fix. The owner hears of it when that is
@@ -577,7 +627,8 @@ impl Desk {
         let why = format!("gave up after {TRIES} tries");
         let mut line = Line::skipped(waiting.due, By::Check, Outcome::GaveUp, why);
         line.what = waiting.fix.as_ref().map(Fix::what);
-        self.store.log(name, &line.about(waiting.item.as_ref()))?;
+        let line = line.about(waiting.item.as_ref());
+        self.store.log(name, &line).await?;
         if let Some(fix) = waiting.fix.as_ref().filter(|_| news) {
             let what = match fix.pull {
                 Some(number) => format!("#{number}"),
@@ -603,8 +654,12 @@ impl Desk {
     ) -> Result<Result<SessionId, Kept>, StateError> {
         let name = &automation.name;
         let past_limits = start == Start::PastLimits;
+        let was_on = match &start {
+            Start::Due { since, .. } => Some(*since),
+            _ => None,
+        };
         let (due, waiting, place) = match start {
-            Start::Due(first, place) => (Some(first.due), *first, place),
+            Start::Due { first, place, .. } => (Some(first.due), *first, place),
             Start::ByOwner | Start::PastLimits => {
                 let state = self.store.read()?;
                 let entry = state.automations.get(name).cloned().unwrap_or_default();
@@ -642,6 +697,8 @@ impl Desk {
         let base = match into {
             Some(session) => match self.host.status(session, None).await {
                 Ok(status) => spent_of(&status),
+                // It is there, so this passes. What is due stays in line for it.
+                Err(_) if was_on.is_some() => return Ok(Err(Kept::Held)),
                 Err(error) => return Ok(Err(Kept::Refused(error.to_string()))),
             },
             None => Spent::default(),
@@ -664,16 +721,21 @@ impl Desk {
             || automation.checks.iter().any(Check::hears_strangers);
         let begun = self.store.change(|state| {
             state.turn_to(now.date());
+            // What was due was so for the version that was on.
+            if was_on.is_some_and(|since| state.on_since(name, since).is_none()) {
+                return Err(Kept::Held);
+            }
             let entry = state.automations.get(name);
+            let since = entry.map(|entry| entry.since).unwrap_or_default();
             let approved = entry.and_then(|entry| entry.approved.as_ref());
             // A session that is there has the definition that it began with.
             let agent = approved.map(|approved| &approved.agent_sha256);
             if into.is_none() && agent.is_some_and(|agent| *agent != outlook.agent_sha256) {
-                return Err(Kept::Changed(Kept::AGENT));
+                return Err(Kept::Changed(Kept::AGENT, since));
             }
             let digest = outlook.workflow.as_ref().map(|workflow| &workflow.sha256);
             if approved.is_some_and(|approved| approved.workflow_sha256.as_ref() != digest) {
-                return Err(Kept::Changed(Kept::WORKFLOW));
+                return Err(Kept::Changed(Kept::WORKFLOW, since));
             }
             if entry.is_some_and(Entry::works) {
                 return Err(Kept::Busy);
@@ -721,12 +783,12 @@ impl Desk {
                 automation.worktree,
             );
             Ok((last_answer, by_stranger))
-        })?;
-        let (last_answer, by_stranger) = match begun {
+        });
+        let (last_answer, by_stranger) = match begun.await? {
             Ok(begun) => begun,
-            Err(Kept::Changed(what)) => {
-                self.turn_off(name, what, true).await?;
-                return Ok(Err(Kept::Changed(what)));
+            Err(Kept::Changed(what, since)) => {
+                self.stop_since(name, since, what).await?;
+                return Ok(Err(Kept::Changed(what, since)));
             }
             Err(kept) => return Ok(Err(kept)),
         };
@@ -737,10 +799,7 @@ impl Desk {
             .with_offline(by_stranger)
             .with_limits(limits)
             .with_automation(Some(of.clone()));
-        let title = match &item {
-            Some(item) => item.title.clone(),
-            None => automation.description.clone(),
-        };
+        let title = title_of(automation, item.as_ref());
         let session = match into {
             Some(session) => {
                 let terms = terms
@@ -769,54 +828,23 @@ impl Desk {
             }
         };
         let is_new = into.is_none();
-        self.store.change(|state| {
-            if is_held(&session) {
-                return state.undo(name, started);
-            }
-            if let Ok((session, _)) = &session
-                && by_stranger
-            {
-                state.heard_a_stranger(session);
-            }
-            let Some(entry) = state.automations.get_mut(name) else {
-                return;
-            };
-            let at = |run: &Run| run.session.is_none() && run.started == started;
+        let taken_in = self.store.change(|state| {
+            // One that did not start is none of today's runs, whatever kept it.
             let Ok((session, turn)) = &session else {
-                entry.runs.retain(|run| !at(run));
-                state.works(name, started, false, started);
-                return;
+                return state.undo(name, started);
             };
-            entry.problem = None;
-            if let Some(run) = entry.runs.iter_mut().find(|run| at(run)) {
-                run.session = Some(session.clone());
-                run.turn.clone_from(turn);
-            }
-            if is_new && automation.goes_to == GoesTo::Continue {
-                entry.going = Some(Going {
-                    session: session.clone(),
-                    settings: settings(automation, entry),
-                });
-            }
-            entry.had(Recent {
+            let entry = state.automations.get(name);
+            let goes_on = is_new && automation.goes_to == GoesTo::Continue;
+            let goes_on = entry.filter(|_| goes_on);
+            let began = Began {
                 session: session.clone(),
+                turn: turn.clone(),
                 title,
-                at: started,
-                outcome: None,
-                answer: None,
-            });
-            if let Some(fix) = fix {
-                let runs = entry.tries.get(&fix.key).map_or(0, |tries| tries.runs);
-                let tries = Tries {
-                    runs: runs + 1,
-                    session: Some(session.clone()),
-                    gave_up: false,
-                    at: started,
-                    fix,
-                };
-                entry.tries.insert(tries.fix.key.clone(), tries);
-            }
-        })?;
+                goes_on: goes_on.map(|entry| settings(automation, entry)),
+            };
+            state.began(name, started, began);
+        });
+        taken_in.await?;
         Ok(match session {
             Ok((session, _)) => Ok(session),
             Err(Error::Busy(_)) => Err(Kept::Held),
@@ -882,17 +910,56 @@ impl Desk {
             for run in &entry.runs {
                 match &run.session {
                     Some(session) => self.settle_one(name, run, session, now).await?,
-                    None if now.timestamp().duration_since(run.started) > STARTING => {
-                        let is = |kept: &Run| kept.session.is_none() && kept.started == run.started;
-                        let why = "Servo was stopped while it began".to_owned();
-                        let end = End::new(Outcome::Failed, Some(why));
-                        self.over(name, run, is, end, now)?;
-                    }
-                    None => {}
+                    None => self.settle_start(name, entry, run, now).await?,
                 }
             }
         }
         Ok(())
+    }
+
+    /// Look for the session of `run`, whose start nobody wrote down the end of. It has failed
+    /// when there is none after a while.
+    async fn settle_start(
+        &self,
+        name: &str,
+        entry: &Entry,
+        run: &Run,
+        now: &ZonedDateTime,
+    ) -> Result<(), StateError> {
+        let since = now.timestamp().duration_since(run.started);
+        if since <= LOST {
+            return Ok(());
+        }
+        let item = run.item.as_ref();
+        let of = AutomationRun::new(name).with_item(item.map(|item| item.id.clone()));
+        let found = match SystemTime::try_from(run.started) {
+            Ok(started) => self.host.begun(&of, started).await.ok().flatten(),
+            Err(_) => None,
+        };
+        let known = |id: &SessionId| entry.recent.iter().any(|recent| recent.session == *id);
+        if let Some(session) = found.filter(|id| !known(id)) {
+            let standing = self.standing(name, Some(entry));
+            let automation = standing.as_ref().and_then(Standing::automation);
+            let goes_on = automation.filter(|read| read.goes_to == GoesTo::Continue);
+            let title = automation.map(|read| title_of(read, item));
+            let began = Began {
+                session,
+                turn: None,
+                title: title.unwrap_or_else(|| name.to_owned()),
+                goes_on: goes_on.map(|read| settings(read, entry)),
+            };
+            let began = self
+                .store
+                .change(|state| state.began(name, run.started, began));
+            return began.await;
+        }
+        if since <= STARTING {
+            return Ok(());
+        }
+        let is = |kept: &Run| kept.session.is_none() && kept.started == run.started;
+        let why = "Servo was stopped while it began".to_owned();
+        let end = End::new(Outcome::Failed, Some(why));
+        self.over(name, run, is, end, now).await
     }
 
     async fn settle_one(
@@ -906,40 +973,48 @@ impl Desk {
         let status = match self.host.status(session, run.turn.as_ref()).await {
             Ok(status) => status,
             Err(error) => {
-                let why = Some(error.to_string());
-                let end = End::new(Outcome::Failed, why);
-                let spent = run.counted;
-                return self.over(name, run, is, End { spent, ..end }, now);
+                // That nothing can say how it stands now does not end it. It goes on being the
+                // one run at a time, and keeps its share of the day.
+                let over = match self.host.glance(session) {
+                    RunGlance::Gone => true,
+                    RunGlance::Over => now.timestamp().duration_since(run.looked) > UNREAD,
+                    _ => false,
+                };
+                if !over {
+                    return Ok(());
+                }
+                let end = End {
+                    spent: run.counted,
+                    ..End::new(Outcome::Failed, Some(error.to_string()))
+                };
+                return self.over(name, run, is, end, now).await;
             }
         };
         let spent = spent_of(&status).less(run.base);
         if !status.commits.is_empty() {
-            self.store
-                .change(|state| state.made(&status.commits, now.timestamp()))?;
+            let made = self
+                .store
+                .change(|state| state.made(&status.commits, now.timestamp()));
+            made.await?;
         }
         let end = match status.state {
             RunState::Working | RunState::NeedsYou => {
                 let needs_you = status.state == RunState::NeedsYou;
-                return self.store.change(|state| {
+                let goes_on = self.store.change(|state| {
                     state.turn_to(now.date());
-                    state.count(name, is, spent);
-                    state.works(name, run.started, !needs_you, now.timestamp());
-                    let entry = state.automations.get_mut(name);
-                    let run = entry.and_then(|entry| entry.runs.iter_mut().find(|run| is(run)));
-                    if let Some(run) = run {
-                        run.needs_you = needs_you;
-                        run.looked = now.timestamp();
-                    }
+                    state.goes_on(name, session, spent, needs_you, now.timestamp());
                 });
+                return goes_on.await;
             }
             RunState::Completed(answer) => {
                 let (first, whole) = (answer.as_deref().and_then(first_line), answer.clone());
-                self.store.change(|state| {
+                let answered = self.store.change(|state| {
                     if let Some(entry) = state.automations.get_mut(name) {
                         entry.answer = answer.map(|answer| start_of(&answer, ANSWER_MAX));
                         entry.answer_by_stranger = run.by_stranger;
                     }
-                })?;
+                });
+                answered.await?;
                 End {
                     answer: first,
                     whole,
@@ -957,22 +1032,22 @@ impl Desk {
                 return Ok(());
             }
         }
-        self.over(name, run, is, End { spent, ..end }, now)
+        self.over(name, run, is, End { spent, ..end }, now).await
     }
 
     /// The run of `name` that `is` the one has ended.
-    fn over(
+    async fn over(
         &self,
         name: &str,
         run: &Run,
-        is: impl Fn(&Run) -> bool,
+        is: impl Fn(&Run) -> bool + Send,
         end: End,
         now: &ZonedDateTime,
     ) -> Result<(), StateError> {
         let there = self.store.file(name).exists();
         let ended = self.store.change(|state| {
             state.turn_to(now.date());
-            state.count(name, &is, end.spent);
+            let ended = state.ended(name, run.started, is, end.spent, now.timestamp());
             let Some(entry) = state.automations.get_mut(name) else {
                 return false;
             };
@@ -985,17 +1060,14 @@ impl Desk {
                     known.answer = answer.map(|answer| answer.chars().take(RECENT_CHARS).collect());
                 }
             }
-            let before = entry.runs.len();
-            entry.runs.retain(|run| !is(run));
-            let ended = entry.runs.len() < before;
             let gone = entry.runs.is_empty() && !there && !entry.on;
             // One that was removed is kept only until its last run has ended.
             if gone {
                 state.automations.remove(name);
             }
-            state.works(name, run.started, false, now.timestamp());
             ended
-        })?;
+        });
+        let ended = ended.await?;
         // Another process can have been first.
         if !ended || !there {
             return Ok(());
@@ -1015,11 +1087,12 @@ impl Desk {
             nth: run.nth,
             note: run.note.clone(),
         };
-        self.store.log(name, &line.about(run.item.as_ref()))
+        let line = line.about(run.item.as_ref());
+        self.store.log(name, &line).await
     }
 
     /// Turn `name` on with what was `approved`.
-    pub(crate) fn turn_on(
+    pub(crate) async fn turn_on(
         &self,
         name: &str,
         approved: Approved,
@@ -1027,54 +1100,50 @@ impl Desk {
     ) -> Result<(), StateError> {
         let forgotten = self.store.forget_old(name, now.timestamp());
         forgotten.map_err(|error| StateError::Io(self.store.dir(), error))?;
-        self.store.change(|state| {
-            let entry = state.automations.entry(name.to_owned()).or_default();
-            entry.on = true;
-            entry.off_why = None;
-            entry.approved = Some(approved);
-            entry.since = now.timestamp();
-            entry.seen = now.timestamp();
-            entry.line.clear();
-            entry.problem = None;
-            entry.check_at = None;
-            entry.check_problem = None;
-            entry.tries.clear();
-        })
+        let on = self
+            .store
+            .change(|state| state.turn_on(name, approved, now.timestamp()));
+        on.await
     }
 
-    /// Turn `name` off because of `why`, and tell the owner when they did not do it.
-    pub(crate) async fn turn_off(
-        &self,
-        name: &str,
-        why: &str,
-        tell: bool,
-    ) -> Result<(), StateError> {
-        self.store.change(|state| {
+    /// Turn `name` off, as the owner says.
+    pub(crate) async fn turn_off(&self, name: &str) -> Result<(), StateError> {
+        let off = self.store.change(|state| {
             if let Some(entry) = state.automations.get_mut(name) {
-                entry.on = false;
-                entry.off_why = tell.then(|| why.to_owned());
-                entry.line.clear();
+                entry.turn_off(None);
             }
-        })?;
-        if tell {
-            let line = format!("Turned off: {why}");
-            self.host.tell(&title(name), &line).await;
+        });
+        off.await
+    }
+
+    /// Turn `name` off because of `why`, and tell the owner, unless they have turned it on
+    /// again after `since`.
+    async fn stop_since(&self, name: &str, since: Timestamp, why: &str) -> Result<(), StateError> {
+        let off = self.store.change(|state| {
+            let entry = state.on_since(name, since);
+            entry.map(|entry| entry.turn_off(Some(why.to_owned())))
+        });
+        if off.await?.is_some() {
+            self.tell_off(name, why).await;
         }
         Ok(())
     }
 
-    /// Turn off an automation that has no time left, once its last run is over.
-    async fn retire(&self, name: &str) -> Result<(), StateError> {
-        self.store.change(|state| {
-            if let Some(entry) = state.automations.get_mut(name)
-                && entry.on
-                && entry.line.is_empty()
-                && entry.runs.is_empty()
-            {
-                entry.on = false;
-                entry.off_why = Some("it has run, and has no other time".to_owned());
+    async fn tell_off(&self, name: &str, why: &str) {
+        let line = format!("Turned off: {why}");
+        self.host.tell(&title(name), &line).await;
+    }
+
+    /// Turn off an automation that has no time left since it was turned on at `since`, once
+    /// its last run is over.
+    async fn retire(&self, name: &str, since: Timestamp) -> Result<(), StateError> {
+        let off = self.store.change(|state| {
+            let entry = state.on_since(name, since);
+            if let Some(entry) = entry.filter(|e| e.line.is_empty() && e.runs.is_empty()) {
+                entry.turn_off(Some("it has run, and has no other time".to_owned()));
             }
-        })
+        });
+        off.await
     }
 
     /// Tell the owner that a run did not start, once for each reason.
@@ -1088,7 +1157,7 @@ impl Desk {
         let line = kept.to_string();
         let news = self.store.change(|state| match kept {
             // They were told as it was turned off.
-            Kept::Changed(_) => false,
+            Kept::Changed(..) => false,
             Kept::Full {
                 full: Full::All, ..
             } => state.told.replace(now.date()) != Some(now.date()),
@@ -1100,8 +1169,8 @@ impl Desk {
                 Some(entry) => entry.problem.replace(line.clone()).as_ref() != Some(&line),
                 None => false,
             },
-        })?;
-        if news && automation.tell != Tell::Never {
+        });
+        if news.await? && automation.tell != Tell::Never {
             let line = format!("Did not run: {line}");
             self.host.tell(&title(name), &line).await;
         }
@@ -1170,7 +1239,12 @@ impl Desk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Start {
     /// What was first in line, and where it goes.
-    Due(Box<Waiting>, Place),
+    Due {
+        first: Box<Waiting>,
+        place: Place,
+        /// When the version was turned on that it was in line for.
+        since: Timestamp,
+    },
     /// The owner, inside the limits of the day.
     ByOwner,
     /// The owner, who was told that a limit of the day is reached. The limits of the run
@@ -1246,10 +1320,6 @@ fn is_patient(on_ask: Asking, since: Timestamp, now: Timestamp) -> bool {
         Asking::Refuse => false,
         Asking::After(time) => now.duration_since(since).unsigned_abs() < time,
     }
-}
-
-fn is_held<T>(sent: &servo_agent_sdk::Result<T>) -> bool {
-    matches!(sent, Err(Error::Busy(_)))
 }
 
 /// What the session of `status` has cost by now.
@@ -1333,8 +1403,8 @@ impl End {
 /// What kept a run from starting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kept {
-    /// Something it depends on is not what was approved: which, as a phrase.
-    Changed(&'static str),
+    /// Something it depends on is not what was approved at this time: which, as a phrase.
+    Changed(&'static str, Timestamp),
     /// A run of it works already.
     Busy,
     TooManyWait,
@@ -1365,7 +1435,7 @@ impl Kept {
 impl std::fmt::Display for Kept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Changed(what) => f.write_str(what),
+            Self::Changed(what, _) => f.write_str(what),
             Self::Busy => f.write_str("a run of it is at work already"),
             Self::TooManyWait => f.write_str("5 runs of it already wait for you"),
             Self::Held => f.write_str("the session it goes on in is at work, or waits for you"),
@@ -1376,6 +1446,12 @@ impl std::fmt::Display for Kept {
 
 pub(crate) fn title(name: &str) -> String {
     format!("Automation {name}")
+}
+
+/// What a run of `automation` is for, in a few words.
+fn title_of(automation: &Automation, item: Option<&RunItem>) -> String {
+    let title = item.map(|item| item.title.clone());
+    title.unwrap_or_else(|| automation.description.clone())
 }
 
 /// The session that a run of `automation` gets.

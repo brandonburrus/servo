@@ -18,6 +18,7 @@ use crate::browser::{Ask, Browser, Got};
 use crate::clicks::Clicked;
 use crate::fill::{self, Fill};
 use crate::form::{Answer, Form};
+use crate::handoff;
 use crate::help;
 use crate::history::Walk;
 use crate::input::{Draft, Input};
@@ -31,6 +32,9 @@ use crate::view::WEDGE;
 pub(crate) struct Modal {
     pub(crate) shown: Shown,
     pub(super) standing: Standing,
+    /// A queued line opened it, under whatever the person is writing by now. It takes their
+    /// keys from the first arrow on.
+    typing: bool,
     /// The page that a command still has up, under this. It is there again after this.
     under: Option<Box<Modal>>,
 }
@@ -57,6 +61,12 @@ pub(crate) enum Shown {
         aside: Box<Aside>,
         heard: oneshot::Sender<String>,
     },
+    /// The message that `/handoff` wrote is in the field, as an answer would be.
+    Handoff {
+        screen: Box<handoff::Screen>,
+        /// The screen as the person left it, with what they send.
+        heard: oneshot::Sender<(Box<handoff::Screen>, Draft)>,
+    },
     Page {
         /// What the command that has it up calls it.
         id: PageId,
@@ -65,35 +75,24 @@ pub(crate) enum Shown {
     },
     Keybinds {
         editor: Box<Editor>,
-        /// A queued line opened it, under whatever the person is writing by now. It takes
-        /// their keys from the first arrow on.
-        typing: bool,
         heard: oneshot::Sender<()>,
     },
     Help {
         screen: Box<help::Screen>,
-        /// As for the keybindings screen.
-        typing: bool,
         heard: oneshot::Sender<()>,
     },
     Models {
         screen: Box<Models>,
-        /// As the keybindings screen has it.
-        typing: bool,
         heard: mpsc::UnboundedSender<models::Outcome>,
     },
     /// One step of something the person is led through.
     Form {
         form: Box<Form>,
-        /// As the keybindings screen has it.
-        typing: bool,
         heard: oneshot::Sender<Answer>,
     },
     /// The inputs of something a command starts.
     Inputs {
         fill: Box<Fill>,
-        /// As the keybindings screen has it.
-        typing: bool,
         heard: mpsc::UnboundedSender<fill::Outcome>,
     },
 }
@@ -154,11 +153,57 @@ impl Shown {
         matches!(self, Self::Page { .. })
     }
 
+    /// The line of the person's that waits while this has their field.
+    pub(super) fn aside(&mut self) -> Option<&mut Aside> {
+        match self {
+            Self::Ask { aside, .. } => Some(aside),
+            Self::Handoff { screen, .. } => Some(&mut screen.aside),
+            _ => None,
+        }
+    }
+
+    /// Whether the field is lent to it.
+    pub(crate) fn has_the_field(&self) -> bool {
+        matches!(self, Self::Ask { .. } | Self::Handoff { .. })
+    }
+
+    /// Whether a line that is being written can go on under it until it is meant.
+    fn leaves_the_line(&self) -> bool {
+        match self {
+            Self::Keybinds { .. }
+            | Self::Help { .. }
+            | Self::Models { .. }
+            | Self::Form { .. }
+            | Self::Inputs { .. } => true,
+            // The list knows by itself, because it is drawn in another place then.
+            Self::List { .. } | Self::Ask { .. } | Self::Handoff { .. } | Self::Page { .. } => {
+                false
+            }
+        }
+    }
+
+    /// Whether `key` is an answer to the screen, which one that was meant for the line before
+    /// it must not be.
+    fn is_answered_by(&self, key: &KeyEvent) -> bool {
+        match self {
+            Self::Keybinds { .. } => Editor::changes_a_row(key),
+            Self::Help { .. } => key.code == KeyCode::Enter,
+            Self::Models { .. } => Models::takes_a_row(key),
+            Self::Form { .. } => Form::answers(key),
+            Self::Inputs { .. } => Fill::answers(key),
+            // Each of these asks for itself.
+            Self::List { .. } | Self::Ask { .. } | Self::Handoff { .. } | Self::Page { .. } => {
+                false
+            }
+        }
+    }
+
     /// Whether nothing waits for it any more, the command that put it up being gone.
     fn abandoned(&self) -> bool {
         match self {
             Self::List { heard, .. } => heard.is_closed(),
             Self::Ask { heard, .. } => heard.is_closed(),
+            Self::Handoff { heard, .. } => heard.is_closed(),
             Self::Page { heard, .. } => heard.is_closed(),
             Self::Keybinds { heard, .. } | Self::Help { heard, .. } => heard.is_closed(),
             Self::Models { heard, .. } => heard.is_closed(),
@@ -184,9 +229,19 @@ impl App {
                 None
             }
         };
-        if let Shown::Ask { aside, .. } = &mut shown {
+        let written = match &mut shown {
+            Shown::Handoff { screen, .. } => Some(screen.take_draft()),
+            _ => None,
+        };
+        if let Some(aside) = shown.aside() {
             self.trade_field(aside);
             self.edit_with(self.hands.clone());
+        }
+        if let Some(written) = written {
+            self.input.restore(written);
+            self.input.start_over();
+            // It is there to be read, from its first word.
+            self.input.goes_to(0);
         }
         if let (Shown::Page { pager, .. }, Some(under)) = (&mut shown, &under)
             && let Shown::Page { pager: below, .. } = &under.shown
@@ -195,6 +250,7 @@ impl App {
             browser.follow_on(below.trail());
         }
         self.modal = Some(Modal {
+            typing: self.released && shown.leaves_the_line(),
             shown,
             standing: Standing::default(),
             under,
@@ -205,14 +261,12 @@ impl App {
     fn close_modal(&mut self) -> Option<Shown> {
         let up = self.modal.take()?;
         let mut shown = up.shown;
-        if let Shown::Ask { aside, .. } = &mut shown {
+        if let Some(aside) = shown.aside() {
             self.trade_field(aside);
             self.input.start_over();
         }
         self.modal = up.under.map(|under| *under);
-        self.stand_leaving();
-        self.stand_grant();
-        self.stand_permission();
+        self.restand();
         Some(shown)
     }
 
@@ -268,6 +322,14 @@ impl App {
         self.modal.as_ref().map(|up| &up.shown)
     }
 
+    /// The message that is handed off, while it is up.
+    pub(crate) fn handing_off(&self) -> Option<&handoff::Screen> {
+        match self.shown()? {
+            Shown::Handoff { screen, .. } => Some(screen),
+            _ => None,
+        }
+    }
+
     /// Whether a key read now was typed with the modal on screen, when one is up.
     pub(super) fn modal_seen(&self) -> Option<bool> {
         self.modal.as_ref().map(|up| {
@@ -294,10 +356,7 @@ impl App {
     /// what comes back to a line that an ask took the field from.
     pub(crate) fn beneath_modal<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
         let mut up = self.modal.take();
-        let mut aside = up.as_mut().and_then(|up| match &mut up.shown {
-            Shown::Ask { aside, .. } => Some(aside),
-            _ => None,
-        });
+        let mut aside = up.as_mut().and_then(|up| up.shown.aside());
         if let Some(aside) = &mut aside {
             self.trade_field(aside);
         }
@@ -323,6 +382,7 @@ impl App {
             Some(Shown::List { picker, .. }) => picker.resize(height),
             Some(Shown::Keybinds { editor, .. }) => editor.resize(height),
             Some(Shown::Models { screen, .. }) => screen.resize(height),
+            Some(Shown::Handoff { screen, .. }) => screen.resize(height),
             Some(
                 Shown::Ask { .. }
                 | Shown::Page { .. }
@@ -350,9 +410,22 @@ impl App {
                 return;
             }
         }
+        let settled = up.standing.settled();
+        if up.typing {
+            match keymap.startup(key) {
+                None => return self.write_beneath(key),
+                Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
+                    up.typing = false;
+                }
+                Some(KeyAction::PickerCancel) => {}
+                Some(_) => return,
+            }
+        }
+        if !settled && up.shown.is_answered_by(key) {
+            return;
+        }
         match &mut up.shown {
             Shown::List { picker, .. } if picker.typing => {
-                let settled = up.standing.settled();
                 match keymap.startup(key) {
                     None => self.write_beneath(key),
                     Some(KeyAction::PickerCancel) => self.list_key(KeyAction::PickerCancel),
@@ -369,31 +442,19 @@ impl App {
             // expects to take one.
             Shown::List { .. } => match keymap.picker(key) {
                 // The rest of a line that was being written, or an Enter too many.
-                Some(KeyAction::PickerChoose) if !up.standing.settled() => {}
+                Some(KeyAction::PickerChoose) if !settled => {}
                 Some(action) => self.list_key(action),
                 None => {}
             },
             Shown::Ask { .. } => self.ask_key(keymap, key),
+            Shown::Handoff { .. } => self.handoff_key(keymap, key),
             Shown::Page { pager, heard, .. } => {
                 let control = pager.key(keymap, *key);
                 if pass(heard, pager, control) {
                     self.close_read();
                 }
             }
-            Shown::Keybinds { editor, typing, .. } => {
-                let settled = up.standing.settled();
-                match keymap.startup(key) {
-                    None if *typing => return self.write_beneath(key),
-                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
-                        *typing = false;
-                    }
-                    Some(KeyAction::PickerCancel) => {}
-                    Some(_) if *typing => return,
-                    _ => {}
-                }
-                if !settled && Editor::changes_a_row(key) {
-                    return;
-                }
+            Shown::Keybinds { editor, .. } => {
                 match editor.key(key) {
                     Outcome::Close => self.close_read(),
                     // The screen that moved a key has already written the file, and what is
@@ -402,111 +463,44 @@ impl App {
                     Outcome::Stay => {}
                 }
             }
-            Shown::Help { screen, typing, .. } => {
-                let settled = up.standing.settled();
-                match keymap.startup(key) {
-                    None if *typing => return self.write_beneath(key),
-                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
-                        *typing = false;
-                    }
-                    Some(KeyAction::PickerCancel) => {}
-                    Some(_) if *typing => return,
-                    _ => {}
+            Shown::Help { screen, .. } => match screen.key(keymap, key) {
+                help::Outcome::Stay => {}
+                help::Outcome::Close => self.close_read(),
+                help::Outcome::Write(text) => {
+                    self.close_read();
+                    self.write_in_prompt(&text);
                 }
-                // The `Enter` of a line that was being written is no answer to the screen.
-                if !settled && key.code == KeyCode::Enter {
-                    return;
+            },
+            Shown::Models { screen, heard } => match screen.key(key) {
+                models::Outcome::Stay => {}
+                models::Outcome::Close => {
+                    self.close_modal();
                 }
-                match screen.key(keymap, key) {
-                    help::Outcome::Stay => {}
-                    help::Outcome::Close => self.close_read(),
-                    help::Outcome::Write(text) => {
-                        self.close_read();
-                        self.write_in_prompt(&text);
-                    }
+                models::Outcome::Refresh => {
+                    let _ = heard.send(models::Outcome::Refresh);
                 }
-            }
-            Shown::Models {
-                screen,
-                typing,
-                heard,
-            } => {
-                let settled = up.standing.settled();
-                match keymap.startup(key) {
-                    None if *typing => return self.write_beneath(key),
-                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
-                        *typing = false;
-                    }
-                    Some(KeyAction::PickerCancel) => {}
-                    Some(_) if *typing => return,
-                    _ => {}
+                taken => {
+                    let _ = heard.send(taken);
+                    self.close_modal();
                 }
-                if !settled && Models::takes_a_row(key) {
-                    return;
-                }
-                match screen.key(key) {
-                    models::Outcome::Stay => {}
-                    models::Outcome::Close => {
-                        self.close_modal();
-                    }
-                    models::Outcome::Refresh => {
-                        let _ = heard.send(models::Outcome::Refresh);
-                    }
-                    taken => {
-                        let _ = heard.send(taken);
-                        self.close_modal();
-                    }
-                }
-            }
-            Shown::Form { form, typing, .. } => {
-                let settled = up.standing.settled();
-                match keymap.startup(key) {
-                    None if *typing => return self.write_beneath(key),
-                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
-                        *typing = false;
-                    }
-                    Some(KeyAction::PickerCancel) => {}
-                    Some(_) if *typing => return,
-                    _ => {}
-                }
-                if !settled && Form::answers(key) {
-                    return;
-                }
+            },
+            Shown::Form { form, .. } => {
                 if let Some(answer) = form.key(key)
                     && let Some(Shown::Form { heard, .. }) = self.close_modal()
                 {
                     let _ = heard.send(answer);
                 }
             }
-            Shown::Inputs {
-                fill,
-                typing,
-                heard,
-            } => {
-                let settled = up.standing.settled();
-                match keymap.startup(key) {
-                    None if *typing => return self.write_beneath(key),
-                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
-                        *typing = false;
-                    }
-                    Some(KeyAction::PickerCancel) => {}
-                    Some(_) if *typing => return,
-                    _ => {}
+            Shown::Inputs { fill, heard } => match fill.key(key) {
+                fill::Outcome::Stay => {}
+                wanted @ fill::Outcome::Files(_) => {
+                    let _ = heard.send(wanted);
                 }
-                if !settled && Fill::answers(key) {
-                    return;
+                done => {
+                    let _ = heard.send(done);
+                    self.close_modal();
                 }
-                match fill.key(key) {
-                    fill::Outcome::Stay => {}
-                    wanted @ fill::Outcome::Files(_) => {
-                        let _ = heard.send(wanted);
-                    }
-                    done => {
-                        let _ = heard.send(done);
-                        self.close_modal();
-                    }
-                }
-            }
+            },
         }
     }
 
@@ -637,36 +631,23 @@ impl App {
         let Some(up) = self.modal.as_mut() else {
             return Clicked::Missed;
         };
-        let settled = up.standing.settled();
+        // One that came up under a line being typed takes a click as it takes an arrow.
+        if up.typing && !up.standing.settled() {
+            return Clicked::Missed;
+        }
+        up.typing = false;
         match &mut up.shown {
             Shown::Page { pager, heard, .. } => {
                 let control = pager.click(x, y);
                 pass(heard, pager, control);
                 Clicked::Moved
             }
-            // One that came up under a line being typed takes a click as it takes an arrow.
-            Shown::Keybinds { editor, typing, .. } if settled || !*typing => {
-                *typing = false;
-                editor.click(x, y)
-            }
-            Shown::Help { screen, typing, .. } if settled || !*typing => {
-                *typing = false;
-                screen.click(x, y)
-            }
-            Shown::Models { screen, typing, .. } if settled || !*typing => {
-                *typing = false;
-                screen.click(x, y)
-            }
-            Shown::Form { form, typing, .. } if settled || !*typing => {
-                *typing = false;
-                form.click(x, y)
-            }
-            Shown::Inputs {
-                fill,
-                typing,
-                heard,
-            } if settled || !*typing => {
-                *typing = false;
+            Shown::Keybinds { editor, .. } => editor.click(x, y),
+            Shown::Help { screen, .. } => screen.click(x, y),
+            Shown::Models { screen, .. } => screen.click(x, y),
+            Shown::Handoff { screen, .. } => screen.click(x, y),
+            Shown::Form { form, .. } => form.click(x, y),
+            Shown::Inputs { fill, heard } => {
                 let (clicked, outcome) = fill.click(x, y);
                 if let wanted @ fill::Outcome::Files(_) = outcome {
                     let _ = heard.send(wanted);
@@ -726,24 +707,80 @@ impl App {
         }
     }
 
+    /// The message is edited as a prompt is, but for what leads out of it: earlier prompts
+    /// and the conversation have no place on this screen.
+    fn handoff_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
+        // A list that finishes a name in the message takes its keys first.
+        let listing = self.list().is_some();
+        let Some(Modal {
+            shown: Shown::Handoff { screen, .. },
+            standing,
+            ..
+        }) = &mut self.modal
+        else {
+            return;
+        };
+        let settled = standing.settled();
+        if screen.lists() {
+            screen.key(key);
+            return;
+        }
+        if key.code == KeyCode::Tab && key.modifiers.is_empty() && !listing {
+            if settled {
+                screen.open_list();
+            }
+            return;
+        }
+        let Some(key) = &self.vim_key(keymap, key, Field::Ask) else {
+            return;
+        };
+        match keymap.focus(key) {
+            Some(KeyAction::Interrupt) => {
+                self.close_modal();
+            }
+            Some(KeyAction::Cancel) if !listing => {
+                self.close_modal();
+            }
+            action if submits(action, key) => {
+                if listing && keymap.completion(key) == Some(KeyAction::Complete) {
+                    self.complete();
+                } else if settled && !self.input.text().trim().is_empty() {
+                    let draft = self.input.draft();
+                    if let Some(Shown::Handoff { screen, heard }) = self.close_modal() {
+                        let _ = heard.send((screen, draft));
+                    }
+                }
+            }
+            Some(KeyAction::SubmitAlternate | KeyAction::Browse | KeyAction::SearchPrompts) => {}
+            Some(KeyAction::CursorUp) if !listing && self.input.on_first_line() => {
+                self.input.line_start();
+            }
+            Some(KeyAction::CursorDown) if !listing && self.input.on_last_line() => {
+                self.input.line_end();
+            }
+            _ => {
+                self.route(keymap, key);
+            }
+        }
+    }
+
     pub(super) fn modal_paste(&mut self, text: &str) {
+        if self.modal.as_ref().is_some_and(|up| up.typing) {
+            return self.input.paste(text);
+        }
         match self.modal.as_mut().map(|up| &mut up.shown) {
             Some(Shown::Ask { .. }) => self.input.paste(text),
+            Some(Shown::Handoff { screen, .. }) if screen.lists() => screen.paste(text),
+            Some(Shown::Handoff { .. }) => self.input.paste(text),
             Some(Shown::List { picker, .. }) if picker.typing => self.input.paste(text),
-            Some(Shown::Keybinds { typing: true, .. } | Shown::Help { typing: true, .. }) => {
-                self.input.paste(text);
-            }
             Some(Shown::Help { screen, .. }) => screen.paste(text),
             Some(Shown::Keybinds { editor, .. }) => editor.type_filter(text),
             Some(Shown::Page { pager, heard, .. }) => {
                 let asks = pager.paste(text);
                 ask(heard, pager, asks);
             }
-            Some(Shown::Models { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Models { screen, .. }) => screen.search(text),
-            Some(Shown::Form { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Form { form, .. }) => form.write(text),
-            Some(Shown::Inputs { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Inputs { fill, heard, .. }) => {
                 fill.write(text);
                 if let Some(typed) = fill.wanted() {
@@ -771,6 +808,11 @@ impl App {
         let down = notch(event)?;
         match self.modal.as_mut().map(|up| &mut up.shown)? {
             Shown::Ask { .. } => None,
+            Shown::Handoff { screen, .. } if screen.lists() => {
+                screen.wheel(down);
+                Some(true)
+            }
+            Shown::Handoff { .. } => None,
             Shown::List { picker, .. } => {
                 // Under a line being written it takes the arrows and nothing else.
                 let moves = !picker.typing && picker.has_row(down);

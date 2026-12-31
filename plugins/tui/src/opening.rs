@@ -14,10 +14,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEventKind};
-use futures::future::OptionFuture;
-use servo_agent_sdk::signals::SignalWatcher;
+use futures::future::{BoxFuture, OptionFuture};
+use servo_agent_sdk::signals::{ShutdownSignal, SignalWatcher};
 use servo_agent_sdk::{
-    Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened,
+    Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, ImportFrom, Opened,
     PromptAdornment, ProviderAdmin, ProviderSetUp, Result, ResumeTarget, SessionControl,
     SessionHandle, SessionId, SlashCommandEntry, StartupAnswer, StartupQuestion, StartupStep,
     StatusContribution, TurnReason, Warning,
@@ -220,14 +220,19 @@ pub(crate) async fn begin(
         return Ok(Ended::Ready(ready));
     }
     // Before the terminal is given back, because from then on Ctrl+C is a signal.
-    let mut again = SignalWatcher::install();
+    let mut again = Again::install(over.is_err());
     // No prompt is left to give them back to. Whoever leaves on purpose has let go of them.
     let kept = match &over {
         Ok(Over::Came(_)) | Err(_) => shared.app().keep_queued(),
         Ok(Over::Left | Over::Signalled) => None,
     };
+    let last = shared.app().last_words.take();
     shared.give_back().await;
-    if let Some(kept) = kept {
+    if let Some(kept) = last
+        .into_iter()
+        .chain(kept)
+        .reduce(|a, b| format!("{a}\n{b}"))
+    {
         // Not `eprintln`, which panics once the terminal is gone.
         let _ = writeln!(io::stderr(), "{kept}");
     }
@@ -282,7 +287,7 @@ pub(crate) async fn choose(
         return Ok(Ended::Ready(ready));
     }
     // Before the terminal is given back, because from then on Ctrl+C is a signal.
-    let mut again = SignalWatcher::install();
+    let mut again = Again::install(over.is_err());
     shared.give_back().await;
     let (reason, ended) = match over {
         Ok(Over::Signalled) => (TurnReason::Interrupted, None),
@@ -341,7 +346,7 @@ impl Choosing<'_> {
                             self.asked = Some(answer);
                         }
                         // A stored session has its model, so this is never asked for one.
-                        Heard::News(News::Setup(..)) => {}
+                        Heard::News(News::Setup(..) | News::Import(..)) => {}
                         Heard::News(News::Settled) => {
                             if let Some(work) = &mut self.work {
                                 work.settled = true;
@@ -480,7 +485,14 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         setup = Some(Box::pin(async move {
                             let set_up = shared.set_up(&*admin, Purpose::First).await;
                             let _ = done.send(set_up);
-                        }))
+                        }) as BoxFuture<'_, ()>)
+                        .into();
+                    }
+                    News::Import(from, done) => {
+                        shared.app().activity = None;
+                        setup = Some(Box::pin(async move {
+                            let _ = done.send(shared.import_alone(from.only()).await);
+                        }) as BoxFuture<'_, ()>)
                         .into();
                     }
                     News::Settled => {
@@ -586,6 +598,7 @@ async fn does(shared: &Shared, action: Action) -> bool {
         | Action::Send(_)
         | Action::Steer(_)
         | Action::Copy(_)
+        | Action::PressWidget { .. }
         | Action::Slash(_)
         | Action::Open(_)
         | Action::Inspect(_)
@@ -648,12 +661,12 @@ pub(crate) async fn without_terminal(
             },
             Some(news) = work.news.recv() => match news {
                 // There is nobody to ask.
-                News::Asked(..) | News::Setup(..) => break (TurnReason::Error, Some(error)),
+                News::Asked(..) | News::Setup(..) | News::Import(..) => break (TurnReason::Error, Some(error)),
                 News::Settled => work.settled = true,
             },
         }
     };
-    let mut again = SignalWatcher::install();
+    let mut again = Again::install(false);
     let code = work.abandon(&caps, reason, &mut again).await;
     match ended {
         Some(error) => Err(error),
@@ -670,6 +683,9 @@ enum News {
         Arc<dyn ProviderAdmin>,
         oneshot::Sender<Result<Option<ProviderSetUp>>>,
     ),
+    /// The person came to bring a setup from other tools, and for nothing else. It waits for
+    /// that to be over.
+    Import(ImportFrom, oneshot::Sender<Result<()>>),
     /// What the project may bring is decided and loaded.
     Settled,
 }
@@ -741,12 +757,7 @@ impl Work {
     ///
     /// What is being opened can only be put away once it is open, so that is waited for.
     /// Why it did not open is no news to somebody who no longer wants it.
-    async fn abandon(
-        self,
-        caps: &Capabilities,
-        reason: TurnReason,
-        again: &mut Option<SignalWatcher>,
-    ) -> u8 {
+    async fn abandon(self, caps: &Capabilities, reason: TurnReason, again: &mut Again) -> u8 {
         drop(self.awaited);
         let what = match self.settled {
             true => "closing the session you left",
@@ -765,16 +776,43 @@ impl Work {
 /// How long a wait with nothing on screen goes on before the person is told of it.
 const PATIENCE: Duration = Duration::from_secs(1);
 
+/// Hears the person who is tired of waiting for a surface that is being left.
+pub(crate) struct Again {
+    watcher: Option<SignalWatcher>,
+    /// Whether the terminal went, of which the signal can still be on its way: that is why
+    /// the surface is left and not somebody who will not wait.
+    owed: bool,
+}
+
+impl Again {
+    /// Listen from now on. `went` is whether the terminal was lost.
+    pub(crate) fn install(went: bool) -> Self {
+        Self {
+            watcher: SignalWatcher::install(),
+            owed: went,
+        }
+    }
+
+    /// Wait for somebody to say that they will not wait, for ever if nobody can.
+    async fn heard(&mut self) {
+        if let Some(watcher) = &mut self.watcher {
+            while let Some(signal) = watcher.recv().await {
+                let is_the_loss = signal == ShutdownSignal::Hangup;
+                if !(is_the_loss && std::mem::take(&mut self.owed)) {
+                    return;
+                }
+            }
+        }
+        std::future::pending().await
+    }
+}
+
 /// Do `work` for somebody who has left, and say that servo is still doing `what` once
 /// that has taken long enough to wonder at.
 ///
 /// The next signal `again` hears ends the process, as a second one ends `servo run`:
 /// nobody reads [`Signals`] any more, and what a signal does by itself is gone with it.
-pub(crate) async fn see_out<T>(
-    what: &str,
-    again: &mut Option<SignalWatcher>,
-    work: impl Future<Output = T>,
-) -> T {
+pub(crate) async fn see_out<T>(what: &str, again: &mut Again, work: impl Future<Output = T>) -> T {
     let told = async {
         tokio::time::sleep(PATIENCE).await;
         // Not `eprintln`, which panics once the terminal is gone.
@@ -785,12 +823,8 @@ pub(crate) async fn see_out<T>(
         std::future::pending().await
     };
     let stopped = async {
-        if let Some(again) = again
-            && again.recv().await.is_some()
-        {
-            std::process::exit(exit_code(TurnReason::Interrupted).into());
-        }
-        std::future::pending().await
+        again.heard().await;
+        std::process::exit(exit_code(TurnReason::Interrupted).into())
     };
     tokio::select! {
         biased;
@@ -832,6 +866,11 @@ async fn prepare(
         .resume
         .is_some()
         .then(|| tokio::task::spawn_blocking(crate::markdown::warm_syntaxes));
+    if let Some(from) = start.import.take() {
+        let (done, came) = oneshot::channel();
+        let _ = news.send(News::Import(from, done));
+        return came.await.unwrap_or(Ok(())).map(|()| None);
+    }
     let settled = match caps.control.as_deref() {
         Some(control) => settle(control, &project, &news, &mut left).await?,
         None => Some((StartupAnswer::proceed(), false)),

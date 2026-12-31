@@ -18,6 +18,7 @@ use super::git;
 use super::inherit::is_relative;
 use super::line::{LineCommand, Places, Reading, Span, Text, Word};
 use super::links::{Links, plain};
+use super::options::{is_long, mentions};
 use super::policy::{Allowed, Policy};
 use super::runs::program;
 use super::walk::moved;
@@ -187,7 +188,30 @@ impl Files<'_> {
             }
         }
         for target in written(command, &self.disk) {
+            if target.unread {
+                for folder in moved(&target.places, target.word.known()).iter().flatten() {
+                    self.unread(folder, WRITE, target.word.at);
+                }
+                continue;
+            }
             self.word(&target.word, &target.places, WRITE, target.deep);
+        }
+    }
+
+    /// Ask about `folder`, of which only a part was looked at, when a rule could be about
+    /// something in it.
+    fn unread(&mut self, folder: &Path, access: PermissionAccess, at: Option<Span>) {
+        let real = self.links.follow(folder);
+        let reaches = |matcher: &PathMatcher| {
+            let mut starts = matcher.starts().iter();
+            starts.any(|start| start.starts_with(&real) || real.starts_with(start))
+        };
+        let rules = Arc::clone(&self.rules);
+        let mut guards = rules.guards(self.policy, access);
+        if let Some((rule, _)) = guards.find(|(_, matcher)| reaches(matcher)) {
+            // Nobody knows that it is about one of them, so none is refused.
+            let verdict = PermissionVerdict::Ask;
+            self.item(&plain(folder), access, &Finding { verdict, rule }, at);
         }
     }
 
@@ -197,14 +221,17 @@ impl Files<'_> {
             return;
         }
         let mut found: Vec<(PathBuf, Finding)> = Vec::new();
+        let mut unread = Vec::new();
         for place in places {
             let paths = match (&word.text, place) {
                 (Text::Known(text), _) if text.is_empty() => continue,
                 (Text::Known(text), Some(place)) => vec![place.join(text)],
                 (Text::Known(text), None) if text.starts_with('/') => vec![PathBuf::from(text)],
-                (Text::Pattern(pattern), Some(place)) => self.disk.matches(pattern, place),
-                (Text::Pattern(pattern), None) if pattern.starts_with('/') => {
-                    self.disk.matches(pattern, Path::new("/"))
+                (Text::Pattern(pattern), place) if place.is_some() || pattern.starts_with('/') => {
+                    let place = place.as_deref().unwrap_or(Path::new("/"));
+                    let matches = self.disk.matches(pattern, place);
+                    unread.extend(matches.unread);
+                    matches.found
                 }
                 _ => continue,
             };
@@ -213,6 +240,9 @@ impl Files<'_> {
                     found.push((plain(&path), finding));
                 }
             }
+        }
+        for folder in unread {
+            self.unread(&folder, access, word.at);
         }
         if found.len() > MOST_ITEMS
             && let Some(folder) = shared_folder(&found)
@@ -497,6 +527,8 @@ struct Target {
     places: Places,
     /// What is under it goes too.
     deep: bool,
+    /// It is a folder that gets more files than may be looked at.
+    unread: bool,
 }
 
 /// What the commands known to write are given to write.
@@ -529,20 +561,9 @@ fn written_as_read(command: &LineCommand, disk: &Disk) -> Vec<Target> {
                 word,
                 places: command.places.clone(),
                 deep,
+                unread: false,
             })
             .collect()
-    };
-    let has = |names: &[&str]| {
-        words.iter().filter_map(Word::known).any(|word| {
-            names.iter().any(|name| match name.strip_prefix("--") {
-                Some(_) => word.starts_with(name),
-                None => {
-                    word.starts_with('-')
-                        && !word.starts_with("--")
-                        && word.contains(name.trim_start_matches('-'))
-                }
-            })
-        })
     };
     match program(command.name()).as_str() {
         "rm" => each(operands(words, "").0, true),
@@ -551,7 +572,10 @@ fn written_as_read(command: &LineCommand, disk: &Disk) -> Vec<Target> {
         "mkdir" => each(operands(words, "mZ").0, false),
         "rmdir" | "tee" => each(operands(words, "").0, false),
         // The first word is the mode or the owner, which names no file.
-        "chmod" | "chown" => each(operands(words, "").0, has(&["-R", "--recursive"])),
+        "chmod" | "chown" | "chgrp" => {
+            each(operands(words, "").0, mentions(words, 'R', "--recursive"))
+        }
+        "shred" => each(operands(words, "ns").0, false),
         "dd" => {
             let outputs = words
                 .iter()
@@ -562,7 +586,27 @@ fn written_as_read(command: &LineCommand, disk: &Disk) -> Vec<Target> {
                 .collect();
             each(outputs, false)
         }
-        "sed" if edits_in_place(words) => each(operands(words, "efl").0, false),
+        "sed" => {
+            let suffixes = in_place(words);
+            if suffixes.is_empty() {
+                return Vec::new();
+            }
+            let files = operands(words, "efl").0;
+            // The first is the script, unless an option gives that.
+            let scripted = mentions(words, 'e', "--expression") || mentions(words, 'f', "--file");
+            let kept = files
+                .iter()
+                .skip(usize::from(!scripted))
+                .flat_map(|file| {
+                    suffixes
+                        .iter()
+                        .flat_map(|suffix| kept_by_sed(file, suffix, command, disk))
+                })
+                .collect();
+            let mut targets = each(files, false);
+            targets.extend(each(kept, false));
+            targets
+        }
         "mv" => {
             let (mut all, into) = operands(words, "tS");
             let to_last = into.is_none();
@@ -592,7 +636,7 @@ fn written_as_read(command: &LineCommand, disk: &Disk) -> Vec<Target> {
         }
         "install" => {
             let (all, into) = operands(words, "tSmogBfT");
-            if has(&["-d", "--directory"]) {
+            if mentions(words, 'd', "--directory") {
                 each(all, false)
             } else {
                 put(command, &all, into, disk)
@@ -621,7 +665,8 @@ fn written_as_read(command: &LineCommand, disk: &Disk) -> Vec<Target> {
             if let [_, between @ .., _] = all.as_slice() {
                 targets.extend(each(between.to_vec(), true));
             }
-            if has(&["--delete"]) {
+            let deletes = |word: &str| word.starts_with("--del");
+            if words.iter().filter_map(Word::known).any(deletes) {
                 targets.extend(each(
                     all.into_iter().next_back().into_iter().collect(),
                     true,
@@ -670,7 +715,12 @@ fn git_writes(command: &LineCommand) -> Vec<Target> {
                     Text::Known(path.to_owned())
                 };
             }
-            Some(Target { word, places, deep })
+            Some(Target {
+                word,
+                places,
+                deep,
+                unread: false,
+            })
         })
         .collect()
 }
@@ -712,6 +762,7 @@ fn put(command: &LineCommand, all: &[Word], into: Option<Word>, disk: &Disk) -> 
         word: to.clone(),
         places: command.places.clone(),
         deep: false,
+        unread: false,
     };
     let Some(folder) = to.known() else {
         return vec![itself];
@@ -729,27 +780,41 @@ fn put(command: &LineCommand, all: &[Word], into: Option<Word>, disk: &Disk) -> 
     }
     let mut targets = Vec::new();
     for word in from {
-        for name in landing(word, &command.places, disk) {
+        let Some(names) = landing(word, &command.places, disk) else {
+            targets.push(Target {
+                word: to.clone(),
+                places: command.places.clone(),
+                deep: false,
+                unread: true,
+            });
+            continue;
+        };
+        for name in names {
             targets.push(Target {
                 word: Word::new(name, to.at),
                 places: under.clone(),
                 deep: true,
+                unread: false,
             });
         }
     }
     targets
 }
 
-/// The names what `word` stands for gets in the folder it is put in.
-fn landing(word: &Word, places: &Places, disk: &Disk) -> Vec<Text> {
+/// The names what `word` stands for gets in the folder it is put in. `None` when there are
+/// more than may be looked at.
+fn landing(word: &Word, places: &Places, disk: &Disk) -> Option<Vec<Text>> {
     let known = |name: &str| Text::Known(name.to_owned());
-    match &word.text {
+    Some(match &word.text {
         // `a/.` and `a/` are what the folder holds, to `cp` and to `rsync`.
         Text::Known(path) if path.ends_with('/') || path.ends_with("/.") || path == "." => {
             let mut names: Vec<Text> = places
                 .iter()
                 .flatten()
-                .flat_map(|place| disk.names(&place.join(path)))
+                .map(|place| disk.names(&place.join(path)))
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .flatten()
                 .map(Text::Known)
                 .collect();
             // Whether `a/` is the folder or what it holds depends on which `cp`.
@@ -771,11 +836,17 @@ fn landing(word: &Word, places: &Places, disk: &Disk) -> Vec<Text> {
         Text::Pattern(pattern) => places
             .iter()
             .flatten()
-            .flat_map(|place| disk.matches(pattern, place))
+            .map(|place| {
+                let matches = disk.matches(pattern, place);
+                matches.unread.is_empty().then_some(matches.found)
+            })
+            .collect::<Option<Vec<_>>>()?
+            .iter()
+            .flatten()
             .filter_map(|path| path.file_name()?.to_str().map(known))
             .collect(),
         _ => Vec::new(),
-    }
+    })
 }
 
 /// The words of a command that are not options, and the folder `-t` names. A
@@ -797,10 +868,11 @@ fn operands(words: &[Word], valued: &str) -> (Vec<Word>, Option<Word>) {
             break;
         }
         if let Some(long) = option.strip_prefix("--") {
-            if let Some(folder) = long.strip_prefix("target-directory=") {
-                into = Some(Word::new(Text::Known(folder.to_owned()), word.at));
-            } else if long == "target-directory" {
-                into = words.next().cloned();
+            if is_long(option, "--target-directory") {
+                into = match long.split_once('=') {
+                    Some((_, folder)) => Some(Word::new(Text::Known(folder.to_owned()), word.at)),
+                    None => words.next().cloned(),
+                };
             }
             continue;
         }
@@ -821,16 +893,78 @@ fn operands(words: &[Word], valued: &str) -> (Vec<Word>, Option<Word>) {
     (operands, into)
 }
 
-/// Whether `sed` is told to write its files back.
-fn edits_in_place(words: &[Word]) -> bool {
-    words.iter().filter_map(Word::known).any(|word| {
-        word.starts_with("--in-place")
-            || word.strip_prefix('-').is_some_and(|letters| {
-                letters
-                    .chars()
-                    // The rest of these is a script or a file.
-                    .take_while(|letter| !matches!(letter, 'e' | 'f' | 'l' | '-'))
-                    .any(|letter| matches!(letter, 'i' | 'I'))
-            })
-    })
+/// What `sed` adds to the names of the files it writes back, for the copies it keeps. None
+/// when it writes nothing back, and an empty one when it keeps no copy.
+///
+/// The `sed` of macOS takes the word after `-i` for it, and that of GNU, which can be there
+/// too, does not.
+fn in_place(words: &[Word]) -> Vec<String> {
+    let mut suffixes = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        let Some(text) = word.known() else { continue };
+        if text == "--" {
+            break;
+        }
+        if text.starts_with("--") {
+            if is_long(text, "--in-place") {
+                let suffix = text.split_once('=').map_or("", |(_, suffix)| suffix);
+                suffixes.push(suffix.to_owned());
+            }
+            continue;
+        }
+        let Some(letters) = text.strip_prefix('-') else {
+            continue;
+        };
+        // After one of these comes a script, a file, or a length.
+        let Some(found) = letters.find(['e', 'f', 'l', 'i', 'I']) else {
+            continue;
+        };
+        if !letters[found..].starts_with(['i', 'I']) {
+            continue;
+        }
+        let attached = &letters[found + 1..];
+        suffixes.push(attached.to_owned());
+        if attached.is_empty() && cfg!(target_os = "macos") {
+            let next = words.get(at + 1).and_then(Word::known);
+            let next = next.filter(|next| !next.contains('/'));
+            suffixes.extend(next.map(str::to_owned));
+        }
+    }
+    suffixes
+}
+
+/// The names of the copies that `sed` keeps of what `file` stands for.
+fn kept_by_sed(file: &Word, suffix: &str, command: &LineCommand, disk: &Disk) -> Vec<Word> {
+    if suffix.is_empty() {
+        return Vec::new();
+    }
+    let files = match &file.text {
+        Text::Known(name) => vec![PathBuf::from(name)],
+        // One with too many files is asked about already.
+        Text::Pattern(pattern) => command
+            .places
+            .iter()
+            .flatten()
+            .flat_map(|place| disk.matches(pattern, place).found)
+            .collect(),
+        _ => Vec::new(),
+    };
+    files
+        .iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?;
+            // In GNU's, a `*` stands for the name, and a `/` puts the copy elsewhere.
+            let copy = if suffix.contains('*') {
+                suffix.replace('*', name)
+            } else {
+                format!("{name}{suffix}")
+            };
+            let copy = if suffix.contains('*') && copy.contains('/') {
+                PathBuf::from(copy)
+            } else {
+                path.with_file_name(copy)
+            };
+            Some(Word::new(Text::Known(copy.to_str()?.to_owned()), file.at))
+        })
+        .collect()
 }

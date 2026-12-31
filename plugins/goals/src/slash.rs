@@ -71,7 +71,7 @@ impl SlashCommand for GoalSlash {
         let stands = self.0.known(&session.id()).and_then(|track| track.stands());
         let ways: &[(&str, &str)] = match stands {
             None => &[],
-            Some(Stands::Paused | Stands::NeedsInput) => {
+            Some(Stands::Paused | Stands::NeedsInput | Stands::AtLimit) => {
                 &[("resume", "Go on with the goal"), ("end", "Give it up")]
             }
             Some(_) => &[
@@ -146,7 +146,10 @@ fn start(track: &Track, services: &dyn FrontendServices, wish: Wish, filled: boo
         true => services.submit_as(text.clone(), format!("/goal {text}")),
         false => services.submit(text),
     };
-    sent.map_err(|error| format!("The goal was not set: {error}"))?;
+    sent.map_err(|error| {
+        track.unwish();
+        format!("The goal was not set: {error}")
+    })?;
     services.done();
     Ok(())
 }

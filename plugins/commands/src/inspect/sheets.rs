@@ -3,18 +3,18 @@
 use serde_json::Value;
 use servo_agent_sdk::{
     ApprovalDecision, AssistantBlock, COMPACTION_PURPOSE, ContentPart, EventPayload, InspectedStep,
-    Message, PERMISSIONS_ID, PagePart, QuestionOutcome, REVIEW_PURPOSE, ReviewResult, Role,
-    SentRequest, Sheet, StepKind, ToolDefinition, hook_words, protocol::ExecOutcome,
+    Message, PERMISSIONS_ID, PagePart, PromptSection, QuestionOutcome, REVIEW_PURPOSE,
+    ReviewResult, Role, SentRequest, Sheet, StepKind, ToolDefinition, hook_words,
+    protocol::ExecOutcome,
 };
 
 use super::beside::{blocked_details, called_details, calls, hooks, refused_by};
 use super::book::{AGENT, Book, Log, leads, ran as made_by};
 use super::compaction::{self, Unsent};
-use super::figures::{Figures, Span, Spent, covered, many, money, share, time, tokens};
+use super::figures::{Figures, Span, Spent, count, covered, many, money, share, time, tokens};
 use super::message;
 use super::permissions::{asked_because, decided, ran_because, reviewed, who};
 use super::words::{Outcome, asked_reviewer, ended, failure, first, said, told};
-use crate::prompt::pieces;
 
 /// How many steps a list of the slowest or the most expensive names.
 const TOP: usize = 3;
@@ -148,6 +148,7 @@ impl Book {
                     executor,
                     servo_version,
                     forked_from,
+                    handed_off_from,
                     ..
                 } => {
                     parts.push(PagePart::field(
@@ -161,11 +162,22 @@ impl Book {
                     if forked_from.is_some() {
                         parts.push(PagePart::field("Began as", "a fork of another session"));
                     }
+                    if let Some(from) = handed_off_from {
+                        // One that was deleted has only its id left.
+                        let title = self.handoffs.from.clone();
+                        let from = title.unwrap_or_else(|| from.to_string());
+                        parts.push(PagePart::field("Handed off from", from));
+                    }
                 }
                 EventPayload::SessionRenamed { title, .. } => {
                     parts.push(PagePart::field("Name", title.as_str()));
                 }
                 _ => {}
+            }
+        }
+        if index == 0 {
+            for to in &self.handoffs.to {
+                parts.push(PagePart::field("Handed off to", to.as_str()));
             }
         }
         parts
@@ -282,7 +294,7 @@ impl Book {
         ];
         let named = self.prompt.as_ref().filter(|now| now.text == step.text);
         let sections = named.map(|now| now.sections.as_slice()).unwrap_or_default();
-        for (id, text) in pieces(&step.text, sections) {
+        for (id, text) in PromptSection::pieces(&step.text, sections) {
             parts.push(PagePart::heading(id.unwrap_or("Text")));
             parts.push(PagePart::text(text));
         }
@@ -621,6 +633,14 @@ impl Book {
                         lines.push(PagePart::field("Thinking", many(thought, "token")));
                     }
                     lines.push(PagePart::field("Cost", money_or_unknown(&whole.model)));
+                    if self.is_for_app {
+                        room_fields(
+                            &mut lines,
+                            log,
+                            at,
+                            usage.input_tokens + usage.output_tokens,
+                        );
+                    }
                     let of = log
                         .steps
                         .iter()
@@ -1120,6 +1140,30 @@ fn result(parts: &mut Vec<PagePart>, said: String, ran: &ExecOutcome, tone: Role
     }
     if let Some(path) = &ran.output_path {
         parts.push(PagePart::field("All of it", path.as_str()));
+    }
+}
+
+/// How full the context was after the reply that made the step `at`, which used `after`
+/// tokens, and how much of that came since the reply before it. A compaction between them
+/// leaves nothing to compare.
+fn room_fields(lines: &mut Vec<PagePart>, log: &Log, at: usize, after: u64) {
+    let own = log.steps[at].request;
+    let before = log.steps[..at]
+        .iter()
+        .rev()
+        .take_while(|step| step.kind != StepKind::Compaction)
+        .filter(|step| step.request != own)
+        .find_map(|step| {
+            step.events.iter().find_map(|event| match &event.payload {
+                EventPayload::ModelResponse { usage, .. } => {
+                    Some(usage.input_tokens + usage.output_tokens)
+                }
+                _ => None,
+            })
+        });
+    lines.push(PagePart::field("Context after", count(after)));
+    if let Some(added) = before.and_then(|before| after.checked_sub(before)) {
+        lines.push(PagePart::field("Added", count(added)));
     }
 }
 

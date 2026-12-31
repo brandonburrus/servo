@@ -7,6 +7,19 @@
 /** The version of the protocol, which an app names in `hello`. */
 export const PROTOCOL = 1;
 
+/** The blocks an event can have: `seq.place` stands at `seq` times this and `place`. */
+export const BLOCK_PLACES = 4096;
+
+/** The characters that nobody could see, as in Servo's `is_hidden`: from and to. */
+export const HIDDEN_CHARACTERS: readonly (readonly [number, number])[] = [
+  [0x0, 0x1f], [0x7f, 0xa0], [0xad, 0xad], [0x34f, 0x34f], [0x600, 0x605], [0x61c, 0x61c],
+  [0x6dd, 0x6dd], [0x70f, 0x70f], [0x890, 0x891], [0x8e2, 0x8e2], [0x115f, 0x1160],
+  [0x1680, 0x1680], [0x17b4, 0x17b5], [0x180b, 0x180f], [0x2000, 0x200f], [0x2028, 0x202f],
+  [0x205f, 0x206f], [0x2800, 0x2800], [0x3000, 0x3000], [0x3164, 0x3164], [0xfe00, 0xfe0f],
+  [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff0, 0xfffb], [0x110bd, 0x110bd], [0x110cd, 0x110cd],
+  [0x13430, 0x1343f], [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a], [0xe0000, 0xe0fff],
+];
+
 /** A word that is newer than this app: any string, with the known ones still offered. */
 export type NewerWord = string & {};
 
@@ -181,6 +194,8 @@ export interface AgentInfo {
   limits?: SpendLimits;
   /** Its model, as `provider/model`, once it has a session. */
   model?: string | null;
+  /** The program that it is, in place of a session. */
+  program?: ProgramInfo | null;
   /** Whether it was started without write access to the project. */
   read_only: boolean;
   /** Why it failed, was limited, or was stopped, when there is a reason to give. */
@@ -205,6 +220,14 @@ export interface AgentLoad {
   /** Agents that have started and not ended, across the whole tree. */
   running: number;
 }
+
+/** A program that can be an agent. */
+export type AgentProgram =
+  /** A program that can be an agent. */
+  | "claude-code"
+  /** A program that can be an agent. */
+  | "codex"
+  | NewerWord;
 
 /** What a message to an agent did. */
 export type AgentSent =
@@ -388,6 +411,33 @@ export interface Answers {
   trust?: TrustAnswer | null;
 }
 
+/**
+ * What an endpoint's error body says went wrong, as far as it says.
+ *
+ * Every field is optional because endpoints disagree on which they send. The
+ * endpoint's strings are kept as the endpoint wrote them, so a rule that keys on one
+ * (`insufficient_quota`, `context_length_exceeded`) matches the endpoint's own
+ * spelling rather than a servo-defined enum that would go stale.
+ *
+ * Non-exhaustive so a later field does not break a plugin that builds one.
+ */
+export interface ApiError {
+  /** The error's `code`. */
+  code?: string | null;
+  /**
+   * The kind of failure this is, in the words the log uses for every API.
+   *
+   * The provider states it, because only the provider can read its API's own
+   * codes. Without it the log records `quota` or `context_length` where the
+   * strings above say so, and `http_status` otherwise.
+   */
+  error_kind?: ErrorKind | null;
+  /** The error's `type`. */
+  kind?: string | null;
+  /** The request parameter the error blames, when it names one. */
+  param?: string | null;
+}
+
 /** Which app it is. */
 export interface App {
   name: string;
@@ -491,9 +541,16 @@ export interface ArchiveSession {
  */
 export interface Aside {
   aside_id: number;
-  error?: string | null;
+  error?: ErrorEnvelope | null;
   text?: string | null;
   title: string;
+}
+
+/** A session that starts to work with nobody looking at it. */
+export interface AsideSession {
+  session: NewSession;
+  /** Its first message. */
+  task: string;
 }
 
 /** Whether a run may do what it wants. The person is asked when nothing settles it. */
@@ -532,6 +589,11 @@ export interface AskingAgent {
   id: string;
   /** What it is called: a name and never a sentence, since a model chose it. */
   label: string;
+  /**
+   * The other program that it is. What it asks is its own question, about something that
+   * Servo does not run.
+   */
+  program?: AgentProgram | null;
 }
 
 /**
@@ -600,6 +662,17 @@ export interface AttachedFile {
 /** Names a file a client uploaded and has not sent yet. */
 export type AttachmentId = string;
 
+/** What auto-merge was turned on with. */
+export interface AutoMergeFacts {
+  /** What the model is woken for. */
+  ci?: boolean;
+  comments?: boolean;
+  conflicts?: boolean;
+  merges?: WhoMerges;
+  /** The pull requests. None yet when the model is to open one first. */
+  pulls?: number[];
+}
+
 /** What auto-merge does for a pull request, and has done. */
 export interface AutoMergeOn {
   /** What its turns have cost since then, in millionths of a US dollar, and what they may. */
@@ -648,7 +721,7 @@ export interface AutoMergeSettings {
   comments: boolean;
   /** Whether the model is woken for conflicts, and for a branch that is out of date. */
   conflicts: boolean;
-  merge: WhoMerges;
+  merge: WhoMerges2;
   /** Whether it may answer them there, under the owner's name. */
   reply: boolean;
   /** Whether it may resolve those, in a turn that Servo started. */
@@ -1547,6 +1620,8 @@ export interface ChildSpawnSpec {
   model?: string | null;
   model_role?: ModelRole | null;
   no_tools?: boolean;
+  /** The program that it is, in place of a session. */
+  program?: ProgramVersion | null;
   read_only?: boolean;
   /** The skills it has read when it starts, by name. */
   skills?: string[];
@@ -1695,6 +1770,35 @@ export interface CommandDoc {
   /** The arguments it takes, without the name: `[session-id]`. */
   usage?: string;
 }
+
+export interface CommandFactsCritic extends CriticFacts {
+  kind: "critic";
+}
+
+export interface CommandFactsAutoMerge extends AutoMergeFacts {
+  kind: "auto_merge";
+}
+
+export interface CommandFactsGoal extends GoalFacts {
+  kind: "goal";
+}
+
+export interface CommandFactsWorkflow extends WorkflowFacts {
+  kind: "workflow";
+}
+
+/** One that this build does not know. */
+export interface CommandFactsUnknown {
+  kind: "unknown";
+}
+
+/** What a slash command began, with what is known of it by now. */
+export type CommandFacts =
+  | CommandFactsCritic
+  | CommandFactsAutoMerge
+  | CommandFactsGoal
+  | CommandFactsWorkflow
+  | CommandFactsUnknown;
 
 /** Only the named ones. */
 export interface CommandFilterOnly {
@@ -2078,6 +2182,10 @@ export type ContextOp =
 
 /** How full a session's context is. */
 export interface ContextUse {
+  /** The estimated tokens of the system prompt, which every request has. */
+  system_prompt?: number | null;
+  /** The estimated tokens of the tool definitions, which every request has. */
+  tools?: number | null;
   /**
    * The input tokens of the last request, when they are known and nothing was edited
    * since.
@@ -2128,6 +2236,20 @@ export interface CreateWorkspace {
   /** As `SetWorkspace::name`. */
   name?: string | null;
   path: string;
+}
+
+/** What a critic was started with. */
+export interface CriticFacts {
+  added?: number;
+  /** The number of the agent that it is, such as `2`. */
+  agent: string;
+  /** Whether it got the last answer. */
+  answer?: boolean;
+  /** How many changed files it was told of, and the lines in them. */
+  files?: number;
+  /** The model that looks, as `provider/model`. */
+  model: string;
+  removed?: number;
 }
 
 export interface DataPrompt {
@@ -2461,12 +2583,18 @@ export type ErrorCode =
  * than failing the log.
  */
 export interface ErrorEnvelope {
+  /** What the provider said of its refusal, beside the message. */
+  api_error?: ApiError | null;
   /** Stable classification. */
   code: ErrorCode;
   /** What the person can do about it, when the error knows. */
   hint?: string | null;
   /** Human-readable explanation, already safe to record. */
   message: string;
+  /** The plugin that failed, for a failure of one. */
+  plugin?: FailedPlugin | null;
+  /** The earliest time worth another try, when the provider named one. */
+  retry_after_ms?: number | null;
   /** Whether retrying the same operation could help. */
   retryable: boolean;
   /** HTTP status, for a provider refusal. */
@@ -2524,6 +2652,11 @@ export interface EventSessionCreated {
    * Absent for a session started from nothing.
    */
   forked_from?: ForkedFrom | null;
+  /**
+   * The session whose `/handoff` wrote the first message of this one, for the owner
+   * to edit. Nothing else of that session is here. A fork of this one has none.
+   */
+  handed_off_from?: SessionId | null;
   model: string;
   parent_id?: SessionId | null;
   plugins: PluginRef[];
@@ -2580,7 +2713,7 @@ export interface EventSessionResumed {
   /**
    * The event-log schema version that wrote this record. A resumed run's
    * `--json` stream starts here, so it is the stream's schema version too.
-   * A record written before this field existed reads as schema 1.
+   * A record written before this field existed reads as the current schema.
    */
   schema_version?: number;
   servo_version: string;
@@ -2709,9 +2842,20 @@ export interface EventSessionReadOnly {
   type: "session.read_only";
 }
 
+export interface EventSessionOnlyCommand {
+  type: "session.only_command";
+  command: string;
+}
+
 export interface EventUserMessage {
   type: "user.message";
   content: ContentPart[];
+  /**
+   * Whether the content began as a handoff that a model wrote and the owner sent.
+   * `typed` is then what they asked for with it, which can be nothing, and only that
+   * counts as their word.
+   */
+  drafted?: boolean;
   /**
    * Which bytes of `typed`, or of the text when that is absent, came from the owner's
    * keyboard or from Servo's own voice input. Absent for a message of a program and in
@@ -3492,6 +3636,8 @@ export interface EventQuestionRequested {
    * turn asked it. The host says so.
    */
   is_beside?: boolean;
+  /** What there is to know before answering, under the question's words. */
+  lines?: QuestionLine[];
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -3740,6 +3886,7 @@ export type Event = EventCommon & (
   | EventForkTaken
   | EventForkUntaken
   | EventSessionReadOnly
+  | EventSessionOnlyCommand
   | EventUserMessage
   | EventOutsideMessage
   | EventMessageQueued
@@ -3847,12 +3994,19 @@ export interface ExportSession {
   format?: ExportFormat;
   id: SessionId;
   /**
-   * The file, absolute, which must not exist. Left out, it is named after the title, in the
-   * exports of Servo's home.
+   * The file, which must not exist. One that is not absolute is in the exports of Servo's
+   * home. Left out, it is named after the title, there too.
    */
   out?: string | null;
   /** Whether Markdown has what the model thought. The log always has it. */
   thinking?: boolean;
+}
+
+/** Which plugin an `ErrorEnvelope` is of, and where it failed. */
+export interface FailedPlugin {
+  id: string;
+  /** The point or command, when known. */
+  point?: string | null;
 }
 
 /** What to do about the failure that `Block::text` has. */
@@ -3964,6 +4118,8 @@ export interface FillIn {
  * in it. It comes once the command has succeeded.
  */
 export interface FillPrompt {
+  /** Whether it counts as pasted, so that a `!`, a `/`, or an `@` in it is only a character. */
+  pasted?: boolean;
   text: string;
 }
 
@@ -4186,6 +4342,11 @@ export interface ForkWorkspace {
   branch?: string | null;
   /** Which files it started with. */
   files: ForkedFiles;
+  /**
+   * The files that git ignores and that were copied all the same, or the folders they are
+   * in when they are many.
+   */
+  included?: string[];
   /** The folder its source worked in, absolute. */
   source: string;
   /** The commit that branch started at. */
@@ -4520,6 +4681,38 @@ export interface GlobCheck {
   problem?: string | null;
 }
 
+/** A goal, and how far it is. */
+export interface GoalFacts {
+  /** The command that has to succeed before it is met. */
+  check?: string | null;
+  /** Whether that command succeeded when it last ran. */
+  checked?: boolean | null;
+  /** What it cost, in millionths of a dollar. Absent when the price of the model is not known. */
+  cost_micros?: number | null;
+  goal: string;
+  most_cost_micros?: number;
+  /** How many Servo may start for it. */
+  most_turns?: number;
+  state?: GoalState;
+  /** How many turns worked on it, the one that runs included. */
+  turns?: number;
+}
+
+/** How a goal stands. */
+export type GoalState =
+  | "working"
+  | "paused"
+  | "met"
+  /** Something else starts the next turn, such as a job that ends. */
+  | "waiting"
+  /** The owner's next message goes on with it. */
+  | "needs_input"
+  /** The owner gave it up, or another one took its place. */
+  | "ended"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
+
 /** What a `BlockKind::Grant` asks for. */
 export interface GrantBlock {
   agent?: AskingAgent | null;
@@ -4606,6 +4799,37 @@ export interface GuardState {
   sandbox?: SandboxPosture | null;
 }
 
+/** A handoff as the model wrote it, for the owner to edit. */
+export interface HandoffDraft {
+  /** Whether the model was cut off at its output limit, so that the end is missing. */
+  cut_off?: boolean;
+  text: string;
+}
+
+export interface HandoffToNewSession {
+  kind: "new_session";
+}
+
+export interface HandoffToAgent {
+  kind: "agent";
+  /** What its definition says of it. */
+  about?: string;
+  name: string;
+}
+
+export interface HandoffToWorkflow {
+  kind: "workflow";
+  /** What its file says of it. */
+  about?: string;
+  name: string;
+}
+
+/** Who gets the work, which the model that writes the message is told. */
+export type HandoffTo =
+  | HandoffToNewSession
+  | HandoffToAgent
+  | HandoffToWorkflow;
+
 /** The first call of an app. Nothing else is answered before it. */
 export interface Hello {
   client: App;
@@ -4613,12 +4837,18 @@ export interface Hello {
   local_voice?: boolean;
   /** The `PROTOCOL` the app speaks. */
   protocol: number;
+  /** Whether it draws what the owner's widgets show. None runs for an app that does not. */
+  widgets?: boolean;
 }
 
 /** One thing in a `HelpSection`. */
 export interface HelpEntry {
   /** What is known of it, each as a label and what it says: `Model`, `openai/gpt-5`. */
   facts?: ([string, string])[];
+  /** The heading that it stands under, apart from the others and below them. */
+  group?: string;
+  /** How it takes a message that `/handoff` wrote, when it is something that does work. */
+  handoff?: TakesHandoff | null;
   /** What choosing it writes in the prompt, for the person to finish and send. */
   insert?: string;
   name: string;
@@ -4655,6 +4885,8 @@ export type HelpTopic =
   | "files"
   /** Agents, jobs, and whatever else goes on while the person does something else. */
   | "background"
+  /** What Servo remembers, and what it learns from past sessions. */
+  | "memory"
   /** What may run, and what it can reach. */
   | "permissions"
   /** Settings, colours, keys, plugins, and Servo itself. */
@@ -5062,6 +5294,10 @@ export interface ListSettings {
   cwd?: string | null;
 }
 
+/** Ask which widgets the owner has. None is started. */
+export interface ListWidgets {
+}
+
 /**
  * List the projects that the owner has worked in.
  *
@@ -5099,6 +5335,11 @@ export type Logo =
   /** Nothing. */
   | "off"
   | NewerWord;
+
+/** Try a widget, and read what the owner has to know before it is on. */
+export interface LookAtWidget {
+  name: string;
+}
 
 /**
  * Make a chat a project: a new folder with a copy of its files, where the session goes on.
@@ -5546,6 +5787,14 @@ export interface NewPullText {
 export interface NewSession {
   /** The directory it works in; `None` is the manager's own. */
   cwd?: string | null;
+  /** The session whose `/handoff` wrote its first message. */
+  handed_off_from?: SessionId | null;
+  /**
+   * The one command that its model can run, such as `mcp-jira`. It has no other, no
+   * program, and nothing that plugins add to a session, and the owner is asked before each
+   * call that does more than read, whatever their permissions say. A resume keeps it.
+   */
+  only_command?: string | null;
   /**
    * What a plugin opens it for, in a word that the plugin chose. It has the
    * [commands for that](crate::Command::purpose), which no other session has.
@@ -5949,6 +6198,42 @@ export interface OutsideText {
   text: string;
 }
 
+/** One widget of the owner. */
+export interface OwnWidget {
+  /** What it is for. Empty for one whose files can't be used. */
+  about?: string;
+  /** What it shows, reads, reaches, and runs. */
+  facts?: QuestionLine[];
+  name: string;
+  /** Where its line stands, for one that has a line and that the owner has turned on once. */
+  place?: WidgetPlace | null;
+  /** Why its files can't be used. */
+  problem?: string | null;
+  state: OwnWidgetState;
+  /** Whether the owner said yes to all but their messages and what commands print. */
+  without_messages?: boolean;
+}
+
+/** Whether a widget is on, or why it is not. */
+export type OwnWidgetState =
+  | "on"
+  | "off"
+  /** Its files are not those that the owner said yes to. */
+  | "changed"
+  /** It never was on. */
+  | "new"
+  /** Its files can't be used. */
+  | "broken"
+  | NewerWord;
+
+/** The widgets of the owner. */
+export interface OwnWidgets {
+  /** Why no widget runs on this machine, when none can. */
+  unavailable?: string | null;
+  /** Those that were on once, in that order, and then the others by name. */
+  widgets: OwnWidget[];
+}
+
 /** What is known of one version of a package. */
 export interface PackageAbout {
   agents?: PackagePart[];
@@ -6219,6 +6504,8 @@ export interface PageAnswered {
 
 /** One answer to choose. */
 export interface PageChoice {
+  /** What an app knows this answer by, for one that it gives itself. The label is only for a person. */
+  id?: string;
   label: string;
   /** What there is to know of it, beside it. */
   note?: string;
@@ -7028,6 +7315,14 @@ export interface Presentation {
   transcript: TranscriptVerbosity;
 }
 
+/** Tell a widget that its button was pressed. */
+export interface PressWidget {
+  /** The id of the button, as the widget gave it. */
+  id: string;
+  /** The name of the widget. */
+  widget: string;
+}
+
 /** Read what a text comes to that is being typed in answer to an `AskOnPage`. */
 export interface PreviewAnswer {
   page_id: number;
@@ -7046,6 +7341,27 @@ export interface Print {
 export interface Problem {
   hint?: string | null;
   message: string;
+}
+
+/** A program that is an agent, for whoever lists it. */
+export interface ProgramInfo {
+  /** The tokens it says it used. Its plan pays for them, so no budget counts them. */
+  input_tokens: number;
+  name: AgentProgram;
+  /** Whether a plan of the owner pays for it, by what it says of its sign-in. */
+  on_plan?: boolean;
+  output_tokens: number;
+  /** What the program calls its conversation, once it has said. */
+  session?: string | null;
+  version: string;
+}
+
+/** A program that is an agent, as the log records it. */
+export interface ProgramVersion {
+  name: AgentProgram;
+  /** Whether a plan of the owner pays for it, by what it says of its sign-in. */
+  on_plan?: boolean;
+  version: string;
 }
 
 /**
@@ -7586,6 +7902,8 @@ export interface QuestionBlock {
    * turn asked it. The host says so.
    */
   is_beside?: boolean;
+  /** What there is to know before answering, under the question's words. */
+  lines?: QuestionLine[];
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -7649,6 +7967,14 @@ export interface QuestionLineNote {
   text: string;
 }
 
+/** A row like those of widgets. */
+export interface QuestionLineRow {
+  type: "row";
+  row: WidgetPiece[];
+  /** The widget that would show it, when it is a line of one. */
+  widget?: string | null;
+}
+
 /** A line that a change adds. */
 export interface QuestionLineAdded {
   type: "added";
@@ -7671,6 +7997,7 @@ export type QuestionLine =
   | QuestionLineField
   | QuestionLineText
   | QuestionLineNote
+  | QuestionLineRow
   | QuestionLineAdded
   | QuestionLineRemoved
   | QuestionLineUnknown;
@@ -8071,6 +8398,12 @@ export interface ReadUsage {
 export interface ReadVoice {
 }
 
+/** Read what is on the page of a widget. */
+export interface ReadWidgetPage {
+  /** The name of the widget. */
+  widget: string;
+}
+
 /** What opening a session did with a process group a dead process left behind. */
 export type ReapOutcome =
   /** The group was proven to be the one the record named, and was killed. */
@@ -8247,6 +8580,11 @@ export interface RemoveProvider {
 
 /** Delete everything that was downloaded for it. */
 export interface RemoveVoice {
+}
+
+/** Delete a widget with everything that it saved. */
+export interface RemoveWidget {
+  name: string;
 }
 
 /** Give a session a name, also while it runs. */
@@ -8452,6 +8790,10 @@ export type Role =
    * the reviewer, and on a page what another level sets.
    */
   | "agent"
+  /** Claude Code, as an agent of Servo. */
+  | "claude_code"
+  /** Codex, as an agent of Servo. */
+  | "codex"
   /** Everything that is a workflow: its name, and the mark of each line about it. */
   | "workflow"
   /** What is open on GitHub: the number of an issue or a pull request. */
@@ -8907,6 +9249,12 @@ export interface SessionList {
   warnings?: Warning[];
 }
 
+/** Whether a session was not already as it was to be. */
+export interface SessionMarked {
+  /** Left out by a Servo that did not say it yet, whose word is that it was done. */
+  changed?: boolean;
+}
+
 /**
  * An open session goes on in another folder: a new one that got a worktree for its first
  * message, as another session, or a chat that was made a project or one that was moved to a
@@ -8952,6 +9300,8 @@ export interface SessionRow {
   ended?: LastEvent | null;
   /** Set for a session copied from another one at a finished turn. */
   forked_from?: ForkedFrom | null;
+  /** The session whose `/handoff` wrote the first message of this one. */
+  handed_off_from?: SessionId | null;
   id: SessionId;
   /** Whether the owner keeps its files from every cleanup. */
   kept?: boolean;
@@ -9118,6 +9468,13 @@ export interface SetSetting {
 export interface SetUpProvider {
 }
 
+/** Change a widget that was on once. What is left out stays as it is. */
+export interface SetWidget {
+  name: string;
+  on?: boolean | null;
+  place?: WidgetPlace | null;
+}
+
 /** Change what a project is called and how it is shown. What is left out stays as it is. */
 export interface SetWorkspace {
   /** As for `icon`. */
@@ -9260,6 +9617,20 @@ export interface ShownRow {
   cells: string[];
   /** Whether `ReadDetail` has something for it. */
   has_detail?: boolean;
+}
+
+/** What a widget shows now. */
+export interface ShownWidget {
+  /** What it shows beside the model. Empty for one that shows nothing there. */
+  entry?: WidgetPiece[];
+  /** The rows of its line. Empty for a widget that shows none now. */
+  line?: WidgetPiece[][];
+  /** Its name, which stands at the right end of its line. */
+  name: string;
+  /** Its page, when it has one. */
+  page?: WidgetTab | null;
+  /** Where its line stands. Lines in the same place stand in the order of the list. */
+  place: WidgetPlace;
 }
 
 /** Begin to sign in. `GitHubSignedIn` says how it went. One that is under way ends without it. */
@@ -9597,8 +9968,12 @@ export interface StartSession {
   /** The folder it works in. A chat has one of its own. */
   cwd?: string | null;
   effort?: ReasoningEffort | null;
+  /** The session whose `session.handoff` wrote its first message. */
+  handed_off_from?: SessionId | null;
   mode?: PermissionMode | null;
   model?: string | null;
+  /** The one command that its model can run, as `ui.switch` said. */
+  only_command?: string | null;
   /** What a plugin asked for it for, as `ui.switch` said. */
   purpose?: string | null;
   /** Whether it only reads, where the sandbox can hold it to that. */
@@ -9635,6 +10010,8 @@ export interface State {
   session?: SessionState | null;
   /** How many clients are a person's screen, this one included if it is. */
   surfaces?: number | null;
+  /** What the owner's widgets show, in the order in which they were turned on. */
+  widgets?: ShownWidget[] | null;
 }
 
 /** Something that is still there once a session is deleted. */
@@ -9652,20 +10029,55 @@ export interface Stays {
 export interface SteerInput {
   /** As for `SendInput::attachments`. */
   attachments?: AttachmentId[];
-  /** As for `SendInput::beside`. */
+  /**
+   * What is read right after it, as words that are not its sender's: see
+   * `Input::beside`.
+   */
   beside?: OutsideText[];
-  /** As for `SendInput::excerpts`. */
+  /**
+   * Lines of files that the person selected: see
+   * `Input::excerpts`. An agent takes none.
+   */
   excerpts?: Excerpt[];
-  /** As for `SendInput::expand`. */
+  /**
+   * Where in `text` the person typed the name of a file or a skill, in bytes: see
+   * `Input::expand`. A client that has no person at it sends
+   * none.
+   */
   expand?: Range_of_uint[];
-  /** As for `SendInput::from`. */
+  /**
+   * Where the text came from, when it is not the sender's own: see
+   * `Input::from`.
+   */
   from?: string | null;
-  /** As for `SendInput::keyed`. */
+  /**
+   * Whether it goes ahead of the messages that already wait, as in
+   * `Input::front`: a person who edits the one that is next
+   * gets it back where it was. An agent reads its messages in the order they come,
+   * and takes no notice of it.
+   */
+  front?: boolean;
+  /**
+   * Which bytes of what the person typed came from their keyboard: see
+   * `Input::keyed`. A client that cannot tell sends none.
+   */
   keyed?: Range_of_uint[];
-  /** As for `SendInput::send_id`. */
+  /**
+   * A name of the client's own for this message: see
+   * `Input::send_id`. A client that heard no answer sends the
+   * same message again with the same name, and it is sent once.
+   */
   send_id?: QueueId | null;
+  /**
+   * What the session is held to for a run that begins with this message: see
+   * `Input::terms`. Refused as `busy` while anything is at work.
+   */
+  terms?: RunTerms | null;
   text: string;
-  /** As for `SendInput::typed`. */
+  /**
+   * The line as the person typed it, when `text` is not that: see
+   * `Input::typed`.
+   */
   typed?: string | null;
 }
 
@@ -9679,6 +10091,13 @@ export interface Steered {
 export interface StopAutoMerge {
   /** Which pull request. Without it that is all of them, and one that the model opens. */
   number?: number | null;
+}
+
+/**
+ * Stop what this client asked for with `WriteHandoff`, which is then answered with an
+ * error. One that is over is left as it is.
+ */
+export interface StopHandoff {
 }
 
 /** Stop a background job. It is answered once the job has ended. */
@@ -9888,6 +10307,14 @@ export interface SwitchToNew extends NewSession {
 }
 
 /**
+ * One that does not exist yet and works on a task in the background. The surface goes on
+ * showing what it shows, and says when that session needs the person.
+ */
+export interface SwitchToAside extends AsideSession {
+  type: "aside";
+}
+
+/**
  * The session a slash command asks the surface to show next.
  *
  * It names the session rather than carrying one, so a command asks the same way
@@ -9895,7 +10322,8 @@ export interface SwitchToNew extends NewSession {
  */
 export type SwitchTo =
   | SwitchToStored
-  | SwitchToNew;
+  | SwitchToNew
+  | SwitchToAside;
 
 /** The session `FrontendServices::switch_to` opened. */
 export interface Switched {
@@ -9937,20 +10365,78 @@ export interface TakeQueued {
 export interface Taken {
   /** Its files, held for this client so that sending it again uploads nothing. */
   attachments?: StagedFile[];
-  /** The words that went with it and are not its sender's. */
+  /**
+   * What is read right after it, as words that are not its sender's: see
+   * `Input::beside`.
+   */
   beside?: OutsideText[];
-  /** The lines of files that went with it. */
+  /**
+   * Lines of files that the person selected: see
+   * `Input::excerpts`. An agent takes none.
+   */
   excerpts?: Excerpt[];
-  /** Where in `text` its names are, as they were sent. */
+  /**
+   * Where in `text` the person typed the name of a file or a skill, in bytes: see
+   * `Input::expand`. A client that has no person at it sends
+   * none.
+   */
   expand?: Range_of_uint[];
-  /** What of it came from the keyboard, as it was sent. */
+  /**
+   * Where the text came from, when it is not the sender's own: see
+   * `Input::from`.
+   */
+  from?: string | null;
+  /**
+   * Whether it goes ahead of the messages that already wait, as in
+   * `Input::front`: a person who edits the one that is next
+   * gets it back where it was. An agent reads its messages in the order they come,
+   * and takes no notice of it.
+   */
+  front?: boolean;
+  /**
+   * Which bytes of what the person typed came from their keyboard: see
+   * `Input::keyed`. A client that cannot tell sends none.
+   */
   keyed?: Range_of_uint[];
+  /**
+   * A name of the client's own for this message: see
+   * `Input::send_id`. A client that heard no answer sends the
+   * same message again with the same name, and it is sent once.
+   */
+  send_id?: QueueId | null;
+  /**
+   * What the session is held to for a run that begins with this message: see
+   * `Input::terms`. Refused as `busy` while anything is at work.
+   */
+  terms?: RunTerms | null;
   text: string;
+  /**
+   * The line as the person typed it, when `text` is not that: see
+   * `Input::typed`.
+   */
+  typed?: string | null;
 }
 
 export interface TakenDownload {
   /** Where it is now. */
   path: string;
+}
+
+/** How an agent or a workflow takes a message that `/handoff` wrote. */
+export interface TakesHandoff {
+  /** What tells it from the others, in a few words: `4 steps, asks for branch`. */
+  about?: string;
+  /** The effort it asks for when that is not the model's own. */
+  effort?: string | null;
+  /**
+   * For a workflow, the inputs of which the message can fill one. With none, it takes no
+   * message.
+   */
+  inputs?: string[];
+  /** The model it asks when that is not the session's, as `provider/model`. */
+  model?: string | null;
+  /** For a program of the person's own, how it runs. It chooses its model and effort itself. */
+  runs?: string | null;
 }
 
 /**
@@ -10150,6 +10636,14 @@ export interface TurnEndBlock {
 /** Identifies a turn: one user message plus every model round it causes. */
 export type TurnId = string;
 
+/** Turn a widget on whose owner has seen its `WidgetOffer`. */
+export interface TurnOnWidget {
+  /** The files that they saw. Others are refused. */
+  digest: string;
+  name: string;
+  without_messages?: boolean;
+}
+
 /** Why a turn ended. */
 export type TurnReason =
   | "completed"
@@ -10270,11 +10764,18 @@ export interface UserBlock {
   /** The agents that it names. */
   agents?: string[];
   attachments?: AttachedFile[];
+  /** What the slash command began that the message starts with, as it stands now. */
+  command?: CommandFacts | null;
   /** The files that the message names, in the order it names them. */
   files?: NamedFile[];
+  /**
+   * What the owner typed after `/handoff`, in the message that it wrote for them. It is empty
+   * when they typed nothing.
+   */
+  handed_off?: string | null;
   /** What they wrote, without what the session added to it. */
   message: string;
-  /** Absent for the slash command that started a workflow, which the model does not read. */
+  /** Absent for a slash command that sent the model no message, such as `/critic`. */
   msg_id?: MsgId | null;
   /** What it was called while it waited. */
   queue_id?: QueueId | null;
@@ -10537,8 +11038,18 @@ export interface Welcome {
   version: string;
 }
 
-/** Who merges a pull request once nothing is in the way. */
+/** Who merges a pull request that auto-merge is on for. */
 export type WhoMerges =
+  /** The owner does it themselves. */
+  | "owner"
+  /** Servo does, once the owner has said yes. */
+  | "asks"
+  /** Servo does it by itself. */
+  | "servo"
+  | NewerWord;
+
+/** Who merges a pull request once nothing is in the way. */
+export type WhoMerges2 =
   /** The owner, by themselves. */
   | "none"
   /** Servo, once it has asked the owner. */
@@ -10546,6 +11057,153 @@ export type WhoMerges =
   /** Servo. */
   | "auto"
   | NewerWord;
+
+/** What a widget answers when its button was pressed. */
+export interface WidgetAnswer {
+  /** What to put in the message field, as if it had been pasted. */
+  fill?: string | null;
+  /** What to tell the person, on one line. */
+  text?: string | null;
+}
+
+/** The color of a piece, which the theme decides. */
+export type WidgetColor =
+  /** The color of a piece, which the theme decides. */
+  | "bright"
+  /** The color of a piece, which the theme decides. */
+  | "dim"
+  /** The color of a piece, which the theme decides. */
+  | "faint"
+  /** The color of a piece, which the theme decides. */
+  | "green"
+  /** The color of a piece, which the theme decides. */
+  | "red"
+  /** The color of a piece, which the theme decides. */
+  | "amber"
+  /** The color of a piece, which the theme decides. */
+  | "blue"
+  /** The color of a piece, which the theme decides. */
+  | "cyan"
+  | NewerWord;
+
+/** What to ask the owner before a widget is on. */
+export interface WidgetOffer {
+  /** Names its files as they are now, for `TurnOnWidget`. */
+  digest: string;
+  /** Whether the owner said yes to other files before, so that this is about the changes. */
+  is_changed?: boolean;
+  /** Whether it reads messages or what commands print, which the owner can leave out. */
+  is_private?: boolean;
+  /** What it draws and may do, or what is different. */
+  lines: QuestionLine[];
+  /** Its whole program, or what is different in it. */
+  sections: QuestionSection[];
+  title: string;
+}
+
+/** What is on the page of a widget. */
+export interface WidgetPage {
+  rows: WidgetPageRow[];
+  /** One line about all of it. It can be empty. */
+  summary?: string;
+}
+
+/** A row of a widget's page that can be selected. */
+export interface WidgetPageRow {
+  /** The button that belongs to it. */
+  button?: WidgetPiece | null;
+  /** What there is to read while it is selected. */
+  detail?: WidgetPiece[][];
+  id: string;
+  row: WidgetPiece[];
+}
+
+export interface WidgetPieceText {
+  kind: "text";
+  color?: WidgetColor | null;
+  text: string;
+}
+
+export interface WidgetPieceBar {
+  kind: "bar";
+  color?: WidgetColor | null;
+  /** How much of it is full, from 0 to 1000. */
+  permille: number;
+  /** How many cells wide it is. */
+  width: number;
+}
+
+/** Something that turns while the widget waits for what it shows. The surface animates it. */
+export interface WidgetPieceSpinner {
+  kind: "spinner";
+  color?: WidgetColor | null;
+}
+
+export interface WidgetPieceButton {
+  kind: "button";
+  does: WidgetPress;
+  label: string;
+}
+
+/** Something that this version does not know. */
+export interface WidgetPieceUnknown {
+  kind: "unknown";
+}
+
+/** A part of a row. */
+export type WidgetPiece =
+  | WidgetPieceText
+  | WidgetPieceBar
+  | WidgetPieceSpinner
+  | WidgetPieceButton
+  | WidgetPieceUnknown;
+
+/** Where a widget's line stands. */
+export type WidgetPlace =
+  | "above_field"
+  | "below_field"
+  /** Above the title line. */
+  | "top"
+  /** Between the title line and the conversation. */
+  | "below_title"
+  /** Below the status line. */
+  | "bottom"
+  | NewerWord;
+
+/** Puts `text` in the message field, as if it had been pasted. */
+export interface WidgetPressFill {
+  kind: "fill";
+  text: string;
+}
+
+/** Asks the widget, with `PressWidget`. */
+export interface WidgetPressPress {
+  kind: "press";
+  id: string;
+}
+
+/** Something that this version does not know. */
+export interface WidgetPressUnknown {
+  kind: "unknown";
+}
+
+/** What a button does. */
+export type WidgetPress =
+  | WidgetPressFill
+  | WidgetPressPress
+  | WidgetPressUnknown;
+
+/**
+ * The page of a widget, for a surface that has it beside the conversation. What is on it is
+ * read with `ReadWidgetPage`.
+ */
+export interface WidgetTab {
+  /** The slash command that opens it. */
+  command: string;
+  title: string;
+  /** Another number whenever something else is on it. */
+  version: number;
+}
 
 /** Why a queued message was not sent. */
 export type Withdrawal =
@@ -10568,6 +11226,15 @@ export interface WorkflowAt {
   step: string;
   /** Whether a step waits for a decision. */
   waits?: boolean;
+}
+
+/** What a workflow was started with. */
+export interface WorkflowFacts {
+  inputs?: WorkflowGiven[];
+  /** How many steps it has, with a group as one. 0 until it runs. */
+  steps?: number;
+  /** Its name, as its file has it. */
+  workflow: string;
 }
 
 /** An input of a `WorkflowStart`. */
@@ -10681,6 +11348,21 @@ export interface WriteFile {
   text: string;
 }
 
+/**
+ * Have the session's model write the message that hands its work to somebody who knows
+ * nothing of it, as `SessionDriver::handoff` does.
+ *
+ * Nothing is started or sent: the owner reads the text and edits it first. What they send
+ * then begins a session that is [started](crate::NewSession::handed_off_from) from this one,
+ * with `SendInput::typed` holding `next`, so that a text a model wrote never counts as
+ * something the owner asked for.
+ */
+export interface WriteHandoff {
+  /** What comes next, as the owner typed it. Empty for whatever is left to do. */
+  next?: string;
+  to?: HandoffTo;
+}
+
 /** A file that was saved. */
 export interface WrittenFile {
   /** As `FileContent::sha256`, for the next time that it is saved. */
@@ -10755,7 +11437,7 @@ export interface AppCalls {
   "pulls.log": { params: ReadCheckLog; reply: CheckLog };
   "pulls.read": { params: ReadPull; reply: PullAnswer };
   "pulls.rerun": { params: RerunCheck; reply: EmptyResult };
-  "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
+  "sessions.archive": { params: ArchiveSession; reply: SessionMarked };
   "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
@@ -10766,7 +11448,7 @@ export interface AppCalls {
   "sessions.fork": { params: ForkSession; reply: ForkAnswer };
   "sessions.fork_changes": { params: ReadForkChanges; reply: ForkChanges };
   "sessions.fork_file": { params: ReadForkFile; reply: FileDiff };
-  "sessions.keep": { params: KeepSession; reply: EmptyResult };
+  "sessions.keep": { params: KeepSession; reply: SessionMarked };
   "sessions.list": { params: ListSessions; reply: SessionList };
   "sessions.make_project": { params: MakeProject; reply: EmptyResult };
   "sessions.move_to_worktree": { params: MoveToWorktree; reply: MovedToWorktree };
@@ -10792,6 +11474,11 @@ export interface AppCalls {
   "voice.start": { params: StartVoice; reply: EmptyResult };
   "voice.status": { params: ReadVoice; reply: VoiceState };
   "voice.stop": { params: StopVoice; reply: EmptyResult };
+  "widgets.list": { params: ListWidgets; reply: OwnWidgets };
+  "widgets.look": { params: LookAtWidget; reply: WidgetOffer };
+  "widgets.remove": { params: RemoveWidget; reply: EmptyResult };
+  "widgets.set": { params: SetWidget; reply: EmptyResult };
+  "widgets.turn_on": { params: TurnOnWidget; reply: EmptyResult };
   "workspaces.branches": { params: ListBranches; reply: Branches };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
@@ -10870,6 +11557,8 @@ export interface SessionCalls {
   "reload": { params: Reload; reply: ReloadReport };
   "send": { params: SendInput; reply: Sent };
   "servers.give": { params: GiveServers; reply: ServersGiven };
+  "session.handoff": { params: WriteHandoff; reply: HandoffDraft };
+  "session.handoff.stop": { params: StopHandoff; reply: EmptyResult };
   "session.models": { params: ReadModels; reply: ModelOffers };
   "session.take": { params: ForkTake; reply: EmptyResult };
   "set": { params: Set; reply: EmptyResult };
@@ -10883,6 +11572,8 @@ export interface SessionCalls {
   "view.close": { params: ViewClose; reply: EmptyResult };
   "view.history": { params: ReadBlocks; reply: BlockPage };
   "view.open": { params: ViewOpen; reply: ViewMoment };
+  "widget.page": { params: ReadWidgetPage; reply: WidgetPage };
+  "widget.press": { params: PressWidget; reply: WidgetAnswer };
 }
 
 /** What an app asks about an agent of a session. Sent as `session.<method>` with {@link InSession}. */

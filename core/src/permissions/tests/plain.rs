@@ -139,6 +139,24 @@ fn anything_else_is_no_plain_edit() {
     }
 }
 
+/// A link leads somewhere else from where it is moved to.
+#[test]
+fn a_moved_link_makes_the_rest_of_the_line_no_plain_edit() {
+    let place = place();
+    let root = place.root.join("work");
+    std::fs::create_dir_all(root.join("a/b")).expect("folders");
+    symlink("../../notes", root.join("a/b/link")).expect("a link");
+    std::fs::write(root.join("notes"), "").expect("a file");
+    for line in [
+        "mv a/b/link top && cat top > out.txt",
+        "cp -R a/b/link top && cat top > out.txt",
+    ] {
+        assert_eq!(place.edits(line), None, "{line}");
+    }
+    assert!(place.edits("mv a/b/link top").is_some());
+    assert!(place.edits("mv notes top && cat top > out.txt").is_some());
+}
+
 #[test]
 fn without_a_sandbox_there_is_no_plain_edit() {
     let place = place();
@@ -251,6 +269,8 @@ fn an_edit_of_what_steers_later_runs_is_reviewed() {
     let place = place();
     for line in [
         "touch .github/workflows/ci.yml",
+        "touch .claude/commands/ship.md",
+        "touch .worktreeinclude",
         "echo x > .github/actions/build/action.yml",
         "mkdir -p .claude/skills/x",
         "tee .servo/agents/reviewer.md",

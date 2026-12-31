@@ -41,13 +41,12 @@ fn registered(settings: serde_json::Value) -> Result<Contributions> {
 }
 
 #[test]
-fn the_manifest_names_the_plugin_and_leaves_the_hook_timeout_to_the_host() {
+fn the_manifest_names_the_plugin_and_gives_its_hooks_time_to_read_logs() {
     let manifest = plugin().manifest();
     assert_eq!(manifest.id, "budgeting");
     assert_eq!(manifest.id, PLUGIN_ID);
-    // The seed read is synchronous, so no timeout, long or short, can interrupt
-    // it; a longer one would only look like it covered the read.
-    assert_eq!(manifest.hook_timeout_s, None, "the host default applies");
+    // The first hook reads the logs of the whole tree, and a timeout stops the turn.
+    assert_eq!(manifest.hook_timeout_s, Some(HOOK_TIMEOUT_S));
     assert!(Manifest::is_valid_id(&manifest.id));
     assert!(
         manifest.description.split_whitespace().count() < 60,

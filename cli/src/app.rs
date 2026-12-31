@@ -4,6 +4,7 @@
 //! prints is the prompt a session sends.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use std::sync::atomic::AtomicBool;
@@ -29,9 +30,10 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::{
-    AuditSink, BrowserLink, BuildInfo, CommittedPayload, GivenServers, HostContext, ModelNames,
-    NetworkDenial, ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor,
-    Warning,
+    AuditSink, BrowserLink, BuildInfo, ClosedFiles, CommittedPayload, GivenServers, HostContext,
+    ModelNames, NetworkDenial, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
+    ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
+    resolve_links,
 };
 
 /// What the command line says about every config read of this process, which the
@@ -231,6 +233,31 @@ fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
     sources
 }
 
+/// The environment of this process.
+///
+/// Decoded lossily rather than with `std::env::vars`, which panics on a value that is not
+/// UTF-8: the environment is that of the user's shell, and a name or value is no more UTF-8 than
+/// any other. One with such a name is left out, for nobody can ask for it.
+pub(crate) fn process_env() -> BTreeMap<String, String> {
+    from_env(std::env::vars_os())
+}
+
+pub(crate) fn from_env(
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
+) -> BTreeMap<String, String> {
+    vars.into_iter()
+        .filter_map(|(key, value)| {
+            let key = key.into_string().ok()?;
+            Some((key, value.to_string_lossy().into_owned()))
+        })
+        .collect()
+}
+
+/// The home of whoever runs this process.
+pub(crate) fn own_home() -> Option<PathBuf> {
+    user_home(&process_env())
+}
+
 /// The OS user's home from a captured environment, separate from Servo's home.
 ///
 /// `Sources::servo_home` resolves `$SERVO_HOME` or `$HOME/.servo` for servo's
@@ -267,7 +294,8 @@ fn installed_packages(sources: &Sources, host: &HostContext) -> Packages {
     let Some(home) = host.servo_home() else {
         return Packages::default();
     };
-    if plugins::is_simple(&sources.overrides) {
+    // A simple start has nothing of an Agent Plugin.
+    if sources.simple() {
         return Packages::default();
     }
     let config = match servo_agent_core::load_packages_config(sources) {
@@ -364,9 +392,88 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         }
     }
     let packages = installed_packages(sources, &host);
+    let programs = crate::program::found(sources.env.get("PATH"), &host);
+    let closed = closed_files(sources, host.project_root());
     host.with_extension(packages)
+        .with_extension(programs)
+        .with_extension(closed)
         .with_extension(sources.given_servers.clone())
         .with_extension(sources.browser.clone())
+}
+
+/// The files that the config of `sources` keeps from being read, in the project at `root`.
+///
+/// The config is read when a plugin first asks, which most sessions never do. With one that
+/// cannot be read, every file is closed.
+fn closed_files(sources: &Sources, root: Option<&Path>) -> ClosedFiles {
+    let (sources, known) = (sources.clone(), std::sync::OnceLock::new());
+    let root = root.unwrap_or(&sources.cwd).to_path_buf();
+    ClosedFiles::new(move |path| {
+        let closed = known.get_or_init(|| Closed::read(&sources, &root));
+        closed.as_ref().is_none_or(|closed| closed.has(path))
+    })
+}
+
+/// The files that the config of `prepared` keeps from being read, in the project at `root`.
+pub(crate) fn closed_by(prepared: &Prepared, root: &Path) -> ClosedFiles {
+    let config = &prepared.config;
+    let paths = read_denied(
+        &prepared.env,
+        prepared.home.as_deref(),
+        prepared.user_config.as_deref(),
+        &config.sandbox.read_deny,
+    );
+    let writable = [prepared.cwd.clone()];
+    let closed = Closed::of(&prepared.env, paths, &config.permissions, &writable, root);
+    ClosedFiles::new(move |path| closed.as_ref().is_none_or(|closed| closed.has(path)))
+}
+
+struct Closed {
+    /// Each stands for what is below it too.
+    paths: Vec<PathBuf>,
+    globs: Vec<PathMatcher>,
+}
+
+impl Closed {
+    fn read(sources: &Sources, root: &Path) -> Option<Self> {
+        let loaded = LoadedConfig::read(sources).ok()?;
+        let absolute = |path: PathBuf| crate::sessions::absolute_home(&path).ok();
+        let paths = read_denied(
+            &sources.env,
+            sources.servo_home().and_then(absolute).as_deref(),
+            sources.user_config.clone().and_then(absolute).as_deref(),
+            &loaded.sandbox_setup().sandbox.read_deny,
+        );
+        let writable = [sources.cwd.clone()];
+        Self::of(&sources.env, paths, &loaded.permissions(), &writable, root)
+    }
+
+    /// What `permissions` closes in the project at `root`, and `paths`.
+    fn of(
+        env: &BTreeMap<String, String>,
+        paths: Vec<PathBuf>,
+        permissions: &PermissionsConfig,
+        writable: &[PathBuf],
+        root: &Path,
+    ) -> Option<Self> {
+        let home = user_home(env);
+        let places = PathPlaces::new(root, home.as_deref(), writable);
+        let rules = permissions.files.iter().map(|file| &file.rule);
+        // One that asks is closed too, because nobody is asked here.
+        let rules = rules.filter(|rule| {
+            rule.access == PermissionAccess::Read && rule.verdict != PermissionVerdict::Allow
+        });
+        let globs: Result<_, _> = rules.map(|rule| rule.pattern.resolve(&places)).collect();
+        Some(Self {
+            paths: paths.iter().map(|path| resolve_links(path)).collect(),
+            globs: globs.ok()?,
+        })
+    }
+
+    fn has(&self, path: &Path) -> bool {
+        self.paths.iter().any(|closed| path.starts_with(closed))
+            || self.globs.iter().any(|glob| glob.is_match(path))
+    }
 }
 
 /// What `loaded` comes to for a session, which was read as `given` says.
@@ -507,6 +614,7 @@ pub(crate) fn sources_at(
 ) -> Result<Sources, Fail> {
     Ok(with_cwd(process_sources().map_err(fail_from)?, cwd)
         .with_project_config(policy)
+        .with_simple(overrides.simple)
         .with_overrides(&overrides.overrides)
         .with_overrides(&overrides.entries.now())
         .with_run_trust(overrides.trust.clone())
@@ -705,6 +813,8 @@ pub(crate) struct Reader {
     pub(crate) owner: bool,
     /// Whether it is a step of a workflow that hands back results.
     pub(crate) step: bool,
+    /// Whether it has nothing in it that plugins add.
+    pub(crate) bare: bool,
 }
 
 impl Prepared {
@@ -751,6 +861,7 @@ impl Prepared {
                 base,
                 added,
                 output_instructions: self.config.session.output_instructions.as_deref(),
+                bare: reader.bare,
             },
         ))
     }

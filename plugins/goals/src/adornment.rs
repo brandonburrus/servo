@@ -31,7 +31,7 @@ pub(crate) const fn tone(stands: Stands) -> Role {
     match stands {
         Stands::Working => Role::Accent,
         Stands::Waiting | Stands::Ended => Role::Dim,
-        Stands::NeedsInput | Stands::Paused => Role::Warn,
+        Stands::NeedsInput | Stands::AtLimit | Stands::Paused => Role::Warn,
         Stands::Met => Role::User,
     }
 }

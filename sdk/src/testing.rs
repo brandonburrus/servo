@@ -656,6 +656,7 @@ impl FakeSession {
                 forked_from: None,
                 automation: None,
                 purpose: None,
+                handed_off_from: None,
                 source: None,
                 chat: false,
             },
@@ -1055,6 +1056,7 @@ impl SessionDriver for FakeSession {
         self.commit(CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(format!("msg-user-{}", turn_id.as_str())),
             content: vec![ContentPart::Text {
                 text: input.to_owned(),
@@ -1557,10 +1559,6 @@ impl Sessions for FakeManager {
             entries,
             ..Listing::default()
         })
-    }
-
-    fn models(&self) -> Vec<String> {
-        self.models.clone()
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {

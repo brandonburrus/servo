@@ -1,6 +1,6 @@
 //! A surface's end: how it calls a session's host, and what the host tells it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::marker::PhantomData;
 use std::path::Path;
@@ -10,10 +10,9 @@ use std::time::Duration;
 
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
-    AgentClosed, Answer, Aside, AskOnPage, Call, CancelSlash, ChangePage, CloseAside, FillIn,
-    FillPrompt, ForAgent, Hello, INVALID_PARAMS, INVALID_REQUEST, Interrupt, PROTOCOL, PickModel,
-    Print, Progress, RunSlash, SayOnPage, SetUpProvider, ShowAgent, ShowPage, State, Stop, Tell,
-    UNKNOWN_METHOD, Welcome,
+    AgentClosed, Aside, AskOnPage, Call, CallFacts, ChangePage, FillIn, FillPrompt, ForAgent,
+    Hello, INVALID_PARAMS, INVALID_REQUEST, PROTOCOL, Passes, PickModel, Print, Progress, RunSlash,
+    SayOnPage, SetUpProvider, ShowAgent, ShowPage, State, Tell, UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     AskParams, Error, EventPayload, PickParams, Result, RpcError, StreamItem, SubmitParams,
@@ -54,9 +53,45 @@ struct Inner {
     /// Calls the host has not answered, or `None` once the connection is lost.
     waiting: Mutex<Option<HashMap<u64, Waiting>>>,
     unread: Arc<Unread>,
+    trouble: Arc<Mutex<Trouble>>,
 }
 
-/// A call the host has not answered.
+/// Writes down a method that could not be read.
+type Log = Box<dyn Fn(&str) + Send>;
+
+/// What went wrong between the two ends, which no answer carries.
+#[derive(Default)]
+struct Trouble {
+    /// What the host said last that it could not take, or why what it sent could not be read.
+    /// It is why the connection ended, when it ends.
+    reason: Option<String>,
+    /// The methods of what the host told and this surface could not read.
+    dropped: BTreeSet<String>,
+    /// Writes down each of those, once.
+    log: Option<Log>,
+}
+
+impl Trouble {
+    fn drops(&mut self, method: &str) {
+        if self.dropped.insert(method.to_owned())
+            && let Some(log) = &self.log
+        {
+            log(method);
+        }
+    }
+}
+
+fn locked(trouble: &Mutex<Trouble>) -> MutexGuard<'_, Trouble> {
+    trouble.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// [`lost`], with the reason when one is known.
+fn lost_because(trouble: &Mutex<Trouble>) -> Error {
+    match &locked(trouble).reason {
+        Some(reason) => Error::Other(format!("{}: {reason}", lost().message())),
+        None => lost(),
+    }
+}
 struct Waiting {
     method: &'static str,
     answer: oneshot::Sender<Answered>,
@@ -282,6 +317,7 @@ impl Client {
             next: AtomicU64::new(1),
             waiting: Mutex::new(Some(HashMap::new())),
             unread: Arc::clone(&unread),
+            trouble: Arc::default(),
         });
         let (tell, said) = mpsc::unbounded_channel();
         let reading = Reading {
@@ -341,6 +377,19 @@ impl Client {
         self.inner.waiting().take();
     }
 
+    /// What a call fails with now that the connection has ended.
+    pub(super) fn lost(&self) -> Error {
+        lost_because(&self.inner.trouble)
+    }
+
+    /// Have `log` write down the method of each thing that the host told and this surface
+    /// could not read, once, the ones before this call included.
+    pub fn on_unread(&self, log: impl Fn(&str) + Send + 'static) {
+        let mut trouble = locked(&self.inner.trouble);
+        trouble.dropped.iter().for_each(|method| log(method));
+        trouble.log = Some(Box::new(log));
+    }
+
     /// Call the host and wait for its answer.
     ///
     /// The call is sent when this is first polled, and dropping it later does not take
@@ -367,12 +416,13 @@ impl Client {
         let method = C::METHOD;
         match self.inner.waiting().as_mut() {
             Some(waiting) => waiting.insert(id, Waiting { method, answer }),
-            None => return Err(lost()),
+            None => return Err(self.lost()),
         };
         self.inner.unread.read_on.notify_waiters();
         Ok(Called {
             pushed: self.inner.out.push(lane, message),
             answered,
+            trouble: Arc::clone(&self.inner.trouble),
             asked: PhantomData,
         })
     }
@@ -390,9 +440,9 @@ pub(super) fn lane_of<C: Call>() -> Lane {
 /// command that is cancelled. An aside is closed however much of anything is on its way.
 #[must_use]
 pub fn lane_named(method: &str) -> Lane {
-    match method {
-        Interrupt::METHOD | Answer::METHOD | CancelSlash::METHOD | Stop::METHOD => Lane::PastLong,
-        CloseAside::METHOD => Lane::Quick,
+    match CallFacts::of(method).passes {
+        Passes::Long => Lane::PastLong,
+        Passes::Everything => Lane::Quick,
         _ => Lane::Ordered,
     }
 }
@@ -401,13 +451,15 @@ pub fn lane_named(method: &str) -> Lane {
 pub(super) struct Called<C: Call> {
     pub(super) pushed: Pushed,
     answered: oneshot::Receiver<Answered>,
+    trouble: Arc<Mutex<Trouble>>,
     asked: PhantomData<fn(C)>,
 }
 
 impl<C: Call> Called<C> {
     /// Wait for the answer, which comes with its place as in [`Client::call_in_place`].
     pub(super) async fn answered(self) -> Result<(u64, C::Reply)> {
-        let (place, reply) = self.answered.await.map_err(|_| lost())?;
+        let answered = self.answered.await;
+        let (place, reply) = answered.map_err(|_| lost_because(&self.trouble))?;
         let reply = serde_json::from_str(reply.map_err(Error::from)?.get()).map_err(|error| {
             Error::Decode(format!(
                 "the answer to {} could not be read: {error}",
@@ -463,8 +515,14 @@ impl Reading {
     async fn read<R: AsyncRead + Unpin>(mut self, mut reader: Reader<R>) {
         loop {
             self.room().await;
-            let Ok(Some(message)) = reader.next().await else {
-                return;
+            let message = match reader.next().await {
+                Ok(Some(message)) => message,
+                Ok(None) => return,
+                Err(error) => {
+                    let why = format!("what the host sent could not be read: {error}");
+                    self.because(why, false);
+                    return;
+                }
             };
             match message {
                 wire::Incoming::Reply { id, result } => {
@@ -482,7 +540,19 @@ impl Reading {
                     id: Some(id),
                     message,
                 } => self.refuse(id, INVALID_REQUEST, &message),
-                wire::Incoming::Malformed { id: None, .. } => {}
+                // The host's refusal of a line, which names nothing: it hangs up then.
+                wire::Incoming::Malformed { id: None, message } => self.because(message, true),
+            }
+        }
+    }
+
+    /// Keep why the connection may end. The host's own words go before what was made of
+    /// the stream after them.
+    fn because(&self, why: String, from_host: bool) {
+        if let Some(inner) = self.inner.upgrade() {
+            let mut trouble = locked(&inner.trouble);
+            if from_host || trouble.reason.is_none() {
+                trouble.reason = Some(why);
             }
         }
     }
@@ -537,7 +607,8 @@ impl Reading {
     }
 
     /// Pass on what the host tells. A method this build does not know is skipped: a
-    /// later host may tell more.
+    /// later host may tell more. One that it knows and cannot read counts as an event that was
+    /// lost, so that the surface says so.
     fn told(&mut self, method: &str, params: &RawValue) {
         let said = match method {
             StreamItem::METHOD => {
@@ -553,11 +624,16 @@ impl Reading {
             Aside::METHOD => read(params).map(HostSaid::Aside),
             ChangePage::METHOD => read(params).map(HostSaid::ChangePage),
             SayOnPage::METHOD => read(params).map(HostSaid::SayOnPage),
-            _ => None,
+            _ => return,
         };
-        if let Some(said) = said {
-            self.keep(said, params.get().len());
-        }
+        let said = said.unwrap_or_else(|| {
+            if let Some(inner) = self.inner.upgrade() {
+                locked(&inner.trouble).drops(method);
+            }
+            let agent = read::<About>(params).and_then(|about| about.agent);
+            event_of(agent, StreamItem::Lagged { dropped: 1 })
+        });
+        self.keep(said, params.get().len());
     }
 
     fn asked(&mut self, id: u64, method: &str, params: &RawValue) {

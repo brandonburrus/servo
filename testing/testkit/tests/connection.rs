@@ -38,6 +38,8 @@ mod spending;
 mod surroundings;
 #[path = "connection/unattended.rs"]
 mod unattended;
+#[path = "connection/widgets.rs"]
+mod widgets;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -357,6 +359,7 @@ struct Owner {
     statuses: Vec<Arc<dyn StatusContribution>>,
     auto_merge: Option<Arc<dyn AutoMerge>>,
     known_jobs: Option<Arc<dyn SessionJobs>>,
+    widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
 }
 
 impl Owner {
@@ -382,10 +385,6 @@ impl Sessions for Owner {
 
     async fn list(&self, _: ListFilter) -> Result<Listing> {
         not_here()
-    }
-
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn fork(&self, _: ForkOpts) -> Result<Forked> {
@@ -423,6 +422,10 @@ impl SessionSurfaces for Owner {
 
     fn jobs(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
         self.known_jobs.clone()
+    }
+
+    fn widgets(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn servo_agent_sdk::Widgets>> {
+        self.widgets.clone()
     }
 }
 
@@ -490,6 +493,8 @@ struct Contributed {
     auto_merge: Option<Arc<dyn AutoMerge>>,
     /// What knows its background jobs.
     known_jobs: Option<Arc<dyn SessionJobs>>,
+    /// What runs the owner's widgets.
+    widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
 }
 
 impl Host {
@@ -583,6 +588,7 @@ impl Host {
             statuses: contributed.statuses,
             auto_merge: contributed.auto_merge,
             known_jobs: contributed.known_jobs,
+            widgets: contributed.widgets,
         });
         let mut frontend = owner.frontend();
         if let Some(config) = contributed.config {
@@ -789,7 +795,9 @@ fn tempdir() -> Folder {
 fn shell(cwd: &Path) -> Shell {
     let mut settings = ShellSettings::new(cwd);
     settings.env_allow.push("DISPLAY".to_owned());
-    let own = std::env::vars().filter(|(name, _)| name != "DISPLAY");
+    let own = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| name != "DISPLAY");
     let own = own.chain([("DISPLAY".to_owned(), "the host's".to_owned())]);
     Shell::with_env(Arc::new(LocalExecutor::new()), settings, own)
 }
@@ -801,6 +809,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         depth: 0,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),
@@ -1183,7 +1192,7 @@ async fn one_client_takes_back_what_another_queued() {
         .call(TakeQueued::new(QueueId::new("queue_2")))
         .await
         .expect("nobody read it");
-    assert_eq!(taken.text, "second");
+    assert_eq!(taken.message.text, "second");
     assert_eq!(taken.attachments[0].name, "a.png");
     for surface in [&mut one, &mut two] {
         loop {
@@ -1245,7 +1254,7 @@ async fn a_client_finds_what_was_not_sent_and_takes_it_back_with_its_file() {
 
     let take = || TakeQueued::new(QueueId::new("queue_2"));
     let mut taken = two.client.call(take()).await.expect("nobody decided");
-    assert_eq!(taken.text, "second");
+    assert_eq!(taken.message.text, "second");
     let file = taken.attachments.remove(0);
     assert_eq!(file.name, "a.png");
     let left = loop {
@@ -1654,9 +1663,9 @@ impl Raw {
     }
 
     async fn greet(&mut self) {
-        let hello = serde_json::json!({"protocol": 4, "version": "x", "client": "script"});
+        let hello = serde_json::json!({"protocol": 5, "version": "x", "client": "script"});
         let welcome = self.call(1, "hello", hello).await;
-        assert_eq!(welcome["result"]["protocol"], 4, "{welcome}");
+        assert_eq!(welcome["result"]["protocol"], 5, "{welcome}");
     }
 }
 
@@ -1954,7 +1963,7 @@ async fn nothing_is_served_before_the_greeting() {
     let refused = raw.call(1, "send", serde_json::json!({"text": "go"})).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     raw.greet().await;
-    let again = serde_json::json!({"protocol": 4, "version": "x", "client": "script"});
+    let again = serde_json::json!({"protocol": 5, "version": "x", "client": "script"});
     let refused = raw.call(4, "hello", again).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     assert!(host.logged().is_empty());
@@ -2049,7 +2058,7 @@ async fn another_protocol_can_only_stop_the_host() {
     assert!(welcome.running.turn, "what stopping it would interrupt");
     let refused = client.call(SendInput::new("hi")).await;
     assert!(
-        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 4")),
+        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 5")),
         "{refused:?}"
     );
     client
@@ -2570,7 +2579,10 @@ async fn an_aside_outlives_its_command_until_it_is_closed() {
         aside.expect("each is told").clone()
     };
     assert_eq!(last("quick").text.as_deref(), Some("the answer"));
-    assert_eq!(last("fails").error.as_deref(), Some("no luck"));
+    assert_eq!(
+        last("fails").error.map(|error| error.message).as_deref(),
+        Some("no luck")
+    );
     let slow = last("slow");
     assert_eq!((slow.text, slow.error), (None, None), "still out");
     let close = CloseAside::new(slow.aside_id);

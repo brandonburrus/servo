@@ -3,19 +3,20 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use servo_agent_sdk::helpers::headings::{self, Grouped};
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, Memories,
-    MemoryBy, Page, PageAction, PageKey, PagePart, PastSession, PromptAdornmentSpan, Role,
-    SessionId, Sheet, display_safe,
+    Browser, BrowserCell, BrowserRow, BrowserView, Memories, MemoryBy, Page, PageAction, PageKey,
+    PagePart, PastSession, PromptAdornmentSpan, Role, SessionId, display_safe,
 };
 
 use crate::kept::{Did, Outcome, Pass, Shown};
 use crate::pass::{FILES, Reflection, Running, title};
 use crate::settings::Change;
-use crate::suggest::{self, Because, Does, Draft, Maker, State, Suggestion};
+use crate::suggest::{self, Because, Does, Draft, Flow, Helper, Maker, Skill, State, Suggestion};
 use crate::upkeep::Looked;
 
 pub(crate) const SETUP: &str = "setup";
@@ -34,7 +35,7 @@ pub(crate) type Redact = dyn Fn(&str) -> String + Send + Sync;
 
 /// How a lesson stands now, which the owner can have changed in `/memory`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stands {
+pub(crate) enum Stands {
     /// The memory says it, or is gone.
     Is,
     Waits,
@@ -54,7 +55,7 @@ pub(crate) struct Offer {
 
 /// What a row is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Of {
+pub(crate) enum Of {
     Reading(PastSession, &'static str),
     Lesson(PastSession, Outcome, Stands, i64),
     Session(PastSession, Pass),
@@ -81,6 +82,43 @@ pub(crate) struct Look {
     redact: Arc<Redact>,
 }
 
+/// How long the change that a suggestion would make is good for while nothing says that
+/// something is new. To make one runs git and reads files.
+const DRAFTS_LAST: Duration = Duration::from_secs(30);
+
+/// The changes that suggestions would make, as they were last made.
+pub(crate) struct Drafts {
+    since: Instant,
+    all: Vec<(Does, Draft)>,
+}
+
+impl Default for Drafts {
+    fn default() -> Self {
+        Self {
+            since: Instant::now(),
+            all: Vec::new(),
+        }
+    }
+}
+
+impl Drafts {
+    /// Let go of those that are too old.
+    pub(crate) fn age(&mut self) {
+        if self.since.elapsed() > DRAFTS_LAST {
+            *self = Self::default();
+        }
+    }
+
+    async fn of(&mut self, maker: &Maker, does: &Does) -> Draft {
+        if let Some((_, draft)) = self.all.iter().find(|(known, _)| known == does) {
+            return draft.clone();
+        }
+        let draft = maker.draft(does).await;
+        self.all.push((does.clone(), draft.clone()));
+        draft
+    }
+}
+
 /// The suggestions of a project, for the page.
 #[derive(Default)]
 pub(crate) struct Offers {
@@ -91,7 +129,7 @@ pub(crate) struct Offers {
 
 impl Offers {
     /// What there is now, with the change that each would make.
-    pub(crate) async fn read(reflection: &Reflection, maker: &Maker) -> Self {
+    pub(crate) async fn read(reflection: &Reflection, maker: &Maker, drafts: &mut Drafts) -> Self {
         let (mut waits, decided): (Vec<_>, Vec<_>) = reflection
             .suggestions()
             .into_iter()
@@ -103,7 +141,7 @@ impl Offers {
                 offers.later += 1;
                 continue;
             }
-            let draft = maker.draft(&suggestion.does).await;
+            let draft = drafts.of(maker, &suggestion.does).await;
             // Somebody did it already, or it holds on this branch.
             if draft != Draft::There {
                 let draft = Some(draft);
@@ -169,7 +207,12 @@ impl Look {
         }
         let mut read: Vec<(&PastSession, Pass)> = Vec::new();
         for session in sessions {
-            let passes = reflection.kept.about(&session.id).passes.into_iter();
+            let passes = reflection
+                .kept
+                .about(&session.id)
+                .unwrap_or_default()
+                .passes;
+            let passes = passes.into_iter();
             read.extend(passes.map(|pass| (session, pass)));
         }
         read.sort_by_key(|(_, pass)| std::cmp::Reverse(pass.at));
@@ -203,7 +246,10 @@ impl Look {
                 all.push(Of::Session(session.clone(), pass));
             }
         }
-        let looked = reflection.kept.looked_over(&reflection.project);
+        let looked = reflection
+            .kept
+            .looked_over(&reflection.project)
+            .unwrap_or_default();
         if looked.read > 0 && reflection.may(Change::ContextFiles) {
             let title = Some("Project instructions".to_owned());
             let name = PastSession::new(SessionId::from(FILES), title, "");
@@ -211,7 +257,10 @@ impl Look {
         }
         Self {
             all,
-            spent: (reflection.kept.spent(), reflection.settings.day_micros),
+            spent: (
+                reflection.kept.spent().unwrap_or_default(),
+                reflection.settings.day_micros,
+            ),
             held: held(reflection),
             later: offers.later,
             root: reflection.root.clone(),
@@ -294,7 +343,22 @@ impl Look {
             Of::Offer(_, offer, from) => {
                 let says = match (&offer.draft, offer.suggestion.kind()) {
                     (Some(Draft::Not(_)), _) => "has no place",
+                    _ if matches!(from, Some(Shown::Again { .. })) => "again",
                     (_, Change::Permissions) => "permission",
+                    (_, Change::Hooks) => "hook",
+                    (_, Change::Workflows) => match &offer.suggestion.does {
+                        Does::Workflow(Flow { old: Some(_), .. }) => "workflow",
+                        _ => "new workflow",
+                    },
+                    (_, Change::Agents) => match &offer.suggestion.does {
+                        Does::Agent(Helper { old: Some(_), .. }) => "agent",
+                        _ => "new agent",
+                    },
+                    (_, Change::Skills) => match &offer.suggestion.does {
+                        Does::Skill(Skill { old: Some(_), .. }) => "skill",
+                        _ => "new skill",
+                    },
+                    (_, Change::Outside) => "ticket",
                     _ if matches!(offer.suggestion.does, Does::Remove { .. }) => "old line",
                     _ => "instructions",
                 };
@@ -306,7 +370,10 @@ impl Look {
                             actions.push(accept.with_read_first(true));
                         }
                         actions.push(letter(REVIEW, 'r', "Review together with Servo"));
-                        actions.push(letter(EDIT, 'e', "Edit"));
+                        let kind = offer.suggestion.kind();
+                        if !matches!(kind, Change::Workflows | Change::Agents | Change::Skills) {
+                            actions.push(letter(EDIT, 'e', "Edit"));
+                        }
                         actions.push(letter(DECLINE, 'd', "Decline"));
                     }
                     State::Declined => actions.push(letter(TAKE_BACK, 'u', "Take it back")),
@@ -326,7 +393,7 @@ impl Look {
                     .with_cells(vec![BrowserCell::new(says, Role::Dim)]);
             }
             Of::Session(session, pass) => {
-                let says = kept_count(pass);
+                let says = kept_count(pass).unwrap_or_else(|| "nothing to keep".to_owned());
                 let row =
                     BrowserRow::new(self.says(&title(session)), BrowserCell::default(), vec![0]);
                 return row
@@ -341,29 +408,8 @@ impl Look {
             .with_actions(actions)
     }
 
-    /// The rows under their headings, and what each stands for.
-    fn rows(&self) -> (Vec<BrowserRow>, Vec<Option<usize>>) {
-        let (mut rows, mut of) = (Vec::new(), Vec::new());
-        for group in Group::ALL {
-            let label = rows.len();
-            for (at, one) in self.all.iter().enumerate() {
-                if one.group() != group {
-                    continue;
-                }
-                if rows.len() == label {
-                    let title = BrowserRow::new(group.title(), BrowserCell::default(), vec![0]);
-                    rows.push(title.with_kind(BrowserRowKind::Label));
-                    of.push(None);
-                }
-                rows.push(self.row(one).with_under(Some(label)));
-                of.push(Some(at));
-            }
-        }
-        (rows, of)
-    }
-
     pub(crate) fn page(&self) -> Page {
-        let (rows, of) = self.rows();
+        let (rows, source) = headings::rows(self.clone(), &Group::ALL.map(Group::title));
         let mut empty = vec![
             PagePart::text("Nothing to look at yet."),
             PagePart::text(""),
@@ -399,10 +445,6 @@ impl Look {
             )])
             .with_facts(vec![BrowserCell::new(today, Role::Dim)])
             .with_empty(empty);
-        let source = Rows {
-            look: self.clone(),
-            of,
-        };
         Page::browser("Reflection", browser, source)
     }
 
@@ -509,6 +551,24 @@ impl Look {
             parts.push(PagePart::text(self.says(&suggestion.says())));
             parts.push(PagePart::text(""));
         }
+        if let Does::Workflow(flow) = &suggestion.does {
+            parts.push(PagePart::text(self.says(&flow.about)));
+            parts.push(PagePart::heading("Its steps"));
+            parts.push(PagePart::text(self.says(&flow.outline.join("\n"))));
+            parts.push(PagePart::note(
+                self.says(&format!("A run may use at most {}.", flow.limits)),
+            ));
+        }
+        if let Does::Agent(helper) = &suggestion.does {
+            parts.push(PagePart::text(self.says(&helper.about)));
+            parts.push(PagePart::note(match helper.read_only {
+                true => "This agent changes no files.",
+                false => "This agent can change files, as your permissions allow.",
+            }));
+        }
+        if let Does::Skill(skill) = &suggestion.does {
+            parts.push(PagePart::text(self.says(&skill.about)));
+        }
         for edit in offer.draft.iter().flat_map(Draft::edits) {
             let inside = self.root.as_ref().map(|root| edit.file.strip_prefix(root));
             let path = match inside {
@@ -532,16 +592,27 @@ impl Look {
                 parts.push(PagePart::text(""));
                 parts.push(warn(why));
             }
-            Some(Draft::Rule(rule)) if rule.is_first => parts.push(warn(
+            Some(Draft::Config(rule)) if rule.is_first => parts.push(warn(
                 "This is the first rule for commands here. Servo then also asks about a command \
                  line that it cannot read.",
             )),
             _ => {}
         }
+        if let Does::Hook { .. } = &suggestion.does {
+            parts.push(PagePart::text(
+                "The command runs once when the model is done, also when no file changed, in the \
+                 session's sandbox and for at most 30 seconds. What the model committed in that \
+                 turn is not changed by it.",
+            ));
+            parts.push(PagePart::note(
+                "The project decides what the command does. A later change to the project can \
+                 change that, and Servo does not ask again.",
+            ));
+        }
         if let Some(before) = &suggestion.before {
             parts.push(PagePart::note("Written by the model in a review."));
             parts.push(PagePart::heading("It said before"));
-            parts.push(PagePart::text(self.says(&suggest::says(before))));
+            parts.push(PagePart::text(self.says(&suggest::said_before(before))));
         }
         if let Does::Remove { because, .. } = &suggestion.does {
             let (why, other) = because.in_words();
@@ -566,15 +637,33 @@ impl Look {
         if matches!(from, Some(Shown::Reply(_))) && waits {
             parts.push(PagePart::note("Only the model said this. You did not."));
         }
+        if let Some(repeated) = &suggestion.repeated {
+            let heading = format!("You said it again on {}", day(repeated.on));
+            parts.push(PagePart::heading(heading));
+            for message in &repeated.said {
+                parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
+            }
+        }
         if let Some(note) = &suggestion.note {
             parts.push(PagePart::heading("Noted in a review"));
             parts.push(PagePart::text(self.says(note)));
         }
         parts.push(PagePart::text(""));
-        if waits {
+        if waits && let Does::Correct(fix) = &suggestion.does {
+            let server = fix.command.strip_prefix("mcp-").unwrap_or(&fix.command);
+            let says = format!("Servo makes this change through the {server} MCP server.");
+            parts.push(PagePart::text(self.says(&says)));
             parts.push(PagePart::note(
-                "It works from the next session on, or after /reload. Nothing is committed.",
+                "It asks you once more, with the exact change, before anything is sent.",
             ));
+        } else if waits {
+            parts.push(PagePart::note(match suggestion.kind() {
+                Change::Workflows => {
+                    "You start it in /workflows. Nothing starts and nothing is committed when you \
+                      accept it."
+                }
+                _ => "It works from the next session on, or after /reload. Nothing is committed.",
+            }));
         }
         if from.is_some() {
             let from = format!("{}, {}", title(session), day(suggestion.at));
@@ -587,6 +676,17 @@ impl Look {
         if waits && self.later > 0 {
             let later = format!("{} more, once you have decided on some", self.later);
             parts.push(PagePart::field("Later", later));
+        }
+    }
+
+    /// What they did more than once, on which days, and what they typed the last time.
+    fn by_hand(&self, parts: &mut Vec<PagePart>, what: &str, days: &[i64], said: &[String]) {
+        let mut days: Vec<String> = days.iter().map(|at| day(*at)).collect();
+        days.dedup();
+        let says = format!("{what}, on {}", days.join(" and "));
+        parts.push(PagePart::text(self.says(&says)));
+        for message in said {
+            parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
         }
     }
 
@@ -604,6 +704,83 @@ impl Look {
                 parts.push(PagePart::note("failed"));
                 parts.push(PagePart::text(self.says(passed)));
                 parts.push(PagePart::note("passed"));
+            }
+            Shown::Directed {
+                what,
+                days,
+                said,
+                agents,
+            } => {
+                parts.push(PagePart::heading("What you did by hand"));
+                self.by_hand(parts, what, days, said);
+                parts.push(PagePart::note(match agents {
+                    0 => {
+                        "A model wrote the workflow from what you typed and the commands that \
+                          passed."
+                    }
+                    _ => {
+                        "A model wrote the workflow from what you typed, the commands that \
+                          passed, and what the session's model told its agents."
+                    }
+                }));
+            }
+            Shown::Asked { what, days, said } => {
+                parts.push(PagePart::heading("You asked for it by hand"));
+                self.by_hand(parts, what, days, said);
+                parts.push(PagePart::note(
+                    "A model wrote the definition from what you typed, and from what the \
+                      session's model told that agent.",
+                ));
+            }
+            Shown::Job {
+                what,
+                days,
+                commands,
+            } => {
+                parts.push(PagePart::heading("The model did it more than once"));
+                self.by_hand(parts, what, days, &[]);
+                parts.push(PagePart::heading("What ran the last time"));
+                parts.push(PagePart::text(self.says(&commands.join("\n"))));
+                parts.push(PagePart::note(
+                    "A model wrote the skill from these commands, those of the time before, and \
+                      what you had typed.",
+                ));
+            }
+            Shown::Again {
+                rule,
+                file,
+                since,
+                on,
+                ran,
+                said,
+            } => {
+                parts.push(PagePart::heading("Why"));
+                let place = match (file, since) {
+                    (Some(file), Some(since)) => {
+                        format!("{file} has said this since {}", day(*since))
+                    }
+                    _ => "A memory says this".to_owned(),
+                };
+                let on = day(*on);
+                parts.push(PagePart::text(self.says(&format!(
+                    "{place}, and you had to say it again on {on}. A question stops it where a \
+                     line did not."
+                ))));
+                parts.push(PagePart::text(self.says(&format!("\"{rule}\""))));
+                parts.push(PagePart::heading("What ran"));
+                parts.push(PagePart::text(self.says(ran)));
+                parts.push(PagePart::heading("You said"));
+                for message in said {
+                    parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
+                }
+            }
+            Shown::Agreed { asked, said } => {
+                parts.push(PagePart::heading("The model asked"));
+                parts.push(PagePart::text(self.says(&format!("\"{asked}\""))));
+                parts.push(PagePart::heading("You said"));
+                for message in said {
+                    parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
+                }
             }
             Shown::Reply(reply) => {
                 parts.push(PagePart::heading("The model said"));
@@ -676,7 +853,11 @@ impl Look {
 fn held(reflection: &Reflection) -> Option<String> {
     match reflection.settings.auto {
         true => reflection.hub.lock().held.clone(),
-        false => Some("Reflection is off, so no session is read. Setup turns it on.".to_owned()),
+        false => Some(
+            "Reflection is off, so no session is read by itself. Setup turns it on, and \
+             /reflect here reads the session that you are in."
+                .to_owned(),
+        ),
     }
 }
 
@@ -688,8 +869,8 @@ fn reading(running: Running, picked: Option<&PastSession>) -> Of {
     Of::Reading(session, running.doing)
 }
 
-/// `2 memories, 1 suggestion`, for the row of a session.
-fn kept_count(pass: &Pass) -> String {
+/// `2 memories, 1 suggestion`. `None` when nothing was kept.
+pub(crate) fn kept_count(pass: &Pass) -> Option<String> {
     let theirs = |outcome: &&Outcome| outcome.did != Did::Theirs;
     let counted = |count: usize, one: &str, many: &str| match count {
         0 => None,
@@ -702,10 +883,7 @@ fn kept_count(pass: &Pass) -> String {
         counted(pass.offered.len(), "suggestion", "suggestions"),
     ];
     let kept: Vec<String> = kept.into_iter().flatten().collect();
-    match kept.is_empty() {
-        true => "nothing to keep".to_owned(),
-        false => kept.join(", "),
-    }
+    (!kept.is_empty()).then(|| kept.join(", "))
 }
 
 fn formatted(at: i64, format: &str, of_another_year: &str) -> String {
@@ -722,7 +900,7 @@ fn formatted(at: i64, format: &str, of_another_year: &str) -> String {
     .to_string()
 }
 
-fn day(at: i64) -> String {
+pub(crate) fn day(at: i64) -> String {
     formatted(at, "%b %-d", "%b %-d, %Y")
 }
 
@@ -735,6 +913,7 @@ enum Group {
     Reading,
     Decide,
     Accepted,
+    Again,
     Changed,
     Waits,
     Theirs,
@@ -744,10 +923,11 @@ enum Group {
 }
 
 impl Group {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Reading,
         Self::Decide,
         Self::Accepted,
+        Self::Again,
         Self::Changed,
         Self::Waits,
         Self::Theirs,
@@ -761,6 +941,7 @@ impl Group {
             Self::Reading => "Reading",
             Self::Decide => "To decide",
             Self::Accepted => "Accepted",
+            Self::Again => "Did not help",
             Self::Declined => "Declined",
             Self::Changed => "Memory it changed",
             Self::Waits => "Waits in /memory",
@@ -782,6 +963,7 @@ impl Of {
             Self::Files(..) => Group::Files,
             Self::Offer(_, offer, _) => match offer.suggestion.state {
                 State::Waits => Group::Decide,
+                State::Accepted if offer.suggestion.repeated.is_some() => Group::Again,
                 State::Accepted => Group::Accepted,
                 State::Declined => Group::Declined,
             },
@@ -825,26 +1007,27 @@ impl Of {
     }
 }
 
-struct Rows {
-    look: Look,
-    /// What each row stands for. A heading has nothing.
-    of: Vec<Option<usize>>,
-}
+impl Grouped for Look {
+    type One = Of;
 
-impl BrowserSource for Rows {
-    fn read(&self, row: usize, _: Sheet) -> Vec<PagePart> {
-        let at = self.of.get(row).copied().flatten();
-        let of = at.and_then(|at| self.look.all.get(at));
-        of.map_or_else(Vec::new, |of| self.look.details(of))
+    fn all(&self) -> &[Of] {
+        &self.all
     }
 
-    fn find(&self, text: &str) -> Vec<usize> {
-        let text = text.to_lowercase();
-        let says = |row: &usize| {
-            let at = self.of.get(*row).copied().flatten();
-            at.is_some_and(|at| self.look.all[at].has(&text))
-        };
-        (0..self.of.len()).filter(says).collect()
+    fn heading(&self, one: &Of) -> &'static str {
+        one.group().title()
+    }
+
+    fn row(&self, one: &Of) -> BrowserRow {
+        self.row(one)
+    }
+
+    fn details(&self, one: &Of) -> Vec<PagePart> {
+        self.details(one)
+    }
+
+    fn has(&self, one: &Of, text: &str) -> bool {
+        one.has(text)
     }
 }
 

@@ -7,6 +7,7 @@ use servo_agent_sdk::{
     ProviderOpaque, ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
 };
 
+use crate::provider::classify::InReply;
 use crate::provider::http::{self, label};
 
 #[derive(Deserialize)]
@@ -200,7 +201,7 @@ impl WireError {
     fn code(&self, status: u16) -> Option<String> {
         let code = self.error_code();
         let says = |words: &str| self.message.contains(words);
-        let known = if code == Some("enforced_spend_limit_reached") || status == 402 {
+        let known = if code == Some("enforced_spend_limit_reached") {
             "insufficient_quota"
         } else if status == 413 || (status == 400 && says("prompt is too long")) {
             "context_length_exceeded"
@@ -238,22 +239,16 @@ impl WireError {
     }
 
     fn in_stream(self) -> ProviderError {
-        let message = format!("the endpoint reported an error: {}", self.message);
-        match self.status() {
-            Some(status) => ProviderError::Status {
-                status,
-                message,
-                retry_after_ms: None,
-                code: self.code(status),
-                error_type: self.kind,
-                param: None,
-            },
-            // Nothing says it will not pass, and the attempt limit bounds a retry.
-            None if self.kind.is_none() && self.error_code().is_none() => {
-                ProviderError::Stream(message)
-            }
-            None => ProviderError::Decode(message),
+        let status = self.status();
+        InReply {
+            message: format!("the endpoint reported an error: {}", self.message),
+            status,
+            unnamed: self.kind.is_none() && self.error_code().is_none(),
+            code: status.and_then(|status| self.code(status)),
+            error_type: self.kind,
+            param: None,
         }
+        .error()
     }
 }
 

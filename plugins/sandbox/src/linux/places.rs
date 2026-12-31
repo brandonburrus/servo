@@ -8,9 +8,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, Denial, Error, ExecutorContext, FileAccess, FileRule, LOCK_FILE, LOCK_SUFFIX,
-    PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict, Result,
-    SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, follow_links, lock_beside,
+    CONFIG_FILE, CURSOR_MCP_FILE, Denial, Error, ExecutorContext, FileAccess, FileRule, GIT_STEERS,
+    LOCK_FILE, LOCK_SUFFIX, PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess,
+    PermissionVerdict, Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, WORKTREE_MARK,
+    follow_links, lock_beside,
 };
 
 use super::view::{Kind, View};
@@ -33,18 +34,15 @@ const FETCHED: &str = "node_modules";
 /// What the kernel makes up, where a look takes seconds and finds nothing of anybody's.
 const MADE_UP: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
 
-/// What in a git directory decides which programs git runs.
-const STEERS: [&str; 4] = ["config", "config.worktree", "hooks", "commondir"];
+/// What counts in the entry of a linked worktree besides [`GIT_STEERS`].
+const WORKTREE_POINTERS: [&str; 2] = ["gitdir", LOCK];
 
-/// The same for the entry of a linked worktree, whose pointers count too.
-const WORKTREE_STEERS: [&str; 6] = [
-    "config",
-    "config.worktree",
-    "hooks",
-    "commondir",
-    "gitdir",
-    "locked",
-];
+/// Keeps git from removing a linked worktree.
+const LOCK: &str = "locked";
+
+/// How long ago a lock has to be made to be one that stays. Git and Servo have written why they
+/// made theirs by then.
+const LASTING: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub(super) struct Places {
     workspace: PathBuf,
@@ -58,6 +56,11 @@ pub(super) struct Places {
     /// The ones that are elsewhere.
     locks: Vec<PathBuf>,
     below: Mutex<Option<(Instant, Below)>>,
+}
+
+/// The files of a project that no command writes.
+fn project_files() -> impl Iterator<Item = &'static str> {
+    PROJECT_FILES.into_iter().chain([CURSOR_MCP_FILE])
 }
 
 /// What is below a workspace.
@@ -133,7 +136,7 @@ impl Places {
             let denied = layout.write_denied.iter();
             missing.extend(denied.filter(|path| !path.exists()).cloned());
             let root = self.workspace.clone();
-            missing.extend(PROJECT_FILES.map(|name| root.join(name)));
+            missing.extend(project_files().map(|name| root.join(name)));
             missing.retain(|path| {
                 path.symlink_metadata().is_err() && view.nearest(path) == Some(Kind::Open)
             });
@@ -257,7 +260,7 @@ impl Below {
                     if name != FETCHED {
                         folders.push_back(path);
                     }
-                } else if PROJECT_FILES.iter().any(|file| path.ends_with(file)) {
+                } else if project_files().any(|file| path.ends_with(file)) {
                     found.project_files.push(path);
                 }
             }
@@ -275,7 +278,7 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
         return;
     }
     view.set(git, Kind::Open);
-    for name in STEERS {
+    for name in GIT_STEERS {
         view.set(&git.join(name), Kind::Fixed);
         // A folder that only ends like one has none of these, and needs none.
         if git.join("HEAD").exists() {
@@ -286,9 +289,24 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
     view.set(&worktrees, Kind::Fixed);
     for name in names_in(&worktrees) {
         let entry = worktrees.join(name);
+        // Its files come and go, and bubblewrap starts nothing once one is gone that it is to
+        // mount. Without a place of its own it can only be read, like the folder above it.
+        let Some(is_locked) = lasting_lock(&entry) else {
+            continue;
+        };
+        // The same for a worktree whose files are not the command's to write, such as one of
+        // an agent.
+        let folder = worktree_of(&entry);
+        if folder.is_none_or(|folder| view.nearest(&folder) != Some(Kind::Open)) {
+            continue;
+        }
         view.set(&entry, Kind::Open);
-        for name in WORKTREE_STEERS {
-            view.set(&entry.join(name), Kind::Fixed);
+        for name in GIT_STEERS.into_iter().chain(WORKTREE_POINTERS) {
+            // One made since is as likely to go away again.
+            if name != LOCK || is_locked {
+                view.set(&entry.join(name), Kind::Fixed);
+            }
+            missing.push(entry.join(name));
         }
     }
     // A submodule can have a path for a name, and submodules of its own.
@@ -303,6 +321,41 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
             }
         }
     }
+}
+
+/// The folder of the linked worktree that `entry` is for.
+fn worktree_of(entry: &Path) -> Option<PathBuf> {
+    let pointer = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+    // Git can write it relative to the entry.
+    let pointer = normalized(&entry.join(pointer.trim_end_matches('\n')));
+    pointer.parent().map(Path::to_path_buf)
+}
+
+/// Whether the linked worktree of `entry` has a lock that stays, or `None` when git or Servo may
+/// be making or removing the worktree.
+fn lasting_lock(entry: &Path) -> Option<bool> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    // Git writes this one right after the lock.
+    entry.join("gitdir").symlink_metadata().ok()?;
+    let lock = entry.join(LOCK);
+    let Ok(found) = lock.symlink_metadata() else {
+        return Some(false);
+    };
+    let age = found.modified().ok().and_then(|made| made.elapsed().ok());
+    if age.is_some_and(|age| age < LASTING) {
+        return None;
+    }
+    // A command can have put anything there, and a pipe would never answer.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(lock);
+    let mut said = Vec::new();
+    let is_read = file.is_ok_and(|file| file.take(64).read_to_end(&mut said).is_ok());
+    let is_mark = [b"initializing", WORKTREE_MARK.as_bytes()].contains(&said.trim_ascii());
+    (!is_read || !is_mark).then_some(true)
 }
 
 /// Call `with` for `path`, or for each file below it, until it says to stop. Links are not

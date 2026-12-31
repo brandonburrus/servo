@@ -44,7 +44,10 @@ impl TurnStartHook for Own {
     async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
         let track = self.hub.track(ctx, &self.around);
         track.on_branch(ctx.cwd());
-        track.state().turn = Some(input.turn);
+        let mut state = track.state();
+        state.turn = Some(input.turn);
+        state.owners = std::mem::take(&mut state.wrote);
+        drop(state);
         Ok(TurnStartAnswer::Continue)
     }
 }
@@ -64,6 +67,7 @@ impl ToolAfterHook for Own {
     async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
         let track = self.hub.track(ctx, &self.around);
         track.on_branch(ctx.cwd());
+        track.printed(&input.output.text);
         track.say_posted();
         let patch = track.mention().map(|says| {
             let text = input.output.text.trim_end_matches('\n');
@@ -84,12 +88,15 @@ impl UserMessageHook for Own {
         if input.from.is_some() {
             return Ok(UserMessageAnswer::unchanged());
         }
-        let Some(facts) = self.hub.track(ctx, &self.around).tell() else {
+        let track = self.hub.track(ctx, &self.around);
+        track.wrote();
+        let Some((text, facts)) = track.tell() else {
             return Ok(UserMessageAnswer::unchanged());
         };
-        Ok(UserMessageAnswer::Continue {
-            patch: Some(UserMessagePatch::new(input.input).with_note(Some(facts))),
-        })
+        let patch = UserMessagePatch::new(input.input)
+            .with_note(Some(text))
+            .when_told(move || track.told(&facts));
+        Ok(UserMessageAnswer::Continue { patch: Some(patch) })
     }
 }
 
@@ -120,8 +127,11 @@ impl Below {
 
 #[async_trait]
 impl ToolAfterHook for Below {
-    async fn call(&self, _input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
+    async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
         self.on_branch(ctx);
+        if let Some(track) = self.0.known() {
+            track.printed(&input.output.text);
+        }
         Ok(ToolAfterAnswer::Continue { patch: None })
     }
 }

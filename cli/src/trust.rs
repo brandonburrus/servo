@@ -5,8 +5,8 @@
 
 use servo_agent_sdk::json::sorted;
 use std::collections::BTreeMap;
-use std::io::{self, Write};
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::thread;
 
 use servo_agent_core::{
@@ -14,11 +14,14 @@ use servo_agent_core::{
     ProjectTrustGate, ProjectWalk, Sources, Standing, TrustDenyBehavior, TrustError, TrustStore,
     are_default_dirs, in_repository, load_prompt_config_report, project_config_files,
 };
+use servo_agent_plugin_skills::COMMANDS_FOLDER;
+use servo_agent_plugin_worktree::git::include::INCLUDE_FILE;
 use servo_agent_sdk::protocol::rpc::TrustNeed;
-use servo_agent_sdk::{PROJECT_MCP_FILE, StartupQuestion, Warning};
+use servo_agent_sdk::{CURSOR_MCP_FILE, PROJECT_MCP_FILE, StartupQuestion, Warning};
 
 use crate::app;
 use crate::args::{Fail, TrustArgs};
+use crate::out::{Out, unwritten as write_error};
 use crate::style;
 use crate::table::{Gives, column};
 
@@ -59,14 +62,14 @@ impl Question {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        // Trust doesn't cover what is in it, since the owner approves each server, but without
-        // trust none is offered.
-        let servers = self.sources.cwd.join(PROJECT_MCP_FILE);
-        if servers.is_file()
-            && let Ok(servers) = servers.strip_prefix(root)
-        {
-            files.push(servers.to_string_lossy().into_owned());
-        }
+        // Trust doesn't cover what is in these. The owner approves each server and sends each
+        // command, but without trust there are none of them.
+        let servers = server_files(&self.sources.cwd);
+        files.extend(servers.filter_map(|file| {
+            let file = file.strip_prefix(root).ok()?;
+            Some(file.to_string_lossy().into_owned())
+        }));
+        files.extend(unlocked(root).map(str::to_owned));
         TrustNeed::new(root.to_path_buf(), self.content.digest().as_str())
             .with_why(self.why.clone())
             .with_files(files)
@@ -136,11 +139,29 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
     Ok(inspect(sources)?.question)
 }
 
+/// The files of other tools with MCP servers that the project at `cwd` has.
+fn server_files(cwd: &Path) -> impl Iterator<Item = PathBuf> {
+    let files = [PROJECT_MCP_FILE, CURSOR_MCP_FILE].map(|name| cwd.join(name));
+    files.into_iter().filter(|file| file.is_file())
+}
+
+/// What only does something in a trusted project at `root`, beside its servers and what trust
+/// covers.
+fn unlocked(root: &Path) -> impl Iterator<Item = &'static str> {
+    let names = [COMMANDS_FOLDER, INCLUDE_FILE];
+    names
+        .into_iter()
+        .filter(move |name| root.join(name).exists())
+}
+
+/// Whether trust in the project at `root` does something that its content does not show.
+pub(crate) fn has_uncovered(root: &Path) -> bool {
+    server_files(root).next().is_some() || unlocked(root).next().is_some()
+}
+
 /// Whether the project at `cwd` has anything that needs the owner's trust.
 pub(crate) fn asks_about(cwd: &Path) -> bool {
-    in_repository(cwd)
-        || !project_config_files(cwd).is_empty()
-        || cwd.join(PROJECT_MCP_FILE).is_file()
+    in_repository(cwd) || !project_config_files(cwd).is_empty() || has_uncovered(cwd)
 }
 
 pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
@@ -164,6 +185,7 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
             };
             let reason = why.as_deref().map(briefly);
             let why = because(reason.as_deref());
+            let copies = copies(root);
             Ok(Inspection {
                 question: Some(Question {
                     sources: sources.clone(),
@@ -171,7 +193,7 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                     why: reason,
                     keys: Vec::new(),
                     ask: StartupQuestion::new(
-                        format!("Project {root} is not trusted{why}."),
+                        format!("Project {root} is not trusted{why}.{copies}"),
                         "Trust this project?",
                         choices(setup.trust.deny_behavior),
                     ),
@@ -185,6 +207,7 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                 return Err(app::fail_from(error));
             };
             let root = gate.root().clone();
+            let copies = copies(&root);
             let review = reviewed.review().map_err(trust_fail)?;
             let keys = gate.named_keys();
             let reason = gate.why().map(briefly);
@@ -204,7 +227,9 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                     ask: StartupQuestion::new(
                         // The keys come first: the box cuts from the end, and the reason
                         // can run long with what the repository called its files.
-                        format!("This config sets {keys}. Project {root} is not trusted{why}."),
+                        format!(
+                            "This config sets {keys}. Project {root} is not trusted{why}.{copies}"
+                        ),
                         "Trust this project and load its config?",
                         choices(setup.trust.deny_behavior),
                     ),
@@ -213,6 +238,14 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                 loaded: read_under(&reviewed, ProjectConfigPolicy::IgnoreUntrusted)?,
             })
         }
+    }
+}
+
+/// What the question says of a project that has files copied that can be secrets.
+fn copies(root: &ProjectRoot) -> &'static str {
+    match root.as_path().join(INCLUDE_FILE).is_file() {
+        true => " Its .worktreeinclude copies files that git ignores to new worktrees.",
+        false => "",
     }
 }
 
@@ -299,14 +332,14 @@ fn decline(
 }
 
 pub(crate) fn run(args: TrustArgs) -> Result<u8, Fail> {
-    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let env = crate::app::process_env();
     let cwd = std::env::current_dir().map_err(|error| {
         Fail::new(
             format!("the current directory could not be read: {error}"),
             "run servo trust from an existing project directory",
         )
     })?;
-    let mut out = io::stdout().lock();
+    let mut out = Out::stdout();
     run_with(args, &cwd, &env, &mut out)
 }
 
@@ -495,13 +528,6 @@ fn because(why: Option<&str>) -> String {
 
 fn trust_fail(error: TrustError) -> Fail {
     Fail::new(error.problem(), error.hint())
-}
-
-fn write_error(error: io::Error) -> Fail {
-    Fail::new(
-        format!("the output could not be written: {error}"),
-        "redirect stdout to a file or pipe",
-    )
 }
 
 #[cfg(test)]

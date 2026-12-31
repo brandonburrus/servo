@@ -4,24 +4,26 @@
 //! A suggestion is kept as what it says and where it goes. The exact text is made anew from the
 //! files each time that it is shown, and it is written only when it is still the one shown.
 
-use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use servo_agent_sdk::helpers::files::Replace;
 use servo_agent_sdk::{
-    ConfigAdmin, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide, Memories,
-    MemoryChange, MemoryWhat, NoDraft, ProjectContext, RuleDraft, SessionHandle, StricterRule,
+    ConfigAdmin, ConfigDraft, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide,
+    McpSources, Memories, MemoryChange, MemoryWhat, NoDraft, ProjectContext, SessionHandle,
+    StricterRule,
 };
 
+use crate::always;
+use crate::by_hand;
 use crate::entries;
-use crate::files;
+use crate::files::{self, ByProject};
 use crate::kept::{Did, Kept, Outcome, Shown, now};
+use crate::outside;
 use crate::settings::Change as KindOf;
 use crate::upkeep;
 
@@ -33,6 +35,8 @@ pub(crate) const MOST: usize = 5;
 pub(crate) const LINE: usize = 600;
 /// The most bytes of context files that the call reads.
 pub(crate) const CONTEXT: usize = 48 * 1024;
+/// How many days a change to something outside the project waits.
+const OUTSIDE_DAYS: i64 = 14;
 /// The unchanged lines that are shown around a change.
 const AROUND: usize = 2;
 
@@ -52,6 +56,89 @@ pub(crate) enum Does {
     Remove { from: Stands, because: Because },
     /// Hold a command back.
     Rule { pattern: String, denies: bool },
+    /// Run a command at the end of each turn.
+    Hook { command: String },
+    /// Write a workflow, or change one.
+    Workflow(Flow),
+    /// Write an agent definition, or change one.
+    Agent(Helper),
+    /// Write a skill, or change one.
+    Skill(Skill),
+    /// Correct something outside the project.
+    Correct(Fix),
+}
+
+/// A correction of something that an MCP server gave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Fix {
+    /// Its name or number, such as `API-42`.
+    pub(crate) item: String,
+    /// The command of its server, such as `mcp-jira`.
+    pub(crate) command: String,
+    pub(crate) wrong: String,
+    pub(crate) right: String,
+}
+
+impl Fix {
+    /// Whether `other` is about the same item.
+    fn is_of(&self, other: &Self) -> bool {
+        self.command == other.command && self.item.eq_ignore_ascii_case(&other.item)
+    }
+
+    /// The item and where it is.
+    pub(crate) fn place(&self) -> String {
+        let server = self.command.strip_prefix("mcp-").unwrap_or(&self.command);
+        format!("{} in {server}", self.item)
+    }
+
+    /// The two lines as a change.
+    pub(crate) fn edit(&self) -> Edit {
+        Edit {
+            file: PathBuf::from(self.place()),
+            old: Some(format!("{}\n", self.wrong)),
+            new: format!("{}\n", self.right),
+        }
+    }
+}
+
+/// An agent definition that is suggested.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Helper {
+    pub(crate) name: String,
+    pub(crate) about: String,
+    pub(crate) text: String,
+    /// The text that it changes. `None` for a new one.
+    pub(crate) old: Option<String>,
+    /// Its file, from the top of the project.
+    pub(crate) file: PathBuf,
+    pub(crate) read_only: bool,
+}
+
+/// A skill that is suggested.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Skill {
+    pub(crate) name: String,
+    pub(crate) about: String,
+    pub(crate) text: String,
+    /// The text that it changes. `None` for a new one.
+    pub(crate) old: Option<String>,
+    /// Its `SKILL.md`, from the top of the project.
+    pub(crate) file: PathBuf,
+}
+
+/// A workflow that is suggested.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Flow {
+    pub(crate) name: String,
+    /// What it does, in one line.
+    pub(crate) about: String,
+    pub(crate) text: String,
+    /// The text that it changes. `None` for a new one.
+    pub(crate) old: Option<String>,
+    /// Its steps, one line for each.
+    pub(crate) outline: Vec<String>,
+    /// What a run may use, in words.
+    pub(crate) limits: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +200,12 @@ pub(crate) struct Suggestion {
     pub(crate) rank: u8,
     #[serde(default)]
     pub(crate) state: State,
+    /// When the owner accepted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decided: Option<i64>,
+    /// The last time that they had to say it again after that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) repeated: Option<Repeated>,
     /// Whether the owner heard that it waits.
     #[serde(default)]
     pub(crate) told: bool,
@@ -124,6 +217,15 @@ pub(crate) struct Suggestion {
     pub(crate) note: Option<String>,
 }
 
+/// A time that an accepted change did not help.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Repeated {
+    /// When, in seconds since the epoch.
+    pub(crate) on: i64,
+    /// What the owner typed.
+    pub(crate) said: Vec<String>,
+}
+
 /// What a suggestion that does `does` is called in a list.
 pub(crate) fn says(does: &Does) -> String {
     match does {
@@ -133,6 +235,25 @@ pub(crate) fn says(does: &Does) -> String {
             true => format!("Never run {pattern}"),
             false => format!("Ask before {pattern}"),
         },
+        Does::Hook { command } => format!("Run {command} at the end of each turn"),
+        Does::Workflow(flow) => flow.name.clone(),
+        Does::Agent(helper) => helper.name.clone(),
+        Does::Skill(skill) => skill.name.clone(),
+        Does::Correct(fix) => format!("Update {}?", fix.item),
+    }
+}
+
+/// What a suggestion that did `does` said, when it says something else now.
+pub(crate) fn said_before(does: &Does) -> String {
+    match does {
+        Does::Workflow(flow) => format!("{}, with the steps {}", flow.name, {
+            let steps: Vec<&str> = flow.outline.iter().map(|step| step.trim()).collect();
+            steps.join("; ")
+        }),
+        Does::Agent(helper) => helper.text.clone(),
+        Does::Skill(skill) => skill.text.clone(),
+        Does::Correct(fix) => fix.right.clone(),
+        _ => says(does),
     }
 }
 
@@ -142,10 +263,21 @@ impl Suggestion {
         says(&self.does)
     }
 
+    /// Whether it waited so long that what it is about has likely changed since.
+    pub(crate) fn is_old(&self) -> bool {
+        let waits = self.state == State::Waits && matches!(self.does, Does::Correct(_));
+        waits && now() - self.at > OUTSIDE_DAYS * 24 * 60 * 60
+    }
+
     pub(crate) fn kind(&self) -> KindOf {
         match self.does {
             Does::Line { .. } | Does::Remove { .. } => KindOf::ContextFiles,
             Does::Rule { .. } => KindOf::Permissions,
+            Does::Hook { .. } => KindOf::Hooks,
+            Does::Workflow(_) => KindOf::Workflows,
+            Does::Agent(_) => KindOf::Agents,
+            Does::Skill(_) => KindOf::Skills,
+            Does::Correct(_) => KindOf::Outside,
         }
     }
 }
@@ -158,40 +290,28 @@ pub(crate) struct Offered {
     pub(crate) from: Shown,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct All {
-    projects: BTreeMap<String, Vec<Suggestion>>,
-}
+type All = ByProject<Suggestion>;
 
 impl Kept {
     /// The suggestions for `project`, the first that were made first.
-    pub(crate) fn suggestions(&self, project: &str) -> Vec<Suggestion> {
-        let mut all: All = files::read(&self.folder().join(FILE)).unwrap_or_default();
-        all.projects.remove(project).unwrap_or_default()
+    pub(crate) fn suggestions(&self, project: &str) -> io::Result<Vec<Suggestion>> {
+        let all: Option<All> = files::read(&self.folder().join(FILE))?;
+        Ok(all.unwrap_or_default().of(project))
     }
 
     /// Change the suggestions for `project`, one process at a time.
-    pub(crate) fn change_suggestions<T>(
+    pub(crate) async fn change_suggestions<T>(
         &self,
         project: &str,
-        change: impl FnOnce(&mut Vec<Suggestion>) -> T,
+        change: impl FnOnce(&mut Vec<Suggestion>) -> T + Send,
     ) -> io::Result<T> {
         let folder = self.folder();
         files::private_dir(&folder)?;
         // Whoever has it only writes one small file.
-        let mut tries = 0;
-        let _held = loop {
-            match files::lock(&folder.join(LOCK))? {
-                Some(lock) => break lock,
-                None if tries == 100 => return Err(io::ErrorKind::TimedOut.into()),
-                None => tries += 1,
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
+        let _held = files::lock_soon(&folder.join(LOCK)).await?;
         let file = folder.join(FILE);
-        let mut all: All = files::read(&file).unwrap_or_default();
-        let done = change(all.projects.entry(project.to_owned()).or_default());
+        let mut all: All = files::read(&file)?.unwrap_or_default();
+        let done = all.change(project, change);
         files::write(&file, &all)?;
         Ok(done)
     }
@@ -213,11 +333,20 @@ pub(crate) fn with_known(memories: &Memories, there: &[Suggestion]) -> Memories 
         .iter()
         .filter(|one| !matches!(one.does, Does::Remove { .. }));
     for one in lessons {
+        let says = match &one.does {
+            Does::Workflow(flow) => format!("A workflow {}: {}", flow.name, flow.about),
+            Does::Agent(helper) => {
+                format!("An agent definition {}: {}", helper.name, helper.about)
+            }
+            Does::Skill(skill) => format!("A skill {}: {}", skill.name, skill.about),
+            Does::Correct(fix) => format!("An update of {}: {}", fix.place(), fix.right),
+            _ => one.says(),
+        };
         let about = match (&one.note, one.state) {
             (Some(note), State::Declined) => {
-                format!("{} (why, as a model noted it: {note})", one.says())
+                format!("{says} (why, as a model noted it: {note})")
             }
-            _ => one.says(),
+            _ => says,
         };
         let what = MemoryWhat::Save {
             about,
@@ -486,7 +615,9 @@ pub(crate) struct Edit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Draft {
     Files(Vec<Edit>),
-    Rule(RuleDraft),
+    Config(ConfigDraft),
+    /// A session makes the change, which is outside the project.
+    Session(Edit),
     /// It holds already.
     There,
     /// Nothing can be, and why.
@@ -497,11 +628,12 @@ impl Draft {
     pub(crate) fn edits(&self) -> Vec<Edit> {
         match self {
             Self::Files(edits) => edits.clone(),
-            Self::Rule(rule) => vec![Edit {
+            Self::Config(rule) => vec![Edit {
                 file: rule.file.clone(),
                 old: rule.old.clone(),
                 new: rule.new.clone(),
             }],
+            Self::Session(edit) => vec![edit.clone()],
             Self::There | Self::Not(_) => Vec::new(),
         }
     }
@@ -530,11 +662,63 @@ pub(crate) fn edits(project: &Project, does: &Does) -> Result<Option<Vec<Edit>>,
 
 const NO_PLACE: &str = "No file of the project can take it.";
 
+/// The file of `flow` as it would be. `None` when it says that already, or why it cannot be
+/// written.
+fn flow_edit(root: &Path, flow: &Flow) -> Result<Option<Edit>, String> {
+    let there = by_hand::there(root, flow).map_err(|error| error.to_string())?;
+    if there.as_ref() == Some(&flow.text) {
+        return Ok(None);
+    }
+    if there != flow.old {
+        let name = &flow.name;
+        return Err(match flow.old {
+            None => format!("There is a workflow called {name} by now."),
+            Some(_) => format!("The workflow {name} was changed or removed since."),
+        });
+    }
+    Ok(Some(Edit {
+        file: root.join(by_hand::file_of(&flow.name)),
+        old: there,
+        new: flow.text.clone(),
+    }))
+}
+
+/// The one file that `does` writes whole, as [`flow_edit`] says it. `None` as well for one that
+/// writes no such file.
+pub(crate) fn file_edit(root: &Path, does: &Does) -> Result<Option<Edit>, String> {
+    let (path, text, old) = match does {
+        Does::Workflow(flow) => return flow_edit(root, flow),
+        Does::Agent(helper) => (&helper.file, &helper.text, &helper.old),
+        Does::Skill(skill) => (&skill.file, &skill.text, &skill.old),
+        _ => return Ok(None),
+    };
+    let file = root.join(path);
+    let there = now_at(&file).map_err(|error| error.to_string())?;
+    if there.as_ref() == Some(text) {
+        return Ok(None);
+    }
+    if there != *old {
+        let path = path.display();
+        return Err(match old {
+            None => format!("There is a file {path} by now."),
+            Some(_) => format!("{path} was changed or removed since."),
+        });
+    }
+    Ok(Some(Edit {
+        file,
+        old: there,
+        new: text.clone(),
+    }))
+}
+
 /// What makes the changes.
 #[derive(Clone)]
 pub(crate) struct Maker {
+    /// The top of the checkout.
+    pub(crate) root: Option<PathBuf>,
     pub(crate) project: Option<Project>,
     pub(crate) config: Option<Arc<dyn ConfigAdmin>>,
+    pub(crate) servers: Option<Arc<dyn McpSources>>,
     pub(crate) session: Arc<dyn SessionHandle>,
 }
 
@@ -554,13 +738,51 @@ impl Maker {
                     Err(_) => Draft::Not(NO_PLACE.to_owned()),
                 }
             }
+            Does::Workflow(_) | Does::Agent(_) | Does::Skill(_) => {
+                let Some(root) = self.root.clone() else {
+                    return Draft::Not("There is no project here.".to_owned());
+                };
+                let does = does.clone();
+                let edit = tokio::task::spawn_blocking(move || file_edit(&root, &does));
+                match edit.await {
+                    Ok(Ok(Some(edit))) => Draft::Files(vec![edit]),
+                    Ok(Ok(None)) => Draft::There,
+                    Ok(Err(why)) => Draft::Not(why),
+                    Err(_) => Draft::Not(NO_PLACE.to_owned()),
+                }
+            }
+            Does::Correct(fix) => {
+                let Some(servers) = self.servers.clone() else {
+                    return Draft::Not("MCP servers are off here.".to_owned());
+                };
+                let find = tokio::task::spawn_blocking(move || servers.find());
+                let there = find.await.unwrap_or_default();
+                match outside::can_change(&there, &fix.command) {
+                    Ok(()) => Draft::Session(fix.edit()),
+                    Err(why) => Draft::Not(why),
+                }
+            }
             Does::Rule { pattern, denies } => {
                 let rule = StricterRule::new(pattern, *denies);
                 let Some(config) = &self.config else {
                     return Draft::Not("The project's config cannot be written here.".to_owned());
                 };
                 match config.draft_project_rule(&self.session, &rule).await {
-                    Ok(Some(draft)) => Draft::Rule(draft),
+                    Ok(Some(draft)) => Draft::Config(draft),
+                    Ok(None) => Draft::There,
+                    Err(error) => Draft::Not(error.to_string()),
+                }
+            }
+            Does::Hook { command } => {
+                let hook = match always::hook_of(command) {
+                    Ok(hook) => hook,
+                    Err(why) => return Draft::Not(why),
+                };
+                let Some(config) = &self.config else {
+                    return Draft::Not("The project's config cannot be written here.".to_owned());
+                };
+                match config.draft_project_hook(&self.session, &hook).await {
+                    Ok(Some(draft)) => Draft::Config(draft),
                     Ok(None) => Draft::There,
                     Err(error) => Draft::Not(error.to_string()),
                 }
@@ -574,15 +796,30 @@ impl Maker {
             return Ok(false);
         }
         match (does, draft) {
-            (Does::Rule { pattern, denies }, Draft::Rule(rule)) => {
+            (Does::Rule { pattern, denies }, Draft::Config(rule)) => {
                 let config = self.config.as_ref().ok_or("there is no config to write")?;
                 let wants = StricterRule::new(pattern, *denies);
                 let done = config.add_project_rule(&self.session, &wants, rule).await;
                 done.map_err(|error| error.to_string())
             }
+            (Does::Hook { command }, Draft::Config(draft)) => {
+                let config = self.config.as_ref().ok_or("there is no config to write")?;
+                let hook = always::hook_of(command)?;
+                let done = config.add_project_hook(&self.session, &hook, draft).await;
+                done.map_err(|error| error.to_string())
+            }
+            // The project stays trusted with it, which only the host can do.
+            (Does::Agent(_) | Does::Skill(_), Draft::Files(edits)) => {
+                let config = self.config.as_ref().ok_or("there is no config to write")?;
+                let [edit] = edits.as_slice() else {
+                    return Ok(false);
+                };
+                let old = edit.old.as_deref();
+                let done = config.write_project_part(&self.session, &edit.file, old, &edit.new);
+                done.await.map_err(|error| error.to_string())
+            }
             (_, Draft::Files(edits)) => {
-                let root = self.project.as_ref().map(|project| project.root.clone());
-                let root = root.ok_or("there is no project here")?;
+                let root = self.root.clone().ok_or("there is no project here")?;
                 let edits = edits.clone();
                 let done = tokio::task::spawn_blocking(move || write_all(&root, &edits));
                 match done.await {
@@ -638,8 +875,13 @@ fn write_all(root: &Path, edits: &[Edit]) -> io::Result<bool> {
             return Ok(false);
         }
     }
-    for edit in edits {
-        write_one(edit)?;
+    for (at, edit) in edits.iter().enumerate() {
+        if let Err(error) = write_one(edit) {
+            for done in edits[..at].iter().rev() {
+                take_back(done);
+            }
+            return Err(error);
+        }
     }
     Ok(true)
 }
@@ -648,27 +890,23 @@ fn write_all(root: &Path, edits: &[Edit]) -> io::Result<bool> {
 fn write_one(edit: &Edit) -> io::Result<()> {
     let folder = edit.file.parent().unwrap_or(Path::new("/"));
     fs::create_dir_all(folder)?;
-    let temporary = folder.join(format!(".servo-reflection.{}.tmp", std::process::id()));
-    let mode = fs::metadata(&edit.file)
-        .ok()
-        .map(|it| it.permissions().mode());
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o666)
-        .open(&temporary)
-        .and_then(|mut file| {
-            file.write_all(edit.new.as_bytes())?;
-            if let Some(mode) = mode {
-                file.set_permissions(fs::Permissions::from_mode(mode))?;
-            }
-            file.sync_all()?;
-            fs::rename(&temporary, &edit.file)
-        });
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
+    let new = Replace::new(&edit.file).keeping_mode();
+    new.write(edit.new.as_bytes())
+}
+
+/// Undo `edit`, because one that belongs to it could not be made. What somebody wrote there
+/// since stays.
+fn take_back(edit: &Edit) {
+    if now_at(&edit.file).ok().flatten().as_ref() != Some(&edit.new) {
+        return;
     }
-    written
+    let _ = match &edit.old {
+        Some(old) => {
+            let was = Replace::new(&edit.file).keeping_mode();
+            was.write(old.as_bytes())
+        }
+        None => fs::remove_file(&edit.file),
+    };
 }
 
 /// How `edit` differs, with a few lines around it.
@@ -740,11 +978,17 @@ pub(crate) fn new(session: &str, at: usize, does: Does, from: &Shown) -> Suggest
         at: made,
         does,
         rank: match from {
-            Shown::Said(_) => 0,
+            Shown::Said(_) | Shown::Again { .. } => 0,
             Shown::Ran { .. } => 1,
-            Shown::Reply(_) => 2,
+            Shown::Reply(_)
+            | Shown::Directed { .. }
+            | Shown::Asked { .. }
+            | Shown::Job { .. }
+            | Shown::Agreed { .. } => 2,
         },
         state: State::Waits,
+        decided: None,
+        repeated: None,
         told: false,
         before: None,
         note: None,
@@ -761,6 +1005,8 @@ pub(crate) fn of_files(at: usize, does: Does) -> Suggestion {
         does,
         rank: 3,
         state: State::Waits,
+        decided: None,
+        repeated: None,
         told: false,
         before: None,
         note: None,
@@ -769,6 +1015,15 @@ pub(crate) fn of_files(at: usize, does: Does) -> Suggestion {
 
 /// Put `suggestion` with those that are `there`, or say why not.
 pub(crate) fn put(there: &mut Vec<Suggestion>, suggestion: Suggestion) -> Result<(), &'static str> {
+    if let Does::Correct(new) = &suggestion.does {
+        // An item has one suggestion, and what the owner said last is what holds.
+        there.retain(|one| match &one.does {
+            Does::Correct(old) if one.state == State::Waits => {
+                !old.is_of(new) || old.right == new.right && !one.is_old()
+            }
+            _ => true,
+        });
+    }
     match standing(there, &suggestion.does, None) {
         Some(State::Declined) => Err("you declined it before"),
         Some(_) => Err("it is suggested already"),
@@ -783,6 +1038,11 @@ pub(crate) fn put(there: &mut Vec<Suggestion>, suggestion: Suggestion) -> Result
 fn key(does: &Does) -> String {
     match does {
         Does::Remove { from, .. } => format!("{} {}", from.path, plain(&says(does))),
+        // Another line can have the same words.
+        Does::Workflow(flow) => format!("workflow: {}", flow.name),
+        Does::Agent(helper) => format!("agent: {}", helper.name),
+        Does::Skill(skill) => format!("skill: {}", skill.name),
+        Does::Correct(fix) => format!("outside: {} {}", fix.place(), plain(&fix.right)),
         _ => plain(&says(does)),
     }
 }

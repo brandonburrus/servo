@@ -1,16 +1,19 @@
-//! Rule files: Cursor-style `*.mdc` and Copilot-style `*.instructions.md`.
+//! Rule files: Cursor-style `*.mdc`, Copilot-style `*.instructions.md`, and the `*.md` of
+//! Claude Code.
 //!
-//! Both are markdown with a small front matter block deciding when the rule
+//! All are markdown with a small front matter block deciding when the rule
 //! applies. The front matter is a handful of `key: value` lines, so it is read by
 //! hand rather than by pulling in a YAML parser for three keys.
 
-use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
 use globset::{Glob, GlobBuilder, GlobMatcher};
 
 use crate::files;
+use crate::gate::Gate;
 
 /// Directory entries one rule directory may contribute before the walk stops.
 const WALK_LIMIT: usize = 5_000;
@@ -25,6 +28,8 @@ pub(crate) enum Kind {
     Cursor,
     /// `*.instructions.md` with `applyTo`.
     Copilot,
+    /// `*.md` with `paths`. One without it always applies.
+    Claude,
 }
 
 impl Kind {
@@ -32,6 +37,7 @@ impl Kind {
         match self {
             Self::Cursor => name.ends_with(".mdc"),
             Self::Copilot => name.ends_with(".instructions.md"),
+            Self::Claude => name.ends_with(".md"),
         }
     }
 }
@@ -84,7 +90,8 @@ pub(crate) struct Problem {
 /// A directory that does not exist contributes nothing: a repository with no
 /// rules is the usual case, not a mistake. A file that cannot be parsed is
 /// reported instead of failing the load, so one bad rule cannot hide the others.
-pub(crate) fn load(root: &Path, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<Problem>) {
+pub(crate) fn load(gate: &Gate<'_>, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<Problem>) {
+    let root = gate.root;
     let mut found = Vec::new();
     for dir in dirs {
         walk(root, &root.join(dir), kind, &mut found);
@@ -93,26 +100,37 @@ pub(crate) fn load(root: &Path, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<
     found.dedup();
     let mut rules = Vec::new();
     let mut problems = Vec::new();
-    for file in found {
-        let path = file
+    for target in gate.own(found) {
+        let path = target
+            .path
             .strip_prefix(root)
-            .unwrap_or(&file)
+            .unwrap_or(&target.path)
             .to_string_lossy()
             .replace('\\', "/");
-        match files::read_prefix(&file, RULE_READ_LIMIT) {
+        let read = gate
+            .open(&target)
+            .and_then(|file| files::read_prefix(file, RULE_READ_LIMIT));
+        match read {
             None => problems.push(Problem {
                 path,
                 reason: "not readable text".to_owned(),
             }),
             Some((text, total, lines)) => match parse(&text, kind) {
                 Ok((mode, body, front)) => {
-                    let front_lines = text[..front.min(text.len())].lines().count() as u64;
+                    // Of a file that was read whole, what is shown is the body alone, without
+                    // the blank lines around it.
+                    let (body_total, body_lines) = if total == text.len() as u64 {
+                        (body.len() as u64, files::lines_of(body.as_bytes()))
+                    } else {
+                        let front_lines = files::lines_of(&text.as_bytes()[..front]);
+                        (total - front as u64, lines.saturating_sub(front_lines))
+                    };
                     rules.push(Rule {
                         path,
                         mode,
                         body,
-                        body_total: total.saturating_sub(front as u64),
-                        body_lines: lines.saturating_sub(front_lines),
+                        body_total,
+                        body_lines,
                     });
                 }
                 Err(reason) => problems.push(Problem { path, reason }),
@@ -122,7 +140,48 @@ pub(crate) fn load(root: &Path, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<
     (rules, problems)
 }
 
-/// Rule files under `dir`, skipping anything a link sends outside `root`.
+/// `rules` with one of each text that two tools have a rule for.
+///
+/// One that always applies wins over the others, since the text is in the prompt then. The
+/// first of those that are for some files gets the patterns of the rest.
+pub(crate) fn without_copies(rules: Vec<Rule>) -> Vec<Rule> {
+    // Of a longer one, only a part was read that can be the same.
+    let is_whole = |rule: &Rule| rule.body_total <= RULE_READ_LIMIT as u64;
+    let always: HashSet<String> = rules
+        .iter()
+        .filter(|rule| matches!(rule.mode, Mode::Always) && is_whole(rule))
+        .map(|rule| rule.body.clone())
+        .collect();
+    let mut kept: Vec<Rule> = Vec::new();
+    let mut first: HashMap<(bool, String), usize> = HashMap::new();
+    for rule in rules {
+        let is_always = matches!(rule.mode, Mode::Always);
+        let can_be_one = is_always || matches!(rule.mode, Mode::Glob(_));
+        if !can_be_one || !is_whole(&rule) {
+            kept.push(rule);
+            continue;
+        }
+        if !is_always && always.contains(&rule.body) {
+            continue;
+        }
+        match first.entry((is_always, rule.body.clone())) {
+            Entry::Vacant(place) => {
+                place.insert(kept.len());
+                kept.push(rule);
+            }
+            Entry::Occupied(place) => {
+                if let (Mode::Glob(all), Mode::Glob(more)) =
+                    (&mut kept[*place.get()].mode, rule.mode)
+                {
+                    all.extend(more);
+                }
+            }
+        }
+    }
+    kept
+}
+
+/// Rule files under `dir`, unless a link sends that outside `root`.
 fn walk(root: &Path, dir: &Path, kind: Kind, out: &mut Vec<std::path::PathBuf>) {
     if !files::contained(root, dir) {
         return;
@@ -144,10 +203,7 @@ fn walk(root: &Path, dir: &Path, kind: Kind, out: &mut Vec<std::path::PathBuf>) 
             let path = entry.path();
             if file_type.is_dir() {
                 stack.push(path);
-            } else if kind.owns(&entry.file_name().to_string_lossy())
-                && path.is_file()
-                && files::contained(root, &path)
-            {
+            } else if kind.owns(&entry.file_name().to_string_lossy()) && path.is_file() {
                 out.push(path);
             }
         }
@@ -162,6 +218,7 @@ fn parse(text: &str, kind: Kind) -> Result<(Mode, String, usize), String> {
     let mode = match kind {
         Kind::Cursor => cursor_mode(&fields)?,
         Kind::Copilot => copilot_mode(&fields)?,
+        Kind::Claude => claude_mode(&fields)?,
     };
     Ok((mode, body, front))
 }
@@ -210,6 +267,14 @@ fn copilot_mode(fields: &BTreeMap<String, Vec<String>>) -> Result<Mode, String> 
     Ok(Mode::Glob(compile(&apply)?))
 }
 
+fn claude_mode(fields: &BTreeMap<String, Vec<String>>) -> Result<Mode, String> {
+    let paths = patterns(fields.get("paths"));
+    if paths.is_empty() {
+        return Ok(Mode::Always);
+    }
+    Ok(Mode::Glob(compile(&paths)?))
+}
+
 /// Patterns from a value that is a list, a comma-separated string, or both.
 pub(crate) fn patterns(values: Option<&Vec<String>>) -> Vec<String> {
     values
@@ -247,13 +312,16 @@ fn split_commas(value: &str) -> Vec<String> {
 }
 
 /// Compile patterns the way the editors read them: `*` stays inside one path
-/// segment, and a pattern with no `/` matches at any depth (`*.tsx` is `**/*.tsx`).
+/// segment, and a pattern with no `/` matches at any depth (`*.tsx` is `**/*.tsx`). One that
+/// starts with a `/` starts at the root.
 fn compile(patterns: &[String]) -> Result<Vec<GlobMatcher>, String> {
     patterns
         .iter()
         .map(|pattern| {
             let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
-            let anchored = if pattern.contains('/') {
+            let anchored = if let Some(from_root) = pattern.strip_prefix('/') {
+                from_root.to_owned()
+            } else if pattern.contains('/') {
                 pattern.to_owned()
             } else {
                 format!("**/{pattern}")

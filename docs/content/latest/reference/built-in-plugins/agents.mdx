@@ -27,6 +27,7 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
 - An **Agents** section in [`/help`](/reference/slash-commands/#help-and-quit), with
   each definition's settings and instructions. It is left out when
   `agents.max_depth` is `0`.
+- The agents [`claude-code` and `codex`](#claude-code-and-codex), when those programs are installed.
 - A prompt block, `agents.definitions`, that lists each definition's name and
   description, cut to 60 words. It is left out when there are no definitions or
   the session has no `agent` command.
@@ -88,6 +89,7 @@ is `null`.
 | `activity` | What it is doing now. |
 | `read_only`, `enforced` | Whether it has no write access, and whether the sandbox holds it to that. |
 | `branch` | The branch of its worktree. |
+| `program` | For [Claude Code and Codex](#claude-code-and-codex), which program it is and what it used. |
 
 ## IDs and states
 
@@ -307,7 +309,7 @@ Read the diff first. Report only problems you can explain with a failing case.
 | `limits` | `requests`, `tokens`, and `cost` in US dollars. |
 
 Servo reads the Markdown files directly in `agents/` under `.servo`, `.agents`,
-`.claude`, `.gemini`, `.opencode`, `.github`, and `.copilot`: first in the project,
+`.claude`, `.gemini`, `.opencode`, `.github`, `.copilot`, and `.cursor`: first in the project,
 when it is trusted, and then in your home directory. The first file with a name
 wins, and a second one is reported with both paths. Files are read when a session
 starts and on `/reload`.
@@ -338,6 +340,70 @@ loaded is named on standard error by `agent start`, and in a warning by
 
 A tool list in such a file restricts nothing here, because it names another
 program's tools. Use `commands` and `read_only` to restrict an agent.
+
+## Claude Code and Codex
+
+`claude-code` and `codex` are agents without a definition file. Each is the program that the user installed, run with
+its own loop, tools, model, settings, and sign-in, and not a session of Servo.
+
+| | `claude-code` | `codex` |
+|---|---|---|
+| Program | The first `claude` in an absolute folder of `PATH` | The first `codex` there |
+| Oldest version | 2.1.358 | 0.180.0 |
+| Run as | `claude -p` with JSON over its input and output | `codex app-server` |
+| Open its conversation | `claude --resume <id>` | `codex resume <id>` |
+
+A definition of the same name wins. The model is told about one only when the user names it: with an `@` mention,
+`/agents start`, or `/handoff`.
+
+**Before the first start** in a project, the user is asked, whoever started it: in a worktree of its own, in this
+folder, or no. A yes is kept in `~/.servo/grants.json` for the project and the program. The start is refused in a project
+that is not trusted, where nobody can answer, when the program is too old or nobody is signed in to it, and in a run
+without a network.
+
+**After that**, only a line of the model's own can start one or message it. A script that the line runs cannot.
+
+What does not hold for these two:
+
+| | |
+|---|---|
+| Sandbox and network setting | They do not apply. The program can do what the user can. |
+| Permission entries | They apply only to what the program asks about. A `deny` entry answers such a question with a no. Otherwise the user can answer once, or no. |
+| `--read-only` | Refused, and so is a start from a read-only session. |
+| `--model`, `--effort`, `--fork` | Refused. The program uses its own settings, and starts without the conversation. |
+| `--max-requests`, `--max-tokens`, `--max-cost` | Refused. `agents.limits` and [budgets](/reference/built-in-plugins/budgeting/) do not count its work. |
+| `servo run --agent`, and steps of a [workflow](/docs/customize/workflows/) | Refused. |
+
+A project's own settings for the program, such as `.claude/settings.json` and `.codex/config.toml`, are left out, because
+the model could have written them. The project's `AGENTS.md` and `CLAUDE.md` are left out with them, and the program is told to
+read them first.
+
+It gets the usual variables of a login shell, such as `PATH` and `HOME`, and the proxy ones. API keys such as `ANTHROPIC_API_KEY`
+are held back, so that the work is not billed to a key. `servo run` is refused in its commands.
+
+Messages, stops, worktrees, and answers work as for every agent. When its plan has nothing left, it is `limited`, with the
+time the limit ends when the program says so. What it reported is kept beside the log of the session that started it, and
+`agent transcript` prints it. `agent list --json` has a `program` object for it, with its `name`, `version`, `on_plan`,
+`session_id`, `input_tokens`, and `output_tokens`.
+
+The [settings](#settings) of the two are user-only:
+
+```jsonc title="~/.servo/config.json"
+{
+  "agents": {
+    "programs": {
+      "claude-code": { "path": "/opt/claude/bin/claude" },
+      "codex": { "disabled": true }
+    }
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `path` | The first on `PATH` | An absolute path to the program. |
+| `disabled` | `false` | Whether it can be an agent at all. |
+| `env` | `[]` | Names of more variables that it gets, such as `ANTHROPIC_API_KEY`. |
 
 ## Mentions
 
@@ -398,9 +464,10 @@ conversation, `servo run`, and `servo session send`.
 | `caution_at` | `4` | Starting an agent prints a line about the added context and cost when it brings the agents running or queued to more than this many. |
 | `max_running` | `8` | How many agents of one session's tree work at once. The rest wait in order. One that waits for its own agents takes no place. |
 | `limits` | none | `requests`, `tokens`, and `cost` for every agent that has none of its own. |
-| `models` | none | Full model names for the short names in definitions. |
+| `models` | none | Full model names for the short names in definitions. User config only. |
 | `allow_unenforced_read_only` | `false` | Whether a read-only agent may start where nothing enforces it. User config only. |
-| `critic_model` | none | The `provider/model` that [`/critic`](/reference/slash-commands/critic/#choose-its-model) uses. The first `/critic` asks and sets it. [Experimental](/reference/configuration/config-json/#experimental), so it goes in `experimental.agents`. User config only. |
+| `critic_model` | none | The `provider/model` that [`/critic`](/reference/slash-commands/critic/#choose-its-model) uses. The first `/critic` asks and sets it. User config only. |
+| `programs` | none | `path`, `disabled`, and `env` for [`claude-code` and `codex`](#claude-code-and-codex). User config only. |
 | `global_dirs` | see above | Your own definition directories, in order: absolute paths, or paths starting with `~/`. Replaces the default list. User config only. |
 | `project_dirs` | see above | The project's, relative to its root. Each must be an `agents/` directory under one of the names above, anywhere in the project except `.git`, `worktrees`, and `.worktrees`, because [trust](/docs/customize/configuration-and-trust/) covers only those. Replaces the default list. |
 

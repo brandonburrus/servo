@@ -238,7 +238,7 @@ impl Far {
 
     /// Put `ready` on screen.
     async fn join(&self, ready: Ready) -> Result<(Arc<RemoteSession>, Opened)> {
-        let hello = Hello::new(ClientKind::Surface, SERVO_VERSION);
+        let hello = Hello::new(ClientKind::Surface, SERVO_VERSION).with_widgets(true);
         let connected = Client::over(ready.stream, hello).await?;
         let session = RemoteSession::join(connected).await?;
         self.open.remember(&session);
@@ -392,11 +392,6 @@ impl Sessions for Far {
 
     async fn fork(&self, _: ForkOpts) -> Result<Forked> {
         Err(self.not_here("its sessions cannot be forked"))
-    }
-
-    /// The session says which models it has.
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {

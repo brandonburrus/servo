@@ -7,8 +7,7 @@
 //! rename that plugin enable/disable uses, and a candidate is checked under that
 //! lock, so two edits that are each acceptable alone cannot combine unchecked.
 
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use jsonc_parser::cst::{
     CstContainerNode, CstInputValue, CstNode, CstObject, CstObjectProp, CstRootNode,
@@ -22,36 +21,37 @@ use super::keys;
 /// The user file as it stands: its text (`None` when there is no file), and the
 /// settings it parses to (an empty object when there is none).
 pub(super) fn read(path: &Path) -> Result<(Option<String>, Value), ConfigError> {
-    let text = read_text(path)?;
-    let value = match &text {
-        Some(text) => parse(path, text)?,
-        None => Value::Object(Map::new()),
-    };
+    let text = files::read_text(path)?;
+    let value = settings_of(path, text.as_deref())?;
     Ok((text, value))
 }
 
 /// Make every one of `edits` in one write, each a key and the value it is set to, or
-/// `None` to remove it, when `check` accepts the settings before and after.
+/// `None` to remove it, when `check` accepts the settings before and after. Edits that change
+/// no setting are checked too, and write nothing.
 pub(super) fn edit_keys_if<E: From<ConfigError>>(
     path: &Path,
     edits: &[(Vec<String>, Option<Value>)],
     check: impl FnOnce(&Value, &Value) -> Result<(), E>,
 ) -> Result<ConfigEdit, E> {
-    let target = target(path)?;
-    let _lock = files::lock_config(&target, None)?;
-    let (text, before) = read(path)?;
-    let mut text = text.unwrap_or_else(|| super::NEW_CONFIG_FILE.to_owned());
-    for (key, value) in edits {
-        text = edit_text(&text, key, value.as_ref())
-            .map_err(|(problem, hint)| ConfigError::file(path, problem, hint))?;
+    let mut check = Some(check);
+    let edit = files::locked_edit::<E>(
+        files::Place::of_user(path),
+        |text| edited(path, text, edits),
+        |replaced, write| {
+            let before = settings_of(path, replaced.old.as_deref())?;
+            let after = settings_of(path, replaced.new.as_deref())?;
+            check
+                .take()
+                .map_or(Ok(()), |check| check(&before, &after))?;
+            Ok(write()?)
+        },
+    )?;
+    if let Some(check) = check {
+        let (_, settings) = read(path)?;
+        check(&settings, &settings)?;
     }
-    let after = parse(path, &text)?;
-    check(&before, &after)?;
-    files::write_atomic(&target, &text)?;
-    Ok(ConfigEdit {
-        path: path.to_path_buf(),
-        changed: before != after,
-    })
+    Ok(edit)
 }
 
 /// Set `key` to `value` (`Some`) or remove it (`None`) in the user file at
@@ -65,23 +65,15 @@ pub(super) fn edit_key_if<E: From<ConfigError>>(
     value: Option<&Value>,
     check: impl FnOnce(&Value) -> Result<(), E>,
 ) -> Result<ConfigEdit, E> {
-    // Asked before locking so that an edit with nothing to do creates nothing,
-    // not even the lock file.
-    if candidate(path, key, value)?.is_none() {
-        return Ok(unchanged(path));
-    }
-    let target = target(path)?;
-    let _lock = files::lock_config(&target, None)?;
-    // Asked again under the lock: another process may have written since.
-    let Some((text, settings)) = candidate(path, key, value)? else {
-        return Ok(unchanged(path));
-    };
-    check(&settings)?;
-    files::write_atomic(&target, &text)?;
-    Ok(ConfigEdit {
-        path: path.to_path_buf(),
-        changed: true,
-    })
+    let edits = [(key.to_vec(), value.cloned())];
+    files::locked_edit::<E>(
+        files::Place::of_user(path),
+        |text| edited(path, text, &edits),
+        |replaced, write| {
+            check(&settings_of(path, replaced.new.as_deref())?)?;
+            Ok(write()?)
+        },
+    )
 }
 
 /// Replace the whole user file with `text`, as long as it still holds
@@ -96,96 +88,56 @@ pub(super) fn replace_if<E: From<ConfigError>>(
     source: &Path,
     check: impl FnOnce(&Value) -> Result<(), E>,
 ) -> Result<ConfigEdit, E> {
-    let settings = parse(source, text)?;
+    let settings = files::parse_settings(source, text)?;
     if expected == Some(text) {
-        return Ok(unchanged(path));
+        return Ok(ConfigEdit {
+            path: path.to_path_buf(),
+            changed: false,
+        });
     }
-    let target = target(path)?;
-    let _lock = files::lock_config(&target, None)?;
-    if read_text(path)?.as_deref() != expected {
-        return Err(ConfigError::file(
-            path,
-            "changed while it was being edited",
-            "edit it again, so your change is made to what the file holds now",
-        )
-        .into());
-    }
-    check(&settings)?;
-    files::write_atomic(&target, text)?;
-    Ok(ConfigEdit {
-        path: path.to_path_buf(),
-        changed: true,
-    })
+    files::locked_edit::<E>(
+        files::Place::of_user(path),
+        |there| match there == expected {
+            true => Ok(Some(Some(text.to_owned()))),
+            false => Err(ConfigError::file(
+                path,
+                "changed while it was being edited",
+                "edit it again, so your change is made to what the file holds now",
+            )),
+        },
+        |_, write| {
+            check(&settings)?;
+            Ok(write()?)
+        },
+    )
 }
 
-fn unchanged(path: &Path) -> ConfigEdit {
-    ConfigEdit {
-        path: path.to_path_buf(),
-        changed: false,
-    }
+/// The settings in `text` of the file at `path`, and none when there is no file.
+fn settings_of(path: &Path, text: Option<&str>) -> Result<Value, ConfigError> {
+    text.map_or_else(
+        || Ok(Value::Object(Map::new())),
+        |text| files::parse_settings(path, text),
+    )
 }
 
-/// The file a write to `path` replaces, following links so a config kept
-/// elsewhere stays linked.
-fn target(path: &Path) -> Result<PathBuf, ConfigError> {
-    files::link_target(path).map_err(|error| {
-        ConfigError::file(
-            path,
-            format!("could not be written: its link could not be followed: {error}"),
-            "check where the link points",
-        )
-    })
-}
-
-fn read_text(path: &Path) -> Result<Option<String>, ConfigError> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(ConfigError::file(
-            path,
-            format!("could not be read: {error}"),
-            "check the file's permissions",
-        )),
-    }
-}
-
-/// Parse settings text, which has to hold an object (or nothing at all).
-fn parse(source: &Path, text: &str) -> Result<Value, ConfigError> {
-    let parsed = files::parse_jsonc(text).map_err(|error| {
-        ConfigError::file(
-            source,
-            format!("is not valid JSONC: {error}"),
-            "fix the syntax at the line and column above",
-        )
-    })?;
-    let value = parsed.unwrap_or_else(|| Value::Object(Map::new()));
-    if !value.is_object() {
-        return Err(ConfigError::file(
-            source,
-            "must hold a JSON object at the top level",
-            "wrap the settings in { }",
-        ));
-    }
-    Ok(value)
-}
-
-/// The text and settings the edit produces, or `None` when it changes nothing.
-fn candidate(
+/// What `edits` make of `text`, or `None` when they change no setting.
+fn edited(
     path: &Path,
-    key: &[String],
-    value: Option<&Value>,
-) -> Result<Option<(String, Value)>, ConfigError> {
-    let (existing, before) = read(path)?;
-    if existing.is_none() && value.is_none() {
+    text: Option<&str>,
+    edits: &[(Vec<String>, Option<Value>)],
+) -> Result<Option<Option<String>>, ConfigError> {
+    let before = settings_of(path, text)?;
+    if text.is_none() && edits.iter().all(|(_, value)| value.is_none()) {
         return Ok(None);
     }
-    let text = existing.as_deref().unwrap_or(super::NEW_CONFIG_FILE);
-    let updated = edit_text(text, key, value)
-        .map_err(|(problem, hint)| ConfigError::file(path, problem, hint))?;
-    let after = parse(path, &updated)?;
+    let mut new = text.unwrap_or(super::NEW_CONFIG_FILE).to_owned();
+    for (key, value) in edits {
+        new = edit_text(&new, key, value.as_ref())
+            .map_err(|(problem, hint)| ConfigError::file(path, problem, hint))?;
+    }
     // Compared as settings rather than text: writing what the file already says
     // is no change, however the CST would have laid the value out.
-    Ok((after != before).then_some((updated, after)))
+    Ok((files::parse_settings(path, &new)? != before).then_some(Some(new)))
 }
 
 /// `text` with `key` set to `value`, or removed when `value` is `None`.
@@ -283,6 +235,37 @@ pub(crate) fn edit_text(
         out.push('\n');
     }
     Ok(if bom { format!("\u{feff}{out}") } else { out })
+}
+
+/// `text` with `value` at the end of the list that stands at `key`.
+pub(crate) fn add_to_list(
+    text: &str,
+    key: &[String],
+    value: &Value,
+) -> Result<String, (String, String)> {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let bom = &text[..text.len() - body.len()];
+    let missing = || {
+        let list = keys::display(key);
+        (
+            format!("holds no list {list}"),
+            format!("make {list} a list"),
+        )
+    };
+    let root = CstRootNode::parse(body, &files::strict_options())
+        .map_err(|error| (format!("is not valid JSONC: {error}"), "fix it".to_owned()))?;
+    let (last, parents) = key.split_last().ok_or_else(missing)?;
+    let mut object = root.object_value().ok_or_else(missing)?;
+    for segment in parents {
+        object = effective_object(&object, segment).ok_or_else(missing)?;
+    }
+    let list = last_property(&object, last).and_then(|property| property.value());
+    let Some(CstNode::Container(CstContainerNode::Array(list))) = list else {
+        return Err(missing());
+    };
+    list.ensure_multiline();
+    list.append(input(value));
+    Ok(format!("{bom}{root}"))
 }
 
 /// Whether every segment of `key` is already a property under `root`.

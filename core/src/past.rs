@@ -1,7 +1,7 @@
 //! The sessions of a project in short, for a plugin that learns from them.
 //!
 //! It reads the logs and changes nothing. What commands, servers, and pages returned is not in
-//! the short form, nor what an agent answered or the model thought. See
+//! the short form, nor what an agent answered or the model thought. What an agent was told is. See
 //! `spec/tech/reflection.md`.
 
 use std::collections::HashMap;
@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use brush_parser::{Token, TokenizerOptions, uncached_tokenize_str};
 use servo_agent_sdk::{
     ApprovalBy, AssistantBlock, CallId, ContentPart, Error, EventPayload, ExecOutcome, Logged,
-    ModelRef, PastCommand, PastPart, PastSession, PastSessions, PastText, PastWhat, PastWords,
-    PermissionDecision, PermissionId, Result, SessionId, visit_committed,
+    ModelRef, PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat,
+    PastWords, PermissionDecision, PermissionId, Result, SessionId, visit_committed,
 };
 
 use crate::keyed;
@@ -23,6 +23,9 @@ use crate::store::{EVENTS_FILE, SessionStore, StoreError};
 
 /// The plugin that `/undo` belongs to, and the kind of the event it leaves.
 const UNDO: (&str, &str) = ("checkpoints", "undone");
+
+/// How the commands of MCP servers start.
+const MCP: &str = "mcp-";
 
 /// The sessions of the project that the folder `cwd` is in.
 pub(crate) struct Past {
@@ -51,6 +54,7 @@ impl PastSessions for Past {
                 let is_this = meta.id == this;
                 let model = ModelRef::new(meta.provider, meta.model);
                 PastSession::new(meta.id, meta.title, meta.updated_at)
+                    .with_started_at(Some(meta.created_at))
                     .with_model(Some(model))
                     .with_is_this(is_this)
                     .with_is_open(is_open)
@@ -93,8 +97,9 @@ fn read(
         read: PastText::default(),
         running: HashMap::new(),
         asked: HashMap::new(),
+        agents: HashMap::new(),
     };
-    let read = visit_committed(&path, |_, line| {
+    let visited = visit_committed(&path, |_, line| {
         if let Logged::Known(event) = Logged::parse_line(line)? {
             let seq = event.seq().unwrap_or(reader.read.until);
             reader.read.until = seq;
@@ -102,8 +107,35 @@ fn read(
         }
         Ok::<_, serde_json::Error>(())
     });
-    read.map_err(|error| StoreError::of_log(&path, error, |damage| damage.to_string()))?;
-    Ok(reader.read)
+    visited.map_err(|error| StoreError::of_log(&path, error, |damage| damage.to_string()))?;
+    let Reader {
+        mut read, agents, ..
+    } = reader;
+    for (at, child) in agents.into_values() {
+        if let (Some(child), Some(part)) = (child, read.parts.get_mut(at))
+            && let PastWhat::Agent(task) = &mut part.what
+        {
+            task.requests = requests(store, &child);
+        }
+    }
+    Ok(read)
+}
+
+/// How many requests the session `id` made. 0 when its log is gone.
+fn requests(store: &SessionStore, id: &SessionId) -> u64 {
+    let Ok(folder) = store.dir(id) else {
+        return 0;
+    };
+    let mut count = 0;
+    let _ = visit_committed(&folder.join(EVENTS_FILE), |_, line| {
+        if let Logged::Known(event) = Logged::parse_line(line)?
+            && matches!(event.payload, EventPayload::ModelResponse { .. })
+        {
+            count += 1;
+        }
+        Ok::<_, serde_json::Error>(())
+    });
+    count
 }
 
 struct Reader<'a> {
@@ -113,6 +145,8 @@ struct Reader<'a> {
     running: HashMap<CallId, String>,
     /// The lines that wait for a yes or a no.
     asked: HashMap<PermissionId, String>,
+    /// The part of the last task of each agent, and its session once that is known.
+    agents: HashMap<String, (usize, Option<SessionId>)>,
 }
 
 impl Reader<'_> {
@@ -121,9 +155,14 @@ impl Reader<'_> {
             EventPayload::UserMessage {
                 content,
                 typed,
+                drafted,
                 keyed,
                 ..
             } => {
+                // The draft of a handoff is the model's, and they added no word to it.
+                if drafted && typed.as_ref().is_none_or(|typed| typed.trim().is_empty()) {
+                    return;
+                }
                 let texts = content.iter().filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),
                     _ => None,
@@ -175,6 +214,22 @@ impl Reader<'_> {
                 };
                 PastWhat::Command(command.with_by_owner(true))
             }
+            // A step of a workflow was told by the workflow.
+            EventPayload::AgentQueued { id, spec, .. } if spec.step.is_none() => {
+                self.agents.insert(id, (self.read.parts.len(), None));
+                let definition = spec.definition.map(|definition| definition.name);
+                let task = PastTask::new(self.redactions.sanitize(&spec.task));
+                PastWhat::Agent(
+                    task.with_definition(definition)
+                        .with_read_only(spec.read_only),
+                )
+            }
+            EventPayload::AgentEnded { id, child_id, .. } => {
+                if let Some((_, child)) = self.agents.get_mut(&id) {
+                    *child = child_id;
+                }
+                return;
+            }
             // One of an agent is about its work and not about this session's.
             EventPayload::PermissionRequested {
                 permission_id,
@@ -225,14 +280,24 @@ impl Reader<'_> {
         let passed = outcome
             .exit_code
             .map(|code| code == 0 && !outcome.timed_out);
-        let line = self.redactions.sanitize(&plain(line)?);
-        Some(PastCommand::new(line, passed.filter(|_| !cut_off)))
+        let (plain, given) = apart(line)?;
+        let is_mcp = plain.split_whitespace().any(|word| word.starts_with(MCP));
+        let given = given.filter(|_| is_mcp);
+        let line = self.redactions.sanitize(&plain);
+        let command = PastCommand::new(line, passed.filter(|_| !cut_off));
+        Some(command.with_given(given.map(|given| self.redactions.sanitize(&given))))
     }
 }
 
 /// `line` without its comments and the text it gives a command on standard input. `None` when
 /// it cannot be read as one, since those two could not be told from the rest.
 pub(crate) fn plain(line: &str) -> Option<String> {
+    apart(line).map(|(plain, _)| plain)
+}
+
+/// [`plain`], and the text that was left out of it because it is given on standard input.
+fn apart(line: &str) -> Option<(String, Option<String>)> {
+    let mut texts: Vec<String> = Vec::new();
     let mut tokens = uncached_tokenize_str(line, &TokenizerOptions::default())
         .ok()?
         .into_iter()
@@ -270,12 +335,14 @@ pub(crate) fn plain(line: &str) -> Option<String> {
                 let tag = tokens.next()?;
                 plain.push_str(tag.to_str());
                 // Its text and the line that ends it.
-                let (_, last) = (tokens.next()?, tokens.next()?);
+                let (text, last) = (tokens.next()?, tokens.next()?);
+                texts.push(text.to_str().to_owned());
                 end = Some(last.location().end.byte_offset);
                 moved = true;
             }
             "<<<" => {
                 let given = tokens.next()?;
+                texts.push(given.to_str().to_owned());
                 plain.push_str(" \u{2026}");
                 end = Some(given.location().end.byte_offset);
             }
@@ -283,7 +350,8 @@ pub(crate) fn plain(line: &str) -> Option<String> {
         }
     }
     let plain = plain.trim();
-    (!plain.is_empty()).then(|| plain.to_owned())
+    let given = (!texts.is_empty()).then(|| texts.join("\n"));
+    (!plain.is_empty()).then(|| (plain.to_owned(), given))
 }
 
 /// Whether the word `text` runs commands that have a comment or give text on standard input.

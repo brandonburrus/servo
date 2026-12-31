@@ -39,16 +39,7 @@ impl WorkflowState {
     /// The word a listing and the log spell the state with.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Preparing => "preparing",
-            Self::Running => "running",
-            Self::Blocked => "blocked",
-            Self::Interrupted => "interrupted",
-            Self::Limited => "limited",
-            Self::Finished => "finished",
-            Self::Failed => "failed",
-            Self::Stopped => "stopped",
-        }
+        crate::protocol::wire_name(&self)
     }
 
     /// Whether it goes on by itself.
@@ -127,6 +118,9 @@ pub enum WorkflowNews {
         workflow: String,
         /// What they typed, with the values that a form added.
         line: String,
+        /// The inputs that it gives a value.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        inputs: Vec<WorkflowGiven>,
     },
     /// The check before a start found something, and the owner said what to do about it.
     #[non_exhaustive]
@@ -266,7 +260,17 @@ impl WorkflowNews {
         Self::Asked {
             workflow: workflow.into(),
             line: line.into(),
+            inputs: Vec::new(),
         }
+    }
+
+    /// A line with the `inputs` that it gives.
+    #[must_use]
+    pub fn with_inputs(mut self, given: Vec<WorkflowGiven>) -> Self {
+        if let Self::Asked { inputs, .. } = &mut self {
+            *inputs = given;
+        }
+        self
     }
 
     #[must_use]
@@ -611,6 +615,7 @@ fn capital(text: &str) -> String {
     format!("{}{}", first.unwrap_or_default(), chars.as_str())
 }
 
+#[cfg(feature = "plugin")]
 /// `text` with a capital at its start, unless that is something to be typed as it is, such as
 /// the name of a setting.
 fn sentence(text: &str) -> String {

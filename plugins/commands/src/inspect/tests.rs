@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use servo_agent_sdk::{
-    AgentState, Browser, BrowserRowKind, BrowserSource, Event, InspectedAgent, InspectedMessage,
-    InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing, PromptReport,
-    PromptSection, SentRequest, SentRequests, SentReview, SessionId, Sheet, StepKind, StoredRecord,
-    ToolDefinition,
+    AgentState, Browser, BrowserRowKind, BrowserSource, Event, EventPayload, InspectedAgent,
+    InspectedMessage, InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing,
+    PromptReport, PromptSection, SentRequest, SentRequests, SentReview, SessionId, SessionMeta,
+    SessionStatus, Sheet, StepKind, StoredRecord, ToolDefinition,
 };
 
 use super::*;
@@ -386,7 +386,7 @@ fn an_app_is_told_who_let_each_command_run() {
     };
     let plain = Book::new(inspection.clone(), &prices(), None);
     assert_eq!(allowed(&plain.browser()), ["You said no", "Blocked"]);
-    let told = Book::new(inspection, &prices(), None).with_who();
+    let told = Book::new(inspection, &prices(), None).for_app();
     assert_eq!(
         allowed(&told.browser()),
         [
@@ -449,6 +449,39 @@ fn a_request_that_made_two_steps_is_counted_once() {
             "One request made 2 steps",
         ],
     );
+}
+
+/// An app also shows how full a step left the context, which commands of a session a row is,
+/// and nothing of that is in the terminal.
+#[test]
+fn an_app_is_told_what_a_step_added_and_which_call_it_was() {
+    let mut inspection = inspection();
+    let mut last = reply(40, "large", "Done.");
+    let mut said: Value = serde_json::to_value(&*last.events[1]).expect("an event");
+    said["usage"] = json!({"input_tokens": 31_000, "output_tokens": 820});
+    last.events[1] = Arc::new(serde_json::from_value(said).expect("an event"));
+    inspection.steps.push(under(last, 8));
+    let row = inspection.steps.len() - 1;
+
+    let told = Book::new(inspection.clone(), &prices(), None).for_app();
+    says(
+        &told.read(row, Sheet::Details),
+        &["Context after = 31.8k", "Added = 29.7k"],
+    );
+    let ids = |book: &Book| -> Vec<String> {
+        let rows = book.browser().rows.into_iter();
+        rows.map(|row| row.id).filter(|id| !id.is_empty()).collect()
+    };
+    assert!(
+        ids(&told).iter().any(|id| id.ends_with(":c")),
+        "{:?}",
+        ids(&told)
+    );
+
+    let plain = Book::new(inspection, &prices(), None);
+    let parts = format!("{:?}", plain.read(row, Sheet::Details));
+    assert!(!parts.contains("Context after"), "{parts}");
+    assert_eq!(ids(&plain), Vec::<String>::new());
 }
 
 /// A model with no known price costs an unknown amount, not nothing, and a total that
@@ -1506,7 +1539,6 @@ fn sent_as(typed: &str, content: Value) -> InspectedStep {
 fn a_message_shows_what_servo_added_apart() {
     let file = "<file path=\"a.py\">\none\ntwo\n</file>";
     let skill = "<skill name=\"notes\">\nWrite notes.\n</skill>";
-    let undone = "[checkpoints: the person ran /undo, and so on]";
     let cases = [
         (
             "/notes 0.14 now",
@@ -1522,9 +1554,9 @@ fn a_message_shows_what_servo_added_apart() {
         ),
         (
             "read @a.py",
-            format!("read @a.py\n\n{file}\n\n{file}\n\n{undone}"),
-            "+ 2 files, note",
-            "File = a.py, 2 lines, ~1 tokens\none\ntwo\nNote = from /undo\n[checkpoints:",
+            format!("read @a.py\n\n{file}\n\n{file}"),
+            "+ 2 files",
+            "File = a.py, 2 lines, ~1 tokens\none\ntwo\n",
         ),
         (
             "hello",
@@ -2002,5 +2034,66 @@ fn a_change_of_folder_names_the_new_one_and_calls_nothing_removed() {
     assert_eq!(
         super::words::changed(&parts),
         "now works in /trees/otter, deploy (removed)"
+    );
+}
+
+/// A handoff is named at both of its ends, by what the other session is called.
+#[test]
+fn the_whole_session_names_the_other_end_of_a_handoff() {
+    let meta = |id: &str, title: Option<&str>, at: &str, from: Option<&str>| {
+        SessionMeta::new(
+            SessionId::new(id),
+            "/work".to_owned(),
+            title.map(str::to_owned),
+            at.to_owned(),
+            at.to_owned(),
+            "m".to_owned(),
+            "p".to_owned(),
+            "a".to_owned(),
+            None,
+            0,
+            None,
+            SessionStatus::Idle,
+            "1".to_owned(),
+        )
+        .with_handed_off_from(from.map(SessionId::new))
+    };
+    let all = [
+        meta("fourth", None, "4", Some("second")),
+        meta("third", Some("The refund page"), "3", Some("second")),
+        meta("second", Some("Refunds"), "2", Some("first")),
+        meta("first", Some("The shop"), "1", None),
+    ];
+    let of = |id: &str| Handoffs::of(&SessionId::new(id), &all);
+    assert_eq!(of("second").from.as_deref(), Some("The shop"));
+    assert_eq!(of("second").to, ["The refund page", "fourth"]);
+    assert_eq!(of("gone"), Handoffs::default());
+
+    let mut inspection = inspection();
+    let created = inspection
+        .steps
+        .iter_mut()
+        .flat_map(|step| &mut step.events);
+    for event in created {
+        if let EventPayload::SessionCreated {
+            handed_off_from, ..
+        } = &mut Arc::make_mut(event).payload
+        {
+            *handed_off_from = Some(SessionId::new("first"));
+        }
+    }
+    let book = Book::new(inspection.clone(), &prices(), None).with_handoffs(of("second"));
+    says(
+        &book.read(0, Sheet::Details),
+        &[
+            "Handed off from = The shop",
+            "Handed off to = The refund page",
+            "Handed off to = fourth",
+        ],
+    );
+    let deleted = Book::new(inspection, &prices(), None);
+    says(
+        &deleted.read(0, Sheet::Details),
+        &["Handed off from = first"],
     );
 }

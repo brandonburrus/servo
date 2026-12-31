@@ -2,6 +2,7 @@
 //! of a screen.
 
 use std::collections::{HashMap, VecDeque};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,16 +13,18 @@ use jiff::Timestamp;
 use serde_json::Value;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, ConfigApply, ConfigChange, ConfigEntry,
-    ContextDraft, ContextSources, ContextSourcesHandle, ContextStrategy, Error, EventStream,
-    FileDiff, FrontendServices, Input, KeptMemory, LineSide, Memories, MemoryBy, MemoryEdit,
-    MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelInfo, ModelOffers,
-    ModelPick, ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest,
-    Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion, PastCommand, PastPart,
-    PastSession, PastSessions, PastText, PastWhat, PastWords, PickItem, ProjectContext, ReplyEnd,
-    Result, RuleDraft, SessionCtx, SessionDriver, SessionHandle, SessionId, SessionMemory,
-    SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, StricterRule, SwitchTo, Switched,
-    Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome, WorkOrigin,
+    AgentDraft, AgentSources, ChildSpec, CommandDoc, CommandHook, ConfigAdmin, ConfigApplied,
+    ConfigApply, ConfigChange, ConfigDraft, ConfigEntry, ContextDraft, ContextSources,
+    ContextStrategy, Error, EventStream, FileDiff, FrontendServices, HookSources, Input,
+    KeptMemory, KnownAgent, KnownServer, KnownSkill, KnownTool, KnownWorkflow, LineSide,
+    McpSources, Memories, MemoryBy, MemoryEdit, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore,
+    ModelInfo, ModelOffers, ModelPick, ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice,
+    OwnModel, OwnReply, OwnRequest, Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion,
+    PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat, PastWords,
+    PickItem, ProjectContext, ReplyEnd, Result, ServiceHandle, SessionCtx, SessionDriver,
+    SessionHandle, SessionId, SessionMemory, SessionOps, SessionRef, SessionSnapshot, Sessions,
+    SkillDraft, SkillSources, Spawned, StricterRule, SwitchTo, Switched, Theme, ThemeAdmin,
+    ThemeList, TurnId, TurnOutcome, WorkOrigin, WorkflowDraft, WorkflowSources,
 };
 
 use crate::kept::{Kept, now};
@@ -322,13 +325,178 @@ impl ContextSources for Files {
     }
 }
 
+/// Workflows of which one has a step for each heading and a command for each `- run:`.
+pub(crate) struct Flows;
+
+impl WorkflowSources for Flows {
+    fn guide(&self) -> &str {
+        "THE GUIDE"
+    }
+
+    fn find(&self) -> Vec<KnownWorkflow> {
+        let ship = KnownWorkflow::new("ship", "Ship it");
+        let text = "---\nname: tidy\ndescription: Tidy up\n---\n\n# Tidy\n";
+        let tidy = KnownWorkflow::new("tidy", "Tidy up").with_text(Some(text.to_owned()));
+        vec![ship, tidy]
+    }
+
+    fn check(&self, text: &str) -> std::result::Result<WorkflowDraft, String> {
+        let all = |mark: &str| -> Vec<String> {
+            let lines = text.lines().filter_map(|line| line.strip_prefix(mark));
+            lines.map(str::to_owned).collect()
+        };
+        let first = |mark: &str| all(mark).into_iter().next().unwrap_or_default();
+        let steps = all("# ");
+        match steps.is_empty() {
+            true => Err("workflow:1: it has no steps".to_owned()),
+            false => Ok(WorkflowDraft::new(first("name: "), first("description: "))
+                .with_outline(steps)
+                .with_limits(first("limits: "))
+                .with_commands(all("- run: "))),
+        }
+    }
+}
+
+/// Agent definitions of front matter with `name`, `description`, `read_only`, and maybe `model`.
+pub(crate) struct Agents(pub(crate) PathBuf);
+
+pub(crate) const TIDIER: &str =
+    "---\nname: tidier\ndescription: Tidies\nmodel: small\nread_only: true\n---\nTidy up.\n";
+
+impl AgentSources for Agents {
+    fn find(&self) -> Vec<KnownAgent> {
+        let file = (self.0.join(".servo/agents/tidier.md"), TIDIER.to_owned());
+        let tidier = KnownAgent::new("tidier", "Tidies").with_file(Some(file));
+        vec![KnownAgent::new("mine", "Of the owner"), tidier]
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        Some(self.0.join(".servo/agents"))
+    }
+
+    fn write(&self, old: Option<&str>, draft: &AgentDraft) -> std::result::Result<String, String> {
+        if draft.name.contains(' ') {
+            return Err("name may only use lowercase letters".to_owned());
+        }
+        let model = old.is_some_and(|old| old.contains("\nmodel: small\n"));
+        Ok(format!(
+            "---\nname: {}\ndescription: {}\n{}read_only: {}\n---\n{}\n",
+            draft.name,
+            draft.description,
+            if model { "model: small\n" } else { "" },
+            draft.read_only,
+            draft.instructions
+        ))
+    }
+
+    fn check(&self, text: &str) -> std::result::Result<AgentDraft, String> {
+        let first = |mark: &str| {
+            let mut lines = text.lines().filter_map(|line| line.strip_prefix(mark));
+            lines.next().map(str::to_owned)
+        };
+        let (_, body) = text.split_once("\n---\n").ok_or("it is no definition")?;
+        let others = first("model: ").map(|_| "model".to_owned());
+        let name = first("name: ").unwrap_or_default();
+        Ok(
+            AgentDraft::new(name, first("description: ").unwrap_or_default())
+                .with_instructions(body.trim().to_owned())
+                .with_read_only(first("read_only: ").as_deref() == Some("true"))
+                .with_others(others.into_iter().collect()),
+        )
+    }
+}
+
+/// The MCP servers that a test says there are.
+#[derive(Default)]
+pub(crate) struct Servers(pub(crate) Mutex<Vec<KnownServer>>);
+
+impl McpSources for Servers {
+    fn find(&self) -> Vec<KnownServer> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// `mcp-jira`, whose tools are named with whether each only reads.
+pub(crate) fn jira(tools: &[(&str, bool)]) -> KnownServer {
+    let tools = tools
+        .iter()
+        .map(|(name, reads)| KnownTool::new(*name, *reads));
+    KnownServer::new("jira", "mcp-jira", tools.collect())
+}
+
+/// One hook that runs already.
+struct Hooks;
+
+impl HookSources for Hooks {
+    fn find(&self) -> Vec<CommandHook> {
+        vec![CommandHook::new(
+            "turn_end",
+            "task",
+            vec!["docs".to_owned()],
+        )]
+    }
+}
+
+/// Skills of front matter with `name`, `description`, and maybe `user-invocable`.
+pub(crate) struct Skills(pub(crate) PathBuf);
+
+pub(crate) const RELEASE: &str =
+    "---\nname: release\ndescription: Ships\nuser-invocable: false\n---\nTag it.\n";
+
+impl SkillSources for Skills {
+    fn find(&self) -> Vec<KnownSkill> {
+        let file = self.0.join(".servo/skills/release/SKILL.md");
+        let release = KnownSkill::new("release", "Ships").with_file(Some((file, RELEASE.into())));
+        vec![KnownSkill::new("mine", "Of the owner"), release]
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        Some(self.0.join(".servo/skills"))
+    }
+
+    fn write(&self, old: Option<&str>, draft: &SkillDraft) -> std::result::Result<String, String> {
+        if draft.name.contains(' ') {
+            return Err("name may only use lowercase letters".to_owned());
+        }
+        let hidden = old.is_some_and(|old| old.contains("user-invocable: false"));
+        Ok(format!(
+            "---\nname: {}\ndescription: {}\n{}---\n{}\n",
+            draft.name,
+            draft.description,
+            if hidden {
+                "user-invocable: false\n"
+            } else {
+                ""
+            },
+            draft.instructions
+        ))
+    }
+
+    fn check(&self, text: &str) -> std::result::Result<SkillDraft, String> {
+        let first = |mark: &str| {
+            let mut lines = text.lines().filter_map(|line| line.strip_prefix(mark));
+            lines.next().map(str::to_owned)
+        };
+        let (_, body) = text.split_once("\n---\n").ok_or("it is no skill")?;
+        let others = first("user-invocable: ").map(|_| "user-invocable".to_owned());
+        let name = first("name: ").unwrap_or_default();
+        Ok(
+            SkillDraft::new(name, first("description: ").unwrap_or_default())
+                .with_instructions(body.trim().to_owned())
+                .with_others(others.into_iter().collect()),
+        )
+    }
+}
+
 pub(crate) struct World {
     pub(crate) home: tempfile::TempDir,
     pub(crate) notes: Arc<Notes>,
     pub(crate) session: Arc<Session>,
     pub(crate) reflection: Arc<Reflection>,
     pub(crate) context: Arc<Files>,
+    pub(crate) servers: Arc<Servers>,
     state: SessionState,
+    noticed: Arc<Mutex<Vec<String>>>,
 }
 
 pub(crate) fn settings() -> Settings {
@@ -352,6 +520,9 @@ impl World {
         let project = home.path().join("shop");
         std::fs::create_dir(&project).expect("a folder");
         let context = Arc::new(Files::default());
+        let agents = ServiceHandle::<dyn AgentSources>::of(Arc::new(Agents(project.clone())));
+        let servers = Arc::<Servers>::default();
+        let skills = ServiceHandle::<dyn SkillSources>::of(Arc::new(Skills(project.clone())));
         let notes = Arc::new(Notes::default());
         let reader = Reader::default();
         *reader.price.lock().unwrap() = Some(1_000);
@@ -366,13 +537,23 @@ impl World {
             kept: Kept::new(home.path()),
             project: "/work/shop".to_owned(),
             settings,
-            memories: MemoryHandle::of(notes.clone()),
+            memories: ServiceHandle::of(notes.clone()),
             root: Some(project),
-            context: ContextSourcesHandle::of(context.clone()),
+            context: ServiceHandle::of(context.clone()),
+            workflows: ServiceHandle::of(Arc::new(Flows)),
+            agents,
+            skills,
+            hooks: ServiceHandle::of(Arc::new(Hooks)),
+            servers: ServiceHandle::of(servers.clone()),
             hub: Arc::<Hub>::default(),
         });
         let state = SessionState::new();
         state.set_session_handle(Some(session.clone()));
+        let noticed = Arc::<Mutex<Vec<String>>>::default();
+        let notices = Arc::clone(&noticed);
+        state.set_noticer(Arc::new(move |_, text| {
+            notices.lock().unwrap().push(text.to_owned())
+        }));
         let ctx = state.ctx(&SessionId::from("ses_now"), home.path(), crate::ID);
         let _ = session.ctx.set(ctx);
         Self {
@@ -381,7 +562,9 @@ impl World {
             session,
             reflection,
             context,
+            servers,
             state,
+            noticed,
         }
     }
 
@@ -394,12 +577,35 @@ impl World {
             memories: self.reflection.memories.clone(),
             root: self.reflection.root.clone(),
             context: self.reflection.context.clone(),
+            workflows: self.reflection.workflows.clone(),
+            agents: self.reflection.agents.clone(),
+            skills: self.reflection.skills.clone(),
+            hooks: self.reflection.hooks.clone(),
+            servers: self.reflection.servers.clone(),
             hub: Arc::clone(&self.reflection.hub),
         })
     }
 
     pub(crate) fn ctx(&self) -> SessionCtx {
         self.session.plugin_ctx(crate::ID).expect("a context")
+    }
+
+    /// What the conversation said by itself.
+    pub(crate) fn noticed(&self) -> Vec<String> {
+        std::mem::take(&mut *self.noticed.lock().unwrap())
+    }
+
+    pub(crate) fn leaves(&self) {
+        self.state.set_ending(true);
+    }
+
+    /// Have the session that is open hold `parts`, as something just happened in it.
+    pub(crate) fn has(&self, parts: Vec<PastPart>) {
+        self.had("ses_now", 0, parts);
+        let mut list = self.session.past.list.lock().unwrap();
+        for past in list.iter_mut().filter(|it| it.id.as_str() == "ses_now") {
+            past.is_this = true;
+        }
     }
 
     pub(crate) fn end(&self) {
@@ -483,6 +689,12 @@ pub(crate) fn ran(seq: u64, line: &str, passed: bool) -> PastPart {
 
 pub(crate) fn replied(seq: u64, text: &str) -> PastPart {
     PastPart::new(seq, PastWhat::Model(text.to_owned()))
+}
+
+/// The model gave an agent something to do, which took `requests`.
+pub(crate) fn told(seq: u64, task: &str, requests: u64) -> PastPart {
+    let task = PastTask::new(task).with_requests(requests);
+    PastPart::new(seq, PastWhat::Agent(task))
 }
 
 /// What the owner does on pages, in order.
@@ -610,6 +822,7 @@ pub(crate) struct Set {
     pub(crate) keys: Mutex<Vec<(String, Option<String>)>>,
     pub(crate) refuses: AtomicBool,
     pub(crate) rules: Mutex<Vec<StricterRule>>,
+    pub(crate) hooks: Mutex<Vec<CommandHook>>,
 }
 
 impl Set {
@@ -673,10 +886,10 @@ impl ConfigAdmin for Set {
         &self,
         _: &Arc<dyn SessionHandle>,
         rule: &StricterRule,
-    ) -> Result<Option<RuleDraft>> {
+    ) -> Result<Option<ConfigDraft>> {
         let file = "/work/shop/.servo.json";
         let is_there = !self.rules.lock().unwrap().is_empty();
-        let draft = RuleDraft::new(file, None, format!("{}\n", rule.pattern));
+        let draft = ConfigDraft::new(file, None, format!("{}\n", rule.pattern));
         Ok((!is_there).then(|| draft.with_is_first(true)))
     }
 
@@ -684,12 +897,48 @@ impl ConfigAdmin for Set {
         &self,
         _: &Arc<dyn SessionHandle>,
         rule: &StricterRule,
-        _: &RuleDraft,
+        _: &ConfigDraft,
     ) -> Result<bool> {
         if self.refuses.load(Ordering::SeqCst) {
             return Err(Error::Other("the project changed".to_owned()));
         }
         self.rules.lock().unwrap().push(rule.clone());
+        Ok(true)
+    }
+
+    async fn draft_project_hook(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        hook: &CommandHook,
+    ) -> Result<Option<ConfigDraft>> {
+        let is_there = self.hooks.lock().unwrap().contains(hook);
+        let line = format!("{} {} {}\n", hook.event, hook.command, hook.args.join(" "));
+        Ok((!is_there).then(|| ConfigDraft::new("/work/shop/.servo.json", None, line)))
+    }
+
+    async fn add_project_hook(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        hook: &CommandHook,
+        _: &ConfigDraft,
+    ) -> Result<bool> {
+        self.hooks.lock().unwrap().push(hook.clone());
+        Ok(true)
+    }
+
+    async fn write_project_part(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        file: &Path,
+        old: Option<&str>,
+        new: &str,
+    ) -> Result<bool> {
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err(Error::Other("the project changed".to_owned()));
+        }
+        assert_eq!(fs::read_to_string(file).ok().as_deref(), old);
+        fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
+        fs::write(file, new).expect("the file");
         Ok(true)
     }
 }
@@ -743,4 +992,13 @@ impl FrontendServices for Screen {
     }
 
     fn quit(&self) {}
+}
+
+/// What `change` comes to, which has nothing to wait for.
+pub(crate) fn at_once<T>(change: impl Future<Output = T>) -> T {
+    let mut task = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(change).poll(&mut task) {
+        std::task::Poll::Ready(done) => done,
+        std::task::Poll::Pending => panic!("it waits for something"),
+    }
 }

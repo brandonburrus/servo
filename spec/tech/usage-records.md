@@ -40,7 +40,8 @@ tries are one, and a summary is one when it finishes.
 
 ## Side questions and titles
 
-Both are recorded as [`model.side_request`](protocols.md), with the purpose `btw` or `title`.
+Both are recorded as [`model.side_request`](protocols.md), with the purpose `btw` or `title`. The message of a
+[handoff](handoff.md#writing-the-message) is a side question to them all, with the purpose `handoff`.
 
 - **A side question is recorded in the session it was asked in**, one record for each request that its in-memory copy sends.
   The question and the answer stay out of the log, as does a title's prompt.

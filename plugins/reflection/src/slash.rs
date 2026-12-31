@@ -5,24 +5,30 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandActivity, ConfigAdmin, Error, FrontendServices, Memories, MemoryProblem, NewSession,
-    NoticeKind, OpenPage, PageAnswer, PageField, PageQuestion, PastSession, Result, SessionHandle,
-    SessionId, SlashCommand, StoredSession, SwitchTo, Warning,
+    AsideSession, CommandActivity, ConfigAdmin, Error, FrontendServices, Memories, MemoryProblem,
+    NewSession, NoticeKind, OpenPage, PageAnswer, PageField, PageQuestion, PastSession, Result,
+    SessionHandle, SessionId, SlashCommand, StoredSession, SwitchTo, Warning,
 };
 use tokio::time::MissedTickBehavior;
 
-use crate::page::{self, Look, Offer, Offers, Redact};
+use crate::here;
+use crate::kept::now;
+use crate::outside;
+use crate::page::{self, Drafts, Look, Offer, Offers, Redact};
 use crate::pass::Reflection;
 use crate::review::{About, PURPOSE};
+use crate::settings::Change;
 use crate::setup;
-use crate::suggest::{Does, Maker, State, Suggestion};
+use crate::suggest::{Does, Fix, Maker, State, Suggestion};
 
 const SUMMARY: &str = "Look through what Servo learned from finished sessions.";
 const DETAILS: &str = "When nothing has happened in a session for a few hours, Servo reads it again \
      in the background and keeps what would have made it go better: what you had to correct or \
      told it, and commands that only worked another way. What is about you becomes a \
      [memory](/memory). What everybody in the project needs becomes a suggestion, for a line in \
-     its instructions or for a command to deny or to ask about.\n\n\
+     its instructions or for a command to deny or to ask about. A ticket that you corrected \
+     becomes one too, when an MCP server can change it.\n\n\
+     - `/reflect here` reads the session that you are in at once, also while reflection is off\n\
      - `Enter` accepts a suggestion and makes the change, `e` edits it, and `d` declines it for \
      good\n\
      - `u` undoes a change to a memory, for good, or takes a declined suggestion back\n\
@@ -54,11 +60,11 @@ impl SlashCommand for ReflectSlash {
     }
 
     fn usage(&self) -> &str {
-        "[review|setup]"
+        "[here|review|setup]"
     }
 
     fn activity(&self) -> CommandActivity {
-        CommandActivity::new("Opening reflection")
+        CommandActivity::new("Opening reflection").with_form("here", "Reading this session")
     }
 
     fn opens(&self) -> bool {
@@ -76,18 +82,14 @@ impl SlashCommand for ReflectSlash {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let tell = |text: &str| services.notice(NoticeKind::Feedback, text);
-        let (is_setup, is_review) = match args.trim() {
-            "" => (false, false),
-            "setup" => (true, false),
-            "review" => (false, true),
-            _ => {
-                tell(
-                    "/reflect opens a page, /reflect review talks its suggestions over, and \
-                     /reflect setup sets it up",
-                );
-                return Ok(());
-            }
-        };
+        let form = args.trim();
+        if !["", "here", "review", "setup"].contains(&form) {
+            tell(
+                "/reflect opens a page, /reflect here reads this session now, /reflect review \
+                 talks its suggestions over, and /reflect setup sets it up",
+            );
+            return Ok(());
+        }
         let Self::On(reflection) = self else {
             tell(
                 "Reflection is off here because you did not trust this project. Run servo trust \
@@ -95,15 +97,13 @@ impl SlashCommand for ReflectSlash {
             );
             return Ok(());
         };
-        if reflection.memories.store().is_none() {
-            tell(
-                "Reflection keeps what it learns as memories, and memory is off. Set \
-                 memory.disabled to false",
-            );
-            return Ok(());
-        }
-        if is_setup {
-            return setup::run(reflection, services, &session).await;
+        match form {
+            "setup" => return setup::run(reflection, services, &session).await,
+            "here" => {
+                here::run(reflection, services, session.as_ref()).await;
+                return Ok(());
+            }
+            _ => {}
         }
         let own = session.id();
         let redacts = Arc::clone(&session);
@@ -114,6 +114,7 @@ impl SlashCommand for ReflectSlash {
             redact,
             sessions: Vec::new(),
             config: services.config(),
+            drafts: Drafts::default(),
         };
         if let Err(why) = up.list().await {
             tell(&(up.redact)(&format!(
@@ -128,7 +129,7 @@ impl SlashCommand for ReflectSlash {
                 return Ok(());
             }
         };
-        if is_review {
+        if form == "review" {
             return up.review(services, look.first_offer()).await;
         }
         let Ok(page) = services.open_page(look.page()).await else {
@@ -162,13 +163,16 @@ struct Up {
     redact: Arc<Redact>,
     sessions: Vec<PastSession>,
     config: Option<Arc<dyn ConfigAdmin>>,
+    drafts: Drafts,
 }
 
 impl Up {
     fn maker(&self) -> Maker {
         Maker {
+            root: self.reflection.root.clone(),
             project: self.reflection.project(),
             config: self.config.clone(),
+            servers: self.reflection.servers.get(),
             session: Arc::clone(&self.session),
         }
     }
@@ -178,12 +182,13 @@ impl Up {
         Ok(())
     }
 
-    async fn look(&self) -> std::result::Result<Look, MemoryProblem> {
-        let memories = match self.reflection.memories.store() {
+    async fn look(&mut self) -> std::result::Result<Look, MemoryProblem> {
+        let memories = match self.reflection.memories.get() {
             Some(store) => store.read().await?,
             None => Memories::default(),
         };
-        let offers = Offers::read(&self.reflection, &self.maker()).await;
+        let maker = self.maker();
+        let offers = Offers::read(&self.reflection, &maker, &mut self.drafts).await;
         let redact = Arc::clone(&self.redact);
         Ok(Look::new(
             &self.reflection,
@@ -207,10 +212,10 @@ impl Up {
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         tick.reset();
         loop {
-            let act = tokio::select! {
-                act = page.next() => Some(act?),
-                _ = changes.changed() => None,
-                _ = tick.tick() => None,
+            let (act, is_new) = tokio::select! {
+                act = page.next() => (Some(act?), true),
+                _ = changes.changed() => (None, true),
+                _ = tick.tick() => (None, false),
             };
             let said = match &act {
                 None => None,
@@ -239,12 +244,16 @@ impl Up {
                             None => None,
                         },
                         what => match look.offer(row) {
-                            Some(offer) => self.decide(page, what, offer).await,
+                            Some(offer) => self.decide(page, services, what, offer).await,
                             None => None,
                         },
                     }
                 }
             };
+            match is_new {
+                true => self.drafts = Drafts::default(),
+                false => self.drafts.age(),
+            }
             if let Ok(now) = self.look().await
                 && !now.is_same(&look)
             {
@@ -304,7 +313,13 @@ impl Up {
     }
 
     /// Do `what` with a suggestion, as it stands on the page. Gives what there is to say.
-    async fn decide(&self, page: &dyn OpenPage, what: &str, offer: &Offer) -> Option<String> {
+    async fn decide(
+        &self,
+        page: &dyn OpenPage,
+        services: &dyn FrontendServices,
+        what: &str,
+        offer: &Offer,
+    ) -> Option<String> {
         let suggestion = &offer.suggestion;
         // A review can have changed it since it was shown.
         let there = self.reflection.suggestions();
@@ -315,14 +330,25 @@ impl Up {
         let (state, does, said) = match what {
             page::ACCEPT => {
                 let draft = offer.draft.as_ref()?;
-                match self.maker().make(&suggestion.does, draft).await {
+                let done = match &suggestion.does {
+                    Does::Correct(fix) => self.correct(services, fix).await,
+                    does => self.maker().make(does, draft).await,
+                };
+                match done {
                     Ok(true) => {}
                     Ok(false) => {
                         return Some("It changed meanwhile. Read it once more".to_owned());
                     }
                     Err(why) => return Some(format!("Nothing was accepted: {why}")),
                 }
-                let said = "Done, and not committed. It works from the next session on";
+                let said = match suggestion.kind() {
+                    Change::Outside => {
+                        "A session in the background makes the change. It asks you before it \
+                         sends anything"
+                    }
+                    Change::Workflows => "Done, and not committed. /workflows has it now",
+                    _ => "Done, and not committed. It works from the next session on",
+                };
                 (State::Accepted, None, said)
             }
             page::DECLINE => (State::Declined, None, "Declined. It is not suggested again"),
@@ -341,20 +367,37 @@ impl Up {
         let kept = self.reflection.kept.change_suggestions(project, |there| {
             if let Some(one) = there.iter_mut().find(|one| one.id == suggestion.id) {
                 one.state = state;
+                one.decided = (state == State::Accepted).then(now);
                 if let Some(does) = does {
                     // The words are the owner's now.
                     (one.does, one.before) = (does, None);
                 }
             }
         });
-        Some(match kept {
+        Some(match kept.await {
             Ok(()) => said.to_owned(),
             Err(error) => format!("What you decided could not be written down: {error}"),
         })
     }
 
+    /// Start the session that corrects something outside the project. Says whether it can.
+    async fn correct(
+        &self,
+        services: &dyn FrontendServices,
+        fix: &Fix,
+    ) -> std::result::Result<bool, String> {
+        let mut new = NewSession::default()
+            .without_worktree()
+            .with_purpose(outside::PURPOSE)
+            .with_only_command(&fix.command);
+        new.cwd = self.session.cwd();
+        let aside = AsideSession::new(new, outside::task(fix));
+        let started = services.switch_to(SwitchTo::Aside(aside)).await;
+        started.map(|_| true).map_err(|error| error.to_string())
+    }
+
     async fn undo(&self, name: &str) -> Option<String> {
-        let store = self.reflection.memories.store()?;
+        let store = self.reflection.memories.get()?;
         Some(match store.undo(name).await {
             Ok(()) => format!("Undid it. Reflection does not change {name} that way again"),
             Err(problem) => problem.to_string(),
@@ -368,6 +411,10 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
         Does::Remove { from, .. } => ("Write what stands there instead", &from.line),
         Does::Line { line, .. } => ("Edit the line", line),
         Does::Rule { pattern, .. } => ("Edit the command", pattern),
+        Does::Hook { command } => ("Edit the command", command),
+        Does::Correct(fix) => ("Edit what is right", &fix.right),
+        // It is a whole file, which one field does not hold.
+        Does::Workflow(_) | Does::Agent(_) | Does::Skill(_) => return None,
     };
     let field = PageField::new(now.clone());
     let question = PageQuestion::new(title).with_field(Some(field));
@@ -380,7 +427,10 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
     }
     let mut does = does.clone();
     match &mut does {
-        Does::Line { line: text, .. } | Does::Rule { pattern: text, .. } => *text = typed,
+        Does::Line { line: text, .. }
+        | Does::Rule { pattern: text, .. }
+        | Does::Hook { command: text }
+        | Does::Correct(Fix { right: text, .. }) => *text = typed,
         Does::Remove { from, .. } => {
             does = Does::Line {
                 line: typed,
@@ -388,6 +438,7 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
                 instead_of: Some(from.clone()),
             };
         }
+        Does::Workflow(_) | Does::Agent(_) | Does::Skill(_) => return None,
     }
     Some(does)
 }

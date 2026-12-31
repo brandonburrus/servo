@@ -140,7 +140,11 @@ fn a_huge_rule_is_read_only_as_far_as_the_limit() {
         format!("---\nalwaysApply: true\n---\n{body}"),
     )
     .unwrap();
-    let (rules, problems) = load(dir.path(), &["r".to_owned()], Kind::Cursor);
+    let (rules, problems) = load(
+        &Gate::new(dir.path(), None),
+        &["r".to_owned()],
+        Kind::Cursor,
+    );
     assert!(problems.is_empty());
     assert!(rules[0].body.len() <= RULE_READ_LIMIT);
     assert_eq!(rules[0].body_total, body.len() as u64);
@@ -168,7 +172,7 @@ fn links_that_leave_the_workspace_are_not_rules() {
     .unwrap();
     std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).unwrap();
     let (rules, _) = load(
-        dir.path(),
+        &Gate::new(dir.path(), None),
         &["rules".to_owned(), "linked".to_owned()],
         Kind::Cursor,
     );
@@ -201,7 +205,7 @@ fn load_reads_only_the_kinds_own_extension_and_reports_bad_files() {
     )
     .unwrap();
     let (rules, problems) = load(
-        dir.path(),
+        &Gate::new(dir.path(), None),
         &[".cursor/rules".to_owned(), "missing".to_owned()],
         Kind::Cursor,
     );
@@ -226,7 +230,7 @@ fn copilot_load_wants_instructions_md() {
     .unwrap();
     fs::write(root.join("notes.md"), "ignored").unwrap();
     let (rules, problems) = load(
-        dir.path(),
+        &Gate::new(dir.path(), None),
         &[".github/instructions".to_owned()],
         Kind::Copilot,
     );
@@ -240,7 +244,11 @@ fn a_non_utf8_rule_is_a_problem() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("r")).unwrap();
     fs::write(dir.path().join("r/x.mdc"), [0xff, 0xfe, b'\n']).unwrap();
-    let (rules, problems) = load(dir.path(), &["r".to_owned()], Kind::Cursor);
+    let (rules, problems) = load(
+        &Gate::new(dir.path(), None),
+        &["r".to_owned()],
+        Kind::Cursor,
+    );
     assert!(rules.is_empty());
     assert_eq!(problems[0].reason, "not readable text");
 }
@@ -310,4 +318,88 @@ proptest! {
         prop_assert_eq!(unquote(&double), inner.as_str());
         prop_assert_eq!(unquote(&single), inner.as_str());
     }
+}
+
+#[test]
+fn a_claude_rule_applies_to_its_paths_or_always() {
+    let mode = |text: &str| parse(text, Kind::Claude).unwrap().0;
+    assert!(matches!(mode("Use tabs."), Mode::Always));
+    assert!(matches!(
+        mode("---\ntitle: x\n---\nUse tabs."),
+        Mode::Always
+    ));
+    for text in [
+        "---\npaths: src/**/*.ts, /*.md\n---\n",
+        "---\npaths:\n  - \"src/**/*.ts\"\n  - '/*.md'\n---\n",
+    ] {
+        assert!(matches(text, Kind::Claude, "src/a/b.ts"), "{text}");
+        assert!(matches(text, Kind::Claude, "a.md"), "{text}");
+        assert!(!matches(text, Kind::Claude, "docs/a.md"), "{text}");
+    }
+    assert!(matches(
+        "---\npaths: \"*.md\"\n---\n",
+        Kind::Claude,
+        "docs/a.md"
+    ));
+    let bad = parse("---\npaths: \"src/[a\"\n---\nx", Kind::Claude).unwrap_err();
+    assert!(bad.contains("bad pattern"), "{bad}");
+}
+
+#[test]
+fn the_rules_of_claude_code_are_found_in_subfolders_and_not_behind_a_link_that_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("out.md"), "out").unwrap();
+    let rules = dir.path().join(".claude/rules");
+    fs::create_dir_all(rules.join("web")).unwrap();
+    fs::write(rules.join("web/ts.md"), "in").unwrap();
+    fs::write(rules.join("notes.txt"), "no rule").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("out.md"), rules.join("out.md")).unwrap();
+    let (rules, problems) = load(
+        &Gate::new(dir.path(), None),
+        &[".claude/rules".to_owned()],
+        Kind::Claude,
+    );
+    let paths: Vec<&str> = rules.iter().map(|rule| rule.path.as_str()).collect();
+    assert_eq!(paths, [".claude/rules/web/ts.md"]);
+    assert!(problems.is_empty());
+}
+
+#[test]
+fn a_rule_that_two_tools_have_is_one() {
+    let rule = |path: &str, text: &str, kind| {
+        let (mode, body, _) = parse(text, kind).unwrap();
+        Rule {
+            path: path.to_owned(),
+            mode,
+            body,
+            body_total: 0,
+            body_lines: 0,
+        }
+    };
+    let rules = without_copies(vec![
+        rule("a.md", "Same.", Kind::Claude),
+        rule("b.mdc", "---\nalwaysApply: true\n---\nSame.", Kind::Cursor),
+        rule("c.mdc", "---\nglobs: \"*.rs\"\n---\nSame.", Kind::Cursor),
+        rule("d.md", "---\npaths: \"*.ts\"\n---\nScoped.", Kind::Claude),
+        rule("e.mdc", "---\nglobs: \"*.tsx\"\n---\nScoped.", Kind::Cursor),
+        rule("f.mdc", "Same.", Kind::Cursor),
+    ]);
+    let paths: Vec<&str> = rules.iter().map(|rule| rule.path.as_str()).collect();
+    assert_eq!(paths, ["a.md", "d.md", "f.mdc"], "a listed one stays");
+    assert!(rules[1].matches("x.ts") && rules[1].matches("x.tsx"));
+}
+
+#[test]
+fn blank_lines_around_a_rule_are_not_missing_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "---\nalwaysApply: true\n---\n\n# Title\nrule text\n\n";
+    fs::write(dir.path().join("a.mdc"), text).unwrap();
+    let gate = Gate::new(dir.path(), None);
+    let (rules, _) = load(&gate, &[String::new()], Kind::Cursor);
+    let rule = &rules[0];
+    assert_eq!((rule.body_lines, rule.body_total), (2, 17));
+    let limits = files::Limits::default();
+    let excerpt = files::cap_of(&rule.body, limits, rule.body_total, rule.body_lines);
+    assert!(!excerpt.truncated());
 }

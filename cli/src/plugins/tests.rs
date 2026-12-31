@@ -141,6 +141,7 @@ fn only_what_needs_the_terminal_is_for_the_surface() {
         [
             "voice",
             "new",
+            "handoff",
             "sessions",
             "copy",
             "theme",
@@ -152,9 +153,10 @@ fn only_what_needs_the_terminal_is_for_the_surface() {
             "help",
             "detach",
             "quit",
-            // These two draw what only the terminal can.
+            // These draw what only the terminal can.
             "model",
             "provider",
+            "import",
             // This one replaces the program that the terminal runs.
             "update"
         ]
@@ -842,6 +844,8 @@ fn a_simple_start_keeps_the_rules_the_provider_and_what_is_needed() {
         );
     }
     assert!(!off_when_simple(&["worktree"]).contains(&"worktree".to_owned()));
+    // The default permission mode is `auto`, which needs it.
+    assert!(kept.contains(&"reviewer"), "commands are still reviewed");
 }
 
 #[test]

@@ -198,7 +198,7 @@ $SERVO_HOME/run/servo-<uid>/<ulid>-<number>.sock
 ```
 
 The [host file](/reference/session-files/#host-files) of the session names the path, which
-falls back to `/tmp/servo-<uid>/` as the dispatcher's does. The protocol number is `4`, and a
+falls back to `/tmp/servo-<uid>/` as the dispatcher's does. The protocol number is `5`, and a
 host and a client work together when they speak the same one. Their Servo versions may differ.
 
 ### Who may connect
@@ -227,7 +227,7 @@ the sandbox is off.
 A session that opens in a terminal starts like this:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":4,"version":"0.12.0","client":"surface"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":5,"version":"0.12.0","client":"surface"}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"limit":400}}
 ```
 
@@ -265,7 +265,7 @@ A session that opens in a terminal starts like this:
 | `page.preview` | `page_id`, `text`, what is being typed in answer to a `ui.page.ask` with `previews` | `parts`, what to show under the field |
 | `aside.close` | `aside_id` | `{}` |
 | `data` | `source: "prompt"`, or `source: "request"` with `seq` | `source` with `report`, or with `request` `{seq, verified, body?, reason?, hint?}` |
-| `context.use` | None | `used?`, the input tokens of the last request, and `window?`, the model's context window in tokens. Each is left out when it is not known, and `used` also after an edit of the context. Answered while a turn runs. |
+| `context.use` | None | `used?`, the input tokens of the last request, `window?`, the model's context window in tokens, and `system_prompt?` and `tools?`, about how many tokens each of them takes. Each is left out when it is not known, and `used` also after an edit of the context. Answered while a turn runs. |
 | `changes.views` | None | `views`, the comparisons that can be shown now, in order: `{"kind":"turn"}`, `uncommitted`, `session`, `branch`. An agent that was not listed yet is in a `state` before the answer. |
 | `changes` | `view`, one of those, or `{"kind":"agent","id":"3"}` for an agent's own worktree | `view`, `about`, `files`, `notes?`. Answered while a turn runs. |
 | `changes.file` | `set`, what `changes` answered with only one of its `files` | `kind` (`hunks`, `binary`, `filtered`, or `too_large`), and `hunks` for the first |
@@ -318,7 +318,7 @@ notifications.
 | `ui.page.say` | `page_id`, `text`: one line to show on an open page. |
 | `ui.page.ask` | `page_id`, `question`, `previews?`: a question on an open page. Answered with `answer`, either `{"chosen": n}` or `{"typed": text}`, or without it when the person went back. |
 | `ui.provider` | No fields. Have the person set up a provider, for a slash command that needs one. Answered with `name?`, the provider that is set up now, or without it when the person went back. |
-| `ui.switch` | The session to show next, stored or new. Pass the `purpose` and `read_only` of a new one on in the `new` of the call that starts it. Answered with the `id` and `cwd` opened. |
+| `ui.switch` | The session to show next, stored or new. Pass the `purpose`, `read_only`, and `only_command` of a new one on in the `new` of the call that starts it. Answered with the `id` and `cwd` opened. For one that starts in the background (`aside`), `servo rpc` starts it by itself and the app is not asked. |
 
 The first `state` has every group but `agents`, which follows as soon as they are read. Two
 groups say how the session stands:

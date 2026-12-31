@@ -14,6 +14,8 @@ export interface Host {
   readonly isAway?: boolean;
   /** The browsers that are signed in, where this is one of them. */
   readonly browsers?: BrowsersHost;
+  /** Whether `start` itself waits and tries until it gets through, so that no loss is the last one. */
+  readonly triesAgain?: boolean;
   /** Start a `servo rpc`. `heard` gets its lines, and `over` what it wrote to its standard error. */
   start(heard: (lines: string[]) => void, over: (said: string) => void): Promise<void>;
   send(line: string): void;
@@ -26,8 +28,10 @@ export interface Host {
   chooseFolder(): Promise<string | null>;
   /** The folders that the app was asked to open since the last call, as `servo app` does. `picks` hears `opened` for a new one. */
   opened?(): Promise<string[]>;
-  /** Where the owner wants to save a file that is called `name` at first. Nothing is at that place then. */
+  /** Where to write a file that is called `name` at first, as the owner chooses. Nothing is at that place then. */
   chooseSave(name: string): Promise<string | null>;
+  /** The file is at the place that `chooseSave` gave, so it can replace an old one. It says where it is now. */
+  saved(out: string): Promise<string>;
   chooseFiles(): Promise<Given[]>;
   /** The paths of the files that the owner copied, such as in the Finder. */
   copiedFiles(): Promise<string[]>;
@@ -68,6 +72,8 @@ export interface Host {
   show(): void;
   /** Servo's settings are not what they were, so what shows sessions reads them again. */
   settingsChanged(): void;
+  /** Leave the settings, and put `text` in the message field. `picks` of the main window hears `write` and the text. */
+  writeMessage(text: string): void;
   /** The Chromium of the app, where it has one. */
   readonly chromium?: Chromium;
   /** The menu bar and the panel over other apps, where there are some. */

@@ -4,6 +4,7 @@ fn said(memory: Option<&str>) -> Lesson {
     Lesson {
         known: None,
         costly: false,
+        again: false,
         from: Evidence::Said {
             quotes: vec!["port 8443".to_owned()],
             messages: vec!["staging is on port 8443".to_owned()],
@@ -17,6 +18,7 @@ fn ran(weakens: Option<&str>) -> Lesson {
     Lesson {
         known: None,
         costly: false,
+        again: false,
         from: Evidence::Ran {
             failed: "cargo test".to_owned(),
             passed: "KEY=\u{2026} cargo test".to_owned(),
@@ -30,6 +32,7 @@ fn reply() -> Lesson {
     Lesson {
         known: None,
         costly: false,
+        again: false,
         from: Evidence::Reply(vec!["I was wrong, it is pnpm.".to_owned()]),
         memory: None,
     }
@@ -59,7 +62,7 @@ fn made(lesson: Lesson, answer: Value, memories: &Memories) -> Result<Outcome, &
         .map(|note| note.name.clone())
         .collect();
     let answer = answer.to_string();
-    let read = read(kind.unwrap(), &answer, &[lesson], memories, &mut taken);
+    let read = read(kind.unwrap(), &answer, &[lesson], memories, &mut taken, &[]);
     let (mut outcomes, dropped) = read.unwrap();
     outcomes.pop().ok_or_else(|| dropped[0])
 }
@@ -170,7 +173,7 @@ fn what_gives_no_note_is_dropped() {
     }
     let mut taken = BTreeSet::new();
     let lessons = [said(None)];
-    assert!(read(Kind::Said, "no", &lessons, &there, &mut taken).is_none());
+    assert!(read(Kind::Said, "no", &lessons, &there, &mut taken, &[]).is_none());
 }
 
 #[test]
@@ -188,8 +191,9 @@ fn a_long_note_goes_on_in_its_details() {
 fn each_call_sees_only_its_own_kind_of_evidence() {
     let lessons = [said(Some("staging-port")), ran(None), reply()];
     let there = memories(MemoryBy::Model);
-    let input =
-        |kind| -> Value { serde_json::from_str(&input(kind, &lessons, &there).unwrap()).unwrap() };
+    let input = |kind| -> Value {
+        serde_json::from_str(&input(kind, &lessons, &there, &[]).unwrap()).unwrap()
+    };
     let words = input(Kind::Said);
     assert_eq!(
         words["lessons"][0]["memory"]["says"],
@@ -201,10 +205,11 @@ fn each_call_sees_only_its_own_kind_of_evidence() {
         input(Kind::Reply)["lessons"][0]["replies"][0],
         "I was wrong, it is pnpm."
     );
-    assert_eq!(super::input(Kind::Ran, &lessons[..1], &there), None);
+    assert_eq!(super::input(Kind::Ran, &lessons[..1], &there, &[]), None);
     let asks = Asks {
         everybody: true,
         stops: true,
+        hooks: true,
     };
     for kind in Kind::ALL {
         let schema = kind.schema(asks);

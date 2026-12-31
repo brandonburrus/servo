@@ -52,6 +52,7 @@ NATIVE_PATHS = (
     "core/src/permissions.rs",
     "cli/src/sandbox/",
     "cli/src/sandbox.rs",
+    "cli/src/widgets.rs",
     ".github/workflows/ci.yml",
     "Taskfile.yml",
 )
@@ -67,6 +68,7 @@ TEST_INPUTS = {
     "docs/content/latest/reference/configuration/": ("servo-agent-core",),
     "docs/public/config.json": ("servo-agent",),
     "testing/docs-markdown/": ("servo-agent",),
+    "testing/jsonc/": ("servo-agent-core", "servo-agent-tui"),
     "testing/project-walk/": ("servo-agent-core", "servo-agent-plugin-sandbox"),
 }
 
@@ -88,8 +90,8 @@ UNTESTED_PATHS = (
 )
 UNTESTED_FILES = ("deny.toml", "ruff.toml", "rustfmt.toml", ".gitignore", ".gitattributes")
 # The Mac app, with the types it reads `servo rpc` with, which change with the protocol,
-# and what defines its jobs.
-APP_PATHS = ("app/", ".github/workflows/ci.yml", "Taskfile.yml")
+# what defines its jobs, and the command whose pages it reads and answers in a view of its own.
+APP_PATHS = ("app/", ".github/workflows/ci.yml", "Taskfile.yml", "plugins/checkpoints/")
 # These scripts decide what CI runs and what passes.
 CI_SCRIPTS = ("scripts/affected.py", "scripts/check-coverage.py")
 # What `Lint` has nothing to say about.
@@ -160,6 +162,30 @@ def readers(path: str) -> set[str]:
     }
 
 
+def untested(path: str) -> bool:
+    """Whether no test of a crate reads `path`, which is outside of them."""
+    return (
+        path.startswith(UNTESTED_PATHS)
+        or path in UNTESTED_FILES
+        or ("/" not in path and path.endswith(".md"))
+    )
+
+
+def diff(root: Path, *revisions: str) -> list[str]:
+    """The paths that differ between `revisions`, or from one to the working tree.
+
+    Without renames, so that a file that left a crate counts for that crate too.
+    """
+    raw = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", "-z", *revisions, "--"],
+        cwd=root,
+        check=True,
+        text=True,
+        capture_output=True,
+    ).stdout
+    return [path for path in raw.split("\0") if path]
+
+
 @dataclass(frozen=True)
 class Selection:
     """What a change touches. `everything` is why nothing was left out, if so."""
@@ -190,12 +216,7 @@ def select(root: Path, paths: list[str], crates: Workspace) -> Selection:
         read |= known
         if owner is not None:
             changed.add(owner)
-        elif path in CI_SCRIPTS or not (
-            known
-            or path.startswith(UNTESTED_PATHS)
-            or path in UNTESTED_FILES
-            or ("/" not in path and path.endswith(".md"))
-        ):
+        elif path in CI_SCRIPTS or not (known or untested(path)):
             return full(crates, f"{path} can change any test", native, app)
     affected = with_dependents(changed, crates.dependents)
     lint = any(not path.startswith(PROSE_PATHS) for path in paths)
@@ -281,15 +302,7 @@ def main() -> int:
     root = Path(__file__).resolve().parent.parent
     crates = workspace(root)
     if args.base:
-        # Without renames, so that a file that left a crate counts for that crate too.
-        diff = subprocess.run(
-            ["git", "diff", "--name-only", "--no-renames", "-z", args.base, "HEAD"],
-            cwd=root,
-            check=True,
-            text=True,
-            capture_output=True,
-        ).stdout
-        selection = select(root, [path for path in diff.split("\0") if path], crates)
+        selection = select(root, diff(root, args.base, "HEAD"), crates)
     else:
         selection = full(crates, "this run is not for a pull request, or it is for a release")
 

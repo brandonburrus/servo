@@ -1,0 +1,295 @@
+---
+title: servo rpc
+description: "Serve an app over standard input and output: it lists, opens, drives, and stops sessions with JSON-RPC messages."
+order: 46
+---
+
+`servo rpc` is how one of Servo's own apps talks to Servo. The app starts it,
+writes requests to its standard input, and reads answers and events from its
+standard output.
+
+You do not need it in a script. Use [`servo run`](/reference/commands/run/) for one
+task and [`servo session send`](/reference/commands/session/) for a session that is
+running. The protocol belongs to Servo's own apps and can change with any version.
+
+## Synopsis
+
+```text
+servo rpc
+```
+
+It takes the [`-c`](/reference/commands/config/#one-run-overrides-with--c) before the
+command, for settings that apply to each session it starts.
+
+## Messages
+
+Each message is one line of JSON-RPC 2.0. The first is `hello`:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"example","version":"1.0"}}}
+```
+
+The answer has the protocol number and version of this Servo. After it, the app can
+call these:
+
+| Method | What it does |
+|---|---|
+| `sessions.list` | Lists stored sessions, newest first, a page at a time |
+| `sessions.watch` | Lists the sessions that are running, then reports each change |
+| `sessions.read` | Reads the conversation of a stored session without starting it |
+| `sessions.open` | Opens a stored session or starts a new one, and gives it a handle |
+| `session.*` | Passes a message to an open session, named by its handle |
+| `sessions.present` | Says whether you are at a session and have it in view |
+| `sessions.tell` | Says that the app tells you what sessions want of you, so that Servo shows no system notifications of its own meanwhile |
+| `sessions.close` | Leaves a session, which goes on running. With `end`, stops it unless something else has it open |
+| `sessions.stop` | Stops a session |
+
+For a stored session, an app can also call these:
+
+| Method | What it does |
+|---|---|
+| `sessions.search` | Finds sessions by what was said in them, like [`servo session search`](/reference/commands/session/) |
+| `sessions.rename` | Names a session, even while it runs |
+| `sessions.seen` | Marks the result of a session as seen |
+| `sessions.keep` | Protects a session's files from cleanup, or stops protecting them |
+| `sessions.pin` | Has lists show a session first, or stops that |
+| `sessions.card` | Reads what a session is about: its last message, model, cost, and how full its context is |
+| `sessions.archive` | Hides a session from the list, or brings it back |
+| `sessions.deletion` | Says what deleting a session would remove, and deletes nothing |
+| `sessions.delete` | Deletes a session, if it is still as you were shown |
+| `sessions.export` | Writes a session to a new Markdown or JSON file |
+| `sessions.fork` | Copies a session up to a turn into a new one |
+| `sessions.fork_changes`, `sessions.fork_file` | Reads what is new in a fork's worktree |
+| `sessions.take`, `sessions.untake` | Brings a fork's changes into the original folder, or puts them back |
+
+When a project is not trusted or no model is set up, `sessions.open` opens nothing
+and says what it needs. The app asks you, then opens the session again with your
+answer.
+
+An app can give a session MCP servers that no config file has, with `mcp_servers` in
+`sessions.open` or with `session.servers.give`. Each becomes an `mcp-<server>` command of
+that session.
+
+## The conversation
+
+An app can have the conversation in blocks that are ready to draw, such as a message,
+a reply, a command with its output, or a question:
+
+| Method | What it does |
+|---|---|
+| `session.view.open` | Gives the newest 200 blocks of an open session, then reports each change |
+| `session.view.history` | Gives the blocks before, after, or around one of them |
+| `session.view.close` | Ends the changes |
+| `sessions.read` | Gives the same blocks from the log of a stored session |
+
+A block has the same ID each time it is read. It also has a plain line of text, which an
+app shows for a kind of block it does not know.
+
+`session.handoff` has the model of an open session write the message of a
+[handoff](/reference/slash-commands/handoff/) and answers with its text, for the app to show and
+edit. `session.handoff.stop` stops the writing. The app then opens a session with
+`handed_off_from` and sends the message there.
+
+The three `session.view` calls also take an `agent`, such as `2`, for the conversation of an
+agent that the session started. This works while the agent runs and after it ended. Its changes
+arrive as `session.view.agent`.
+
+## Providers and models
+
+An app can set Servo up without a terminal. These calls do the same as
+[`servo provider`](/reference/commands/provider/) and save to your user config:
+
+| Method | What it does |
+|---|---|
+| `providers.list` | Lists the configured providers, and says whether setup is still needed |
+| `providers.presets` | Lists the providers that can be added |
+| `providers.check` | Tries a provider and its key, and saves nothing |
+| `providers.add` | Checks a provider, then saves it |
+| `providers.set_key` | Checks another key for a configured provider, then saves it |
+| `providers.reviewers` | Lists the models that can check commands, and who would receive them |
+| `providers.remove` | Removes a provider that nothing uses |
+| `providers.test` | Tests a configured provider |
+| `models.list` | Lists the models of each provider |
+| `models.set_default` | Sets the model that new sessions start with |
+
+A key that you type in an app goes to the keychain. No answer or log contains it.
+
+## Settings and agents
+
+| Method | What it does |
+|---|---|
+| `config.list` | Lists every setting, its value, and when a change applies |
+| `config.set`, `config.unset` | Changes your user config, or the `.servo.json` of a project you trust |
+| `agents.list`, `agents.read` | Reads the [agent definitions](/docs/customize/agents/) a session would find |
+| `agents.write`, `agents.delete` | Changes a definition in `~/.servo/agents/`, or in the `.servo/agents/` of a project you trust |
+| `prompts.list`, `prompts.add` | Reads and adds to the prompt history that the terminal shares |
+| `usage` | Reports what your sessions used, by day and model |
+| `storage`, `storage.trim` | Reports how much space sessions take, and frees some of it |
+| `doctor` | Runs the checks of [`servo doctor`](/reference/commands/doctor/) |
+| `changelog` | Lists what changed in each release |
+
+A project stays trusted when your change in an app is the only thing that changed. If anything else changed too, Servo
+asks about trust at the next start.
+
+## Projects and files
+
+An app can group sessions by project, and show the files of a project before any session exists. Each session in a list
+has a `root`, the project it belongs to. All worktrees of a repository belong to one project.
+
+| Method | What it does |
+|---|---|
+| `workspaces.list` | Lists the projects you have worked in, then reports when a name or trust changes |
+| `workspaces.set` | Names a project, gives it an icon and a color, or hides it with its sessions |
+| `workspaces.create` | Makes an empty folder, optionally as a git repository, and trusts it |
+| `workspaces.pulls` | Finds the newest pull request of each branch, through [the GitHub plugin](/reference/built-in-plugins/github) |
+| `pulls.list` | Lists the open pull requests of a project, with their checks |
+| `pulls.read` | Reads one pull request: its text, checks, reviews, comments, commits, files, and artifacts |
+| `pulls.choices` | Lists who you can ask for a review, and the labels of the repository |
+| `pulls.change` | Changes the text, the labels, or the reviewers of a pull request, or marks a draft as ready |
+| `pulls.log` | Reads the log of a GitHub Actions job |
+| `pulls.rerun` | Runs a GitHub Actions job again |
+| `folders.list` | Lists the folders inside a folder, for an app without a file dialog |
+| `folders.open` | Lets the app read a folder that you chose |
+| `folders.trust` | Says what a folder needs your trust for, and saves your answer |
+| `files.list` | Lists one folder of a project |
+| `files.find` | Finds files by name |
+| `files.read` | Reads a text file up to 4 MiB or a picture up to 32 MiB |
+| `files.write` | Saves a text file that you edited in the app, unless it changed since the app read it |
+| `files.watch` | Reports when files or folders change |
+
+These calls only read, except for `files.write`, `workspaces.set`, `workspaces.create`, `pulls.change`, and `pulls.rerun`. Except for the calls about pull requests, they never follow a link or run `git` on a project.
+The calls about pull requests ask GitHub only about a project you trust.
+A file that [the sandbox protects](/reference/built-in-plugins/sandbox) is listed, but an app can't read it.
+A hidden project comes back when you start a session there.
+
+## GitHub
+
+An app can sign you in to GitHub without the `gh` program. Servo then uses that sign-in for `github.com` before the one of `gh`,
+for everything [the GitHub plugin](/reference/built-in-plugins/github) reads.
+
+| Method | What it does |
+|---|---|
+| `github.status` | Says whose login is used: Servo's own, that of `gh`, or none |
+| `github.sign_in` | Gives a code to enter on GitHub, then reports whether you are signed in |
+| `github.cancel` | Waits for the code no longer |
+| `github.sign_out` | Deletes the sign-in on this computer |
+
+No answer holds a token. Servo keeps the sign-in in your system keychain, and there is none without a keychain.
+
+## Auto-merge
+
+An app can do what [`/auto-merge`](/reference/slash-commands/auto-merge/) does, for an open session:
+
+| Method | What it does |
+|---|---|
+| `session.auto_merge.status` | Shows the session's pull requests, then reports each change |
+| `session.auto_merge.start` | Turns auto-merge on for a pull request, or has the model open one |
+| `session.auto_merge.open` | Has the model open a pull request, as a draft and with auto-merge if you like |
+| `session.auto_merge.set` | Changes what auto-merge does for a pull request |
+| `session.auto_merge.stop`, `session.auto_merge.continue` | Turns auto-merge off, or goes on after a pause |
+| `session.auto_merge.merge` | Merges a pull request, if its newest commit is still the one you saw |
+
+`start` turns nothing on until the app has shown you what you agree to.
+
+## Background jobs
+
+An app can do what [`/jobs`](/reference/slash-commands/jobs/) does, for an open session:
+
+| Method | What it does |
+|---|---|
+| `session.jobs.list` | Lists the commands that run in the background and those that have ended |
+| `session.jobs.log` | Reads the end of what a job printed, at most 2,000 lines |
+| `session.jobs.stop` | Stops a job, and answers once it has ended |
+
+## Agent Plugins and MCP servers
+
+An app can manage [Agent Plugins](/docs/customize/agent-plugins/) as [`servo plugin`](/reference/commands/plugin/) does:
+
+| Method | What it does |
+|---|---|
+| `packages.list` | Lists the installed Agent Plugins and what each one brings |
+| `packages.find` | Fetches an Agent Plugin for you to look at, and runs nothing |
+| `packages.find_update` | Looks for a newer version, and says what differs |
+| `packages.approve` | Installs exactly the version you were shown |
+| `packages.set`, `packages.remove` | Changes a setting of an Agent Plugin, or removes it |
+
+It can also manage MCP servers as [`servo mcp`](/reference/commands/mcp/) does:
+
+| Method | What it does |
+|---|---|
+| `mcp.list` | Lists the servers that a session would have, and starts none |
+| `mcp.check` | Starts a server, lists what it offers, and stops it. You can try one before you save it |
+| `mcp.save`, `mcp.remove` | Changes your user config, or the `.servo.json` of a project you trust |
+| `mcp.sign_in` | Gives a page for you to sign in at, then reports whether you are signed in |
+| `mcp.cancel`, `mcp.sign_out` | Stops waiting for the sign-in, or deletes it on this computer |
+
+A secret that you type for a server goes to your keychain, and the config only names it. In a list, an app gets a server's
+definition with anything that looks like a secret hidden.
+
+An Agent Plugin or a server can run programs outside the sandbox. A session that is already running uses a change
+after [`/reload`](/reference/slash-commands/reload/).
+
+## Session records
+
+An app can show what [`/inspect`](/reference/slash-commands/inspect/) shows, for a session that is running or stored. Reading
+the records does not start the session.
+
+| Method | What it does |
+|---|---|
+| `inspect.open` | Lists each step of a session and its agents, with time and cost |
+| `inspect.read` | Reads the details, records, or request behind one step |
+| `inspect.find` | Finds the steps that contain a text |
+| `inspect.close` | Closes the records |
+
+## Voice input
+
+An app on the same machine can use [voice input](/reference/built-in-plugins/voice/). Your speech becomes text in the
+app, and the audio never leaves your machine.
+
+| Method | What it does |
+|---|---|
+| `voice.status` | Says whether voice input is ready, and which files it still needs |
+| `voice.install`, `voice.remove` | Downloads or deletes the speech model and the program that runs it |
+| `voice.start` | Starts recording, then reports the text and how loud it is |
+| `voice.stop` | Stops recording after the last words are recognized |
+| `voice.cancel` | Stops recording and drops the last words, or stops a download |
+
+These calls are refused unless the app says in `hello` that you are at this machine, with `"local_voice": true`. Over
+SSH they are always refused.
+
+## What happens to sessions
+
+Each session runs in a process of its own, so one can be open in an app and in a
+terminal at the same time. If `servo rpc` crashes, the sessions keep running.
+
+An app that sends `bye` before it closes the input leaves its sessions running, like
+[`/detach`](/reference/slash-commands/detach/). Without `bye`, each session treats it
+as a lost terminal and follows `session.on_disconnect`.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Sessions one app has open | 64 |
+| Calls to one session waiting for an answer | 16 |
+| Session records one app has open | 8 |
+| One line | 1 MiB; a longer message is sent in pieces |
+
+A call past the first three is refused with `too_many`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The app closed the input |
+| `2` | A usage error, input that is not JSON-RPC, or no home folder to keep sessions in |
+
+## Agent access
+
+A command the model runs through its `bash` tool cannot use `servo rpc`, because an
+app that uses it can approve commands.
+
+## Related
+
+- [Commands](/reference/commands/)
+- [`servo session`](/reference/commands/session/)

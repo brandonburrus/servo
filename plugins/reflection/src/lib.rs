@@ -6,8 +6,10 @@
 //! from that evidence alone. What the owner typed or what commands showed is saved as a
 //! memory at once, unless it may weaken security, and anything else waits for them in
 //! `/memory`. What everybody in the project needs is suggested as a line in its context files,
-//! and a command that the owner forbids as a permission. `/reflect` shows those, and nothing
-//! in the project changes until the owner accepts one. The contract is `spec/tech/reflection.md`.
+//! a command that the owner forbids as a
+//! permission, work that they directed by hand as a
+//! workflow, and a ticket that they corrected as an update of it. `/reflect` shows those, and nothing
+//! in the project or outside changes until the owner accepts one. The contract is `spec/tech/reflection.md`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,9 +17,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use servo_agent_sdk::helpers::words::line;
 use servo_agent_sdk::{
     HelpTopic, Manifest, Memories, MemoryWhat, NarrowRule, Plugin, PluginConfig, Registry, Result,
-    SlashCommandOptions, display_safe,
+    SlashCommandOptions,
 };
 
 use crate::kept::Kept;
@@ -27,10 +30,17 @@ use crate::rounds::Rounds;
 use crate::settings::Settings;
 use crate::slash::ReflectSlash;
 
+mod again;
+mod always;
+mod by_hand;
 mod entries;
 mod files;
+mod helpers;
+mod here;
+mod jobs;
 mod kept;
 mod observe;
+mod outside;
 mod page;
 mod pass;
 mod review;
@@ -101,9 +111,14 @@ impl Plugin for ReflectionPlugin {
                     kept: Kept::new(home),
                     project: project.to_string_lossy().into_owned(),
                     settings,
-                    memories: host.memories(),
+                    memories: host.service(),
                     root: host.project_root().or(host.cwd()).map(Path::to_path_buf),
-                    context: host.context_sources(),
+                    context: host.service(),
+                    workflows: host.service(),
+                    agents: host.service(),
+                    skills: host.service(),
+                    hooks: host.service(),
+                    servers: host.service(),
                     hub: Arc::clone(&self.hub),
                 });
                 self.hub.lock().latest = Some(Arc::clone(&reflection));
@@ -119,7 +134,7 @@ impl Plugin for ReflectionPlugin {
         };
         registry.slash_command_with(
             Arc::new(slash),
-            SlashCommandOptions::new().topic(HelpTopic::Background),
+            SlashCommandOptions::new().topic(HelpTopic::Memory),
         );
         Ok(())
     }
@@ -154,16 +169,6 @@ fn declined(memories: &Memories) -> Value {
             (about, true) => json!(format!("the removal of: {about}")),
         })
         .collect()
-}
-
-/// `text` on one line that draws as itself, with at most `most` characters.
-fn line(text: &str, most: usize) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let line = display_safe(&words.join(" ")).trim().to_owned();
-    if line.chars().count() <= most {
-        return line;
-    }
-    line.chars().take(most - 1).chain(['\u{2026}']).collect()
 }
 
 /// An amount of millionths of a US dollar.

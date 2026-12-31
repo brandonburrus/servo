@@ -1,5 +1,7 @@
 //! State scoped to one turn, plus the hand-off inbox a turn reads from.
 
+use std::sync::PoisonError;
+
 use super::*;
 
 /// What the model said last in a turn, as the log has it.
@@ -46,6 +48,45 @@ pub(super) enum Ending {
     Broken,
     /// It is an answer, which the turn can end with.
     Answered,
+}
+
+/// Why the running turn was cancelled. The token alone does not say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CancelCause {
+    /// Somebody interrupted it, or whoever asked for its answer went away.
+    #[default]
+    Interrupt,
+    /// The session ends.
+    SessionEnd,
+    /// The time of the run that it is in is up.
+    OutOfTime,
+}
+
+/// [`CancelCause`] as the turn and the task that drives it share it. Set before the token
+/// is cancelled.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CancelSource(Arc<Mutex<CancelCause>>);
+
+impl CancelSource {
+    pub(crate) fn set(&self, cause: CancelCause) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = cause;
+    }
+
+    pub(super) fn get(&self) -> CancelCause {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What tool a session offers the model, and what becomes of a call.
+#[derive(Clone, Debug, Default)]
+pub(super) enum ToolMode {
+    /// `bash`, and a call runs.
+    #[default]
+    Runs,
+    /// No tool. A call that comes all the same is refused.
+    Offerless,
+    /// These, word for word as another session offers them, and every call is refused.
+    Refuses(Vec<ToolDefinition>),
 }
 
 /// Turn-scoped bookkeeping that is reset when a new turn begins.

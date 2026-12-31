@@ -1,17 +1,17 @@
 //! A library of sessions that a test has written down.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AttentionKind, CreateOpts, Deleted, Deletion, EndReason, Ended, Error, Event, ExportFormat,
     ExportRequest, ForkOpts, Forked, FoundKind, FoundLine, FoundSession, HistoryPage, Input,
-    ListFilter, Listing, Opened, Preview, Result, ResumeOpts, RunningSession, RunningState,
-    SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery,
-    SessionStatus, Sessions, Skipped, StorageAdmin, StorageReport, StoredList, TrimReport,
-    TrimRequest, UsageNews, UsageQuery, UsageStream,
+    ListFilter, Listing, NewSession, Opened, Preview, Result, ResumeOpts, RunningSession,
+    RunningState, SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionMeta,
+    SessionQuery, SessionStatus, Sessions, Skipped, StorageAdmin, StorageReport, StoredList,
+    TrimReport, TrimRequest, UsageNews, UsageQuery, UsageStream,
 };
 
 use crate::agents::fake::FakeTree;
@@ -157,7 +157,8 @@ impl SessionLibrary for FakeLibrary {
         Ok(())
     }
 
-    async fn start(&self, cwd: &Path, task: &str) -> Result<SessionId> {
+    async fn start(&self, new: NewSession, task: &str) -> Result<SessionId> {
+        let cwd = new.cwd.unwrap_or_default();
         self.does(format!("started in {}: {task}", cwd.display()))?;
         let mut running = self.running.lock().expect("not poisoned");
         let id = SessionId::new(format!("fresh-{}", running.len()));
@@ -259,10 +260,6 @@ impl Sessions for FakeLibrary {
         let mut listing = Listing::default();
         listing.entries = self.stored.lock().expect("not poisoned").clone();
         Ok(listing)
-    }
-
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn fork(&self, _: ForkOpts) -> Result<Forked> {

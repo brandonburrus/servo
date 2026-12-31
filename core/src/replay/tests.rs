@@ -128,6 +128,7 @@ impl Seeded {
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         });
@@ -157,6 +158,7 @@ impl Seeded {
         self.emitter.commit(CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(msg_id),
             content,
             steered: false,
@@ -1244,13 +1246,34 @@ fn every_frozen_encoder_version_replays_its_own_request() {
         assert_eq!(replayed.encoder_version, version);
         assert!(replayed.verified());
         let body: Value = serde_json::from_slice(&replayed.body).expect("json");
-        if version == 1 {
-            assert_eq!(body["stream"], false, "{body}");
-            assert!(body.get("stream_options").is_none(), "{body}");
-        } else {
-            assert_eq!(body["stream"], true, "{body}");
-            assert_eq!(body["stream_options"]["include_usage"], true, "{body}");
-        }
+        assert_eq!(body["stream"], true, "{body}");
+        assert_eq!(body["stream_options"]["include_usage"], true, "{body}");
+    }
+}
+
+/// Versions 1, 2, and 5 were in no release, so a record that names one is answered as one
+/// that names any other version this build does not have.
+#[test]
+fn a_version_no_release_wrote_is_refused_as_unknown() {
+    for version in [1, 2, 5] {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "hi");
+        let seq = seeded.record_citing(
+            Recipe {
+                encoder_version: version,
+                ..Recipe::new(PROMPT, vec![user("hi")], &["msg_1"])
+            },
+            None,
+            None,
+        );
+        let error = seeded.replay(seq).expect_err("no encoder");
+        assert!(
+            matches!(
+                &error,
+                ReplayError::UnsupportedEncoderVersion { recorded, .. } if *recorded == version
+            ),
+            "version {version}: {error:?}"
+        );
     }
 }
 
@@ -1906,6 +1929,7 @@ fn driven(
         depth: 0,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         cwd: dir.display().to_string(),
         model: MODEL.to_owned(),

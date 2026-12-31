@@ -18,9 +18,7 @@ use servo_agent_sdk::protocol::rpc::{
     CreateWorkspace, EntryKind, FolderList, FolderRoot, ListFolders, ListWorkspaces, ListedFolder,
     OpenFolder, SetWorkspace, Workspace, Workspaces, WorkspacesChanged,
 };
-use servo_agent_sdk::{
-    EmptyResult, Error, ErrorCode, PROJECT_MCP_FILE, RpcError, SessionMeta, Warning,
-};
+use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, SessionMeta, Warning};
 
 use super::{App, failure, refusal};
 use crate::app;
@@ -254,9 +252,8 @@ impl Places {
     pub(super) fn trust(&self, project: &NewProject) -> Result<bool> {
         let made = ProjectContent::resolve(&project.path);
         let made = made.map_err(|error| refusal(Error::Other(error.to_string())))?;
-        // Its servers are approved one by one, and yet a folder with one is asked about.
-        let has_servers = project.path.join(PROJECT_MCP_FILE).exists();
-        if made.root().as_path() != project.path || !made.files().is_empty() || has_servers {
+        let whole = made.root().as_path() == project.path;
+        if !whole || !made.files().is_empty() || crate::trust::has_uncovered(&project.path) {
             return Ok(false);
         }
         let trust = TrustStore::at(self.home.join(servo_agent_core::TRUST_FILE));
@@ -494,7 +491,7 @@ pub(super) fn hidden(
 pub(super) async fn list(app: Arc<App>, _: ListWorkspaces) -> Result<Workspaces> {
     let places = Arc::clone(&app.places);
     if !places.watched.swap(true, Ordering::Relaxed) {
-        tokio::spawn(tell_changes(app));
+        app.go_on_with(tell_changes(Arc::clone(&app)));
     }
     beside(move || places.list()).await
 }

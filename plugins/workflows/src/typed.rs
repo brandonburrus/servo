@@ -104,7 +104,7 @@ fn written(value: &str) -> String {
     if is_plain {
         return value.to_owned();
     }
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+    servo_agent_sdk::handoff::quoted_input(value)
 }
 
 /// What the end of a line that is being typed asks to finish.

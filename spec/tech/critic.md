@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Critic
 
-**Status**: Built. The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#critic) and every text for the model on 2026-12-30. `agents.critic_model` is not released yet, so it works only under `experimental` · **Owner**: @brandonburrus
+**Status**: Built. The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#critic) and every text for the model on 2026-12-30. · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F218`) · **Builds on**: [Subagents](subagents.md)
 
 A model rarely finds its own mistakes. One from another company makes different ones, so it is worth asking before a plan is followed or a change is pushed. `/critic`
@@ -23,7 +23,7 @@ Without words it looks at the last answer and the changes of the session. With n
 
 - **It is an agent**, with a definition named `critic` that is built in: `read_only`, no agents of its own, at most 20 requests, a limit that needs the `budgeting` plugin. A definition of the owner with that name wins, and stays read-only and without agents. A project's definition with that name never takes its place, because a clone could then choose who gets the code.
 - **Its model** is `agents.critic_model`. Only the owner's own config sets it, never a project's. A model in the owner's own definition comes before it. Without either, the first use [asks](#which-model), and saves the answer once the critic has started.
-- **Only the owner starts it.** The definition is not in the list that the model reads, so it costs nothing until it is used, and `agent start --agent critic` is refused to the model.
+- **Only the owner starts it.** The definition is not in the list that the model reads, so it costs nothing until it is used, and `agent start --agent critic` is refused to the model while no definition of the owner has that name.
 - **It gets** what to look at, the owner's messages, the last answer, the changes of the session (the uncommitted ones where nothing recorded those), and the project. The answer and the changes come as text from elsewhere, marked as data, and known secrets are taken out. The session's model hears only what to look at (`ChildSpec::brief`). It doesn't get the conversation, which would bring the same assumptions along.
 - **Its answer** comes back as [every agent's result](subagents.md#results). A note of Servo's asks the session's model to check each point and ask which to fix, with those it accepts ticked (`ask-user --selected`, and `--detail` for where each one is). It is told to change nothing before the answer, for a plan or an answer to say what it would change and ask in words, and with nothing found to say that in a line.
 
@@ -53,6 +53,8 @@ one line. Don't praise, don't restate the work, and don't suggest style.
 **It needs a sandbox** that enforces `read_only`, as every read-only agent does, so it works with the `macos` and `linux` executors. Elsewhere it is refused with the reason, unless the owner set `agents.allow_unenforced_read_only`.
 
 **It is the one built-in agent.** [Subagents](subagents.md#out-of-scope) leaves others out, because they would steer how the owner works. This one does nothing until the owner calls it.
+
+**The log has what it was started for**, as [`command.ran`](protocols.md): the model, and by count what it reads.
 
 **Left out**: starting by itself after a plan or an edit, several critics at once, and a model that steps into a running turn.
 

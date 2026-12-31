@@ -59,7 +59,7 @@ fn a_file_in_claude_codes_format_gives_its_servers() {
     }));
     let resolved = resolve(&dir);
     assert_eq!(problems(&resolved), Vec::<&str>::new());
-    assert_eq!(resolved.project_file.ignored, None);
+    assert!(resolved.project_file.ignored.is_empty());
     let names: Vec<&str> = resolved.servers.keys().map(String::as_str).collect();
     assert_eq!(names, ["bare", "db", "git-hub-api", "old", "own"]);
 
@@ -133,12 +133,12 @@ fn what_servo_cannot_use_is_left_out_and_the_rest_loads() {
          FILE: the MCP server same was skipped: another server in the file is also called same"
     );
     assert_eq!(
-        resolved.project_file.ignored.unwrap(),
-        format!(
+        resolved.project_file.ignored,
+        [format!(
             "{}: Servo does not read oauth.authServerMetadataUrl of good, alwaysLoad of good and \
              good2, and command of good",
             file.display()
-        )
+        )]
     );
 }
 
@@ -177,7 +177,7 @@ fn an_untrusted_project_gives_nothing_but_the_name_of_the_file() {
     let dir = project(json!({ "db": { "command": "db" }, "bad": 1 }));
     let resolved = resolve_as(&dir, host(&dir), Vec::new());
     assert!(resolved.servers.is_empty());
-    assert_eq!(resolved.project_file.untrusted, Some(dir.path().join(FILE)));
+    assert_eq!(resolved.project_file.untrusted, [dir.path().join(FILE)]);
     assert!(problems(&resolved).is_empty());
 
     let dir = project(json!({}));
@@ -386,4 +386,91 @@ fn a_change_goes_to_servos_config_and_never_to_the_file() {
         Some(own)
     );
     assert!(add_edit(&resolved, &def, project).is_err());
+}
+
+fn with_cursor(dir: &TempDir, servers: Value) {
+    fs::create_dir_all(dir.path().join(".cursor")).unwrap();
+    let text = json!({ "mcpServers": servers }).to_string();
+    fs::write(dir.path().join(CURSOR), text).unwrap();
+}
+
+#[test]
+fn the_servers_of_cursor_come_last_and_start_from_the_root() {
+    let dir = project(json!({ "db": { "command": "claude" }, "broken": { "command": 1 } }));
+    with_cursor(
+        &dir,
+        json!({
+            "DB": { "command": "cursor", "envFile": ".env" },
+            "broken": { "command": "works" },
+            "own": {
+                "command": "./bin/own",
+                "args": ["${workspaceFolder}/x", "${env:TOKEN}", "${userHome}"],
+                "envFile": ".env",
+            },
+            "socket": { "type": "ws" },
+        }),
+    );
+    let resolved = resolve(&dir);
+    let command = |name: &str| match &resolved.servers[name].def.transport {
+        Transport::Stdio { command, .. } => command.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(command("db"), "claude");
+    assert_eq!(command("broken"), "works");
+    let root = dir.path().display().to_string();
+    assert_eq!(command("own"), format!("{root}/bin/own"));
+    let [lost] = resolved.shadowed.as_slice() else {
+        panic!("{:?}", resolved.shadowed);
+    };
+    let (ours, theirs) = (dir.path().join(FILE), dir.path().join(CURSOR));
+    assert_eq!((&lost.file, &lost.by), (&theirs, &ours));
+    assert_eq!(
+        resolved.project_file.ignored,
+        [format!(
+            "{}: Servo does not read envFile of own",
+            theirs.display()
+        )]
+    );
+    let said = problems(&resolved);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].starts_with(&format!("{}: the MCP server broken", ours.display())));
+    assert!(said[1].starts_with(&format!("{}: the MCP server socket", theirs.display())));
+
+    let def = &resolved.servers["own"].def;
+    assert_eq!(def.variables(), ["TOKEN", "HOME"]);
+    let template = def.template.as_ref().unwrap();
+    let error = template.fill(def, |_| None).unwrap_err();
+    assert_eq!(error.hint(), "set them before you start Servo");
+    let filled = template
+        .fill(def, |name| Some(name.to_lowercase()))
+        .unwrap();
+    let Transport::Stdio { args, .. } = &filled.transport else {
+        panic!("{filled:?}");
+    };
+    assert_eq!(*args, [&format!("{root}/x"), "token", "home"]);
+}
+
+#[test]
+fn a_server_of_cursor_that_mcp_json_replaces_is_not_missed() {
+    let dir = project(json!({ "db": { "command": "db" } }));
+    with_cursor(&dir, json!({ "db": { "type": "ws" } }));
+    assert!(problems(&resolve(&dir)).is_empty());
+
+    let host = HostContext::new().with_project(dir.path(), false);
+    let resolved = resolve_as(&dir, host, Vec::new());
+    let files = [dir.path().join(FILE), dir.path().join(CURSOR)];
+    assert_eq!(resolved.project_file.untrusted, files);
+}
+
+#[test]
+fn an_approval_of_the_main_checkout_covers_a_server_of_cursor_in_a_worktree() {
+    let (main, linked) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let servers = json!({ "own": { "command": "./bin/own" } });
+    for dir in [&main, &linked] {
+        with_cursor(dir, servers.clone());
+    }
+    let sha = resolve(&main).servers["own"].def.definition_sha256();
+    let approval = ProjectApproval::new("mcp", "own", sha).given_in(main.path());
+    let host = trusted(&linked).with_approvals([approval]);
+    assert!(resolve_as(&linked, host, Vec::new()).servers["own"].approved);
 }

@@ -34,6 +34,39 @@ pub(crate) struct Credential {
     refused: Vec<Denial>,
 }
 
+/// What one spawn shows the broker. It ends with the spawn's child, or something left in the
+/// background would keep the allowlist and the extra hosts.
+pub(crate) struct Pass {
+    broker: Arc<Broker>,
+    token: String,
+}
+
+impl Pass {
+    /// Name `broker` in `env` as the proxy of one spawn that may also reach `extra_allow`.
+    pub(crate) fn name_in(
+        broker: &Arc<Broker>,
+        env: &mut Vec<(String, String)>,
+        command_id: Option<&str>,
+        extra_allow: Vec<HostPort>,
+    ) -> Result<Self> {
+        Ok(Self {
+            token: broker.name_in(env, command_id, extra_allow)?,
+            broker: Arc::clone(broker),
+        })
+    }
+
+    /// What the spawn was refused since this was last asked.
+    pub(crate) fn refusals(&self) -> Vec<Denial> {
+        self.broker.refusals(&self.token)
+    }
+}
+
+impl Drop for Pass {
+    fn drop(&mut self) {
+        self.broker.revoke(&self.token);
+    }
+}
+
 /// Where programs look for a proxy.
 const PROXY_VARIABLES: [&str; 6] = [
     "HTTP_PROXY",
@@ -220,11 +253,14 @@ impl Broker {
             .unwrap_or_default()
     }
 
+    /// Refuse the holder of `token` from here on, and end what it has open.
     pub(crate) fn revoke(&self, token: &str) {
+        let holder = proxy_header(token);
         self.credentials
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&proxy_header(token));
+            .remove(&holder);
+        self.connections.shutdown_of(&holder);
     }
 
     pub(crate) fn stop(&self) {

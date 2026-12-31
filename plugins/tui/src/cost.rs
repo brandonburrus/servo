@@ -23,6 +23,7 @@ use crate::app::{App, notch, plain};
 use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::list;
+use crate::panes;
 
 pub(crate) use draw::{PRICING, draw, one_line, tokens};
 pub(crate) use sum::money;
@@ -202,10 +203,7 @@ impl Screen {
 
     /// What the cursor is on: where it was put, and the first row when that is gone.
     fn picked(&self) -> Place {
-        match self.places().contains(&self.at) {
-            true => self.at.clone(),
-            false => Place::Everything,
-        }
+        panes::picked_of(&self.places(), &self.at, Place::Everything)
     }
 
     /// What `/inspect` is asked for to show the steps of the row, when it can.
@@ -358,12 +356,7 @@ impl Screen {
             return true;
         }
         // A list moved by the wheel stops at its ends.
-        let places = self.places();
-        let end = match down {
-            true => places.last(),
-            false => places.first(),
-        };
-        if end.is_none_or(|end| *end == self.picked()) {
+        if !panes::wheels(&self.places(), &self.picked(), down) {
             return false;
         }
         self.step(down);
@@ -377,18 +370,7 @@ impl Screen {
 
     /// Take what was spent. Says whether that is something new.
     fn counted(&mut self, report: Result<Option<SpendingReport>>) -> bool {
-        let report = match report {
-            Ok(report) => Ok(report),
-            // What is shown was right when it was asked for, and the next answer may be.
-            Err(_) if self.report().is_some() => return false,
-            Err(error) => Err(plain(&error.to_string())),
-        };
-        let report = Some(report);
-        if self.report == report {
-            return false;
-        }
-        self.report = report;
-        true
+        panes::spent(&mut self.report, report)
     }
 }
 

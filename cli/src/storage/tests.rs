@@ -1,5 +1,5 @@
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use servo_agent_core::DiscardEvents;
 use servo_agent_sdk::{CommittedPayload, Event, MsgId};
@@ -39,6 +39,7 @@ impl World {
         let said = CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             queue_id: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
@@ -379,5 +380,25 @@ fn sessions_that_fail_alike_share_a_line() {
             "sessions 01A and 01C could not be trimmed: full",
             "session 01B could not be trimmed: gone",
         ]
+    );
+}
+
+/// A terminal that a run draws on, or one that is gone, must not lose the exit code.
+#[test]
+fn a_refusal_is_said_where_everything_else_is() {
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let hears = Arc::clone(&said);
+    style::say_through(Some(Box::new(move |line| {
+        hears.lock().expect("said").push(line.to_owned());
+        true
+    })));
+    let code = refuse(&TrimRefusal::Busy);
+    style::say_through(None);
+
+    assert_eq!(code.ok(), Some(1));
+    assert_eq!(
+        said.lock().expect("said").len(),
+        2,
+        "the error and its hint"
     );
 }

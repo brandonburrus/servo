@@ -1,24 +1,30 @@
 //! Finding, reading, and merging the files that make up the config layers.
 
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Write as _};
+use std::fs::File;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use jsonc_parser::common::Ranged;
 use jsonc_parser::{CollectOptions, JsonValue, ParseOptions, parse_to_ast, parse_to_value};
-use nix::fcntl::Flock;
 use serde_json::{Map, Number, Value};
+use servo_agent_sdk::helpers::files::{self as private, FileLock, Replace, Sync};
 use servo_agent_sdk::{LOCK_SUFFIX, lock_beside};
 
 use super::error::ConfigError;
 use super::schema;
-use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
+use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE};
 
 /// The file name a project uses, at the repository root and in any directory
 /// between it and the working directory.
 pub(super) use servo_agent_sdk::PROJECT_FILE;
+
+/// The most bytes read of a file that a person or a project writes. A project's is read before
+/// anyone trusts it.
+const MOST_WRITTEN: u64 = 4 * 1024 * 1024;
 
 /// The path segments of a value, keyed by JSON property names rather than dotted
 /// strings so an id containing a dot is still one segment.
@@ -67,14 +73,14 @@ pub(crate) fn servo_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
 /// What tells one version of a file from the next: a catalogue refresh renames a
 /// new file into place, which a coarse clock can stamp like the old one.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct FileStamp {
+struct FileStamp {
     modified: SystemTime,
     len: u64,
     inode: u64,
 }
 
 impl FileStamp {
-    pub(super) fn of(path: &Path) -> Option<Self> {
+    fn of(path: &Path) -> Option<Self> {
         let metadata = std::fs::metadata(path).ok()?;
         #[cfg(unix)]
         let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
@@ -88,6 +94,38 @@ impl FileStamp {
     }
 }
 
+/// What a process read of files that it reads often, each parsed again only once it changed.
+pub(super) struct Parsed<T>(Mutex<BTreeMap<PathBuf, (FileStamp, T)>>);
+
+impl<T: Clone> Parsed<T> {
+    pub(super) const fn new() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn has(&self, path: &Path) -> bool {
+        let parsed = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        parsed.contains_key(path)
+    }
+
+    /// What `parse` makes of the file at `path`, or made of it as it still is. `None` when
+    /// there is no file, or `parse` finds nothing to keep.
+    pub(super) fn get(&self, path: &Path, parse: impl FnOnce(&Path) -> Option<T>) -> Option<T> {
+        // Stamped before it is read, so a new file in between leaves a stamp that no longer
+        // matches.
+        let stamp = FileStamp::of(path)?;
+        let mut parsed = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((held, value)) = parsed.get(path)
+            && *held == stamp
+        {
+            return Some(value.clone());
+        }
+        let value = parse(path)?;
+        parsed.insert(path.to_path_buf(), (stamp, value.clone()));
+        Some(value)
+    }
+}
+
 /// Write a cache file under the servo home, replacing any earlier one in one rename.
 ///
 /// # Errors
@@ -95,32 +133,9 @@ impl FileStamp {
 /// The I/O error that stopped it; the old file is then left as it was.
 pub(super) fn replace_cache(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        private::private_dir(parent)?;
     }
-    // Every save writes a file of its own, so sessions saving at once cannot
-    // rename each other's half-written or already-renamed temp file.
-    static SAVES: AtomicU64 = AtomicU64::new(0);
-    let temporary = path.with_extension(format!(
-        "json.{}.{}.tmp",
-        std::process::id(),
-        SAVES.fetch_add(1, Ordering::Relaxed)
-    ));
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .and_then(|mut file| file.write_all(contents))
-        .and_then(|()| std::fs::rename(&temporary, path));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    written
-}
-
-/// The dedicated user keybind file. No project-level file exists in this design.
-#[allow(dead_code)]
-pub(super) fn user_keybinds_path(env: &BTreeMap<String, String>) -> Option<PathBuf> {
-    servo_home(env).map(|home| home.join("keybinds.json"))
+    Replace::new(path).synced(Sync::Not).write(contents)
 }
 
 /// The directory user theme files live in.
@@ -181,7 +196,9 @@ pub(super) fn strict_options() -> ParseOptions {
     }
 }
 
-pub(super) fn parse_jsonc(text: &str) -> Result<Option<Value>, String> {
+/// Parse JSON that can have comments and trailing commas, as the config files can. `None` is a
+/// text with no value in it.
+pub fn parse_jsonc(text: &str) -> Result<Option<Value>, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let options = strict_options();
     let value = parse_to_value(text, &options).map_err(|error| error.to_string())?;
@@ -272,7 +289,7 @@ pub(super) struct ProjectLayer {
 /// Parse and security-check a project layer, recording which plugin/built-in
 /// keys wait for the project-trust decision.
 pub(super) fn read_project_layer(path: &Path) -> Result<Option<ProjectLayer>, ConfigError> {
-    let Some(text) = read_file(path)? else {
+    let Some(text) = read_text(path)? else {
         return Ok(None);
     };
     let mut layer = checked_layer(path, parse_settings(path, &text)?)?;
@@ -350,25 +367,54 @@ pub(super) fn strip_gated(layer: &mut ProjectLayer) {
 /// Read and parse one JSONC file whose top level is an object. A file that does
 /// not exist is `None`, and a comments-only file is an empty object.
 pub(super) fn parse_file(path: &Path) -> Result<Option<Value>, ConfigError> {
-    read_file(path)?
+    read_text(path)?
         .map(|text| parse_settings(path, &text))
         .transpose()
 }
 
-fn read_file(path: &Path) -> Result<Option<String>, ConfigError> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(ConfigError::file(
-            path,
-            format!("could not be read: {error}"),
-            "check the file's permissions",
-        )),
+/// The text of the file at `path`, or of what a link there leads to. `None` is no file.
+pub(super) fn read_text(path: &Path) -> Result<Option<String>, ConfigError> {
+    read_at(
+        path,
+        &link_target(path).map_err(|error| unread(path, &error))?,
+    )
+}
+
+/// The text of the file at `target`, which stands for `path` in an error.
+fn read_at(path: &Path, target: &Path) -> Result<Option<String>, ConfigError> {
+    read_own(target, MOST_WRITTEN).map_err(|error| unread(path, &error))
+}
+
+/// The text of a file that the owner looks after, up to `most` bytes, or `None` when there is
+/// none. It can be a link, as those who keep such files elsewhere make, or a pipe, as `<(...)`
+/// of a shell is.
+pub(crate) fn read_own(path: &Path, most: u64) -> std::io::Result<Option<String>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut text = Vec::new();
+    file.take(most.saturating_add(1)).read_to_end(&mut text)?;
+    if text.len() as u64 > most {
+        let problem = format!("it has more than {most} bytes");
+        return Err(std::io::Error::new(ErrorKind::FileTooLarge, problem));
     }
+    let text = String::from_utf8(text);
+    text.map(Some)
+        .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))
+}
+
+fn unread(path: &Path, error: &std::io::Error) -> ConfigError {
+    let hint = match error.kind() {
+        ErrorKind::FileTooLarge => "make it smaller, or remove it",
+        _ => "check the file's permissions",
+    };
+    ConfigError::file(path, format!("could not be read: {error}"), hint)
 }
 
 /// The settings that `text`, which is in the file at `path`, holds.
-fn parse_settings(path: &Path, text: &str) -> Result<Value, ConfigError> {
+pub(super) fn parse_settings(path: &Path, text: &str) -> Result<Value, ConfigError> {
     let parsed = parse_jsonc(text).map_err(|error| {
         ConfigError::file(
             path,
@@ -420,53 +466,117 @@ pub(super) fn set_plugin_disabled_if<E: From<ConfigError>>(
     disabled: bool,
     check: impl FnOnce() -> Result<(), E>,
 ) -> Result<ConfigEdit, E> {
-    locked_edit(path, None, check, || plugin_edit(path, id, disabled))
+    let mut check = Some(check);
+    let mut checked = || check.take().map_or(Ok(()), |check| check());
+    let edit = locked_edit::<E>(
+        Place::of_user(path),
+        |text| {
+            edit_or_create(path, text, disabled, |text| {
+                edit_plugin_disabled(text, id, disabled)
+            })
+        },
+        |_, write| {
+            checked()?;
+            Ok(write()?)
+        },
+    )?;
+    checked()?;
+    Ok(edit)
 }
 
-/// Run `compute` and write what it returns, under the lock the file is edited under.
-///
-/// `compute` is asked once before locking, so an edit with nothing to do creates
-/// nothing, and again under the lock, so the answer is made from the file as it is
-/// then. `lock_dir` keeps the lock file out of the directory of a file that is not
-/// the user's, such as a project file that is checked in.
-fn locked_edit<E: From<ConfigError>>(
-    path: &Path,
-    lock_dir: Option<&Path>,
-    check: impl FnOnce() -> Result<(), E>,
-    compute: impl Fn() -> Result<Option<String>, ConfigError>,
-) -> Result<ConfigEdit, E> {
-    let unchanged = || ConfigEdit {
-        path: path.to_path_buf(),
-        changed: false,
-    };
-    // Asked before locking so that an edit with nothing to do creates nothing.
-    if compute()?.is_none() {
-        check()?;
-        return Ok(unchanged());
+/// Where an edit is made, and where its lock is.
+#[derive(Clone, Copy)]
+pub(super) struct Place<'a> {
+    path: &'a Path,
+    /// Keeps the lock file out of the directory of a file that is not the user's, such as a
+    /// project file that is checked in.
+    lock_dir: Option<&'a Path>,
+    follows: bool,
+}
+
+impl<'a> Place<'a> {
+    /// The user's own file, which can be a link to one that they keep elsewhere.
+    pub(super) fn of_user(path: &'a Path) -> Self {
+        Self::locked_in(path, None)
     }
-    let target = link_target(path).map_err(|error| {
-        ConfigError::file(
+
+    /// The same with its lock in `lock_dir`.
+    pub(super) fn locked_in(path: &'a Path, lock_dir: Option<&'a Path>) -> Self {
+        Self {
             path,
-            format!("could not be written: its link could not be followed: {error}"),
-            "check where the link points",
-        )
-    })?;
-    let _lock = lock_config(&target, lock_dir)?;
-    check()?;
-    let Some(updated) = compute()? else {
-        return Ok(unchanged());
+            lock_dir,
+            follows: true,
+        }
+    }
+
+    /// The file at `path` itself. A link there is refused.
+    pub(super) fn itself(path: &'a Path, lock_dir: &'a Path) -> Self {
+        Self {
+            path,
+            lock_dir: Some(lock_dir),
+            follows: false,
+        }
+    }
+
+    fn target(&self) -> Result<PathBuf, ConfigError> {
+        if !self.follows {
+            return Ok(self.path.to_path_buf());
+        }
+        link_target(self.path).map_err(|error| {
+            ConfigError::file(
+                self.path,
+                format!("could not be written: its link could not be followed: {error}"),
+                "check where the link points",
+            )
+        })
+    }
+}
+
+/// Read, change, and write one file, under the lock that every edit of it takes.
+///
+/// `compute` is given what the file holds, where `None` is no file, and returns what is to
+/// be there, or nothing to leave it alone. It is asked once before locking, so an edit with
+/// nothing to do creates nothing, and again under the lock, so the answer is made from the
+/// file as it is then. `around` runs under the lock too: what it calls writes the file, so
+/// it can check something before that and go on after it.
+pub(super) fn locked_edit<E: From<ConfigError>>(
+    place: Place<'_>,
+    compute: impl Fn(Option<&str>) -> Result<Option<Option<String>>, ConfigError>,
+    around: impl FnOnce(&Replaced, &dyn Fn() -> Result<(), ConfigError>) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    let edit = |changed| ConfigEdit {
+        path: place.path.to_path_buf(),
+        changed,
     };
-    write_atomic(&target, &updated)?;
-    Ok(ConfigEdit {
-        path: path.to_path_buf(),
-        changed: true,
-    })
+    let target = place.target()?;
+    if compute(read_at(place.path, &target)?.as_deref())?.is_none() {
+        return Ok(edit(false));
+    }
+    let _lock = lock_config(&target, place.lock_dir)?;
+    let old = read_at(place.path, &target)?;
+    let Some(new) = compute(old.as_deref())? else {
+        return Ok(edit(false));
+    };
+    let replaced = Replaced { old, new };
+    around(&replaced, &|| match &replaced.new {
+        Some(new) => write_atomic(&target, new),
+        None => std::fs::remove_file(&target).map_err(|error| {
+            ConfigError::file(
+                &target,
+                format!("could not be deleted: {error}"),
+                "check its permissions and those of its folder",
+            )
+        }),
+    })?;
+    Ok(edit(true))
 }
 
 /// What a plugin-settings edit does at the end of its key path.
 pub(super) enum Change {
     /// Store the value, replacing what is there.
     Set(Value),
+    /// Put the value at the end of the list that is there, or start one with it.
+    Add(Value),
     /// Delete the key.
     Remove,
 }
@@ -483,46 +593,36 @@ pub(super) fn edit_setting(
     keys: &[String],
     change: &Change,
 ) -> Result<ConfigEdit, ConfigError> {
-    edit_setting_if(path, lock_dir, keys, change, || Ok(()), |_| Ok(())).map(|(edit, _)| edit)
+    let place = Place::locked_in(path, lock_dir);
+    edit_setting_if(place, keys, change, |_| Ok(()), |_, write| write())
 }
 
-/// What an edit replaced in a file.
+/// What an edit replaces in a file. `None` is no file.
 pub(super) struct Replaced {
-    /// The text that was there, or `None` when there was no file.
     pub(super) old: Option<String>,
-    pub(super) new: String,
+    pub(super) new: Option<String>,
 }
 
-/// [`edit_setting`], refusing when `check` does, which runs under the lock the edit is made
-/// under, or when `accept` refuses what the file would hold. It also returns what a change
-/// replaced.
+/// [`edit_setting`], refusing when `accept` refuses what the file would hold. `around` is as
+/// [`locked_edit`] takes it.
 pub(super) fn edit_setting_if(
-    path: &Path,
-    lock_dir: Option<&Path>,
+    place: Place<'_>,
     keys: &[String],
     change: &Change,
-    check: impl FnOnce() -> Result<(), ConfigError>,
     accept: impl Fn(&str) -> Result<(), ConfigError>,
-) -> Result<(ConfigEdit, Option<Replaced>), ConfigError> {
+    around: impl FnOnce(&Replaced, &dyn Fn() -> Result<(), ConfigError>) -> Result<(), ConfigError>,
+) -> Result<ConfigEdit, ConfigError> {
     let creates = matches!(change, Change::Set(_));
-    let replaced = std::cell::RefCell::new(None);
-    let edit = locked_edit(path, lock_dir, check, || {
-        let existed = path.exists();
-        let edited = file_edit(path, creates, |text| {
-            let new = edit_keys(text, keys, change)?;
-            replaced.replace(Some(Replaced {
-                old: existed.then(|| text.to_owned()),
-                new: new.clone(),
-            }));
-            Ok(new)
+    let compute = |text: Option<&str>| {
+        let edited = edit_or_create(place.path, text, creates, |text| {
+            edit_keys(text, keys, change)
         })?;
-        if let Some(new) = &edited {
+        if let Some(Some(new)) = &edited {
             accept(new)?;
         }
         Ok(edited)
-    })?;
-    let replaced = replaced.into_inner().filter(|_| edit.changed);
-    Ok((edit, replaced))
+    };
+    locked_edit(place, compute, around)
 }
 
 /// What the file at `path` holds, and what it would hold after `change`. `None` when that is
@@ -532,57 +632,34 @@ pub(super) fn edited(
     keys: &[String],
     change: &Change,
 ) -> Result<Option<(Option<String>, String)>, ConfigError> {
-    let mut old = None;
-    let existed = path.exists();
-    let new = file_edit(path, matches!(change, Change::Set(_)), |text| {
-        old = existed.then(|| text.to_owned());
+    let old = read_text(path)?;
+    let creates = !matches!(change, Change::Remove);
+    let new = edit_or_create(path, old.as_deref(), creates, |text| {
         edit_keys(text, keys, change)
     })?;
-    Ok(new.map(|new| (old, new)))
+    Ok(new.flatten().map(|new| (old, new)))
 }
 
-/// What the file should hold, or `None` when the edit changes nothing.
-fn plugin_edit(path: &Path, id: &str, disabled: bool) -> Result<Option<String>, ConfigError> {
-    file_edit(path, disabled, |text| {
-        edit_plugin_disabled(text, id, disabled)
-    })
-}
-
-/// Read `path` (an absent file reads as an empty object), apply `edit` to its text,
-/// and return the result when it differs. A file that did not exist stays absent
-/// unless `creates`.
-fn file_edit(
+/// What `edit` makes of `text`, which the file at `path` holds, or `None` when that is the
+/// same. A file that does not exist reads as an empty object, and stays absent unless
+/// `creates`.
+fn edit_or_create(
     path: &Path,
+    text: Option<&str>,
     creates: bool,
     edit: impl FnOnce(&str) -> Result<String, (String, String)>,
-) -> Result<Option<String>, ConfigError> {
-    let existing = match std::fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(ConfigError::file(
-                path,
-                format!("could not be read: {error}"),
-                "check the file's permissions",
-            ));
-        }
-    };
-    let text = existing
-        .clone()
-        .unwrap_or_else(|| super::NEW_CONFIG_FILE.to_owned());
-    let updated = edit(&text).map_err(|(problem, hint)| ConfigError::file(path, problem, hint))?;
-    let changed = updated != text && (existing.is_some() || creates);
-    Ok(changed.then_some(updated))
+) -> Result<Option<Option<String>>, ConfigError> {
+    let before = text.unwrap_or(super::NEW_CONFIG_FILE);
+    let updated = edit(before).map_err(|(problem, hint)| ConfigError::file(path, problem, hint))?;
+    let changed = updated != before && (text.is_some() || creates);
+    Ok(changed.then_some(Some(updated)))
 }
 
 /// Hold the exclusive lock for `target` until the returned guard drops.
 ///
 /// The lock file sits beside `target` unless `lock_dir` says otherwise, in which case
 /// it is named for a digest of the target's path.
-pub(super) fn lock_config(
-    target: &Path,
-    lock_dir: Option<&Path>,
-) -> Result<Flock<std::fs::File>, ConfigError> {
+fn lock_config(target: &Path, lock_dir: Option<&Path>) -> Result<FileLock, ConfigError> {
     lock_config_within(target, lock_dir, LOCK_PATIENCE)
 }
 
@@ -591,11 +668,11 @@ fn lock_config_within(
     target: &Path,
     lock_dir: Option<&Path>,
     limit: Duration,
-) -> Result<Flock<std::fs::File>, ConfigError> {
+) -> Result<FileLock, ConfigError> {
     let lock_path = match lock_dir {
         Some(dir) => {
             use sha2::{Digest, Sha256};
-            let digest = Sha256::digest(target.as_os_str().as_encoded_bytes());
+            let digest = Sha256::digest(canonical_parent(target).as_os_str().as_encoded_bytes());
             let name = digest.iter().fold(String::new(), |mut name, byte| {
                 name.push_str(&format!("{byte:02x}"));
                 name
@@ -619,17 +696,20 @@ fn lock_config_within(
         )
     };
     if let Some(parent) = lock_path.parent() {
-        create_private_dirs(parent).map_err(failed)?;
+        private::private_dir(parent).map_err(failed)?;
     }
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).write(true).create(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
+    private::lock(&lock_path, limit).map_err(failed)
+}
+
+/// `path` with the links on the way to its folder followed, so that one file has one name.
+pub(crate) fn canonical_parent(path: &Path) -> PathBuf {
+    let parent = path
+        .parent()
+        .and_then(|parent| std::fs::canonicalize(parent).ok());
+    match parent.zip(path.file_name()) {
+        Some((parent, name)) => parent.join(name),
+        None => path.to_path_buf(),
     }
-    let file = options.open(&lock_path).map_err(failed)?;
-    lock_exclusive(file, limit).map_err(failed)
 }
 
 /// The file a write to `path` has to replace.
@@ -637,7 +717,7 @@ fn lock_config_within(
 /// A rename over a symlink swaps the link itself for a regular file, which
 /// detaches a config kept elsewhere, so links are followed first. The end of the
 /// chain need not exist yet. `canonicalize` cannot answer for that case.
-pub(super) fn link_target(path: &Path) -> std::io::Result<PathBuf> {
+fn link_target(path: &Path) -> std::io::Result<PathBuf> {
     // The kernel's own bound on a chain of links.
     const MAX_LINKS: usize = 40;
     let mut target = path.to_path_buf();
@@ -713,7 +793,23 @@ fn edit_keys(text: &str, keys: &[String], change: &Change) -> Result<String, (St
             ));
         }
     }
+    let started;
     let value = match change {
+        Change::Add(value) => match held {
+            None => {
+                started = Value::from(vec![value.clone()]);
+                &started
+            }
+            Some(Value::Array(there)) if there.contains(value) => return Ok(text.to_owned()),
+            Some(Value::Array(_)) => return super::write::add_to_list(text, keys, value),
+            Some(_) => {
+                let list = super::keys::display(keys);
+                return Err((
+                    format!("{list} is not a list"),
+                    format!("make {list} a list"),
+                ));
+            }
+        },
         Change::Remove if held.is_none() => return Ok(text.to_owned()),
         Change::Set(value) if held == Some(value) => return Ok(text.to_owned()),
         Change::Remove => {
@@ -796,16 +892,16 @@ fn keep_trailing_comments(text: &str, keys: &[String]) -> String {
         .flat_map(|object| object.properties.iter().rev())
         .filter(|prop| prop.name.as_str() == last)
     {
-        let (end, comma, comments) = rest_of_line(&body[prop.range.end..]);
+        let (end, comma, comments) = rest_of_line(&body[prop.end()..]);
         if !comments.is_empty() {
-            let line = body[..prop.range.start].rfind('\n').map_or(0, |at| at + 1);
+            let line = body[..prop.start()].rfind('\n').map_or(0, |at| at + 1);
             let indent: String = body[line..]
                 .chars()
                 .take_while(|c| *c == ' ' || *c == '\t')
                 .collect();
             let comma = if comma { "," } else { "" };
             out.replace_range(
-                prop.range.end..prop.range.end + end,
+                prop.end()..prop.end() + end,
                 &format!("{comma}{newline}{indent}{}", comments.join(" ")),
             );
         }
@@ -826,7 +922,7 @@ fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).expect("a JSON value serializes")
 }
 
-pub(super) fn write_atomic(path: &Path, content: &str) -> Result<(), ConfigError> {
+fn write_atomic(path: &Path, content: &str) -> Result<(), ConfigError> {
     let parent = path.parent().ok_or_else(|| {
         ConfigError::file(
             path,
@@ -834,85 +930,27 @@ pub(super) fn write_atomic(path: &Path, content: &str) -> Result<(), ConfigError
             "set SERVO_CONFIG to a file path",
         )
     })?;
-    create_private_dirs(parent).map_err(|error| {
-        ConfigError::file(
-            path,
-            format!("could not create its directory: {error}"),
-            "check the directory's permissions",
-        )
-    })?;
-    let permissions = std::fs::metadata(path).ok().map(|meta| meta.permissions());
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("config.json");
-    let temp = parent.join(format!(
-        ".{file_name}.servo-{}-{}.tmp",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos())
-    ));
-    let write = || -> std::io::Result<()> {
-        use std::io::Write;
-        #[cfg(unix)]
-        let options = {
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true).mode(0o600);
-            options
-        };
-        #[cfg(not(unix))]
-        let options = {
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            options
-        };
-        let mut file = options.open(&temp)?;
-        file.write_all(content.as_bytes())?;
-        file.sync_all()?;
-        if let Some(permissions) = permissions {
-            std::fs::set_permissions(&temp, permissions)?;
-        }
-        std::fs::rename(&temp, path)?;
-        Ok(())
+    if !parent.as_os_str().is_empty() {
+        private::private_dir(parent).map_err(|error| {
+            ConfigError::file(
+                path,
+                format!("could not create its directory: {error}"),
+                "check the directory's permissions",
+            )
+        })?;
+    }
+    // A new one is for the owner alone, because it can hold a key.
+    let write = match path.exists() {
+        true => Replace::new(path).keeping_mode(),
+        false => Replace::new(path),
     };
-    if let Err(error) = write() {
-        let _ = std::fs::remove_file(&temp);
-        return Err(ConfigError::file(
+    write.write(content.as_bytes()).map_err(|error| {
+        ConfigError::file(
             path,
             format!("could not be written: {error}"),
             "check the file's permissions and free space",
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn create_private_dirs(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    let mut missing = Vec::new();
-    let mut current = Some(dir);
-    while let Some(path) = current {
-        if path.as_os_str().is_empty() || path.exists() {
-            break;
-        }
-        missing.push(path.to_path_buf());
-        current = path.parent();
-    }
-    for path in missing.into_iter().rev() {
-        match std::fs::DirBuilder::new().mode(0o700).create(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn create_private_dirs(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)
+        )
+    })
 }
 
 fn remove_origins(origins: &mut Origins, prefix: &[String]) {
@@ -975,19 +1013,7 @@ fn merge_at(
 /// Replacing rather than appending is what makes a nearer file able to shrink an
 /// array such as `bash.env_strip` instead of only extending it.
 pub(super) fn merge(base: &mut Value, layer: Value) {
-    match (base, layer) {
-        (Value::Object(base), Value::Object(layer)) => {
-            for (key, value) in layer {
-                match base.get_mut(&key) {
-                    Some(existing) => merge(existing, value),
-                    None => {
-                        base.insert(key, value);
-                    }
-                }
-            }
-        }
-        (base, layer) => *base = layer,
-    }
+    merge_origins(base, layer, &mut Origins::new(), &Origins::new());
 }
 
 /// [`merge`], also maintaining each key's winning source and each object block's

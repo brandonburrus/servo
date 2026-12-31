@@ -194,6 +194,7 @@ fn an_agent_definition_is_part_of_what_was_trusted() {
         ".opencode",
         ".github",
         ".copilot",
+        ".cursor",
     ] {
         for at in [
             format!("{folder}/agents/reviewer.md"),
@@ -418,6 +419,56 @@ fn approvals_require_trust_bound_content_and_clean_up_on_revoke() {
     assert!(store.approvals(&content).expect("list").is_empty());
     let text = fs::read_to_string(store.path()).expect("store");
     assert!(!text.contains("approvals"), "{text}");
+}
+
+#[test]
+fn what_is_trusted_by_name_has_no_entry_to_approve() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let content = content(project.path());
+    let store = store(dir.path());
+    store.grant(&content).expect("grant");
+    let definition = Sha256Hex::new("a".repeat(64));
+    for name in ["skills", "workflows"] {
+        let error = store
+            .approve(&content, name, "one", &definition)
+            .expect_err("it is no plugin");
+        assert!(error.hint().contains("servo trust grant"), "{error}");
+        store
+            .unapprove(content.root(), name, "one")
+            .expect_err("nor here");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_store_that_is_kept_elsewhere_is_read_through_its_link() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let content = content(project.path());
+    let store = store(dir.path());
+    store.grant(&content).expect("grant");
+    let elsewhere = dir.path().join("elsewhere.json");
+    fs::rename(store.path(), &elsewhere).expect("moved");
+    std::os::unix::fs::symlink(&elsewhere, store.path()).expect("a link");
+    assert!(store.status(&content).expect("status"));
+}
+
+#[test]
+fn trust_that_ended_is_not_renewed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let before = content(project.path());
+    let store = store(dir.path());
+    store.grant(&before).expect("grant");
+    fs::write(project.path().join(".servo.json"), "{}").expect("written");
+    let after = content(project.path());
+
+    assert!(store.renew(&before, &after).expect("renewed"));
+    assert!(store.status(&after).expect("status"));
+    store.revoke(after.root()).expect("revoked");
+    assert!(!store.renew(&after, &before).expect("asked"));
+    assert!(!store.status(&before).expect("status"));
 }
 
 #[test]

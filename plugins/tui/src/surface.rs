@@ -45,11 +45,11 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, Completions, ConfigAdmin, Dictation, Error, FilledInputs,
-    FrontendHost, FrontendServices, InputForm, ListFilter, ModelOffers, ModelPick, NoticeKind,
-    NotifyMethod, OpenPage, OwnerNotice, Page, PickItem, PluginAdmin, PromptAdornment,
-    ProviderAdmin, ProviderSetUp, Result, SessionControl, SessionHandle, SessionId, SessionLibrary,
-    SessionSurfaces, Sessions, SlashCommandEntry, StartupStep, StatusContribution, StorageAdmin,
-    StreamItem, Warning, WorktreeAdmin,
+    FrontendHost, FrontendServices, ImportAdmin, ImportReport, InputForm, ListFilter, ModelOffers,
+    ModelPick, NoticeKind, NotifyMethod, OpenPage, Opened, OwnerNotice, Page, PickItem,
+    PluginAdmin, PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl,
+    SessionHandle, SessionId, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry,
+    StartupStep, StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -73,7 +73,9 @@ use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
 use crate::whole::{DRAWING, Whole};
 
+mod handoff;
 mod page;
+mod stopping;
 
 /// The terminal a surface draws on.
 ///
@@ -301,6 +303,14 @@ impl Board {
     }
 }
 
+/// What a command has for the prompt.
+pub(crate) enum Filled {
+    /// As if the person had typed it.
+    Written(String),
+    /// As if they had pasted it.
+    Pasted(String),
+}
+
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
     board: Board,
@@ -315,7 +325,9 @@ pub(crate) struct Shared {
     /// Set by a command that asked for a recording, until it has returned.
     dictate: AtomicBool,
     /// What a command has for the prompt, held until it has returned.
-    fill: Mutex<Option<String>>,
+    fill: Mutex<Option<Filled>>,
+    /// The first message of the session that a handoff opened, held until that is shown.
+    handed: Mutex<Option<servo_agent_sdk::Input>>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
@@ -334,6 +346,8 @@ pub(crate) struct Shared {
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
     frames: Mutex<Frames>,
+    /// Told when the process is to stop, which it does once the terminal was given back.
+    stop_asked: Notify,
     /// Whether the person is at the terminal, by all that it has reported.
     presence: Mutex<Presence>,
     /// What the terminal was sent to tell the person something.
@@ -374,6 +388,7 @@ impl Shared {
             dictations: Mutex::new(Vec::new()),
             dictate: AtomicBool::new(false),
             fill: Mutex::default(),
+            handed: Mutex::default(),
             level: Mutex::new(level),
             host,
             drafts: Drafts::default(),
@@ -384,6 +399,7 @@ impl Shared {
             submitted: Submitted::default(),
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
+            stop_asked: Notify::new(),
             presence: Mutex::new(Presence::new(Instant::now())),
             #[cfg(test)]
             told: Mutex::new(Vec::new()),
@@ -416,9 +432,8 @@ impl Shared {
     /// The editor is told apart from the other failures by what the person can do
     /// about it: there is none to run, which is the one with a hint.
     ///
-    /// The loop awaits this, so nothing polls keys meanwhile, but the stream is kept
-    /// and its reader could in principle compete with the editor for stdin. The
-    /// end-to-end editors never read stdin, so no test covers that: open the line
+    /// Nothing here reads the terminal meanwhile, or the editor would lose keys to it. The
+    /// end-to-end editors never read what is typed: open the line, and a note of `/memory`,
     /// with `EDITOR=vi` by hand after changing this path.
     pub(crate) async fn edit(&self, draft: &str) -> std::result::Result<Edited, (String, String)> {
         self.with_editor(
@@ -469,6 +484,7 @@ impl Shared {
         work: impl Future<Output = T>,
     ) -> std::result::Result<T, String> {
         self.hear_page().await;
+        let paused = self.keys_wait().await;
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -479,6 +495,7 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .resume();
+        drop(paused);
         self.presence().edited(Instant::now());
         // What the surface drew is not what the terminal shows now, so the next
         // frame is drawn in full rather than as the difference from one that left.
@@ -634,6 +651,9 @@ impl Shared {
         let answered = poll_fn(|cx| pin!(self.keys().answer()).poll(cx));
         let _ = tokio::time::timeout(REPLY, answered).await;
         self.hear_page().await;
+        // What is typed from here on is for the shell.
+        let paused = self.keys_wait().await;
+        self.keys().leave_to(paused);
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -643,6 +663,13 @@ impl Shared {
             .lock()
             .expect("the record is not poisoned")
             .push(String::new());
+    }
+
+    /// Have nothing here read the terminal until what this answers is dropped.
+    async fn keys_wait(&self) -> Option<crate::reader::Paused> {
+        let paused = self.keys().pause();
+        let paused = tokio::time::timeout(REPLY, paused).await;
+        paused.ok().flatten()
     }
 
     /// Wait for what the terminal was asked of its page, though not for long.
@@ -681,8 +708,23 @@ impl Shared {
         self.dictate.swap(false, Ordering::AcqRel)
     }
 
+    /// Keep `what` for the prompt until the command has returned.
+    fn fills(&self, what: Filled) -> Result<()> {
+        if !self.app().beneath_modal(|app| app.input.is_empty()) {
+            return Err(Error::Invalid(
+                "something is in the prompt already".to_owned(),
+            ));
+        }
+        seen::done();
+        *self
+            .fill
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(what);
+        Ok(())
+    }
+
     /// What the command that has returned had for the prompt.
-    pub(crate) fn take_fill(&self) -> Option<String> {
+    pub(crate) fn take_fill(&self) -> Option<Filled> {
         self.fill
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -805,7 +847,8 @@ impl Shared {
             let event = pin!(keys.next()).poll(cx);
             // Looked at once before it is waited for, which is what tells a key that was
             // there from one still to be typed.
-            if event.is_pending() && !std::mem::replace(&mut waited, true) {
+            if event.is_pending() && !waited && keys.is_through() {
+                waited = true;
                 self.app().caught_up();
             }
             self.ask_page(&mut keys);
@@ -1040,7 +1083,18 @@ impl Shared {
                 opts.worktree = new.worktree;
                 opts.purpose = new.purpose;
                 opts.read_only = new.read_only;
+                opts.only_command = new.only_command;
+                opts.handed_off_from = new.handed_off_from;
                 sessions.create(opts).await?
+            }
+            SwitchTo::Aside(aside) => {
+                drop(opening);
+                let library = self.library().ok_or_else(|| {
+                    Error::Invalid("this terminal has no sessions in the background".to_owned())
+                })?;
+                let cwd = aside.session.cwd.clone();
+                let id = library.start(aside.session, &aside.task).await?;
+                return Ok(Switched::new(id).with_cwd(cwd));
             }
             _ => {
                 return Err(Error::Invalid(
@@ -1049,6 +1103,12 @@ impl Shared {
             }
         };
         drop(opening);
+        Ok(self.shows_next(opened).await)
+    }
+
+    /// Keep the session that was `opened` for the loop to show, and say what there is to say
+    /// about opening it.
+    async fn shows_next(&self, opened: Opened) -> Switched {
         for warning in &opened.warnings {
             self.warn(warning);
         }
@@ -1068,7 +1128,7 @@ impl Shared {
             self.discard(unshown).await;
         }
         seen::done();
-        Ok(switched)
+        switched
     }
 
     /// Where the stored session `id` works, when its project may have to be asked about: one
@@ -1128,6 +1188,11 @@ impl Shared {
         &self.places
     }
 
+    /// What brings a setup from other tools, on the computer that has one.
+    pub(crate) fn imports(&self) -> Option<Arc<dyn ImportAdmin>> {
+        self.host.imports()
+    }
+
     /// Every session there is, when the host can say.
     pub(crate) fn library(&self) -> Option<Arc<dyn SessionLibrary>> {
         self.host.library()
@@ -1163,7 +1228,6 @@ impl Shared {
             }
             Shown::Models {
                 screen: Box::new(screen),
-                typing: app.released,
                 heard,
             }
         };
@@ -1253,7 +1317,6 @@ impl Shared {
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Keybinds {
             editor: Box::new(editor),
-            typing: self.app().released,
             heard,
         };
         if self.wait_at(shown, closed).await.is_ok() {
@@ -1268,7 +1331,6 @@ impl Shared {
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Help {
             screen: Box::new(crate::help::Screen::new(self.slash_docs(), &clean)),
-            typing: self.app().released,
             heard,
         };
         if self.wait_at(shown, closed).await.is_ok() {
@@ -1464,7 +1526,6 @@ impl FrontendServices for Shared {
             }
             Shown::Inputs {
                 fill: Box::new(fill),
-                typing: app.released,
                 heard,
             }
         };
@@ -1567,6 +1628,17 @@ impl FrontendServices for Shared {
         Ok(set_up)
     }
 
+    async fn import_setup(&self, only: Option<&str>) -> Result<Option<ImportReport>> {
+        let admin = self.imports().ok_or_else(crate::importing::refused)?;
+        seen::asked();
+        match self.import(&*admin, only).await? {
+            Some(Ok(report)) => return Ok(Some(report)),
+            Some(Err(nothing)) => self.notice(NoticeKind::Feedback, &nothing),
+            None => seen::refused(),
+        }
+        Ok(None)
+    }
+
     async fn add_provider(&self) -> Result<Option<String>> {
         let admin = self
             .host
@@ -1648,17 +1720,11 @@ impl FrontendServices for Shared {
     }
 
     fn fill_prompt(&self, text: &str) -> Result<()> {
-        if !self.app().beneath_modal(|app| app.input.is_empty()) {
-            return Err(Error::Invalid(
-                "something is in the prompt already".to_owned(),
-            ));
-        }
-        seen::done();
-        *self
-            .fill
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(text.to_owned());
-        Ok(())
+        self.fills(Filled::Written(text.to_owned()))
+    }
+
+    fn paste_prompt(&self, text: &str) -> Result<()> {
+        self.fills(Filled::Pasted(text.to_owned()))
     }
 
     /// Float a box for `reply` and return at once.

@@ -9,9 +9,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{
-    AUTOMATIONS_DIR, BROWSER_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE,
-    LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE, PACKAGE_CACHE_DIR, RUN_DIR,
-    SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE, WORKTREES_DIR,
+    AUTOMATIONS_DIR, BROWSER_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, GRANTS_FILE, IMPORTS_FILE,
+    KEPT_FILE, KEYBINDS_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE,
+    PACKAGE_CACHE_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, RUN_DIR, SERVO_HOME_DIR,
+    SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE,
+    WIDGET_STATE_DIR, WIDGETS_DIR, WORKSPACES_FILE, WORKTREES_DIR,
 };
 
 use crate::automation::service::LOG_FILE;
@@ -21,12 +23,19 @@ use crate::host::TOLD_FILE;
 const FILES: &[&str] = &[
     CONFIG_FILE,
     KEYBINDS_FILE,
+    IMPORTS_FILE,
     TRUST_FILE,
     TRUST_FILES_FILE,
-    "secrets-index.json",
+    GRANTS_FILE,
+    WORKSPACES_FILE,
+    SECRETS_INDEX,
     "history",
     "tips",
 ];
+
+/// Where the names of the secrets are kept, which is in `~/.servo` also when `SERVO_HOME`
+/// names another folder.
+const SECRETS_INDEX: &str = "secrets-index.json";
 
 /// A folder in the home, and which names in it are Servo's.
 type Folder = (&'static str, fn(&str) -> bool);
@@ -49,9 +58,29 @@ const FOLDERS: &[Folder] = &[
                         | "automations"
                         | "automations-service"
                         | "automations-installing"
+                        | "packages"
+                        | "packages-update"
+                        | "github"
                 ) || is_hex(name, 64)
+                    || name
+                        .strip_prefix("workflows-")
+                        .is_some_and(|shard| is_hex(shard, 2))
+                    || (name.starts_with("package-")
+                        && name
+                            .rsplit_once('-')
+                            .is_some_and(|(_, digest)| is_hex(digest, 64)))
             })
     }),
+    // Memory and reflection keep theirs here.
+    (PLUGIN_STATE_DIR, |name| {
+        matches!(name, "memory" | "reflection")
+    }),
+    // The installed Agent Plugins, and what their programs saved.
+    (PACKAGES_DIR, |name| {
+        is_package(name) || name.starts_with(".new-") || of_any(name, &["packages.json"])
+    }),
+    (PACKAGES_DATA_DIR, is_package),
+    ("auto-merge", |_| true),
     (USAGE_DIR, |name| name == KEPT_FILE),
     (PACKAGE_CACHE_DIR, |name| {
         matches!(
@@ -65,6 +94,7 @@ const FOLDERS: &[Folder] = &[
             "storage.lock",
             "models-dev.json",
             "update.json",
+            "agent-plugins.json",
             TOLD_FILE,
         ];
         matches!(name, "models" | "mcp" | "workflows") || of_any(name, &files)
@@ -85,8 +115,14 @@ const FOLDERS: &[Folder] = &[
     }),
     (AUTOMATIONS_DIR, |name| {
         // The owner's own, as their config is, with the log of each.
-        name == "log" || name.ends_with(".md") || of_any(name, &["state.json"])
+        matches!(name, "log" | "checks") || name.ends_with(".md") || of_any(name, &["state.json"])
     }),
+    (WIDGETS_DIR, |name| {
+        // The owner's own, with what an interrupted write left behind.
+        name.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
+    }),
+    (WIDGET_STATE_DIR, |_| true),
     ("app", |name| name == "chats"),
     (BROWSER_DIR, |name| {
         matches!(name, "chromium" | "downloads" | "tabs") || of_any(name, &["cleared.json"])
@@ -105,6 +141,14 @@ pub(crate) fn is_session(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+}
+
+/// A name that an Agent Plugin can have.
+fn is_package(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 fn is_hex(name: &str, digits: usize) -> bool {
@@ -150,6 +194,26 @@ pub(super) struct Made {
     pub(super) stays: Vec<PathBuf>,
 }
 
+/// Add the index of secret names under `user`, the person's home folder, when the servo home
+/// is another folder.
+pub(super) fn with_secrets_index(made: &mut Made, home: &Path, user: &Path) -> io::Result<()> {
+    let dot_servo = user.join(SERVO_HOME_DIR);
+    if dot_servo == home {
+        return Ok(());
+    }
+    let mut found = false;
+    for (name, path, is_dir) in entries(&dot_servo)? {
+        if !is_dir && of_any(&name, &[SECRETS_INDEX]) {
+            made.goes.push(path);
+            found = true;
+        }
+    }
+    if found {
+        made.folders.push(dot_servo);
+    }
+    Ok(())
+}
+
 /// Look at what `home` holds, which may not be there.
 pub(super) fn read(home: &Path) -> io::Result<Made> {
     let mut made = Made::default();
@@ -193,6 +257,8 @@ fn entries(dir: &Path) -> io::Result<Vec<(String, PathBuf, bool)>> {
 
 #[cfg(test)]
 mod tests {
+    use servo_agent_sdk::{SERVO_HOME_PROTECTED, SERVO_HOME_READABLE};
+
     use super::*;
 
     const ID: &str = "01KDFJ4Y7V8N3T5Q6R9SABCDEF";
@@ -299,5 +365,22 @@ mod tests {
     fn a_home_that_is_not_there_has_nothing() {
         let made = read(Path::new("/nonexistent/servo")).expect("a look");
         assert_eq!(made, Made::default());
+    }
+
+    /// What the sandbox closes under the home is written by Servo, so `--data` knows it.
+    #[test]
+    fn every_entry_that_the_sandbox_closes_is_known() {
+        // Names that are closed so that nobody puts them there.
+        let written_by_nobody = ["secrets.json", "credentials.json"];
+        for entry in SERVO_HOME_PROTECTED.iter().chain(SERVO_HOME_READABLE) {
+            let top = entry.split('/').next().unwrap_or(entry);
+            assert!(
+                FILES.contains(&top)
+                    || FOLDERS.iter().any(|(folder, _)| *folder == top)
+                    || top == WORKTREES_DIR
+                    || written_by_nobody.contains(&top),
+                "{top}"
+            );
+        }
     }
 }

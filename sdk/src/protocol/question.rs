@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::{CallId, id_type};
+use crate::protocol::{AskingAgent, CallId, CommittedPayload, id_type};
 use crate::{Error, Result};
 
 id_type! {
@@ -31,11 +31,7 @@ pub enum QuestionOutcome {
 impl QuestionOutcome {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Answered => "answered",
-            Self::Declined => "declined",
-            Self::Cancelled => "cancelled",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -201,6 +197,9 @@ pub struct QuestionLook {
     /// The choice that is selected first, counted from 0.
     #[serde(default, skip_serializing_if = "is_first")]
     pub first: usize,
+    /// What there is to know before answering, under the question's words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<QuestionLine>,
     /// The workflow that the title begins with, as it is written there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
@@ -211,10 +210,12 @@ pub struct QuestionLook {
 }
 
 impl QuestionLook {
-    /// Every text it has about the choices, for what has to change each of them.
-    pub fn choice_texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
+    /// Every text it has about the choices and in its lines, for what has to change each of
+    /// them.
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
         let texts = self.about.iter_mut().chain(&mut self.details);
-        texts.chain(&mut self.groups)
+        let lines = self.lines.iter_mut().flat_map(QuestionLine::texts_mut);
+        texts.chain(&mut self.groups).chain(lines)
     }
 }
 
@@ -256,15 +257,8 @@ impl QuestionPage {
     /// Every text on it, for what has to change each of them.
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
         let sections = self.sections.iter_mut().flat_map(|section| {
-            let lines = section.lines.iter_mut().flat_map(|line| match line {
-                QuestionLine::Field { name, value, .. } => [Some(name), Some(value)],
-                QuestionLine::Text { text, .. }
-                | QuestionLine::Note { text }
-                | QuestionLine::Added { text }
-                | QuestionLine::Removed { text } => [Some(text), None],
-                QuestionLine::Unknown => [None, None],
-            });
-            std::iter::once(&mut section.title).chain(lines.flatten())
+            let lines = section.lines.iter_mut().flat_map(QuestionLine::texts_mut);
+            std::iter::once(&mut section.title).chain(lines)
         });
         self.path
             .iter_mut()
@@ -315,6 +309,13 @@ pub enum QuestionLine {
     },
     /// Words of Servo's own about the rest.
     Note { text: String },
+    /// A row like those of widgets.
+    Row {
+        row: crate::protocol::WidgetRow,
+        /// The widget that would show it, when it is a line of one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        widget: Option<String>,
+    },
     /// A line that a change adds.
     Added { text: String },
     /// A line that a change takes away.
@@ -325,6 +326,23 @@ pub enum QuestionLine {
 }
 
 impl QuestionLine {
+    /// Every text in it, for what has to change each of them.
+    pub fn texts_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Self::Field { name, value, .. } => vec![name, value],
+            Self::Text { text, .. }
+            | Self::Note { text }
+            | Self::Added { text }
+            | Self::Removed { text } => vec![text],
+            // The name comes from a folder that Servo has checked.
+            Self::Row { row, .. } => row
+                .iter_mut()
+                .flat_map(crate::protocol::WidgetPiece::texts_mut)
+                .collect(),
+            Self::Unknown => Vec::new(),
+        }
+    }
+
     /// Text exactly as it is.
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
@@ -357,6 +375,87 @@ impl QuestionRequest {
             own_words: false,
             look: QuestionLook::default(),
             page: None,
+        }
+    }
+
+    /// Every text of it that the owner sees and the log keeps, for what has to change each
+    /// of them.
+    ///
+    /// The destructuring names every field, so a new one does not compile until it is
+    /// yielded here or named as having no text.
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let Self {
+            question,
+            title,
+            choices,
+            multiple: _,
+            allow_blank: _,
+            own_words: _,
+            look,
+            page,
+        } = self;
+        let QuestionLook {
+            warning,
+            refused: _,
+            only_choices: _,
+            secret: _,
+            one_line: _,
+            submit,
+            decline,
+            about,
+            details,
+            groups,
+            picked: _,
+            first: _,
+            lines,
+            workflow,
+            is_beside: _,
+        } = look;
+        std::iter::once(question)
+            .chain(title)
+            .chain(choices)
+            .chain(warning)
+            .chain(submit)
+            .chain(decline)
+            .chain(about)
+            .chain(details)
+            .chain(groups)
+            .chain(lines.iter_mut().flat_map(QuestionLine::texts_mut))
+            .chain(workflow)
+            .chain(page.iter_mut().flat_map(|page| page.texts_mut()))
+    }
+
+    /// The record of this question once `call_id` asks it as `question_id`, for `agent` when
+    /// it comes from one below the session.
+    #[must_use]
+    pub fn requested(
+        self,
+        question_id: QuestionId,
+        call_id: CallId,
+        agent: Option<AskingAgent>,
+    ) -> CommittedPayload {
+        let Self {
+            question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            own_words,
+            look,
+            page,
+        } = self;
+        CommittedPayload::QuestionRequested {
+            question_id,
+            call_id,
+            question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            own_words,
+            look,
+            page,
+            agent,
         }
     }
 
@@ -411,6 +510,13 @@ impl QuestionRequest {
         (self.choices, self.look.about) = choices.into_iter().unzip();
         self.look.first = first.min(self.choices.len().saturating_sub(1));
         self.with_only_choices()
+    }
+
+    /// Say what there is to know before answering, under the question's words.
+    #[must_use]
+    pub fn with_lines(mut self, lines: Vec<QuestionLine>) -> Self {
+        self.look.lines = lines;
+        self
     }
 
     /// Say `details` of the choices, each while the owner is on that choice.

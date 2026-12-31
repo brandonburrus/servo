@@ -32,7 +32,7 @@ Manifest::new("reflection", env!("CARGO_PKG_VERSION"), "Learns memories from fin
 
 | Method | Gives |
 |---|---|
-| `list()` | A `PastSession` for each saved session that a person started here, the latest activity first: `id`, `title`, `updated_at`, `model`, `is_this` for the session that asks, `is_open` for one that a process has open, and the `purpose` that a plugin opened it for |
+| `list()` | A `PastSession` for each saved session that a person started here, the latest activity first: `id`, `title`, `updated_at`, `started_at`, `model`, `is_this` for the session that asks, `is_open` for one that a process has open, and the `purpose` that a plugin opened it for |
 | `read(&id)` | A `PastText`: its `parts` in order, and `until`, the number of the last event |
 
 Each `PastPart` has the number of its event in `seq` and one of these in `what`:
@@ -41,7 +41,8 @@ Each `PastPart` has the number of its event in `seq` and one of these in `what`:
 |---|---|
 | `Owner(PastWords)` | A message: its `text`, and in `keyed` the byte ranges that came from the keyboard or from `/voice` |
 | `Model(String)` | A reply, without what the model thought |
-| `Command(PastCommand)` | The `line` without comments and here-documents, `passed`, and `by_owner` for one run with `!`. `passed` is `None` when the command was cut off or became a background job |
+| `Command(PastCommand)` | The `line` without comments and here-documents, `passed`, and `by_owner` for one run with `!`. For an `mcp-<server>` command, `given` has its here-documents, where its arguments can be. `passed` is `None` when the command was cut off or became a background job |
+| `Agent(PastTask)` | An agent that was started: the `task` it was given, its `definition`, `read_only`, and how many `requests` it made |
 | `Refused { line, reason }` | A permission question that was answered with no |
 | `Undone { files }` | The files that `/undo` put back |
 
@@ -77,7 +78,7 @@ let reply = model.ask(request).await?;
 
 ## Change memories
 
-`HostContext::memories` returns a `MemoryHandle`. Its `store()` is `None` until every plugin has registered, and
+`HostContext::service::<dyn MemoryStore>` returns a [handle](/reference/plugin-sdk/registration/#services). Its `get()` is `None` until every plugin has registered, and
 when the `memory` plugin is off.
 
 | Method of `MemoryStore` | Does |
@@ -90,8 +91,8 @@ Give an edit the `digest` of the note that you read with `with_seen`. A note tha
 `MemoryProblem::Changed`. `with_waits` holds the change until the person approves it, and shows them
 your reason. The store refuses a change to a note that the person wrote, and one they declined before.
 
-A plugin that keeps notes itself registers its store with `Registry::memory_store`. The first one registered is
-used.
+A plugin that keeps notes itself registers its store with `Registry::service`. A build has at most
+one.
 
 ## Related
 

@@ -179,6 +179,21 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     expect(await size()).toBe(before);
   });
 
+  /** The most that any color of two pictures differs, from 0 to 255. Chromium can round one differently when it draws a part again. */
+  const apart = async (...pictures: string[]) => {
+    const expression = `(async () => {
+      const [one, two] = await Promise.all(${JSON.stringify(pictures)}.map(async (it) => {
+        const image = await createImageBitmap(await (await fetch("data:image/png;base64," + it)).blob());
+        const ink = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+        ink.drawImage(image, 0, 0);
+        return ink.getImageData(0, 0, image.width, image.height).data;
+      }));
+      return one.length === two.length ? one.reduce((most, it, at) => Math.max(most, Math.abs(it - two[at])), 0) : 255;
+    })()`;
+    const { result, exceptionDetails } = await tab.cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    return exceptionDetails ? expect.fail(exceptionDetails.exception.description) : result.value;
+  };
+
   it("shows the owner where it clicked, and nobody else", async () => {
     await run("open", `${own}/`);
     const marks = () => tab.cdp.send("Runtime.evaluate", { expression: "document.querySelectorAll('html > div[aria-hidden]').length", returnByValue: true }).then((it) => it.result.value);
@@ -192,12 +207,13 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     // What the owner sees has it, and what the model gets does not.
     const seen = (await tab.cdp.send("Page.captureScreenshot", { format: "png" })).data;
     if (process.env.SHOW) (await import("node:fs")).writeFileSync(process.env.SHOW, Buffer.from(seen, "base64"));
-    expect((await tab.shows({ full: false })).shot.data).toBe(before.data);
-    expect(seen).not.toBe(before.data);
+    const { shot: after } = await tab.shows({ full: false });
     // Another click goes through it.
     await run("click", send);
     expect(await marks()).toBe(1);
     await vi.waitFor(async () => expect(await marks()).toBe(0), 5000);
+    expect(await apart(after.data, before.data)).toBeLessThanOrEqual(2);
+    expect(await apart(seen, before.data)).toBeGreaterThan(50);
   });
 
   /** The size of the picture that the model gets of `shot`, and its colors at some places of the page. */
@@ -506,6 +522,19 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     expect(tab.address).toBe(`${own}/drifts`);
     await run("click", await ref("Over"));
     expect(siteOf(tab.address)).toContain("localhost");
+    expect(asked).toEqual([]);
+  });
+
+  it("keeps such a page there while the owner has it too, but goes where their click leads", async () => {
+    await run("open", `${own}/drifts`);
+    tab.take();
+    await vi.waitFor(() => expect(tab.stayed).toMatch(/^localhost:/), { timeout: 6000, interval: 50 });
+    expect(tab.address).toBe(`${own}/drifts`);
+    tab.touch();
+    expect(tab.stayed).toBe("");
+    // As a link does that they click.
+    await tab.cdp.send("Runtime.evaluate", { expression: "document.querySelector('a').click()" });
+    await vi.waitFor(() => expect(tab.address).toMatch(/localhost:\d+\/next/));
     expect(asked).toEqual([]);
   });
 

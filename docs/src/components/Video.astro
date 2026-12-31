@@ -32,6 +32,7 @@ const file = (suffix: string) => `/videos/${name}${suffix}`;
       data-light={file('-light.mp4')}
       data-dark={file('-dark.mp4')}
       data-captions={file('.vtt')}
+      data-astro-prefetch="false"
       data-title={title}
       aria-label={`Play video: ${title}, ${spoken}`}
     >

@@ -167,9 +167,9 @@ prices and the model additively.
 - **Easier:** An owner can cap a session, and a resumed session cannot reset its
   cap by restarting.
 - **Harder:** Every published crate is held in step on each bump. The
-  first hook of a session does a blocking file read that never yields, so no hook
-  timeout can interrupt it and it holds the (current-thread) runtime for as long as
-  one read and parse of the log takes: about half a second for a 150 MB log of
+  first hook of a session reads the log, and those of the sessions below it, on the
+  blocking pool, and the plugin asks for a 120-second hook timeout to cover it: one read
+  and parse takes about half a second for a 150 MB log of
   200,000 records in a release build, once per session and again after each reload. A hook that faults turns
   enforcement off for the rest of the session, recorded as `plugin.error`.
 

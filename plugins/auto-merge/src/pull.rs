@@ -5,23 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use servo_agent_sdk::{GitHubProblem, GitHubReader, GithubState, display_safe};
+pub(crate) use servo_agent_sdk::helpers::words::line;
+use servo_agent_sdk::{GitHubProblem, GitHubReader, GithubState};
 
 /// The most branches that are asked about at once, the last ones that were worked on.
 const BRANCHES: usize = 20;
 
 /// How many characters of a name that GitHub has are shown.
 const NAME: usize = 100;
-
-/// `text` on one line that draws as itself, with at most `most` characters.
-pub(crate) fn line(text: &str, most: usize) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let line = display_safe(&words.join(" ")).trim().to_owned();
-    if line.chars().count() <= most {
-        return line;
-    }
-    line.chars().take(most - 1).chain(['…']).collect()
-}
 
 /// A short form of a commit's ID.
 pub(crate) fn short(oid: &str) -> &str {
@@ -64,6 +55,8 @@ pub(crate) struct Pull {
     /// The branch it goes into.
     pub(crate) base: String,
     pub(crate) by: String,
+    /// When it was opened, by GitHub's clock.
+    pub(crate) opened_ms: Option<u64>,
     /// Whether GitHub can merge it without a conflict. `None` while it works that out.
     pub(crate) merges: Option<bool>,
     pub(crate) in_the_way: InTheWay,
@@ -241,42 +234,107 @@ pub(crate) struct Talk {
 }
 
 const PULL: &str = "fragment pull on PullRequest { id number title state isDraft isCrossRepository \
-headRefName headRefOid baseRefName author { login } mergeable mergeStateStatus reviewDecision \
+headRefName headRefOid baseRefName createdAt author { login } mergeable mergeStateStatus reviewDecision \
 autoMergeRequest { enabledAt } isInMergeQueue mergeCommit { oid } \
-reviewRequests(first: 1) { totalCount } reviewThreads(first: 100) { nodes { isResolved } } \
-commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { \
-__typename ... on CheckRun { name status conclusion databaseId detailsUrl title summary \
-checkSuite { app { slug } workflowRun { event workflow { name } } } } ... on StatusContext { context state description targetUrl } \
-} } } } } } }";
+reviewRequests(first: 1) { totalCount } reviewThreads(first: 100) { nodes { isResolved } NEXT } \
+commits(last: 1) { nodes { commit { statusCheckRollup { id contexts(first: 100) { nodes { \
+CHECK } NEXT } } } } } }";
+
+const CHECK: &str = "__typename ... on CheckRun { name status conclusion databaseId detailsUrl \
+title summary checkSuite { app { slug } workflowRun { event workflow { name } } } } \
+... on StatusContext { context state description targetUrl }";
+
+const NEXT: &str = "pageInfo { hasNextPage endCursor }";
+const BEFORE: &str = "pageInfo { hasPreviousPage startCursor }";
+
+/// How many more pages of a list are read. One that goes on is not taken for a whole one.
+const PAGES: usize = 20;
 
 const PLACE: &str = "viewer { login } repository(owner: $owner, name: $name) { \
 defaultBranchRef { name } viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed \
 rebaseMergeAllowed ";
 
 const TALK: &str = "query($owner: String!, $name: String!, $number: Int!) { \
-repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
-reviewThreads(first: 100) { nodes { id isResolved path line startLine \
-comments(first: 50) { nodes { id body createdAt author { __typename login } } } } } \
-latestReviews(first: 50) { nodes { id state body submittedAt author { __typename login } } } \
-comments(last: 50) { nodes { id body createdAt author { __typename login } } } \
-commits(last: 100) { nodes { commit { oid author { user { login } } } } } STACK } } }";
+repository(owner: $owner, name: $name) { pullRequest(number: $number) { id \
+reviewThreads(first: 100) { nodes { THREAD } NEXT } \
+latestReviews(first: 50) { nodes { REVIEW } NEXT } \
+comments(last: 50) { nodes { NOTE } } \
+commits(last: 100) { nodes { COMMIT } BEFORE } STACK } } }";
+
+const THREAD: &str =
+    "id isResolved path line startLine comments(first: 50) { nodes { NOTE } NEXT }";
+const REVIEW: &str = "id state body submittedAt author { __typename login }";
+const NOTE: &str = "id body createdAt author { __typename login }";
+const COMMIT: &str = "commit { oid author { user { login } } }";
+
+/// `query` with the parts that its capital words stand for.
+fn spelled(query: &str) -> String {
+    [
+        ("THREAD", THREAD),
+        ("REVIEW", REVIEW),
+        ("NOTE", NOTE),
+        ("COMMIT", COMMIT),
+        ("CHECK", CHECK),
+        ("NEXT", NEXT),
+        ("BEFORE", BEFORE),
+    ]
+    .into_iter()
+    .fold(query.to_owned(), |query, (word, means)| {
+        query.replace(word, means)
+    })
+}
 
 /// An enterprise server can be too old to know of stacks.
 const STACK: &str =
     "stack { entries(first: 50) { nodes { position pullRequest { number state } } } }";
 
 /// Read the pull requests whose head is one of `branches`, and those with one of `numbers`.
+/// Of several, those that GitHub doesn't have are left out.
 pub(crate) async fn read(
     reader: &dyn GitHubReader,
     branches: &[String],
     numbers: &[u64],
 ) -> Result<(Place, Vec<Pull>), GitHubProblem> {
+    let first = read_first(reader, branches, numbers).await;
+    let alone = branches.is_empty() && numbers.len() == 1;
+    let (place, mut pulls, more) = match first {
+        // GitHub answers nothing at all when one of several is not there.
+        Err(GitHubProblem::NoSuch) if !numbers.is_empty() && !alone => {
+            let (place, mut pulls, more) = read_first(reader, branches, &[]).await?;
+            for number in numbers {
+                match read_first(reader, &[], &[*number]).await {
+                    Ok((_, found, _)) => pulls.extend(found),
+                    Err(GitHubProblem::NoSuch) => {}
+                    Err(problem) => return Err(problem),
+                }
+            }
+            (place, pulls, more)
+        }
+        first => first?,
+    };
+    if !more.is_empty() {
+        let (_, rest, _) = read_first(reader, &[], &more).await?;
+        for pull in rest {
+            if !pulls.iter().any(|known| known.number == pull.number) {
+                pulls.push(pull);
+            }
+        }
+    }
+    Ok((place, pulls))
+}
+
+/// The same, with the numbers of those on the branches that the answer had no room for.
+async fn read_first(
+    reader: &dyn GitHubReader,
+    branches: &[String],
+    numbers: &[u64],
+) -> Result<(Place, Vec<Pull>, Vec<u64>), GitHubProblem> {
     let mut query = format!("query($owner: String!, $name: String!) {{ {PLACE}");
     for (at, branch) in branches.iter().rev().take(BRANCHES).enumerate() {
         let branch = Value::from(branch.as_str());
         query.push_str(&format!(
             "b{at}: pullRequests(headRefName: {branch}, first: 5, states: OPEN) \
-             {{ nodes {{ ...pull }} }} "
+             {{ nodes {{ ...pull }} {NEXT} }} "
         ));
     }
     for number in numbers {
@@ -286,28 +344,210 @@ pub(crate) async fn read(
     }
     query.push_str("} } ");
     if !branches.is_empty() || !numbers.is_empty() {
-        query.push_str(PULL);
+        query.push_str(&spelled(PULL));
     }
-    let answer = reader.query(&query, None).await?;
-    let data = answer.get("data").ok_or(GitHubProblem::Unreadable)?;
+    let mut answer = reader.query(&query, None).await?;
+    let data = answer.get_mut("data").ok_or(GitHubProblem::Unreadable)?;
     let place = place(data).ok_or(GitHubProblem::Unreadable)?;
-    let repository = data.get("repository").and_then(Value::as_object);
+    let repository = data.get_mut("repository").and_then(Value::as_object_mut);
     let mut pulls: Vec<Pull> = Vec::new();
+    let mut more = Vec::new();
     for (name, held) in repository.ok_or(GitHubProblem::Unreadable)? {
-        let nodes = match held.get("nodes").and_then(Value::as_array) {
-            Some(nodes) => nodes.as_slice(),
-            None if name.starts_with('n') && held.is_object() => std::slice::from_ref(held),
-            None => continue,
+        let branch = || {
+            branches
+                .iter()
+                .rev()
+                .nth(name.strip_prefix('b')?.parse().ok()?)
+        };
+        if let Some(cursor) = next_page(held, Way::On)?
+            && let Some(branch) = branch()
+        {
+            more.extend(others_on(reader, branch, cursor).await?);
+        }
+        let nodes = if name.starts_with('n') && held.is_object() {
+            std::slice::from_mut(held)
+        } else if let Some(nodes) = held.get_mut("nodes").and_then(Value::as_array_mut) {
+            nodes.as_mut_slice()
+        } else {
+            continue;
         };
         for node in nodes {
-            let raw = RawPull::deserialize(node).map_err(|_| GitHubProblem::Unreadable)?;
+            whole(reader, node, &THREADS_OPEN).await?;
+            let rollup = "/commits/nodes/0/commit/statusCheckRollup";
+            if let Some(rollup) = node.pointer_mut(rollup) {
+                whole(reader, rollup, &CHECKS).await?;
+            }
+            let raw = RawPull::deserialize(&*node).map_err(|_| GitHubProblem::Unreadable)?;
             let pull = raw.read();
             if !pulls.iter().any(|known| known.number == pull.number) {
                 pulls.push(pull);
             }
         }
     }
-    Ok((place, pulls))
+    Ok((place, pulls, more))
+}
+
+/// Which way a list is read on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// From its beginning.
+    On,
+    /// From its end.
+    Back,
+}
+
+/// A list that can go on past the first answer.
+struct List {
+    /// What it is of.
+    on: &'static str,
+    name: &'static str,
+    /// What is asked of each.
+    each: &'static str,
+    way: Way,
+}
+
+const THREADS_OPEN: List = List {
+    on: "PullRequest",
+    name: "reviewThreads",
+    each: "isResolved",
+    way: Way::On,
+};
+
+const CHECKS: List = List {
+    on: "StatusCheckRollup",
+    name: "contexts",
+    each: "CHECK",
+    way: Way::On,
+};
+
+const THREADS: List = List {
+    each: "THREAD",
+    ..THREADS_OPEN
+};
+
+const REPLIES: List = List {
+    on: "PullRequestReviewThread",
+    name: "comments",
+    each: "NOTE",
+    way: Way::On,
+};
+
+const REVIEWS: List = List {
+    name: "latestReviews",
+    each: "REVIEW",
+    ..THREADS_OPEN
+};
+
+const COMMITS: List = List {
+    name: "commits",
+    each: "COMMIT",
+    way: Way::Back,
+    ..THREADS_OPEN
+};
+
+/// Where `list` goes on, or `None` when that is all of it.
+fn next_page(list: &Value, way: Way) -> Result<Option<String>, GitHubProblem> {
+    let (more, cursor) = match way {
+        Way::On => ("/pageInfo/hasNextPage", "/pageInfo/endCursor"),
+        Way::Back => ("/pageInfo/hasPreviousPage", "/pageInfo/startCursor"),
+    };
+    if list.pointer(more).and_then(Value::as_bool) != Some(true) {
+        return Ok(None);
+    }
+    let cursor = list.pointer(cursor).and_then(Value::as_str);
+    cursor
+        .map(|cursor| Some(cursor.to_owned()))
+        .ok_or(GitHubProblem::Unreadable)
+}
+
+/// Read the rest of `list` in `holder`, so that nothing counts as not there that only had no
+/// room in the first answer.
+async fn whole(
+    reader: &dyn GitHubReader,
+    holder: &mut Value,
+    list: &List,
+) -> Result<(), GitHubProblem> {
+    let List {
+        on,
+        name,
+        each,
+        way,
+    } = list;
+    let Some(held) = holder.get(name) else {
+        return Ok(());
+    };
+    let Some(mut cursor) = next_page(held, *way)? else {
+        return Ok(());
+    };
+    let id = holder.get("id").filter(|id| id.is_string()).cloned();
+    let id = id.ok_or(GitHubProblem::Unreadable)?;
+    let each = spelled(each);
+    let (part, page) = match way {
+        Way::On => ("first: 100, after", NEXT),
+        Way::Back => ("last: 100, before", BEFORE),
+    };
+    for _ in 0..PAGES {
+        let from = Value::from(cursor);
+        let query = format!(
+            "query($owner: String!, $name: String!) {{ \
+             repository(owner: $owner, name: $name) {{ id }} node(id: {id}) {{ ... on {on} {{ \
+             {name}({part}: {from}) {{ nodes {{ {each} }} {page} }} }} }} }}"
+        );
+        let mut answer = reader.query(&query, None).await?;
+        let more = answer
+            .pointer_mut(&format!("/data/node/{name}"))
+            .ok_or(GitHubProblem::Unreadable)?;
+        let next = next_page(more, *way)?;
+        let fresh = more.get_mut("nodes").and_then(Value::as_array_mut);
+        let fresh = std::mem::take(fresh.ok_or(GitHubProblem::Unreadable)?);
+        let known = holder[*name].get_mut("nodes").and_then(Value::as_array_mut);
+        let known = known.ok_or(GitHubProblem::Unreadable)?;
+        let at = match way {
+            Way::On => known.len(),
+            Way::Back => 0,
+        };
+        known.splice(at..at, fresh);
+        match next {
+            Some(next) => cursor = next,
+            None => return Ok(()),
+        }
+    }
+    Err(GitHubProblem::Unreadable)
+}
+
+/// The open pull requests of `branch` after `cursor` that are not from another repository.
+/// Anybody can open one from a fork whose branch has the same name.
+async fn others_on(
+    reader: &dyn GitHubReader,
+    branch: &str,
+    mut cursor: String,
+) -> Result<Vec<u64>, GitHubProblem> {
+    let branch = Value::from(branch);
+    let mut numbers = Vec::new();
+    for _ in 0..PAGES {
+        let from = Value::from(cursor);
+        let query = format!(
+            "query($owner: String!, $name: String!) {{ \
+             repository(owner: $owner, name: $name) {{ \
+             pullRequests(headRefName: {branch}, first: 100, states: OPEN, after: {from}) {{ \
+             nodes {{ number isCrossRepository }} {NEXT} }} }} }}"
+        );
+        let answer = reader.query(&query, None).await?;
+        let list = answer
+            .pointer("/data/repository/pullRequests")
+            .ok_or(GitHubProblem::Unreadable)?;
+        let nodes = list.get("nodes").and_then(Value::as_array);
+        let own = nodes
+            .ok_or(GitHubProblem::Unreadable)?
+            .iter()
+            .filter(|node| node["isCrossRepository"] == false);
+        numbers.extend(own.filter_map(|node| node["number"].as_u64()));
+        match next_page(list, Way::On)? {
+            Some(next) => cursor = next,
+            None => return Ok(numbers),
+        }
+    }
+    Err(GitHubProblem::Unreadable)
 }
 
 /// Read what was said on the pull request `number`.
@@ -316,12 +556,22 @@ pub(crate) async fn talk(
     number: u64,
     on_github: bool,
 ) -> Result<Talk, GitHubProblem> {
-    let query = TALK.replace("STACK", if on_github { STACK } else { "" });
-    let answer = reader.query(&query, Some(number)).await?;
+    let query = spelled(TALK).replace("STACK", if on_github { STACK } else { "" });
+    let mut answer = reader.query(&query, Some(number)).await?;
     let raw = answer
-        .pointer("/data/repository/pullRequest")
+        .pointer_mut("/data/repository/pullRequest")
         .ok_or(GitHubProblem::Unreadable)?;
-    let raw = RawTalk::deserialize(raw).map_err(|_| GitHubProblem::Unreadable)?;
+    for list in [&THREADS, &REVIEWS, &COMMITS] {
+        whole(reader, raw, list).await?;
+    }
+    let threads = raw.pointer_mut("/reviewThreads/nodes");
+    let threads = threads.and_then(Value::as_array_mut);
+    for thread in threads.into_iter().flatten() {
+        if thread["isResolved"] == false {
+            whole(reader, thread, &REPLIES).await?;
+        }
+    }
+    let raw = RawTalk::deserialize(&*raw).map_err(|_| GitHubProblem::Unreadable)?;
     Ok(raw.read(number))
 }
 
@@ -438,6 +688,7 @@ struct RawPull {
     head_ref_name: String,
     head_ref_oid: String,
     base_ref_name: String,
+    created_at: Option<jiff::Timestamp>,
     author: Option<Login>,
     mergeable: String,
     merge_state_status: String,
@@ -474,6 +725,9 @@ impl RawPull {
             head: self.head_ref_oid,
             base: self.base_ref_name,
             by: Login::who(self.author).name,
+            opened_ms: self
+                .created_at
+                .and_then(|at| u64::try_from(at.as_millisecond()).ok()),
             merges: match self.mergeable.as_str() {
                 "MERGEABLE" => Some(true),
                 "CONFLICTING" => Some(false),

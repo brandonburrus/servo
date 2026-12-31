@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use servo_agent_sdk::host::SessionState;
+use servo_agent_sdk::protocol::{CommandFacts, CommandNews, GoalFacts};
 use servo_agent_sdk::{
     CallId, ChildSpec, CommandDoc, Error, EventStream, ExecutorInfo, FrontendServices, Input,
     ModelInfo, NoticeKind, OpenPage, OwnTurn, OwnerNews, Page, PageAct, PageAnswer, PageContent,
@@ -166,6 +167,17 @@ impl SessionDriver for Session {
     }
 }
 
+/// Run the session's commands with `more` in their environment.
+fn confine(state: &SessionState, more: Vec<(String, String)>) {
+    let mut env: Vec<(String, String)> = ["PATH", "HOME"]
+        .map(|name| (name.to_owned(), std::env::var(name).unwrap_or_default()))
+        .to_vec();
+    env.push(("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()));
+    env.extend(more);
+    let info = ExecutorInfo::new(true, "test");
+    state.set_confinement(Arc::new(ProcessExecutor::new("test", info)), env);
+}
+
 pub(crate) fn redact(text: &str) -> String {
     text.replace("sk-secret", "[redacted]")
 }
@@ -206,6 +218,7 @@ pub(crate) struct World {
     pub(crate) session: Arc<Session>,
     state: SessionState,
     said: Arc<Mutex<Vec<(NoticeKind, String)>>>,
+    stands: Arc<Mutex<Vec<CommandNews>>>,
     pub(crate) warned: Arc<Mutex<Vec<String>>>,
     pub(crate) hub: Arc<Hub>,
     pub(crate) purse: Arc<Purse>,
@@ -229,17 +242,18 @@ impl World {
         let dir = root.join("session");
         let state = SessionState::new();
         state.set_session_dir(Some(dir.clone()));
-        let mut env: Vec<(String, String)> = ["PATH", "HOME"]
-            .map(|name| (name.to_owned(), std::env::var(name).unwrap_or_default()))
-            .to_vec();
-        env.push(("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()));
-        let info = ExecutorInfo::new(true, "test");
-        state.set_confinement(Arc::new(ProcessExecutor::new("test", info)), env);
+        confine(&state, Vec::new());
         state.set_redactor(Some(Arc::new(redact)));
         let said = Arc::new(Mutex::new(Vec::new()));
         let told = Arc::clone(&said);
         state.set_noticer(Arc::new(move |kind, text| {
             told.lock().unwrap().push((kind, text.to_owned()));
+        }));
+        let stands = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&stands);
+        state.set_recorder(Arc::new(move |plugin, kind, data| {
+            let news = CommandNews::read(plugin, kind, &data).expect("news of a command");
+            told.lock().unwrap().push(news);
         }));
         let warned = Arc::new(Mutex::new(Vec::new()));
         let told = Arc::clone(&warned);
@@ -262,6 +276,7 @@ impl World {
             session,
             state,
             said,
+            stands,
             warned,
             hub: Arc::default(),
             purse,
@@ -270,6 +285,12 @@ impl World {
 
     pub(crate) fn state(&self) -> &SessionState {
         &self.state
+    }
+
+    /// Have git say on standard error what it does.
+    pub(crate) fn traces_git(&self) {
+        let trace = ("GIT_TRACE".to_owned(), "1".to_owned());
+        confine(&self.state, vec![trace]);
     }
 
     pub(crate) fn ctx(&self) -> SessionCtx {
@@ -305,13 +326,28 @@ impl World {
         said.into_iter().map(line).collect()
     }
 
+    /// How the goal stood each time the conversation was told, since this was last asked, and
+    /// whether that was with the message that set it.
+    pub(crate) fn stood(&self) -> Vec<(bool, GoalFacts)> {
+        let stands = std::mem::take(&mut *self.stands.lock().unwrap());
+        let facts = |news| match news {
+            CommandNews::Stands {
+                begins,
+                facts: CommandFacts::Goal(facts),
+                ..
+            } => (begins, facts),
+            other => panic!("{other:?} is not about the goal"),
+        };
+        stands.into_iter().map(facts).collect()
+    }
+
     /// Set `wish`, in a turn that the owner's message starts.
     pub(crate) async fn set(&self, wish: Wish) -> Arc<Track> {
         let track = self.track();
         let text = wish.text.clone();
         track.wish(wish);
         track.turn_started(&TurnId::from("turn_1"));
-        let told = track.heard(&text).await;
+        let told = track.heard(&text, None).await;
         assert!(
             matches!(&told, Some(Told::Brief(brief)) if brief.contains("goal done")),
             "{told:?}"
@@ -400,6 +436,8 @@ pub(crate) struct Screen {
     pub(crate) done: AtomicBool,
     /// Whether it can show no page.
     pub(crate) plain: bool,
+    /// Whether it can send no message.
+    pub(crate) refuses: bool,
 }
 
 impl Screen {
@@ -497,6 +535,9 @@ impl FrontendServices for Screen {
     }
 
     fn submit(&self, text: String) -> Result<()> {
+        if self.refuses {
+            return Err(Error::Invalid("not sent".to_owned()));
+        }
         self.sent.lock().unwrap().push((text, None));
         Ok(())
     }

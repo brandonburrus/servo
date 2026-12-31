@@ -146,8 +146,9 @@ Bots count as people who cannot write, Dependabot included. The code that is che
 event's own, so a fork's branch that you check out yourself is refused too.
 
 `allow-untrusted: true` lets such a run go on, on runners that GitHub hosts. The project's own Servo
-config stays untrusted, and the result comes back only as outputs. Do this with a key that you can
-afford to lose control of, and with `permissions: contents: read`.
+config stays untrusted, and the result comes back only as outputs. The checkout needs
+`persist-credentials: false`, or the action stops. Do this with a key that you can afford to lose
+control of, and with `permissions: contents: read`.
 
 <Callout type="warning" label="A member's run can still read a stranger's words">
 A scheduled task that goes through new issues shows the model what strangers wrote. Keep such a task

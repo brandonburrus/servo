@@ -295,6 +295,10 @@ pub struct CreateOpts {
     pub purpose: Option<String>,
     /// Whether it may not write to its project, where the sandbox can hold it to that.
     pub read_only: bool,
+    /// The [one command](crate::NewSession::only_command) that its model can run.
+    pub only_command: Option<String>,
+    /// The session whose `/handoff` wrote its first message.
+    pub handed_off_from: Option<SessionId>,
     /// How the session is opened.
     pub open: OpenOptions,
 }
@@ -352,6 +356,20 @@ impl CreateOpts {
     #[must_use]
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
+        self
+    }
+
+    /// The same options, for a session whose model can run `command` and nothing else.
+    #[must_use]
+    pub fn with_only_command(mut self, command: Option<String>) -> Self {
+        self.only_command = command;
+        self
+    }
+
+    /// The same options, for a session whose first message `from` wrote.
+    #[must_use]
+    pub fn with_handed_off_from(mut self, from: Option<SessionId>) -> Self {
+        self.handed_off_from = from;
         self
     }
 
@@ -553,7 +571,7 @@ pub struct Presentation {
     /// How keys edit the line in the prompt field.
     pub editing_mode: EditingMode,
     /// Whether changed lines are filled with a color where they are shown.
-    #[serde(default = "tinted")]
+    #[serde(default = "on")]
     pub diff_tint: bool,
     /// What the person is told while they look elsewhere, and how. A host from before it
     /// had this says nothing of it.
@@ -566,16 +584,16 @@ pub struct Presentation {
     #[serde(default = "widest")]
     pub max_width: Option<u16>,
     /// Whether an empty conversation shows a tip.
-    #[serde(default = "with_tips")]
+    #[serde(default = "on")]
     pub tips: bool,
     /// Whether new text fades in, and what is only news fades out.
-    #[serde(default = "with_motion")]
+    #[serde(default = "on")]
     pub motion: bool,
     /// Whether the terminal's tab says how the session stands.
-    #[serde(default = "with_tab_status")]
+    #[serde(default = "on")]
     pub tab_status: bool,
     /// Whether misspelled words of a message are marked.
-    #[serde(default = "with_spelling")]
+    #[serde(default = "on")]
     pub spelling: bool,
     /// The lights around the prompt.
     #[serde(default)]
@@ -605,28 +623,8 @@ fn most_completions() -> u8 {
     8
 }
 
-/// What a peer that does not know the setting shows.
-fn with_tips() -> bool {
-    true
-}
-
-/// What a peer that does not know the setting moves.
-fn with_motion() -> bool {
-    true
-}
-
-/// What a peer that does not know the setting tells the terminal.
-fn with_tab_status() -> bool {
-    true
-}
-
-/// What a peer that does not know the setting marks.
-fn with_spelling() -> bool {
-    true
-}
-
-/// What a peer that does not know the setting draws.
-fn tinted() -> bool {
+/// What a flag is until config says otherwise, and what a peer that does not know it does.
+fn on() -> bool {
     true
 }
 
@@ -637,14 +635,14 @@ impl Default for Presentation {
             transcript: TranscriptVerbosity::default(),
             submit_while_running: SubmitWhileRunning::default(),
             editing_mode: EditingMode::default(),
-            diff_tint: true,
+            diff_tint: on(),
             notifications: Notifications::default(),
             thinking: ThinkingVerbosity::default(),
             max_width: widest(),
-            tips: true,
-            motion: true,
-            tab_status: true,
-            spelling: true,
+            tips: on(),
+            motion: on(),
+            tab_status: on(),
+            spelling: on(),
             prompt_lights: PromptLights::default(),
             max_completions: most_completions(),
             key_names: KeyNames::default(),
@@ -1066,8 +1064,6 @@ pub trait Sessions: Send + Sync + 'static {
     /// left out of the entries, because one unreadable session is not a reason to
     /// withhold the others or to fail the listing.
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
-    /// The model names a session can be switched to, as `provider/model`.
-    fn models(&self) -> Vec<String>;
     /// Copy a stored session up to a finished turn into a new one, with a git worktree of
     /// its own unless [`ForkOpts::here`] is set or none can be made. Where it works is in
     /// [`ForkedFrom::workspace`].
@@ -1149,6 +1145,9 @@ pub trait Sessions: Send + Sync + 'static {
     }
 }
 
+/// What keeps a session from running a turn, until it is dropped.
+pub type TurnHold = Box<dyn std::any::Any + Send + Sync>;
+
 /// The optional lifecycle hooks a manager may add to a session.
 ///
 /// A frontend asks for these only when its host provides them; the lifecycle
@@ -1224,6 +1223,15 @@ pub trait SessionControl: Send + Sync + 'static {
     async fn reconnect(&self, id: &SessionId, may_ask: bool) -> Result<Reconnected> {
         let _ = (id, may_ask);
         Ok(Reconnected::NotYet)
+    }
+    /// Keep the session `id` from running a turn while the answer is held, in whichever
+    /// process it is, or `None` while it runs one. A turn that starts meanwhile waits.
+    ///
+    /// The one hold that changes a session's files from outside: take it for every session
+    /// that works in them. The default holds nothing.
+    async fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnHold>> {
+        let _ = id;
+        Ok(Some(Box::new(())))
     }
     /// The process that holds a stored session open, if any.
     ///
@@ -1330,6 +1338,11 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         let _ = session;
         None
     }
+    /// What runs the owner's widgets for an open session, when one of its plugins does.
+    fn widgets(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn crate::Widgets>> {
+        let _ = session;
+        None
+    }
     /// What knows the background jobs of an open session, when one of its plugins does.
     fn jobs(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
         let _ = session;
@@ -1433,19 +1446,20 @@ impl StricterRule {
     }
 }
 
-/// What a [`StricterRule`] would write into the project's config.
+/// What a [`StricterRule`] or a [`CommandHook`](crate::CommandHook) would write into the
+/// project's config.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct RuleDraft {
+pub struct ConfigDraft {
     pub file: PathBuf,
     /// What the file says now. `None` when it is not there.
     pub old: Option<String>,
     pub new: String,
-    /// Whether no other rule holds a command back so far.
+    /// Whether it is a rule, and no other holds a command back so far.
     pub is_first: bool,
 }
 
-impl RuleDraft {
+impl ConfigDraft {
     #[must_use]
     pub fn new(file: impl Into<PathBuf>, old: Option<String>, new: impl Into<String>) -> Self {
         Self {
@@ -1510,7 +1524,7 @@ pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
         rule: &StricterRule,
-    ) -> Result<Option<RuleDraft>> {
+    ) -> Result<Option<ConfigDraft>> {
         let _ = (session, rule);
         Err(no_project_rules())
     }
@@ -1522,10 +1536,51 @@ pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
         rule: &StricterRule,
-        draft: &RuleDraft,
+        draft: &ConfigDraft,
     ) -> Result<bool> {
         let _ = (session, rule, draft);
         Err(no_project_rules())
+    }
+    /// What `hook` would change in the config of the project that the session is in, or `None`
+    /// when it is there. Nothing is written. The default refuses, for a host that writes no
+    /// project's config.
+    async fn draft_project_hook(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        hook: &crate::CommandHook,
+    ) -> Result<Option<ConfigDraft>> {
+        let _ = (session, hook);
+        Err(no_project_rules())
+    }
+    /// Write `hook` as [`ConfigAdmin::add_project_rule`] writes a rule: when it changes exactly
+    /// what `draft` says, in a project that is trusted as it is and stays so, and only for a
+    /// person who has read the draft.
+    async fn add_project_hook(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        hook: &crate::CommandHook,
+        draft: &ConfigDraft,
+    ) -> Result<bool> {
+        let _ = (session, hook, draft);
+        Err(no_project_rules())
+    }
+    /// Change an agent definition or the `SKILL.md` of a skill, in the project that the session
+    /// is in, from `old`, where `None` is no file, to `new`. Says whether it still was as `old` says. The project
+    /// has to be trusted as it is, and stays so.
+    ///
+    /// Only for a person who has read the change. Refused for a command that the model ran, and
+    /// for any other file. The default refuses, for a host that writes no project's files.
+    async fn write_project_part(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        file: &Path,
+        old: Option<&str>,
+        new: &str,
+    ) -> Result<bool> {
+        let _ = (session, file, old, new);
+        Err(Error::Invalid(
+            "this host writes no agent definitions and skills of a project".to_owned(),
+        ))
     }
 }
 

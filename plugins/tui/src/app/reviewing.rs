@@ -59,6 +59,11 @@ impl Reviews {
         }
     }
 
+    /// No call waits any more, whatever became of it.
+    pub(super) fn rests(&mut self) {
+        self.waiting = None;
+    }
+
     /// Whether a call waits for the reviewer, for longer than a moment.
     pub(crate) fn waits(&self) -> bool {
         self.waiting.is_some_and(|since| since.elapsed() >= WAITS)

@@ -9,6 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use servo_agent_sdk::palette::Theme;
+use servo_agent_sdk::protocol::connection::{HandoffDraft, HandoffTo};
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, BackgroundProcesses,
     BackgroundStatus, BackgroundUnverified, BackgroundWake, BackgroundWakeListener, CallId,
@@ -20,12 +21,16 @@ use servo_agent_sdk::{
     QueueId, Reconnected, Result, ResumeOpts, Row, RowEntry, RowTemplate, RunningSession,
     RunningState, SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId,
     SessionLibrary, SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces,
-    Sessions, SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin,
-    ThemeList, TurnId, TurnOutcome, TurnReason, UsageQuery, UsageStream, WatchFrom, Watched,
+    Sessions, ShownWidget, SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList,
+    ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason, UsageQuery, UsageStream, WatchFrom,
+    Watched, WidgetAnswer,
 };
 use tokio::sync::watch;
 
 use crate::agents::fake::FakeTree;
+
+/// What a session writes for whoever goes on with its work.
+pub(super) const HANDOFF: &str = "Finish the refund flow.\n\n!make stays red, see @src/a.rs.";
 
 /// The only file there is to name.
 pub(super) const NAMED: &str = "src/named.rs";
@@ -47,6 +52,8 @@ pub(super) enum Call {
     Permissions,
     PermissionMode,
     StopJobs,
+    /// A button of a widget.
+    Widget,
     /// The work of a command.
     Command,
     /// Where a session belongs, asked before its first prompt.
@@ -80,6 +87,8 @@ pub(super) enum Call {
     StopSession,
     /// The machine of a session that was cut off.
     Reach,
+    /// The message that a session writes for whoever goes on with its work.
+    Handoff,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -179,6 +188,8 @@ pub(super) struct SlowHost {
     did: Arc<Mutex<Vec<String>>>,
     /// Every session opened so far, the first one first.
     opened: Mutex<Vec<Arc<SlowSession>>>,
+    /// What each session that was started new was to be.
+    pub(super) created: Mutex<Vec<CreateOpts>>,
     /// Those of the session's plugins, which somebody else can have it load again.
     pub(super) commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
@@ -198,6 +209,7 @@ impl SlowHost {
             gates,
             did: Arc::default(),
             opened: Mutex::default(),
+            created: Mutex::default(),
             commands: Mutex::new(commands),
             statuses: vec![Arc::new(Beat::default())],
             moves: Mutex::default(),
@@ -230,6 +242,8 @@ impl SlowHost {
             title: Mutex::default(),
             shown: AtomicBool::default(),
             ended: Mutex::default(),
+            widgets: Mutex::default(),
+            sent: Mutex::default(),
         });
         opened.push(Arc::clone(&session));
         Opened::new(session)
@@ -238,8 +252,9 @@ impl SlowHost {
 
 #[async_trait]
 impl Sessions for SlowHost {
-    async fn create(&self, _: CreateOpts) -> Result<Opened> {
+    async fn create(&self, opts: CreateOpts) -> Result<Opened> {
         self.gates.pass(Call::Open).await?;
+        lock(&self.created).push(opts);
         Ok(self.open())
     }
 
@@ -250,10 +265,6 @@ impl Sessions for SlowHost {
 
     async fn list(&self, _: ListFilter) -> Result<Listing> {
         Ok(Listing::default())
-    }
-
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn fork(&self, _: ForkOpts) -> Result<Forked> {
@@ -375,7 +386,7 @@ impl SessionLibrary for SlowHost {
         Err(Error::Invalid("nothing is sent here".to_owned()))
     }
 
-    async fn start(&self, _: &Path, _: &str) -> Result<SessionId> {
+    async fn start(&self, _: servo_agent_sdk::NewSession, _: &str) -> Result<SessionId> {
         Err(Error::Invalid("nothing is started here".to_owned()))
     }
 }
@@ -487,6 +498,9 @@ pub(super) struct SlowSession {
     /// Whether the surface has asked for it to be put on screen.
     shown: AtomicBool,
     ended: Mutex<bool>,
+    pub(super) widgets: Mutex<Vec<ShownWidget>>,
+    /// The prompts it was sent.
+    pub(super) sent: Mutex<Vec<Input>>,
 }
 
 impl SlowSession {
@@ -578,6 +592,7 @@ impl SessionDriver for SlowSession {
             return Err(refused);
         }
         self.does(format!("send {}", input.text));
+        lock(&self.sent).push(input.clone());
         self.tree.send(input).await
     }
 
@@ -587,10 +602,35 @@ impl SessionDriver for SlowSession {
         Ok(Delivery::Steered(TurnId::new("turn")))
     }
 
+    async fn handoff(&self, next: &str, to: &HandoffTo) -> Result<HandoffDraft> {
+        let to = match to {
+            HandoffTo::Agent { name, .. } | HandoffTo::Workflow { name, .. } => name,
+            _ => "a new session",
+        };
+        self.does(format!("write {next:?} to {to}"));
+        self.gates.pass(Call::Handoff).await.map_err(|why| {
+            // What a model that is not there comes to.
+            Error::Other(why.to_string())
+        })?;
+        Ok(HandoffDraft::new(HANDOFF, false))
+    }
+
     async fn take_queued(&self, id: &QueueId) -> Result<Input> {
         self.gates.pass(Call::Queue).await?;
         self.does(format!("take {id}"));
         self.tree.take_queued(id).await
+    }
+
+    fn widgets(&self) -> Vec<ShownWidget> {
+        lock(&self.widgets).clone()
+    }
+
+    async fn press_widget(&self, widget: &str, id: &str) -> Result<WidgetAnswer> {
+        self.gates.pass(Call::Widget).await?;
+        self.does(format!("press {id} of {widget}"));
+        let mut answer = WidgetAnswer::default();
+        answer.text = Some("Asked again".to_owned());
+        Ok(answer)
     }
 
     async fn run_shell(&self, command: &str) -> Result<CallId> {

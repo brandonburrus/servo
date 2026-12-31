@@ -56,7 +56,7 @@ impl Attended<'_> {
     /// Take in that the session did not take the line of `ticket`.
     pub(super) fn refuse(&mut self, ticket: Ticket, error: &Error, fallback: &str) {
         let line = self.shared.app().queue.taken_back(ticket);
-        let refused = self.refused.get_or_insert_with(Refused::new);
+        let refused = self.shown.refused.get_or_insert_with(Refused::new);
         let problem = error.to_string();
         if !refused.problems.iter().any(|(said, _)| *said == problem) {
             // The model may not take the kind, and the session may have no room for the file.
@@ -76,16 +76,16 @@ impl Attended<'_> {
         self.hear_unread();
         let owed = self.shared.app().is_undecided();
         let waits = |refused: &Refused| owed && Instant::now() < refused.until;
-        if !self.refused.as_ref().is_some_and(waits) {
+        if !self.shown.refused.as_ref().is_some_and(waits) {
             self.give_back_refused();
-            self.stopped &= owed;
+            self.shown.stopped &= owed;
         }
     }
 
     /// Take in the lines whose turn ended without reading them.
     fn hear_unread(&mut self) {
         for (line, ended) in self.shared.app().queue.unread() {
-            let refused = self.refused.get_or_insert_with(Refused::new);
+            let refused = self.shown.refused.get_or_insert_with(Refused::new);
             refused.lines.push(line);
             refused.ended = Some(ended);
         }
@@ -93,12 +93,12 @@ impl Attended<'_> {
 
     pub(super) fn give_back_refused(&mut self) {
         self.hear_unread();
-        let Some(refused) = self.refused.take() else {
+        let Some(refused) = self.shown.refused.take() else {
             return;
         };
         self.dirty = true;
         let mut app = self.shared.app();
-        if self.stopped {
+        if self.shown.stopped {
             return app.come_back_together(refused.lines, "you asked to stop");
         }
         let why = refused.why();
@@ -113,6 +113,7 @@ impl Attended<'_> {
         self.hear_unread();
         let mut app = self.shared.app();
         for returned in self
+            .shown
             .refused
             .take()
             .into_iter()

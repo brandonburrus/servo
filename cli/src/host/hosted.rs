@@ -14,7 +14,7 @@ use servo_agent_sdk::{
     ListFilter, Listing, ModelNames, Opened, Placed, Presentation, PromptAdornment,
     ReasoningEffort, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId,
     SessionLibrary as _, SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry,
-    StartupAnswer, StartupStep, StatusContribution, Taken, Warning,
+    StartupAnswer, StartupStep, StatusContribution, Taken, TurnHold, Warning,
 };
 
 use self::new_mode::NewMode;
@@ -92,6 +92,8 @@ impl Hosted {
             read_only: asked.read_only,
             purpose: purpose.of,
             read_only_if_held: purpose.read_only,
+            only_command: purpose.only_command,
+            handed_off_from: purpose.handed_off_from,
             name: asked.name,
             base: asked.base,
             agent: asked.agent,
@@ -111,6 +113,7 @@ impl Hosted {
             mut notes,
         } = reached?;
         early::end();
+        session.on_unread(self.manager.log_unread(session.id()));
         self.manager.note_opened();
         // One that cannot be marked is only shown as new for longer.
         let _ = self.library.mark_seen(&session.id()).await;
@@ -150,12 +153,17 @@ impl Hosted {
     }
 }
 
-/// What a plugin opens a session for.
+/// What a session is opened for.
 #[derive(Default)]
 struct Purpose {
+    /// What a plugin opens it for.
     of: Option<String>,
     /// Whether it only reads where that can be enforced.
     read_only: bool,
+    /// The one command that its model can run.
+    only_command: Option<String>,
+    /// The session whose handoff its first message is.
+    handed_off_from: Option<SessionId>,
 }
 
 #[async_trait]
@@ -173,6 +181,8 @@ impl Sessions for Hosted {
         let purpose = Purpose {
             of: opts.purpose,
             read_only: opts.read_only,
+            only_command: opts.only_command,
+            handed_off_from: opts.handed_off_from,
         };
         self.reached(new, dir.as_deref(), opts.open.effort, purpose)
             .await
@@ -239,17 +249,15 @@ impl Sessions for Hosted {
         self.manager.fork_untake(session).await
     }
 
-    fn models(&self) -> Vec<String> {
-        self.manager.models()
-    }
-
     async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         let remote = self.open.remote(&session)?;
         // Its host ends that one by itself, and would end what it goes on as.
         if remote.is_moved() {
             return within(LETS_GO, &remote, "answer", remote.leave()).await;
         }
-        let closed = within(ENDS, &remote, "end", remote.stop()).await;
+        // Another terminal may have come since this one last heard who is there.
+        let ending = async { remote.leave_ending().await.map(drop) };
+        let closed = within(ENDS, &remote, "end", ending).await;
         self.leave_removed_folder();
         closed
     }
@@ -345,6 +353,10 @@ impl SessionControl for Hosted {
             .unwrap_or_else(|| format!("this session goes on as {}", moved.session_id));
         let opened = Opened::new(next).with_warnings(moved.warnings);
         Ok(Placed::Moved { opened, note })
+    }
+
+    async fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnHold>> {
+        self.manager.hold_turns(id).await
     }
 
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {

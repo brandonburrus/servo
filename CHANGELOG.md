@@ -7,6 +7,228 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-31
+
+### Fixed
+
+- **Edited files in worktrees are kept.** Servo no longer cleans up a worktree in which you edited a
+  file that `.worktreeinclude` copied there. An edited copy could be lost when Git ignored its whole
+  folder. A copied `node_modules` that an install changed keeps its worktree too.
+- **Safer records of copied files.** When Servo can't read its list of the files it copied into a
+  worktree, the worktree stays. When it can't write that list, it leaves no copies there and a
+  warning says why.
+- **File names that are not UTF-8.** Servo no longer copies such a file into a new worktree, and a
+  warning says so.
+- **Reflection sees all repeated work.** It looked only at the first piece of work that a session
+  repeated. Now it takes up to five each of workflows, agents, and skills, and still suggests at
+  most one of each kind at a time.
+
+## [0.33.0] - 2026-12-31
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.33.** Plugins and applications built against
+  `servo-agent-sdk` 0.32 need to depend on 0.33 and be rebuilt to work with this release.
+- **Breaking: stop background sessions first.** This version can't open a session that an older one
+  still runs in the background. Stop it with `servo session stop`, then open it again.
+- **Breaking: `agents.models` is yours alone.** Only your own config can set the full names behind
+  the short model names of agents. A project's `.servo.json` that sets them is refused.
+- **Breaking: failed commands in workflow scripts.** A command that a `next` script started and that
+  exits with an error is now under `failed`. It used to count as finished. A step or condition that
+  reads its `passed` keeps the old behavior.
+- **Breaking: `sed -i` in workflows on macOS.** `sed -i 's/a/b/' {{file}}` is refused there, because
+  `-i` takes the next word as its value.
+- **Breaking: project MCP servers ask once more.** A server from `.mcp.json` or `.cursor/mcp.json`
+  that has variables needs your approval again. The question and `servo mcp approve` now show every
+  field.
+- **Breaking: secrets a project can't name.** A project's config can no longer refer to secrets that
+  start with `provider/` or `github/`, and `servo mcp add --scope project` takes no `${NAME}`.
+- **Breaking: your grants to Agent Plugins win.** An environment variable that you grant to an Agent
+  Plugin counts before one of the same name that its MCP server sets.
+- **Breaking: untrusted runs of the GitHub Action.** With `allow-untrusted: true`, the action stops
+  when the checkout keeps the job's token. Set `persist-credentials: false` on `actions/checkout`.
+- **Breaking: no approvals for skills or workflows.** `servo trust` refuses them under `skills` and
+  `workflows`, because Servo trusts those by name.
+- **Breaking: a size limit for config files.** A config file over 4 MiB is refused, and so is a task
+  over 4 MiB that `servo run` reads from standard input.
+- **Closing a session that is open elsewhere.** When another terminal shows the same session,
+  closing it only stops its turn. It used to end there too.
+- **Fewer context files by themselves.** Files in `node_modules`, `site-packages`, and folders that
+  Git ignores are no longer attached, unless Git tracks them.
+- **Auto-Merge offers a second pull request.** When the model opens another one, `/auto-merge` with
+  its number tracks it. Auto-Merge no longer switches to it.
+- **A yes to merge covers what you saw.** Auto-Merge asks again when something unusual comes up
+  before the merge, or when you change the `merge` setting.
+- **`/branch` waits for the whole checkout.** It refuses while another session in the same checkout
+  runs a turn.
+- **MCP servers keep running.** A change with `/mcp` leaves the servers that it does not touch
+  running, and the page starts a server that stopped again, once. `/reload` still restarts all.
+- **Skipping a workflow step by hand.** `workflow skip` counts like `or skip`: the step gave no
+  result.
+- **The first message stays in the context.** The model can summarize the message that opens a
+  conversation, but no longer drop it.
+- **Narrower permission suggestions.** A suggested rule keeps the options before a subcommand, such
+  as `git -C app push`.
+- **A better search in the transcript.** The search field has a movable cursor and the usual editing
+  keys.
+- **Clearer screens.** `/cost` and `/usage` show their keys, `/sessions` says what its actions did
+  after you close it, `/jobs` says when it shows only the end of a log, and `/help` lists every
+  command in a fixed place.
+- **Exit codes for scripts.** `servo run` exits 1 when it can't write its answer.
+  `servo session wait` exits 3 when a stop ended an agent whose answer was unread, and 1 when the
+  session moved to a worktree, which it names.
+- **More options for `servo session resume`.** It takes `--base` and `--on`, like `servo` itself.
+- **Sessions over SSH.** An export without a path is saved on the machine that runs the session, and
+  the first connection gives up after 3 minutes.
+- **Trailing commas in your config.** When your config file uses them, a block that Servo adds has
+  them inside too.
+- **Forks start plain.** A fork is neither pinned nor archived, whatever the session it came from.
+- **Readable provider settings.** Servo hides a value under `extra_body` only when its name or shape
+  says that it is a credential.
+
+### Fixed
+
+- **`/sessions` in narrow terminals.** From 1 January 2027, the list could crash Servo in terminals
+  64 to 67 columns wide.
+- **Sessions that stopped responding.** A session could hang for good when its workflow ended while
+  a terminal was connecting to it.
+- **Commands after an update.** On Linux, a running session finds its commands again after an update
+  replaced Servo.
+- **Questions from MCP servers.** A resumed session answers what an MCP server asks, as a new one
+  does. A server that turns a request down without saying how to sign in now counts as one that
+  needs a login.
+- **Files that can't be read are kept.** Servo no longer writes over its automation, memory, and
+  reflection files when it can't read them.
+- **Automations hold up.** A run that can't be looked at for a moment is not given up, and a time
+  that passed while the computer slept is told apart from one that is late.
+- **Reflection without memory.** `/reflect` opens when the memory plugin is turned off.
+- **Review with `--simple`.** `servo --simple` keeps the permission reviewer in `auto` mode.
+- **Large files and nested repositories.** `/undo` leaves repositories inside your project alone,
+  and large job logs and workflow files open faster.
+- **Clearer provider errors.** An error that a provider sends in place of a reply is shown as it is,
+  and the request is not sent again.
+- **Text that lines up.** Tabs, wide symbols, and emoji take the width that the terminal draws, also
+  in diffs and diagrams.
+- **The terminal after `SIGTSTP`.** Servo gives the terminal back when it is stopped, and takes it
+  again when it goes on. An editor that Servo opens gets every key.
+- **The bell inside screen and Zellij.** Notifications ring it there too, as inside tmux.
+- **Comments in `/diff`.** `Alt+C` and `Alt+U` no longer drop the comment you are writing.
+- **Voice input that stops.** Servo says when the microphone stopped during a recording, and keeps
+  the words it heard.
+- **A full uninstall.** `servo uninstall --data` removes everything that Servo wrote.
+
+### Security
+
+- **Allowed hosts stay within your list.** A project's `sandbox.network.allow` counts only within
+  your own allowlist, in every mode.
+- **No memories in runs that others can start.** An automation that someone else can start, or whose
+  text comes from someone else, gets none of your memories.
+- **Stricter permission checks.** Servo reads the options of `git`, `find`, and the shell more
+  exactly, and asks when a folder is too large to look through.
+- **Context files respect your rules.** A file that a `read` rule or the sandbox closes to the model
+  is not attached.
+- **Programs from trusted folders.** Servo runs its own `git`, `gh`, and `ssh` only from folders
+  that commands can't write. The automation service can't be installed with a `servo` from such a
+  folder.
+
+## [0.32.0] - 2026-12-31
+
+### Added
+
+- **Skills from reflection.** With reflection on, a job of several steps that the model worked out
+  twice becomes a suggestion for a skill, or for a change to one that covers it already.
+- **Hooks from reflection.** Type that a command has to run every time, such as a formatter, and
+  reflection suggests a hook that runs it at the end of each turn. It takes only a command that
+  passed in that session.
+- **A question when a line did not help.** You accepted a line for `AGENTS.md`, the model runs a
+  command against it all the same, and you have to say it again. Reflection then suggests asking you
+  before that command. `/reflect` lists such lines under `Did not help`.
+- **Hook commands by name.** The `command` of a hook can be the name of a program on your `PATH`,
+  such as `task`. It had to be an absolute path.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.32.** Plugins and applications built against
+  `servo-agent-sdk` 0.31 need to depend on 0.32 and be rebuilt to work with this release.
+- **Breaking: `/auto-merge` always asks the model.** Without a pull request, the model gets a turn
+  to commit the work and open one, also when the work is in another worktree. Servo used to answer
+  that there was nothing to open one with. If that is so, the model now tells you.
+- **Auto-Merge finds the model's pull request.** When the model opens one in its own way after
+  `/auto-merge`, such as with `gh pr create`, Auto-Merge follows it once the turn ends.
+- **More kinds of suggestions by default.** With reflection on, `reflection.changes` now has
+  `skills` and `hooks` too. If you set the list yourself, add them to get these suggestions.
+
+### Fixed
+
+- **Commands start when a worktree is unlocked.** On Linux, a command in the sandbox could fail to
+  start in the moment that git unlocked a worktree. For two seconds after a worktree inside the
+  project is locked, commands can't commit in it.
+
+## [0.31.1] - 2026-12-31
+
+### Changed
+
+- **Agents' worktrees are read-only on Linux.** A session in the main checkout can no longer commit
+  in an agent's worktree itself. It sends the agent a message instead.
+
+### Fixed
+
+- **Several agents with worktrees start on Linux.** An agent with a worktree of its own could be
+  refused while another worktree was being made or removed.
+
+## [0.31.0] - 2026-12-31
+
+### Added
+
+- **A second opinion with `/critic`.** A read-only agent on another company's model looks for
+  problems in the last answer and in the changes of the session. Your session's model checks each
+  point and asks you what to fix. The first `/critic` asks which model to use.
+- **Hand work over with `/handoff`.** The model writes a message about what is done and what comes
+  next, and you edit it before anything gets it. Then a new session, an agent, or a workflow starts
+  with that message and nothing else.
+- **Claude Code and Codex as agents.** If you have them installed, ask for `@claude-code` or
+  `@codex` as for any other agent. The model is told about them only when you name one. Their own
+  plan pays for the work, and what they ask permission for comes up in Servo. They work by their own
+  settings, outside Servo's permissions and sandbox, so Servo asks before it starts one in a
+  project.
+- **Widgets in the terminal.** `/widgets new` has Servo write a small program that adds a line, a
+  few words, a page, or a slash command, such as what you spent today. You see what it reads and
+  reaches before you turn it on, and it runs in the sandbox.
+- **Copy your setup with `/import`.** `/import` and `servo import` list the instructions, MCP
+  servers, and command rules you have in Claude Code, Codex, Cursor, GitHub Copilot, OpenCode, and
+  Pi, and copy what you tick. Keys go to your keychain. The first setup offers it when it finds one
+  of these tools.
+- **More files from other coding tools.** Servo reads a project's `.claude/CLAUDE.md`,
+  `CLAUDE.local.md`, `AGENTS.override.md`, and `.claude/rules`, and the files that `CLAUDE.md` or
+  `AGENTS.md` names with `@`. In a project you trust, it also takes agents from `.cursor/agents`,
+  MCP servers from `.cursor/mcp.json`, and slash commands from `.claude/commands`.
+- **Ignored files in new worktrees.** List files such as `.env` in a `.worktreeinclude`, and Servo
+  copies them into each worktree it makes in a project you trust.
+- **Workflows and agents from reflection.** With reflection on, steps that you keep directing by
+  hand become a suggestion for a workflow, and a helper that you keep describing one for an agent.
+- **Correct a ticket from `/reflect`.** With reflection on, Servo suggests an update when you
+  corrected a ticket that an MCP server gave it. After you accept, it prepares the change and asks
+  you before it sends anything.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.31.** Plugins and applications built against
+  `servo-agent-sdk` 0.30 need to depend on 0.31 and be rebuilt to work with this release.
+- **Breaking: a newer log format.** Older versions of Servo cannot open a session this one wrote.
+- **Breaking: variables in your MCP servers.** `${NAME}` and `${NAME:-default}` in `mcp.servers` of
+  your own config are now filled in from the environment. They were passed on as written. A server
+  does not start when a variable has no value and no default.
+- **A quieter transcript.** A failed command now folds into the summary row of its turn, and errors
+  that only the model can act on are hidden. Open the row to see what went wrong. `/inspect` still
+  lists both.
+- **`Memory` in `/help`.** `/memory` and `/reflect` have a topic of their own.
+
+### Security
+
+- **Other tools' MCP settings stay closed.** These files can hold keys, so commands in the sandbox
+  can't read them by default. They are the user-wide MCP settings of Codex, Cursor, GitHub Copilot,
+  OpenCode, and Pi.
+
 ## [0.30.0] - 2026-12-31
 
 ### Added
@@ -2676,7 +2898,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.33.1...HEAD
+[0.33.1]: https://github.com/brandonburrus/servo/compare/v0.33.0...v0.33.1
+[0.33.0]: https://github.com/brandonburrus/servo/compare/v0.32.0...v0.33.0
+[0.32.0]: https://github.com/brandonburrus/servo/compare/v0.31.1...v0.32.0
+[0.31.1]: https://github.com/brandonburrus/servo/compare/v0.31.0...v0.31.1
+[0.31.0]: https://github.com/brandonburrus/servo/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/brandonburrus/servo/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/brandonburrus/servo/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/brandonburrus/servo/compare/v0.27.0...v0.28.0

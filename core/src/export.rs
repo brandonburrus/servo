@@ -12,7 +12,8 @@ use servo_agent_sdk::tilde;
 use servo_agent_sdk::{
     AssistantBlock, CallId, ContentPart, ContextOp, Event, EventPayload, LogReadError, Logged,
     Message, MsgId, ReportedAgent, SessionId, SessionMeta, StoppedBy, Transcript, TurnReason,
-    display_safe, hook_words, outside_words, split_mentions, tool_result_text, visit_committed,
+    agent_answers, display_safe, hook_words, outside_words, split_mentions, tool_result_text,
+    visit_committed,
 };
 
 use crate::redact::Redactions;
@@ -296,10 +297,16 @@ impl<'a> Page<'a> {
     /// What somebody said or did.
     fn said(&mut self, payload: &EventPayload) {
         match payload {
-            EventPayload::UserMessage { content, typed, .. } => {
+            EventPayload::UserMessage {
+                content,
+                typed,
+                drafted,
+                ..
+            } => {
+                let typed = typed.clone().filter(|_| !drafted);
                 let whole = text_of(content);
                 self.by(Speaker::Asker);
-                self.text(&typed.clone().unwrap_or_else(|| typed_in(&whole)));
+                self.text(&typed.unwrap_or_else(|| typed_in(&whole)));
                 self.came_with(content, &whole);
             }
             EventPayload::OutsideMessage { content, from, .. } => {
@@ -514,25 +521,16 @@ impl<'a> Page<'a> {
 
     /// What agents answered, without the lines that tell the model whose words they are.
     fn report(&mut self, content: &str, agents: &[ReportedAgent]) {
-        let token = content
-            .strip_prefix('[')
-            .and_then(|rest| rest.split_once(' '))
-            .map_or("", |(token, _)| token);
-        let words = |id: &str| {
-            let (_, after) = content.split_once(&format!("[{token} agent {id} begins]\n"))?;
-            let (words, _) = after.split_once(&format!("\n[{token} agent {id} ends]"))?;
-            Some(words.to_owned())
-        };
-        let answers: Option<Vec<_>> = agents
-            .iter()
-            .map(|agent| Some((agent.id.clone(), words(&agent.id)?)))
-            .collect();
-        let Some(answers) = answers else {
+        let Some(answers) = agent_answers(content, agents) else {
             return self.text(content);
         };
-        for (id, words) in answers {
-            self.blocks.push(format!("**Agent {}**", inline(&id)));
-            self.text(&words);
+        for (agent, (id, words)) in agents.iter().zip(answers) {
+            let what = match agent.workflow {
+                Some(_) => "Workflow",
+                None => "Agent",
+            };
+            self.blocks.push(format!("**{what} {}**", inline(&id)));
+            self.text(words);
         }
     }
 

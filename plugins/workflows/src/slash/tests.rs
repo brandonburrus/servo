@@ -96,6 +96,9 @@ async fn a_form_asks_for_what_is_missing_until_it_fits() {
     let log = stage.heard.log.lock().unwrap();
     assert_eq!(log[0].0, "workflow.asked");
     assert_eq!(log[0].1["line"], "/fix file=cart.rs goal=sums");
+    let given = |name, value| serde_json::json!({"name": name, "value": value});
+    let inputs = [given("file", "cart.rs"), given("goal", "sums")];
+    assert_eq!(log[0].1["inputs"], serde_json::json!(inputs));
     assert_eq!(log[1].0, "workflow.started");
 }
 
@@ -227,4 +230,35 @@ async fn a_person_saves_a_run_and_goes_on_with_one() {
     assert!(crate::start::interrupted(stage.as_ref()).is_some());
     manage.run("resume", &desk, session(&stage)).await.unwrap();
     stage.stands(WorkflowState::Running).await;
+}
+
+/// The "Hand off to" list says how long a workflow is and what is asked for beside the
+/// message, which goes in a text that it must have, or else in any that it takes.
+#[test]
+fn a_workflow_says_what_a_handoff_to_it_gets() {
+    let of = |inputs: &str, body: &str| {
+        let text = format!("---\nname: s\ndescription: d\n{inputs}---\n{body}");
+        let workflow = crate::file::parse(&text);
+        takes(&workflow.unwrap_or_else(|wrong| panic!("{wrong:?}")))
+    };
+    let both = of(
+        "inputs:\n  file (file): F\n  goal (text): G\n  more (text, optional): M\n",
+        "\n# Fix\n\nFix it.\n\n# Check\n\nCheck it.\n",
+    );
+    assert_eq!(both.about, "2 steps, asks for file");
+    assert_eq!(both.inputs, ["goal"]);
+    let one = of(
+        "inputs:\n  more (text, optional): M\n",
+        "\n# Fix\n\nFix it.\n",
+    );
+    assert_eq!(one.about, "1 step");
+    assert_eq!(one.inputs, ["more"]);
+    let two = of(
+        "inputs:\n  goal (text): G\n  plan (text): P\n",
+        "\n# Fix\n\nFix it.\n",
+    );
+    assert_eq!(two.about, "1 step, asks for goal, plan");
+    assert_eq!(two.inputs, ["goal", "plan"]);
+    let none = of("", "\n# Fix\n\nFix it.\n");
+    assert_eq!((none.about.as_str(), none.inputs.len()), ("1 step", 0));
 }

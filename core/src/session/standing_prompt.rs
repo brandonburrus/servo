@@ -153,10 +153,10 @@ impl StandingPrompt {
             found.map_err(|why| cold.push(why)).ok()
         };
         match kept {
-            Some((text, layout)) => {
+            Some((prompt, layout)) => {
                 standing.base = says(layout);
                 Reopened {
-                    prompt: fresh.recorded(text, layout),
+                    prompt,
                     layout: None,
                     cold,
                     standing,
@@ -175,14 +175,14 @@ impl StandingPrompt {
         }
     }
 
-    /// The text and the parts of the prompt the session has, or why it cannot go on with it.
+    /// The prompt the session has and its parts, or why it cannot go on with it.
     fn kept<'a>(
         &self,
         fresh: &Prompt,
         layout: Option<&'a PromptLayout>,
         held: Option<&Sha256Hex>,
         settings: &SessionSettings,
-    ) -> Result<(String, &'a PromptLayout), &'static str> {
+    ) -> Result<(Prompt, &'a PromptLayout), &'static str> {
         if fresh.pieces().is_none() {
             return Err(PROMPT_CHANGED);
         }
@@ -199,9 +199,12 @@ impl StandingPrompt {
         let text = store
             .zip(held)
             .and_then(|(store, held)| store.read(&blob_ref(held)).ok())
+            .filter(|bytes| Some(&sha256_hex(bytes)) == held)
             .and_then(|bytes| String::from_utf8(bytes).ok());
-        let text = text.ok_or("the stored system prompt of the session is missing")?;
-        Ok((text, layout))
+        let prompt = text
+            .and_then(|text| fresh.recorded(text, layout))
+            .ok_or("the stored system prompt of the session is missing or damaged")?;
+        Ok((prompt, layout))
     }
 
     /// Whether a new prompt can take the place of the one in force without a word to the
@@ -283,7 +286,7 @@ impl Session {
         if (same && self.standing.told.is_empty()) || self.standing.fresh.pieces().is_none() {
             return;
         }
-        let edits = self.emitter.history().edits;
+        let edits = self.emitter.edits();
         let removed = removed_ids(&edits);
         if (self.standing.due || self.nothing_to_keep(&edits, &removed))
             && self.renew_prompt(same, &removed)
@@ -308,7 +311,7 @@ impl Session {
 
     /// Note that what the model is sent next has these edits.
     pub(super) fn prompt_sent(&mut self) {
-        let edits = self.emitter.history().edits.len();
+        let edits = self.emitter.edit_count();
         self.standing.sent(edits);
     }
 

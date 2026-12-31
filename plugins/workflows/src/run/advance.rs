@@ -11,6 +11,9 @@ use super::grow::Grows;
 use super::see::{Place, View, by_entry};
 use super::{Action, Given, Lane, Progress, Record, Run, STEPS_MAX, State, Tree, Work, together};
 
+/// Why a run that is not [paused](State::is_paused) cannot be resumed.
+pub(crate) const NOT_PAUSED: &str = "it is not interrupted, so there is nothing to resume";
+
 impl Run {
     /// Start everything that can start, and get what has to be done for it.
     pub fn advance(&mut self) -> Vec<Action> {
@@ -106,7 +109,7 @@ impl Run {
     /// When the run is not paused.
     pub(crate) fn resume(&mut self) -> Result<Vec<Action>, String> {
         if !self.record.state.is_paused() {
-            return Err("it is not interrupted, so there is nothing to resume".to_owned());
+            return Err(NOT_PAUSED.to_owned());
         }
         self.record.state = State::Running;
         self.record.reason = None;
@@ -384,7 +387,11 @@ impl Next<'_> {
             return;
         }
         let entries: Vec<Option<Given>> = match (&step.each, &step.repeat) {
-            (Some(each), _) => view.entries(each, place).into_iter().map(Some).collect(),
+            // One more than a run can start, so that it ends as one with too many does.
+            (Some(each), _) => {
+                let entries = view.entries(each, place).into_iter();
+                entries.take(STEPS_MAX + 1).map(Some).collect()
+            }
             (None, Some(Repeat::Times { count, .. })) if at_once_many(step) => {
                 vec![None; view.count(count, place.work).min(STEPS_MAX + 1)]
             }
@@ -750,8 +757,7 @@ impl Next<'_> {
             Some(Then::Skip) => {
                 let keeps = self.step(stage).keep_if.is_some();
                 let at = &mut self.record.stages[stage].lanes[lane];
-                at.passed_over = true;
-                at.kept = keeps.then_some(false);
+                at.pass_over(keeps);
             }
             Some(Then::Stop) => {
                 let reason = format!("{name} has failed: {reason}");
@@ -795,6 +801,13 @@ impl Lane {
             kept: None,
             tree: Tree::Open,
         }
+    }
+
+    /// Go on without it, although it has failed. It still counts as one that was started and
+    /// gave nothing, unless its step only `keeps` some.
+    pub(super) fn pass_over(&mut self, keeps: bool) {
+        self.passed_over = true;
+        self.kept = keeps.then_some(false);
     }
 
     fn is_closing(&self) -> bool {

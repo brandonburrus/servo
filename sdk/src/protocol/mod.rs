@@ -11,14 +11,15 @@
 //!
 //! Two rules keep `Provider::encode` byte-deterministic:
 //!
-//! - No `HashMap` in wire types. `serde_json::Map` sorts its keys, and every map
-//!   field here is one.
+//! - No `HashMap` in wire types. `serde_json::Map` keeps the order its keys were added
+//!   in, and every map field here is one.
 //! - Struct fields serialize in declaration order, so reordering a field is a
 //!   wire change: stored `body_sha256` hashes stop verifying.
 
 mod agent;
 mod answer;
 mod approval;
+mod command;
 #[cfg(feature = "plugin")]
 pub mod connection;
 mod context;
@@ -34,6 +35,7 @@ mod named;
 mod permission;
 mod pick;
 mod plugin_host;
+mod program;
 mod prompt;
 mod question;
 mod queue;
@@ -48,6 +50,8 @@ mod tool_pictures;
 pub(crate) mod transcript;
 #[cfg(feature = "plugin")]
 pub mod view;
+mod widget;
+mod wire_name;
 mod workflow;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
@@ -55,6 +59,10 @@ pub use answer::{AnswerError, AnswerResult};
 pub use approval::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,
     ESCALATION_KIND, Escalation, Grant, NetworkGrant,
+};
+pub use command::{
+    AutoMergeFacts, CommandFacts, CommandNews, CriticFacts, GoalFacts, GoalState, WhoMerges,
+    WorkflowFacts,
 };
 pub use context::{ContextEntry, ContextInfo, ContextUse};
 pub use dispatch::{
@@ -101,6 +109,7 @@ pub use plugin_host::{
     METHOD_UI_PICK, METHOD_UI_SUBMIT, METHOD_UI_WARN, PickParams, PickResult, SessionContextParams,
     SubmitParams, WarnParams,
 };
+pub use program::{AgentProgram, ProgramInfo, ProgramVersion};
 pub use prompt::PromptEnv;
 pub use question::{
     Asked, QuestionId, QuestionLine, QuestionLook, QuestionOutcome, QuestionPage, QuestionRecord,
@@ -113,9 +122,9 @@ pub use session::{
     SessionMeta, SessionSource, SessionStatus,
 };
 pub use snapshot::{
-    ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
+    ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, is_history,
 };
-pub use text::{display_safe, is_hidden, is_invisible, is_plain, without_escapes};
+pub use text::{display_safe, end_of, is_hidden, is_invisible, is_plain, without_escapes};
 pub use tool::{
     BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, DefaultTimeout, FunctionDefinition,
     OutputAnnotation, ToolDefinition, ToolKind, bash_tool_description, bash_tool_schema,
@@ -126,6 +135,11 @@ pub use transcript::{
     message_ids_hash, neutralised, result_header, safe_string, shell_message_text,
     tool_result_text,
 };
+pub use widget::{
+    ShownWidget, WIDGET_PIECES_MOST, WIDGET_ROWS_MOST, WIDGET_TEXT_MOST, WidgetAnswer, WidgetColor,
+    WidgetPage, WidgetPageRow, WidgetPiece, WidgetPlace, WidgetPress, WidgetRow, WidgetTab,
+};
+pub(crate) use wire_name::wire_name;
 pub use workflow::{
     RunningWorkflow, WORKFLOW_STARTED, WorkflowAt, WorkflowGiven, WorkflowInk, WorkflowNews,
     WorkflowRepair, WorkflowStart, WorkflowState, time_taken, workflow_step, workflow_title,

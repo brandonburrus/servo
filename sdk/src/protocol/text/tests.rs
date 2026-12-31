@@ -1,4 +1,4 @@
-use super::without_escapes;
+use super::{end_of, without_escapes};
 
 #[test]
 fn text_without_escapes_is_the_same_text() {
@@ -133,4 +133,11 @@ fn letters_marks_and_the_ordinary_space_are_not_hidden() {
     for shown in ['a', ' ', '*', 'é', '\u{301}', '日', '🙂'] {
         assert!(!super::is_hidden(shown), "{shown:?}");
     }
+}
+
+#[test]
+fn an_end_is_cut_by_bytes_and_never_inside_a_character() {
+    assert_eq!(end_of("aü", 1), "", "no half of a character");
+    assert_eq!(end_of("aü", 2), "ü");
+    assert_eq!(end_of("aü", 9), "aü");
 }

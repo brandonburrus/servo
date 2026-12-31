@@ -14,7 +14,7 @@ interface Main {
 }
 
 /** Nobody sees the page that it cleans up in. */
-const NOBODY: Watcher = { touched() {}, wants() {}, crashed() {}, gives() {}, writes() {} };
+const NOBODY: Watcher = { touched() {}, wants() {}, crashed() {}, closed() {}, gives() {}, writes() {} };
 
 /** Does what the settings want of the browser, which only the main window can reach. */
 export class Keeper {
@@ -57,8 +57,10 @@ export class Keeper {
     if (!views) return;
     try {
       const admitted = await views.admit(this, { project, allow: [], deny: [] });
-      const { view, wire } = await views.open(admitted, NOBODY);
+      let gone = () => {};
+      const { view, wire } = await views.open(admitted, { ...NOBODY, closed: () => gone() });
       const cdp = new Cdp(wire);
+      gone = () => cdp.end();
       try {
         const { cookies } = await cdp.send("Network.getAllCookies");
         const its = (cookies as Told[]).filter((it) => it.domain.replace(/^\./, "") === site);

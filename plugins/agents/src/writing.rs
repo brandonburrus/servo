@@ -5,8 +5,11 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::helpers::front_matter;
 use servo_agent_sdk::protocol::rpc::{AgentText, DefinedAgent, DefinedAgents, WriteAgent};
-use servo_agent_sdk::{ConfigScope, PluginConfig, Result, Sha256Hex, SpendLimits, Warning};
+use servo_agent_sdk::{
+    ConfigScope, PluginConfig, Result, Sha256Hex, SpendLimits, Warning, set_yaml_field,
+};
 
 use crate::catalog;
 use crate::definition::{self, Definition, TURN_LIMITS};
@@ -92,7 +95,7 @@ fn row(definition: &Definition, project: &[PathBuf], editable: &[PathBuf]) -> De
 pub fn file_of(dir: &Path, name: &str) -> std::io::Result<(PathBuf, Option<String>)> {
     for path in catalog::files(dir, &mut Vec::new()) {
         if let Ok((_, text)) = catalog::open(&path, None)
-            && definition::name_of(&text).as_deref() == Some(name)
+            && definition::name_of(&text, &path).as_deref() == Some(name)
         {
             return Ok((path, Some(text)));
         }
@@ -150,7 +153,7 @@ fn model(asked: &WriteAgent) -> Option<&str> {
 /// What a file says that an app does not change.
 fn others(text: &str) -> Option<Map<String, Value>> {
     let (yaml, _) = definition::split(text).ok()?;
-    let mut front = definition::frontmatter(yaml).ok()?;
+    let mut front = front_matter::fields(yaml).ok()?;
     front.retain(|key, _| !FIELDS.contains(&key.as_str()) && !TURN_LIMITS.contains(&key.as_str()));
     Some(front)
 }
@@ -162,18 +165,18 @@ fn changed(old: &str, asked: &WriteAgent) -> std::result::Result<String, String>
     let mut yaml = yaml.to_owned();
     let description = asked.description.trim();
     if was.is_none_or(|was| was.name != asked.name) {
-        put(&mut yaml, "name", Some(&scalar(&asked.name)));
+        set_yaml_field(&mut yaml, "name", Some(&scalar(&asked.name)));
     }
     if was.is_none_or(|was| was.description != description) {
-        put(&mut yaml, "description", Some(&scalar(description)));
+        set_yaml_field(&mut yaml, "description", Some(&scalar(description)));
     }
     if was.and_then(|was| was.model.as_deref()) != model(asked) {
-        put(&mut yaml, "model", model(asked).map(scalar).as_deref());
+        set_yaml_field(&mut yaml, "model", model(asked).map(scalar).as_deref());
     }
     let effort = asked.effort.as_ref();
     if was.and_then(|was| was.effort.as_ref()) != effort {
         let effort = effort.map(|effort| scalar(effort.as_str()));
-        put(&mut yaml, "effort", effort.as_deref());
+        set_yaml_field(&mut yaml, "effort", effort.as_deref());
     }
     // `isolation` can say that it has a worktree, so not having one is said too.
     for (key, was, is) in [
@@ -189,14 +192,14 @@ fn changed(old: &str, asked: &WriteAgent) -> std::result::Result<String, String>
         ),
     ] {
         if was != is {
-            put(&mut yaml, key, Some(if is { "true" } else { "false" }));
+            set_yaml_field(&mut yaml, key, Some(if is { "true" } else { "false" }));
         }
     }
     if was.map_or(SpendLimits::default(), |was| was.limits) != asked.limits {
         for key in TURN_LIMITS {
-            put(&mut yaml, key, None);
+            set_yaml_field(&mut yaml, key, None);
         }
-        put(&mut yaml, "limits", limits(&asked.limits).as_deref());
+        set_yaml_field(&mut yaml, "limits", limits(&asked.limits).as_deref());
     }
     let instructions = asked.instructions.trim();
     let body = match body.trim() == instructions {
@@ -229,37 +232,13 @@ fn scalar(text: &str) -> String {
     let other_words = ["yes", "no", "on", "off", "y", "n"];
     let plain = !text.contains(['\n', '#', '\''])
         && !other_words.contains(&text.to_ascii_lowercase().as_str())
-        && definition::read(&format!("value: {text}\n"))
+        && front_matter::fields(&format!("value: {text}\n"))
             .is_ok_and(|front| front.get("value").and_then(Value::as_str) == Some(text));
     match plain {
         true => text.to_owned(),
         // A JSON string is a double-quoted one of YAML.
         false => Value::from(text).to_string(),
     }
-}
-
-/// Set the field `key` of the mapping `yaml` to `value`, or take it out. Every other line
-/// stays as it is.
-fn put(yaml: &mut String, key: &str, value: Option<&str>) {
-    let mut lines: Vec<&str> = yaml.split_inclusive('\n').collect();
-    let starts = |line: &str| {
-        let rest = line.strip_prefix(key).map(str::trim_start);
-        rest.is_some_and(|rest| rest.starts_with(':'))
-    };
-    let line = value.map(|value| format!("{key}: {value}\n"));
-    match lines.iter().position(|line| starts(line)) {
-        Some(at) => {
-            let goes_on = |line: &&&str| line.starts_with([' ', '\t', '-', '\n', '\r']);
-            let mut end = at + 1 + lines[at + 1..].iter().take_while(goes_on).count();
-            // The empty lines after it are not part of it.
-            while end > at + 1 && lines[end - 1].trim().is_empty() {
-                end -= 1;
-            }
-            lines.splice(at..end, line.as_deref());
-        }
-        None => lines.extend(line.as_deref()),
-    }
-    *yaml = lines.concat();
 }
 
 #[cfg(test)]

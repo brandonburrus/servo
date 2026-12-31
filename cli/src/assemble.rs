@@ -22,7 +22,8 @@ use servo_agent_core::{
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
     REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResponseFormat, ResumeFindings, Session,
     SessionRefresh, SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError,
-    StoredKey, StoredLog, TuiConfig, recorded_purpose, recorded_read_only, turn_left_open,
+    StoredKey, StoredLog, TuiConfig, recorded_only_command, recorded_purpose, recorded_read_only,
+    turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
@@ -31,7 +32,7 @@ use servo_agent_sdk::{
     SpendLimits, Warning,
 };
 use servo_agent_sdk::{
-    CommandSpec, NameSource, OpeningText, Plugin, PromptAdornment, Provider, Reaped,
+    CommandSpec, NameSource, OpeningText, Plugin, PromptAdornment, Provider, Registering,
     Result as PluginResult, SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
@@ -44,6 +45,7 @@ use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
 use crate::plan::SharedPermissions;
 use crate::plan::{Handlers, RunHooks};
+use crate::run::LeftRunning;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::verbs::Load;
@@ -60,14 +62,10 @@ pub(crate) struct Opening {
     pub(crate) cwd: String,
     /// The lock a resume holds, from here until its log is read.
     pub(crate) locked: Option<LockedDir>,
-    /// The verdicts on the commands a killed servo left behind.
-    pub(crate) left_behind: Vec<Reaped>,
-    /// Whether this run may rewrite the file those verdicts were written to.
-    pub(crate) rewrite: bool,
-    /// Whether the pass left a record of its own that it could not settle, or could
-    /// not list the sessions it started, so what they left running was not looked
+    /// What a killed servo left behind of the session. It counts as unsettled too when the
+    /// sessions it started could not be listed, so what they left running was not looked
     /// for. Each session below says for itself whether it was settled.
-    pub(crate) unsettled: bool,
+    pub(crate) left: LeftRunning,
     /// What the reconciliation could not do, one bare message each.
     ///
     /// Returned for the same reason as `skipped`: a command that may still be
@@ -105,14 +103,10 @@ pub(crate) struct DescendantOpen {
     /// back with the failed read). Either way there is nothing here to repair, and
     /// what was found is still reported.
     open: Option<Arc<OpenSession>>,
-    /// What became of the process groups this session left running.
-    reaped: Vec<Reaped>,
-    /// Whether this run may rewrite the file those verdicts were read from.
-    rewrite: bool,
-    /// Whether work it left running may still be: a record in its `run/` could not
-    /// be settled, it could not be reached or its log read, or the sessions it
-    /// started could not be listed.
-    unsettled: bool,
+    /// What this session left running. That is unsettled when a record in its `run/` could
+    /// not be settled, it could not be reached or its log read, or the sessions it started
+    /// could not be listed.
+    left: LeftRunning,
     /// Whether its last turn was open: it was running when the servo died.
     interrupted: bool,
     /// The sessions it started.
@@ -126,9 +120,11 @@ impl DescendantOpen {
         Self {
             id,
             open: None,
-            reaped: Vec::new(),
-            rewrite: false,
-            unsettled: true,
+            left: LeftRunning {
+                rewrite: false,
+                unsettled: true,
+                ..LeftRunning::nothing()
+            },
             interrupted: false,
             children: Vec::new(),
         }
@@ -145,13 +141,14 @@ impl DescendantOpen {
     fn close(self) -> Option<Vec<DescendantOpen>> {
         if let Some(open) = &self.open {
             let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
-            self.summary().settle(&open.log(), &emitter);
+            let background = self.left.background.as_ref();
+            self.summary().settle(&open.log(), background, &emitter);
             if emitter.failure().is_some() {
                 // The turn stays open and the verdicts stay where they are, which is
                 // what makes the next resume of the session above do this again.
                 return None;
             }
-            if self.rewrite {
+            if self.left.rewrite {
                 open.forget_reaped();
             }
             let _ = open.save_usage();
@@ -164,8 +161,8 @@ impl DescendantOpen {
         Descendant {
             id: self.id.clone(),
             interrupted: self.interrupted,
-            reaped: self.reaped.clone(),
-            unsettled: self.unsettled,
+            reaped: self.left.left_behind.clone(),
+            unsettled: self.left.unsettled,
             children: self.children.iter().map(Self::summary).collect(),
         }
     }
@@ -286,17 +283,14 @@ fn walk(
                 continue;
             }
         };
-        let (reaped, rewrite, unsettled, lines) = crate::run::reconcile(&locked);
+        let (mut left, lines) = crate::run::reconcile(&locked);
         recovery.extend(lines.into_iter().map(|warning| {
             Warning::new(
                 said(format!("session {id}: {}", warning.message)),
                 said(warning.hint),
             )
         }));
-        let (open, interrupted, unreadable) = match locked
-            .into_session()
-            .and_then(OpenSession::scan)
-        {
+        let (open, interrupted, unreadable) = match locked.into_session() {
             Ok(open) => {
                 let interrupted = turn_left_open(open.events());
                 (Some(Arc::new(open)), interrupted, false)
@@ -314,12 +308,11 @@ fn walk(
         // Below a session whose log would not read are still sessions: the file that
         // names them is read without being parsed whole.
         let below = walk(store, &id, depth + 1, seen, recovery);
+        left.unsettled |= unreadable || below.unlisted;
         nodes.push(DescendantOpen {
             id,
             open,
-            reaped,
-            rewrite,
-            unsettled: unsettled || unreadable || below.unlisted,
+            left,
             interrupted,
             children: below.nodes,
         });
@@ -377,7 +370,7 @@ impl From<OpenError> for servo_agent_sdk::Error {
             // The one absence is spelled so a frontend can tell it from a resume
             // that failed for a reason of its own, such as a lock or a config.
             OpenError::Absent(_) => Self::Invalid(NO_SESSION.to_owned()),
-            OpenError::Other(fail) => Self::Other(fail.message().to_owned()),
+            OpenError::Other(fail) => fail.into_error(),
         }
     }
 }
@@ -399,29 +392,22 @@ pub(crate) fn opening(resume: Option<&Resume>, here: Option<&str>) -> Result<Ope
         Some(request) => Some(lock(&store, request, here.unwrap_or(&cwd), &mut skipped)?),
         None => None,
     };
-    let (left_behind, rewrite, unsettled, recovery, descendants) = match locked.as_ref() {
+    let (left, recovery, descendants) = match locked.as_ref() {
         Some(locked) => {
-            let (left_behind, rewrite, unsettled, mut recovery) = crate::run::reconcile(locked);
+            let (mut left, mut recovery) = crate::run::reconcile(locked);
             // The sessions below it are settled right after its own commands, for the
             // same reason: nothing that can fail has run yet.
             let below = settle_below(&store, locked.id(), &mut recovery);
-            (
-                left_behind,
-                rewrite,
-                unsettled || below.unlisted,
-                recovery,
-                below.nodes,
-            )
+            left.unsettled |= below.unlisted;
+            (left, recovery, below.nodes)
         }
-        None => (Vec::new(), true, false, Vec::new(), Vec::new()),
+        None => (LeftRunning::nothing(), Vec::new(), Vec::new()),
     };
     Ok(Opening {
         store,
         cwd,
         locked,
-        left_behind,
-        rewrite,
-        unsettled,
+        left,
         recovery,
         skipped,
         descendants,
@@ -533,7 +519,6 @@ pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<Warning>), 
     // a frontend that was told "no session to resume" for the lock cannot be told
     // something else for the same absence a step later.
     let open = locked.into_session().map_err(missing)?;
-    let open = open.scan().map_err(missing)?;
     let warning = crate::run::torn_log_warning(open.dropped_bytes());
     Ok((open, warning))
 }
@@ -628,9 +613,7 @@ pub(crate) struct Request {
     pub(crate) workspace: String,
     /// Whether `open` is a log this run is picking back up.
     pub(crate) resuming: bool,
-    pub(crate) left_behind: Vec<Reaped>,
-    pub(crate) rewrite: bool,
-    pub(crate) unsettled: bool,
+    pub(crate) left: LeftRunning,
     /// The sessions below the one being resumed: those whose log was read are held
     /// locked until it has said what it found.
     pub(crate) descendants: Vec<DescendantOpen>,
@@ -680,6 +663,10 @@ pub(crate) struct First {
     /// Whether it only reads where something can hold it to that, and is as any other
     /// elsewhere.
     pub(crate) read_only_if_held: bool,
+    /// The one command that its model can run.
+    pub(crate) only_command: Option<String>,
+    /// The session whose handoff its first message is.
+    pub(crate) handed_off_from: Option<SessionId>,
     /// Where it is started. The sessions after it in this process are from there too.
     pub(crate) source: Option<SessionSource>,
     /// What the run before it of that automation answered.
@@ -831,10 +818,19 @@ pub(crate) struct Installed {
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
     pub(crate) auto_merge: Option<Arc<dyn servo_agent_sdk::AutoMerge>>,
     pub(crate) jobs: Option<Arc<dyn servo_agent_sdk::SessionJobs>>,
+    pub(crate) widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
 }
 
 impl Installed {
-    pub(crate) fn of(prepared: &app::Prepared) -> Self {
+    pub(crate) fn of(prepared: &app::Prepared, bare: bool) -> Self {
+        let plugins = &prepared.plugins;
+        let (name_sources, opening_texts) = match bare {
+            true => Default::default(),
+            false => (
+                crate::plugins::name_sources(plugins),
+                crate::plugins::opening_texts(plugins),
+            ),
+        };
         Self {
             config: prepared.config.clone(),
             hint: prepared.hint_context(),
@@ -843,13 +839,14 @@ impl Installed {
             linked: prepared.plugins.linked().to_vec(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
             slash_sources: crate::plugins::command_sources(&prepared.plugins),
-            name_sources: crate::plugins::name_sources(&prepared.plugins),
-            opening_texts: crate::plugins::opening_texts(&prepared.plugins),
+            name_sources,
+            opening_texts,
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
-            auto_merge: prepared.plugins.contributions().auto_merge(),
-            jobs: prepared.plugins.contributions().jobs(),
+            auto_merge: prepared.plugins.contributed(),
+            jobs: prepared.plugins.contributed(),
+            widgets: prepared.plugins.contributed(),
         }
     }
 
@@ -860,10 +857,14 @@ impl Installed {
         // A command of an Agent Plugin and a prompt of a server can be spelled alike.
         let registered = commands.iter().map(|command| command.name().to_owned());
         let mut named: BTreeSet<String> = registered.collect();
+        let aliases = commands.iter().flat_map(|command| command.aliases());
+        named.extend(aliases.map(|alias| (*alias).to_owned()));
         for source in &self.slash_sources {
             commands.extend(source.commands().into_iter().filter(|command| {
-                CommandSpec::is_valid_sourced_spelling(command.name())
-                    && named.insert(command.name().to_owned())
+                let name = command.name();
+                let is_plain = command.yields() && CommandSpec::is_valid_spelling(name);
+                (is_plain || CommandSpec::is_valid_sourced_spelling(name))
+                    && named.insert(name.to_owned())
             }));
         }
         commands
@@ -1019,9 +1020,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         mut prepared,
         workspace,
         resuming,
-        left_behind,
-        rewrite,
-        unsettled,
+        left,
         descendants,
         mut params,
         output_schema,
@@ -1045,6 +1044,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         automation,
         purpose,
         read_only_if_held,
+        only_command,
+        handed_off_from,
         source,
         last_answer,
         item,
@@ -1055,6 +1056,11 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         false => purpose,
     };
     let recorded_read_only = recorded_read_only(&log.events);
+    let recorded_only_command = recorded_only_command(&log.events);
+    let only_command = match resuming {
+        true => recorded_only_command.clone(),
+        false => only_command,
+    };
     let begins = run.is_some();
     let mut said = Said {
         limits,
@@ -1180,11 +1186,13 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             read_only: read_only.then(|| read_only_note(!enforced)),
             automation: automation.is_some(),
             purpose: purpose.clone(),
+            only_command: only_command.clone(),
         },
     };
 
     let mut place = Place::default();
     place.read_only = read_only;
+    place.only_command = only_command.as_deref().map(Arc::from);
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
     if let Some(given) = given.or(run_as.as_ref().map(|spec| spec.limits)) {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
@@ -1231,19 +1239,19 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let children = Children::new();
     // The knobs this run sends with its own prompt are the knobs its children send
     // with theirs: a child asks the same endpoint.
-    let host: Arc<dyn ChildHost> = ChildSessions::new(
+    let host: Arc<dyn ChildHost> = Arc::new(ChildSessions {
         store,
-        children.clone(),
-        params.clone(),
-        telemetry_cell.clone(),
-        logging_cell.clone(),
-        prepared.policy,
-        prepared.overrides.clone(),
-        Arc::clone(&headless),
-        Arc::clone(&permissions),
-        Arc::clone(&sandbox),
-        run_hooks.clone(),
-    );
+        children: children.clone(),
+        params: params.clone(),
+        telemetry: telemetry_cell.clone(),
+        logging: logging_cell.clone(),
+        policy: prepared.policy,
+        overrides: prepared.overrides.clone(),
+        headless: Arc::clone(&headless),
+        permissions: Arc::clone(&permissions),
+        sandbox: Arc::clone(&sandbox),
+        hooks: run_hooks.clone(),
+    });
     // After the children have theirs: only this session answers in the schema.
     if let Some(schema) = output_schema {
         let format = ResponseFormat::JsonSchema {
@@ -1264,6 +1272,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         depth: 0,
         automation,
         purpose,
+        handed_off_from,
         source,
         approval: Some(approval),
         parent_redaction: None,
@@ -1303,9 +1312,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         plan.resume(
             &log,
             ResumeFindings {
-                left_behind,
-                unsettled,
+                left_behind: left.left_behind,
+                unsettled: left.unsettled,
                 descendants: descendants.iter().map(DescendantOpen::summary).collect(),
+                background: left.background,
             },
         )
     } else {
@@ -1327,6 +1337,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     }
     warnings.extend(ready_to_review(&permissions, asks).await?);
     // What the session was started with says it of an agent.
+    if let Some(only) = only_command.filter(|_| recorded_only_command.is_none()) {
+        session.record_only_command(&only);
+    }
     if read_only && resumed.is_none() && !recorded_read_only {
         session.record_read_only();
     }
@@ -1372,7 +1385,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // losing it. A file this run could not read is not its to remove. A new
     // session has none, and clearing it would only sync the log before the first
     // prompt.
-    if resuming && rewrite && session.log_failure().is_none() {
+    if resuming && left.rewrite && session.log_failure().is_none() {
         open.forget_reaped();
     }
     // The sessions below are closed after the one above them has written what it
@@ -1411,7 +1424,7 @@ async fn ready(provider: &dyn Provider, installed: &Mutex<Installed>) -> Result<
     let _waits = Waits::say(statuses);
     let prepared = provider.prepare().await;
     // As a run whose first turn fails by it exits.
-    prepared.map_err(|error| Fail::read(error.message(), "servo doctor checks the key").exiting(1))
+    prepared.map_err(|error| Fail::of(&error, "servo doctor checks the key").exiting(1))
 }
 
 /// Re-reads config and plugin registrations for one live session.
@@ -1455,7 +1468,7 @@ impl CliRefresher {
             self.policy,
             &self.overrides,
         )
-        .map_err(|fail| Error::Other(fail.message()))
+        .map_err(Fail::into_error)
         .map(|mut prepared| {
             // A session another one started stays in the run's sandbox.
             if !self.permissions.own {
@@ -1477,13 +1490,13 @@ impl CliRefresher {
             &self.overrides,
             &mut prepared.config.permissions,
         )
-        .map_err(|fail| Error::Other(fail.message()))?;
+        .map_err(Fail::into_error)?;
         Ok(prepared)
     }
 
     /// [`prepare`](Self::prepare) with the plugins the session has, registered again. What
     /// they hold for the session, such as running servers, is theirs to carry over.
-    fn prepare_again(&self, model: &str) -> PluginResult<app::Prepared> {
+    fn prepare_again(&self, model: &str, registering: Registering) -> PluginResult<app::Prepared> {
         let linked = self
             .installed
             .lock()
@@ -1501,13 +1514,13 @@ impl CliRefresher {
                 &config.plugins,
                 &config.price_table(),
                 loaded.sources(),
-                Load::Full,
+                Load::Again(registering),
             )
             .map_err(app::fail_plugin)?;
             app::prepare_from(&loaded, &self.overrides, Some(model), None, Some(plugins))
         };
         prepare()
-            .map_err(|fail: Fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
             .and_then(|prepared| self.narrowed(prepared))
     }
 
@@ -1551,8 +1564,8 @@ impl SessionRefresher for CliRefresher {
         plugin: &str,
     ) -> PluginResult<serde_json::Map<String, serde_json::Value>> {
         let workspace = Some(Path::new(&self.workspace));
-        let loaded = app::read_at(workspace, self.policy, &self.overrides)
-            .map_err(|fail| Error::Other(fail.message()))?;
+        let loaded =
+            app::read_at(workspace, self.policy, &self.overrides).map_err(Fail::into_error)?;
         // As the plugin gets them when it registers, without what is the host's.
         let plugins = loaded.prompt_setup().plugins;
         let config =
@@ -1572,13 +1585,18 @@ impl SessionRefresher for CliRefresher {
                     .map_err(app::fail_from)
             })
             .map(|edit| edit.path)
-            .map_err(|fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
     }
 
-    fn refresh(&self, settings: &SessionSettings) -> PluginResult<SessionRefresh> {
-        let prepared = self.prepare_again(&format!("{}/{}", settings.provider, settings.model))?;
+    fn refresh(
+        &self,
+        settings: &SessionSettings,
+        registering: Registering,
+    ) -> PluginResult<SessionRefresh> {
+        let model = format!("{}/{}", settings.provider, settings.model);
+        let prepared = self.prepare_again(&model, registering)?;
         if self.enforced {
-            still_holds_read_only(&prepared).map_err(|fail| Error::Other(fail.message()))?;
+            still_holds_read_only(&prepared).map_err(Fail::into_error)?;
         }
         let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             self.hosting.clone(),
@@ -1604,7 +1622,9 @@ impl SessionRefresher for CliRefresher {
             read_only: self.read_only,
             offline: Arc::clone(&self.offline),
         })?;
-        let refreshed = Installed::of(&prepared);
+        let refreshed = Installed::of(&prepared, self.role.only_command().is_some());
+        let name_sources = refreshed.name_sources.clone();
+        let opening_texts = refreshed.opening_texts.clone();
         let hosting = self.hosting.clone();
         let installed = Arc::clone(&self.installed);
         let headless = Arc::clone(&self.headless);
@@ -1618,7 +1638,7 @@ impl SessionRefresher for CliRefresher {
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap();
         let prices = prepared.config.price_table();
-        let mut hooks = prepared.plugins.session_hooks(self.role.held());
+        let mut hooks = self.role.hooks(&prepared, &wired.commands);
         let mut hook_timeouts =
             effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
         let run_hooks = self.permissions.hooks.clone();
@@ -1637,12 +1657,16 @@ impl SessionRefresher for CliRefresher {
         }
         let statuses = refreshed.statuses.clone();
         let changes = self.changes.clone();
-        let change_sources = prepared.plugins.change_sources().to_vec();
+        let change_sources = self.role.change_sources(&prepared).to_vec();
         let accounts = self.accounts.clone();
-        let spending_sources = prepared.plugins.spending_sources().to_vec();
+        let on_used = prepared.plugins.on_used().to_vec();
+        let spending_source = prepared.plugins.spending_source();
         let on_commit = Box::new(move || {
+            for used in on_used {
+                used.call();
+            }
             changes.set(&change_sources);
-            accounts.set(&spending_sources);
+            accounts.set(spending_source);
             *installed
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner()) = refreshed;
@@ -1682,8 +1706,8 @@ impl SessionRefresher for CliRefresher {
             later_commands: wired.later_commands,
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
-            name_sources: crate::plugins::name_sources(&prepared.plugins),
-            opening_texts: crate::plugins::opening_texts(&prepared.plugins),
+            name_sources,
+            opening_texts,
             approval: Some(wired.approval),
             permissions: self
                 .permissions

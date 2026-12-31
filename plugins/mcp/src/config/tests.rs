@@ -963,3 +963,147 @@ fn a_wrong_setting_for_servers_outside_is_named() {
         assert!(error.contains(says), "{error}");
     }
 }
+
+#[test]
+fn only_the_owners_own_config_has_its_variables_filled_in() {
+    let servers = json!({ "servers": {
+        "local": { "command": "${BIN}", "args": ["${CLAUDE_PROJECT_DIR}", "${MODE:-fast}", "$HOME"],
+                   "env": { "KEY": "k-${TOKEN}" } },
+        "remote": { "type": "http", "url": "https://${HOST}/mcp" },
+        "plain": { "command": "server" },
+    } });
+    let of = |scope, value: &Value| {
+        let layer = layer(scope, "/etc/me/config.json", value.clone());
+        let config = PluginConfig::new(Map::new()).with_extension(vec![layer]);
+        resolve(&config)
+    };
+    let own = of(ConfigScope::User, &servers)
+        .expect("it resolves")
+        .servers;
+    assert_eq!(
+        own["local"].def.variables(),
+        ["BIN", "CLAUDE_PROJECT_DIR", "MODE", "TOKEN"]
+    );
+    assert_eq!(own["remote"].def.to_json()["url"], "https://${HOST}/mcp");
+    assert!(own["plain"].def.template.is_none());
+
+    let filled = |name: &str, lookup: fn(&str) -> Option<String>| {
+        let def = &own[name].def;
+        let template = def.template.as_ref().expect("it has variables");
+        template.fill(def, lookup)
+    };
+    let set = |name: &str| match name {
+        "BIN" => Some("./server".to_owned()),
+        "HOST" => Some("example.com".to_owned()),
+        "MODE" => None,
+        name => Some(name.to_lowercase()),
+    };
+    let local = filled("local", set).expect("all are set").to_json();
+    assert_eq!(local["command"], "/etc/me/server");
+    assert_eq!(
+        local["args"],
+        json!(["claude_project_dir", "fast", "$HOME"])
+    );
+    assert_eq!(local["env"]["KEY"], "k-token");
+    let remote = filled("remote", set).expect("all are set").to_json();
+    assert_eq!(remote["url"], "https://example.com/mcp");
+    let missing = filled("remote", |_| None).expect_err("it is not set");
+    assert!(missing.problem().contains("needs the variable HOST"));
+    assert!(missing.hint().contains("a default in your config"));
+
+    // A project's own config says what it means, and learns nothing of the environment.
+    let local = json!({ "servers": { "local": servers["servers"]["local"].clone() } });
+    let project = of(ConfigScope::Project, &local)
+        .expect("it resolves")
+        .servers;
+    assert!(project["local"].def.variables().is_empty());
+    assert_eq!(
+        project["local"].def.filled().unwrap().to_json()["args"][1],
+        "${MODE:-fast}"
+    );
+}
+
+#[test]
+fn every_key_of_an_entry_changes_its_digest() {
+    let samples = |key: &str| match key {
+        "command" => json!("other"),
+        "args" => json!(["other"]),
+        "env" => json!({ "OTHER": "other" }),
+        "headers" => json!({ "X-Other": "other" }),
+        "cwd" => json!("/other"),
+        "url" => json!("https://other.example/"),
+        "oauth" => json!({ "client_id": "other" }),
+        "insecure" => json!(true),
+        "description" => json!("other"),
+        "start" => json!("eager"),
+        "timeout_s" => json!(7),
+        "type" => json!("sse"),
+        key => panic!("{key} is new: say here how it changes a server"),
+    };
+    for (kind, base) in [
+        ("stdio", json!({ "command": "serve" })),
+        (
+            "http",
+            json!({ "type": "http", "url": "https://h.example/" }),
+        ),
+    ] {
+        let digest = parse(base.clone()).expect("parses").definition_sha256();
+        for key in accepted_keys(kind) {
+            // Whether it is on is not part of what is approved, and `stdio` is the only
+            // transport that has a command.
+            if *key == "disabled" || (kind, *key) == ("stdio", "type") {
+                continue;
+            }
+            let mut entry = base.clone();
+            entry[*key] = samples(key);
+            let changed = parse(entry).expect("parses").definition_sha256();
+            assert_ne!(changed, digest, "{key}");
+        }
+    }
+    let oauth =
+        json!({ "type": "http", "url": "https://h.example/", "oauth": { "client_id": "c" } });
+    let digest = parse(oauth.clone()).expect("parses").definition_sha256();
+    for (key, value) in [
+        ("client_id", json!("other")),
+        ("client_secret", json!({ "secret": "other" })),
+        ("scopes", json!(["other"])),
+        ("callback_port", json!(4711)),
+    ] {
+        let mut entry = oauth.clone();
+        entry["oauth"][key] = value;
+        let changed = parse(entry).expect("parses").definition_sha256();
+        assert_ne!(changed, digest, "{key}");
+    }
+}
+
+#[test]
+fn a_reserved_name_is_reserved_however_the_store_takes_it() {
+    let entry = |name: &str| json!({ "command": "x", "env": { "K": { "secret": name } } });
+    for name in ["mcp/github", "servo-agent/mcp/github"] {
+        let message = problem(parse(entry(name)));
+        assert!(
+            message.contains(&format!("reserved secret {name}")),
+            "{message}"
+        );
+    }
+    assert!(parse(entry("servo-agent/github-pat")).is_ok());
+}
+
+#[test]
+fn the_keys_that_servo_uses_itself_are_not_a_projects_to_name() {
+    let settings = |name: &str| json!({ "servers": { "local": { "command": "x", "env": { "K": { "secret": name } } } } });
+    let resolve_from = |scope, file: &str, name: &str| {
+        let layers = vec![layer(scope, file, settings(name))];
+        resolve(&PluginConfig::new(Map::new()).with_extension(layers))
+    };
+    for name in ["provider/acme", "github/token", "servo-agent/provider/acme"] {
+        let refused = resolve_from(ConfigScope::Project, "/repo/.servo.json", name);
+        let message = refused.expect_err("is refused").problem().to_owned();
+        assert!(message.contains(name), "{message}");
+        assert!(
+            resolve_from(ConfigScope::User, "/home/me/.servo/config.json", name).is_ok(),
+            "the owner may give their own server any key: {name}"
+        );
+    }
+    assert!(resolve_from(ConfigScope::Project, "/repo/.servo.json", "team-key").is_ok());
+}

@@ -20,9 +20,10 @@ use servo_agent_core::{
     Shell, SpendingSources, StoredLog,
 };
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, Audience, AutomationRun, CommandFilter, ContextPolicy, Error,
-    FileRule, Provider, ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook,
-    Result as PluginResult, SessionId, SessionOps, SessionSource, Warning,
+    ApprovalPolicy, ApprovalReport, Audience, AutomationRun, ChangeSource, CommandFilter,
+    ContextPolicy, Error, Executor, FileRule, Provider, ReasoningEffort, ReasoningInfo, Registered,
+    RegisteredCommand, RegisteredHook, Result as PluginResult, SessionId, SessionOps,
+    SessionSource, Warning,
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
@@ -54,6 +55,9 @@ pub(crate) enum Role {
         automation: bool,
         /// What a plugin opened it for.
         purpose: Option<String>,
+        /// The one command that its model can run, when it was started like that. Nothing
+        /// that plugins add to a session is in it either.
+        only_command: Option<String>,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -99,6 +103,9 @@ impl Role {
     }
 
     pub(crate) fn keeps(&self, name: &str) -> bool {
+        if let Some(only) = self.only_command() {
+            return only == name;
+        }
         match self {
             Self::Top { run_as, .. } => run_as
                 .as_ref()
@@ -122,6 +129,7 @@ impl Role {
                 read_only: None,
                 automation: false,
                 purpose: None,
+                only_command: None,
                 ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
@@ -137,12 +145,16 @@ impl Role {
                 if let Some(note) = read_only {
                     added.about = Some((*note).to_owned());
                 }
+                if let Some(only) = self.only_command() {
+                    added.about = Some(only_command_note(only));
+                }
                 prepared.child_prompt(
                     workspace,
                     hosted,
                     Reader {
                         owner: *owner,
                         step: false,
+                        bare: self.only_command().is_some(),
                     },
                     None,
                     &added.blocks(),
@@ -156,6 +168,7 @@ impl Role {
                     Reader {
                         owner: false,
                         step: self.hands_back(),
+                        bare: false,
                     },
                     base.as_deref(),
                     &added,
@@ -185,6 +198,41 @@ impl Role {
         match self {
             Self::Top { purpose, .. } => purpose.as_deref(),
             Self::Child { .. } => None,
+        }
+    }
+
+    /// The one command that its model can run, when it was started like that.
+    pub(crate) fn only_command(&self) -> Option<&str> {
+        match self {
+            Self::Top { only_command, .. } => only_command.as_deref(),
+            Self::Child { .. } => None,
+        }
+    }
+
+    /// The hooks of a session that hosts `commands`. With one command those are the owner's
+    /// and the ones of the plugin that has it.
+    pub(crate) fn hooks(
+        &self,
+        prepared: &app::Prepared,
+        commands: &[RegisteredCommand],
+    ) -> Vec<RegisteredHook> {
+        let mut hooks = prepared.plugins.session_hooks(self.held());
+        if self.only_command().is_some() {
+            let own =
+                |hook: &RegisteredHook| commands.iter().any(|it| it.plugin() == hook.plugin());
+            hooks.retain(|hook| hook.plugin() == HOOKS || own(hook));
+        }
+        hooks
+    }
+
+    /// What tells the model of changes outside the session.
+    pub(crate) fn change_sources<'a>(
+        &self,
+        prepared: &'a app::Prepared,
+    ) -> &'a [Registered<dyn ChangeSource>] {
+        match self.only_command() {
+            Some(_) => &[],
+            None => prepared.plugins.change_sources(),
         }
     }
 
@@ -299,6 +347,16 @@ impl Role {
     }
 }
 
+/// What a session is told that has one command.
+fn only_command_note(only: &str) -> String {
+    format!(
+        "You can run one command in this session, `{only}`, and nothing else: no other command, \
+         no program, no pipe, and no redirection. Write each call as one line with every word \
+         written out. Give a long text as a here-document with a quoted end, such as <<'END'. The \
+         user is asked before a call that may change something."
+    )
+}
+
 /// How the session's command socket is brought up.
 pub(crate) enum Socket {
     /// Accept now on the runtime this process runs on.
@@ -321,6 +379,8 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) automation: Option<AutomationRun>,
     /// What a plugin opens it for, when one does.
     pub(crate) purpose: Option<String>,
+    /// The session whose handoff its first message is.
+    pub(crate) handed_off_from: Option<SessionId>,
     pub(crate) source: Option<SessionSource>,
     pub(crate) approval: Option<ApprovalReport>,
     pub(crate) parent_redaction: Option<RedactionBoundary>,
@@ -484,6 +544,7 @@ impl SessionPlan {
             depth,
             automation,
             purpose,
+            handed_off_from,
             source,
             approval,
             parent_redaction,
@@ -539,20 +600,26 @@ impl SessionPlan {
             .unwrap_or_else(|| effective_approval(asks, None, &prepared.config.permissions));
         // What the session hosts and the commands its socket starts are filtered
         // by the same role, so a child's prompt index names only what it can run.
-        // Every provider built from this plan seeds the one boundary as it
-        // resolves its key, so nothing reads a credential to set the session up.
-        let providers = prepared
-            .providers()
-            .for_session(conversation(&open).as_str());
-        let redaction = providers.redaction();
-        if let Some(parent) = &parent_redaction {
-            redaction.inherit_from(parent);
-        }
-        let executor = prepared.create_executor_with_redaction(
-            Path::new(&workspace),
-            Some(open.as_ref()),
-            Some(&emitter),
-            &redaction,
+        let Offer {
+            providers,
+            redaction,
+            warnings,
+            provider,
+            executor,
+            commands,
+            run_commands,
+            later_commands,
+            hosted,
+            prompt,
+        } = offer(
+            OfferInput {
+                prepared,
+                open: open.as_ref(),
+                workspace: &workspace,
+                emitter: &emitter,
+                role: &role,
+                parent_redaction: parent_redaction.as_ref(),
+            },
             app::HeldTo {
                 file_rules: permissions.file_rules(&workspace)?,
                 in_force: permissions.in_force(&workspace),
@@ -560,21 +627,7 @@ impl SessionPlan {
                 offline: Arc::clone(&place.offline),
             },
         )?;
-        let offered = prepared.hosted_commands(
-            executor.clone(),
-            Some(&open.run_dir()),
-            role.lists_owner_commands(),
-        );
-        let run_commands = role.run_commands(&offered, place.read_only);
-        let later_commands = role.later_commands(&offered, place.read_only);
-        let commands = role.commands(offered, place.read_only);
-        let hosted = names_of(&commands);
-        let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
-        let mut warnings = Vec::new();
-        warnings.extend(app::budget_warning(&prompt));
-        warnings.extend(config_warnings(&prepared.config));
         store_prompt(&open, prompt.text())?;
-        let provider = prepared.lazy_provider(&providers)?;
         if let Some(effort) = &effort {
             provider.accepts_reasoning_effort(effort).map_err(|error| {
                 Fail::new(
@@ -642,7 +695,7 @@ impl SessionPlan {
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.warnings().to_vec());
         let blobs: Arc<dyn BlobStore> = open.clone();
-        let mut hooks = prepared.plugins.session_hooks(role.held());
+        let mut hooks = role.hooks(prepared, &commands);
         let mut hook_timeouts =
             effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
         if permissions.own {
@@ -650,12 +703,14 @@ impl SessionPlan {
         } else {
             permissions.hooks.hold(&mut hooks, &mut hook_timeouts);
         }
+        let changes = ChangeSources::new(role.change_sources(prepared));
         let settings = SessionSettings {
             session_id: open.meta().id.clone(),
             parent_id,
             depth,
             automation,
             purpose,
+            handed_off_from,
             source,
             cwd: workspace.clone(),
             model: prepared.config.model.id.clone(),
@@ -679,7 +734,10 @@ impl SessionPlan {
         // nobody.
         let auto_title = prepared.config.session.auto_title && !open.is_unsaved();
         let context_policy = prepared.plugins.context_policy();
-        let installed = Arc::new(Mutex::new(Installed::of(prepared)));
+        let installed = Arc::new(Mutex::new(Installed::of(
+            prepared,
+            role.only_command().is_some(),
+        )));
         Ok(Self {
             open,
             workspace,
@@ -706,8 +764,8 @@ impl SessionPlan {
             selector,
             reasoning_selector,
             identity,
-            changes: ChangeSources::new(prepared.plugins.change_sources()),
-            accounts: SpendingSources::new(prepared.plugins.spending_sources()),
+            changes,
+            accounts: SpendingSources::new(prepared.plugins.spending_source()),
             context,
             hosting,
             handle,
@@ -881,48 +939,44 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         read_only,
         offline,
     } = input;
-    let providers = prepared
-        .providers()
-        .for_session(conversation(open).as_str());
-    let redaction = providers.redaction();
     let configured = &prepared.config.permissions;
     let file_rules = if permissions.own {
         permissions.held.file_rules(configured)
     } else {
         permissions
             .file_rules(workspace)
-            .map_err(|fail| Error::Other(fail.message()))?
+            .map_err(Fail::into_error)?
     };
-    let executor = prepared
-        .create_executor_with_redaction(
-            Path::new(workspace),
-            Some(open),
-            Some(emitter),
-            &redaction,
-            app::HeldTo {
-                file_rules,
-                in_force: permissions.in_force(workspace),
-                read_only,
-                offline,
-            },
-        )
-        .map_err(|fail| Error::Other(fail.message()))?;
-    let offered = prepared.hosted_commands(
-        executor.clone(),
-        Some(&open.run_dir()),
-        role.lists_owner_commands(),
-    );
-    let run_commands = role.run_commands(&offered, read_only);
-    let later_commands = role.later_commands(&offered, read_only);
-    let commands = role.commands(offered, read_only);
-    let hosted = names_of(&commands);
-    let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
-    let mut warnings = prepared.plugins.warnings().to_vec();
-    warnings.extend(app::budget_warning(&prompt));
-    warnings.extend(config_warnings(&prepared.config));
-    let provider = prepared
-        .lazy_provider(&providers)
-        .map_err(|fail| Error::Other(fail.message()))?;
+    let Offer {
+        providers,
+        redaction,
+        mut warnings,
+        provider,
+        executor,
+        commands,
+        run_commands,
+        later_commands,
+        hosted,
+        prompt,
+    } = offer(
+        OfferInput {
+            prepared,
+            open,
+            workspace,
+            emitter,
+            role,
+            // Core has what the parent redacts already, and keeps it over a reload.
+            parent_redaction: None,
+        },
+        app::HeldTo {
+            file_rules,
+            in_force: permissions.in_force(workspace),
+            read_only,
+            offline,
+        },
+    )
+    .map_err(Fail::into_error)?;
+    warnings.splice(0..0, prepared.plugins.warnings().to_vec());
     let dispatcher = match existing {
         Some(existing) => Some(existing),
         None => {
@@ -934,7 +988,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
                 Some(handle),
             )
             .map_err(|error| Error::Other(error.to_string()))?;
-            link_program(&fresh).map_err(|fail| Error::Other(fail.message()))?;
+            link_program(&fresh).map_err(Fail::into_error)?;
             fresh.keep_for_runs(&run_commands);
             fresh.keep_for_later(&later_commands);
             Some(Arc::new(fresh))
@@ -968,6 +1022,86 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         reasoning: prepared.config.reasoning_profile(&prepared.config.model),
         approval,
         providers,
+    })
+}
+
+/// What a session with a role can run, what it is told and what serves its model, which
+/// is the same when it is built and when it is reloaded.
+struct Offer {
+    providers: servo_agent_core::ConfiguredProviders,
+    redaction: RedactionBoundary,
+    warnings: Vec<Warning>,
+    provider: Arc<dyn Provider>,
+    executor: Arc<dyn Executor>,
+    commands: Vec<RegisteredCommand>,
+    run_commands: Vec<RegisteredCommand>,
+    /// Those that the session has once they are there.
+    later_commands: Vec<RegisteredCommand>,
+    hosted: Vec<String>,
+    prompt: Prompt,
+}
+
+struct OfferInput<'a> {
+    prepared: &'a app::Prepared,
+    open: &'a OpenSession,
+    workspace: &'a str,
+    emitter: &'a Emitter,
+    role: &'a Role,
+    /// What the session that started this one redacts.
+    parent_redaction: Option<&'a RedactionBoundary>,
+}
+
+fn offer(input: OfferInput<'_>, held: app::HeldTo) -> Result<Offer, Fail> {
+    let OfferInput {
+        prepared,
+        open,
+        workspace,
+        emitter,
+        role,
+        parent_redaction,
+    } = input;
+    // Every provider built from this seeds the one boundary as it resolves its key, so
+    // nothing reads a credential to set the session up.
+    let providers = prepared
+        .providers()
+        .for_session(conversation(open).as_str());
+    let redaction = providers.redaction();
+    if let Some(parent) = parent_redaction {
+        redaction.inherit_from(parent);
+    }
+    let read_only = held.read_only;
+    let executor = prepared.create_executor_with_redaction(
+        Path::new(workspace),
+        Some(open),
+        Some(emitter),
+        &redaction,
+        held,
+    )?;
+    let offered = prepared.hosted_commands(
+        executor.clone(),
+        Some(&open.run_dir()),
+        role.lists_owner_commands(),
+    );
+    let run_commands = role.run_commands(&offered, read_only);
+    let later_commands = role.later_commands(&offered, read_only);
+    let commands = role.commands(offered, read_only);
+    let hosted = names_of(&commands);
+    let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
+    let mut warnings = Vec::new();
+    warnings.extend(app::budget_warning(&prompt));
+    warnings.extend(config_warnings(&prepared.config));
+    let provider = prepared.lazy_provider(&providers)?;
+    Ok(Offer {
+        providers,
+        redaction,
+        warnings,
+        provider,
+        executor,
+        commands,
+        run_commands,
+        later_commands,
+        hosted,
+        prompt,
     })
 }
 

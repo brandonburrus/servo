@@ -336,7 +336,6 @@ fn an_unsaved_session_still_opens_by_its_id() {
     assert_eq!(store.children_of(&top).expect("its children"), [child]);
     assert_eq!(store.committed(&top).expect("its events").len(), 2);
     drop(store.lock_only(&top).expect("its lock"));
-    drop(store.open_locked(&top).expect("its index"));
     assert_eq!(store.open(&top).expect("its log").events().len(), 2);
 }
 

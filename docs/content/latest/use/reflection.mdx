@@ -5,8 +5,8 @@ order: 39
 ---
 
 <Callout type="warning" label="Experimental, and off by default">
-Reflection is an experimental feature. It does nothing until you [turn it on](#turn-it-on), and how it works can
-still change.
+Reflection is an experimental feature. It does nothing by itself until you [turn it on](#turn-it-on), and how it
+works can still change.
 </Callout>
 
 With reflection on, Servo reads a session again after you are done with it and saves what would have made it go
@@ -20,10 +20,20 @@ Where a lesson goes depends on who needs it:
   `AGENTS.md`.
 - **Nobody should run that command.** It becomes a suggestion for a [permission](/docs/use/permissions/) that denies the
   command, or asks you first.
+- **A command should run every time.** It becomes a suggestion for a [hook](/docs/customize/hooks/) that runs it at the
+  end of each turn.
+- **You directed several steps by hand.** They become a suggestion for a [workflow](/docs/customize/workflows/) that carries
+  them out the next time.
+- **You keep describing the same helper.** It becomes a suggestion for an [agent](/docs/use/agents/) that you can ask
+  for by name.
+- **The model works out the same steps again.** They become a suggestion for a [skill](/docs/customize/skills/) that says
+  them from the start.
+- **A ticket is wrong.** You corrected something that an [MCP server](/docs/customize/mcp/) gave the model. It becomes a
+  suggestion to update that ticket.
 
 It also looks over the project's instructions themselves and [suggests what to take out](#keep-the-instructions-short).
 
-Nothing in your project changes until you accept a suggestion.
+Nothing in your project or in a ticket changes until you accept a suggestion.
 
 ## Turn it on
 
@@ -39,6 +49,8 @@ This turns it on for all your projects. Servo writes the choice to your config, 
   "reflection": { "auto": true }
 }
 ```
+
+To try it first, [have it read one session](#read-this-session-now).
 
 ## What it learns from
 
@@ -66,23 +78,106 @@ stays near the top.
 Only what you type or [dictate](/docs/use/voice/) counts as your word. Text you paste can come from anyone, so nothing
 is saved because of it alone.
 
+### A command that should run every time
+
+Say the project has a command that formats the code, and you keep reminding the model of it:
+
+```text
+always run task fmt when you changed something
+```
+
+A line in the instructions can be forgotten, and a [hook](/docs/customize/hooks/) can't. When the model ran `task fmt` in
+that session and it passed, reflection suggests a hook for it. After you accept it, Servo runs the command at the end of
+each turn from the next session on, also when no file changed. What the model commits within a turn isn't formatted yet
+at that time.
+
+Reflection does this only for commands that change files by themselves. The model never sees what the hook prints, so
+"always run the tests" stays a line in the instructions.
+
+### Work you direct by hand
+
+Say you ask for a review, then for fixes, then for another review, until nothing is left to fix. Reflection writes a
+[workflow](/docs/customize/workflows/) from such rounds, so that next time you start it with one command instead of typing
+each step.
+
+Three rounds are enough for a suggestion. Other work of several steps, such as one agent that plans and another that
+writes, has to come up twice. Work that Servo split among agents without you asking for it doesn't count.
+
+`/reflect` shows the steps, the whole file, and the messages you typed. Servo checks that the workflow can run and
+gives it a limit on requests to models. It isn't started for you.
+
+### A helper you keep describing
+
+You may ask for the same kind of [agent](/docs/use/agents/) again and again:
+
+```text
+have another agent look for race conditions, change nothing
+```
+
+When you asked for it on two pieces of work, reflection suggests a definition for it. It holds what you asked for each
+time. After you accept it, the next session starts such an agent when it fits, or when you name it with `@`. Agents that
+Servo started without you asking for them don't count.
+
+### A job with the same steps
+
+Some jobs have steps that are easy to miss. After a new field in an interface, for example, the model may have to run
+`task schema`, then `npm run types`, then one of the tests, and it finds that out anew each time.
+
+When it did such a job on two pieces of work, with the same steps in the same order, reflection suggests a
+[skill](/docs/customize/skills/) with those steps. After you accept it, the next session loads the skill when the job comes
+up, and you can run it with `/` and its name. What every change needs, such as a test and a commit, isn't made into a
+skill.
+
+### A ticket that is wrong
+
+Say the model reads a ticket through an [MCP server](/docs/customize/mcp/). It says that the limit is 100, and you type:
+
+```text
+the ticket is wrong, the limit is 500
+```
+
+The work goes on with 500, but the ticket still says 100 and misleads the next person. Reflection suggests
+`Update API-42?` and names the server that makes the change. When the server can only read, your correction becomes a
+memory instead.
+
+After you accept it, a session in the background reads the ticket again and prepares the change. It asks you before it
+sends anything, with the tool and everything that goes with it, even if your permissions allow all commands. Select the
+session in [`/sessions`](/reference/slash-commands/sessions/) to answer.
+
+That session can use nothing but this server's command. It is told what is wrong and what is right, and nothing else of
+the session in which you said so.
+
 ## When a session is read
 
-You never start it. Servo reads a session once nothing has happened in it for three hours, while you work in another
+You don't have to start it. Servo reads a session once nothing has happened in it for three hours, while you work in another
 one. The conversation says nothing about it. When there are new suggestions, the next session says so once, at its start.
 
 It looks for finished sessions a minute after you send the first message of a session, and then every 30 minutes
 while Servo is open. Sessions older than 14 days are left alone. So are those of agents and automations, and those in
 a project you declined to trust.
 
+### Read this session now
+
+Say you just spent an hour on a problem, and want to keep what came out of it before you go on. Type:
+
+```text
+/reflect here
+```
+
+Servo reads the session you are in at once, and you can go on working. When it is done, the conversation says how many
+memories and suggestions came of it, and `/reflect` shows them. This works while reflection is off too, and doesn't turn it on.
+The session is sent to a model as [described below](#what-is-sent-and-to-whom), and it counts toward the daily limit.
+
 ## Decide on its suggestions
 
 1. Run `/reflect`. What waits for you is under `To decide`.
 2. Read the change. The page shows each file with the exact lines, and the words or commands that led to it.
-3. Press `Enter` to accept it, `e` to edit it first, or `d` to decline it.
+3. Press `Enter` to accept it, `e` to edit it first, or `d` to decline it. A workflow or an agent can't be edited
+   there. Reword it in a [review](#talk-one-over-first), or change its file after you accepted it.
 
-Servo then changes the files in your checkout and leaves the commit to you. The change works from the next session on,
-or after `/reload`. A suggestion that you declined isn't made again, and `u` takes that back.
+For a [ticket](#a-ticket-that-is-wrong), a session in the background makes the change. For all others, Servo changes the files in your checkout and leaves the commit to you. The change works from the next session on,
+or after `/reload`, and a workflow is in `/workflows` at once. A suggestion that you declined isn't made again, and
+`u` takes that back.
 
 If your project has instructions for several tools, such as `AGENTS.md` and Cursor rules, a line goes into each one that
 holds a good part of them.
@@ -98,7 +193,16 @@ together with Servo:
    edit it, or decline it as usual.
 
 The model can't accept or decline a suggestion. When you say why you don't want one, it can note the reason, and
-reflection takes that into account later. `/reflect review` does the same for the first suggestion in the list.
+reflection takes that into account later. What is right in a ticket is yours to say, so change it with `e`. `/reflect review` does the same for the first suggestion in the list.
+
+## When a line does not help
+
+A model can overlook a line in the instructions. Say you accepted "Use pnpm, not npm" for `AGENTS.md`, and a week later the
+model runs `npm install` anyway, so you type it once more. Reflection notices that, and suggests `Ask before npm install`. Once
+you accept it, Servo stops at that command and asks you, whatever the model remembers.
+
+Reflection watches a line for 30 days after you accept it. One that you had to repeat is under `Did not help` in `/reflect`. It
+does the same for a memory that the session had in its list.
 
 ## Keep the instructions short
 
@@ -109,9 +213,9 @@ project have changed, reflection looks them over, at most once a week. It sugges
 - says what another entry says already
 - says the opposite of another entry, so that nobody can follow both
 
-These suggestions start with `Remove:`, and the page shows the reason and the other entry. When two entries contradict each
-other, Servo can't know which one is right. If the suggestion would remove the right one, decline it with `d`, or press `e`
-to write what should stand there instead.
+These suggestions start with `Remove:`, and the page shows the reason and the other entry. When two entries contradict
+each other, Servo can't know which one is right. If the suggestion would remove the right one, decline it with `d`, or
+press `e` to write what should stand there instead.
 
 `Files it looked over` in `/reflect` shows when that was last done, what it cost, and which files are longer than Servo
 loads.
@@ -135,9 +239,10 @@ To approve every memory first, set `approve` to `reflection`, or to `both` for t
 
 ## What is sent, and to whom
 
-Your messages, the model's replies, and the commands that ran go to one model. What the commands printed, and the files
-and pages the model read, are left out. The model can still have quoted from them in a reply. To find the right place
-for a suggestion, the same model also gets the text of your project's instruction files.
+Your messages, the model's replies, what it told its agents, and the commands that ran go to one model. What the
+commands printed, what MCP servers answered, and the files and pages the model read are left out. The model can still have quoted from them in a
+reply. To find the right place for a suggestion, the same model also gets the text of your project's instruction
+files. To write a workflow, it gets the workflows of your project, and for an agent or a skill those that are there.
 
 By default a session goes to the provider it ran on, or to your own `model.summarizer` if you set one. If you choose a
 model in `/reflect setup`, its provider receives every session that is read.
@@ -152,7 +257,7 @@ provider that you use in the open session.
 
 `/reflect` says why when it can. These are the usual reasons:
 
-- The session is too fresh. Wait three hours, or set `Reads a session after` to one hour.
+- The session is too fresh. Wait three hours, or run `/reflect here` in it.
 - The daily limit is used up. Servo goes on after midnight UTC.
 - The model has no known price, so the limit could not hold. Choose another in `/reflect setup`.
 - The session held no lesson. Most don't.
@@ -166,8 +271,13 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 
 - Reflection is experimental, and off until you turn it on in `/reflect setup`.
 - It reads a session three hours after you are done with it, for at most $1 a day.
+- `/reflect here` reads the session you are in at once, also while reflection is off.
 - `/reflect` shows its suggestions for the project, which change nothing until you accept one.
+- A command that should run every time can become a hook.
+- Work that you direct by hand can become a workflow, and a helper that you keep describing an agent.
+- A ticket that you corrected can be updated through its MCP server, which asks you before anything is sent.
 - It also suggests what to remove from the project's instructions, at most once a week.
+- When a line that you accepted didn't help, it suggests to ask you before the command.
 - `r` on a suggestion lets you talk it over with Servo first.
 - `/reflect` also shows the memories it saved, and undoes them.
 - A memory that only the model speaks for, or that may weaken security, waits for you in `/memory`.
@@ -176,5 +286,8 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 
 - [Memory](/docs/use/memory/)
 - [Instructions](/docs/customize/instructions/)
+- [Workflows](/docs/customize/workflows/)
+- [Agents](/docs/use/agents/)
+- [MCP servers](/docs/customize/mcp/)
 - [`/reflect`](/reference/slash-commands/reflect/)
 - [Reflection plugin](/reference/built-in-plugins/reflection/), for every rule, limit, and setting

@@ -1,9 +1,11 @@
 import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ui from "../design/ui.json";
+import type { Lead } from "../model/began";
 import { type Mention, type Said, piecesOf } from "../model/mention";
 import { spelled } from "../model/seen";
 import { Store, useStore } from "../model/store";
+import { LeadText } from "./Began";
 import { iconUrlsOf } from "./FileIcon";
 import { Ui } from "./icons";
 
@@ -79,21 +81,22 @@ export function mentionNode(text: string, name: Said, mention: Mention): HTMLEle
   return it;
 }
 
-/** What was said, with the files that it names. */
-export function SaidText({ text, names, open }: { text: string; names: Said[]; open: (it: Mention) => void }) {
+/** What was said, with the files that it names, and the command that it may begin with. */
+export function SaidText({ text, names, open, lead = null, size = 16 }: { text: string; names: Said[]; open: (it: Mention) => void; lead?: Lead | null; size?: number }) {
   return (
     <>
+      {lead && <LeadText lead={lead} text={text} size={size} />}
       {names.map((it, n) => {
         const own = text.slice(it.from, it.to);
         const { mention } = it;
         return (
           <Fragment key={n}>
-            {spelled(text.slice(names[n - 1]?.to ?? 0, it.from))}
+            {spelled(text.slice(names[n - 1]?.to ?? lead?.length ?? 0, it.from))}
             {mention ? <Named text={own} name={it} mention={mention} open={open} /> : <span className={it.isMark ? "at onpage" : "at"}>{spelled(own)}</span>}
           </Fragment>
         );
       })}
-      {spelled(text.slice(names.at(-1)?.to ?? 0))}
+      {spelled(text.slice(names.at(-1)?.to ?? lead?.length ?? 0))}
     </>
   );
 }

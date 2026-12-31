@@ -61,11 +61,11 @@ impl Kind {
 }
 
 /// What a sandbox has to let a script's program read.
-#[derive(Debug, Default)]
-pub(super) struct Needs {
-    pub(super) reads: Vec<PathBuf>,
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Needs {
+    pub(crate) reads: Vec<PathBuf>,
     /// What is among those and stays closed.
-    pub(super) closed: Vec<PathBuf>,
+    pub(crate) closed: Vec<PathBuf>,
 }
 
 /// The program that the first line of a script names, which says `line` after its `#!`. It is
@@ -120,6 +120,12 @@ pub(super) fn gh(cwd: &Path, home: &Path, path: &OsStr) -> Result<PathBuf, Strin
     let gh = on_path("gh", path).ok_or("gh is not installed")?;
     // As it is named: what it leads to has the version of a package in its path.
     Open::new(cwd, home)?.refuse(&gh).map(|()| gh)
+}
+
+/// Say no to a `program` of Servo's own that a command of a session could have put there, or
+/// put another in its place. `home` is Servo's own folder.
+pub(super) fn out_of_reach(program: &Path, home: &Path) -> Result<(), String> {
+    Open::new(Path::new(""), home)?.refuse(program)
 }
 
 /// The first program `name` in the folders of `path`.
@@ -184,6 +190,31 @@ pub(super) fn needs(program: &Path) -> Result<Needs, String> {
     }
     needs.reads.extend(libraries(program, &modules));
     Ok(needs)
+}
+
+/// Where the program is that a widget calls `name`, for work in `cwd`, unless a command could
+/// have put it there. `home` is Servo's own folder, and `path` the owner's `PATH`.
+pub(crate) fn named(name: &str, cwd: &Path, home: &Path, path: &OsStr) -> Result<PathBuf, String> {
+    let named = match name.starts_with('/') {
+        true => PathBuf::from(name),
+        false => on_path(name, path).ok_or_else(|| format!("{name} is not on your PATH"))?,
+    };
+    Open::new(cwd, home)?.refuse(&named).map(|()| named)
+}
+
+/// The program of a widget that `named` leads to, and what it reads to start.
+pub(crate) fn of_widget(named: &Path, cwd: &Path, home: &Path) -> Result<(PathBuf, Needs), String> {
+    let named = named.to_path_buf();
+    let mut program = named.clone();
+    let mut needs = Needs::default();
+    if let Some(kind) = Kind::of(&named) {
+        program = ask(kind, &named)?.program;
+        Open::new(cwd, home)?.refuse(&program)?;
+        needs = self::needs(&program)?;
+    }
+    // As it is named too: a program can go by the name that it was started with.
+    needs.reads.push(named);
+    Ok((program, needs))
 }
 
 /// Every library that `program` and `modules` are linked to, by the path where the system's
@@ -267,8 +298,11 @@ impl Open {
             std::env::temp_dir(),
         ];
         open.push(home.to_path_buf());
-        open.push(cwd.to_path_buf());
-        open.extend(ProjectRoot::resolve(cwd).map(|root| root.as_path().to_path_buf()));
+        // Every path starts with an empty one.
+        if !cwd.as_os_str().is_empty() {
+            open.push(cwd.to_path_buf());
+            open.extend(ProjectRoot::resolve(cwd).map(|root| root.as_path().to_path_buf()));
+        }
         let trusted = TrustStore::at(home.join(servo_agent_sdk::TRUST_FILE)).roots();
         let trusted = trusted.map_err(|error| error.problem().to_owned())?;
         open.extend(trusted.iter().map(|root| root.as_path().to_path_buf()));

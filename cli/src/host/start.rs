@@ -38,6 +38,12 @@ pub(crate) struct Start {
     /// Whether it only reads where that can be enforced.
     #[serde(default)]
     pub(crate) read_only_if_held: bool,
+    /// The one command that its model can run.
+    #[serde(default)]
+    pub(crate) only_command: Option<String>,
+    /// The session whose handoff its first message is.
+    #[serde(default)]
+    pub(crate) handed_off_from: Option<SessionId>,
     /// `--name`.
     pub(crate) name: Option<String>,
     /// `--base`: where the branch of the worktree asked for starts.
@@ -67,6 +73,8 @@ impl Start {
             read_only: false,
             purpose: None,
             read_only_if_held: false,
+            only_command: None,
+            handed_off_from: None,
             name: None,
             base: None,
             agent: None,
@@ -177,6 +185,29 @@ impl Drop for Starting {
     }
 }
 
+/// The name under which a key that came in a file goes to a host, beside its [`Start`]. The
+/// host does not inherit it, and the file is gone.
+const KEY: &str = "key";
+
+/// What a host is told on its standard input.
+fn told(start: &Start, key: Option<&str>) -> serde_json::Result<Vec<u8>> {
+    let mut told = serde_json::to_value(start)?;
+    if let (Some(key), Some(fields)) = (key, told.as_object_mut()) {
+        fields.insert(KEY.to_owned(), key.into());
+    }
+    serde_json::to_vec(&told)
+}
+
+/// Read what a host was told, and hold the key that came with it.
+pub(super) fn heard(told: &[u8]) -> serde_json::Result<Start> {
+    let mut told: serde_json::Value = serde_json::from_slice(told)?;
+    let key = told.as_object_mut().and_then(|fields| fields.remove(KEY));
+    if let Some(key) = key.as_ref().and_then(serde_json::Value::as_str) {
+        servo_agent_core::keep_key(key);
+    }
+    serde_json::from_value(told)
+}
+
 /// The line a host says first, before it does anything else.
 pub(super) const RUNNING: &str = "running";
 
@@ -224,7 +255,7 @@ impl Waiting {
             mut stdout,
             stderr,
         } = self;
-        let start = serde_json::to_vec(start)
+        let start = told(start, servo_agent_core::held_key())
             .map_err(|error| cannot(format!("the session's process cannot be told: {error}")))?;
         let mut line = within(TO_RUN, "start", said(&mut stdout)).await?;
         if !line.is_empty() {

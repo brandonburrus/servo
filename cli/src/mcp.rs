@@ -23,11 +23,11 @@ use servo_agent_plugin_mcp::{
     logout_report, named_for_editor, overridden, remove_edit, resolve, server_from_json,
     status_text, toggle_edit, tool_listing,
 };
-use servo_agent_sdk::host::SecretsSlot;
 use servo_agent_sdk::{ConfigScope, SecretsHandle, joined};
 
 use crate::app;
 use crate::args::{Fail, McpArgs};
+use crate::out::unwritten as write_error;
 use crate::out::{self, Out};
 use crate::sandbox::{Bare, SandboxPaths};
 use crate::table::{Gives, column};
@@ -125,9 +125,7 @@ pub(crate) fn known(mut sources: Sources, load: Load) -> Result<Known, Fail> {
         resolve(&plugin_config(&setup.plugins, "mcp", &host)).map_err(|error| fail(&error))?;
     let set = plugins::register(&setup.plugins, &setup.pricing, &sources, load)
         .map_err(app::fail_plugin)?;
-    let slot = SecretsSlot::new();
-    slot.provide(set.secret_store());
-    let secrets = slot.handle();
+    let secrets = set.service();
     Ok(Known {
         sources,
         resolved,
@@ -211,7 +209,7 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
         .map_err(write_error)?;
     }
     let file = &loaded.resolved.project_file;
-    if let Some(ignored) = &file.ignored {
+    for ignored in &file.ignored {
         writeln!(err, "{}", style::stderr(ignored)).map_err(write_error)?;
     }
     for warning in file.warnings.iter().chain(&loaded.resolved.left_out) {
@@ -221,16 +219,15 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
     Ok(0)
 }
 
-/// The untrusted projects whose MCP servers were left out, from config or `.mcp.json`.
+/// The untrusted projects whose MCP servers were left out, from config or a
+/// file of another tool.
 pub(crate) fn untrusted(skipped: &[ProjectTrustGate], resolved: &Resolved) -> BTreeSet<String> {
     let gates = skipped.iter().filter(|gate| defines_servers(gate));
-    let file = resolved.project_file.untrusted.as_deref();
+    let root = resolved.project_root.as_deref();
+    let root = root.filter(|_| !resolved.project_file.untrusted.is_empty());
     gates
         .map(|gate| gate.root().to_string())
-        .chain(
-            file.and_then(Path::parent)
-                .map(|root| root.display().to_string()),
-        )
+        .chain(root.map(|root| root.display().to_string()))
         .collect()
 }
 
@@ -574,13 +571,6 @@ fn pretty(value: &Value) -> Result<String, Fail> {
                 "this is a bug in servo",
             )
         })
-}
-
-fn write_error(error: io::Error) -> Fail {
-    Fail::new(
-        format!("the output could not be written: {error}"),
-        "redirect stdout to a file or pipe",
-    )
 }
 
 fn fail(error: &McpError) -> Fail {

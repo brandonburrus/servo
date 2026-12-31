@@ -81,12 +81,21 @@ fn the_oldest_pages_make_way() {
 }
 
 #[test]
-fn an_index_that_is_damaged_starts_again() {
+fn an_index_that_cannot_be_read_starts_again_and_numbers_past_the_files() {
     let home = tempfile::tempdir().expect("a folder");
     fs::write(home.path().join(INDEX), "{").expect("written");
+    fs::write(home.path().join("1.md"), "one").expect("written");
+    fs::write(home.path().join("7.md"), "seven").expect("written");
     let store = Store::new(home.path().to_owned());
     assert_eq!(store.find(&address("a"), at(0)), None);
-    assert!(store.keep(&address("a"), &page("a", "x"), at(0)).is_ok());
+    let file = store
+        .keep(&address("a"), &page("a", "x"), at(0))
+        .expect("kept");
+    assert_eq!(file, home.path().join("8.md"));
+    let text = |name: &str| fs::read_to_string(home.path().join(name)).expect("a page");
+    assert_eq!((text("1.md"), text("7.md")), ("one".into(), "seven".into()));
+    let next = store.keep(&address("b"), &page("b", "y"), at(0));
+    assert_eq!(next.expect("kept"), home.path().join("9.md"));
 }
 
 #[test]

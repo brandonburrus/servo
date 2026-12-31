@@ -2,8 +2,8 @@
 
 use servo_agent_sdk::{EventPayload, ReasoningEffort};
 
-use super::{SessionId, SessionStore, StoreError};
-use crate::session::standing_usage;
+use super::{EVENTS_FILE, SessionId, SessionStore, StoreError, each_outline, parse_event};
+use crate::session::{chosen_effort, standing_usage};
 
 /// What a resume of a stored session goes on with, as its log has it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,27 +20,38 @@ pub struct ModelInUse {
 }
 
 impl SessionStore {
-    /// The model of the session `id`, read as [`SessionStore::committed`] reads its log.
+    /// The model of the session `id`, read without its lock.
     pub fn model_in_use(&self, id: &SessionId) -> Result<ModelInUse, StoreError> {
-        let events = self.committed(id)?;
+        let path = self.dir(id)?.join(EVENTS_FILE);
+        let mut events = Vec::new();
+        let mut edits = 0;
+        // Most of a log is what was said and what commands printed, which says nothing of this.
+        each_outline(&path, |outline, line, _| {
+            if !SAYS.contains(&&*outline.kind) {
+                return Ok(());
+            }
+            let Some(event) = parse_event(line) else {
+                let reason = format!("a {} record does not read", outline.kind);
+                return Err(StoreError::Corrupt {
+                    path: path.clone(),
+                    reason,
+                });
+            };
+            edits += usize::from(matches!(event.payload, EventPayload::ContextEdit { .. }));
+            events.push(event);
+            Ok(())
+        })?;
         let mut now = ModelInUse::default();
         for event in &events {
             match &event.payload {
                 EventPayload::SessionCreated {
-                    provider,
-                    model,
-                    reasoning_effort,
-                    ..
+                    provider, model, ..
                 } => {
                     now.provider.clone_from(provider);
                     now.model.clone_from(model);
-                    now.effort.clone_from(reasoning_effort);
                 }
                 EventPayload::SessionResumed {
-                    provider,
-                    model,
-                    reasoning_effort,
-                    ..
+                    provider, model, ..
                 } => {
                     if let Some(provider) = provider {
                         now.provider.clone_from(provider);
@@ -48,7 +59,6 @@ impl SessionStore {
                     if let Some(model) = model {
                         now.model.clone_from(model);
                     }
-                    now.effort.clone_from(reasoning_effort);
                 }
                 EventPayload::ModelChanged {
                     provider,
@@ -59,22 +69,29 @@ impl SessionStore {
                     now.provider.clone_from(provider);
                     now.model.clone_from(model);
                 }
-                EventPayload::ReasoningChanged { reasoning_effort } => {
-                    now.effort.clone_from(reasoning_effort);
-                }
                 _ => {}
             }
         }
-        let edits = events
-            .iter()
-            .filter(|event| matches!(event.payload, EventPayload::ContextEdit { .. }))
-            .count();
+        now.effort = chosen_effort(&events, &now.provider, &now.model);
         now.used = standing_usage(&events)
             .filter(|(_, carried)| edits <= *carried)
             .map(|(usage, _)| usage.input_tokens);
         Ok(now)
     }
 }
+
+/// The records that tell the model, its level, or how much of its context is in use.
+const SAYS: [&str; 9] = [
+    "session.created",
+    "session.resumed",
+    "session.reloaded",
+    "model.changed",
+    "reasoning.changed",
+    "model.request",
+    "model.response",
+    "context.edit",
+    "turn.finished",
+];
 
 #[cfg(test)]
 mod tests;

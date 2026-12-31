@@ -80,7 +80,8 @@ const link = (at: number): Part => ({ type: "link", row: at, text: `${ROWS[at]!.
 function detailsOf(at: number): Part[] {
   const it = STEPS[at]!;
   const figures = it.secs || it.cents ? [
-    heading("Cost and time"), field("Started", ROWS[at]!.at!), field("Model", "Opus 5.6"), field("Ran for", timeOf(it.secs)), field("Cost", costOf(it.cents)), field("Tokens in", "42,820"), field("From cache", "94%"), field("Tokens out", "154"),
+    heading("Cost and time"), field("Started", ROWS[at]!.at!), field("Model", "Opus 5.6"), field("Tokens in", "42,820, 94% from cache"), field("Tokens out", "154"), field("Cost", costOf(it.cents)), field("Context after", "43.0k"), field("Added", "1.2k"),
+    ...(it.command && it.is !== "held" ? [field("Ran for", `${timeOf(it.secs)}, of 2m allowed`)] : []),
   ] : [];
   const gone: Part[] = isGone(it, at) ? [{ type: "note", text: "No longer sent to the model." }, { type: "link", row: COMPACTED, text: `A summary took its place at ${ROWS[COMPACTED]!.at} ›` }] : [];
   const review = !it.isReviewed ? [] : it.is === "held" ? [

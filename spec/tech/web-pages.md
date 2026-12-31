@@ -47,7 +47,8 @@ https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-synt
   address that was asked for.
 - **The word in the two lines** is random and never in the page, so a page cannot pretend that it is over.
 - **Pages are files in the plugin's [own directory](sessions.md)** of the session, where a sandboxed command cannot write. The last
-  50 are kept, and they go with the session.
+  50 are kept, and they go with the session. When the list of them cannot be read, it starts again and the next
+  page takes a number past the files that are there.
 
 | Exit | When |
 |---|---|

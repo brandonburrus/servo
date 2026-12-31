@@ -58,6 +58,14 @@ impl Record {
         }
     }
 
+    /// Only what was removed, which is as true of a copy.
+    pub(crate) fn of_trims(self) -> Self {
+        Self {
+            trimmed: self.trimmed,
+            ..Self::default()
+        }
+    }
+
     /// Change the record of the session in `dir`, and answer what it is then.
     ///
     /// The person can keep a session that is open, so the session's own lock does not

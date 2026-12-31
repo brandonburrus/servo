@@ -223,6 +223,10 @@ impl ReadFirst {
     }
 }
 
+/// Said for a line that this version does not know.
+pub(crate) const MISSING: &str =
+    "This terminal is older than the session, and cannot show this line";
+
 fn part(line: QuestionLine) -> PagePart {
     match line {
         QuestionLine::Field { name, value, warns } => PagePart::Field {
@@ -236,10 +240,15 @@ fn part(line: QuestionLine) -> PagePart {
             language,
         },
         QuestionLine::Note { text } => PagePart::note(text),
+        QuestionLine::Row { row, .. } => PagePart::Text {
+            text: crate::widgets::plain(&row),
+            marker: None,
+            language: None,
+        },
         // What this version does not know is said to be missing, and never left out.
         _ => PagePart::Field {
             name: "Not shown".to_owned(),
-            value: "This terminal is older than the session, and cannot show this line".to_owned(),
+            value: MISSING.to_owned(),
             tone: Role::Warn,
         },
     }

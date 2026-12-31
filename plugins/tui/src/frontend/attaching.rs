@@ -258,6 +258,20 @@ impl Attended<'_> {
     }
 }
 
+/// Attach the files that `input` names at `mentions` for `session`, and answer why any is not.
+pub(crate) fn read_named(
+    mut input: Input,
+    mentions: &[Mention],
+    session: &dyn SessionHandle,
+    machine: Option<&Machine>,
+) -> (Input, Vec<Warning>) {
+    let places = places(session, machine);
+    let read = mentions.iter().map(|mention| find(mention, &places));
+    let read = read.collect();
+    let refused = attach(&mut input, mentions, read, true);
+    (input, refused)
+}
+
 /// Read the file that `mention` means: the first of its spellings that there is.
 fn find(mention: &Mention, places: &Places) -> Result<Attachment, Refused> {
     let reach = match mention.typed_here {

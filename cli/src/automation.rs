@@ -22,8 +22,8 @@ mod commits;
 pub(crate) mod host;
 #[cfg(any(test, not(target_os = "linux")))]
 mod links;
-mod runner;
-mod script;
+pub(crate) mod runner;
+pub(crate) mod script;
 pub(crate) mod service;
 
 /// What to do about an automation that cannot be used as it is.
@@ -106,7 +106,7 @@ fn load(verb: &Verb, overrides: &[ConfigOverride]) -> Result<Automations, Fail> 
     let host = app::host_context(&sources);
     let config = plugin_config(&setup.plugins, automations::PLUGIN_ID, &host);
     automations::automations(&config, Arc::new(host::Runs))
-        .map_err(|error| Fail::read(error.message(), "correct the config file"))
+        .map_err(|error| Fail::of(&error, "correct the config file"))
 }
 
 /// What the automations are called, for whoever completes a name.
@@ -187,7 +187,7 @@ fn add(all: &Automations, name: &str) -> Result<(), Fail> {
         ));
     }
     let file = all.file(name).map_err(refused)?;
-    let Some(editor) = editor(&std::env::vars().collect()) else {
+    let Some(editor) = editor(&crate::app::process_env()) else {
         return Err(Fail::new(
             "no editor is configured",
             format!(

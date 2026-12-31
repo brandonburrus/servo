@@ -9,21 +9,79 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{GRANTS_FILE, lock_beside};
+use servo_agent_sdk::{AgentProgram, GRANTS_FILE, ProgramPlace, lock_beside};
 
+use crate::config::read_own;
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, atomic_write, lock_exclusive};
 
 /// The format this build writes.
 pub(crate) const GRANTS_VERSION: u64 = 1;
+
+/// The most bytes read of the file.
+const MOST_GRANTS: u64 = 16 * 1024 * 1024;
 
 /// The ports that jobs of a project may listen on.
 const LISTEN: &str = "listen";
 
 /// The sites that a browser may open for a project.
 const SITES: &str = "sites";
+
+/// The programs that agents of a project may be.
+const PROGRAMS: &str = "programs";
+
+/// What the owner said of a program for one project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ProgramGrant {
+    name: AgentProgram,
+    place: ProgramPlace,
+}
+
+/// Which programs the owner lets be agents, for each project.
+#[derive(Clone, Debug)]
+pub struct ProgramGrants(GrantsStore);
+
+impl ProgramGrants {
+    /// Those kept in `servo_home`.
+    #[must_use]
+    pub fn at(servo_home: &Path) -> Self {
+        Self(GrantsStore::at(servo_home))
+    }
+
+    /// Where `program` may work for the project at `root`. A broken file allows nothing.
+    #[must_use]
+    pub fn allowed(&self, root: &Path, program: AgentProgram) -> Option<ProgramPlace> {
+        let grants: Vec<ProgramGrant> = read(&self.0.path)
+            .ok()
+            .and_then(|value| stored_in(&value, root, PROGRAMS))?;
+        let grant = grants.into_iter().find(|grant| grant.name == program)?;
+        Some(grant.place)
+    }
+
+    /// Let `program` work at `place` for the project at `root`.
+    ///
+    /// # Errors
+    ///
+    /// Why the file could not be read or replaced.
+    pub fn allow(
+        &self,
+        root: &Path,
+        program: AgentProgram,
+        place: ProgramPlace,
+    ) -> Result<(), String> {
+        self.0
+            .edit(root, PROGRAMS, |grants: &mut Vec<ProgramGrant>| {
+                grants.retain(|grant| grant.name != program);
+                grants.push(ProgramGrant {
+                    name: program,
+                    place,
+                });
+                true
+            })
+    }
+}
 
 /// When each of them was allowed.
 const SITE_DATES: &str = "site_dates";
@@ -182,15 +240,15 @@ impl GrantsStore {
                 lock_path.display()
             )
         })?;
-        let mut document = match fs::read(&self.path) {
-            Ok(bytes) if bytes.is_empty() => json!({}),
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+        let mut document = match read_own(&self.path, MOST_GRANTS) {
+            Ok(None) => json!({}),
+            Ok(Some(text)) if text.is_empty() => json!({}),
+            Ok(Some(text)) => serde_json::from_str(&text).map_err(|error| {
                 format!(
                     "{} is not valid JSON: {error}; fix or remove it, then try again",
                     self.path.display()
                 )
             })?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => json!({}),
             Err(error) => {
                 return Err(format!("could not read {}: {error}", self.path.display()));
             }
@@ -264,10 +322,11 @@ fn root_key(root: &Path) -> String {
 }
 
 fn read(path: &Path) -> Result<Value, String> {
-    match fs::read(path) {
-        Ok(bytes) if bytes.is_empty() => Ok(json!({})),
-        Ok(bytes) => {
-            let value: Value = serde_json::from_slice(&bytes)
+    match read_own(path, MOST_GRANTS) {
+        Ok(None) => Ok(json!({})),
+        Ok(Some(text)) if text.is_empty() => Ok(json!({})),
+        Ok(Some(text)) => {
+            let value: Value = serde_json::from_str(&text)
                 .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))?;
             if let Some(version) = value.get("version")
                 && version.as_u64() != Some(GRANTS_VERSION)
@@ -279,7 +338,6 @@ fn read(path: &Path) -> Result<Value, String> {
             }
             Ok(value)
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(json!({})),
         Err(error) => Err(format!("could not read {}: {error}", path.display())),
     }
 }

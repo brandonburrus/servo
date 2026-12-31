@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::WorkflowNews;
+use servo_agent_sdk::protocol::{CommandFacts, CommandNews, WorkflowFacts, WorkflowNews};
 use servo_agent_sdk::view::{
     AgentBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState, CommandBlock,
     CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock, NamedFile, NoteAbout,
@@ -18,7 +18,7 @@ use servo_agent_sdk::{
     StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
     agent_answers, display_safe, ended_caption, format_usd, hook_caption, hook_words,
     is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
-    model_error_hint, outside_words, skill_turns, split_mentions, wake_caption,
+    model_error_hint, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
 };
 
 use super::{Entry, output};
@@ -104,6 +104,9 @@ pub(crate) struct Fold {
     agents: HashMap<String, Agent>,
     /// The owner's last message.
     user: Option<u64>,
+    /// The owner's message that set the newest goal, and the line that started the newest workflow.
+    goal: Option<u64>,
+    workflow: Option<u64>,
     /// The newest question of a workflow, until it has an answer.
     workflow_asks: Option<WorkflowAsks>,
     /// The answers gone through, by `seq`. Only to make blocks again.
@@ -316,7 +319,13 @@ impl Fold {
         self.leave_unfinished();
         let live: Vec<u64> = self.live().collect();
         for order in live {
-            self.change(order, |block| block.state = BlockState::Done);
+            self.change(order, |block| {
+                // A command of the owner goes on when a turn ends, and here it ends too.
+                if let BlockKind::Shell(it) = &mut block.kind {
+                    it.ran = CommandState::Stopped;
+                }
+                block.state = BlockState::Done;
+            });
         }
         self.said.clear();
     }
@@ -504,11 +513,13 @@ impl Fold {
                 msg_id,
                 content,
                 typed,
+                drafted,
                 keyed: _,
                 steered,
                 queue_id,
             } => {
-                let (message, files, skills) = said_by_owner(content, typed.as_deref());
+                let (message, files, skills) =
+                    said_by_owner(content, typed.as_deref().filter(|_| !drafted));
                 let mut user = UserBlock::default();
                 user.msg_id = Some(msg_id.clone());
                 user.files = files;
@@ -516,6 +527,9 @@ impl Fold {
                 user.skills = skills;
                 user.steered = *steered;
                 user.queue_id.clone_from(queue_id);
+                if *drafted {
+                    user.handed_off = Some(safe(typed.as_deref().unwrap_or_default()));
+                }
                 let text = line_or(&message, "A message with files");
                 user.message = message;
                 self.message(msg_id, BlockKind::User(user), text);
@@ -807,7 +821,7 @@ impl Fold {
                 asked.own_words = *own_words;
                 asked.look = look.clone();
                 asked.look.warning = look.warning.as_deref().map(safe);
-                for text in asked.look.choice_texts_mut() {
+                for text in asked.look.texts_mut() {
                     *text = safe(text);
                 }
                 // As it is written: a surface has to show what would mislead the owner.
@@ -1040,14 +1054,25 @@ impl Fold {
             }
             EventPayload::PluginEvent { plugin, kind, data } => {
                 match WorkflowNews::read(plugin, kind, data) {
-                    Some(WorkflowNews::Asked { line, .. }) => {
-                        let line = safe(&line);
-                        let mut user = UserBlock::default();
-                        user.message.clone_from(&line);
-                        self.add(BlockKind::User(user), line);
+                    Some(WorkflowNews::Asked {
+                        workflow,
+                        line,
+                        inputs,
+                        ..
+                    }) => {
+                        let facts = WorkflowFacts::new(workflow, inputs);
+                        self.workflow = Some(self.ran(&line, CommandFacts::Workflow(facts)));
                     }
-                    Some(news) => self.workflow_news(news),
-                    None => {}
+                    Some(news) => {
+                        if let WorkflowNews::Started {
+                            workflow, steps, ..
+                        } = &news
+                        {
+                            self.workflow_began(workflow, steps.len() as u64);
+                        }
+                        self.workflow_news(news);
+                    }
+                    None => self.command_news(CommandNews::read(plugin, kind, data)),
                 }
             }
             EventPayload::Notice {
@@ -1077,9 +1102,7 @@ impl Fold {
 
     /// A message of the harness that starts with the agents that the owner's message names.
     fn names_agents(&mut self, content: &str) {
-        let lines = content.lines().filter_map(|line| line.strip_prefix("- @"));
-        let names = lines.filter_map(|line| Some(line.split_once(": ")?.0));
-        let names: Vec<String> = names.map(safe).collect();
+        let names: Vec<String> = noted_agents(content).map(safe).collect();
         if let Some(order) = self.user.filter(|_| !names.is_empty()) {
             self.change(order, |block| {
                 if let BlockKind::User(user) = &mut block.kind {
@@ -1741,6 +1764,53 @@ impl Fold {
         note.models = models;
         let order = self.here(0);
         self.put(order, BlockKind::Note(note), safe(&text), &[chosen]);
+    }
+
+    /// Put the line of a slash command that sent the model nothing.
+    fn ran(&mut self, line: &str, facts: CommandFacts) -> u64 {
+        let line = safe(line);
+        let mut user = UserBlock::default();
+        user.message.clone_from(&line);
+        user.command = Some(facts);
+        self.add(BlockKind::User(user), line)
+    }
+
+    fn command_news(&mut self, news: Option<CommandNews>) {
+        match news {
+            Some(CommandNews::Ran { line, facts, .. }) => {
+                self.ran(&line, facts);
+            }
+            Some(CommandNews::Stands { begins, facts, .. }) => {
+                if begins {
+                    self.goal = self.user;
+                }
+                if let Some(order) = self.goal {
+                    self.began(order, |command| *command = Some(facts));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `workflow` runs, with this many steps. It can be another than the owner asked for last.
+    fn workflow_began(&mut self, workflow: &str, steps: u64) {
+        if let Some(order) = self.workflow.take() {
+            self.began(order, |command| {
+                if let Some(CommandFacts::Workflow(it)) = command
+                    && it.workflow == workflow
+                {
+                    it.steps = steps;
+                }
+            });
+        }
+    }
+
+    fn began(&mut self, order: u64, change: impl FnOnce(&mut Option<CommandFacts>)) {
+        self.change(order, |block| {
+            if let BlockKind::User(user) = &mut block.kind {
+                change(&mut user.command);
+            }
+        });
     }
 
     /// Say what happened to a run of a workflow. An answer joins its question, unless

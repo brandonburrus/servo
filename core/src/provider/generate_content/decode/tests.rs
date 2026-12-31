@@ -312,7 +312,7 @@ fn a_stream_that_never_says_how_it_ended_is_broken() {
 #[test]
 fn an_event_that_is_not_the_apis_json_is_a_decode_error() {
     let mut decoder = Decoder::default();
-    for data in ["[DONE]", r#"{"candidates": 1}"#] {
+    for data in ["[DONE", r#"{"candidates": 1}"#] {
         assert!(matches!(
             decoder.event(data, &mut Vec::new()),
             Err(ProviderError::Decode(_))
@@ -401,8 +401,6 @@ fn the_body_of_a_failed_response_names_its_kind_and_reason() {
     let long = format!("{}sk-secret-key", "x".repeat(250));
     let cut = read(400, json!({"error": {"code": 400, "status": long}})).expect("an error");
     assert!(!cut.kind.expect("a kind").contains("sk-se"));
-    let quota = read(402, json!({"error": {"code": 402}})).expect("an error");
-    assert_eq!(quota.code.as_deref(), Some("insufficient_quota"));
     let gateway = read(
         400,
         json!({"error": {"code": "bad_model", "message": "no"}}),
@@ -413,4 +411,20 @@ fn the_body_of_a_failed_response_names_its_kind_and_reason() {
     );
     assert!(read(400, json!({"error": {"message": "no"}})).is_none());
     assert!(Decoder::api_error(500, "<html>", &secrets).is_none());
+}
+
+/// A gateway can end a stream with the line other APIs end theirs with.
+#[test]
+fn a_done_line_is_passed_over() {
+    let mut decoder = Decoder::default();
+    let mut out = Vec::new();
+    for data in [
+        parts(json!([{"text": "hi"}])).to_string(),
+        ended("STOP").to_string(),
+        "[DONE]".to_owned(),
+    ] {
+        assert!(!decoder.event(&data, &mut out).expect("reads"));
+    }
+    decoder.finish(&mut out).expect("ends");
+    assert_eq!(finish(&out).0, "stop");
 }

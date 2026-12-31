@@ -900,11 +900,13 @@ fn line(
             .find(typed)
             .map_or((1, 1), |at| (at, at + typed.len())),
         Kind::Command | Kind::Skill | Kind::Workflow | Kind::Agent | Kind::Number => {
+            // A label can begin with anything, or be empty.
+            let from = name.chars().next().map_or(0, char::len_utf8);
             let to = name
                 .char_indices()
                 .nth(typed.chars().count() + 1)
                 .map_or(name.len(), |(at, _)| at);
-            (1, to.max(1))
+            (from, to.max(from))
         }
         Kind::File | Kind::Dir => {
             match (!typed.is_empty())
@@ -926,7 +928,7 @@ fn line(
         Kind::Workflow | Kind::Input => Role::Workflow,
         Kind::File | Kind::Dir | Kind::InputFile => Role::Steer,
         Kind::Number => number_role(row.state),
-        Kind::Agent => Role::Agent,
+        Kind::Agent => Role::of_agent(&row.name),
         Kind::Word => Role::Prose,
         Kind::Learn => Role::Dim,
     };
@@ -942,7 +944,14 @@ fn line(
     }
     // Only the number has its color, and a title is words to read.
     let (tail, title) = match row.kind {
-        Kind::Number => tail.split_at((row.name.len() + 1).saturating_sub(to).min(tail.len())),
+        // A cut name can end inside the number, so where that ends may be no boundary.
+        Kind::Number => {
+            let mut at = (row.name.len() + 1).saturating_sub(to).min(tail.len());
+            while !tail.is_char_boundary(at) {
+                at -= 1;
+            }
+            tail.split_at(at)
+        }
         _ => (tail, ""),
     };
     let (tail, equals) = match row.kind {

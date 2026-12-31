@@ -393,3 +393,40 @@ fn a_project_cannot_choose_folders_outside_it() {
     let user_only = servo_agent_sdk::NarrowCheck::UserOnly;
     assert_eq!(keys, [("global_dirs", user_only)]);
 }
+
+#[test]
+fn a_command_file_is_typed_and_the_model_is_not_told() {
+    let workspace = workspace();
+    let commands = workspace.project.join(".claude/commands");
+    fs::create_dir_all(commands.join("db")).unwrap();
+    fs::write(commands.join("db/migrate.md"), "Look at !`git status`").unwrap();
+    fs::write(commands.join("from-project.md"), "never").unwrap();
+    fs::write(commands.join("2.md"), "never").unwrap();
+    let contributions = register(&workspace, true, json!({})).into_contributions();
+    let typed: Vec<&str> = contributions
+        .slash_commands()
+        .iter()
+        .map(|command| command.item().name())
+        .collect();
+    assert_eq!(typed, ["from-home", "from-project", "db:migrate"]);
+    let warned: Vec<&str> = contributions
+        .warnings()
+        .iter()
+        .map(|warning| warning.warning.message.as_str())
+        .collect();
+    assert_eq!(
+        warned,
+        [
+            "1 command file(s) were skipped as invalid; servo skill ls says why",
+            "1 command file(s) share a name with a skill or another command and were not loaded; \
+             servo skill ls says which",
+        ]
+    );
+
+    let contributions = register(&workspace, false, json!({})).into_contributions();
+    let warned = contributions.warnings();
+    let warned = warned.iter().map(|warning| &warning.warning.message);
+    let warned: Vec<&String> = warned.collect();
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(warned[1].starts_with("3 command(s) in "), "{warned:?}");
+}

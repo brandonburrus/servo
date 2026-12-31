@@ -3,9 +3,9 @@ import { Browser } from "./browser/browser";
 import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
 import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from "./attach";
 import { Branches } from "./branches";
-import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
+import { type Ask, type Choice, type Question, type Rule, answerWith, askOf, widgetIn } from "./ask";
 import { Changes } from "./changes";
-import type { Desk } from "./desk";
+import type { Desk, Handoff } from "./desk";
 import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
 import { FindInFile } from "./find-in-file";
@@ -29,8 +29,11 @@ import { Terminals } from "./terminals";
 import { Transcript } from "./transcript";
 import { COMMAND, isShell } from "./typed";
 import { type Answering, type Asks, Undo } from "./undo";
+import { Widgets } from "./widgets";
 import { sentence } from "./words";
 
+/** How long a session is looked at before it is opened for what widgets show, in milliseconds. */
+const SOON = 800;
 /** How many blocks are read at once when they are not to be drawn at once. It is the most there is. */
 const PAGE = 1000;
 
@@ -76,9 +79,13 @@ interface Chosen {
   mode?: Servo.PermissionMode | undefined;
 }
 
-/** The parts of the side panel, in their order. */
+/** The parts of the side panel, in their order. The pages of widgets come after them. */
 export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Pull requests"] as const;
-export type Tab = (typeof TABS)[number];
+const WIDGET = "widget:";
+export type Tab = (typeof TABS)[number] | `${typeof WIDGET}${string}`;
+/** The tab with the page of the widget `name`, and the widget of a tab that is one. */
+export const tabOf = (name: string): Tab => `${WIDGET}${name}`;
+export const widgetOf = (tab: Tab): string | null => (tab.startsWith(WIDGET) ? tab.slice(WIDGET.length) : null);
 
 /** One session as the app shows it, or one that has not begun. */
 export class Conversation extends Store {
@@ -167,6 +174,18 @@ export class Conversation extends Store {
       return { id: next.session!, cwd: next.cwd };
     },
     wentTo: () => this.goesOnIn?.slash ?? null,
+    showsPage: (command) => {
+      const name = this.widgets.openedBy(command);
+      if (name !== null) this.showPanel(true, tabOf(name));
+      return name !== null;
+    },
+  });
+  /** What the owner's widgets show for it. */
+  readonly widgets: Widgets = new Widgets({
+    ask: this.inSession.ask,
+    puts: (words) => this.puts(words),
+    says: (text) => this.slash.sayOf("widgets", text),
+    fails: (problem) => this.stage.is !== "needs" && this.fail(problem),
   });
   /** The session that the running command changed to. What it sends goes there. */
   private goesOnIn: Conversation | null = null;
@@ -203,7 +222,7 @@ export class Conversation extends Store {
   /** Where a new session works, as the owner or a command wants it. */
   private worktree: Servo.WorktreeChoice | null = null;
   /** What a plugin opens it for, when one does. */
-  private purpose: Pick<Servo.NewSession, "purpose" | "read_only"> = {};
+  private purpose: Pick<Servo.NewSession, "purpose" | "read_only" | "only_command"> = {};
   /** The branch of the pull request that it was started from, until Servo has written that down. */
   fromPull: string | null = null;
   /** The branch that its worktree starts from, when that is not the one its folder is on. */
@@ -243,8 +262,8 @@ export class Conversation extends Store {
   }
 
   /** Have it opened for what the plugin that asked for it says. */
-  isFor({ purpose, read_only }: Servo.NewSession) {
-    this.purpose = { ...(purpose ? { purpose } : {}), ...(read_only ? { read_only } : {}) };
+  isFor({ purpose, read_only, only_command }: Servo.NewSession) {
+    this.purpose = { ...(purpose ? { purpose } : {}), ...(read_only ? { read_only } : {}), ...(only_command ? { only_command } : {}) };
   }
 
   /** The conversation of an agent, which is only read. */
@@ -422,6 +441,7 @@ export class Conversation extends Store {
     this.isLoaded = true;
     this.isComing = false;
     this.read();
+    this.opensForWidgets();
   }
 
   /** Find out what waits, and whether the newest turn failed. */
@@ -432,6 +452,7 @@ export class Conversation extends Store {
       );
     const asks = this.transcript.waiting.flatMap((it) => askOf(it, ran) ?? []);
     if (JSON.stringify(asks) !== JSON.stringify(this.asks)) this.asks = asks;
+    if (asks.length && asks[0]!.order !== this.widgets.held?.order) this.widgets.lets();
     this.failed =
       this.inside || this.isWorking || this.isTrying
         ? null
@@ -510,11 +531,34 @@ export class Conversation extends Store {
 
   /** The handle of the session, which is opened when it is not. */
   open(answers?: Servo.Answers): Promise<string> {
+    this.isQuiet = false;
+    this.warn(this.unsaid.splice(0));
     if (this.handle && this.hasView) return Promise.resolve(this.handle);
     this.opening ??= (this.inside ? this.openIn(this.inside.of) : this.reallyOpen(answers)).finally(() => {
       this.opening = null;
     });
     return this.opening;
+  }
+
+  /** It is being opened, or was, only for what widgets show. Nobody asked for it, so nothing is said of it. */
+  private isQuiet = false;
+  /** What there was to say of that, until something is done with the session. */
+  private unsaid: Servo.Warning[] = [];
+  private opensSoon: ReturnType<typeof setTimeout> | undefined;
+  /** A widget runs in the host of a session, so one that is looked at for a moment is opened for them. */
+  opensForWidgets() {
+    clearTimeout(this.opensSoon);
+    if (!this.desk.hasWidgets) {
+      if (this.stage.is !== "open" && this.widgets.all.length) this.widgets.shows([]);
+      return;
+    }
+    const waits = () => this.viewers > 0 && !this.inside && !!this.session && this.stage.is === "stored" && this.desk.hasWidgets;
+    if (waits())
+      this.opensSoon = setTimeout(() => {
+        if (!waits() || !this.isLoaded || this.server.state.is !== "ready") return;
+        this.open().catch(() => {});
+        this.isQuiet = true;
+      }, SOON);
   }
 
   /** Follow an agent, over the connection of its session. */
@@ -558,6 +602,7 @@ export class Conversation extends Store {
         }),
       );
       if ("needs" in opening) {
+        if (this.isQuiet) throw new Problem("Servo needs an answer first", undefined, "needs");
         this.stands({ is: "needs", need: opening.needs });
         throw new Problem("Servo needs an answer first", undefined, "needs");
       }
@@ -566,7 +611,8 @@ export class Conversation extends Store {
       const { handle, warnings } = opening.opened;
       this.worktree = null;
       this.base = null;
-      this.warn(warnings);
+      if (this.isQuiet) this.unsaid = warnings ?? [];
+      else this.warn(warnings);
       if (wasNew || this.transcript.isEmpty) await this.place(handle);
       await this.view(handle);
       this.stands({ is: "open" });
@@ -655,6 +701,7 @@ export class Conversation extends Store {
   forget() {
     if (this.stage.is !== "needs") return;
     this.outbox = [];
+    this.desk.sends(this, false);
     this.sending = [];
     this.stands({ is: this.session ? "stored" : "new" });
   }
@@ -857,6 +904,7 @@ export class Conversation extends Store {
       for (const it of this.agents) this.within.get(it.id)?.isAs(it);
     }
     if (state.jobs) this.jobs.run(state.jobs);
+    if (state.widgets) this.widgets.shows(state.widgets);
     if (state.commands) {
       this.commands = state.commands;
       this.desk.learns(this.root, state.commands);
@@ -911,7 +959,8 @@ export class Conversation extends Store {
   /** What the panel shows: what was chosen here last, and the files before that. */
   get panelTab(): Tab {
     // Nothing is said about them once Servo can't see them, and the browser can be turned off.
-    const isGone = this.tab === "Pull requests" ? !this.repository.isShown : this.tab === "Browser" && !this.browser;
+    const widget = this.tab && widgetOf(this.tab);
+    const isGone = widget ? !this.widgets.pageOf(widget) : this.tab === "Pull requests" ? !this.repository.isShown : this.tab === "Browser" && !this.browser;
     return isGone ? "Files" : (this.tab ?? "Files");
   }
   showPanel(is: boolean, tab: Tab | null = null) {
@@ -1402,6 +1451,25 @@ export class Conversation extends Store {
     if (!id?.startsWith(ASKED)) return null;
     return this.requests.get(id) ?? (order === undefined ? null : readBack(this.besideOf(order).get(FROM_GITHUB)));
   }
+  /** The commands there are here, as far as they are known. */
+  get knownCommands(): Servo.SlashState[] | null {
+    return this.desk.commandsFor(this);
+  }
+  /** Where the names of models are. */
+  get manage() {
+    return this.desk.manage;
+  }
+  /** The sessions that `/handoff` began from this one, the oldest first, with what was typed for each. */
+  get handoffs(): Handoff[] {
+    return this.inside || !this.session ? [] : this.desk.handedOffFrom(this.session);
+  }
+  /** Go to one of them. */
+  goesTo(id: string) {
+    const next = this.desk.conversation(id);
+    if (next) this.desk.shown(next, this);
+  }
+  /** Show the widgets in the settings. */
+  opensWidgets = () => this.desk.host.openSettings("widgets");
   /** Whether the block at `order` is what went with such a message, which shows it. */
   isOfRequest(order: number): boolean {
     return !!this.transcript.lastBlock((it, at) =>
@@ -1498,6 +1566,7 @@ export class Conversation extends Store {
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
     const letter: Letter = { id, text, way, attached, marks, ...(line ? { line, own } : {}) };
     this.outbox.push(letter);
+    this.desk.sends(this, true);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
     this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: [...attached.of(text), ...loadFor(marks).pictures.map((it) => pictureOf(it.name, it.data))], waits }];
     this.changed();
@@ -1548,7 +1617,9 @@ export class Conversation extends Store {
         const handle = await this.open();
         const steers = this.isWorking && letter.way === "steer";
         const load = await this.upload(handle, letter);
-        await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...load });
+        // Servo began anew while files were read, and gave the handle to another session.
+        if (!load || this.handle !== handle) continue;
+        await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...(letter.line ? { typed: letter.line } : {}), ...load });
         this.sent.set(letter.id, letter);
         this.outbox.shift();
       }
@@ -1562,6 +1633,7 @@ export class Conversation extends Store {
       else this.fail(problem);
     } finally {
       this.isPumping = false;
+      if (!this.outbox.length) this.desk.sends(this, false);
       this.joins();
       this.changed();
     }
@@ -1581,6 +1653,8 @@ export class Conversation extends Store {
 
   /** What was sent and may still be taken back, by the ID of its message. */
   private sent = new Map<string, Letter>();
+  /** What the owner typed for a message that waits, as far as this app sent it. */
+  typedForWaiting = ({ id, text }: Servo.QueuedInput): string => this.sent.get(id)?.line ?? text;
   /** What a message that waits names. */
   namedByWaiting({ id, text, excerpts = [] }: Servo.QueuedInput): Said[] {
     return saidIn(text, this.sent.get(id)?.attached.of(text) ?? [], { files: excerpts });
@@ -1592,6 +1666,7 @@ export class Conversation extends Store {
     const request = this.requests.get(id);
     if (request) return { beside: [{ from: FROM_GITHUB, text: written(request).beside }] };
     await attached.look(text);
+    if (this.handle !== handle) return null;
     const { files, excerpts, expand, beside: printed } = attached.loadOf(text);
     const attachments: string[] = [];
     for (const it of files) {
@@ -1702,6 +1777,7 @@ export class Conversation extends Store {
       for (const { attachment_id } of it.attachments ?? [])
         if (this.handle) this.server.callIn(this.handle, "attachment.release", { attachment_id }, () => {});
       this.browser?.marks.back(mine.marks);
+      if (mine.line) return this.comesBack(mine.line, mine.own ?? mine.attached);
       this.comesBack(mine.marks.length ? split(it.text).text : it.text, mine.attached);
     });
   }
@@ -1718,11 +1794,12 @@ export class Conversation extends Store {
     this.give(globs ? answerWith(ask, choice, globs) : choice.answer);
   }
 
-  private give(answer: Servo.Answer) {
+  private give(answer: Servo.Answer, then?: () => void) {
     if (!this.handle) return;
     this.server.callIn(this.handle, "answer", answer, (it) => {
       // Somebody else was first, and the card says so by going.
-      if (it instanceof Problem && it.code !== "invalid") this.fail(it);
+      if (!(it instanceof Problem)) then?.();
+      else if (it.code !== "invalid") this.fail(it);
     });
   }
 
@@ -1765,9 +1842,20 @@ export class Conversation extends Store {
   }
 
   choose(question: Question, choices: string[]) {
+    const ask = this.asks.find((it) => it.question === question);
+    const widget = ask && widgetIn(ask);
+    const isOn = !!widget && ask.bar!.yes.includes(choices[0]!);
     this.give({
       question_id: question.id, reply: { answered_choices: { choices, context: null } },
-    });
+    }, isOn ? () => {
+      this.slash.sayOf("widgets", `The widget ${widget} is on. You can turn it off in Settings`);
+      this.desk.readWidgets();
+    } : undefined);
+  }
+  /** Have Servo show the program of the widget that `ask` is about. */
+  looksInto(ask: Ask) {
+    this.widgets.holds(ask);
+    this.choose(ask.question!, [ask.bar!.look!]);
   }
 
   decline(question: Question) {

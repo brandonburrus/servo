@@ -51,8 +51,8 @@ pub(crate) fn render(id: &str, events: &[Event], view: View, redact: Redact<'_>)
         from = log.copied;
     }
     let mut agents = log.agents.iter().peekable();
-    // The calls of the last reply that have no result so far. Only those are looked
-    // through, because an endpoint may use an id again in a later reply.
+    // The calls that have no result so far. The last one with an id is the one that a result
+    // is for, because an endpoint may use an id again in a later reply.
     let mut waiting: Vec<ToolCall> = Vec::new();
     for (index, entry) in entries.iter().enumerate().skip(from) {
         while let Some((_, line)) = agents.next_if(|(before, _)| *before <= index) {
@@ -71,7 +71,7 @@ pub(crate) fn render(id: &str, events: &[Event], view: View, redact: Redact<'_>)
             Message::Tool { tool_call_id, .. } => {
                 let call = waiting
                     .iter()
-                    .position(|call| call.call_id == *tool_call_id)
+                    .rposition(|call| call.call_id == *tool_call_id)
                     .map(|at| command(&waiting.remove(at)))
                     .unwrap_or_default();
                 shown.push(format!(
@@ -88,7 +88,7 @@ pub(crate) fn render(id: &str, events: &[Event], view: View, redact: Redact<'_>)
             shown.push(format!("{who}: {}", clean(text.trim())));
         }
         if matches!(message, Message::Assistant { .. }) {
-            waiting = message.tool_calls();
+            waiting.extend(message.tool_calls());
         }
     }
     shown.extend(agents.map(|(_, line)| line.clone()));
@@ -168,7 +168,6 @@ impl Log {
             };
             log.agents.push((log.transcript.len(), line));
         }
-        log.transcript.finish();
         log
     }
 }

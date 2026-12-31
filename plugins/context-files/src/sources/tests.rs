@@ -2,6 +2,8 @@ use std::os::unix::fs::symlink;
 
 use tempfile::TempDir;
 
+use std::process::Command;
+
 use super::*;
 use crate::Settings;
 
@@ -112,7 +114,7 @@ fn a_file_that_leads_to_another_is_not_one_of_its_own() {
     let drafts = tree.add("New", None).unwrap();
     assert_eq!(drafts[0].0, "docs/agents.md");
 
-    // Servo follows no import, so the line goes beside it, and the text counts.
+    // Only this file leads to the text, so the text counts, and the line goes beside the import.
     let tree = Tree::new(&[
         ("docs/rules.md", &lines(8)),
         ("CLAUDE.md", "@docs/rules.md\n"),
@@ -258,4 +260,46 @@ fn a_line_that_is_there_or_has_no_room_is_not_added() {
         full.add("New", None),
         Err(NoDraft::Full("AGENTS.md".to_owned()))
     );
+}
+
+#[test]
+fn an_override_stands_for_the_file_beside_it() {
+    let tree = Tree::new(&[
+        ("AGENTS.md", &lines(9)),
+        ("AGENTS.override.md", &lines(2)),
+        ("web/AGENTS.md", &lines(9)),
+        ("web/AGENTS.override.md", "- Web\n"),
+    ]);
+    assert_eq!(tree.weights(), ["AGENTS.md 3*"]);
+    let want = one("web/AGENTS.override.md", "- Web\n- New\n");
+    assert_eq!(tree.add("New", Some("web")), want);
+    assert_eq!(tree.add("New", None).unwrap()[0].0, "AGENTS.override.md");
+
+    // One that git doesn't track is one person's own.
+    tree.git(&["init", "-q"]);
+    tree.git(&["add", "AGENTS.md", "web"]);
+    assert_eq!(tree.weights(), ["AGENTS.md 10*"]);
+}
+
+#[test]
+fn the_files_of_claude_code_are_one_strategy() {
+    let rule = "---\npaths: [\"web/**\"]\n---\n- Web\n";
+    let tree = Tree::new(&[
+        (".claude/CLAUDE.md", "- Root\n"),
+        ("CLAUDE.local.md", &lines(20)),
+        (".claude/rules/web.md", rule),
+    ]);
+    fs::create_dir(tree.dir.path().join("docs")).unwrap();
+    fs::create_dir(tree.dir.path().join("web")).unwrap();
+    assert_eq!(tree.weights(), ["CLAUDE.md 2*"]);
+    let own = one(".claude/CLAUDE.md", "- Root\n- New\n");
+    assert_eq!(tree.add("New", None), own);
+    let named = one(".claude/CLAUDE.md", "- Root\n- In `docs/`: New\n");
+    assert_eq!(tree.add("New", Some("docs")), named);
+    let ruled = one(".claude/rules/web.md", &format!("{rule}- New\n"));
+    assert_eq!(tree.add("New", Some("web")), ruled);
+
+    tree.write("CLAUDE.md", "- First\n");
+    let first = one("CLAUDE.md", "- First\n- New\n");
+    assert_eq!(tree.add("New", None), first);
 }

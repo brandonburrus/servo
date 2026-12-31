@@ -2,18 +2,15 @@
 
 use std::time::Instant;
 
-use servo_agent_sdk::{EventPayload, NotifyMethod, OwnerNotice, OwnerNotices, StreamItem};
+use servo_agent_sdk::{EventPayload, NotifyMethod, OwnerNotice, StreamItem};
 
 use super::Attended;
 use crate::tab::{Stands, Takes};
 
-/// What there is to tell, and how much of it was.
+/// What was told so far.
 #[derive(Default)]
 pub(super) struct Telling {
-    notices: OwnerNotices,
     sent: usize,
-    /// Whether the session was told that nobody looks at it here.
-    away: bool,
     tab: Named,
 }
 
@@ -41,7 +38,7 @@ impl Attended<'_> {
         let now = Instant::now();
         // Whoever has the terminal in front of them sees it there.
         if self.shared.away(now) {
-            let due = self.telling.notices.take_in(notice, now);
+            let due = self.shown.notices.take_in(notice, now);
             self.tell(due);
         }
     }
@@ -51,24 +48,24 @@ impl Attended<'_> {
     pub(super) fn follow_notices(&mut self) {
         let now = Instant::now();
         let away = self.shared.away(now);
-        if std::mem::replace(&mut self.telling.away, away) != away {
+        if std::mem::replace(&mut self.shown.told_away, away) != away {
             self.session.set_in_view(!away);
         }
         if away {
-            let due = self.telling.notices.due(now);
+            let due = self.shown.notices.due(now);
             self.tell(due);
         } else {
-            self.telling.notices.seen();
+            self.shown.notices.seen();
         }
     }
 
     /// Have the terminal's tab say what the session is called and how it stands.
     pub(super) fn follow_tab(&mut self) {
-        let away = self.telling.away;
+        let away = self.shown.told_away;
         let tab = &mut self.telling.tab;
         {
             let app = self.shared.app();
-            if !app.look.tab {
+            if !app.look.tab_status {
                 return;
             }
             tab.stands = tab.stands.next(&app, away);

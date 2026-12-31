@@ -307,6 +307,26 @@ fn an_approval_command_is_drawn_whole_and_with_its_escapes_spelled_out() {
     );
 }
 
+/// The session tells how a turn went after the turn itself did, and the next one can be at
+/// work by then.
+#[test]
+fn how_a_turn_went_says_nothing_of_the_one_after_it() {
+    let mut app = app();
+    started_turn(&mut app, "t1");
+    finished_turn(&mut app, "t1", TurnReason::Completed);
+    started_turn(&mut app, "t2");
+    app.apply(owner_question("q1", "Which color?"));
+    assert!(app.question.is_some());
+
+    let outcome = |turn| TurnOutcome::new(turn_id(turn), TurnReason::Completed, "");
+    app.finished(&outcome("t1"));
+    assert!(app.status.busy() && app.question.is_some());
+    assert_eq!(app.turn, Some(turn_id("t2")));
+
+    app.finished(&outcome("t2"));
+    assert!(!app.status.busy() && app.question.is_none());
+}
+
 #[test]
 fn a_request_whose_answer_never_arrived_is_dropped_with_its_turn() {
     for end in [App::unreported as fn(&mut App), |app| {
@@ -1365,6 +1385,7 @@ fn user_said(text: &str) -> StreamItem {
     event(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("m1".to_owned()),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -1589,13 +1610,13 @@ fn a_group_counts_the_skills_loaded_apart_from_the_commands_run() {
         "a skill block joins the working group"
     );
     assert!(
-        !groupable(&app.blocks[3]),
-        "a skill load that failed is news, like any failed command"
+        groupable(&app.blocks[3]),
+        "a skill load that failed folds like any failed command"
     );
     assert_eq!(
         summary_stats(&app.blocks[3..]).map(|s| (s.commands, s.skills)),
-        None,
-        "and counts as neither"
+        Some((1, 0)),
+        "and counts as a command that ran, not as a skill"
     );
 }
 
@@ -1816,16 +1837,12 @@ fn a_command_finalizes_the_reply_that_named_it() {
 }
 
 #[test]
-fn a_finish_that_never_started_says_what_the_executor_said() {
+fn a_call_that_never_ran_draws_nothing() {
     let mut app = app();
     app.apply(finished("c1", None, "the arguments were not valid JSON"));
-    assert!(tools(&app).is_empty(), "there is no block to update");
     assert!(
-        app.blocks.iter().any(|block| matches!(
-            block,
-            Block::Failure { problem, .. } if problem.contains("not valid JSON")
-        )),
-        "the executor's complaint is on screen"
+        app.blocks.is_empty(),
+        "what is wrong with it is the model's"
     );
 }
 
@@ -1913,13 +1930,7 @@ fn a_finish_for_an_id_an_earlier_call_used_leaves_that_call_alone() {
     let tool = tools(&app)[0];
     assert_eq!(tool.output, "done", "the command that ran keeps its result");
     assert!(matches!(tool.state, ToolState::Ok), "and the way it ended");
-    assert!(
-        app.blocks.iter().any(|block| matches!(
-            block,
-            Block::Failure { problem, .. } if problem.contains("not valid JSON")
-        )),
-        "the executor's complaint is on screen"
-    );
+    assert_eq!(app.blocks.len(), 1, "what is wrong with it is the model's");
 }
 
 #[test]
@@ -2678,6 +2689,7 @@ fn user_message(text: &str, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("m2".to_owned()),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -2900,6 +2912,7 @@ fn user_message_of(content: Vec<ContentPart>, steered: bool) -> StreamItem {
     event(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("m3".to_owned()),
         content,
         steered,
@@ -5764,6 +5777,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
         forked_from: None,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         chat: false,
     }));
@@ -5825,7 +5839,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
 /// open the command that was on screen, not whichever block now has its
 /// index, and nothing at all when the target itself went away.
 #[test]
-fn ctrl_o_follows_the_block_a_dropped_call_moved() {
+fn ctrl_o_stays_on_the_block_under_a_dropped_call() {
     let tool = |id: &str| Tool {
         memories: Vec::new(),
         shell: None,
@@ -5870,8 +5884,11 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     moved.newest = Some(Spot::Block(2));
     ctrl(&mut moved, 'o');
     moved.apply(finish());
-    let below = Some(Spot::Block(1));
-    assert_eq!(moved.cursor, below, "the block below moved up with it");
+    let below = Some(Spot::Block(2));
+    assert_eq!(
+        moved.cursor, below,
+        "the block below is still the one named"
+    );
     key(&mut moved, KeyCode::Enter);
     let opened = tools(&moved);
     assert!(!opened[0].expanded, "the block above is not the target");
@@ -6148,8 +6165,8 @@ fn turn_finished(id: &str) -> StreamItem {
     })
 }
 
-/// Condensed groups are contiguous pure thoughts and clean commands only:
-/// prose, a failure, and anything else the reader asked to see split them.
+/// Condensed groups are contiguous pure thoughts and commands, failed ones included:
+/// prose, a stopped command, and anything else the reader asked to see split them.
 #[test]
 fn condensed_units_group_only_working_blocks() {
     let mut app = condensed();
@@ -6159,13 +6176,26 @@ fn condensed_units_group_only_working_blocks() {
     app.apply(reply_event(None, "the answer", None));
     app.apply(started("c2"));
     app.apply(finished("c2", Some(1), "bad\n"));
+    app.apply(started("c3"));
+    app.apply(finished("c3", Some(0), "ok\n"));
+    app.apply(started("c4"));
+    let mut stopped = finished_payload("c4", None, "");
+    if let CommittedPayload::ToolFinished { outcome, .. } = &mut stopped {
+        outcome.interrupted = true;
+    }
+    app.apply(event(stopped));
     assert_eq!(
         units(app.blocks.all(), app.transcript),
         vec![
             Unit::Group { start: 0, end: 2 },
             Unit::Block(2),
-            Unit::Block(3),
+            Unit::Group { start: 3, end: 5 },
+            Unit::Block(5),
         ]
+    );
+    assert_eq!(
+        summary_stats(&app.blocks[3..][..2]).map(|all| all.commands),
+        Some(2)
     );
 }
 
@@ -6464,8 +6494,8 @@ fn a_group_counts_only_successful_background_job_starts() {
     let summary = summary_stats(&app.blocks).expect("something to say");
     assert_eq!(summary.background_jobs, 3);
     assert_eq!(
-        summary.commands, 3,
-        "list, the unclosed start, and the unaffected call stay commands"
+        summary.commands, 4,
+        "list, the failed and the unclosed start, and the unaffected call stay commands"
     );
     assert_eq!(summary.questions, 0);
     assert_eq!(summary.skills, 0);
@@ -6534,7 +6564,8 @@ fn a_successful_invocation_inside_a_failed_call_is_not_a_job_start() {
     app.apply(command_started(Some("c1"), "j1", &["start", "tests"]));
     app.apply(command_finished("j1", 0));
     app.apply(finished("c1", Some(1), "trailing failure\n"));
-    assert_eq!(summary_stats(&app.blocks), None);
+    let summary = summary_stats(&app.blocks).expect("something to say");
+    assert_eq!((summary.background_jobs, summary.commands), (0, 1));
 }
 
 #[test]
@@ -6638,7 +6669,7 @@ fn a_model_error_closes_the_stream_and_keeps_a_partial_reply_above_the_failure()
             ..
         }
     ));
-    assert!(matches!(app.blocks[1], Block::Failure { .. }));
+    assert!(matches!(app.blocks[2], Block::Failure { .. }));
 
     app.apply(reply_event(
         Some("working it out"),
@@ -6656,7 +6687,7 @@ fn a_model_error_closes_the_stream_and_keeps_a_partial_reply_above_the_failure()
             ..
         } if text == "partial answer" && *thought == Duration::from_millis(1_200)
     ));
-    assert!(matches!(app.blocks[1], Block::Failure { .. }));
+    assert!(matches!(app.blocks[2], Block::Failure { .. }));
     assert_eq!(app.reply, None);
 }
 
@@ -8552,8 +8583,8 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
             steered,
             quiet: false,
         }));
-        let last = app.blocks.end().checked_sub(1)?;
-        Some(match app.blocks.remove(last) {
+        let last = app.blocks.all().last_number()?;
+        Some(match app.blocks.remove(last)? {
             Block::Note { kind, text } => (kind, text),
             _ => panic!("a note"),
         })
@@ -9207,7 +9238,7 @@ fn a_failed_compaction_is_said_once() {
 }
 
 #[test]
-fn a_block_removed_above_a_running_compaction_moves_its_line() {
+fn a_block_removed_above_a_running_compaction_leaves_its_line_known() {
     let mut app = app();
     app.feedback("a startup remark");
     app.apply(compaction_progress());
@@ -9217,7 +9248,7 @@ fn a_block_removed_above_a_running_compaction_moves_its_line() {
     app.apply(compaction_notice("Compaction complete"));
 
     assert_eq!(app.blocks.len(), 2);
-    assert_eq!(compaction_note(&app, 0), Some("Compaction complete"));
+    assert_eq!(compaction_note(&app, 1), Some("Compaction complete"));
 }
 
 /// A reader who scrolled back reads what was there when they did, rows they had not
@@ -10715,6 +10746,7 @@ fn the_agents_that_a_message_names_are_marked_in_it() {
     app.apply(event(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("m_1".to_owned()),
         content: vec![ContentPart::Text {
             text: "@reviewer look @reviewer run and @explorer, not @src".to_owned(),
@@ -10754,6 +10786,7 @@ fn a_command_and_the_message_that_it_is_are_one_line() {
                 text: "be good".to_owned(),
             }],
             typed: Some("/goal be good".to_owned()),
+            drafted: false,
             steered: false,
             queue_id: None,
         }));
@@ -11237,4 +11270,161 @@ fn a_question_about_a_rerun_shows_what_a_reader_could_not_see() {
     assert_eq!(shown, "echo a\\u{1b}]0;x\nrm b\\u{7}\n    echo c");
     let detail = &asked.question.detail;
     assert!(detail.contains("/opt/a\\u{202e}b"), "{detail}");
+}
+
+/// A person's line that goes out while a call is being written takes the startup warnings off
+/// the screen, above the row that the call is written on.
+#[test]
+fn a_call_being_written_starts_on_its_own_row_when_the_blocks_above_it_go() {
+    let mut app = app();
+    let warning = Warning::new("Opened with this", "do something");
+    app.replay(Vec::new(), &[warning]);
+    app.apply(turn_started("t1"));
+    app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+    app.clear_startup_warnings();
+    app.apply(started("c1"));
+    let [tool] = &tools(&app)[..] else {
+        panic!("one call");
+    };
+    assert_eq!(tool.state, ToolState::Running);
+    assert_eq!(app.blocks.len(), 1);
+
+    // With something under it, that stays too.
+    app.feedback("a remark");
+    app.apply(finished("c1", Some(0), "ok\n"));
+    app.apply(fragment(1, Some("c2"), r#"{"command": "pwd"}"#));
+    app.feedback("another remark");
+    let mut numbers = app.blocks.all().numbers(0..usize::MAX);
+    let first = numbers.next().expect("the call that ran");
+    drop(numbers);
+    app.remove_block(first);
+    app.apply(started("c2"));
+    let running = tools(&app).last().map(|tool| tool.state);
+    assert_eq!(running, Some(ToolState::Running));
+    let remarks = app.blocks.iter();
+    let remarks = remarks.filter(|block| matches!(block, Block::Note { .. }));
+    assert_eq!((remarks.count(), app.blocks.len()), (2, 3));
+}
+
+#[test]
+fn a_call_that_ends_without_a_start_leaves_the_others_being_written() {
+    let mut app = app();
+    app.apply(turn_started("t1"));
+    app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+    app.apply(fragment(1, Some("c2"), r#"{"command": "pwd"}"#));
+    app.apply(finished("c1", Some(1), "bad arguments"));
+    let written: Vec<_> = tools(&app)
+        .iter()
+        .map(|tool| tool.command.clone())
+        .collect();
+    assert_eq!(written, ["pwd"]);
+    // The next one with the same index is another call.
+    app.apply(fragment(0, Some("c3"), r#"{"command": "date"}"#));
+    let written: Vec<_> = tools(&app)
+        .iter()
+        .map(|tool| tool.command.clone())
+        .collect();
+    assert_eq!(written, ["pwd", "date"]);
+}
+
+/// The events of a turn can stop coming, and then its outcome is all that says it is over.
+#[test]
+fn a_turn_that_only_its_outcome_ends_leaves_nothing_running() {
+    let mut app = app();
+    app.apply(turn_started("t1"));
+    app.apply(thought("Hm."));
+    app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+    assert_eq!(tools(&app).len(), 1);
+    app.finished(&over());
+    app.clock();
+    assert_eq!(app.turn_ms, None);
+    assert!(app.composing.is_empty());
+    assert!(tools(&app).is_empty(), "it was never run");
+    assert_eq!(app.status, Status::Idle);
+    assert!(!app.blocks.iter().any(|block| matches!(
+        block,
+        Block::Reply { running, thinking, .. } if *running || *thinking
+    )));
+
+    // One that did end has nothing more to let go of.
+    app.apply(turn_started("t2"));
+    app.apply(turn_finished("t2"));
+    app.heard.push(MsgId::from("m_next".to_owned()));
+    app.finished(&over());
+    assert_eq!(app.heard.len(), 1, "it is the next turn's");
+}
+
+#[test]
+fn what_still_comes_of_a_turn_that_is_stopped_does_not_say_that_it_goes_on() {
+    let mut app = app();
+    app.apply(turn_started("t1"));
+    assert_eq!(app.interrupt(), Action::Interrupt);
+    app.apply(delta("a word"));
+    app.apply(started("c1"));
+    app.apply(finished("c1", Some(0), ""));
+    assert_eq!(app.status, Status::Stopping);
+    app.apply(turn_finished("t1"));
+    assert_eq!(app.status, Status::Idle);
+    app.apply(turn_started("t2"));
+    assert_eq!(app.status, Status::Working);
+}
+
+/// A log can end while a command ran, in a session that runs no more.
+#[test]
+fn a_session_at_rest_says_nothing_of_the_call_its_log_ends_in() {
+    let mut app = app();
+    app.replay([turn_started("t1"), started("c1")], &[]);
+    assert_eq!(app.status, Status::Executing);
+    app.is_busy(false);
+    assert_eq!(app.status, Status::Idle);
+}
+
+/// What is shown or copied of these is as safe as the rest.
+#[test]
+fn every_text_of_an_event_is_cleaned() {
+    let noisy = || "left\u{202e}right\u{1b}[31m red\u{1b}[0m\u{7}".to_owned();
+    let clean = "leftright red";
+    let mut app = app();
+    app.apply(event(CommittedPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
+        msg_id: MsgId::from("m1".to_owned()),
+        content: noisy(),
+        trigger: None,
+        steered: false,
+        quiet: false,
+    }));
+    assert_eq!(notes(&app), [clean]);
+
+    let mut look = servo_agent_sdk::QuestionLook::default();
+    look.warning = Some(noisy());
+    look.details = vec![noisy()];
+    let mut payload: EventPayload = CommittedPayload::QuestionRequested {
+        question_id: QuestionId::from("q1".to_owned()),
+        call_id: "call_q".into(),
+        question: noisy(),
+        title: None,
+        choices: Vec::new(),
+        multiple: false,
+        allow_blank: false,
+        own_words: false,
+        look,
+        page: None,
+        agent: None,
+    }
+    .into();
+    Conversation::sanitize(&mut payload);
+    let EventPayload::QuestionRequested { look, .. } = payload else {
+        panic!("a question");
+    };
+    assert_eq!(look.warning.as_deref(), Some(clean));
+    assert_eq!(look.details, [clean]);
+
+    app.apply(event(CommittedPayload::ShellStarted {
+        shell_id: "s1".into(),
+        command: "ls".to_owned(),
+        timeout_s: 60,
+    }));
+    app.apply(shell_finished("s1", "ls", 0, &noisy()));
+    let output = tools(&app).last().map(|tool| tool.output.clone());
+    assert_eq!(output.as_deref().map(str::trim), Some(clean));
 }

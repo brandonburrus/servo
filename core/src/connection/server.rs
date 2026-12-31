@@ -13,22 +13,25 @@ use futures::future::BoxFuture;
 use futures::stream::{BoxStream, Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
+use servo_agent_sdk::Widgets;
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, Attach, AttachmentId, Call,
     CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data,
-    DeliveryKind, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS,
-    INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, OfferBrowser, OnLost, Open, PARSE_ERROR,
-    PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges,
-    ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
-    ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
-    SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome, Spent,
-    SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken,
-    UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome,
+    DeliveryKind, Departed, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History,
+    INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, MessageBody, NOT_GREETED, OfferBrowser,
+    Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob, ReadChangeViews,
+    ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput,
+    ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash,
+    Running, SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome,
+    Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest,
+    SurfaceEnv, TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome, WriteHandoff,
 };
-use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
+use servo_agent_sdk::protocol::connection::{
+    BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
+};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
 use servo_agent_sdk::{
-    Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, ContinueAutoMerge, Delivery,
+    Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, BlobRef, ContinueAutoMerge, Delivery,
     EmptyResult, EndReason, Error, ErrorCode, EventStream, ForkTake, FrontendHost, Input,
     MergePull, Moment, OpenOwnPull, ReadAutoMerge, ReadJobLog, ReadJobs, Result, RpcError,
     SessionHandle, SessionId, SessionJobs, SetAutoMerge, StartAutoMerge, StopAutoMerge, StopJob,
@@ -40,6 +43,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{OwnedMutexGuard, Semaphore, mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet, unconstrained};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use super::agents::{self, About, AgentView, Followed, Listed};
 use super::attendance::{Attendance, Counted, Door, Left, Register, Screen, Shut};
@@ -427,14 +431,19 @@ impl Shared {
         host.frontend.sessions().close(session, reason).await
     }
 
-    /// [`end`](Self::end) for the surface that asks, when it is the only one. While another
-    /// is there, only the turn stops.
-    async fn end_unless_shared(self: &Arc<Self>) -> Result<()> {
-        let now = self.register.now();
-        if now.surfaces + now.arriving > 1 {
-            return self.running().await.interrupt().await;
+    /// [`end`](Self::end) for a client that leaves, when nobody else is there. While a surface
+    /// is, only the turn stops. `counted` says whether the client is one of those who are.
+    /// Whether the session goes on.
+    async fn end_unless_shared(self: &Arc<Self>, counted: bool) -> Result<bool> {
+        let left = self.ready().await.host;
+        let mut people = self.register.now().people();
+        if !Arc::ptr_eq(self, &left) {
+            people += left.register.now().people();
         }
-        self.end().await
+        if people > usize::from(counted) {
+            return self.running().await.interrupt().await.map(|()| true);
+        }
+        self.end().await.map(|()| false)
     }
 
     /// The session that is at work, if any is. While it is not settled which one that will
@@ -458,7 +467,7 @@ impl Shared {
 /// A call that has been answered.
 struct Done {
     id: u64,
-    /// See [`keeps_place`].
+    /// See [`CallFacts::in_place`].
     ordered: bool,
     answer: std::result::Result<String, RpcError>,
     /// What only the loop can do about it.
@@ -506,20 +515,14 @@ struct Served {
     link: Arc<Link>,
     out: Outbound,
     files: Arc<Files>,
+    paging: Paging,
     /// Held by each message from its arrival until it is in the session's own line.
     turnstile: Arc<tokio::sync::Mutex<()>>,
     agents_turnstiles: agents::Turnstiles,
     greeting: Greeting,
-    /// Held by a client that has not said what it is.
-    arriving: Option<Counted>,
-    /// Held by a client that is a person's screen.
-    screen: Option<Screen>,
-    /// What it means when the connection ends without a word.
-    on_lost: Option<OnLost>,
-    /// Held by a client that only looks.
-    preview: Option<Counted>,
-    /// What the session's commands have of its environment, when it is a surface.
-    lends: Option<Presence>,
+    role: Role,
+    /// Whether it said that it draws what widgets show, as a surface.
+    draws_widgets: bool,
     calls: FuturesUnordered<BoxFuture<'static, Done>>,
     /// What there was no room for yet, oldest first.
     due: VecDeque<Due>,
@@ -537,6 +540,8 @@ struct Served {
     told: State,
     told_commands: Told,
     slash: Option<Slash>,
+    /// Stops the handoff that this client asked for last.
+    writing: CancellationToken,
     /// The session that what this client sends next was typed in, if not this one.
     typed_in: Option<SessionId>,
     giver: Arc<Giver>,
@@ -545,6 +550,52 @@ struct Served {
     sent_along: bool,
     /// What it knows of the session's pull requests, once it has read them.
     pulls_told: Option<AutoMergeStatus>,
+}
+
+/// What a client is to the session.
+enum Role {
+    /// It has not said yet.
+    Arriving { _counted: Counted },
+    /// A person's screen.
+    Surface {
+        screen: Screen,
+        /// What the session's commands have of its environment.
+        lends: Option<Presence>,
+    },
+    /// It only looks.
+    Preview { _counted: Counted },
+    /// A script, or a client that can only leave.
+    Apart,
+}
+
+impl Role {
+    fn screen(&self) -> Option<&Screen> {
+        match self {
+            Self::Surface { screen, .. } => Some(screen),
+            _ => None,
+        }
+    }
+
+    /// Whether [`Attendance::people`] has it.
+    fn is_counted(&self) -> bool {
+        matches!(self, Self::Arriving { .. } | Self::Surface { .. })
+    }
+
+    /// The client asks for something.
+    fn asks(&mut self) {
+        if let Self::Surface { screen, .. } = self {
+            screen.asks();
+        }
+    }
+
+    /// The client is gone, as `left`. What that means for the session is told by how a surface
+    /// went.
+    fn goes(&mut self, left: Left) -> Left {
+        match std::mem::replace(self, Self::Apart) {
+            Self::Surface { screen, .. } => screen.goes(left),
+            _ => left,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -578,14 +629,12 @@ impl Served {
             shared,
             out,
             files: Arc::default(),
+            paging: Paging::default(),
             turnstile: Arc::default(),
             agents_turnstiles: agents::Turnstiles::default(),
             greeting: Greeting::Awaited,
-            arriving: Some(arriving),
-            screen: None,
-            on_lost: None,
-            preview: None,
-            lends: None,
+            role: Role::Arriving { _counted: arriving },
+            draws_widgets: false,
             calls: FuturesUnordered::new(),
             due: VecDeque::new(),
             closing: false,
@@ -596,6 +645,7 @@ impl Served {
             told: State::default(),
             told_commands: Told::default(),
             slash: None,
+            writing: CancellationToken::new(),
             typed_in: None,
             giver: Arc::default(),
             browser: Arc::default(),
@@ -606,16 +656,7 @@ impl Served {
 
     async fn serve<R: AsyncRead + Unpin>(mut self, mut reader: Reader<R>) -> Left {
         match self.serve_until_stopped(&mut reader).await {
-            Stopped::Left(left) => {
-                let left = match (left, self.on_lost) {
-                    (Left::Lost, Some(OnLost::Detach)) => Left::Deliberately,
-                    _ => left,
-                };
-                if let Some(screen) = &mut self.screen {
-                    screen.left = left;
-                }
-                left
-            }
+            Stopped::Left(left) => self.role.goes(left),
             Stopped::Unreadable(error) => {
                 let code = match error {
                     WireError::NotJson(_) => PARSE_ERROR,
@@ -623,7 +664,7 @@ impl Served {
                 };
                 let error = RpcError::with_code(code, error.to_string());
                 self.out.push(Lane::Quick, encode_refusal(None, &error));
-                Left::Lost
+                self.role.goes(Left::Lost)
             }
         }
     }
@@ -832,9 +873,12 @@ impl Served {
         let state = (self.greeting == Greeting::Given && !follow).then(|| {
             let shared = &self.shared;
             shared.surfaces.catch_up(&shared.frontend, &shared.session);
-            let mut state = shared
-                .surfaces
-                .read(&*self.shared.session, &mut self.told_commands);
+            let screen = self.role.screen();
+            let looks = self.draws_widgets && screen.is_some_and(Screen::has_view);
+            let mut state =
+                shared
+                    .surfaces
+                    .read(&self.shared.session, &mut self.told_commands, looks);
             if let Some(activity) = &mut state.activity {
                 activity.phase = match activity.phase {
                     _ if over => Phase::Ended,
@@ -911,7 +955,10 @@ impl Served {
             answer,
             then,
         } = done;
-        let answer = answer.unwrap_or_else(|error| encode_refusal(Some(id), &error));
+        let answer = answer.unwrap_or_else(|error| {
+            let session = &self.shared.session;
+            encode_refusal(Some(id), &clean(error, |text| session.redact_text(text)))
+        });
         let lane = if ordered { Lane::Ordered } else { Lane::Quick };
         self.out.push(lane, answer);
         match then {
@@ -995,6 +1042,9 @@ impl Served {
             };
             return Some(refused(id, NOT_GREETED, problem));
         }
+        if self.greeting == Greeting::Given && method != Leave::METHOD {
+            self.role.asks();
+        }
         // Before anything of it is done: a call that has begun cannot be given back.
         let most = match method {
             Interrupt::METHOD | Stop::METHOD => CALLS_MOST + ENDING_CALLS_MOST,
@@ -1074,17 +1124,8 @@ impl Served {
                 self.run(id, params, |sent: SendInput| async move {
                     let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
-                    let mut input = files
-                        .input(sent.text, &sent.attachments)?
-                        .with_expand(sent.expand)
-                        .with_keyed(sent.keyed)
-                        .with_excerpts(sent.excerpts)
-                        .with_front(sent.front)
-                        .with_from(sent.from);
-                    input.typed = sent.typed;
-                    input.send_id = sent.send_id;
-                    input.terms = sent.terms.map(Box::new);
-                    input.beside = sent.beside;
+                    let attached = files.input(String::new(), &sent.attachments)?.attachments;
+                    let input = sent.message.into_input(attached);
                     let (session, remote) = shared.takes(turn, typed_in);
                     let turn = REMOTE.scope(remote, session.send(input)).await?;
                     shared.place.begun();
@@ -1096,15 +1137,8 @@ impl Served {
                 self.run(id, params, |sent: SteerInput| async move {
                     let _named = files.named(&sent.attachments);
                     let turn = shared.turn(turnstile).await;
-                    let mut input = files
-                        .input(sent.text, &sent.attachments)?
-                        .with_expand(sent.expand)
-                        .with_keyed(sent.keyed)
-                        .with_excerpts(sent.excerpts)
-                        .with_from(sent.from);
-                    input.typed = sent.typed;
-                    input.send_id = sent.send_id;
-                    input.beside = sent.beside;
+                    let attached = files.input(String::new(), &sent.attachments)?.attachments;
+                    let input = sent.message.into_input(attached);
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
@@ -1124,42 +1158,37 @@ impl Served {
                 // would be nowhere: it stays in the queue until the answer can go out.
                 out.below(UNREAD_MOST).await;
                 files.have_room()?;
-                let input = session.take_queued(&asked.queue_id).await?;
-                let attached = input.attachments;
+                let left = shared.ready().await;
+                let input = left.host.session.take_queued(&asked.queue_id).await?;
+                let (message, attached) = MessageBody::of(input);
                 let keep = move || attached.into_iter().map(|file| files.keep(file)).collect();
                 let kept = blocking(keep).await?;
-                Ok(Taken::new(input.text, kept)
-                    .with_expand(input.expand)
-                    .with_keyed(input.keyed)
-                    .with_excerpts(input.excerpts)
-                    .with_beside(input.beside))
+                Ok(Taken::of(message, kept))
             }),
             DropQueued::METHOD => self.run(id, params, |asked: DropQueued| async move {
-                session.drop_queued(&asked.queue_id).await?;
+                let left = shared.ready().await;
+                left.host.session.drop_queued(&asked.queue_id).await?;
                 Ok(EmptyResult::new())
             }),
             SendUnsent::METHOD => self.run(id, params, |asked: SendUnsent| async move {
-                let first = turnstile.lock_owned().await;
+                let (session, remote) = shared.takes(shared.turn(turnstile).await, None);
                 let turn = REMOTE
-                    .scope(
-                        Remote::new(first, None),
-                        session.send_unsent(&asked.queue_id),
-                    )
+                    .scope(remote, session.send_unsent(&asked.queue_id))
                     .await?;
                 shared.place.begun();
                 Ok(Sent::new(turn))
             }),
             RetryTurn::METHOD => self.run(id, params, |_: RetryTurn| async move {
-                let first = turnstile.lock_owned().await;
-                let turn = REMOTE
-                    .scope(Remote::new(first, None), session.retry_turn())
-                    .await?;
+                let (session, remote) = shared.takes(shared.turn(turnstile).await, None);
+                let turn = REMOTE.scope(remote, session.retry_turn()).await?;
                 shared.place.begun();
                 Ok(Sent::new(turn))
             }),
             SetBudget::METHOD => self.run(id, params, |set: SetBudget| async move {
                 let cost = set.cost_micros().map_err(Error::Invalid)?;
-                session.set_budget(cost).await.map(|()| EmptyResult::new())
+                let left = shared.ready().await;
+                left.host.session.set_budget(cost).await?;
+                Ok(EmptyResult::new())
             }),
             Attach::METHOD => self.run(
                 id,
@@ -1207,7 +1236,8 @@ impl Served {
             }),
             ForkTake::METHOD => self.run(id, params, |take: ForkTake| async move {
                 // Not in turn: a message before it can wait for the take to be over.
-                session.record_take(take).await?;
+                let left = shared.ready().await;
+                left.host.session.record_take(take).await?;
                 Ok(EmptyResult::new())
             }),
             Reload::METHOD => self.run(id, params, |_: Reload| async move {
@@ -1354,14 +1384,46 @@ impl Served {
                     .read_output(asked.seq, asked.offset, asked.limit)
                     .await
             }),
-            ReadBlob::METHOD => self.run(id, params, |asked: ReadBlob| async move {
-                let bytes = session.read_blob(&asked.blob).await?;
-                Ok(blob_part(&bytes, asked.offset))
-            }),
+            ReadBlob::METHOD => {
+                let paging = self.paging.clone();
+                self.run(id, params, |asked: ReadBlob| async move {
+                    let read = session.read_blob(&asked.blob);
+                    paging.part(&asked.blob, asked.offset, read).await
+                })
+            }
             ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
                 session.models(asked.refresh).await
             }),
+            WriteHandoff::METHOD => {
+                self.writing = CancellationToken::new();
+                let stopped = self.writing.clone();
+                self.run(id, params, |asked: WriteHandoff| async move {
+                    let written = session.handoff(&asked.next, &asked.to);
+                    let written = stopped.run_until_cancelled_owned(written).await;
+                    written.unwrap_or_else(|| {
+                        Err(Error::Invalid("the handoff was stopped".to_owned()))
+                    })
+                })
+            }
+            StopHandoff::METHOD => Some(answered::<StopHandoff>(
+                id,
+                parsed::<StopHandoff>(params).map(|_| {
+                    self.writing.cancel();
+                    EmptyResult::new()
+                }),
+            )),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
+            PressWidget::METHOD => self.run(id, params, |asked: PressWidget| async move {
+                let left = shared.ready().await;
+                let widgets = widgets(&left.host).ok_or_else(no_widgets)?;
+                let session = Arc::clone(&left.host.session);
+                widgets.press(session, &asked.widget, &asked.id).await
+            }),
+            ReadWidgetPage::METHOD => self.run(id, params, |asked: ReadWidgetPage| async move {
+                widgets(&shared)
+                    .ok_or_else(no_widgets)?
+                    .page(&*session, &asked.widget)
+            }),
             ReadAutoMerge::METHOD => {
                 let merges = merges(&self.shared);
                 let answer = parsed::<ReadAutoMerge>(params).map(|asked| (merges, asked));
@@ -1411,19 +1473,25 @@ impl Served {
             Leave::METHOD => {
                 // One that cannot be read says all the same that the client goes.
                 let leave = parsed::<Leave>(params).unwrap_or_default();
-                let left = move |answer: Result<()>| {
-                    let answer = answer.map(|()| EmptyResult::new());
+                let left = move |answer: Result<bool>| {
+                    // One that ended is told so before the connection closes.
+                    let then = match answer {
+                        Ok(false) => Then::Nothing,
+                        _ => Then::Finish,
+                    };
+                    let answer = answer.map(Departed::new);
                     Done {
-                        then: Then::Finish,
+                        then,
                         ..answered::<Leave>(id, answer.map_err(|error| RpcError::failed(&error)))
                     }
                 };
                 if !leave.end {
-                    return Some(left(Ok(())));
+                    return Some(left(Ok(true)));
                 }
-                self.go_on(Box::pin(
-                    async move { left(shared.end_unless_shared().await) },
-                ))
+                let counted = self.role.is_counted();
+                self.go_on(Box::pin(async move {
+                    left(shared.end_unless_shared(counted).await)
+                }))
             }
             Stop::METHOD => self.run(id, params, |_: Stop| async move {
                 shared.end().await?;
@@ -1475,43 +1543,33 @@ impl Served {
             }),
             SendInput::METHOD => self.run(id, params, |asked: ForAgent<SendInput>| {
                 let SendInput {
-                    text,
+                    message,
                     attachments,
-                    expand,
-                    excerpts,
-                    from,
-                    send_id,
-                    terms,
-                    beside,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty()
-                    && expand.is_empty()
-                    && excerpts.is_empty()
-                    && from.is_none()
-                    && send_id.is_none()
-                    && terms.is_none()
-                    && beside.is_empty();
-                agents::tell(shared, turnstile, agent, text, alone)
+                let (text, alone) = only_text(message);
+                agents::tell(
+                    shared,
+                    turnstile,
+                    agent,
+                    text,
+                    alone && attachments.is_empty(),
+                )
             }),
             SteerInput::METHOD => self.run(id, params, |asked: ForAgent<SteerInput>| {
                 let SteerInput {
-                    text,
+                    message,
                     attachments,
-                    expand,
-                    excerpts,
-                    from,
-                    send_id,
-                    beside,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty()
-                    && expand.is_empty()
-                    && excerpts.is_empty()
-                    && from.is_none()
-                    && send_id.is_none()
-                    && beside.is_empty();
-                agents::tell(shared, turnstile, agent, text, alone)
+                let (text, alone) = only_text(message);
+                agents::tell(
+                    shared,
+                    turnstile,
+                    agent,
+                    text,
+                    alone && attachments.is_empty(),
+                )
             }),
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {
                 agents::stop(shared, agent)
@@ -1538,16 +1596,22 @@ impl Served {
         } else {
             Greeting::Mismatched
         };
-        if greeting == Greeting::Given && hello.client == ClientKind::Surface {
-            self.screen = Some(self.shared.register.shows_surface());
-            self.lends = (self.shared.attached.get().zip(hello.env.clone()))
-                .map(|(attached, env)| attached.attach(env));
+        // The one before is let go of after that, so that it is counted all the time.
+        match hello.client {
+            _ if greeting != Greeting::Given => self.role = Role::Apart,
+            ClientKind::Surface => {
+                self.draws_widgets = hello.widgets;
+                self.role = Role::Surface {
+                    screen: self.shared.register.shows_surface(),
+                    lends: self.lends(hello.env.clone()),
+                };
+            }
+            ClientKind::Preview => {
+                let _counted = self.shared.register.previews();
+                self.role = Role::Preview { _counted };
+            }
+            _ => self.role = Role::Apart,
         }
-        if greeting == Greeting::Given && hello.client == ClientKind::Preview {
-            self.preview = Some(self.shared.register.previews());
-        }
-        // After that, so that it is counted as one or the other all the time.
-        self.arriving = None;
         let shared = Arc::clone(&self.shared);
         self.go_on(Box::pin(async move {
             let session = &shared.session;
@@ -1573,26 +1637,41 @@ impl Served {
         }))
     }
 
+    fn lends(&self, env: Option<SurfaceEnv>) -> Option<Presence> {
+        let (attached, env) = self.shared.attached.get().zip(env)?;
+        Some(attached.attach(env))
+    }
+
     /// Count the client as what it says it is now.
     fn present(&mut self, present: Present) -> EmptyResult {
-        self.on_lost = present.on_lost;
+        let register = &self.shared.register;
+        // What it was is let go of only once it is something else, so that it is counted all
+        // the time.
         if present.client == ClientKind::Surface {
-            let register = &self.shared.register;
-            let screen = self.screen.get_or_insert_with(|| register.shows_surface());
-            screen.is_in_view(present.in_view);
-            if self.lends.is_none() {
-                self.lends = (self.shared.attached.get().zip(present.env))
-                    .map(|(attached, env)| attached.attach(env));
+            if self.role.screen().is_none() {
+                self.role = Role::Surface {
+                    screen: register.shows_surface(),
+                    lends: None,
+                };
             }
-            self.preview = None;
+            let has_env = matches!(&self.role, Role::Surface { lends: Some(_), .. });
+            let env = present.env.filter(|_| !has_env);
+            let lent = self.lends(env);
+            if let Role::Surface { screen, lends } = &mut self.role {
+                screen.asks();
+                screen.says(present.in_view, present.on_lost);
+                *lends = lends.take().or(lent);
+            }
         } else {
-            // Before it is no surface any more, so that it is counted all the time.
-            self.preview =
-                (present.client == ClientKind::Preview).then(|| self.shared.register.previews());
-            if let Some(mut screen) = self.screen.take() {
-                screen.left = Left::Deliberately;
+            let role = match present.client {
+                ClientKind::Preview => Role::Preview {
+                    _counted: register.previews(),
+                },
+                _ => Role::Apart,
+            };
+            if let Role::Surface { screen, .. } = std::mem::replace(&mut self.role, role) {
+                screen.goes(Left::Deliberately);
             }
-            self.lends = None;
         }
         EmptyResult::new()
     }
@@ -1620,13 +1699,13 @@ impl Served {
         &mut self,
         id: u64,
         params: &RawValue,
-        work: impl FnOnce(Arc<dyn AutoMerge>, Arc<dyn SessionHandle>, C) -> F,
+        work: impl FnOnce(Arc<dyn AutoMerge>, Arc<dyn SessionHandle>, C) -> F + Send + 'static,
     ) -> Option<Done>
     where
         C: Call,
         F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
     {
-        self.with_plugin(id, params, merges(&self.shared), work)
+        self.with_plugin(id, params, merges, work)
     }
 
     /// Have the plugin that knows the background jobs do what is asked. Stopping one goes on when
@@ -1635,33 +1714,40 @@ impl Served {
         &mut self,
         id: u64,
         params: &RawValue,
-        work: impl FnOnce(Arc<dyn SessionJobs>, Arc<dyn SessionHandle>, C) -> F,
+        work: impl FnOnce(Arc<dyn SessionJobs>, Arc<dyn SessionHandle>, C) -> F + Send + 'static,
     ) -> Option<Done>
     where
         C: Call,
         F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
     {
-        self.with_plugin(id, params, jobs(&self.shared), work)
+        self.with_plugin(id, params, jobs, work)
     }
 
     fn with_plugin<P, C, F>(
         &mut self,
         id: u64,
         params: &RawValue,
-        plugin: std::result::Result<P, RpcError>,
-        work: impl FnOnce(P, Arc<dyn SessionHandle>, C) -> F,
+        plugin: fn(&Shared) -> std::result::Result<P, RpcError>,
+        work: impl FnOnce(P, Arc<dyn SessionHandle>, C) -> F + Send + 'static,
     ) -> Option<Done>
     where
+        P: Send + 'static,
         C: Call,
         F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
     {
-        match parsed::<C>(params).and_then(|asked| Ok((plugin?, asked))) {
-            Ok((plugin, asked)) => {
-                let work = work(plugin, Arc::clone(&self.shared.session), asked);
-                self.own::<C, F>(id, work)
-            }
-            Err(error) => Some(answered::<C>(id, Err(error))),
-        }
+        let asked = match parsed::<C>(params) {
+            Ok(asked) => asked,
+            Err(error) => return Some(answered::<C>(id, Err(error))),
+        };
+        let shared = Arc::clone(&self.shared);
+        self.own::<C, _>(id, async move {
+            let left = shared.ready().await;
+            let plugin = plugin(&left.host)?;
+            let session = Arc::clone(&left.host.session);
+            // What only reads keeps no session where it is.
+            let _held = C::FACTS.changes.then_some(left);
+            work(plugin, session, asked).await
+        })
     }
 
     /// Answer the call `id` with what `work` comes to in a task of its own.
@@ -1992,6 +2078,15 @@ fn merges(shared: &Shared) -> std::result::Result<Arc<dyn AutoMerge>, RpcError> 
     })
 }
 
+fn no_widgets() -> Error {
+    Error::Other("this session has no widgets".to_owned())
+}
+
+/// What runs the owner's widgets in the session.
+fn widgets(shared: &Shared) -> Option<Arc<dyn Widgets>> {
+    shared.frontend.surfaces()?.widgets(&shared.session)
+}
+
 /// What knows the session's background jobs.
 fn jobs(shared: &Shared) -> std::result::Result<Arc<dyn SessionJobs>, RpcError> {
     let surfaces = shared.frontend.surfaces();
@@ -2003,34 +2098,6 @@ fn jobs(shared: &Shared) -> std::result::Result<Arc<dyn SessionJobs>, RpcError> 
             "turn the jobs plugin on in the config",
         )
     })
-}
-
-/// Whether an answer keeps its place among the events and the state around it, because
-/// the call changes what they say. Any other goes ahead of what is long.
-fn keeps_place(method: &str) -> bool {
-    matches!(
-        method,
-        Hello::METHOD
-            | Open::METHOD
-            | ViewOpen::METHOD
-            | Place::METHOD
-            | SendInput::METHOD
-            | SteerInput::METHOD
-            | TakeQueued::METHOD
-            | DropQueued::METHOD
-            | SendUnsent::METHOD
-            | RetryTurn::METHOD
-            | RunShell::METHOD
-            | Set::METHOD
-            | SetBudget::METHOD
-            | Reload::METHOD
-            | Apply::METHOD
-            | GiveServers::METHOD
-            | RunSlash::METHOD
-            | Leave::METHOD
-            | ReadAutoMerge::METHOD
-            | ViewClose::METHOD
-    )
 }
 
 fn pulls_answered(id: u64, read: std::result::Result<AutoMergeStatus, RpcError>) -> Done {
@@ -2046,13 +2113,34 @@ fn cut_short(error: &tokio::task::JoinError) -> RpcError {
     RpcError::failed(&Error::Other(format!("it was cut short: {error}")))
 }
 
+/// The text of a message for an agent, and whether it asks for nothing that only a session
+/// can do. An agent takes no notice of the order, or of what was typed.
+fn only_text(message: MessageBody) -> (String, bool) {
+    let mut plain = MessageBody::new(message.text.clone());
+    plain.front = message.front;
+    plain.keyed.clone_from(&message.keyed);
+    plain.typed.clone_from(&message.typed);
+    let alone = message == plain;
+    (message.text, alone)
+}
+
 fn answered<C: Call>(id: u64, answer: std::result::Result<C::Reply, RpcError>) -> Done {
     Done {
         id,
-        ordered: keeps_place(C::METHOD),
+        ordered: C::FACTS.in_place,
         answer: answer.map(|reply| encode_reply(id, &reply)),
         then: Then::Nothing,
     }
+}
+
+/// `error` without what the session holds back: a client has nothing to tell that by.
+fn clean(mut error: RpcError, redact: impl Fn(&str) -> String) -> RpcError {
+    error.message = redact(&error.message);
+    if let Some(data) = &mut error.data {
+        data.message = redact(&data.message);
+        data.hint = data.hint.as_deref().map(redact);
+    }
+    error
 }
 
 fn refused(id: u64, code: i32, problem: impl Into<String>) -> Done {
@@ -2213,6 +2301,48 @@ impl Drop for NamedFiles<'_> {
         for id in self.ids {
             self.files.release(id);
         }
+    }
+}
+
+/// The file that a client is reading part by part, kept between the parts so that it is read
+/// and checked against its hash once, not once for each part.
+#[derive(Clone, Default)]
+struct Paging {
+    held: Arc<Mutex<PagedFile>>,
+}
+
+type PagedFile = Option<(BlobRef, Arc<Vec<u8>>)>;
+
+impl Paging {
+    /// The part of `blob` that starts at `offset`. `read` gives the whole file, and runs only
+    /// when it is not the one that is held.
+    async fn part(
+        &self,
+        blob: &BlobRef,
+        offset: u64,
+        read: impl Future<Output = Result<Vec<u8>>>,
+    ) -> Result<BlobPart> {
+        // A first part is read anew: whoever asks for one wants the file as it is now.
+        let held = self
+            .lock()
+            .as_ref()
+            .and_then(|(held, bytes)| (offset > 0 && held == blob).then(|| Arc::clone(bytes)));
+        let bytes = match held {
+            Some(bytes) => bytes,
+            None => Arc::new(read.await?),
+        };
+        let part = blob_part(&bytes, offset);
+        let mut kept = self.lock();
+        if part.next.is_some() {
+            *kept = Some((blob.clone(), bytes));
+        } else if kept.as_ref().is_some_and(|(held, _)| held == blob) {
+            *kept = None;
+        }
+        Ok(part)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, PagedFile> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

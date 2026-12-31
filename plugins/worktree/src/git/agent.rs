@@ -14,9 +14,10 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::AgentWorktree;
+use servo_agent_sdk::{AgentWorktree, WORKTREE_MARK};
 
 use super::guard::OFFLINE;
+use super::include::unchanged;
 use super::take::is_protected;
 use super::turns::Snapshot;
 use super::{
@@ -43,10 +44,6 @@ pub(super) const TAKEN: &str = "taken/";
 /// What the first line of a branch's reflog says when Servo made the branch.
 const MADE: &str = "servo: made for an agent";
 const MADE_FOR_FORK: &str = "servo: made for a fork";
-
-/// What a worktree is locked with while its files are being written or removed. What
-/// is missing from one is nobody's work.
-const MARK: &str = "servo is making or removing this worktree";
 
 /// What every git command run for an agent is told. Nothing here waits for a person,
 /// and nothing goes on by itself afterwards.
@@ -158,20 +155,24 @@ impl Repo {
             objects: Vec::new(),
         };
         // A hook can be named in the configuration too, where `core.hooksPath` does
-        // not reach it. git fails when there is none.
-        let named = repo
-            .git(&[
-                "config",
-                "-z",
-                "--name-only",
-                "--get-regexp",
-                r"^hook\..*\.command$",
-            ])
-            .unwrap_or_default();
-        for hook in named
+        // not reach it. git fails when nothing matches, so this asks for one that
+        // always does too.
+        let named = repo.git(&[
+            "-c",
+            "servo.asked=true",
+            "config",
+            "-z",
+            "--name-only",
+            "--get-regexp",
+            r"^(hook\..*\..*|servo\.asked)$",
+        ])?;
+        let hooks: BTreeSet<&str> = named
             .split('\0')
-            .filter_map(|key| key.strip_suffix(".command"))
-        {
+            .filter_map(|key| key.rsplit_once('.'))
+            .map(|(hook, _)| hook)
+            .filter(|hook| hook.starts_with("hook."))
+            .collect();
+        for hook in hooks {
             if hook.contains('=') {
                 return Err(Refusal::hinted(
                     format!("the git hook {hook} cannot be turned off for an agent"),
@@ -265,6 +266,7 @@ impl Repo {
     /// The command line of the same command, for a [`Sandbox`].
     pub(super) fn line(&self, args: &[&str]) -> String {
         let dir = self.dir.to_string_lossy();
+        let program = program(&self.dir);
         let objects: Vec<String> = match self.objects.as_slice() {
             [] => Vec::new(),
             objects => std::iter::once("env".to_owned())
@@ -278,7 +280,7 @@ impl Repo {
         objects
             .iter()
             .map(String::as_str)
-            .chain([program(), "-C", &dir])
+            .chain([program.as_str(), "-C", &dir])
             .chain(self.settings.iter().map(String::as_str))
             .chain(args.iter().copied())
             .map(quoted)
@@ -684,7 +686,7 @@ fn is_marked(path: &Path) -> bool {
     Checkout::detect(path)
         .filter(|checkout| checkout.root == path)
         .and_then(|checkout| read_small(&checkout.git_dir.join("locked")))
-        .is_some_and(|locked| locked.trim() == MARK)
+        .is_some_and(|locked| locked.trim() == WORKTREE_MARK)
 }
 
 fn count(number: usize, one: &str) -> String {
@@ -1323,7 +1325,7 @@ impl<'a> Tree<'a> {
             "--no-checkout",
             "--lock",
             "--reason",
-            MARK,
+            WORKTREE_MARK,
             "--",
             &place.to_string_lossy(),
             branch,
@@ -1451,7 +1453,7 @@ impl<'a> Tree<'a> {
         // A removal that is cut short must not look like files the agent deleted.
         if !is_marked(path) {
             self.repo
-                .git(&["worktree", "lock", "--reason", MARK, &at])?;
+                .git(&["worktree", "lock", "--reason", WORKTREE_MARK, &at])?;
         }
         // Forced, because the check git makes otherwise would run the repository's
         // filters out here. Twice, because it is locked.
@@ -1550,7 +1552,8 @@ impl<'a> Tree<'a> {
     /// whether it went. What the fork started from stays. `files` can read the worktree.
     ///
     /// It stays when anything in it is not what it started as, or is a file git ignores that
-    /// is not in a folder ignored as a whole, since the owner may have put it there.
+    /// is not in a folder ignored as a whole, since the owner may have put it there. So it does
+    /// for a changed copy of an ignored file, wherever that is.
     ///
     /// # Errors
     ///
@@ -1809,20 +1812,25 @@ fn uncommitted(
     Ok((changed, nested))
 }
 
-/// Whether the worktree at `path` has an ignored file in it that is not in a folder
-/// ignored as a whole. git lists such a folder by its name, with a slash.
+/// Whether the worktree at `path` has an ignored file in it that would be missed: one that is
+/// not in a folder ignored as a whole, or a [copy](super::include) that is not as it was made,
+/// wherever it is. git lists such a folder by its name, with a slash.
 fn has_ignored_file(path: &Path) -> Result<bool, Refusal> {
-    Ok(Repo::at(path)?
-        .git(&[
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-            "-z",
-        ])?
+    let Some(copies) = unchanged(path) else {
+        return Ok(true);
+    };
+    let listed = Repo::at(path)?.git(&[
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "-z",
+    ])?;
+    let mut files = listed
         .split_terminator('\0')
-        .any(|entry| !entry.ends_with('/')))
+        .filter(|entry| !entry.ends_with('/'));
+    Ok(files.any(|file| !copies.contains(file)))
 }
 
 /// The paths below `root` that have to be committed for a checkout to have `file`: its

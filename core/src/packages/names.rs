@@ -1,5 +1,7 @@
 //! What a package and its parts are called.
 
+use servo_agent_sdk::packages::plain_name;
+
 /// The most characters in a package's name, and in each part of a name below it.
 pub(crate) const NAME_MAX: usize = 64;
 
@@ -19,14 +21,14 @@ pub fn is_valid_name(name: &str) -> bool {
 /// `written` as a package's name, where another agent allows capitals, spaces, and
 /// underscores. `None` when nothing usable is left.
 pub(crate) fn package_name(written: &str) -> Option<String> {
-    let name = lowered(written, |c| c == '.');
+    let name = plain_name(written, ".");
     let name = name.trim_matches(['-', '.']).to_owned();
     is_valid_name(&name).then_some(name)
 }
 
 /// `written` as one part of a name after the package's.
 pub(crate) fn part_name(written: &str) -> Option<String> {
-    let name = lowered(written, |c| c == '.' || c == '_');
+    let name = plain_name(written, "._");
     let name = name.trim_matches(['-', '.']);
     (1..=NAME_MAX)
         .contains(&name.len())
@@ -36,23 +38,9 @@ pub(crate) fn part_name(written: &str) -> Option<String> {
 /// `written` as the part of an `mcp-` command, which takes only letters, digits, and
 /// hyphens.
 pub(crate) fn command_part(written: &str) -> Option<String> {
-    let name = lowered(written, |_| false);
+    let name = plain_name(written, "");
     let name = name.trim_matches('-');
     (!name.is_empty()).then(|| name.to_owned())
-}
-
-/// Lower case, with one hyphen for each run of characters that a name cannot have.
-fn lowered(written: &str, also: impl Fn(char) -> bool) -> String {
-    let mut name = String::with_capacity(written.len());
-    for c in written.trim().chars() {
-        let c = c.to_ascii_lowercase();
-        if c.is_ascii_lowercase() || c.is_ascii_digit() || also(c) {
-            name.push(c);
-        } else if !name.ends_with('-') {
-            name.push('-');
-        }
-    }
-    name
 }
 
 #[cfg(test)]

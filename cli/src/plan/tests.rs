@@ -170,6 +170,7 @@ fn only_a_session_that_was_opened_for_it_has_a_command_with_a_purpose() {
             read_only: None,
             automation: false,
             purpose: purpose.map(str::to_owned),
+            only_command: None,
         };
         role.commands(vec![offered.clone()], false).len()
     };
@@ -186,6 +187,25 @@ fn only_a_session_that_was_opened_for_it_has_a_command_with_a_purpose() {
 }
 
 #[test]
+fn a_session_with_one_command_has_no_other() {
+    let commands: [Arc<dyn Command>; 2] = [Arc::new(Reviews), Arc::new(Notifies)];
+    let offered = commands.map(|it| RegisteredCommand::from_command("core", 0, it.spec(), it));
+    let role = |only: &str| Role::Top {
+        owner: true,
+        run_as: None,
+        limited: false,
+        read_only: None,
+        automation: true,
+        purpose: None,
+        only_command: Some(only.to_owned()),
+    };
+    let has = |only: &str| names_of(&role(only).commands(offered.to_vec(), false));
+    assert_eq!(has("notify"), ["notify"]);
+    // One that it could not have otherwise is not there for it either.
+    assert!(has("reflect").is_empty());
+}
+
+#[test]
 fn only_a_session_that_an_automation_started_has_what_is_for_its_run() {
     let notifies: Arc<dyn Command> = Arc::new(Notifies);
     let offered = RegisteredCommand::from_command("core", 0, notifies.spec(), notifies);
@@ -196,6 +216,7 @@ fn only_a_session_that_an_automation_started_has_what_is_for_its_run() {
         read_only: None,
         automation,
         purpose: None,
+        only_command: None,
     };
     assert_eq!(top(true).commands(vec![offered.clone()], false).len(), 1);
     assert!(top(false).commands(vec![offered.clone()], false).is_empty());

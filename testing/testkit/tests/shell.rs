@@ -51,6 +51,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         depth: 0,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),
@@ -637,6 +638,7 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
             left_behind: reconciled.reaped,
             unsettled: !reconciled.failed.is_empty(),
             descendants: Vec::new(),
+            background: None,
         },
     );
     let rig = Rig::drive(resumed, wired, Arc::clone(&sink), provider, dir);

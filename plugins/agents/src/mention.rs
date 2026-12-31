@@ -6,11 +6,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, Completion, CompletionKind, Completions, NameNote, NameSource, NamedLine, Reference,
-    Result, SessionOps,
+    Result, SessionOps, agent_note_line,
 };
 
 use crate::command::listed;
 use crate::pages;
+use crate::render::{self, program_description};
 use crate::start::Agents;
 
 /// What stands above the agents a message names, for the model that reads it.
@@ -55,7 +56,7 @@ impl NameSource for Mentions {
 
     fn holds(&self, name: &str, quoted: bool) -> bool {
         // A path is always a file's, so a file stays in reach when an agent has its name.
-        !quoted && !name.contains(['/', '.']) && self.agents.catalog.find(name).is_some()
+        !quoted && !name.contains(['/', '.']) && self.agents.has(name)
     }
 
     async fn complete(&self, typed: &str) -> Completions {
@@ -67,7 +68,14 @@ impl NameSource for Mentions {
                 Completion::new(&definition.name, &definition.description)
                     .with_kind(Some(CompletionKind::Agent))
             });
-        Completions::new(rows.collect::<Vec<_>>())
+        let programs = self.agents.programs.iter();
+        let programs = programs
+            .filter(|program| program.name.as_str().starts_with(typed))
+            .map(|program| {
+                Completion::new(program.name.as_str(), program_description(program.name))
+                    .with_kind(Some(CompletionKind::Agent))
+            });
+        Completions::new(rows.chain(programs).collect::<Vec<_>>())
     }
 
     async fn resolve(&self, _: &str) -> Result<Option<Reference>> {
@@ -104,7 +112,8 @@ impl NameSource for Mentions {
                     format!("{wanted}Start a new one with: agent start --agent {name} \"<task>\"")
                 }
             };
-            note.push_str(&format!("\n- @{name}: {running}. {start}"));
+            note.push('\n');
+            note.push_str(&agent_note_line(name, &format!("{running}. {start}")));
         }
         Some(NameNote::new(note).with_manual(manual()))
     }
@@ -125,7 +134,7 @@ fn names(line: &NamedLine) -> Vec<(&str, usize)> {
 /// The agents `session` itself started from the definition `name` that have not ended.
 async fn working(session: &dyn SessionOps, name: &str) -> Result<Vec<AgentInfo>> {
     let mut agents = listed(session, false).await?;
-    agents.retain(|info| info.state.is_live() && info.definition.as_deref() == Some(name));
+    agents.retain(|info| info.state.is_live() && render::definition(info) == Some(name));
     Ok(agents)
 }
 

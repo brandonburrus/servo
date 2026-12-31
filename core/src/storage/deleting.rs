@@ -11,14 +11,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use nix::errno::Errno;
-use nix::fcntl::{Flock, FlockArg};
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{AgentWorktree, ContentPart, EventPayload, SessionId};
 
 use super::record::Record;
 use super::{TrimRefusal, space, whole};
-use crate::durable::{self, sync_dir};
+use crate::durable::{self, FileLock, sync_dir};
 use crate::search::{joined, typed_in};
 use crate::store::{
     SessionStore, StoreError, ensure_private_dir, last_activity, read_private, remove_tree,
@@ -115,7 +113,13 @@ impl Contents {
                     self.worktrees.push(held);
                 }
             }
-            EventPayload::UserMessage { content, typed, .. } if own => {
+            EventPayload::UserMessage {
+                content,
+                typed,
+                drafted,
+                ..
+            } if own => {
+                let typed = typed.filter(|_| !drafted);
                 self.messages += 1;
                 let whole = joined(content.iter().filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),
@@ -202,7 +206,7 @@ impl Going {
 pub struct Deleting<'a> {
     store: &'a SessionStore,
     folder: PathBuf,
-    _lock: Flock<fs::File>,
+    _lock: FileLock,
 }
 
 impl<'a> Deleting<'a> {
@@ -250,14 +254,14 @@ impl<'a> Deleting<'a> {
             return Ok(None);
         }
         let file = Self::open(&folder).map_err(failed)?;
-        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+        match durable::lock_exclusive(file, Duration::ZERO) {
             Ok(lock) => Ok(Some(Self {
                 store,
                 folder,
                 _lock: lock,
             })),
-            Err((_, Errno::EWOULDBLOCK)) => Ok(None),
-            Err((_, error)) => Err(failed(error.into())),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(None),
+            Err(error) => Err(failed(error)),
         }
     }
 

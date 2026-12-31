@@ -322,6 +322,25 @@ fn a_session_goes_on_as_the_one_its_host_names() {
     );
 }
 
+/// The app starts one beside the session by itself, and says why when it cannot.
+#[tokio::test]
+async fn a_session_that_a_command_starts_beside_its_own_is_not_the_pages_to_open() {
+    let root = tempfile::tempdir().expect("a folder");
+    let app = app(root.path());
+    let mut other = Other::greeting(&app).await;
+    let mut far = hosted(&app).await;
+    let aside = json!({"type": "aside", "task": "fix it",
+        "session": {"cwd": root.path().join("nowhere"), "only_command": "mcp-jira"}});
+    far.ask(4, "ui.switch", aside).await;
+    let answer = far.next().await.expect("an answer");
+    assert_eq!(answer["id"], 4, "{answer}");
+    assert!(answer["error"]["message"].is_string(), "{answer}");
+    // The next thing that the page hears is about something else.
+    far.ask(5, "ui.ask", json!({"question": "Which?"})).await;
+    let heard = other.hears().await.expect("it is asked");
+    assert_eq!(heard["method"], "session.ui.ask", "{heard}");
+}
+
 #[tokio::test]
 async fn a_host_hears_whether_the_owner_is_there() {
     let root = tempfile::tempdir().expect("a folder");
@@ -377,4 +396,61 @@ fn the_session_that_took_the_place_of_another_hears_it_too() {
             assert_eq!(heard["params"]["in_view"], false, "{heard}");
         },
     );
+}
+
+/// `servo web` has an app for each page, and goes on without them.
+#[tokio::test]
+async fn nothing_goes_on_for_a_page_that_is_gone() {
+    let root = tempfile::tempdir().expect("a folder");
+    let app = app_at(root.path(), At::Page);
+    let mut other = Other::greeting(&app).await;
+    let mut far = hosted(&app).await;
+    for method in ["sessions.watch", "workspaces.list"] {
+        let answer = other.call(method, json!({})).await;
+        assert!(answer["result"].is_object(), "{answer}");
+    }
+    other.call("sessions.tell", json!({"on": true})).await;
+    let home = root.path().join("home/.servo");
+    assert!(Teller::is_there(&home));
+
+    drop(other);
+    let leave = far.hears("leave").await;
+    far.answer(&leave, json!({})).await;
+    assert_eq!(far.next().await, None, "the connection ends");
+    let kept = Arc::downgrade(&app);
+    drop(app);
+    let patience = std::time::Instant::now() + SOON;
+    while kept.strong_count() > 0 {
+        assert!(std::time::Instant::now() < patience, "something goes on");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!Teller::is_there(&home));
+}
+
+/// Its process can go on for a moment, and the host decides what a lost terminal means.
+#[tokio::test]
+async fn an_app_that_is_lost_hangs_up_without_a_word() {
+    let root = tempfile::tempdir().expect("a folder");
+    let app = app(root.path());
+    let other = Other::greeting(&app).await;
+    let mut far = hosted(&app).await;
+    drop(other);
+    assert_eq!(far.next().await, None, "it says nothing");
+}
+
+#[tokio::test]
+async fn a_session_that_opens_after_the_app_went_is_let_go() {
+    let root = tempfile::tempdir().expect("a folder");
+    for (at, says) in [(At::Page, true), (At::Process, false)] {
+        let app = app_at(root.path(), at);
+        let other = Other::greeting(&app).await;
+        drop(other);
+        app.over.cancelled().await;
+        let mut far = hosted(&app).await;
+        if says {
+            far.hears("leave").await;
+        }
+        assert_eq!(far.next().await, None, "the connection ends");
+        assert!(app.open().links.is_empty());
+    }
 }

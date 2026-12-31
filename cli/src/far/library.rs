@@ -1,7 +1,7 @@
 //! Every session of the other machine, for the terminal's list of them, `/usage`, and `/storage`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -15,9 +15,9 @@ use servo_agent_sdk::protocol::rpc::{
     WatchSessions, Which,
 };
 use servo_agent_sdk::{
-    AttentionKind, Deleted, Deletion, Ended, ExportRequest, FoundSession, HistoryPage, Input,
-    Listing, Preview, Result, RunningSession, RunningState, SearchItem, SearchStream,
-    SessionControl as _, SessionDriver as _, SessionId, SessionLibrary, SessionQuery,
+    AttentionKind, Deleted, Deletion, Ended, Error, ExportRequest, FoundSession, HistoryPage,
+    Input, Listing, NewSession, Preview, Result, RunningSession, RunningState, SearchItem,
+    SearchStream, SessionControl as _, SessionDriver as _, SessionId, SessionLibrary, SessionQuery,
     SessionRef as _, StorageAdmin, StorageReport, StoredList, TrimReport, TrimRequest, UsageNews,
     UsageQuery, UsageStream,
 };
@@ -102,19 +102,14 @@ impl SessionLibrary for Far {
 
     async fn archive(&self, id: &SessionId, archived: bool) -> Result<bool> {
         let archive = ArchiveSession::new(id.clone(), archived);
-        self.link().call(&archive).await.map(|_| true)
+        Ok(self.link().call(&archive).await?.changed)
     }
 
-    /// The file is on the other machine, where no path of this one says anything.
+    /// The file is on the other machine, which puts a name in its own exports.
     async fn export(&self, id: &SessionId, request: ExportRequest) -> Result<PathBuf> {
-        // A name is that of a file beside what the session on screen works on.
-        let folder = self.folder();
-        let file = request
-            .file
-            .map(|file| folder.unwrap_or_default().join(file));
         let export = ExportSession::new(id.clone(), request.format)
             .with_thinking(request.thinking)
-            .with_out(file);
+            .with_out(request.file);
         Ok(self.link().call(&export).await?.path)
     }
 
@@ -180,9 +175,17 @@ impl SessionLibrary for Far {
         self.link().call(&around).await
     }
 
-    async fn start(&self, cwd: &Path, task: &str) -> Result<SessionId> {
-        let new = Which::New(StartSession::new(cwd.to_path_buf()));
-        let mut session = self.look_at(new).await?;
+    async fn start(&self, new: NewSession, task: &str) -> Result<SessionId> {
+        if new.only_command.is_some() {
+            // A Servo there that does not know of this would leave the limit out.
+            let why = "a session with one command starts only on its own machine";
+            return Err(Error::Invalid(why.to_owned()));
+        }
+        let start = StartSession::new(new.cwd.unwrap_or_default())
+            .with_worktree(new.worktree)
+            .with_purpose(new.purpose)
+            .with_read_only(new.read_only);
+        let mut session = self.look_at(Which::New(start)).await?;
         // It may get a worktree of its own, and then goes on there as another.
         if let Some(moved) = session.place().await?.moved {
             session = self.look_at(Which::Id(moved.session_id)).await?;
@@ -206,7 +209,7 @@ impl StorageAdmin for Far {
 
     async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool> {
         let keep = KeepSession::new(session.clone(), kept);
-        self.link().call(&keep).await.map(|_| true)
+        Ok(self.link().call(&keep).await?.changed)
     }
 }
 

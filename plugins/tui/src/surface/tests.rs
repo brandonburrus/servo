@@ -236,6 +236,7 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "new",
             "sessions",
             "fork",
+            "handoff",
             "rename",
             "copy",
             "model",
@@ -251,6 +252,7 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "theme",
             "keybinds",
             "config",
+            "import",
             "update",
             "changelog",
             "reload",
@@ -435,10 +437,6 @@ impl Sessions for NoSessions {
 
     async fn list(&self, _filter: servo_agent_sdk::ListFilter) -> Result<servo_agent_sdk::Listing> {
         Ok(servo_agent_sdk::Listing::default())
-    }
-
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn close(

@@ -34,7 +34,7 @@ pub(super) struct Services {
     /// What is sent once the command is over, each with the line that is shown for it.
     submitted: Mutex<Vec<(String, Option<String>)>>,
     /// What the command has for the person to go on typing, sent like those.
-    fill: Mutex<Option<String>>,
+    fill: Mutex<Option<FillPrompt>>,
     /// Whether the command said that it did what was asked of it.
     done: AtomicBool,
 }
@@ -81,7 +81,7 @@ impl Services {
                 .tell(&SubmitParams::new(self.link.session(), text).with_line(line));
         }
         if let Some(text) = lock(&self.fill).take() {
-            self.link.tell(&FillPrompt::new(text));
+            self.link.tell(&text);
         }
     }
 }
@@ -218,8 +218,13 @@ impl FrontendServices for Services {
     }
 
     /// Whether the field is free is the client's to say, once it has the text.
+    fn paste_prompt(&self, text: &str) -> Result<()> {
+        *lock(&self.fill) = Some(FillPrompt::new(text).with_pasted(true));
+        Ok(())
+    }
+
     fn fill_prompt(&self, text: &str) -> Result<()> {
-        *lock(&self.fill) = Some(text.to_owned());
+        *lock(&self.fill) = Some(FillPrompt::new(text));
         Ok(())
     }
 
@@ -232,10 +237,11 @@ impl FrontendServices for Services {
         let link = Arc::clone(&self.link);
         let work = tokio::spawn(async move {
             let said = AssertUnwindSafe(reply).catch_unwind().await;
+            let said =
+                said.unwrap_or_else(|_| Err(Error::Other("the command behind it panicked".into())));
             let aside = match said {
-                Ok(Ok(text)) => aside.with_text(Some(text)),
-                Ok(Err(error)) => aside.with_error(Some(error.to_string())),
-                Err(_) => aside.with_error(Some("the command behind it panicked".to_owned())),
+                Ok(text) => aside.with_text(Some(text)),
+                Err(error) => aside.with_error(Some(error.envelope())),
             };
             link.tell(&aside);
         });

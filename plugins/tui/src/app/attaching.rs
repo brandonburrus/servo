@@ -8,7 +8,7 @@
 
 use servo_agent_sdk::{Attachment, Warning};
 
-use super::modal::Shown;
+use super::modal::Aside;
 use super::{Action, App, Front};
 use crate::attach::{Paths, Read, over_the_line, without_room};
 use crate::input::{Input, ReadId};
@@ -107,10 +107,8 @@ impl App {
     /// Every field that a line of the person's can be in: the one on screen, and those that
     /// an ask or an open message took the place of.
     fn fields(&mut self) -> impl Iterator<Item = &mut Input> {
-        let beneath = match self.modal.as_mut().map(|up| &mut up.shown) {
-            Some(Shown::Ask { aside, .. }) => Some(aside.field()),
-            _ => None,
-        };
+        let beneath = self.modal.as_mut().and_then(|up| up.shown.aside());
+        let beneath = beneath.map(Aside::field);
         let draft = self.editing.as_mut().map(|editing| editing.aside.field());
         std::iter::once(&mut self.input).chain(beneath).chain(draft)
     }

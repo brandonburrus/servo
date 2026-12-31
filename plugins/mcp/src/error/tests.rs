@@ -58,3 +58,36 @@ fn converting_to_an_sdk_error_keeps_the_problem() {
     let error: servo_agent_sdk::Error = McpError::config("bad", "fix it").into();
     assert!(error.to_string().contains("bad"));
 }
+
+#[test]
+fn an_error_says_in_a_session_what_works_there() {
+    let errors = [
+        McpError::connect("a", "no answer"),
+        McpError::disabled("a", "user"),
+        McpError::needs_login("a"),
+        McpError::needs_approval("a"),
+        McpError::missing_secret("a", "key"),
+        McpError::no_secret_store("a", "key"),
+        McpError::request("a", "no"),
+    ];
+    for error in errors {
+        let hint = error.session_hint();
+        assert!(!hint.contains("servo mcp"), "{hint}");
+        assert!(!hint.contains("/mcp enable"), "{hint}");
+    }
+    let login = McpError::needs_login("a");
+    assert_eq!(login.session_hint(), "run /mcp login a");
+}
+
+#[test]
+fn what_a_server_wrote_is_told_apart_from_the_reason() {
+    let error = McpError::request("db", "it took too long");
+    assert_eq!(error.clone().with_wrote(None, false), error);
+    let error = error.with_wrote(Some("no\nroute".to_owned()), false);
+    assert_eq!(error.reason(), "mcp server db: it took too long");
+    assert_eq!(error.wrote(), Some("no\nroute"));
+    assert_eq!(
+        error.problem(),
+        "mcp server db: it took too long. The server wrote:\nno\nroute"
+    );
+}

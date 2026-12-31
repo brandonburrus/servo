@@ -131,10 +131,6 @@ impl Sessions for NoManager {
         Ok(servo_agent_sdk::Listing::default())
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
@@ -273,10 +269,6 @@ impl Sessions for Manager {
         Ok(servo_agent_sdk::Listing::default()
             .with_entries(listing.entries.clone())
             .with_warnings(listing.warnings.clone()))
-    }
-
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn fork(&self, _opts: servo_agent_sdk::ForkOpts) -> Result<servo_agent_sdk::Forked> {
@@ -1318,6 +1310,7 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
             "new",
             "sessions",
             "fork",
+            "handoff",
             "rename",
             "copy",
             "diff",
@@ -1333,6 +1326,7 @@ fn help_completes_the_commands_of_both_plugins_as_one_list() {
             "theme",
             "keybinds",
             "config",
+            "import",
             "update",
             "changelog",
             "reload",
@@ -1515,10 +1509,6 @@ impl Sessions for ThemeManager {
 
     async fn list(&self, _: ListFilter) -> Result<servo_agent_sdk::Listing> {
         Ok(servo_agent_sdk::Listing::default())
-    }
-
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {

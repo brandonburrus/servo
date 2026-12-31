@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Automations
 
-**Status**: Approved by the owner on 2026-12-24, with changes on 2026-12-26 and 2026-12-28; the first of three parts is [built](#what-is-built) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, with changes on 2026-12-26 and 2026-12-28, and [built](#what-is-built) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F100`) · **Decisions**: [ADR-0083](../adr/0083-automations-run-from-a-small-service.md), [ADR-0104](../adr/0104-an-automation-can-use-auto.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 An automation starts work without the owner: every morning, when CI breaks, or when a script the
@@ -300,7 +300,8 @@ not start.
   run that waits keeps its share.
 - **Midnight does not free that share.** What a run spends counts for the day on which it is spent. What the
   runs that have not ended may still spend is set aside from the new day before any other starts, for
-  the automation and for all of them. `day_runs` counts a run on the day it started.
+  the automation and for all of them. `day_runs` counts a run on the day it started,
+  and not one whose session could not be started.
 - **One run at a time** for each automation. Others wait in line, at most 10, and the oldest goes
   when an eleventh comes, which its log says. A run that waits for the owner does not hold up the
   line. At most 5 can wait like that, and until one ends no other starts.
@@ -398,12 +399,21 @@ Mac, and a systemd user unit on Linux. Both run only while the owner is logged i
 - **It holds nothing that would be lost.** A run is a session with its own host, started as `servo
   run --detach` does. When the service stops, they go on, and only new runs wait. The line is on
   disk. An item counts as seen only once it is in the log of a session, or was turned away.
-- **After sleep or a restart** it looks at what was missed. Each automation with `missed: once` runs
+- **It decides about an automation as it is at that moment.** Before each start it reads again, under the
+  lock, whether the owner turned it off or changed it.
+- **A run that cannot be looked at is not over.** It stays until it can be read, and failed when its
+  session is gone, or no longer works and could not be read for a day. A session that was started and is
+  not known by its ID is looked for among the sessions for 10 minutes.
+- **After sleep or a restart** it looks at what was missed. A time counts as missed only when it was due
+  before the service was awake, not when a busy moment made it a little late. Each automation with `missed: once` runs
   once, however many times passed. A run that a restart cut off is reported, and is not repeated.
 - **It has the owner's environment**, read from their login shell when it starts, as the [Mac
   app](mac-app.md#carrying-servo) does, for the sessions it starts. A provider key in it is used by
-  those and never by the service or a check. A dispatch question is asked by a process of its own
-  that then ends.
+  those and never by the service or a check. A shell that gives none within 10 seconds is asked again, after
+  1 minute and then ever less often, up to once an hour, and the service's log says once that `PATH` and
+  the keys are missing. A dispatch question is asked by a process of its own that then ends.
+- **Its program is one that no command can write.** `enable` refuses a `servo` in a trusted project, in the
+  Servo home, or in the temporary folder, since the service runs outside the sandbox.
 - **It is one small process that waits.** It looks every 5 seconds, and leaves the work to a process of its
   own that ends with it, so nothing that a session needs stays in memory.
 - **One at a time.** A lock makes a second one end. `servo doctor` says whether it runs, and
@@ -495,8 +505,9 @@ outside. A message with terms is refused as `busy` while anything is at work. Th
   `checks/<name>/tmp/`.
 - **`state.json`** in the same folder has what was approved, with the text of each script, the line, when runs worked, their
   commits and the tries for each branch, and the day's totals. Only one process writes it, under a lock in
-  [`locks`](executors.md). When it is missing or cannot be
-  read, every automation is off until the owner turns it on again.
+  [`locks`](executors.md). When it is missing or damaged,
+  every automation is off until the owner turns it on again. One that a later version of Servo wrote is
+  left as it is, and nothing starts until that version runs again.
 
 ## Security
 

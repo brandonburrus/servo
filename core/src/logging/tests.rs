@@ -652,6 +652,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
     let user = EventPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_0"),
         content: vec![ContentPart::Text {
             text: "private prompt".to_owned(),
@@ -747,6 +748,7 @@ fn session_event_never_records_cwd_or_prompt_blobs() {
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         },
@@ -785,6 +787,7 @@ fn reasoning_events_record_the_effort_they_use() {
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         },
@@ -1080,16 +1083,16 @@ fn failed_initialization_reports_one_shutdown_warning_for_the_process() {
     let session_a = SessionId::from("ses_a");
     let session_b = SessionId::from("ses_b");
     let handle = log.session(LogLevel::Info, true, Vec::new());
-    assert!(handle.claim_warning(&session_a));
-    assert!(!handle.claim_warning(&session_b));
+    assert!(handle.warning().claim(&session_a));
+    assert!(!handle.warning().claim(&session_b));
     assert_eq!(
         log.take_shutdown_warning(),
         None,
         "a claimed warning must not also print at shutdown"
     );
-    handle.consume_warning(&session_a);
+    handle.warning().settle(&session_a, true);
     assert_eq!(log.take_shutdown_warning(), None);
-    assert!(!handle.claim_warning(&session_b));
+    assert!(!handle.warning().claim(&session_b));
 }
 
 #[test]
@@ -1307,7 +1310,8 @@ fn tool_call_arguments_are_redacted_before_json_encoding() {
         format!("tool-{secret}"),
         format!("not-json {{\"value\": \"{secret}\""),
     );
-    let encoded = sanitize_tool_calls(&[valid, malformed], &redactions).expect("encoded");
+    let calls = FieldValue::ToolCalls(vec![valid, malformed]);
+    let encoded = calls.json(&redactions).expect("encoded");
     assert!(!encoded.contains("secret"), "{encoded}");
     assert!(!encoded.contains("quote\\\""), "{encoded}");
     let parsed: serde_json::Value = serde_json::from_str(&encoded).expect("valid json");
@@ -1827,17 +1831,17 @@ fn a_log_that_cannot_be_written_warns_exactly_one_session() {
     let (_dir, _log, handle) = broken_log();
     let (first, second) = (SessionId::from("s-1"), SessionId::from("s-2"));
 
-    assert!(handle.claim_warning(&first));
-    assert!(!handle.claim_warning(&second), "one session owns it");
-    handle.release_warning(&second);
+    assert!(handle.warning().claim(&first));
+    assert!(!handle.warning().claim(&second), "one session owns it");
+    handle.warning().settle(&second, false);
     assert!(
-        !handle.claim_warning(&second),
+        !handle.warning().claim(&second),
         "only the user can release it"
     );
-    handle.release_warning(&first);
-    assert!(handle.claim_warning(&second), "released, so it moves on");
-    handle.consume_warning(&second);
-    assert!(!handle.claim_warning(&first), "it has been shown");
+    handle.warning().settle(&first, false);
+    assert!(handle.warning().claim(&second), "released, so it moves on");
+    handle.warning().settle(&second, true);
+    assert!(!handle.warning().claim(&first), "it has been shown");
 }
 
 #[test]
@@ -1846,14 +1850,14 @@ fn a_warning_no_session_showed_is_handed_to_shutdown_once() {
 
     assert!(log.take_shutdown_warning().is_some());
     assert!(log.take_shutdown_warning().is_none());
-    assert!(!handle.claim_warning(&session()));
+    assert!(!handle.warning().claim(&session()));
 }
 
 #[test]
 fn a_claimed_warning_is_not_repeated_at_shutdown() {
     let (_dir, log, handle) = broken_log();
 
-    assert!(handle.claim_warning(&session()));
+    assert!(handle.warning().claim(&session()));
 
     assert!(log.take_shutdown_warning().is_none());
 }
@@ -1864,7 +1868,7 @@ fn a_healthy_log_has_no_warning_to_claim() {
     handle.observe(&session(), &warning("fine"));
     log.flush();
 
-    assert!(!handle.claim_warning(&session()));
+    assert!(!handle.warning().claim(&session()));
     assert!(log.take_shutdown_warning().is_none());
     assert!(format!("{log:?}").contains("logs_dir"));
 }

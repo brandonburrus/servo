@@ -132,7 +132,7 @@ fn there(folder: &Path, local: Option<&Path>, home: Option<&Path>) -> PathBuf {
 }
 
 fn unread(error: &servo_agent_sdk::Error) -> Fail {
-    Fail::read(&error.to_string(), "run servo session ls there").exiting(1)
+    Fail::of(error, "run servo session ls there").exiting(1)
 }
 
 /// The page of the sessions there that comes after `after`, or an error to end with.

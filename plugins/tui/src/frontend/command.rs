@@ -15,7 +15,6 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use futures::FutureExt;
-use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{FrontendServices, Placed, Result, SessionHandle};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
@@ -24,24 +23,35 @@ use tokio::time::Instant;
 use super::attaching::{Named, READING};
 use super::placing::{Next, OPENING, Outgoing, PLACING};
 use super::{
-    Attended, CLOSING, NOTICE, Unclosed, apply_presentation, asked, panicked, refresh_branch,
-    refresh_reasoning, route,
+    Attended, CLOSING, NOTICE, SETTLE, Unclosed, apply_presentation, asked, panicked,
+    refresh_branch, refresh_reasoning, route,
 };
 use crate::app::{App, Block, Compactor};
 use crate::calls::{Came, Kind};
 use crate::commands;
-use crate::held::{Ahead, Ending, Work};
+use crate::held::{Ahead, Ending, Line, Work};
 use crate::leaving::Parting;
 use crate::mention::Mention;
-use crate::opening::see_out;
+use crate::opening::{Again, see_out};
 use crate::seen::{self, Seen};
-use crate::surface::Shared;
+use crate::surface::{Filled, Shared};
 
 /// The commands that have the session read its config again.
 const READ_THE_CONFIG: [&str; 3] = ["reload", "config", "plugin"];
 
+/// Names one job, so that what it comes to is not taken for what another did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct JobId(u64);
+
+impl JobId {
+    fn next(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
+
 /// The command that is at work, or what takes the place of one.
 pub(super) struct Running {
+    id: JobId,
     job: Job,
     since: Instant,
     /// Tells it to stop: the person cancelled it, or left.
@@ -164,6 +174,13 @@ impl Running {
         ) && self.stop.is_some()
     }
 
+    /// Take in what the job `id` came to, which is no other than this one's.
+    pub(super) fn came_to(&mut self, id: JobId, ran: Ran) {
+        if self.id == id {
+            self.ran = Some(ran);
+        }
+    }
+
     /// Whether it came to something that has not been acted on.
     pub(super) fn is_over(&self) -> bool {
         self.ran.is_some()
@@ -179,7 +196,16 @@ impl Running {
 
 impl Attended<'_> {
     /// Run the command a `/name` line names.
+    ///
+    /// One goes on at a time, so a line that comes while another is at work waits for it.
     pub(super) fn run_slash(&mut self, line: String) {
+        if let Some(running) = &self.running {
+            let mut app = self.shared.app();
+            app.waiting.bar(running.ahead());
+            app.waiting.push(Line::plain(line));
+            self.dirty = true;
+            return;
+        }
         echo(&self.shared, &line);
         self.run_named(line);
     }
@@ -187,6 +213,10 @@ impl Attended<'_> {
     /// Show `what` in `/inspect`, over the screen that asked for it. The person typed no
     /// line for that, so none is shown or kept to recall.
     pub(super) fn run_inspect(&mut self, what: &str) {
+        // The screens say so themselves.
+        if self.running.is_some() {
+            return;
+        }
         self.shared.app().begin_command(None);
         self.run_named(format!("/inspect {what}"));
     }
@@ -194,6 +224,15 @@ impl Attended<'_> {
     fn run_named(&mut self, line: String) {
         self.dirty = true;
         let (name, args) = route(&line);
+        // Ahead of every case below, for it holds for each command there is.
+        let docs = self.shared.slash_docs();
+        if let Some(path) = commands::help_path(&docs, &name, args) {
+            let page = commands::help_page(&docs, &path);
+            let mut app = self.shared.app();
+            app.said(&page);
+            app.ended(Work::Command, Ending::Done);
+            return;
+        }
         // The agents of a session are its own, with or without the plugin that starts
         // them, so the screen that shows them does not wait on its command.
         if name == commands::AGENTS && args.is_empty() {
@@ -259,14 +298,6 @@ impl Attended<'_> {
             return;
         };
         let doing = command.activity().of(args);
-        let docs = self.shared.slash_docs();
-        if let Some(path) = commands::help_path(&docs, &name, args) {
-            let page = commands::help_page(&docs, &path);
-            let mut app = self.shared.app();
-            app.said(&page);
-            app.ended(Work::Command, Ending::Done);
-            return;
-        }
         if commands::SESSIONS.contains(&&*name)
             && self.shared.library().is_some()
             && let Some(act) = commands::stored::Act::of(args)
@@ -302,13 +333,13 @@ impl Attended<'_> {
         if name == commands::KEYBINDS {
             self.begins(Job::command(line, name, doing, false), None);
             let shared = Arc::clone(&self.shared);
-            self.call(Kind::Command, |_| async move {
+            self.runs(|_| async move {
                 let ((), saw) = seen::watch(shared.keybinds(&args)).await;
-                Came::Ran(Ran::Finished {
+                Ran::Finished {
                     failure: None,
                     saw,
                     warned: false,
-                })
+                }
             });
             return;
         }
@@ -316,19 +347,23 @@ impl Attended<'_> {
         if name == commands::HELP && args.is_empty() {
             self.begins(Job::command(line, name, doing, false), None);
             let shared = Arc::clone(&self.shared);
-            self.call(Kind::Command, |session| async move {
+            self.runs(|session| async move {
                 let shown = shared.help(|text| session.redact_text(text));
                 let ((), saw) = seen::watch(shown).await;
-                Came::Ran(Ran::Finished {
+                Ran::Finished {
                     failure: None,
                     saw,
                     warned: false,
-                })
+                }
             });
             return;
         }
         // A command can want back what a session put away holds until it is closed: its log,
         // or the worktree it works in.
+        let handoff = (name == commands::HANDOFF).then(|| {
+            let keyed = self.shared.app().keyed(&line);
+            (line.clone(), keyed)
+        });
         let closed = (!commands::leaves(&line)).then(|| self.monitor.calls.all_closed());
         let cancellable = command.cancellable();
         let (stop, stopped) = oneshot::channel();
@@ -346,7 +381,13 @@ impl Attended<'_> {
             shared.take_warned();
             let running = seen::watch(seen::acting_on(
                 Arc::clone(&session),
-                caught(&name, command.run(&args, &*shared, session)),
+                caught(&name, async {
+                    match &handoff {
+                        // Its screen is the surface's own, as that of the keybindings is.
+                        Some((line, keyed)) => shared.hand_off(line, keyed, &session).await,
+                        None => command.run(&args, &*shared, session).await,
+                    }
+                }),
             ));
             let ran = match cancellable {
                 true => race(running, unless_opening(&shared, stopped)).await,
@@ -381,7 +422,10 @@ impl Attended<'_> {
         app.give_back_after(Work::Command, Ending::Failed);
     }
 
+    /// Have `job` be the one that is at work, which nothing may be while it begins: whoever
+    /// starts one looks first.
     pub(super) fn begins(&mut self, job: Job, stop: Option<oneshot::Sender<()>>) {
+        debug_assert!(self.running.is_none(), "one job goes on at a time");
         let mut app = self.shared.app();
         app.running = true;
         app.placing = match &job {
@@ -407,7 +451,9 @@ impl Attended<'_> {
         if let Job::Command { .. } = job {
             self.chosen = None;
         }
+        self.jobs = self.jobs.next();
         self.running = Some(Running {
+            id: self.jobs,
             job,
             since: Instant::now(),
             stop,
@@ -415,7 +461,19 @@ impl Attended<'_> {
         });
     }
 
-    /// Do `work` on a thread of its own. `died` is what it comes to when it panics.
+    /// Do `work` for the job that has just begun.
+    fn runs<F>(&mut self, work: impl FnOnce(Arc<dyn SessionHandle>) -> F)
+    where
+        F: Future<Output = Ran> + Send + 'static,
+    {
+        let id = self.jobs;
+        self.call(Kind::Command, |session| {
+            let ran = work(session);
+            async move { Came::Ran(id, ran.await) }
+        });
+    }
+
+    /// Do `work` for the job that has just begun, on a thread of its own. `died` is what it comes to when it panics.
     pub(super) fn on_a_thread<F>(
         &mut self,
         died: impl FnOnce(String) -> Ran + Send + 'static,
@@ -424,13 +482,13 @@ impl Attended<'_> {
         F: Future<Output = Ran>,
     {
         let shared = Arc::clone(&self.shared);
-        self.call(Kind::Command, |session| {
+        self.runs(|session| {
             let ran = tokio::task::spawn_blocking(move || {
                 Handle::current().block_on(work(shared, session))
             });
             // What a command does is caught where it is called. This is for what it is
             // asked before and after, and for the rest.
-            async { Came::Ran(ran.await.unwrap_or_else(|error| died(error.to_string()))) }
+            async { ran.await.unwrap_or_else(|error| died(error.to_string())) }
         });
     }
 
@@ -554,13 +612,14 @@ impl Attended<'_> {
                 app.compaction_abandoned();
                 let failed = failure.is_some() || warned;
                 if let Some(said) = failure {
-                    self.fell = opened.is_none().then(|| said.clone());
+                    self.fell = opened.is_none().then(|| Fell::now(said.clone()));
                     app.command_failed(said.problem, said.hint);
                     // A command that failed has sent nothing, whatever it asked for first.
                     self.shared.take_submitted();
                     self.shared.take_submitted_line();
                     self.shared.take_dictate();
                     self.shared.take_fill();
+                    self.shared.take_handed();
                 }
                 if failed {
                     // The command's own, to go with the lines to the session it opened.
@@ -586,8 +645,13 @@ impl Attended<'_> {
         if self.shared.take_dictate() {
             self.dictate(false);
         }
-        if let Some(text) = self.shared.take_fill() {
-            self.shared.app().fill(&text);
+        match self.shared.take_fill() {
+            Some(Filled::Written(text)) => self.shared.app().fill(&text),
+            Some(Filled::Pasted(text)) => {
+                let mut app = self.shared.app();
+                app.beneath_modal(|app| app.pastes_words(&text));
+            }
+            None => {}
         }
         // What the command asked to send goes to the session that is shown after it, the way
         // a typed line would.
@@ -597,6 +661,8 @@ impl Attended<'_> {
             self.shared.app().waiting.sends_a_turn();
             Outgoing::Turns { turns, line }
         });
+        let handed = self.shared.take_handed().filter(|_| opened.is_some());
+        let outgoing = outgoing.or_else(|| handed.map(Outgoing::Prompt));
         if let Some(next) = opened {
             return self.open(next, None, outgoing);
         }
@@ -684,7 +750,7 @@ impl Attended<'_> {
     /// One that can be cancelled is, and one that has not begun does not.
     pub(super) async fn see_command_out(
         &mut self,
-        again: &mut Option<SignalWatcher>,
+        again: &mut Again,
         unclosed: &mut Vec<Unclosed>,
     ) -> Option<Refused> {
         let running = self.running.as_mut()?;
@@ -694,7 +760,7 @@ impl Attended<'_> {
             while running.ran.is_none() {
                 let landed = self.monitor.calls.next().await?;
                 match landed.came {
-                    Came::Ran(ran) => running.ran = Some(ran),
+                    Came::Ran(id, ran) => running.came_to(id, ran),
                     Came::Closed(Err(error)) => unclosed.push((landed.session, error)),
                     _ => {}
                 }
@@ -817,6 +883,27 @@ async fn caught(name: &str, ran: impl Future<Output = Result<()>>) -> Option<Ref
 pub(crate) struct Refused {
     pub(super) problem: String,
     pub(super) hint: String,
+}
+
+/// Why a command failed, for as long as the session can have gone with it.
+pub(super) struct Fell {
+    pub(super) refused: Refused,
+    at: Instant,
+}
+
+impl Fell {
+    pub(super) fn now(refused: Refused) -> Self {
+        Self {
+            refused,
+            at: Instant::now(),
+        }
+    }
+
+    /// Whether a session that ends now can have been ended by that command. One in another
+    /// process says so a moment after.
+    pub(super) fn explains_an_end(&self) -> bool {
+        self.at.elapsed() < SETTLE
+    }
 }
 
 #[cfg(test)]

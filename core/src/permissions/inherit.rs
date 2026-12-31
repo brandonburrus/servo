@@ -14,6 +14,7 @@ use servo_agent_sdk::{
     VERSION,
 };
 
+use super::policy::Policy;
 use crate::review::InheritedReview;
 
 /// The request a nested run sends in place of an invocation.
@@ -42,6 +43,27 @@ pub(crate) struct InheritedEntry {
     /// A project's file holds it, so it can only tighten.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) from_project: bool,
+}
+
+impl InheritedEntry {
+    /// Every entry of `policy`.
+    pub(super) fn of(policy: &Policy) -> Vec<Self> {
+        let commands = policy.commands.iter().map(|rule| Self {
+            pattern: PermissionPattern::command(rule.glob.as_str()),
+            verdict: rule.verdict,
+            source: rule.source.clone(),
+            from_project: rule.from_project,
+        });
+        // An `allow` about a file takes back only a refusal to write to a disk, and one of a
+        // project's is refused when the config is read.
+        let files = policy.files.iter().map(|file| Self {
+            pattern: PermissionPattern::file(file.rule.pattern.as_str(), file.rule.access),
+            verdict: file.rule.verdict,
+            source: file.source.clone(),
+            from_project: false,
+        });
+        commands.chain(files).collect()
+    }
 }
 
 /// What decides the calling session's commands.

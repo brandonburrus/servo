@@ -9,8 +9,12 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::config::Endpoint;
 use crate::config::KeySource;
 use crate::provider::InteractionsFactory;
+use crate::provider::api::HttpProvider;
+use servo_agent_sdk::{ModelDelta, ModelRequest, Provider as _, Result};
+use tokio_util::sync::CancellationToken;
 
 fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
     Endpoint {
@@ -22,9 +26,8 @@ fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
     }
 }
 
-fn subject(base_url: &str) -> Interactions {
-    Interactions::with_key(&endpoint(base_url, json!({})), "gemini-test", "key-test")
-        .expect("builds")
+fn subject(base_url: &str) -> HttpProvider {
+    provider(&endpoint(base_url, json!({})), "gemini-test", "key-test").expect("builds")
 }
 
 fn request(params: Value) -> ModelRequest {
@@ -65,7 +68,7 @@ async fn serve_once(
     (format!("http://{address}/v1"), handle)
 }
 
-async fn send(provider: &Interactions, params: Value) -> Result<Vec<Result<ModelDelta>>> {
+async fn send(provider: &HttpProvider, params: Value) -> Result<Vec<Result<ModelDelta>>> {
     let wire = provider.encode(&request(params)).expect("encodes");
     let stream = provider.send(wire, CancellationToken::new()).await?;
     Ok(stream.collect().await)
@@ -176,7 +179,7 @@ async fn an_answer_blocked_with_a_status_is_a_refusal() {
 fn a_parameter_servo_cannot_send_is_refused_wherever_it_is_set() {
     let refusals = |params: Value| {
         let sent = subject("http://127.0.0.1:1").encode(&request(params.clone()));
-        let built = Interactions::with_key(&endpoint("http://h", params), "m", "k");
+        let built = provider(&endpoint("http://h", params), "m", "k");
         [sent.map(drop), built.map(drop)]
     };
     for (key, value) in [
@@ -221,7 +224,7 @@ fn printing_the_provider_shows_no_credential() {
     endpoint
         .headers
         .insert("x-team".to_owned(), "team-token".to_owned());
-    let provider = Interactions::with_key(&endpoint, "m", "key-test").expect("builds");
+    let provider = provider(&endpoint, "m", "key-test").expect("builds");
     let printed = format!("{provider:?}");
     for secret in ["key-test", "hunter2", "private", "team-token"] {
         assert!(!printed.contains(secret), "{printed}");
@@ -280,4 +283,15 @@ async fn an_error_is_logged_as_the_kind_its_code_says_it_is() {
             assert_eq!(crate::retry::error_kind(&error).as_str(), kind, "{sent}");
         }
     }
+}
+
+fn provider(endpoint: &Endpoint, model: &str, key: &str) -> Result<HttpProvider> {
+    HttpProvider::new(
+        &API,
+        &endpoint.base_url,
+        &endpoint.extra_body,
+        &endpoint.headers,
+        model,
+        key,
+    )
 }

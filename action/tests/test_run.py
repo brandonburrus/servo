@@ -220,6 +220,12 @@ class RunTest(WorkflowTest):
         self.assertIn("::warning::Someone without write access", self.work())
         self.assertNotIn("--trust", self.started()["argv"])
 
+    def test_an_outsider_and_a_checkout_that_keeps_the_token(self) -> None:
+        self.happens("issues", {"issue": {"number": 1, "user": {"login": "eve"}}})
+        self.given(allow_untrusted="true")
+        git(self.workspace, "config", "http.https://github.com/.extraheader", "AUTHORIZATION: x")
+        self.fails("persist-credentials: false")
+
     def test_an_outsider_on_a_runner_of_ones_own(self) -> None:
         self.given(allow_untrusted="true")
         os.environ["RUNNER_ENVIRONMENT"] = "self-hosted"

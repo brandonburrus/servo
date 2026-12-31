@@ -1,0 +1,32 @@
+# The context files of Claude Code and Codex reach the model through the real binary: an
+# import after the file that names it, a file that git would ignore, one that stands for
+# another, and rules by their paths. An import from outside is named and not read.
+reply:
+  - assert:
+      body: "CLAUDE-MARKER.*names @\\.\\./secret\\.md, which is outside this project and was not read.*docs/style\\.md.*STYLE-MARKER.*LOCAL-MARKER.*CLAUDE-RULE-MARKER"
+      body_not: "BASE-MARKER|SECRET-MARKER|PY-RULE-MARKER"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "cat sub/x.py"
+          description: "Read the file"
+  - assert:
+      body: "OVERRIDE-MARKER"
+      last_tool_result: "(?s)<context_files>.*\\[\\.claude/rules/py\\.md\\].*PY-RULE-MARKER"
+    text: "the files of others arrived"
+actions:
+  - run: ["run", "--bash-verbosity", "output", "read the file"]
+    write:
+      AGENTS.md: "BASE-MARKER\n"
+      AGENTS.override.md: "OVERRIDE-MARKER\n"
+      CLAUDE.md: "CLAUDE-MARKER see @docs/style.md and @../secret.md\n"
+      CLAUDE.local.md: "LOCAL-MARKER\n"
+      docs/style.md: "STYLE-MARKER\n"
+      .claude/rules/all.md: "CLAUDE-RULE-MARKER\n"
+      .claude/rules/py.md: "---\npaths: \"**/*.py\"\n---\nPY-RULE-MARKER\n"
+      sub/x.py: "pass\n"
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains: ["the files of others arrived"]

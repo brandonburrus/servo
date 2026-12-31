@@ -136,13 +136,7 @@ impl Terminal {
     }
 
     async fn start(&mut self, limit_s: u64) {
-        self.order(&Order::Start {
-            recording: 1,
-            language: "en".to_owned(),
-            limit_s,
-            levels: false,
-        })
-        .await;
+        self.order(&start(1, limit_s)).await;
     }
 
     /// The next thing it says about a recording.
@@ -154,6 +148,15 @@ impl Terminal {
                 report => return report,
             }
         }
+    }
+}
+
+fn start(recording: u64, limit_s: u64) -> Order {
+    Order::Start {
+        recording,
+        language: "en".to_owned(),
+        limit_s,
+        levels: false,
     }
 }
 
@@ -236,6 +239,64 @@ async fn cancelling_drops_what_was_heard_and_turns_the_microphone_off() {
     terminal.order(&Order::Cancel { recording: 1 }).await;
     assert_eq!(terminal.report().await, OVER);
     assert!(!terminal.mouth.is_on());
+}
+
+#[tokio::test]
+async fn a_recording_asked_for_while_one_runs_starts_when_that_one_ends() {
+    let program = Program::hearing(&["Add"]);
+    let mut terminal = Terminal::with(&program, Case::default()).await;
+    terminal.start(60).await;
+    terminal.mouth.say(vec![7; 160]).await;
+    assert_eq!(terminal.report().await, partial("Add"));
+    terminal.order(&start(2, 60)).await;
+    terminal.order(&Order::Cancel { recording: 1 }).await;
+    assert_eq!(terminal.report().await, OVER);
+    terminal.mouth.say(vec![7; 160]).await;
+    assert_eq!(
+        terminal.report().await,
+        Report::Partial {
+            recording: 2,
+            text: "Add".to_owned()
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_recording_that_is_cancelled_or_stopped_before_its_turn_is_over_at_once() {
+    for end in [Order::Cancel { recording: 2 }, Order::Stop { recording: 2 }] {
+        let program = Program::hearing(&["Add"]);
+        let mut terminal = Terminal::with(&program, Case::default()).await;
+        terminal.start(60).await;
+        terminal.mouth.say(vec![7; 160]).await;
+        assert_eq!(terminal.report().await, partial("Add"));
+        terminal.order(&start(2, 60)).await;
+        terminal.order(&end).await;
+        assert_eq!(terminal.report().await, Report::Over { recording: 2 });
+        assert!(terminal.mouth.is_on(), "the first one goes on");
+        terminal.order(&Order::Cancel { recording: 1 }).await;
+        assert_eq!(terminal.report().await, OVER);
+        // Nothing was kept, so the next it hears of is one that does not run.
+        terminal.order(&Order::Stop { recording: 3 }).await;
+        assert_eq!(terminal.report().await, Report::Over { recording: 3 });
+        assert!(!terminal.mouth.is_on());
+    }
+}
+
+#[tokio::test]
+async fn a_microphone_that_goes_away_is_told_and_its_words_are_kept() {
+    let program = Program::hearing(&["Add"]);
+    let mut terminal = Terminal::with(&program, Case::default()).await;
+    terminal.start(60).await;
+    terminal.mouth.say(vec![7; 160]).await;
+    assert_eq!(terminal.report().await, partial("Add"));
+    terminal.mouth.say.lock().unwrap().take();
+    let warning = terminal.report().await;
+    assert_eq!(
+        message(&warning),
+        "The microphone stopped during the recording"
+    );
+    assert_eq!(terminal.report().await, settled("Add"));
+    assert_eq!(terminal.report().await, OVER);
 }
 
 #[tokio::test]

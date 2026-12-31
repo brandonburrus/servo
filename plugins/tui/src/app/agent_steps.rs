@@ -2,12 +2,14 @@
 
 use std::collections::VecDeque;
 
-use servo_agent_sdk::AgentState;
+use servo_agent_sdk::{AgentState, ProgramVersion};
 
 /// What the log has said about one agent.
 #[derive(Debug, Default)]
 pub(crate) struct SeenAgent {
     label: String,
+    /// The other program that it is, if it is one.
+    program: Option<ProgramVersion>,
     /// When it was last given work, in milliseconds since the epoch.
     began: Option<i64>,
     /// How it ended and after how long, for each ending whose answer has not come yet:
@@ -26,6 +28,7 @@ pub(crate) enum Step {
     },
     Queued {
         label: String,
+        program: Option<ProgramVersion>,
         at: Option<i64>,
     },
     Ended {
@@ -44,6 +47,8 @@ pub(crate) struct Heading {
     pub(crate) title: String,
     pub(crate) state: Option<AgentState>,
     pub(crate) took_ms: Option<u64>,
+    /// The other program that it is, whose name comes first in the title.
+    pub(crate) program: Option<ProgramVersion>,
 }
 
 impl SeenAgent {
@@ -58,8 +63,9 @@ impl SeenAgent {
                 None
             }
             // One that is given more to do after it ended begins again.
-            Step::Queued { label, at } => {
+            Step::Queued { label, program, at } => {
                 self.label.clone_from(label);
+                self.program.clone_from(program);
                 self.began = *at;
                 None
             }
@@ -81,6 +87,7 @@ impl SeenAgent {
                     title: format!("{} {}", self.name(id), how_it_ended(state)),
                     state,
                     took_ms: ended.and_then(|(_, took)| took),
+                    program: self.program.clone(),
                 })
             }
         }
@@ -89,22 +96,17 @@ impl SeenAgent {
     /// What the agent `id` is called. One that was given no name has only its number: core
     /// labels it `agent`, which would not tell two of them apart.
     fn name(&self, id: &str) -> String {
+        if let Some(program) = &self.program {
+            let name = program.name.as_str();
+            return match self.label.as_str() {
+                label if label == name || label.is_empty() => format!("@{name}"),
+                label => format!("@{name} {label}"),
+            };
+        }
         match self.label.as_str() {
             "" | "agent" => format!("Agent {id}"),
             label => format!("{label} agent"),
         }
-    }
-
-    /// The block at `at` is gone, so the ones after it moved up.
-    pub(super) fn shift(&mut self, at: usize) {
-        self.steps.retain_mut(|step| match step {
-            Step::Reported { block } => {
-                let moved = super::shifted(Some(*block), at);
-                *block = moved.unwrap_or(*block);
-                moved.is_some()
-            }
-            _ => true,
-        });
     }
 }
 

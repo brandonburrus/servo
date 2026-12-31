@@ -14,8 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crossterm::cursor::{Hide, SetCursorStyle, Show};
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event,
-    EventStream, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
-    PushKeyboardEnhancementFlags,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use crossterm::style::Print;
@@ -23,11 +22,11 @@ use crossterm::terminal::{
     Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
     enable_raw_mode, supports_keyboard_enhancement,
 };
-use futures::StreamExt;
 use futures::stream::BoxStream;
 use tokio::sync::oneshot;
 
 use crate::daylight::Daylight;
+use crate::reader::{Paused, Reader};
 
 /// Whether this process pushed the keyboard flags, so the panic hook knows to pop
 /// them. The hook outlives the screen it was installed for.
@@ -346,20 +345,21 @@ pub(crate) type Events = BoxStream<'static, io::Result<Event>>;
 
 /// The one reader of the terminal, for the life of the process.
 ///
-/// The stream is never dropped while the process still reads keys: dropping one wakes the
-/// terminal's reader, and a wake nobody was waiting for is still pending when the next
-/// stream reads. A key that arrived with it shares its batch of events, and the reader
-/// gives up the batch on the wake, so the key is lost: it sits unread in the terminal and
-/// nothing ever says it is there.
+/// It is paused, and not dropped, while another program has the terminal: what it has read
+/// by then is still handed over.
 #[derive(Default)]
 pub(crate) struct Keyboard {
     /// The terminal being asked how it reports keys, until it has answered or two seconds
     /// have gone by.
     asked: Option<oneshot::Receiver<bool>>,
     /// Opened on the first read, which has to be after the answer: crossterm reads the
-    /// answer through the reader the stream takes, and opening one meanwhile would block.
-    /// What is typed while it waits is kept there for the stream.
+    /// answer through what the thread reads, and opening one meanwhile would block.
+    /// What is typed while it waits is kept there for it.
     events: Option<Events>,
+    /// The thread that they come from, when that is the terminal itself.
+    reader: Option<Reader>,
+    /// Holds that thread for good, once the terminal was given back.
+    left: Option<Paused>,
     /// Picks out what the terminal says of its page.
     pub(crate) daylight: Daylight,
 }
@@ -370,6 +370,8 @@ impl Keyboard {
         Self {
             asked: None,
             events,
+            reader: None,
+            left: None,
             daylight: Daylight::default(),
         }
     }
@@ -380,6 +382,8 @@ impl Keyboard {
         Self {
             asked: Some(asked),
             events: Some(events),
+            reader: None,
+            left: None,
             daylight: Daylight::default(),
         }
     }
@@ -412,10 +416,34 @@ impl Keyboard {
 
     /// The next event, or `None` once the terminal is gone.
     pub(crate) async fn next(&mut self) -> Option<Event> {
-        let events = self
-            .events
-            .get_or_insert_with(|| EventStream::new().boxed());
+        let reader = &mut self.reader;
+        let events = self.events.get_or_insert_with(|| {
+            let (reads, events) = Reader::start();
+            *reader = Some(reads);
+            events
+        });
         poll_fn(|cx| self.daylight.poll(events, cx)).await
+    }
+
+    /// Whether nothing is left to read once [`Keyboard::next`] has nothing to hand over.
+    pub(crate) fn is_through(&self) -> bool {
+        self.reader.as_ref().is_none_or(Reader::is_through)
+    }
+
+    /// Leave the terminal to somebody else until what this comes to is dropped.
+    pub(crate) fn pause(&self) -> impl Future<Output = Option<Paused>> + use<> {
+        let paused = self.reader.as_ref().map(Reader::pause);
+        async move {
+            match paused {
+                Some(paused) => Some(paused.await),
+                None => None,
+            }
+        }
+    }
+
+    /// Read it no more, as `paused` has it already.
+    pub(crate) fn leave_to(&mut self, paused: Option<Paused>) {
+        self.left = paused;
     }
 
     /// Read until the terminal has said what it was asked of its page, for whoever gives it

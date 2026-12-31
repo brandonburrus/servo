@@ -36,6 +36,7 @@ fn type_names_are_dotted() {
     let payload = CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_1"),
         content: vec![ContentPart::Text {
             text: "hello".to_owned(),
@@ -236,6 +237,7 @@ fn a_steered_user_message_says_so_and_round_trips() {
     let payload = CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_2"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),
@@ -1080,6 +1082,10 @@ fn the_header_names_the_schema_and_writer_of_a_log() {
             written_by: None,
         })
     );
+    let resumed =
+        br#"{"seq":9,"type":"session.resumed","schema_version":3,"servo_version":"9.9.9"}"#;
+    let by = log_schema(resumed).unwrap().expect("a header");
+    assert_eq!((by.version, by.written_by.as_deref()), (3, Some("9.9.9")));
 }
 
 #[test]
@@ -1541,4 +1547,42 @@ fn a_timer_trigger_says_how_long_it_waited() {
         trigger
     );
     assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"timer"}"#).is_err());
+}
+
+const PROMPT: &str = "You are servo.\n\nCommands:\n- bash";
+
+#[test]
+fn a_prompt_is_cut_before_each_section() {
+    let sections = [
+        PromptSection::new("core.base", 0, 14),
+        PromptSection::new("core.index", 16, 32),
+    ];
+    assert_eq!(
+        PromptSection::pieces(PROMPT, &sections),
+        [
+            (Some("core.base"), "You are servo.\n"),
+            (Some("core.index"), "Commands:\n- bash"),
+        ]
+    );
+}
+
+/// No sections, or ones that do not each begin a line of the text in order, name nothing.
+#[test]
+fn a_prompt_with_no_sections_to_trust_is_one_unnamed_piece() {
+    let cases = [
+        Vec::new(),
+        vec![PromptSection::new("core.base", 3, 5)],
+        vec![
+            PromptSection::new("core.index", 16, 32),
+            PromptSection::new("core.base", 0, 14),
+        ],
+        vec![PromptSection::new("core.base", 999, 1_000)],
+    ];
+    for sections in cases {
+        assert_eq!(
+            PromptSection::pieces(PROMPT, &sections),
+            [(None, PROMPT)],
+            "{sections:?}"
+        );
+    }
 }
