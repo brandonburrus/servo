@@ -120,6 +120,20 @@ pub fn unset_user_key_if<E: From<ConfigError>>(
     write::edit_key_if(user_file(sources)?, key, None, check)
 }
 
+/// Set every one of `edits` in the user config in one write, like [`set_user_key_if`].
+/// `check` is given what the file sets before and after.
+pub fn set_user_keys_if<E: From<ConfigError>>(
+    sources: &Sources,
+    edits: Vec<(Vec<String>, Value)>,
+    check: impl FnOnce(&Value, &Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    let edits: Vec<_> = edits
+        .into_iter()
+        .map(|(key, value)| (key, Some(value)))
+        .collect();
+    write::edit_keys_if(user_file(sources)?, &edits, check)
+}
+
 /// Replace the whole user config with `text`, as long as the file still holds
 /// `expected` (what an editor was started on; `None` for no file) and `check`
 /// accepts what `text` parses to. `source` names `text` in a syntax error.
@@ -428,6 +442,48 @@ pub fn add_project_rule(
         &draft.old,
         Some(&draft.new),
     )
+}
+
+/// Change the agent definition at `file`, which has to be one of the project that `sources` is
+/// in, from `old` to `new`, and say whether it still was as `old` says. The project stays
+/// trusted, as with [`edit_project_key`]. Only the person may ask for it.
+pub fn write_project_agent(
+    sources: &Sources,
+    file: &Path,
+    old: &Option<String>,
+    new: &str,
+) -> Result<bool, ConfigError> {
+    let root = files::repository_root(&sources.cwd).unwrap_or_else(|| sources.cwd.clone());
+    // The folder that the session is in can be reached through a link, and `file` without it.
+    let real = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    let root = if file.starts_with(&root) { root } else { real };
+    let relative = file.strip_prefix(&root).ok().filter(|path| {
+        let mut parts = path.components();
+        parts.all(|part| matches!(part, std::path::Component::Normal(_)))
+            && crate::trust::is_agent(path)
+    });
+    let Some(relative) = relative else {
+        return Err(ConfigError::file(
+            file,
+            "is not an agent definition of the project",
+            "name a Markdown file in a folder such as .servo/agents",
+        ));
+    };
+    let mut on_the_way = root.clone();
+    for part in relative.components() {
+        on_the_way.push(part);
+        if on_the_way.is_symlink() {
+            return Err(ConfigError::file(
+                &on_the_way,
+                "is a link, which is not followed",
+                "change the file that it leads to in an editor",
+            ));
+        }
+    }
+    let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+    let home = store.path().parent().unwrap_or(Path::new("/"));
+    let locks = home.join(servo_agent_sdk::LOCKS_DIR);
+    replace_file(Some(sources), &locks, file, old, Some(new))
 }
 
 /// Change a project file and keep the project trusted, when it is trusted with the file as it

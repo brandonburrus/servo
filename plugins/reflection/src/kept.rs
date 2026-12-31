@@ -50,6 +50,23 @@ pub(crate) enum Shown {
     },
     /// What the model said about itself.
     Reply(String),
+    /// Work of several steps that they directed by hand.
+    Directed {
+        what: String,
+        /// When, in seconds since the epoch. The last one is that of `said`.
+        days: Vec<i64>,
+        /// What they typed the last time.
+        said: Vec<String>,
+        /// How many agents were told what to do then.
+        agents: usize,
+    },
+    /// A helper that they asked for and described each time.
+    Asked {
+        what: String,
+        /// As in `Directed`.
+        days: Vec<i64>,
+        said: Vec<String>,
+    },
 }
 
 /// What became of a lesson.
@@ -212,6 +229,10 @@ impl Kept {
     pub(crate) fn session_folder(&self, session: &SessionId) -> PathBuf {
         let folder = self.home.join(SESSIONS_DIR).join(session.as_str());
         folder.join(PLUGIN_STATE_DIR).join(crate::ID)
+    }
+
+    pub(crate) fn has_session(&self, session: &SessionId) -> bool {
+        self.home.join(SESSIONS_DIR).join(session.as_str()).is_dir()
     }
 
     /// Make that folder, unless the session is gone, which this then says.

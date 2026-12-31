@@ -6544,11 +6544,25 @@
                 "null"
               ]
             },
+            "details": {
+              "description": "What to say of each choice while the owner is on it, in the order of the choices.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "first": {
               "description": "The choice that is selected first, counted from 0.",
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "groups": {
+              "description": "The heading that each choice stands under, in the order of the choices. Choices that\nfollow each other under the same one share it, and an empty one is none.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "is_beside": {
               "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
@@ -6579,6 +6593,15 @@
                   "type": "null"
                 }
               ]
+            },
+            "picked": {
+              "description": "The choices that are picked before the owner changes anything, counted from 0. Only a\nquestion that takes several has any.",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             },
             "question": {
               "type": "string"
@@ -12698,6 +12721,18 @@
       },
       "type": "object"
     },
+    "ProviderChosen": {
+      "description": "What the config calls the provider that was set up, or nothing when the person backed\nout.",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ProviderOffers": {
       "description": "One provider and what it offers.",
       "properties": {
@@ -12877,11 +12912,25 @@
             "null"
           ]
         },
+        "details": {
+          "description": "What to say of each choice while the owner is on it, in the order of the choices.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "first": {
           "description": "The choice that is selected first, counted from 0.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "groups": {
+          "description": "The heading that each choice stands under, in the order of the choices. Choices that\nfollow each other under the same one share it, and an empty one is none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "is_beside": {
           "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
@@ -12923,6 +12972,15 @@
             }
           ],
           "description": "What has to be read before it can be answered. The last of `choices` then changes\nnothing."
+        },
+        "picked": {
+          "description": "The choices that are picked before the owner changes anything, counted from 0. Only a\nquestion that takes several has any.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
         },
         "question": {
           "type": "string"
@@ -14975,6 +15033,10 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "SetUpProvider": {
+      "description": "Lead the person through setting a provider up, for a slash command that offers its models\nnext.",
       "type": "object"
     },
     "Settled": {
@@ -18047,6 +18109,15 @@
       "from": "host",
       "params": {
         "$ref": "#/$defs/Progress"
+      }
+    },
+    "ui.provider": {
+      "from": "host",
+      "params": {
+        "$ref": "#/$defs/SetUpProvider"
+      },
+      "reply": {
+        "$ref": "#/$defs/ProviderChosen"
       }
     },
     "ui.submit": {

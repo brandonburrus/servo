@@ -1093,7 +1093,7 @@ in the sidebar, and a new session in it is in view. Text typed for a new session
   A session that outlives the app belongs to `servo` in the eyes of macOS, which can ask once more
   in its name. The stable signature is what makes the answer last. This has to be tried on macOS 26
   and 27 before the first release.
-- **It needs no Accessibility permission.**
+- **It needs no Accessibility permission.** The planned [computer use](computer-use.md#how-it-is-built) would ask for one in a helper of its own, the first time the owner types `/computer-use`.
 
 ## Privacy
 

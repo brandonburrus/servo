@@ -33,11 +33,11 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: uv
-    directory: /evals/benchmark
+    directory: /quality
     schedule:
       interval: weekly
     groups:
-      evals:
+      quality:
         patterns: ["*"]
 
   - package-ecosystem: cargo

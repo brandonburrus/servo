@@ -81,8 +81,8 @@ UNTESTED_PATHS = (
     ".impeccable/",
     "app/",
     "docs/",
-    "evals/",
     "fuzz/",
+    "quality/",
     "scripts/",
     "spec/",
 )

@@ -295,7 +295,12 @@ pub(crate) fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
 /// machine without a desktop often has none, and that is better known before a key is typed
 /// than after.
 pub(super) fn keeps_keys(plugins: &PluginSet) -> bool {
-    crate::secrets::store_of(plugins).is_ok_and(|store| store.get("setup/none").is_ok())
+    answers(crate::secrets::store_of(plugins).ok())
+}
+
+/// Whether there is a store, and it can be read.
+pub(crate) fn answers(store: Option<Arc<dyn servo_agent_sdk::SecretStore>>) -> bool {
+    store.is_some_and(|store| store.get("setup/none").is_ok())
 }
 
 /// Whether nobody on the way to `url`, which is from the catalog, can read a key that is

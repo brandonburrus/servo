@@ -698,6 +698,7 @@ fn slash_commands_that_print_work_and_those_with_a_screen_are_not_offered() {
         .collect();
     let wanted = [
         "compact",
+        "critic",
         "effort",
         "goal",
         "reload",

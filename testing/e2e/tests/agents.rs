@@ -222,7 +222,7 @@ fn the_plugin_is_listed_with_what_it_adds() {
         .expect("the agents plugin");
     assert_eq!(agents["enabled"], true);
     assert_eq!(agents["commands"], json!(["agent"]));
-    assert_eq!(agents["slash_commands"], json!(["agents"]));
+    assert_eq!(agents["slash_commands"], json!(["agents", "critic"]));
 }
 
 #[test]

@@ -1,12 +1,12 @@
 /target
 **/*.rs.bk
 
-# evals
-evals/benchmark/.venv
-evals/benchmark/.pytest_cache
-evals/benchmark/.ruff_cache
-evals/benchmark/results/*
-!evals/benchmark/results/.gitkeep
+# benchmark and evals
+quality/.venv
+quality/.pytest_cache
+quality/.ruff_cache
+quality/results/*
+!quality/results/.gitkeep
 
 # e2e run artifacts
 testing/e2e/target/

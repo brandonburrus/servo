@@ -10,6 +10,7 @@
 
 mod catalog;
 mod command;
+mod critic;
 mod definition;
 mod help;
 mod limits;
@@ -19,6 +20,7 @@ mod prompt;
 mod render;
 mod settings;
 mod slash;
+mod sources;
 mod start;
 #[cfg(test)]
 mod testing;
@@ -35,6 +37,7 @@ use servo_agent_sdk::{
 
 use crate::catalog::{Catalog, in_folder};
 use crate::command::AgentCommand;
+use crate::critic::CriticSlash;
 use crate::mention::Mentions;
 use crate::prompt::DefinitionIndex;
 use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING, Settings};
@@ -55,6 +58,8 @@ const NARROW_RULES: &[NarrowRule] = &[
     NarrowRule::limit("limits.tokens"),
     NarrowRule::limit("limits.cost"),
     NarrowRule::user_only("allow_unenforced_read_only"),
+    // It says who gets the code.
+    NarrowRule::user_only("critic_model"),
     // Trust in a project covers no folder outside it.
     NarrowRule::user_only("global_dirs"),
 ];
@@ -138,13 +143,14 @@ impl Plugin for AgentsPlugin {
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
-            "Lets the model start other agents, and adds /agents.",
+            "Lets the model start other agents, and adds /agents and /critic.",
         )
         .with_narrow(NARROW_RULES)
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let agents = Arc::new(Agents::load(config)?);
+        registry.agent_sources(Arc::new(sources::Sources(agents.settings.dirs.clone())));
         // Kept when agents are off, so the ones a stored session has stay readable.
         registry.slash_command_with(
             Arc::new(AgentsSlash::new(Arc::clone(&agents))),
@@ -153,6 +159,10 @@ impl Plugin for AgentsPlugin {
         if agents.settings.max_depth == 0 {
             return Ok(());
         }
+        registry.slash_command_with(
+            Arc::new(CriticSlash::new(Arc::clone(&agents))),
+            SlashCommandOptions::new().topic(HelpTopic::Background),
+        );
         report(registry, &agents.settings.dirs.warnings, &agents.catalog);
         if let Some(index) = DefinitionIndex::new(&agents.catalog) {
             registry.prompt(Arc::new(index));

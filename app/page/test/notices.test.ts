@@ -11,7 +11,7 @@ const row = (line: string | null = null, title: string | null = "Page load times
 const waits = { at: "1", kind: "needs_you", line: "Needs you: permission" } as const;
 const ask = (it: Partial<Ask>): Ask =>
   ({ order: 4, title: "Build the site", reasons: [], choices: [], ...it }) as Ask;
-const question = (it: object) => ({ id: "q", choices: [], takesWords: true, takesSeveral: false, ...it }) as never;
+const question = (it: object) => ({ id: "q", choices: [], notes: [], takesWords: true, takesSeveral: false, ...it }) as never;
 const names = (it: { acts: { name: string }[] }) => it.acts.map((one) => one.name);
 
 describe("what a notice says", () => {
@@ -41,7 +41,8 @@ describe("what a notice says", () => {
   test("what it can't show whole is answered in the app", () => {
     const long = ask({ title: "Which?", question: question({ choices: ["x".repeat(41)] }) });
     const several = ask({ title: "Which?", question: question({ choices: ["a", "b"], takesSeveral: true }) });
-    expect([long, several].map((it) => names(saidOf(row(), waits, it, true)))).toEqual([["Open"], ["Open"]]);
+    const noted = ask({ title: "Which?", question: question({ choices: ["a", "b"], notes: ["", "Sends your code to b"] }) });
+    expect([long, several, noted].map((it) => names(saidOf(row(), waits, it, true)))).toEqual([["Open"], ["Open"], ["Open"]]);
   });
 
   test("the end of the work has the first words of the reply, unless they are hidden", () => {

@@ -126,7 +126,7 @@ fn a_busy_step_can_only_be_left() {
     assert_eq!(form.key(&press(KeyCode::Enter)), None);
     form.write("lost");
     assert_eq!(form.text, "");
-    assert_eq!(form.hints(), [(&["Esc"][..], "Back")]);
+    assert_eq!(form.hints(), [(&["Esc"][..], "Back".into())]);
     assert!(
         form.follows(),
         "what was typed was typed at the step before"
@@ -195,4 +195,48 @@ fn a_click_selects_a_row_then_takes_it() {
         Clicked::code(KeyCode::Char('/'))
     );
     assert_eq!(clicks(&mut form, "Which one"), Clicked::Missed);
+}
+
+fn ticks() -> Form {
+    form(&["Import"])
+        .rows(vec![
+            Choice::new("One")
+                .under("First")
+                .tick(Tick::On)
+                .one_of(Some("x".to_owned())),
+            Choice::new("Two")
+                .tick(Tick::Off)
+                .one_of(Some("x".to_owned())),
+            Choice::new("Three").under("Second").tick(Tick::Done),
+            Choice::new("Four").tick(Tick::Never).reads("Read all"),
+        ])
+        .verb("Bring")
+}
+
+#[test]
+fn a_tick_is_one_of_those_that_share_a_name_and_enter_gives_them_all() {
+    let mut form = ticks();
+    let warns: Warns = Arc::new(|rows| Some(format!("{rows:?} are ticked")));
+    form = form.warns(warns);
+    assert!(drawn(&form, 60, 14).0.contains("[0] are ticked"));
+    form.key(&press(KeyCode::Down));
+    assert_eq!(form.key(&press(KeyCode::Char(' '))), None);
+    assert!(drawn(&form, 60, 14).0.contains("[1] are ticked"));
+    let enter = form.key(&press(KeyCode::Enter));
+    assert_eq!(enter, Some(Answer::Ticked(vec![1])));
+}
+
+#[test]
+fn a_row_that_cannot_be_ticked_keeps_its_mark_and_can_be_read() {
+    let mut form = ticks().at(2);
+    form.key(&press(KeyCode::Char(' ')));
+    assert_eq!(
+        form.key(&press(KeyCode::Char('v'))),
+        None,
+        "it has no more to read"
+    );
+    form.key(&press(KeyCode::Down));
+    form.key(&press(KeyCode::Char(' ')));
+    let read = form.key(&press(KeyCode::Char('v')));
+    assert_eq!(read, Some(Answer::Read(3, vec![0])));
 }
