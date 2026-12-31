@@ -420,9 +420,6 @@ impl Run<'_> {
     }
 
     async fn prepare(&self, way: &Way, settings: Settings) -> Said<()> {
-        if !self.track.has_work().await {
-            return Err("There is no pull request, and nothing to open one with".to_owned());
-        }
         self.track.prepare(way, Some(settings), false).await?;
         self.leave_line(Vec::new(), settings);
         self.services.done();

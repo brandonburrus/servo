@@ -90,15 +90,14 @@ wakes the model for what is new, keeps the guardrails, and merges never, after a
 ## Which pull requests
 
 A pull request belongs to the session when its head is a branch, in this repository, that the session or one of its agents had
-checked out while it worked. Only an open one can be followed. Servo asks GitHub for [pull requests by branch](github.md#pull-requests-by-branch), whoever opened them, and never goes by
-what a command printed.
+checked out while it worked. Only an open one can be followed. Servo asks GitHub for [pull requests by branch](github.md#pull-requests-by-branch), whoever opened them. What a
+command printed counts only [while one that the owner asked for is to be opened](#opening-one).
 
 | The session has | `/auto-merge` does |
 |---|---|
 | One | Follows it |
 | Several | Asks which ones to follow. Several can be chosen, and the current branch's is ticked. The settings are [beside the list](#what-the-owner-sees) |
-| None, but work that `main` does not have | [Has the model prepare one](#opening-one), then follows it |
-| None, and nothing changed | Says that there is nothing to open |
+| None | [Has the model commit and open one](#opening-one), then follows it. The model looks for the work, so it is asked also when the checkout has no change |
 
 - **One that is opened later is offered, not followed.** Once the owner has [settings](#settings), Servo says it once for each: `✦ Opened #320. /auto-merge 320 tracks it`. It
   says this when it finds the pull request by its branch, whoever opened it, and not for one that was there when the session began to look.
@@ -122,7 +121,10 @@ Servo then [pushes](#pushing) and opens the pull request with the owner's login.
 read that login. The pull request goes into the default branch.
 
 - **It works in every turn from then on**, until the pull request is there, so the model can put right what was refused, or ask the owner first. When its turn ends without
-  one, the owner is told that auto-merge starts once it is open.
+  one, the owner is told that auto-merge starts once there is one. That is also so when the model found nothing to open, which it says itself.
+- **The model may open it in its own way**, such as with `gh`. When a turn ends, Servo looks for a pull request on the session's branches, and for those of this repository
+  whose address a command of the session printed since `/auto-merge`. It follows one that GitHub says is open, not from a fork, by the owner, and opened since then. Where it would
+  [ask first](#which-pull-requests), it only offers it. If its commits change `.github/`, or can't be read, the question before the merge says so, and `auto` asks.
 - **Once a pull request is followed**, opening another needs the owner's yes.
 - **When the owner doesn't want it opened**, the model is told to leave it, and `/auto-merge` has to run again.
 - **The branch has to be new on GitHub.** One that is there already, without a pull request, needs the owner's yes, and the default or a protected one is refused.
@@ -437,7 +439,7 @@ Against a scripted GitHub and a scripted `gh`, with a real Git server on the sam
 | Under the prompt | No pull request; each state and the order; each mark, and two at once; more than fit; beside something that needs the owner; GitHub can't be asked |
 | `status` | None, one, and several; a number with and without `#`; one of another session; one that is merged; one that is not followed; nothing followed; GitHub can't be asked |
 | Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later, by the model and by the owner, and told once; opened later without any settings; one by somebody else that the model checked out |
-| Opening | On the default branch; nothing to commit; no `gh`; no `gh` but a sign-in; the command run in a later turn, after a failure, after a no, and with one followed already; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
+| Opening | On the default branch; nothing to commit; opened with `gh`, on a branch of the session and in another checkout; the address of an older one, of somebody else's, and of another repository; GitHub can't be asked when the turn ends; no `gh`; no `gh` but a sign-in; the command run in a later turn, after a failure, after a no, and with one followed already; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
 | Wakes | Each cause with its setting on and off; several at once; each once; a comment in the quiet minute; a turn that is running, Servo's and the owner's; an interrupt; a turn that does nothing; commits left behind; the model pushes in its own way |
 | While checks run | One fails, then another during the turn, after it, and as the last one; the model pushes, too early, with `--now`, and not at all; two pull requests |
 | Commands | Each outside a turn, in the owner's turn, and with its setting off; `resolve` after somebody wrote again; `rerun` twice, and while others run |

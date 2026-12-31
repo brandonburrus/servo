@@ -364,11 +364,6 @@ async fn configure_changes_only_the_defaults() {
 #[tokio::test]
 async fn without_one_the_model_prepares_it_and_servo_opens_it() {
     let world = World::new();
-    let said = type_(&world, &Screen::doing([]), "").await;
-    assert_eq!(
-        said,
-        "There is no pull request, and nothing to open one with"
-    );
     let tip = world.commit("retry", "b.txt", "two\n", "Add a retry");
     type_(&world, &Screen::doing([]), "ci").await;
     let turns = world.turns();
@@ -416,6 +411,19 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
     };
     assert_eq!(on(&world), [(330, ci)]);
     assert!(!world.heard.all().contains("No pull request is open yet"));
+}
+
+#[tokio::test]
+async fn without_a_change_here_the_model_is_asked_all_the_same() {
+    let world = World::new();
+    assert_eq!(type_(&world, &Screen::doing([]), "").await, "");
+    let turns = world.turns();
+    assert_eq!(turns.len(), 1);
+    assert!(
+        turns[0].text.contains("nothing that belongs in one"),
+        "{}",
+        turns[0].text
+    );
 }
 
 #[tokio::test]

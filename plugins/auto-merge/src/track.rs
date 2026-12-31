@@ -22,6 +22,9 @@ use crate::write::Programs;
 /// The file in the plugin's folder of the session.
 const FILE: &str = "state.json";
 
+/// How far the clock here and GitHub's can be apart, in milliseconds.
+const CLOCKS: u64 = 60_000;
+
 /// Why a pull request that was followed waits after a start.
 pub(crate) const RESTARTED: &str = "Servo was started again";
 
@@ -354,6 +357,34 @@ pub(crate) struct Opening {
     /// What auto-merge does for it, when the owner wants that.
     pub(crate) settings: Option<Settings>,
     pub(crate) draft: bool,
+    pub(crate) since_ms: u64,
+    /// The pull requests whose address a command printed since then. GitHub says which of them
+    /// is new and the owner's.
+    pub(crate) named: BTreeSet<u64>,
+    /// Those that were opened since then in another way than with `auto-merge open`.
+    pub(crate) found: BTreeSet<u64>,
+    /// Whether its turn is over and nobody has looked for a pull request since.
+    pub(crate) over: bool,
+}
+
+impl Opening {
+    pub(crate) fn new(turn: TurnId, settings: Option<Settings>, draft: bool) -> Self {
+        Self {
+            turn,
+            settings,
+            draft,
+            since_ms: now_ms(),
+            named: BTreeSet::new(),
+            found: BTreeSet::new(),
+            over: false,
+        }
+    }
+
+    /// Whether `pull` can be the one that was asked for: opened since then, by the `owner`.
+    pub(crate) fn is_new(&self, pull: &Pull, owner: &str) -> bool {
+        let since = self.since_ms.saturating_sub(CLOCKS);
+        pull.is_open() && pull.by == owner && pull.opened_ms.is_some_and(|at| at >= since)
+    }
 }
 
 /// The turn that Servo started for a pull request, while it runs.
@@ -574,8 +605,10 @@ impl Track {
             let before = state.kept.clone();
             let out = change(&mut state);
             let follows = state.kept.followed.values().any(|one| one.paused.is_none());
-            if follows != state.hold.is_some() {
-                state.hold = follows.then(|| self.ctx.session()?.stay_open()).flatten();
+            // One that was just opened is still to be found.
+            let holds = follows || state.opening.as_ref().is_some_and(|opening| opening.over);
+            if holds != state.hold.is_some() {
+                state.hold = holds.then(|| self.ctx.session()?.stay_open()).flatten();
             }
             ((state.kept != before).then(|| state.kept.clone()), out)
         };

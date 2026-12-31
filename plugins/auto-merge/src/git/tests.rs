@@ -202,21 +202,6 @@ fn a_checkout_says_its_branch() {
 }
 
 #[tokio::test]
-async fn work_is_what_the_default_branch_lacks() {
-    let world = World::new();
-    let track = world.track().await;
-    let home = track.home().expect("a folder");
-    let has = async || has_work(&world.ctx(), &home, "main").await;
-    assert!(!has().await);
-    std::fs::write(world.project.join("new.txt"), "").expect("written");
-    assert!(has().await, "it is not committed");
-    world.commit("main", "b.txt", "", "On the default branch");
-    assert!(has().await);
-    world.publish("main");
-    assert!(!has().await);
-}
-
-#[tokio::test]
 async fn git_gets_the_password_for_github_and_for_nothing_else() {
     let world = World::new();
     let track = world.track().await;
