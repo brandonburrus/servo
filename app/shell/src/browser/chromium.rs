@@ -393,7 +393,7 @@ wrap_life_span_handler! {
             address: Option<&CefString>,
             _name: Option<&CefString>,
             _disposition: WindowOpenDisposition,
-            _by_click: c_int,
+            by_click: c_int,
             _features: Option<&PopupFeatures>,
             _window: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>,
@@ -401,7 +401,7 @@ wrap_life_span_handler! {
             _more: Option<&mut Option<DictionaryValue>>,
             _no_script: Option<&mut c_int>,
         ) -> c_int {
-            tell(Told::Wants { tab: self.tab.clone(), address: text(address) });
+            tell(Told::Wants { tab: self.tab.clone(), address: text(address), by_click: by_click != 0 });
             1
         }
         /// Without this, Chromium closes the window that its view is in, which is the whole app.

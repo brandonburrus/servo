@@ -34,7 +34,7 @@ export type Told =
   | { opened: { tab: string } }
   | { said: { tab: string; message: string } }
   | { touched: { tab: string } }
-  | { wants: { tab: string; address: string } }
+  | { wants: { tab: string; address: string; by_click: boolean } }
   | { crashed: { tab: string } }
   | { gives: { tab: string } & Wanted }
   | { writes: { tab: string } & Progress }
@@ -55,7 +55,8 @@ export interface Chromium {
 /** What a view tells of itself beside its developer protocol. */
 export interface Watcher {
   touched(): void;
-  wants(address: string): void;
+  /** `isByClick` says that somebody clicked or typed in the page for it. */
+  wants(address: string, isByClick: boolean): void;
   crashed(): void;
   gives(file: Wanted): void;
   writes(file: Progress): void;
@@ -145,7 +146,7 @@ export class Views {
   }
 
   private hears(told: Told) {
-    const [[kind, it]] = Object.entries(told) as [[string, { tab: string; message: string; address: string; why: string } & Wanted & Progress]];
+    const [[kind, it]] = Object.entries(told) as [[string, { tab: string; message: string; address: string; by_click: boolean; why: string } & Wanted & Progress]];
     const view = this.views.get(it.tab);
     if (!view) return;
     switch (kind) {
@@ -154,7 +155,7 @@ export class Views {
         for (const listener of view.heard) listener(it.message);
         return;
       case "touched": return view.watcher.touched();
-      case "wants": return view.watcher.wants(it.address);
+      case "wants": return view.watcher.wants(it.address, it.by_click);
       case "crashed": return view.watcher.crashed();
       case "gives": return view.watcher.gives(it);
       case "writes": return view.watcher.writes(it);

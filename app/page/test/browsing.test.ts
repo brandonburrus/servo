@@ -375,6 +375,27 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     expect((await run("read")).exit).toBe(0);
   });
 
+  it("goes where the owner's click leads, and lets no more through for it", async () => {
+    await run("open", own());
+    const leaf = browser.shown!;
+    const wants = (by_click: boolean) => played.heard({ wants: { tab: leaf.view!, address: `http://${other()}/`, by_click } });
+    played.heard({ touched: { tab: leaf.view! } });
+    wants(false);
+    expect(browser.leaves).toHaveLength(1);
+    wants(true);
+    await until(() => browser.shown!.address === `http://${other()}/`);
+    expect(browser.leaves).toHaveLength(2);
+
+    browser.pick(leaf);
+    played.heard({ touched: { tab: leaf.view! } });
+    await leaf.tab!.cdp.send("Runtime.evaluate", { expression: "document.querySelector('a').click()" });
+    await until(() => leaf.address === `http://${other()}/next`);
+    expect(admitted.flatMap((it) => it.allow)).toEqual([]);
+    // What they type is what they chose.
+    await browser.goes(`${other()}/typed`);
+    expect(admitted.at(-1)!.allow).toEqual([other()]);
+  });
+
   it("hands over, and is told when it gets it back", async () => {
     await run("open", own());
     const asks = run("hand-over", "Sign in");
