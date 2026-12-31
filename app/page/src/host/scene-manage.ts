@@ -47,6 +47,9 @@ export function manage(method: string, params: Record<string, unknown>): object 
     case "sessions.delete": return { kept: [], left: [] } satisfies Servo.Deleted;
     case "sessions.export": return { path: String(params.out), bytes: 40_000 } satisfies Servo.SessionExported;
     case "sessions.rename": return { title: String(params.name) } satisfies Servo.SessionRenamed;
+    case "sessions.make_project":
+      if (row) Object.assign(row, { chat: false, cwd: params.path, root: params.path });
+      return {};
     case "sessions.pin":
     case "sessions.archive":
     case "sessions.seen":

@@ -21,6 +21,7 @@ import { Diamond } from "./Agents";
 import { Inspector } from "./Inspector";
 import { JobList } from "./JobList";
 import { Loading } from "./Loading";
+import { MakeProject } from "./MakeProject";
 import { ManageSheet } from "./ManageSheet";
 import { isNaming, NameField } from "./NameField";
 import { useBelow } from "./below";
@@ -66,6 +67,8 @@ export function App({ desk, place, looks, shellAnswered }: {
   const project = useSyncExternalStore(place.subscribe, () => place.project);
   const inspects = useSyncExternalStore(place.subscribe, () => !!place.inspector);
   const isPanelOpen = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
+  // A chat has one only while there is something to show in it.
+  const canHavePanel = useSyncExternalStore(at ? hearsBoth(at) : nobody, () => !!at?.hasPanel);
   const isSideOpen = useSyncExternalStore(at ? at.slash.subscribe : nobody, () => !!at?.slash.isSideOpen);
   // The inspector has the place of the conversation and of what is beside it, which are as they were after it.
   const [hasPanel, hasQuestion] = [isPanelOpen && !inspects, isSideOpen && !inspects];
@@ -117,7 +120,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   });
   const begin = () => {
     const last = localStorage.getItem(LAST);
-    const root = desk.lists.groups[0]?.root;
+    const { root } = place;
     // The first start leads to a session by itself.
     const isThere = place.conversation !== null;
     const isLast = looks.now.opens !== "new" && desk.items().some((it) => it.id === last);
@@ -232,7 +235,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   const isStarting = !!desk.first && server.state.is !== "failed";
   // A conversation comes a moment after the list of them.
   const isThere = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at && (at.isNew || at.isLoaded));
-  const hasNone = !at && !desk.lists.groups.length;
+  const hasNone = !at && !desk.lists.groups.length && !desk.own.chats;
   // The tests know this wait by its length (0.7 s): change e2e/shell.ts with it.
   useDrawn((isPainted) => desk.host.drawn(isPainted), !desk.isLoading && (isStarting || isThere || hasNone || !!desk.problem || server.state.is === "failed"), 700);
   const root = rootOf(look, isLight);
@@ -244,7 +247,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         <div className="win" style={{ position: "absolute", inset: 0 }}>
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
           {isStarting ? (
-            <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} /></div>
+            <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} newProject={() => place.projects(true)} /></div>
           ) : desk.isLoading ? <Loading /> : (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
@@ -252,7 +255,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               </div>
               <Main
                 desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => showSide(true)}
-                {...(at && !hasPanel && !inspects ? { showPanel: () => panelIs(true) } : {})}
+                {...(canHavePanel && !hasPanel && !inspects ? { showPanel: () => panelIs(true) } : {})}
               />
               {at && (
                 <Panel
@@ -279,6 +282,15 @@ export function App({ desk, place, looks, shellAnswered }: {
 }
 
 const nobody = () => () => {};
+const heardBoth = new WeakMap<Conversation, (heard: () => void) => () => void>();
+/** Hears of a conversation and of its widgets, always in the same way, so that React doesn't begin anew. */
+const hearsBoth = (at: Conversation) => {
+  if (!heardBoth.has(at)) heardBoth.set(at, (heard) => {
+    const ends = [at.subscribe(heard), at.widgets.subscribe(heard)];
+    return () => ends.forEach((end) => end());
+  });
+  return heardBoth.get(at)!;
+};
 const resized = (heard: () => void) => {
   window.addEventListener("resize", heard);
   return () => window.removeEventListener("resize", heard);
@@ -462,7 +474,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
   const id = at.isBlank || place.agent || place.inspector ? null : at.session;
   const renames = id !== null && manage.renames?.id === id && manage.renames.at === "title";
   const space = desk.space(at.root);
-  const session = at.title ?? "New session";
+  const session = at.title ?? (at.isChat ? "New chat" : "New session");
   const { agent, inspector } = place;
   useSyncExternalStore(inspector ? inspector.subscribe : nobody, () => inspector?.version);
   const way = inspector?.way ?? [];
@@ -479,7 +491,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
     <>
       <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
         <SpaceIcon icon={space.icon ?? null} color={space.color ?? null} stroke={1.6} />
-        <button type="button" className="crumb hide-s" title={`All sessions of ${space.name}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.openAll(at.root)}>
+        <button type="button" className="crumb hide-s" title={at.isChat ? "All chats" : `All sessions of ${space.name}`} style={{ whiteSpace: "nowrap" }} onClick={() => place.openAll(at.root)}>
           {desk.nameOf(at.root)}
         </button>
         <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
@@ -517,6 +529,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           </h1>
         )}
       </nav>
+      {at.isChat && !at.isBlank && !agent && !inspector && <MakeProject at={at} place={place} />}
       {isUp && over.length > 1 && (
         <>
           <button type="button" className="veil" aria-label="Close" onClick={() => setUp(false)} />
