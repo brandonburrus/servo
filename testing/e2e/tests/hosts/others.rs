@@ -287,7 +287,7 @@ fn an_and_in_a_message_tells_the_model_which_session_is_meant() {
     here.wait_until_idle();
     here.type_at("do as &choose");
     here.wait_for("idle ·");
-    here.press_until("\r", "&\"choose a store for the limiter\" ");
+    here.press_until("\r", "do as &\"choose a store for the limiter\"");
     here.type_at("did");
     here.press_until("\r", "I will ask it.");
     here.wait_until_idle();

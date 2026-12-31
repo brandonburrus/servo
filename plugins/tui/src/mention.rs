@@ -59,10 +59,11 @@ pub(crate) fn numbers(draft: &Draft) -> Vec<Range<usize>> {
         return Vec::new();
     }
     let text = draft.text.as_str();
-    let files = ranges(draft);
+    let mut files = ranges(draft);
+    files.extend(sessions(draft));
     let found = text.match_indices('#').filter_map(|(at, _)| {
         let begins = !text[..at].ends_with(|ch: char| !ch.is_whitespace());
-        // One in a quoted path is part of the path.
+        // One in a quoted path or in a title is part of that.
         let named = begins && draft.typed_at(at) && !files.iter().any(|file| file.contains(&at));
         let end = named.then(|| number_end(text, at))??;
         NameSign::number(&text[at..end]).map(|_| at..end)
@@ -120,8 +121,15 @@ pub(crate) fn names(draft: &Draft, candidates: &[Candidate]) -> Vec<Range<usize>
     names.append(&mut skills);
     names.sort_by_key(|name| name.start);
     let sent = names.iter().map(|name| draft.in_words(name));
+    let words = draft.words();
+    // Without the label of a file after it, a number or an ID can go on into the next word.
+    let ends = |name: &Range<usize>| match words.as_bytes().get(name.start) {
+        Some(b'#') => number_end(&words, name.start) == Some(name.end),
+        Some(b'&') => NameSign::session(&words[name.start..]) == Some(name.len()),
+        _ => true,
+    };
     // An `@` right before the label of a file has no name left.
-    sent.filter(|name| name.len() > 1).collect()
+    sent.filter(|name| name.len() > 1 && ends(name)).collect()
 }
 
 /// Where the agents that `draft` names are in its text, and what they are called, of those in

@@ -312,6 +312,11 @@ pub(crate) fn session_at(text: &str, cursor: usize) -> Option<Mention> {
         return None;
     }
     let named = signed_at('&', text, cursor)?;
+    // One in a quoted path is part of the path.
+    let path = mention_at(text, cursor).filter(|path| path.range.start < named.range.start);
+    if path.is_some_and(|path| text[path.range.start..].starts_with("@\"")) {
+        return None;
+    }
     let begins = |query: &str| !query.starts_with(|ch: char| !ch.is_alphanumeric());
     let quoted = text[named.range.start + 1..].starts_with('"');
     (quoted || begins(&named.query)).then_some(named)

@@ -152,5 +152,22 @@ fn a_session_is_named_by_its_title_or_its_id() {
     };
     let title = "&\"fix @src #12 &0123\"";
     assert_eq!(said(sessions(&draft)), [title, "&01K3TA"]);
+    assert_eq!(said(numbers(&draft)), Vec::<String>::new());
     assert_eq!(said(names(&draft, &[])), [title, "&01K3TA", "@\"a &0123\""]);
+}
+
+/// Once the label of a file between them is cut, the ID and the word are one, and that names
+/// nothing.
+#[test]
+fn an_id_that_a_file_ends_is_no_name() {
+    let mut input = crate::input::Input::default();
+    input.insert("&\"Docs\" and #12 or &01K3TA");
+    input.attach(servo_agent_sdk::Attachment::new("a", b"a".to_vec()));
+    input.insert("is broken");
+    let draft = input.draft();
+    let sent = draft.words();
+    assert!(sent.ends_with("&01K3TAis broken"), "{sent}");
+    let found = names(&draft, &[]);
+    let named: Vec<&str> = found.into_iter().map(|name| &sent[name]).collect();
+    assert_eq!(named, ["&\"Docs\"", "#12"]);
 }

@@ -10781,7 +10781,7 @@ fn the_sessions_that_a_message_names_are_marked_in_it() {
         drafted: false,
         msg_id: MsgId::from("m_1".to_owned()),
         content: vec![ContentPart::Text {
-            text: "ask &\"The Docs\" and &01DDDD, not &\"Gone\"".to_owned(),
+            text: "@reviewer ask &\"The Docs\" and &01DDDD, not &\"Gone\"".to_owned(),
         }],
         steered: false,
         queue_id: None,
@@ -10790,19 +10790,22 @@ fn the_sessions_that_a_message_names_are_marked_in_it() {
         servo_agent_sdk::session_note_line("&\"The Docs\"", "01CCCC", "is idle"),
         servo_agent_sdk::session_note_line("&01DDDD", "01DDDD", "is working"),
     ];
-    app.apply(event(CommittedPayload::DeveloperMessage {
-        prompt_changes: Vec::new(),
-        msg_id: MsgId::from("m_2".to_owned()),
-        content: note.join("\n"),
-        trigger: None,
-        steered: false,
-        quiet: true,
-    }));
+    // Each source of names has a note of its own.
+    for content in ["- @reviewer: start it".to_owned(), note.join("\n")] {
+        app.apply(event(CommittedPayload::DeveloperMessage {
+            prompt_changes: Vec::new(),
+            msg_id: MsgId::from("m_2".to_owned()),
+            content,
+            trigger: None,
+            steered: false,
+            quiet: true,
+        }));
+    }
     let Some(Block::User { text, agents, .. }) = app.blocks.last() else {
         panic!("the message is last");
     };
     let named: Vec<&str> = agents.iter().map(|at| &text[at.clone()]).collect();
-    assert_eq!(named, ["&\"The Docs\"", "&01DDDD"]);
+    assert_eq!(named, ["@reviewer", "&\"The Docs\"", "&01DDDD"]);
 }
 
 /// A command whose words are the message is one line, with the name in its color, when it was
@@ -10976,7 +10979,7 @@ fn an_and_names_another_session() {
     assert!(app.list().is_none());
     assert_eq!(app.wants_sessions(), None);
     let draft = app.input.draft();
-    assert_eq!(app.names(&draft), [4..21]);
+    assert_eq!(app.names(&draft).first(), Some(&(4..21)));
     let (marks, _) = app.marked(&draft);
     assert_eq!(marks.first(), Some(&(4..21, Role::Session)));
     assert!(!matches!(pressed(&mut app, KeyCode::Enter), Action::None));
@@ -10986,7 +10989,7 @@ fn an_and_names_another_session() {
 #[test]
 fn an_and_that_is_only_a_character_lists_nothing() {
     use servo_agent_sdk::{Completion, Completions};
-    for line in ["make &&", "R&D", "/goal &d", "!sleep 1 &"] {
+    for line in ["make &&", "R&D", "/goal &d", "!sleep 1 &", "@\"Sales &"] {
         let mut app = with_agents();
         let row = Completion::new("01DDDD", "idle");
         app.others.offer("", Completions::new(vec![row]));

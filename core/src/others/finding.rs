@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use servo_agent_sdk::protocol::connection::ReadLimits;
 use servo_agent_sdk::{
@@ -12,7 +13,7 @@ use super::{Found, is_closed, unread};
 use crate::connection::branch_at;
 use crate::host::{HostFiles, HostRecord, HostState, one_line};
 use crate::session::checkout_of;
-use crate::store::SessionStore;
+use crate::store::{SessionIndex, SessionStore};
 
 /// The fewest characters of an ID that are shown, and that are taken.
 const SHOWN: usize = 6;
@@ -24,6 +25,9 @@ const TITLE: usize = 60;
 
 /// The most sessions that one name in a message can mean.
 const NAMED: usize = 5;
+
+/// What the last look found, because a list asks again with every key.
+static KNOWN: LazyLock<SessionIndex> = LazyLock::new(SessionIndex::default);
 
 /// Those that are called `title`, as a list shows it.
 fn titled<'a>(title: &str, all: &'a [SessionMeta]) -> impl Iterator<Item = &'a SessionMeta> {
@@ -92,8 +96,8 @@ impl Finder {
     /// Those whose title has `typed` in it, or whose ID begins with it.
     pub(super) fn matching(&self, typed: &str, scope: Scope) -> Result<Matching> {
         let hosts = self.running()?;
-        let all = self.sessions(Scope::Everywhere)?;
-        let near = self.near(scope, &all)?;
+        let all = self.sessions()?;
+        let near = self.near(scope, &all);
         let archived = crate::storage::marks(&self.store, &all).archived;
         let fits = |meta: &&SessionMeta| {
             self.unfit(meta, hosts.get(&meta.id), archived.contains(&meta.id))
@@ -141,8 +145,8 @@ impl Finder {
     /// is, those of others.
     pub(super) fn named(&self, name: &str, is_id: bool) -> Result<Vec<NamedSession>> {
         let hosts = self.running()?;
-        let all = self.sessions(Scope::Everywhere)?;
-        let near = self.near(Scope::Project, &all)?;
+        let all = self.sessions()?;
+        let near = self.near(Scope::Project, &all);
         let archived = crate::storage::marks(&self.store, &all).archived;
         let start = name.to_ascii_uppercase();
         let named: Vec<&SessionMeta> = match is_id {
@@ -169,8 +173,8 @@ impl Finder {
     /// Those that can be asked, newest activity first.
     pub(super) fn list(&self, scope: Scope) -> Result<OthersListed> {
         let hosts = self.running()?;
-        let all = self.sessions(Scope::Everywhere)?;
-        let near = self.near(scope, &all)?;
+        let all = self.sessions()?;
+        let near = self.near(scope, &all);
         let archived = crate::storage::marks(&self.store, &all).archived;
         let mut open: Vec<&SessionMeta> = all
             .iter()
@@ -196,7 +200,7 @@ impl Finder {
                 "\"{start}\" is too short: give at least {LEAST} characters of an ID"
             )));
         }
-        let all = self.sessions(Scope::Everywhere)?;
+        let all = self.sessions()?;
         let mut fits: Vec<&SessionMeta> = all
             .iter()
             .filter(|meta| meta.id.as_str().to_ascii_uppercase().starts_with(&start))
@@ -219,7 +223,7 @@ impl Finder {
         } else if let [Some(why), ..] = unfit.as_slice() {
             return Err(Error::Invalid(format!("session {start} {why}")));
         }
-        let near = self.near(scope, &all)?;
+        let near = self.near(scope, &all);
         if fits.iter().any(|meta| near.contains(&meta.id)) {
             fits.retain(|meta| near.contains(&meta.id));
         } else {
@@ -247,20 +251,19 @@ impl Finder {
         })
     }
 
-    fn sessions(&self, scope: Scope) -> Result<Vec<SessionMeta>> {
-        let listed = match scope {
-            Scope::Everywhere => self.store.list(None),
-            Scope::Project => self.store.list_repository(&self.cwd.to_string_lossy()),
-        };
-        Ok(listed.map_err(unread)?.entries)
+    /// Every session there is.
+    fn sessions(&self) -> Result<Vec<SessionMeta>> {
+        Ok(self.store.list_again(&KNOWN).map_err(unread)?.entries)
     }
 
-    fn near(&self, scope: Scope, all: &[SessionMeta]) -> Result<BTreeSet<SessionId>> {
-        let ids = |of: &[SessionMeta]| of.iter().map(|meta| meta.id.clone()).collect();
-        Ok(match scope {
-            Scope::Everywhere => ids(all),
-            Scope::Project => ids(&self.sessions(scope)?),
-        })
+    fn near(&self, scope: Scope, all: &[SessionMeta]) -> BTreeSet<SessionId> {
+        let cwd = self.cwd.to_string_lossy();
+        match scope {
+            Scope::Everywhere => all.iter().map(|meta| meta.id.clone()).collect(),
+            Scope::Project => SessionStore::of_repository(&cwd, all)
+                .map(|meta| meta.id.clone())
+                .collect(),
+        }
     }
 
     /// The hosts that run and still take clients.

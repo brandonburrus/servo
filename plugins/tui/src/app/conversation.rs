@@ -1591,8 +1591,11 @@ impl Conversation {
             return false;
         };
         if let Some(Block::User { text, agents, .. }) = self.blocks.get_mut(at) {
-            *agents = crate::mention::words_that_name(text, &names);
-            agents.extend(crate::mention::words_that_name_sessions(text, &sessions));
+            // Each kind comes in a note of its own.
+            let mut named = crate::mention::words_that_name(text, &names);
+            named.extend(crate::mention::words_that_name_sessions(text, &sessions));
+            agents.retain(|before| !named.contains(before));
+            agents.extend(named);
         }
         self.touch(at);
         true
