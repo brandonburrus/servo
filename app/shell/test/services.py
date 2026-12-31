@@ -16,7 +16,7 @@ from pathlib import Path
 
 import ApplicationServices as Ax
 import Quartz
-from app import COMMAND, ESCAPE, FAILED, RETURN, App, Screen, box, check, key, mouse, move, runs, value, write
+from app import COMMAND, ESCAPE, FAILED, RETURN, App, Screen, box, check, click, key, mouse, move, runs, value, write
 from quick import Editor, app_in_front, comes, goes, says, until
 
 FOLDER, TEXT = "New Servo Session Here", "Send to Servo"
@@ -132,6 +132,10 @@ def goes_out(app: App, home: Path) -> None:
         return
     left, top, right, bottom = box(row)
     at = (left + 60, (top + bottom) / 2)
+    # The first click on a window that is behind only brings it to the front.
+    click(*at)
+    check("a click brings Servo to the front", until(lambda: "Servo" in app_in_front()))
+    time.sleep(1)
     move(*at)
     mouse(Quartz.kCGEventLeftMouseDown, *at)
     for step in range(1, 41):
