@@ -444,10 +444,10 @@ pub fn add_project_rule(
     )
 }
 
-/// Change the agent definition at `file`, which has to be one of the project that `sources` is
-/// in, from `old` to `new`, and say whether it still was as `old` says. The project stays
+/// Change the agent definition or `SKILL.md` at `file`, which has to be one of the project that
+/// `sources` is in, from `old` to `new`, and say whether it still was as `old` says. The project stays
 /// trusted, as with [`edit_project_key`]. Only the person may ask for it.
-pub fn write_project_agent(
+pub fn write_project_part(
     sources: &Sources,
     file: &Path,
     old: &Option<String>,
@@ -460,13 +460,14 @@ pub fn write_project_agent(
     let relative = file.strip_prefix(&root).ok().filter(|path| {
         let mut parts = path.components();
         parts.all(|part| matches!(part, std::path::Component::Normal(_)))
-            && crate::trust::is_agent(path)
+            && (crate::trust::is_agent(path) || crate::trust::is_skill(path))
     });
     let Some(relative) = relative else {
         return Err(ConfigError::file(
             file,
-            "is not an agent definition of the project",
-            "name a Markdown file in a folder such as .servo/agents",
+            "is not an agent definition or a skill of the project",
+            "name a Markdown file in a folder such as .servo/agents, or a SKILL.md such as \
+             .servo/skills/<name>/SKILL.md",
         ));
     };
     let mut on_the_way = root.clone();

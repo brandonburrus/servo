@@ -186,6 +186,18 @@ fn found(failed: &str, passed: &str) -> Option<String> {
     piped.map(|pair| format!("it runs what it gets with {}", pair[1]))
 }
 
+/// The first option or setting in `text`, but for those in `before`, that turns a check off or
+/// gives more rights.
+pub(crate) fn turns_off(text: &str, before: &str) -> Option<String> {
+    let before = words(before);
+    let mut new = words(text).into_iter().filter(|w| !before.contains(w));
+    new.find(|word| {
+        let low = word.to_lowercase();
+        let mut known = CHECKS_OFF.iter().chain(RIGHTS_IN_OPTIONS);
+        (word.starts_with('-') || word.contains('=')) && known.any(|it| low.contains(it))
+    })
+}
+
 /// `line` with the names of the variables that it sets and not their values.
 pub(crate) fn masked(line: &str) -> String {
     let mut masked = String::with_capacity(line.len());

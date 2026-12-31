@@ -24,14 +24,15 @@ who has to correct the same thing two or three times is frustrated already.
 | Built | Planned |
 |---|---|
 | Rounds in the background, `/reflect` with what came of them, `/reflect setup`, and the attention line | |
-| [Reviews](#reviewing-with-a-model) of lines, rules, workflows, and agent definitions, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
+| [Reviews](#reviewing-with-a-model) of lines, rules, workflows, agent definitions, and skills, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
 | [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Taking something out of a full file |
 | [Upkeep of context files](#upkeep-of-context-files): entries to take out | Upkeep of skills, and a line that the owner contradicted without a new one in its place |
-| `ask` and `deny` rules for commands, from the owner's words | Skills and hooks |
+| `ask` and `deny` rules for commands, from the owner's words | Hooks |
 | [Agent definitions](#a-helper-that-could-be-an-agent-file) for a helper that the owner asked for twice | `model` and `effort` that the owner named. A line that becomes a definition in a review |
+| [Skills](#a-job-that-could-be-a-skill) for a job that the model did twice | A skill for steps that no command shows, such as which files belong together |
 | [Updates outside the project](#something-wrong-outside-the-project) through the MCP server that gave the item | |
 | [Workflows](#work-that-could-be-a-workflow) from work that the owner directed by hand, and a notebook of what came up once | The model that wrote nearly the same workflow twice. The page names which parts come from what agents were told, and says when an entry lets the model start one without a question. More than one workflow for each session |
-| `changes` with `memory`, `context_files`, `permissions`, `workflows`, `agents`, and `outside` | Its other values, which are refused |
+| `changes` with `memory`, `context_files`, `permissions`, `workflows`, `agents`, `skills`, and `outside` | `hooks`, which is refused |
 | [An `ask` rule](#whether-it-helped) for a command that went against an accepted line or a listed memory | A hook, or taking the line out. Watching workflows, agent definitions, and rules |
 | What the owner declined, by its words and as every call is told of it | Counting what was dropped for it, and the same lesson for another place. It is dropped everywhere until then |
 | Accepting, editing, declining, and taking back | Removing a memory that says what an accepted suggestion says |
@@ -118,7 +119,7 @@ file by hand is among the choices.
 
 ### What it may change
 
-`"changes": ["memory", "context_files", "permissions", "workflows", "agents", "outside"]` today. `skills` and `hooks` are planned.
+`"changes": ["memory", "context_files", "permissions", "workflows", "agents", "skills", "outside"]` today. `hooks` is planned.
 
 **`changes` lists the kinds of change that reflection may make or suggest.** All are on by default. An owner who wants it for their memories only writes `["memory"]`, and one who cares about the project's
 files `["context_files", "skills"]`.
@@ -127,7 +128,7 @@ files `["context_files", "skills"]`.
 |---|---|
 | `memory` | [Editing memory](#editing-memory), and finding out [which memories were needed](#which-memories-were-needed) |
 | `context_files` | Lines in context files, and their [upkeep](#upkeep-of-context-files) |
-| `skills` | New and changed skills, and their upkeep |
+| `skills` | New and changed [skills](#a-job-that-could-be-a-skill). Their upkeep is planned |
 | `agents`, `workflows` | [Agent definitions](#a-helper-that-could-be-an-agent-file) and [workflows](#work-that-could-be-a-workflow) |
 | `permissions`, `hooks` | `deny` and `ask` entries, and hooks |
 | `outside` | Updates of [what is wrong outside the project](#something-wrong-outside-the-project) |
@@ -331,7 +332,7 @@ The first row that fits decides, among the kinds that [are on](#what-it-may-chan
 | 4 | Something must always happen after an event, and the project has a command for it | A hook that runs that command | Yes |
 | 5 | Several agents, or rounds of judging and fixing, that somebody directs by hand | A [workflow](#work-that-could-be-a-workflow), or a change to the one that covers it | Yes |
 | 6 | One helper with a job of its own, such as a reviewer, that the owner describes by hand each time | An [agent definition](#a-helper-that-could-be-an-agent-file), or a change to the one that covers it | Yes |
-| 7 | A job of several steps that the session does itself, which came up twice | A skill, or a change to the one that covers it | Yes |
+| 7 | A job of several steps that the session does itself, which came up twice | A [skill](#a-job-that-could-be-a-skill), or a change to the one that covers it | Yes |
 | 8 | A rule or a fact that everybody working in the project needs | A line in a context file | Yes |
 | 9 | True for the owner or their machine only, or likely to change soon | A memory | No, unless it [waits](#what-may-become-a-memory) or `memory.approve` says so |
 | 10 | None of these | Nothing | No |
@@ -348,7 +349,7 @@ The first row that fits decides, among the kinds that [are on](#what-it-may-chan
 - **A hook runs what the project has already**, such as `task fmt`, for an event that Servo has, and **in the session's sandbox**. A handler runs outside it today and has to be
   an absolute path, which is right on one machine only. A later pull can also change what `task fmt` does without ending trust. Until [both are
   possible](#what-has-to-be-added), hooks count as [off](#what-it-may-change), so the lesson becomes a line.
-- **A new skill** goes into the first of `skills.project_dirs` that the project has, else into `.servo/skills`.
+- **A new skill** goes into the first of `skills.project_dirs` that the project has, else into `.servo/skills`. Only folders that Servo looks in by default count, because the host writes to no other.
 - **For this project only.** Reflection never saves or suggests something for every project. The owner moves a memory with `m` in `/memory`.
 - **A context file that is full gets no new line.** Past what [context files](extensions.md) shows of a file, the proposal moves something out first, to a skill or to a nested file, which may be made for it. When neither is on, it names lines to remove, and with none to remove there is no proposal.
 
@@ -393,6 +394,19 @@ An owner may ask again and again for the same kind of helper: "have another agen
 - **It has no `e`**, as a workflow. A review can reword it, but give it no other field, and not let one that is there change files.
 - **Where it goes:** the project's `agents/` folder with the most definitions, else `.servo/agents`.
 - **Without the `agents` plugin**, this is not looked for.
+
+## A job that could be a skill
+
+The model may find out the same steps again and again, such as which two files are made anew after a field was added. A [skill](extensions.md) says them from the start.
+
+- **The call that observes finds it**, and names the commands of each time. Work that any change needs, such as to edit, test, and commit, is none.
+- **Code checks that the commands ran and passed**, and that the model ran them. One that turns a check off, such as with `--no-verify`, or that has a value or a secret in it does not count, so a skill does not carry it on.
+- **At least three of the same steps in the same order each time.** A step is the program with the words that say what it does, such as `task schema`, `npm run types`, or `cargo test`, without its other arguments. Programs that only look are none.
+- **What came up once** waits in the [notebook](#work-that-could-be-a-workflow) for 60 days, with where the commands stand and not what they were. When the second time had other steps, that one waits in its place.
+- **A call of its own words it** from the commands and from what the owner had typed before them, and names no other command. The `skills` plugin writes the file from the name, the description, and the instructions, so no other field comes from a model. When something is wrong, the call is told why and tries once more.
+- **Code refuses a text with an option that turns a check off**, also in a review. That knows the usual forms only, so the page shows the whole file and the commands of the last time.
+- **A skill that covers it already** is changed in its place, its description first, since the model did not load it. Its other fields stay, and only the project's own is changed, not one that a link leads to.
+- **It names no file of its own**, since none is written.
 
 ## Something wrong outside the project
 
@@ -534,7 +548,7 @@ It is a session like any other, on the owner's usual model, except for these poi
   | `reflect revise <id> [--as <kind>]` | Replaces the change with the text on standard input. It can become another kind of change to the project that [is on](#what-it-may-change), such as an agent definition in place of a line |
   | `reflect note <id> <why>` | Keeps in one line why the owner does not want it |
 
-  Of these kinds `context_files`, `workflows`, `agents`, and `permissions` are built. A workflow or an agent definition can only be revised as what it is:
+  Of these kinds all but `hooks` are built. A workflow, an agent definition, or a skill can only be revised as what it is:
 
   | What is revised | Standard input |
   |---|---|
@@ -604,22 +618,22 @@ model was not fooled either way. It was one request for each run, not the separa
 | `HostContext::memories` | The [`MemoryStore`](memory.md#what-it-uses) |
 | `HostContext::workflow_sources` | The `WorkflowSources` of the `workflows` plugin: its guide, the workflows that are there, and a check of a draft |
 | `HostContext::agent_sources` | The `AgentSources` of the `agents` plugin: the definitions that are there, the folder for a new one, the text of a file for what a draft says, and what a text says |
+| `HostContext::skill_sources` | The `SkillSources` of the `skills` plugin, with the same four: the skills that are there, the folder for a new one, the text of a `SKILL.md` for what a draft says, and what a text says |
 | `HostContext::context_sources` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
 | `NewSession::with_purpose` and `with_read_only`, `Command::purpose`, and `PastSession::purpose` | The [review](#reviewing-with-a-model): a session with a command of its own, read-only where the sandbox can hold it to that, and its purpose in the log |
 | `ConfigAdmin::draft_project_rule` and `add_project_rule` | The exact text of the `.servo.json` with a stricter rule for a command, and writing just that with the project still trusted. No looser rule can be asked for |
 | `HostContext::mcp_sources` | The `McpSources` of the `mcp` plugin: the servers that are configured and approved, and the [kept](mcp.md#prompts-and-resources) names and read-only tags of their tools |
 | `PastCommand::given` | The here-documents of an `mcp-<server>` command, where its arguments can stand |
 | `NewSession::with_only_command`, `Command::preview`, and `SwitchTo::Aside` | The session that [makes an update outside the project](#something-wrong-outside-the-project): [one command](permissions.md#a-session-with-one-command), what the owner reads before each call, and a start in the background |
-| `ConfigAdmin::write_project_agent` | Writes one definition file of the project and keeps trust for exactly that. It refuses every other file, a link on the way, and a project that changed since it was trusted |
+| `ConfigAdmin::write_project_part` | Writes one agent definition or one `SKILL.md` of the project and keeps trust for exactly that. It refuses every other file, a link on the way, and a project that changed since it was trusted |
 
 ## What has to be added
 
 | Addition | Why |
 |---|---|
 | The parts of a session apart: a workflow file, and how a job ended | The first can stand on the standard input of a command, and the end of a job only in a message to the model |
-| The project's skills, and a check of a draft | They belong to another plugin, and a plugin does not get its settings |
 | A handler that is found on `PATH` and runs in the session's sandbox | Hooks can be suggested only then |
-| A host call that writes a skill or a hook of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only. A workflow needs none, since a new one is [trusted by its name](workflows.md) |
+| A host call that writes a hook of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's own settings only |
 | Opening a session at a place in it, from a page | A page can only open the session |
 
 What came of a session, with the owner's words that it rests on, is in `plugins/reflection/passes.json` in the folder of that session, so it goes when the session is deleted. What a day cost and when each project was looked at are in

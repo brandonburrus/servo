@@ -61,6 +61,8 @@ pub(crate) enum Does {
     Workflow(Flow),
     /// Write an agent definition, or change one.
     Agent(Helper),
+    /// Write a skill, or change one.
+    Skill(Skill),
     /// Correct something outside the project.
     Correct(Fix),
 }
@@ -109,6 +111,18 @@ pub(crate) struct Helper {
     /// Its file, from the top of the project.
     pub(crate) file: PathBuf,
     pub(crate) read_only: bool,
+}
+
+/// A skill that is suggested.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Skill {
+    pub(crate) name: String,
+    pub(crate) about: String,
+    pub(crate) text: String,
+    /// The text that it changes. `None` for a new one.
+    pub(crate) old: Option<String>,
+    /// Its `SKILL.md`, from the top of the project.
+    pub(crate) file: PathBuf,
 }
 
 /// A workflow that is suggested.
@@ -222,6 +236,7 @@ pub(crate) fn says(does: &Does) -> String {
         },
         Does::Workflow(flow) => flow.name.clone(),
         Does::Agent(helper) => helper.name.clone(),
+        Does::Skill(skill) => skill.name.clone(),
         Does::Correct(fix) => format!("Update {}?", fix.item),
     }
 }
@@ -234,6 +249,7 @@ pub(crate) fn said_before(does: &Does) -> String {
             steps.join("; ")
         }),
         Does::Agent(helper) => helper.text.clone(),
+        Does::Skill(skill) => skill.text.clone(),
         Does::Correct(fix) => fix.right.clone(),
         _ => says(does),
     }
@@ -257,6 +273,7 @@ impl Suggestion {
             Does::Rule { .. } => KindOf::Permissions,
             Does::Workflow(_) => KindOf::Workflows,
             Does::Agent(_) => KindOf::Agents,
+            Does::Skill(_) => KindOf::Skills,
             Does::Correct(_) => KindOf::Outside,
         }
     }
@@ -330,6 +347,7 @@ pub(crate) fn with_known(memories: &Memories, there: &[Suggestion]) -> Memories 
             Does::Agent(helper) => {
                 format!("An agent definition {}: {}", helper.name, helper.about)
             }
+            Does::Skill(skill) => format!("A skill {}: {}", skill.name, skill.about),
             Does::Correct(fix) => format!("An update of {}: {}", fix.place(), fix.right),
             _ => one.says(),
         };
@@ -655,7 +673,7 @@ const NO_PLACE: &str = "No file of the project can take it.";
 
 /// The file of `flow` as it would be. `None` when it says that already, or why it cannot be
 /// written.
-pub(crate) fn flow_edit(root: &Path, flow: &Flow) -> Result<Option<Edit>, String> {
+fn flow_edit(root: &Path, flow: &Flow) -> Result<Option<Edit>, String> {
     let there = by_hand::there(root, flow).map_err(|error| error.to_string())?;
     if there.as_ref() == Some(&flow.text) {
         return Ok(None);
@@ -674,16 +692,23 @@ pub(crate) fn flow_edit(root: &Path, flow: &Flow) -> Result<Option<Edit>, String
     }))
 }
 
-/// The file of `helper` as it would be, as [`flow_edit`] says it.
-pub(crate) fn helper_edit(root: &Path, helper: &Helper) -> Result<Option<Edit>, String> {
-    let file = root.join(&helper.file);
+/// The one file that `does` writes whole, as [`flow_edit`] says it. `None` as well for one that
+/// writes no such file.
+pub(crate) fn file_edit(root: &Path, does: &Does) -> Result<Option<Edit>, String> {
+    let (path, text, old) = match does {
+        Does::Workflow(flow) => return flow_edit(root, flow),
+        Does::Agent(helper) => (&helper.file, &helper.text, &helper.old),
+        Does::Skill(skill) => (&skill.file, &skill.text, &skill.old),
+        _ => return Ok(None),
+    };
+    let file = root.join(path);
     let there = now_at(&file).map_err(|error| error.to_string())?;
-    if there.as_ref() == Some(&helper.text) {
+    if there.as_ref() == Some(text) {
         return Ok(None);
     }
-    if there != helper.old {
-        let path = helper.file.display();
-        return Err(match helper.old {
+    if there != *old {
+        let path = path.display();
+        return Err(match old {
             None => format!("There is a file {path} by now."),
             Some(_) => format!("{path} was changed or removed since."),
         });
@@ -691,7 +716,7 @@ pub(crate) fn helper_edit(root: &Path, helper: &Helper) -> Result<Option<Edit>, 
     Ok(Some(Edit {
         file,
         old: there,
-        new: helper.text.clone(),
+        new: text.clone(),
     }))
 }
 
@@ -722,16 +747,12 @@ impl Maker {
                     Err(_) => Draft::Not(NO_PLACE.to_owned()),
                 }
             }
-            Does::Workflow(_) | Does::Agent(_) => {
+            Does::Workflow(_) | Does::Agent(_) | Does::Skill(_) => {
                 let Some(root) = self.root.clone() else {
                     return Draft::Not("There is no project here.".to_owned());
                 };
                 let does = does.clone();
-                let edit = tokio::task::spawn_blocking(move || match &does {
-                    Does::Workflow(flow) => flow_edit(&root, flow),
-                    Does::Agent(helper) => helper_edit(&root, helper),
-                    _ => Ok(None),
-                });
+                let edit = tokio::task::spawn_blocking(move || file_edit(&root, &does));
                 match edit.await {
                     Ok(Ok(Some(edit))) => Draft::Files(vec![edit]),
                     Ok(Ok(None)) => Draft::There,
@@ -777,13 +798,13 @@ impl Maker {
                 done.map_err(|error| error.to_string())
             }
             // The project stays trusted with it, which only the host can do.
-            (Does::Agent(_), Draft::Files(edits)) => {
+            (Does::Agent(_) | Does::Skill(_), Draft::Files(edits)) => {
                 let config = self.config.as_ref().ok_or("there is no config to write")?;
                 let [edit] = edits.as_slice() else {
                     return Ok(false);
                 };
                 let old = edit.old.as_deref();
-                let done = config.write_project_agent(&self.session, &edit.file, old, &edit.new);
+                let done = config.write_project_part(&self.session, &edit.file, old, &edit.new);
                 done.await.map_err(|error| error.to_string())
             }
             (_, Draft::Files(edits)) => {
@@ -950,6 +971,7 @@ pub(crate) fn new(session: &str, at: usize, does: Does, from: &Shown) -> Suggest
             Shown::Reply(_)
             | Shown::Directed { .. }
             | Shown::Asked { .. }
+            | Shown::Job { .. }
             | Shown::Agreed { .. } => 2,
         },
         state: State::Waits,
@@ -1007,6 +1029,7 @@ fn key(does: &Does) -> String {
         // Another line can have the same words.
         Does::Workflow(flow) => format!("workflow: {}", flow.name),
         Does::Agent(helper) => format!("agent: {}", helper.name),
+        Does::Skill(skill) => format!("skill: {}", skill.name),
         Does::Correct(fix) => format!("outside: {} {}", fix.place(), plain(&fix.right)),
         _ => plain(&says(does)),
     }

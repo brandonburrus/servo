@@ -11,7 +11,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use servo_agent_sdk::{
     KnownWorkflow, PastTask, PastWhat, SessionId, WorkflowSources, display_safe,
@@ -21,7 +21,7 @@ use crate::files;
 use crate::kept::{Kept, now};
 use crate::suggest::Flow;
 use crate::text::{self, Text};
-use crate::weaken::masked;
+use crate::weaken::{masked, turns_off};
 
 const FILE: &str = "notebook.json";
 /// How long a plan that came up once is noted, in seconds.
@@ -120,6 +120,26 @@ pub(crate) fn schema() -> Value {
     })
 }
 
+/// How something came up that can be written down for the next time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Came {
+    /// The owner directed several steps.
+    #[default]
+    Directed,
+    /// They asked for one helper.
+    Helper,
+    /// The model did a job of several steps by itself.
+    Job,
+}
+
+fn came<'de, D: Deserializer<'de>>(from: D) -> Result<Came, D::Error> {
+    Ok(match Value::deserialize(from)? {
+        Value::Bool(true) => Came::Helper,
+        other => serde_json::from_value(other).unwrap_or_default(),
+    })
+}
+
 /// A plan that came up once.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Noted {
@@ -127,13 +147,13 @@ pub(crate) struct Noted {
     /// What it is, in the words of a model.
     pub(crate) what: String,
     pub(crate) session: String,
-    /// The messages of the owner that directed it, by their number.
+    /// The messages of the owner that directed it, or for a job its commands, by their number.
     pub(crate) messages: Vec<u64>,
     /// When it was noted, in seconds since the epoch.
     pub(crate) at: i64,
-    /// Whether it is one helper that they asked for, and no plan.
-    #[serde(default)]
-    pub(crate) helper: bool,
+    /// How it came up. A notebook of 0.31.0 says only whether it is a helper.
+    #[serde(default, alias = "helper", deserialize_with = "came")]
+    pub(crate) came: Came,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -185,14 +205,13 @@ struct Seen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Plan {
     pub(crate) what: String,
-    /// The messages that directed it, for each time.
+    /// The messages that directed it, or for a job its commands, for each time.
     pub(crate) times: Vec<Vec<u64>>,
     /// Whether it has rounds enough to count at once.
     pub(crate) has_rounds: bool,
     /// The entry of the notebook that is the same.
     pub(crate) before: Option<String>,
-    /// Whether it is one helper that they asked for, and no plan.
-    pub(crate) helper: bool,
+    pub(crate) came: Came,
 }
 
 /// The plans that `answer` names and `text` has.
@@ -213,7 +232,7 @@ pub(crate) fn check(answer: &str, text: &Text) -> Vec<Plan> {
             times,
             has_rounds,
             before: seen.before.filter(|id| !id.is_empty()),
-            helper: false,
+            came: Came::Directed,
         })
     });
     plans.collect()
@@ -226,17 +245,27 @@ pub(crate) fn times_in(
     times: Vec<Vec<u64>>,
     is_one: impl Fn(&[u64]) -> bool,
 ) -> Vec<Vec<u64>> {
+    let typed = |n: u64| text.part(n).and_then(text::owners).and_then(text::typed);
+    taken_once(times, |n| typed(n).is_some(), is_one)
+}
+
+/// Those of `times` that are one by `is_one`, each in order and with the numbers only that
+/// `counts` lets through. No number counts for two of them.
+pub(crate) fn taken_once(
+    times: Vec<Vec<u64>>,
+    counts: impl Fn(u64) -> bool,
+    is_one: impl Fn(&[u64]) -> bool,
+) -> Vec<Vec<u64>> {
     let mut taken = BTreeSet::new();
     let mut found = Vec::new();
     for time in times {
-        let typed = |n: &u64| text.part(*n).and_then(text::owners).and_then(text::typed);
-        let time: BTreeSet<u64> = time.into_iter().filter(|n| typed(n).is_some()).collect();
-        let messages: Vec<u64> = time.iter().copied().collect();
-        if time.iter().any(|n| taken.contains(n)) || !is_one(&messages) {
+        let time: BTreeSet<u64> = time.into_iter().filter(|n| counts(*n)).collect();
+        let numbers: Vec<u64> = time.iter().copied().collect();
+        if time.iter().any(|n| taken.contains(n)) || !is_one(&numbers) {
             continue;
         }
         taken.extend(time);
-        found.push(messages);
+        found.push(numbers);
     }
     found
 }
@@ -254,7 +283,7 @@ pub(crate) struct Time {
     pub(crate) said: Vec<String>,
     pub(crate) agents: Vec<PastTask>,
     /// The commands that passed, and were not the owner's own.
-    commands: Vec<String>,
+    pub(crate) commands: Vec<String>,
     /// About how many requests to models it took.
     requests: u64,
 }
@@ -286,6 +315,25 @@ impl Time {
                     PastWhat::Model(_) => time.requests += 1,
                     _ => {}
                 }
+            }
+        }
+        time
+    }
+
+    /// The commands with the numbers `commands` that the model ran and that passed, and what the
+    /// owner typed last before them. One that turns a check off is no example to follow.
+    pub(crate) fn ran(text: &Text, commands: &[u64]) -> Self {
+        let mut time = Self::default();
+        let first = commands.first().copied().unwrap_or_default();
+        time.said.extend(text.typed_before(first));
+        for n in commands {
+            if let Some(PastWhat::Command(command)) = text.part(*n)
+                && !command.by_owner
+                && command.passed == Some(true)
+                && masked(&command.line) == command.line
+                && turns_off(&command.line, "").is_none()
+            {
+                time.commands.push(command.line.clone());
             }
         }
         time

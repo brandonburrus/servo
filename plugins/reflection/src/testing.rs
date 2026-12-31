@@ -16,16 +16,16 @@ use servo_agent_sdk::{
     AgentDraft, AgentSources, AgentSourcesHandle, ChildSpec, CommandDoc, ConfigAdmin,
     ConfigApplied, ConfigApply, ConfigChange, ConfigEntry, ContextDraft, ContextSources,
     ContextSourcesHandle, ContextStrategy, Error, EventStream, FileDiff, FrontendServices, Input,
-    KeptMemory, KnownAgent, KnownServer, KnownTool, KnownWorkflow, LineSide, McpSources,
-    McpSourcesHandle, Memories, MemoryBy, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed,
-    MemoryProblem, MemoryStore, ModelInfo, ModelOffers, ModelPick, ModelRef, NoDraft, NoticeKind,
-    OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page, PageAct, PageAnswer, PageContent,
-    PagePart, PageQuestion, PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText,
-    PastWhat, PastWords, PickItem, ProjectContext, ReplyEnd, Result, RuleDraft, SessionCtx,
-    SessionDriver, SessionHandle, SessionId, SessionMemory, SessionOps, SessionRef,
-    SessionSnapshot, Sessions, Spawned, StricterRule, SwitchTo, Switched, Theme, ThemeAdmin,
-    ThemeList, TurnId, TurnOutcome, WorkOrigin, WorkflowDraft, WorkflowSources,
-    WorkflowSourcesHandle,
+    KeptMemory, KnownAgent, KnownServer, KnownSkill, KnownTool, KnownWorkflow, LineSide,
+    McpSources, McpSourcesHandle, Memories, MemoryBy, MemoryEdit, MemoryHandle, MemoryMade,
+    MemoryNeed, MemoryProblem, MemoryStore, ModelInfo, ModelOffers, ModelPick, ModelRef, NoDraft,
+    NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page, PageAct, PageAnswer,
+    PageContent, PagePart, PageQuestion, PastCommand, PastPart, PastSession, PastSessions,
+    PastTask, PastText, PastWhat, PastWords, PickItem, ProjectContext, ReplyEnd, Result, RuleDraft,
+    SessionCtx, SessionDriver, SessionHandle, SessionId, SessionMemory, SessionOps, SessionRef,
+    SessionSnapshot, Sessions, SkillDraft, SkillSources, SkillSourcesHandle, Spawned, StricterRule,
+    SwitchTo, Switched, Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome, WorkOrigin,
+    WorkflowDraft, WorkflowSources, WorkflowSourcesHandle,
 };
 
 use crate::kept::{Kept, now};
@@ -425,6 +425,57 @@ pub(crate) fn jira(tools: &[(&str, bool)]) -> KnownServer {
     KnownServer::new("jira", "mcp-jira", tools.collect())
 }
 
+/// Skills of front matter with `name`, `description`, and maybe `user-invocable`.
+pub(crate) struct Skills(pub(crate) PathBuf);
+
+pub(crate) const RELEASE: &str =
+    "---\nname: release\ndescription: Ships\nuser-invocable: false\n---\nTag it.\n";
+
+impl SkillSources for Skills {
+    fn find(&self) -> Vec<KnownSkill> {
+        let file = self.0.join(".servo/skills/release/SKILL.md");
+        let release = KnownSkill::new("release", "Ships").with_file(Some((file, RELEASE.into())));
+        vec![KnownSkill::new("mine", "Of the owner"), release]
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        Some(self.0.join(".servo/skills"))
+    }
+
+    fn write(&self, old: Option<&str>, draft: &SkillDraft) -> std::result::Result<String, String> {
+        if draft.name.contains(' ') {
+            return Err("name may only use lowercase letters".to_owned());
+        }
+        let hidden = old.is_some_and(|old| old.contains("user-invocable: false"));
+        Ok(format!(
+            "---\nname: {}\ndescription: {}\n{}---\n{}\n",
+            draft.name,
+            draft.description,
+            if hidden {
+                "user-invocable: false\n"
+            } else {
+                ""
+            },
+            draft.instructions
+        ))
+    }
+
+    fn check(&self, text: &str) -> std::result::Result<SkillDraft, String> {
+        let first = |mark: &str| {
+            let mut lines = text.lines().filter_map(|line| line.strip_prefix(mark));
+            lines.next().map(str::to_owned)
+        };
+        let (_, body) = text.split_once("\n---\n").ok_or("it is no skill")?;
+        let others = first("user-invocable: ").map(|_| "user-invocable".to_owned());
+        let name = first("name: ").unwrap_or_default();
+        Ok(
+            SkillDraft::new(name, first("description: ").unwrap_or_default())
+                .with_instructions(body.trim().to_owned())
+                .with_others(others.into_iter().collect()),
+        )
+    }
+}
+
 pub(crate) struct World {
     pub(crate) home: tempfile::TempDir,
     pub(crate) notes: Arc<Notes>,
@@ -458,6 +509,7 @@ impl World {
         let context = Arc::new(Files::default());
         let agents = AgentSourcesHandle::of(Arc::new(Agents(project.clone())));
         let servers = Arc::<Servers>::default();
+        let skills = SkillSourcesHandle::of(Arc::new(Skills(project.clone())));
         let notes = Arc::new(Notes::default());
         let reader = Reader::default();
         *reader.price.lock().unwrap() = Some(1_000);
@@ -477,6 +529,7 @@ impl World {
             context: ContextSourcesHandle::of(context.clone()),
             workflows: WorkflowSourcesHandle::of(Arc::new(Flows)),
             agents,
+            skills,
             servers: McpSourcesHandle::of(servers.clone()),
             hub: Arc::<Hub>::default(),
         });
@@ -506,6 +559,7 @@ impl World {
             context: self.reflection.context.clone(),
             workflows: self.reflection.workflows.clone(),
             agents: self.reflection.agents.clone(),
+            skills: self.reflection.skills.clone(),
             servers: self.reflection.servers.clone(),
             hub: Arc::clone(&self.reflection.hub),
         })
@@ -812,7 +866,7 @@ impl ConfigAdmin for Set {
         Ok(true)
     }
 
-    async fn write_project_agent(
+    async fn write_project_part(
         &self,
         _: &Arc<dyn SessionHandle>,
         file: &Path,

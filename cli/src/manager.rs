@@ -2423,7 +2423,7 @@ impl ConfigAdmin for Manager {
         .await
     }
 
-    async fn write_project_agent(
+    async fn write_project_part(
         &self,
         session: &Arc<dyn SessionHandle>,
         file: &Path,
@@ -2433,9 +2433,9 @@ impl ConfigAdmin for Manager {
         for_a_person("a project's trust is not renewed")?;
         let (cwd, file) = (session.cwd(), file.to_path_buf());
         let (old, new) = (old.map(str::to_owned), new.to_owned());
-        self.on_blocking_pool("the project's agents", move |manager| {
+        self.on_blocking_pool("the project's agents and skills", move |manager| {
             let sources = manager.project_sources(cwd)?;
-            servo_agent_core::write_project_agent(&sources, &file, &old, &new)
+            servo_agent_core::write_project_part(&sources, &file, &old, &new)
                 .map_err(|error| failed(app::fail_from(error)))
         })
         .await

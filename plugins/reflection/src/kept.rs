@@ -84,6 +84,14 @@ pub(crate) enum Shown {
         days: Vec<i64>,
         said: Vec<String>,
     },
+    /// A job that the model did more than once.
+    Job {
+        what: String,
+        /// As in `Directed`.
+        days: Vec<i64>,
+        /// What ran the last time.
+        commands: Vec<String>,
+    },
 }
 
 /// What became of a lesson.

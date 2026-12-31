@@ -300,6 +300,43 @@ fn an_accepted_agent_definition_is_known_in_the_next_session() {
     assert!(request.contains("race-reviewer"), "{request}");
 }
 
+/// As above, for a skill.
+#[test]
+fn an_accepted_skill_can_be_loaded_in_the_next_session() {
+    const TEXT: &str = "---\nname: add-field\ndescription: Adds a field to a wire type\n---\n\n\
+        Run `task schema`.\n";
+    let work = two_wait();
+    let project = work.project.to_string_lossy().into_owned();
+    let skill = json!({"skill": {"name": "add-field", "about": "Adds a field to a wire type",
+        "text": TEXT, "old": null, "file": ".servo/skills/add-field/SKILL.md"}});
+    let waits = json!({"projects": {project: [
+        {"id": "a", "session": "ses_gone", "at": 1_798_000_000, "does": skill, "rank": 2},
+    ]}});
+    let file = work.home.join("plugins/reflection/suggestions.json");
+    std::fs::write(file, waits.to_string()).expect("the suggestions");
+    let mock = Mock::start(vec![says("I know")]);
+    configure(&work, &mock, &json!({}));
+    work.succeeds(&mock, &["trust", "grant"]);
+    let mut open = terminal(&work, &mock);
+    open.wait_for("reader");
+    open.enter("/reflect");
+    open.wait_for("new skill");
+    open.wait_for("It works from the next session on");
+    open.press("\r");
+    open.wait_for("Done, and not committed");
+    open.press("\x1b");
+    open.wait_until_gone("Done, and not committed");
+    open.enter("/quit");
+    open.wait_to_end();
+    let file = work.project.join(".servo/skills/add-field/SKILL.md");
+    assert_eq!(std::fs::read_to_string(file).expect("the file"), TEXT);
+
+    let next = servo(&work, &mock).args(["run", "add one"]).output();
+    assert!(next.expect("servo runs").status.success());
+    let request = mock.requests()[0].to_string();
+    assert!(request.contains("Adds a field to a wire type"), "{request}");
+}
+
 /// The model rewords a suggestion in a session of its own, and the user decides on it there.
 #[test]
 fn a_suggestion_is_talked_over_and_reworded_in_a_review() {

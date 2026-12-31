@@ -10,7 +10,7 @@ use servo_agent_sdk::packages::{Package, Packages};
 use servo_agent_sdk::{Error, PluginConfig, Result, SKILL_PARENTS, joined};
 
 /// The directory under each of [`SKILL_PARENTS`] that holds the skills.
-const SKILLS_DIR: &str = "skills";
+pub(crate) const SKILLS_DIR: &str = "skills";
 
 /// What `skills` may say in config. A list that is present replaces the default,
 /// and an empty one turns that scope off.

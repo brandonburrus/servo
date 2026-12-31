@@ -177,6 +177,8 @@ mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
 #[cfg(feature = "plugin")]
+mod skill_sources;
+#[cfg(feature = "plugin")]
 mod snippet;
 #[cfg(feature = "plugin")]
 mod spend;
@@ -202,6 +204,8 @@ mod update;
 pub mod usage_file;
 #[cfg(feature = "plugin")]
 mod workflow_sources;
+#[cfg(feature = "plugin")]
+mod yaml_field;
 
 #[cfg(feature = "palette")]
 pub mod palette;
@@ -522,6 +526,8 @@ pub use session::{
     WorktreeLeft, counts_as_request,
 };
 #[cfg(feature = "plugin")]
+pub use skill_sources::{KnownSkill, SkillDraft, SkillSources, SkillSourcesHandle};
+#[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
 #[cfg(feature = "plugin")]
 pub use spend::{
@@ -557,3 +563,5 @@ pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
 pub use workflow::{StepAgent, WorkflowHost, WorkflowSupport};
 #[cfg(feature = "plugin")]
 pub use workflow_sources::{KnownWorkflow, WorkflowDraft, WorkflowSources, WorkflowSourcesHandle};
+#[cfg(feature = "plugin")]
+pub use yaml_field::set_yaml_field;

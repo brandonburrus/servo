@@ -6790,12 +6790,12 @@ fn trust_is_not_renewed_for_what_the_person_did_not_change() {
 }
 
 #[test]
-fn an_agent_definition_is_written_and_the_project_stays_trusted() {
+fn an_agent_definition_or_a_skill_is_written_and_the_project_stays_trusted() {
     let dir = trusted_project(&[]);
     let sources = project_sources(&dir);
     let file = dir.path().join(".servo/agents/races.md");
     let write = |file: &Path, old: Option<&str>, new: &str| {
-        write_project_agent(&sources, file, &old.map(str::to_owned), new)
+        write_project_part(&sources, file, &old.map(str::to_owned), new)
     };
     assert!(write(&file, None, "one").expect("written"));
     assert!(is_trusted(&sources));
@@ -6803,10 +6803,18 @@ fn an_agent_definition_is_written_and_the_project_stays_trusted() {
     assert!(write(&file, Some("one"), "two").expect("written"));
     assert_eq!(fs::read_to_string(&file).expect("the file"), "two");
     assert!(is_trusted(&sources));
+    let skill = dir.path().join(".agents/skills/add-field/SKILL.md");
+    assert!(write(&skill, None, "one").expect("written"));
+    assert!(write(&skill, Some("one"), "two").expect("written"));
+    assert!(is_trusted(&sources));
 
     for other in [
         ".servo.json",
         ".servo/agents/a.txt",
+        ".servo/skills/SKILL.md",
+        ".servo/skills/a/run.md",
+        ".servo/skills/a/b/SKILL.md",
+        "skills/a/SKILL.md",
         "agents/a.md",
         ".servo/../b/agents/a.md",
     ] {

@@ -56,8 +56,8 @@ a memory or a suggestion then.
 
 When a lesson may belong in the project's instructions, the same model also gets the text of the files that hold them,
 up to 48 KiB. When it writes a workflow, it gets those that the project has, up to 32 KiB. Of workflows that are only
-yours, and of those with more files than one, it gets the name and the description. For an agent definition it gets
-those of the project in the same way.
+yours, and of those with more files than one, it gets the name and the description. For an agent definition or a skill
+it gets those of the project in the same way.
 
 [Secrets that Servo knows](/docs/customize/secrets/) are taken out before anything is sent. A password that Servo
 doesn't know is sent as you typed it.
@@ -111,6 +111,7 @@ Some changes are never made:
 | You had to say something again [that was written down already](#a-line-that-did-not-help), and a command went against it | An `ask` rule for that command |
 | You directed [work of several steps](#work-that-becomes-a-workflow) by hand | A [workflow](/reference/built-in-plugins/workflows/) in `.servo/workflows`, or a change to one that is there |
 | You asked for the [same helper](#a-helper-that-becomes-an-agent-definition) on two pieces of work | An [agent definition](/reference/built-in-plugins/agents/#definition-files), or a change to one that is there |
+| The model did the [same job of several steps](#a-job-that-becomes-a-skill) twice | A [skill](/reference/built-in-plugins/skills/), or a change to one that is there |
 | You corrected [something that an MCP server gave](#something-that-an-mcp-server-gave), such as a ticket | An update of it, through that server |
 
 A suggestion waits in [`/reflect`](/reference/slash-commands/reflect/) and changes nothing before you accept it. When you
@@ -198,6 +199,30 @@ that isn't the project's is never changed. At most one comes from each session t
 A project that you trust stays trusted when you accept one. With the `agents` plugin off, or in a project that isn't
 trusted, none are suggested.
 
+### A job that becomes a skill
+
+The same request names the commands with which the model did a job that has steps of its own in your project. Servo looks
+them up. A command counts when the model ran it, it passed, and it turns no check off, as `--no-verify` does. Commands that
+only look, such as `ls`, `rg`, and `git status`, are no steps.
+
+It counts from the second piece of work on, in the same session or within 60 days, when at least three of the same steps
+ran in the same order each time. `cargo test -p web` and `cargo test -p api` are the same step. What came up once is noted
+without the commands.
+
+A second request words the skill from those commands and from what you had typed before them. The skill:
+
+- has a name, a description, and instructions, all in one `SKILL.md`
+- has no scripts and no other files
+- has no option that may turn a check off
+- isn't larger than 16 KiB
+
+It goes into the first folder of [`skills.project_dirs`](/reference/built-in-plugins/skills/) that the project has, and
+else into `.servo/skills`. When a skill covers the job already, its description or its instructions are changed, and its other
+fields stay. A skill that isn't the project's is never changed. At most one comes from each session that is read.
+
+A project that you trust stays trusted when you accept one. With the `skills` plugin off, in a project that isn't
+trusted, or when `skills.project_dirs` has only folders that Servo doesn't look in by default, none are suggested.
+
 ### Something that an MCP server gave
 
 The same request names an item that an `mcp-<server>` command read, such as a ticket, and the words with which you corrected
@@ -280,7 +305,7 @@ a model. Only there the model has this command:
 | Command | Does |
 |---|---|
 | `reflect show [<id>]` | Prints the suggestions that wait, or one with its evidence and its exact change |
-| `reflect revise <id> [--as <kind>]` | Replaces what a suggestion says with the line on standard input. `--as` makes it another kind, `context_files` or `permissions`. For a workflow or an agent definition, standard input has the whole file. An update of a ticket can't be reworded |
+| `reflect revise <id> [--as <kind>]` | Replaces what a suggestion says with the line on standard input. `--as` makes it another kind, `context_files` or `permissions`. For a workflow, an agent definition, or a skill, standard input has the whole file. An update of a ticket can't be reworded |
 | `reflect note <id> <why>` | Keeps why you don't want it, in one line |
 
 A rule is written as `deny <pattern>` or `ask <pattern>`. The command can't accept or decline a suggestion, and it works
@@ -288,11 +313,12 @@ only in a turn that you started. It refuses a text that:
 
 - you declined before, or that another suggestion or a file of the project has already
 - may weaken security
-- is longer than one line, unless it is a workflow or an agent definition
+- is longer than one line, unless it is a workflow, an agent definition, or a skill
 - has a secret that Servo knows in it
 - is a workflow that can't run, or that has a command which the suggestion didn't have
 - is an agent definition with another field, such as `model`, or one that lets an agent of the project change files which
   could not before
+- is a skill with another field, or with an option that may turn a check off
 - is of a kind that `reflection.changes` leaves out
 
 A note stays with the suggestion. The page shows it, and later passes are told of it when you declined that suggestion.
@@ -328,6 +354,7 @@ marked.
 | Memories changed from one session | 20 |
 | Workflows suggested from one session | 1 |
 | Agent definitions suggested from one session | 1 |
+| Skills suggested from one session | 1 |
 | Updates of tickets suggested from one session | 3 |
 | Days that such an update is shown | 14 |
 | Days that an accepted line is watched | 30 |
@@ -374,7 +401,7 @@ To read finished sessions in the background, for at most 50 cents a day:
 |---|---|---|---|
 | `reflection.auto` | boolean | `false` | Read finished sessions in the background. |
 | `reflection.model` | string | none | The model that reads them, as `provider/model`. |
-| `reflection.changes` | array of strings | `["memory", "context_files", "permissions", "workflows", "agents", "outside"]` | What it may change or suggest: memories, lines in files such as `AGENTS.md`, commands to deny or ask about, workflows, agent definitions, and with `outside` updates of tickets and other items that an MCP server gave. |
+| `reflection.changes` | array of strings | `["memory", "context_files", "permissions", "workflows", "agents", "skills", "outside"]` | What it may change or suggest: memories, lines in files such as `AGENTS.md`, commands to deny or ask about, workflows, agent definitions, skills, and with `outside` updates of tickets and other items that an MCP server gave. |
 | `reflection.every_minutes` | integer | `30` | Minutes between two looks, from 1 to 1,440. |
 | `reflection.idle_hours` | integer | `3` | Hours without activity before a session is read, from 1 to 168. |
 | `reflection.day_cost` | number | `1` | The most it may cost in a day, in US dollars. |

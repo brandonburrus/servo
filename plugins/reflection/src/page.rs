@@ -15,7 +15,7 @@ use servo_agent_sdk::{
 use crate::kept::{Did, Outcome, Pass, Shown};
 use crate::pass::{FILES, Reflection, Running, title};
 use crate::settings::Change;
-use crate::suggest::{self, Because, Does, Draft, Flow, Helper, Maker, State, Suggestion};
+use crate::suggest::{self, Because, Does, Draft, Flow, Helper, Maker, Skill, State, Suggestion};
 use crate::upkeep::Looked;
 
 pub(crate) const SETUP: &str = "setup";
@@ -304,6 +304,10 @@ impl Look {
                         Does::Agent(Helper { old: Some(_), .. }) => "agent",
                         _ => "new agent",
                     },
+                    (_, Change::Skills) => match &offer.suggestion.does {
+                        Does::Skill(Skill { old: Some(_), .. }) => "skill",
+                        _ => "new skill",
+                    },
                     (_, Change::Outside) => "ticket",
                     _ if matches!(offer.suggestion.does, Does::Remove { .. }) => "old line",
                     _ => "instructions",
@@ -317,7 +321,7 @@ impl Look {
                         }
                         actions.push(letter(REVIEW, 'r', "Review together with Servo"));
                         let kind = offer.suggestion.kind();
-                        if !matches!(kind, Change::Workflows | Change::Agents) {
+                        if !matches!(kind, Change::Workflows | Change::Agents | Change::Skills) {
                             actions.push(letter(EDIT, 'e', "Edit"));
                         }
                         actions.push(letter(DECLINE, 'd', "Decline"));
@@ -537,6 +541,9 @@ impl Look {
                 false => "This agent can change files, as your permissions allow.",
             }));
         }
+        if let Does::Skill(skill) = &suggestion.does {
+            parts.push(PagePart::text(self.says(&skill.about)));
+        }
         for edit in offer.draft.iter().flat_map(Draft::edits) {
             let inside = self.root.as_ref().map(|root| edit.file.strip_prefix(root));
             let path = match inside {
@@ -687,6 +694,20 @@ impl Look {
                 parts.push(PagePart::note(
                     "A model wrote the definition from what you typed, and from what the \
                       session's model told that agent.",
+                ));
+            }
+            Shown::Job {
+                what,
+                days,
+                commands,
+            } => {
+                parts.push(PagePart::heading("The model did it more than once"));
+                self.by_hand(parts, what, days, &[]);
+                parts.push(PagePart::heading("What ran the last time"));
+                parts.push(PagePart::text(self.says(&commands.join("\n"))));
+                parts.push(PagePart::note(
+                    "A model wrote the skill from these commands, those of the time before, and \
+                      what you had typed.",
                 ));
             }
             Shown::Again {

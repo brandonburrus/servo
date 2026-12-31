@@ -17,6 +17,7 @@ mod prompt;
 mod settings;
 mod skill;
 mod slash;
+mod sources;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -35,6 +36,7 @@ pub use crate::preload::{preload, preload_from};
 use crate::prompt::SkillsIndex;
 use crate::settings::Dirs;
 use crate::slash::SkillSlash;
+use crate::sources::Sources;
 
 /// The manifest id, which is also the top-level config key.
 pub const PLUGIN_ID: &str = "skills";
@@ -121,6 +123,7 @@ impl Plugin for Skills {
             }
         }
         warn_untypeable(registry, &untypeable);
+        registry.skill_sources(Arc::new(Sources(Dirs::resolve(config)?)));
         packaged::register(registry, &dirs.packages, &catalog);
         packaged::register_files(registry, &catalog.commands.found);
 

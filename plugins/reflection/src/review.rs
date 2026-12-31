@@ -13,18 +13,20 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
     AgentSources, Command, CommandEffect, CommandIo, CommandSpec, Error, FaultPolicy, FileDiff,
-    Invocation, LineSide, Result, SessionCtx, SessionId, SessionOps, UserMessageAnswer,
-    UserMessageHook, UserMessageInput, UserMessagePatch, WorkOrigin, WorkflowSources, display_safe,
+    Invocation, LineSide, Result, SessionCtx, SessionId, SessionOps, SkillSources,
+    UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch, WorkOrigin,
+    WorkflowSources, display_safe,
 };
 use tokio::io::AsyncWriteExt as _;
 
 use crate::by_hand;
 use crate::files;
 use crate::helpers;
+use crate::jobs;
 use crate::kept::{Kept, Shown};
 use crate::pass::Reflection;
 use crate::settings::Change;
-use crate::suggest::{self, Does, Edit, LINE, State, Suggestion};
+use crate::suggest::{self, Does, Edit, Flow, Helper, LINE, Skill, State, Suggestion};
 
 /// What the session is opened for.
 pub(crate) const PURPOSE: &str = "reflection-review";
@@ -52,6 +54,7 @@ revise  Replace what a suggestion would write with the text on standard input. -
           workflows      the whole WORKFLOW.md, only of a suggested workflow; `workflow guide`
                          says how one is written
           agents         the whole file of the agent definition, only of a suggested one
+          skills         the whole SKILL.md, only of a suggested skill
           permissions    one entry: `deny <pattern>` or `ask <pattern>`, where the pattern is
                          the start of a command
 note    Keep in one line why the user does not want a suggestion, in their sense.
@@ -105,6 +108,8 @@ fn kind_in_words(suggestion: &Suggestion) -> &'static str {
         Does::Workflow(_) => "a new workflow for the project",
         Does::Agent(helper) if helper.old.is_some() => "a change to an agent definition",
         Does::Agent(_) => "a new agent definition for the project",
+        Does::Skill(skill) if skill.old.is_some() => "a change to a skill of the project",
+        Does::Skill(_) => "a new skill for the project",
         Does::Correct(_) => {
             "a correction of something outside the project, which a session of its own makes \
              through an MCP server"
@@ -163,16 +168,11 @@ impl Reflection {
     /// The change that `suggestion` would make to files, as a diff in text. It reads them.
     fn change_in_words(&self, suggestion: &Suggestion) -> String {
         let project = match &suggestion.does {
-            Does::Workflow(_) | Does::Agent(_) => {
+            Does::Workflow(_) | Does::Agent(_) | Does::Skill(_) => {
                 let Some(root) = &self.root else {
                     return "Nothing: there is no project here.".to_owned();
                 };
-                let edit = match &suggestion.does {
-                    Does::Workflow(flow) => suggest::flow_edit(root, flow),
-                    Does::Agent(helper) => suggest::helper_edit(root, helper),
-                    _ => Ok(None),
-                };
-                return match edit {
+                return match suggest::file_edit(root, &suggestion.does) {
                     Ok(Some(edit)) => in_diff(root, &[edit]),
                     Ok(None) => "Nothing: the file says it already.".to_owned(),
                     Err(why) => format!("Nothing: {why}"),
@@ -295,6 +295,16 @@ impl Reflection {
                     let _ = writeln!(text, "\"{}\"", plain(&message));
                 }
             }
+            Some(Shown::Job { what, commands, .. }) => {
+                let commands = commands.join("\n");
+                let _ = writeln!(
+                    text,
+                    "\nThe job that an agent did more than once, as a model says it:\n{}\n\n\
+                     What ran the last time:\n{}",
+                    plain(&what),
+                    plain(&commands)
+                );
+            }
             None => text.push_str("\nThe session that it came from was deleted.\n"),
         }
         if let Some(note) = &suggestion.note {
@@ -331,6 +341,10 @@ impl Reflection {
                 let said: Vec<String> = said.iter().map(|it| plain(it)).collect();
                 let said = fenced("text", &said.join("\n"));
                 let _ = write!(text, "\nYou directed this by hand:\n\n{said}");
+            }
+            Some(Shown::Job { commands, .. }) => {
+                let ran = fenced("sh", &plain(&commands.join("\n")));
+                let _ = write!(text, "\nThe model did this more than once:\n\n{ran}");
             }
             Some(Shown::Asked { said, .. }) => {
                 let said: Vec<String> = said.iter().map(|it| plain(it)).collect();
@@ -471,13 +485,14 @@ fn read(argv: &[String]) -> Outcome<Request> {
         "permissions" => Ok(Change::Permissions),
         "workflows" => Ok(Change::Workflows),
         "agents" => Ok(Change::Agents),
+        "skills" => Ok(Change::Skills),
         "memory" => Err(misused(
             "a suggestion cannot become a memory here; the user can ask you to save one with \
              `memory`",
         )),
         _ => Err(misused(format!(
-            "there is no kind {word}: say context_files, permissions, workflows, or \
-             agents"
+            "there is no kind {word}: say context_files, permissions, workflows, agents, \
+             or skills"
         ))),
     };
     match *words.as_slice() {
@@ -538,6 +553,20 @@ fn redefined(now: &Does, text: &str, sources: Option<&dyn AgentSources>) -> Outc
     Ok(Does::Agent(helper))
 }
 
+/// The skill that `text` makes of a suggestion, which did `now`.
+fn reskilled(now: &Does, text: &str, sources: Option<&dyn SkillSources>) -> Outcome<Does> {
+    let Does::Skill(was) = now else {
+        return Err(refused("only a suggested skill can be changed as one"));
+    };
+    if text.trim().is_empty() {
+        return Err(misused("standard input has to hold the new text"));
+    }
+    let sources = sources.ok_or_else(|| refused("the skills plugin is off"))?;
+    let text = format!("{}\n", text.trim());
+    let skill = jobs::rewritten(sources, was, &text).map_err(refused)?;
+    Ok(Does::Skill(skill))
+}
+
 /// What `text` makes of a suggestion, which did `now`.
 fn revised(now: &Does, kind: Change, text: &str) -> Outcome<Does> {
     let text = text.trim();
@@ -582,7 +611,11 @@ fn revised(now: &Does, kind: Change, text: &str) -> Outcome<Does> {
             folder: None,
             instead_of: Some(from.clone()),
         },
-        Does::Rule { .. } | Does::Workflow(_) | Does::Agent(_) | Does::Correct(_) => Does::Line {
+        Does::Rule { .. }
+        | Does::Workflow(_)
+        | Does::Agent(_)
+        | Does::Skill(_)
+        | Does::Correct(_) => Does::Line {
             line,
             folder: None,
             instead_of: None,
@@ -677,6 +710,10 @@ impl Call {
                 let sources = self.reflection.agents.sources();
                 redefined(&now.does, text, sources.as_deref())?
             }
+            Change::Skills => {
+                let sources = self.reflection.skills.sources();
+                reskilled(&now.does, text, sources.as_deref())?
+            }
             _ => revised(&now.does, kind, text)?,
         };
         if does == now.does {
@@ -684,17 +721,14 @@ impl Call {
         }
         let says = suggest::says(&does);
         self.has_no_secret(&says)?;
-        if let Does::Workflow(flow) = &does {
-            self.has_no_secret(&flow.text)?;
+        if let Does::Workflow(Flow { text, .. })
+        | Does::Agent(Helper { text, .. })
+        | Does::Skill(Skill { text, .. }) = &does
+        {
+            self.has_no_secret(text)?;
             let root = self.reflection.root.as_deref();
             let root = root.ok_or_else(|| refused("there is no project here"))?;
-            suggest::flow_edit(root, flow).map_err(refused)?;
-        }
-        if let Does::Agent(helper) = &does {
-            self.has_no_secret(&helper.text)?;
-            let root = self.reflection.root.as_deref();
-            let root = root.ok_or_else(|| refused("there is no project here"))?;
-            suggest::helper_edit(root, helper).map_err(refused)?;
+            suggest::file_edit(root, &does).map_err(refused)?;
         }
         if let Does::Line { .. } = does {
             if let Some(why) = crate::weaken::weakens(&now.says(), &says) {

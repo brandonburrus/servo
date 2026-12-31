@@ -34,6 +34,7 @@ mod by_hand;
 mod entries;
 mod files;
 mod helpers;
+mod jobs;
 mod kept;
 mod observe;
 mod outside;
@@ -112,6 +113,7 @@ impl Plugin for ReflectionPlugin {
                     context: host.context_sources(),
                     workflows: host.workflow_sources(),
                     agents: host.agent_sources(),
+                    skills: host.skill_sources(),
                     servers: host.mcp_sources(),
                     hub: Arc::clone(&self.hub),
                 });
