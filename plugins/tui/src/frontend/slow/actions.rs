@@ -26,6 +26,8 @@ const _: fn(&Action) -> fn() = |action| match action {
     // The terminal is the editor's while it runs, so this is the one that has to hold the
     // surface: a frame would be drawn over the editor, and a key would be taken from it.
     Action::Edit | Action::Open(_) => || (),
+    // A task of its own opens it.
+    Action::OpenPicture(_) => || (),
     Action::Interrupt => an_interrupt_does_not_hold_the_surface,
     Action::Dictate => a_recording_that_says_nothing_does_not_hold_the_surface,
     Action::Quit => leaving_does_not_hold_the_surface,

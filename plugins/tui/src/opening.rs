@@ -601,6 +601,7 @@ async fn does(shared: &Shared, action: Action) -> bool {
         | Action::PressWidget { .. }
         | Action::Slash(_)
         | Action::Open(_)
+        | Action::OpenPicture(_)
         | Action::Inspect(_)
         | Action::InlineSkills { .. }
         | Action::Shell(_)

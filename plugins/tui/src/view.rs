@@ -1350,20 +1350,27 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(question) = view.question.filter(|_| questioning)
         && view.permission.is_none()
         && view.browse.is_none()
-        && let Some(reading) = &question.reading
+        && question.is_covering()
     {
         let band = Rect {
             height: status.y.saturating_sub(transcript.y),
             ..band
         };
         view.covers(band);
-        crate::browser::reading::draw(
-            frame,
-            band,
-            reading,
-            question.standing.settled(),
-            view.palette,
-        );
+        if let Some(review) = &question.review
+            && let Some(caret) = crate::reviewing::draw(frame, band, review, view.palette)
+        {
+            frame.set_cursor_position(caret);
+        }
+        if let Some(reading) = &question.reading {
+            crate::browser::reading::draw(
+                frame,
+                band,
+                reading,
+                question.standing.settled(),
+                view.palette,
+            );
+        }
     }
     settled
 }
@@ -2108,6 +2115,19 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(question) = view.question
         && view.startup.is_none()
     {
+        if let Some(review) = &question.review {
+            let named = |of| match of {
+                crate::reviewing::Keys::Fixed(name) => name.split('+').map(str::to_owned).collect(),
+                crate::reviewing::Keys::Of(action, _) => {
+                    keys.first(action).map(Key::caps).unwrap_or_default()
+                }
+            };
+            let hints = review.hints().into_iter().map(|(keys, verb)| Hint {
+                keys: named(keys),
+                verb: verb.into(),
+            });
+            return hints.filter(|hint| !hint.keys.is_empty()).collect();
+        }
         if question.reading.is_some() {
             let moves = ReadFirst::KEYS.map(|(keys, verb)| Hint {
                 keys: vec![keys.to_owned()],
@@ -4530,9 +4550,7 @@ pub(crate) fn draw_preview(
         layout.visible == choices && layout.approval.as_ref().is_none_or(whole)
     } else {
         let whole = |ask| permission::fits(&view, ask, width, most);
-        let paged = view
-            .question
-            .is_some_and(|question| question.reading.is_some());
+        let paged = view.question.is_some_and(crate::app::Question::is_covering);
         view.permission.map_or(!paged, whole)
     };
     let rows = if !fits {
@@ -5485,7 +5503,7 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
         question_answer(question, inner).lines.len().max(1)
     };
     // Its page covers it.
-    if question.reading.is_some() {
+    if question.is_covering() {
         return 1;
     }
     let desired = q_rows.max(1) + 1 + body;

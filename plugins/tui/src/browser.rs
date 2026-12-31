@@ -26,7 +26,7 @@ use crate::pager::{Control, one_line};
 mod draw;
 mod form;
 mod lay;
-mod question;
+pub(crate) mod question;
 pub(crate) mod reading;
 mod typing;
 
@@ -57,6 +57,8 @@ pub(crate) enum Ask {
     Copy(String),
     /// To open this address in the browser.
     Open(String),
+    /// To open the picture in this file in the program for pictures.
+    Picture(std::path::PathBuf),
 }
 
 /// The answer to an [`Ask`].
@@ -67,7 +69,7 @@ pub(crate) enum Got {
     Previewed(String, Read),
     /// What became of a code that was to be copied.
     Copied(Result<Copied, String>),
-    /// Why the browser did not open.
+    /// Why the browser or the program for pictures did not open.
     Unopened(String),
 }
 

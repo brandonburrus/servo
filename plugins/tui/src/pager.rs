@@ -44,6 +44,7 @@ use crate::frontend::NOTICE;
 use crate::keymap::{By, Context, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
+use crate::reviewing::{Came, Keys, Review};
 
 /// The rows the surface keeps for itself: the title above the page and the status
 /// row below it.
@@ -113,6 +114,8 @@ pub(crate) enum Control {
     Copy(String),
     /// Have the command do this.
     Act(PageAct),
+    /// The same, and then close the page.
+    Leave(PageAct),
     Close,
 }
 
@@ -160,6 +163,7 @@ enum Content {
     },
     Browser(Box<Browser>),
     Diagram(Box<Flow>),
+    Review(Box<Review>),
 }
 
 /// What is being read: one text, or the parts of one.
@@ -248,6 +252,11 @@ fn doing(label: &str) -> String {
     known.map_or_else(|| label.to_owned(), |(_, does)| format!("{does}{rest}"))
 }
 
+/// The steps to a page, which its title has with a `›` between them.
+fn review_path(title: &str) -> Vec<String> {
+    title.split(" › ").map(str::to_owned).collect()
+}
+
 /// A page that is open.
 pub(crate) struct Pager {
     title: String,
@@ -317,6 +326,9 @@ impl Pager {
             PageContent::Diagram(diagram) => {
                 Content::Diagram(Box::new(Flow::new(title.clone(), diagram)))
             }
+            PageContent::Review(review) => {
+                Content::Review(Box::new(Review::new(review_path(&title), *review)))
+            }
             // A kind of page a later SDK adds.
             _ => Content::Text(UNKNOWN.to_owned()),
         };
@@ -360,6 +372,13 @@ impl Pager {
             (&mut self.content, &page.content)
         {
             old.show(title.clone(), diagram.clone());
+            self.title = title;
+            return;
+        }
+        if let (Content::Review(old), PageContent::Review(review)) =
+            (&mut self.content, &page.content)
+        {
+            old.show(review_path(&title), (**review).clone());
             self.title = title;
             return;
         }
@@ -446,6 +465,8 @@ impl Pager {
             Got::Unopened(why) => {
                 if let Some(question) = &mut self.question {
                     question.unopened(&why);
+                } else if let Content::Review(review) = &mut self.content {
+                    review.tell(&why);
                 }
                 Vec::new()
             }
@@ -532,6 +553,10 @@ impl Pager {
                 control => control,
             };
         }
+        if let Content::Review(review) = &mut self.content {
+            review.click(x, y);
+            return Control::Stay;
+        }
         if self.browser().is_none() {
             return match self.clicks.at(x, y) {
                 Some((row, _)) if row == self.cursor.picked => self.open(),
@@ -556,6 +581,10 @@ impl Pager {
         if let Some(question) = &mut self.question {
             return question.paste(text);
         }
+        if let Content::Review(review) = &mut self.content {
+            review.paste(text);
+            return Vec::new();
+        }
         let browser = self.browser_mut();
         browser
             .map(|browser| browser.paste(text))
@@ -569,6 +598,13 @@ impl Pager {
             None => match &self.content {
                 Content::Browser(browser) => Some(browser.hints()),
                 Content::Diagram(flow) => Some(flow.hints()),
+                Content::Review(review) => {
+                    let named = |keys| match keys {
+                        Keys::Fixed(keys) | Keys::Of(_, keys) => keys.to_owned(),
+                    };
+                    let hints = review.hints().into_iter();
+                    Some(hints.map(|(keys, verb)| (named(keys), verb)).collect())
+                }
                 _ => None,
             },
         }
@@ -608,7 +644,7 @@ impl Pager {
             (Content::Text(_) | Content::Parts(_), _) => Mode::Read,
             (Content::Table { .. }, Some(_)) => Mode::Detail,
             (Content::Table { .. }, None) => Mode::List,
-            (Content::Browser(_) | Content::Diagram(_), _) => Mode::Browse,
+            (Content::Browser(_) | Content::Diagram(_) | Content::Review(_), _) => Mode::Browse,
         }
     }
 
@@ -632,6 +668,7 @@ impl Pager {
         match &mut self.content {
             Content::Browser(browser) => browser.tell(text),
             Content::Diagram(flow) => flow.tell(&text),
+            Content::Review(review) => review.tell(&text),
             _ => {}
         }
     }
@@ -644,6 +681,28 @@ impl Pager {
         }
     }
 
+    /// The notes and what they are on, on a page that has a box for them.
+    pub(crate) fn review(&self) -> Option<&Review> {
+        match &self.content {
+            Content::Review(review) => Some(review),
+            _ => None,
+        }
+    }
+
+    /// Take a key for a page that takes notes, which hears of each thing at once.
+    fn review_key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Option<Control> {
+        let Content::Review(review) = &mut self.content else {
+            return None;
+        };
+        let act = |action: &str, text| PageAct::new(action, Vec::new()).with_text(Some(text));
+        Some(match review.key(keymap, key, true) {
+            Came::Stay | Came::Answered(_) => Control::Stay,
+            Came::Later(reply) => Control::Leave(act("keep", reply.notes)),
+            Came::Sent(notes) => Control::Act(act("send", notes)),
+            Came::Open(path) => Control::Ask(vec![Ask::Picture(path)]),
+        })
+    }
+
     /// Take one key, and say whether the page is still open.
     ///
     /// The page's own keys are fixed. What scrolls the transcript scrolls it too, as the
@@ -651,9 +710,15 @@ impl Pager {
     pub(crate) fn key(&mut self, keymap: &Keymap, key: KeyEvent) -> Control {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if key.code == KeyCode::Char('c') && ctrl {
-            return Control::Close;
+            let notes = self.review().map(Review::notes);
+            return notes.map_or(Control::Close, |notes| {
+                Control::Leave(PageAct::new("keep", Vec::new()).with_text(Some(notes)))
+            });
         }
         if let Some(control) = self.question_key(keymap, &key) {
+            return control;
+        }
+        if let Some(control) = self.review_key(keymap, &key) {
             return control;
         }
         // Typed ahead for what the command is about to ask, and not for the page.
@@ -862,7 +927,8 @@ impl Pager {
             (Content::Text(text), _) => Some(Body::Text(text)),
             (Content::Parts(parts), _) => Some(Body::Parts(parts)),
             (Content::Table { .. }, Some(_)) => self.opened_detail.as_deref().map(Body::Text),
-            (Content::Table { .. }, None) | (Content::Browser(_) | Content::Diagram(_), _) => None,
+            (Content::Table { .. }, None)
+            | (Content::Browser(_) | Content::Diagram(_) | Content::Review(_), _) => None,
         }
     }
 
@@ -942,9 +1008,14 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &P
     match pager.browser() {
         Some(browser) if browser.is_bare() => {}
         Some(browser) => crate::browser::draw(frame, area, browser, palette),
-        None => match pager.flow() {
-            Some(flow) => crate::flow::draw(frame, area, flow, palette),
-            None => draw_text(frame, area, pager, palette),
+        None => match (pager.flow(), pager.review()) {
+            (Some(flow), _) => crate::flow::draw(frame, area, flow, palette),
+            (None, Some(review)) => {
+                if let Some(caret) = crate::reviewing::draw(frame, area, review, palette) {
+                    frame.set_cursor_position(caret);
+                }
+            }
+            (None, None) => draw_text(frame, area, pager, palette),
         },
     }
     if let Some(question) = pager.question() {

@@ -49,6 +49,7 @@ use crate::mention::{self, Mention};
 use crate::menu::{Candidate, Kind, Menu, Offered, Source};
 use crate::numbers::Numbers;
 use crate::queue::{End, Queue, Ticket};
+use crate::reviewing::{Came, Review};
 use crate::view::{Docked, WEDGE};
 use servo_agent_sdk::palette::{Palette, Role};
 use tokio::sync::oneshot;
@@ -1070,6 +1071,8 @@ pub(crate) enum Action {
     Edit,
     /// Open a changed file in the person's own editor.
     Open(crate::diff::At),
+    /// Open the picture in this file in the program for pictures.
+    OpenPicture(PathBuf),
     /// Show the command with this call id in `/inspect`.
     Inspect(String),
     /// Start a recording into the field, or stop the one that is on.
@@ -1464,6 +1467,8 @@ pub(crate) struct Question {
     pub(crate) blank: bool,
     /// What has to be read first. It has the whole screen.
     pub(crate) reading: Option<ReadFirst>,
+    /// What they read and write notes on. It has the whole screen too.
+    pub(crate) review: Option<Box<Review>>,
     pub(crate) standing: Standing,
 }
 
@@ -1494,6 +1499,7 @@ impl Question {
             selected,
             blank: false,
             reading: None,
+            review: None,
             standing: Standing::default(),
         }
     }
@@ -1518,12 +1524,21 @@ impl Question {
     /// Whether an answer can let something through: Servo asks it before it goes on, where
     /// the model asks for something it wants to know.
     pub(crate) fn consents(&self) -> bool {
-        self.look.only_choices || self.reading.is_some()
+        self.look.only_choices || self.is_covering()
+    }
+
+    /// Whether it has the whole screen.
+    pub(crate) fn is_covering(&self) -> bool {
+        self.reading.is_some() || self.review.is_some()
     }
 
     /// Ask with `page` over the conversation. What is selected first changes nothing.
     fn on_page(mut self, page: Option<Box<QuestionPage>>) -> Self {
-        if let Some(page) = page {
+        if let Some(mut page) = page {
+            if let Some(review) = page.review.take() {
+                self.review = Some(Box::new(Review::new(page.path, *review)));
+                return self;
+            }
             self.reading = Some(ReadFirst::of(*page, self.choices.clone()));
         }
         self
@@ -1538,6 +1553,9 @@ impl Question {
     fn wheel(&mut self, down: bool) -> Option<bool> {
         if let Some(reading) = &self.reading {
             return Some(reading.scroll_by(down, WHEEL));
+        }
+        if let Some(review) = &self.review {
+            return Some(review.scroll_by(down, WHEEL));
         }
         if self.is_choice() {
             let last = self.choices.len() - 1;
@@ -2890,7 +2908,7 @@ impl App {
             Front::Question => {
                 let browses = self.browses();
                 let question = self.question.as_mut()?;
-                let paged = question.reading.is_some() && !browses;
+                let paged = question.is_covering() && !browses;
                 let read = (over_answer || paged) && question.standing.seen();
                 read.then(|| question.wheel(down)).flatten()
             }
@@ -3073,6 +3091,8 @@ impl App {
             if self.covers_the_prompt() {
                 self.paste_into_prompt(text);
             }
+        } else if let Some(review) = &mut question.review {
+            review.paste(text);
         } else if question.is_choice() {
             if question.context_focused {
                 question.context.paste(text);
@@ -4144,6 +4164,9 @@ impl App {
             }
             return Action::None;
         }
+        if self.question.as_ref().is_some_and(|it| it.review.is_some()) {
+            return self.review_key(keymap, key, settled);
+        }
         if self
             .question
             .as_ref()
@@ -4235,6 +4258,24 @@ impl App {
                 }
                 _ => Action::None,
             },
+        }
+    }
+
+    /// A key while the question on screen is something to read and to write notes on.
+    fn review_key(&mut self, keymap: &Keymap, key: &KeyEvent, settled: bool) -> Action {
+        if keymap.question(key) == Some(KeyAction::Interrupt) {
+            return self.interrupt_question();
+        }
+        let question = self.question.as_mut();
+        let Some(review) = question.and_then(|question| question.review.as_mut()) else {
+            return Action::None;
+        };
+        match review.key(keymap, key, settled) {
+            Came::Stay | Came::Sent(_) => Action::None,
+            Came::Open(path) => Action::OpenPicture(path),
+            Came::Later(reply) | Came::Answered(reply) => {
+                self.resolve_question(QuestionReply::Reviewed(reply))
+            }
         }
     }
 

@@ -1,0 +1,44 @@
+---
+source: plugins/tui/src/reviewing/tests.rs
+expression: "screen(&review, 80, 40)"
+---
+  Plan › Keep sessions in SQLite
+
+  Plan   Tasks 3 of 7, 1 failed   startup.png   timings.md
+
+  ✓ Add the store
+  │ ╭────────────────────────────────────────────────────────────────────────╮
+  ├─│ ✓ Write the schema in src/store/schema.sql                             │
+  │ │ ✓ Create 2,000 sample sessions                                         │
+  │ ╰────────────────────────────────────────────────────────────────────────╯
+  │   │
+  │   ✓ Add a migration that can run twice
+  │
+  ✗ Write sessions to both stores
+  ├── ✓ Write to SQLite after the JSON file
+  │   │
+  │   ✗ Report when the two differ  12 of 2,000 sessions differ
+  │
+  … Read from SQLite  waits for your word
+  │
+  – 1. Remove the old files
+  │
+  ○ Tell the docs  new
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+╭─ Notes ──────────────────────────────────────────────────────────────────────╮
+│ █ype while you read.                                                         │
+╰──────────────────────────────────────────────────────────────────────────────╯
