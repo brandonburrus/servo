@@ -321,8 +321,13 @@ has no flag, the input JSON Schema follows, pretty-printed under
 |---|---|
 | `text` | The text. |
 | Embedded text resource | Its text. |
-| `image`, `audio`, embedded blob resource | One compact JSON line with the block's fields, the base64 payload replaced by `"<N bytes elided>"`. A binary payload is no use through a shell and would spend context. |
+| `image`, `audio`, embedded blob resource | One compact JSON line with the block's fields, the base64 payload replaced by `"<N bytes elided>"`. The model sees a picture beside the output, as below. |
 | `resource_link` and other blocks | One compact JSON line with the block's fields. |
+
+The model gets up to four [pictures](/reference/built-in-plugins/core/#pictures-from-commands)
+from one `bash` call, from `image` blocks and from resources whose type is an image. The
+line of each one has its number as `picture`, or `not_shown` with the reason. `--read` prints
+the same after the type and the size, as in `[image/png, 48 KB, picture 1]`.
 
 A result's `structuredContent` prints as pretty JSON, but only when no `text`
 block was printed: servers are asked to mirror structured results as text, and

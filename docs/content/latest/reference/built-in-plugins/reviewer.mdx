@@ -85,7 +85,7 @@ Known secrets are removed from all of it.
 | The `auto.allow` and `auto.flag` entries | Every level |
 | Commands you refused | Every level |
 | Earlier commands in the session, and whether each ran | `commands` and `scripts` |
-| The text of a script the command runs, when it is text of at most 32 KiB inside the project | `scripts` |
+| The text of a script the command runs, when it is text of at most 32 KiB inside the project and commands may read it | `scripts` |
 
 `permissions.auto.context` sets the level, `commands` by default. Command output, the
 model's replies, and attached files are never sent, because text in them could argue

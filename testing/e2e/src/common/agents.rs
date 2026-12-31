@@ -731,3 +731,22 @@ pub fn listed(output: &str) -> Vec<Value> {
 pub fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
+
+/// The last message of `request`, before what Servo says once of the command that shows
+/// pictures.
+///
+/// # Panics
+///
+/// When the request has no message.
+#[must_use]
+pub fn newest(request: &Value) -> &Value {
+    let messages = request["messages"].as_array();
+    let is_note = |message: &Value| {
+        message["role"] == "developer"
+            && (message["content"].as_str())
+                .is_some_and(|text| text.contains("`view-image <path>`"))
+    };
+    messages
+        .and_then(|messages| messages.iter().rfind(|message| !is_note(message)))
+        .expect("a request carries messages")
+}

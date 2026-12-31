@@ -6,6 +6,7 @@
 //!
 //! See `spec/tech/automations.md`.
 
+mod app;
 mod check;
 mod command;
 mod desk;

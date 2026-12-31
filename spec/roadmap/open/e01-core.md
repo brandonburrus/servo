@@ -13,9 +13,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 - [ ] **F138 — Cloud sessions (proposed)** (M21) (P5) (after `F137`)
   - [ ] **S578** — Decide how a session runs in a cloud environment such as AgentCore: starting it, its credentials, its files, and surviving the environment's time limits.
-- [ ] **F232 — Pictures for the model** (P1) (after `F14`) ([spec](../../tech/pictures.md)). The owner chose it on 2026-12-31 as the next thing to build.
-  - [ ] **S1101** — Look at up to 4 picture files with `view-image <path>...`, or at a part of one with `--region`, read through the executor, so that it opens what `cat` could. Core makes each picture fit, for `browser picture` too (`CommandIo::pictures`).
-  - [ ] **S1102** — Show the model the pictures that an MCP server returns, up to 4 for each call, and say in the output which were not shown and why (after `S1101`).
 - [ ] **F231 — Messages between sessions** (P3) (after `F187`) ([ADR-0172](../../adr/0172-sessions-can-ask-and-message-each-other.md), [spec](../../tech/session-messages.md)). The owner approved the [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) on 2026-12-31 and to build it.
   - [x] **S1095** — List the other sessions of the project with `session ls`, or of every project with `--all`, and answer `session ask <id> "<question>"` from a copy of an open or saved one, with the cost and the limits of the session that asks. `session_messages: "off"` removes it. Evidence: `core/src/others/`, `testing/e2e/tests/hosts/others.rs`.
   - [ ] **S1096** — Name a session in the prompt field with `&"Title"` or `&<id>`, picked from a list that can widen to all projects, and tell the model which one is meant (after `S1095`).

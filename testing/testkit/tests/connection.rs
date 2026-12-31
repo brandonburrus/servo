@@ -40,6 +40,8 @@ mod surroundings;
 mod unattended;
 #[path = "connection/widgets.rs"]
 mod widgets;
+#[path = "connection/workflows.rs"]
+mod workflows;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -359,6 +361,7 @@ struct Owner {
     statuses: Vec<Arc<dyn StatusContribution>>,
     auto_merge: Option<Arc<dyn AutoMerge>>,
     known_jobs: Option<Arc<dyn SessionJobs>>,
+    known_workflows: Option<Arc<dyn servo_agent_sdk::SessionWorkflows>>,
     widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
 }
 
@@ -422,6 +425,13 @@ impl SessionSurfaces for Owner {
 
     fn jobs(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
         self.known_jobs.clone()
+    }
+
+    fn workflows(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_sdk::SessionWorkflows>> {
+        self.known_workflows.clone()
     }
 
     fn widgets(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn servo_agent_sdk::Widgets>> {
@@ -493,6 +503,7 @@ struct Contributed {
     auto_merge: Option<Arc<dyn AutoMerge>>,
     /// What knows its background jobs.
     known_jobs: Option<Arc<dyn SessionJobs>>,
+    known_workflows: Option<Arc<dyn servo_agent_sdk::SessionWorkflows>>,
     /// What runs the owner's widgets.
     widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
 }
@@ -588,6 +599,7 @@ impl Host {
             statuses: contributed.statuses,
             auto_merge: contributed.auto_merge,
             known_jobs: contributed.known_jobs,
+            known_workflows: contributed.known_workflows,
             widgets: contributed.widgets,
         });
         let mut frontend = owner.frontend();

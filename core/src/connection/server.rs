@@ -34,10 +34,11 @@ use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewM
 use servo_agent_sdk::{
     Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, BlobRef, ContinueAutoMerge, Delivery,
     EmptyResult, EndReason, Error, ErrorCode, EventStream, ForkTake, FrontendHost, Input,
-    MergePull, Moment, OpenOwnPull, ReadAutoMerge, ReadJobLog, ReadJobs, Result, RpcError,
-    SessionHandle, SessionId, SessionJobs, SetAutoMerge, StartAutoMerge, StopAutoMerge, StopJob,
-    StoredSession, StreamItem, SwitchTo, ViewItem, ViewPages, ViewStream, Viewed, WarnParams,
-    Warning, WatchFrom, Watched,
+    MergePull, Moment, OpenOwnPull, ReadAutoMerge, ReadJobLog, ReadJobs, ReadWorkflowRun,
+    ReadWorkflowStep, RepairWorkflowStep, Result, ResumeWorkflow, RpcError, SaveWorkflow,
+    SessionHandle, SessionId, SessionJobs, SessionWorkflows, SetAutoMerge, StartAutoMerge,
+    StopAutoMerge, StopJob, StopWorkflow, StoredSession, StreamItem, SwitchTo, ViewItem, ViewPages,
+    ViewStream, Viewed, WarnParams, Warning, WatchFrom, Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -1470,6 +1471,36 @@ impl Served {
             StopJob::METHOD => self.on_jobs(id, params, |it, session, asked| async move {
                 it.stop(session, asked).await.map(|()| EmptyResult::new())
             }),
+            ReadWorkflowRun::METHOD => {
+                self.on_workflows(id, params, |it, session, _: ReadWorkflowRun| async move {
+                    it.run(session).await
+                })
+            }
+            ReadWorkflowStep::METHOD => {
+                self.on_workflows(id, params, |it, session, asked| async move {
+                    it.step(session, asked).await
+                })
+            }
+            RepairWorkflowStep::METHOD => {
+                self.on_workflows(id, params, |it, session, asked| async move {
+                    it.repair(session, asked).await.map(|()| EmptyResult::new())
+                })
+            }
+            StopWorkflow::METHOD => {
+                self.on_workflows(id, params, |it, session, _: StopWorkflow| async move {
+                    it.stop(session).await.map(|()| EmptyResult::new())
+                })
+            }
+            ResumeWorkflow::METHOD => {
+                self.on_workflows(id, params, |it, session, _: ResumeWorkflow| async move {
+                    it.resume(session).await.map(|()| EmptyResult::new())
+                })
+            }
+            SaveWorkflow::METHOD => {
+                self.on_workflows(id, params, |it, session, asked| async move {
+                    it.save(session, asked).await
+                })
+            }
             Present::METHOD => {
                 let answer = parsed::<Present>(params).map(|present| self.present(present));
                 Some(answered::<Present>(id, answer))
@@ -1725,6 +1756,21 @@ impl Served {
         F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
     {
         self.with_plugin(id, params, jobs, work)
+    }
+
+    /// Have the plugin that runs the workflows do what is asked, which goes on when the client
+    /// leaves.
+    fn on_workflows<C, F>(
+        &mut self,
+        id: u64,
+        params: &RawValue,
+        work: impl FnOnce(Arc<dyn SessionWorkflows>, Arc<dyn SessionHandle>, C) -> F + Send + 'static,
+    ) -> Option<Done>
+    where
+        C: Call,
+        F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
+    {
+        self.with_plugin(id, params, workflows, work)
     }
 
     fn with_plugin<P, C, F>(
@@ -2100,6 +2146,19 @@ fn jobs(shared: &Shared) -> std::result::Result<Arc<dyn SessionJobs>, RpcError> 
             ErrorCode::NotAvailable,
             "background jobs are not there in this session",
             "turn the jobs plugin on in the config",
+        )
+    })
+}
+
+/// What knows the runs of the session's workflows.
+fn workflows(shared: &Shared) -> std::result::Result<Arc<dyn SessionWorkflows>, RpcError> {
+    let surfaces = shared.frontend.surfaces();
+    let workflows = surfaces.and_then(|surfaces| surfaces.workflows(&shared.session));
+    workflows.ok_or_else(|| {
+        RpcError::of(
+            ErrorCode::NotAvailable,
+            "workflows are not there in this session",
+            "turn the workflows plugin on in the config",
         )
     })
 }

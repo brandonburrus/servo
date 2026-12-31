@@ -6,8 +6,8 @@ use std::task::{Context, Poll};
 
 use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
-    Attachment, Audience, BrowserDone, BrowserSurface, Command, CommandEffect, CommandIo, Error,
-    HostContext, Invocation, PictureHost, RunBrowser, SessionOps,
+    Audience, BrowserDone, BrowserSurface, Command, CommandEffect, CommandIo, Error, HostContext,
+    Invocation, Picture, PictureHost, RunBrowser, SessionOps, ShownPicture,
 };
 use tokio::io::AsyncWrite;
 
@@ -110,15 +110,19 @@ async fn a_line_goes_to_the_app_as_it_is_and_so_does_what_it_says() {
 }
 
 /// A model that sees, or one that does not.
-struct Eyes(bool, Mutex<Vec<Attachment>>);
+struct Eyes(bool, Mutex<Vec<Picture>>);
 
+#[async_trait::async_trait]
 impl PictureHost for Eyes {
-    fn picture(&self, picture: Attachment) -> Result<()> {
-        if !self.0 {
-            return Err(Error::Invalid("model m takes no image input".to_owned()));
-        }
-        self.1.lock().unwrap().push(picture);
-        Ok(())
+    async fn pictures(&self, pictures: Vec<Picture>) -> Vec<Result<ShownPicture>> {
+        let take = |picture: Picture| {
+            if !self.0 {
+                return Err(Error::Invalid("model m takes no image input".to_owned()));
+            }
+            self.1.lock().unwrap().push(picture);
+            Ok(ShownPicture::new(1, (1, 1), (1, 1)))
+        };
+        pictures.into_iter().map(take).collect()
     }
 }
 
@@ -136,7 +140,7 @@ async fn a_picture_goes_to_the_model_or_the_model_reads_why_not() {
         let taken = eyes.1.lock().unwrap();
         if sees {
             assert_eq!(exit.unwrap(), 2);
-            assert_eq!(taken[0].bytes(), b"\xff\xd8\xff\x00\x00\x00");
+            assert_eq!(taken[0].bytes, b"\xff\xd8\xff\x00\x00\x00");
         } else {
             assert_eq!(exit.unwrap(), 1);
             assert!(taken.is_empty());

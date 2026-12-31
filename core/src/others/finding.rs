@@ -203,7 +203,7 @@ impl Finder {
             return Some("works in a folder that is closed to this one");
         }
         match self.store.begun_by(&meta.id) {
-            (true, _) => Some("is the run of an automation"),
+            (Some(_), _) => Some("is the run of an automation"),
             (_, Some(_)) => Some("was opened by a plugin for work of its own"),
             _ => None,
         }

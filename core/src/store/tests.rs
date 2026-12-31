@@ -5229,11 +5229,11 @@ fn only_a_file_is_read_for_what_began_a_session() {
     let log = dir.join(EVENTS_FILE);
     let _ = fs::remove_file(&log);
     nix::unistd::mkfifo(&log, nix::sys::stat::Mode::S_IRWXU).expect("a pipe");
-    assert_eq!(store.begun_by(&id), (false, None));
+    assert_eq!(store.begun_by(&id), (None, None));
 
     fs::remove_file(&log).expect("removed");
     std::os::unix::fs::symlink("/dev/zero", &log).expect("a link");
-    assert_eq!(store.begun_by(&id), (false, None));
+    assert_eq!(store.begun_by(&id), (None, None));
 }
 
 /// A probe of the lock has it for a moment, which is no reason to say that somebody works in

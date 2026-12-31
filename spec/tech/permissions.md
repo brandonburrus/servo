@@ -144,7 +144,7 @@ about the file settles it.
 **Servo commands** take part like any other, by their name and arguments. `job start -- npm
 install` is also checked as `npm install`, because a command says where the one it starts begins
 (`Command::starts`). The ones that only touch the session are row 5: `context`, `skill`,
-`ask-user`, [`wake`](wakes.md), [`session ls`](session-messages.md), `job` with `list`, `logs`, or `kill`, and `agent` with `list`, `transcript`,
+`ask-user`, [`view-image`](pictures.md), [`wake`](wakes.md), [`session ls`](session-messages.md), `job` with `list`, `logs`, or `kill`, and `agent` with `list`, `transcript`,
 or `stop`. So is an MCP tool tagged read-only and not destructive. The planned
 [`canvas`](canvases.md) and [`browser`](browser.md) will be too, and ask about sites by themselves. `job start`,
 `agent start`, `agent send`, `session ask`, and every other MCP tool are not. In `manual`, a command

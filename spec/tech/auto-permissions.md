@@ -250,8 +250,8 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
 - **An agent's task is labelled as written by a model.** Only the owner's words can show that the
   owner asked for something, however deep the agent is.
 - **`scripts`** adds a file that `python`, `node`, `bash`, or a similar command is given by
-  name, or that is run by its path, when it is text of at most 32 KiB inside the project. The
-  text in a file can try to talk the reviewer into a yes, and `/permissions` says so while
+  name, or that is run by its path, when it is text of at most 32 KiB inside the project and
+  commands may read it. The text in a file can try to talk the reviewer into a yes, and `/permissions` says so while
   this is on.
 - **Everything is redacted** as a model request is. When redaction would take out more than one
   word of the line or of a script, such as a block over several lines, the reviewer is not asked

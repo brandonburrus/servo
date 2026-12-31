@@ -816,6 +816,311 @@
       },
       "type": "object"
     },
+    "AutomationDay": {
+      "description": "What runs came to in a day.",
+      "properties": {
+        "cost_micros": {
+          "description": "In millionths of a dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cost_micros",
+        "tokens",
+        "runs"
+      ],
+      "type": "object"
+    },
+    "AutomationDetail": {
+      "description": "One automation whole.",
+      "properties": {
+        "approved_at": {
+          "description": "When the owner turned on what they said yes to, as RFC 3339.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "automation": {
+          "$ref": "#/$defs/OwnAutomation"
+        },
+        "facts": {
+          "description": "When it starts and what it may do, in the words of the page that turns it on.",
+          "items": {
+            "$ref": "#/$defs/QuestionSection"
+          },
+          "type": "array"
+        },
+        "file": {
+          "description": "Where its file is.",
+          "type": "string"
+        },
+        "has_change": {
+          "description": "Whether a change to it is saved that the owner has not turned on.",
+          "type": "boolean"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What the workflow is given.",
+          "type": "object"
+        },
+        "limits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when its file can't be read."
+        },
+        "runs": {
+          "description": "The last lines of its log, the newest first.",
+          "items": {
+            "$ref": "#/$defs/AutomationRan"
+          },
+          "type": "array"
+        },
+        "scripts": {
+          "description": "The scripts that look whether there is something for it, as they are saved.",
+          "items": {
+            "$ref": "#/$defs/AutomationScript"
+          },
+          "type": "array"
+        },
+        "task": {
+          "description": "What a run is told to do. Empty for one that starts a workflow.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "automation",
+        "file"
+      ],
+      "type": "object"
+    },
+    "AutomationFound": {
+      "description": "Something that an automation would start for.",
+      "properties": {
+        "is_new": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "is_new"
+      ],
+      "type": "object"
+    },
+    "AutomationLimits": {
+      "description": "What the runs of an automation may use.",
+      "properties": {
+        "cost_micros": {
+          "description": "What one run may cost, in millionths of a dollar. Absent when its model has no known\nprice, and `tokens` holds it instead.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "day_cost_micros": {
+          "description": "The same for all of a day.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "day_runs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "day_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "time_ms": {
+          "description": "How long one run may take, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "day_runs",
+        "time_ms"
+      ],
+      "type": "object"
+    },
+    "AutomationOf": {
+      "description": "The run of an automation that a session is.",
+      "properties": {
+        "item": {
+          "description": "The title of what it was for, when a check found something.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a session that the owner started."
+        }
+      },
+      "type": "object"
+    },
+    "AutomationOffer": {
+      "description": "What to ask the owner before an automation is on.",
+      "properties": {
+        "digest": {
+          "description": "Names what the page shows, for [`TurnOnAutomation`] and [`TestAutomation`].",
+          "type": "string"
+        },
+        "new_hosts": {
+          "description": "The hosts that its scripts reach now, and did not when the owner last said yes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/QuestionPage",
+          "description": "The whole automation, which begins with what is different."
+        }
+      },
+      "required": [
+        "digest",
+        "page"
+      ],
+      "type": "object"
+    },
+    "AutomationOutcome": {
+      "description": "How a run ended, or why none started.",
+      "oneOf": [
+        {
+          "enum": [
+            "completed",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "A limit or somebody stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "It did not start.",
+          "type": "string"
+        },
+        {
+          "const": "gave_up",
+          "description": "It did not start, because the runs before it did not help.",
+          "type": "string"
+        },
+        {
+          "const": "ignored",
+          "description": "What was found was the work of an automation, or a model said that there is nothing to\ndo about it.",
+          "type": "string"
+        }
+      ]
+    },
+    "AutomationRan": {
+      "description": "A run that ended, or one that did not start.",
+      "properties": {
+        "at": {
+          "description": "When it began or was passed over, as RFC 3339.",
+          "type": "string"
+        },
+        "cost_micros": {
+          "description": "In millionths of a dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ended_at": {
+          "description": "As RFC 3339.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "description": "The title of what it was for, when a check found something.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "$ref": "#/$defs/AutomationOutcome"
+        },
+        "says": {
+          "description": "The first line of its answer, or why it stopped or did not start.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "outcome",
+        "cost_micros"
+      ],
+      "type": "object"
+    },
     "AutomationRun": {
       "description": "What a session is a run of, when an automation started it.",
       "properties": {
@@ -839,6 +1144,177 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "AutomationScript": {
+      "description": "A script of an automation.",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "language": {
+          "description": "The language that it is in, such as `python`.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "text",
+        "language"
+      ],
+      "type": "object"
+    },
+    "AutomationStart": {
+      "description": "What became of [`RunAutomation`].",
+      "oneOf": [
+        {
+          "properties": {
+            "is": {
+              "const": "started",
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "is",
+            "session"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A limit of the day is reached, which the owner can go past.",
+          "properties": {
+            "is": {
+              "const": "full",
+              "type": "string"
+            },
+            "why": {
+              "description": "Which one, and what still holds.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "is",
+            "why"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AutomationTrial": {
+      "description": "What a [`TestAutomation`] found.",
+      "properties": {
+        "found": {
+          "description": "The new ones first.",
+          "items": {
+            "$ref": "#/$defs/AutomationFound"
+          },
+          "type": "array"
+        },
+        "is_first": {
+          "description": "Whether it never looked before. What is there then starts nothing.",
+          "type": "boolean"
+        },
+        "problems": {
+          "description": "What did not work, each with the end of what its script printed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "found"
+      ],
+      "type": "object"
+    },
+    "AutomationTrigger": {
+      "description": "What starts an automation. One that has several has the first of them.",
+      "oneOf": [
+        {
+          "enum": [
+            "time"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "git",
+          "description": "New commits on a branch.",
+          "type": "string"
+        },
+        {
+          "const": "files",
+          "description": "Files that change.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "A session that ends.",
+          "type": "string"
+        },
+        {
+          "const": "github",
+          "description": "Something on GitHub.",
+          "type": "string"
+        },
+        {
+          "const": "script",
+          "description": "What a script finds.",
+          "type": "string"
+        }
+      ]
+    },
+    "AutomationTurnedOn": {
+      "description": "An automation is on.",
+      "properties": {
+        "says": {
+          "description": "When it runs, as a sentence without its full stop.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "says"
+      ],
+      "type": "object"
+    },
+    "AutomationWork": {
+      "description": "A run of an automation that has not ended.",
+      "properties": {
+        "item": {
+          "description": "The title of what it is for, when a check found something.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "needs_you": {
+          "description": "Whether all that is left of it waits for the owner.",
+          "type": "boolean"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent until its session is there."
+        },
+        "started_at": {
+          "description": "As RFC 3339.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "started_at"
       ],
       "type": "object"
     },
@@ -8545,6 +9021,119 @@
       ],
       "type": "object"
     },
+    "FormInput": {
+      "description": "One input of an [`InputForm`].\n\nEvery text of it may come from a file, so a frontend makes it safe to show.",
+      "oneOf": [
+        {
+          "properties": {
+            "takes": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "takes"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "takes": {
+              "const": "number",
+              "type": "string"
+            }
+          },
+          "required": [
+            "takes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The path of a file, which may have an `@` before it.",
+          "properties": {
+            "takes": {
+              "const": "file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "takes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One of these words.",
+          "properties": {
+            "choices": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "takes": {
+              "const": "choice",
+              "type": "string"
+            }
+          },
+          "required": [
+            "takes",
+            "choices"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any number of texts.",
+          "properties": {
+            "takes": {
+              "const": "several",
+              "type": "string"
+            }
+          },
+          "required": [
+            "takes"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "about": {
+          "description": "One line on what it is.",
+          "type": "string"
+        },
+        "default": {
+          "description": "What it is when it is left empty, for the person to see.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "optional": {
+          "description": "Whether it can be left empty.",
+          "type": "boolean"
+        },
+        "values": {
+          "description": "What it has already. Only one of [several](InputTakes::Several) has more than one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "wrong": {
+          "description": "What is wrong with `values`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "FoundFiles": {
       "description": "Paths, from the root of the project on, the best match first.",
       "properties": {
@@ -9715,6 +10304,10 @@
       },
       "type": "object"
     },
+    "ListAutomations": {
+      "description": "Ask which automations the owner has.",
+      "type": "object"
+    },
     "ListBranches": {
       "description": "List the branches that the checkout around `folder` could switch to.\n\n`folder` is in a project of [`Workspaces`](super::Workspaces) or in a worktree of one, or it\nwas opened with [`OpenFolder`](super::OpenFolder).",
       "properties": {
@@ -9941,6 +10534,19 @@
       "description": "Ask which widgets the owner has. None is started.",
       "type": "object"
     },
+    "ListWorkflows": {
+      "description": "Ask which workflows there are.",
+      "properties": {
+        "cwds": {
+          "description": "Folders in the projects to look in, besides the owner's own. One that is not trusted is\npassed over.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ListWorkspaces": {
       "description": "List the projects that the owner has worked in.\n\nAfter this the app hears of each [`WorkspacesChanged`].",
       "type": "object"
@@ -9973,6 +10579,18 @@
       "required": [
         "about",
         "inside"
+      ],
+      "type": "object"
+    },
+    "LookAtAutomation": {
+      "description": "Read what the owner has to know before an automation is on.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -10875,6 +11493,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "workflow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkflowNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run of a workflow that the line is about."
         }
       },
       "required": [
@@ -11559,6 +12188,163 @@
       ],
       "type": "object"
     },
+    "OwnAutomation": {
+      "description": "One automation of the owner.",
+      "properties": {
+        "about": {
+          "description": "What it is for. Empty for one whose file can't be read.",
+          "type": "string"
+        },
+        "check_at": {
+          "description": "When it looks again, as RFC 3339.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checked_at": {
+          "description": "When it last looked whether there is something for it, as RFC 3339.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "description": "The folder that it works in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_approved": {
+          "description": "Whether the owner turned it on before, and it is still what they said yes to, so that it\ncan run and be turned on without another look.",
+          "type": "boolean"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationRan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its last run that ended, or what kept one from starting."
+        },
+        "name": {
+          "type": "string"
+        },
+        "needs_you": {
+          "description": "Whether it does nothing until the owner looks at it, or answers a run.",
+          "type": "boolean"
+        },
+        "next": {
+          "description": "The next times at which it starts, as RFC 3339.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "running": {
+          "description": "The runs that have not ended.",
+          "items": {
+            "$ref": "#/$defs/AutomationWork"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/OwnAutomationState"
+        },
+        "today": {
+          "$ref": "#/$defs/AutomationDay"
+        },
+        "trigger": {
+          "$ref": "#/$defs/AutomationTrigger",
+          "default": "time"
+        },
+        "trouble": {
+          "description": "What keeps one that is on from doing all of its work.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "when": {
+          "description": "What starts it, in words.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why Servo turned it off, or why its file can't be used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "The workflow that a run starts, in place of a task.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "today"
+      ],
+      "type": "object"
+    },
+    "OwnAutomationState": {
+      "description": "Whether an automation is on, or why it is not.",
+      "oneOf": [
+        {
+          "enum": [
+            "on",
+            "off"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "Its file or a script of it is not the one that the owner said yes to.",
+          "type": "string"
+        },
+        {
+          "const": "broken",
+          "description": "Its file can't be read.",
+          "type": "string"
+        }
+      ]
+    },
+    "OwnAutomations": {
+      "description": "The automations of the owner.",
+      "properties": {
+        "automations": {
+          "description": "Those that need the owner first, and each part by name.",
+          "items": {
+            "$ref": "#/$defs/OwnAutomation"
+          },
+          "type": "array"
+        },
+        "day_cost_micros": {
+          "description": "What all of them together may cost in a day, in millionths of a dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "today": {
+          "$ref": "#/$defs/AutomationDay",
+          "description": "What all of them came to today, those that are deleted included."
+        }
+      },
+      "required": [
+        "automations",
+        "today",
+        "day_cost_micros"
+      ],
+      "type": "object"
+    },
     "OwnWidget": {
       "description": "One widget of the owner.",
       "properties": {
@@ -11655,6 +12441,85 @@
       },
       "required": [
         "widgets"
+      ],
+      "type": "object"
+    },
+    "OwnWorkflow": {
+      "description": "One workflow that can be started.",
+      "properties": {
+        "about": {
+          "description": "What it does. Empty for one that can't be read.",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "The folder that was asked about, for one of a project. The owner's own are for all.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "folder": {
+          "description": "Its folder.",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "What a run is given.",
+          "items": {
+            "$ref": "#/$defs/FormInput"
+          },
+          "type": "array"
+        },
+        "limits": {
+          "$ref": "#/$defs/WorkflowLimits",
+          "default": {}
+        },
+        "name": {
+          "description": "What it is started by.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "What its agents, commands, and questions are called, in the order of the file.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "trouble": {
+          "description": "Why it can't be used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used_at_ms": {
+          "description": "When it last started, in milliseconds since 1970. Runs of sessions that are deleted are\nnot known any more.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "folder"
+      ],
+      "type": "object"
+    },
+    "OwnWorkflows": {
+      "description": "The workflows of the owner and of their projects.",
+      "properties": {
+        "workflows": {
+          "description": "The owner's own first, then those of each project in the order that was asked, and each\npart by name.",
+          "items": {
+            "$ref": "#/$defs/OwnWorkflow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workflows"
       ],
       "type": "object"
     },
@@ -13270,6 +14135,51 @@
       "required": [
         "id",
         "pinned"
+      ],
+      "type": "object"
+    },
+    "PlannedStep": {
+      "description": "A step as the file of its workflow has it.",
+      "properties": {
+        "depth": {
+          "description": "How deep in groups it is.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "each": {
+          "description": "What one entry is called that it runs for, when it runs for each of several.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkflowStepKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "description": "What makes it more than one start of one thing, in a few words each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repeats": {
+          "description": "Whether it runs again until something holds, or a number of times.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The task, the command line, or the question, with names in `{{ }}`. Empty for a group.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "depth",
+        "name",
+        "kind"
       ],
       "type": "object"
     },
@@ -14926,6 +15836,30 @@
       },
       "type": "object"
     },
+    "ReadAutomation": {
+      "description": "Read one automation whole.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "ReadAutomationOf": {
+      "description": "Asks which automation started a session.",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
     "ReadBrowserProjects": {
       "description": "Ask what the browser holds of some projects.",
       "properties": {
@@ -15217,6 +16151,25 @@
       "description": "Ask whether a recording could start.",
       "type": "object"
     },
+    "ReadWorkflow": {
+      "description": "Read one workflow whole.",
+      "properties": {
+        "cwd": {
+          "description": "The [`OwnWorkflow::cwd`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "ReapOutcome": {
       "description": "What opening a session did with a process group a dead process left behind.",
       "oneOf": [
@@ -15366,6 +16319,18 @@
         "version",
         "date",
         "entries"
+      ],
+      "type": "object"
+    },
+    "RemoveAutomation": {
+      "description": "Delete an automation, with its scripts and its log. Its sessions stay.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -15902,6 +16867,22 @@
       "required": [
         "code",
         "message"
+      ],
+      "type": "object"
+    },
+    "RunAutomation": {
+      "description": "Start a run of an automation now.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "past_limits": {
+          "description": "Whether the owner was told that a limit of the day is reached, and goes past it. The\nlimits of the run hold all the same.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -17504,6 +18485,25 @@
       ],
       "type": "object"
     },
+    "TestAutomation": {
+      "description": "Look once what an automation would start for. Nothing starts, and nothing counts as seen.",
+      "properties": {
+        "digest": {
+          "description": "What the owner saw in its [`AutomationOffer`]. A script that they have not said yes to\nonly runs with this.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "TestProvider": {
       "description": "Ask a configured provider for its models, for free.",
       "properties": {
@@ -17921,6 +18921,37 @@
     "TurnId": {
       "description": "Identifies a turn: one user message plus every model round it causes.",
       "type": "string"
+    },
+    "TurnOffAutomation": {
+      "description": "Turn an automation off. A run that is at work goes on.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "TurnOnAutomation": {
+      "description": "Turn an automation on.",
+      "properties": {
+        "digest": {
+          "description": "What the owner saw in its [`AutomationOffer`], and anything else is refused. Without one,\nonly an automation is turned on that [is approved](OwnAutomation::is_approved).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
     },
     "TurnOnWidget": {
       "description": "Turn a widget on whose owner has seen its [`WidgetOffer`].",
@@ -18912,6 +19943,39 @@
         }
       ]
     },
+    "WorkflowDetail": {
+      "description": "One workflow whole.",
+      "properties": {
+        "files": {
+          "description": "What is in its folder, its own file first.",
+          "items": {
+            "$ref": "#/$defs/WorkflowFile"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "description": "Its steps, those in a group below it.",
+          "items": {
+            "$ref": "#/$defs/PlannedStep"
+          },
+          "type": "array"
+        },
+        "runs": {
+          "description": "Its last runs, the newest first.",
+          "items": {
+            "$ref": "#/$defs/WorkflowRan"
+          },
+          "type": "array"
+        },
+        "workflow": {
+          "$ref": "#/$defs/OwnWorkflow"
+        }
+      },
+      "required": [
+        "workflow"
+      ],
+      "type": "object"
+    },
     "WorkflowFacts": {
       "description": "What a workflow was started with.",
       "properties": {
@@ -18937,6 +20001,33 @@
       ],
       "type": "object"
     },
+    "WorkflowFile": {
+      "description": "A file in the folder of a workflow.",
+      "properties": {
+        "name": {
+          "description": "Its path in the folder.",
+          "type": "string"
+        },
+        "text": {
+          "description": "Absent when it can't be shown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trouble": {
+          "description": "Why it can't be shown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "WorkflowGiven": {
       "description": "An input of a [`WorkflowStart`].",
       "properties": {
@@ -18954,6 +20045,112 @@
       "required": [
         "name",
         "value"
+      ],
+      "type": "object"
+    },
+    "WorkflowLimits": {
+      "description": "What a run may use. An absent one is not limited.",
+      "properties": {
+        "cost_micros": {
+          "description": "In millionths of a dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "time_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowNote": {
+      "description": "What a line of a [`NoteBlock`] about a workflow says, besides its text.",
+      "properties": {
+        "is_start": {
+          "description": "Whether the run began here.",
+          "type": "boolean"
+        },
+        "is_wrong": {
+          "description": "Whether something went wrong.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its name as the text has it, such as `Review Change`.",
+          "type": "string"
+        },
+        "run": {
+          "description": "The number of the run in its session. Absent before it runs.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "WorkflowRan": {
+      "description": "A run of a workflow in some session.",
+      "properties": {
+        "cost_micros": {
+          "description": "In millionths of a dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "lasted_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "started_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/WorkflowState"
+        }
+      },
+      "required": [
+        "session",
+        "started_at_ms",
+        "state",
+        "lasted_ms"
       ],
       "type": "object"
     },
@@ -19011,6 +20208,93 @@
         "limits"
       ],
       "type": "object"
+    },
+    "WorkflowState": {
+      "description": "Where a run is in its life.",
+      "oneOf": [
+        {
+          "const": "preparing",
+          "description": "Its files are being made ready, and no step runs yet.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "Steps run, or are about to.",
+          "type": "string"
+        },
+        {
+          "const": "blocked",
+          "description": "Only a repair or an answer lets it go on.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "It was cut off when Servo exited.",
+          "type": "string"
+        },
+        {
+          "const": "limited",
+          "description": "A limit stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "Its last step is done.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It cannot go on.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Somebody stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkflowStepKind": {
+      "description": "What a step of a workflow is.",
+      "oneOf": [
+        {
+          "enum": [
+            "agent",
+            "command"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "It asks the owner.",
+          "type": "string"
+        },
+        {
+          "const": "group",
+          "description": "The steps below it run one after another.",
+          "type": "string"
+        },
+        {
+          "const": "together",
+          "description": "The steps below it run together.",
+          "type": "string"
+        },
+        {
+          "const": "workflow",
+          "description": "Another workflow runs, whose steps are below it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
     },
     "Workspace": {
       "description": "A repository or a folder with what its owner calls it.",
@@ -19279,6 +20563,87 @@
       },
       "reply": {
         "$ref": "#/$defs/AgentWritten"
+      }
+    },
+    "automations.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListAutomations"
+      },
+      "reply": {
+        "$ref": "#/$defs/OwnAutomations"
+      }
+    },
+    "automations.look": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/LookAtAutomation"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutomationOffer"
+      }
+    },
+    "automations.of": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadAutomationOf"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutomationOf"
+      }
+    },
+    "automations.read": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadAutomation"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutomationDetail"
+      }
+    },
+    "automations.remove": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/RemoveAutomation"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "automations.run": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/RunAutomation"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutomationStart"
+      }
+    },
+    "automations.test": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TestAutomation"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutomationTrial"
+      }
+    },
+    "automations.turn_off": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TurnOffAutomation"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "automations.turn_on": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TurnOnAutomation"
+      },
+      "reply": {
+        "$ref": "#/$defs/AutomationTurnedOn"
       }
     },
     "browser.clear": {
@@ -20305,6 +21670,24 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "workflows.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListWorkflows"
+      },
+      "reply": {
+        "$ref": "#/$defs/OwnWorkflows"
+      }
+    },
+    "workflows.read": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadWorkflow"
+      },
+      "reply": {
+        "$ref": "#/$defs/WorkflowDetail"
       }
     },
     "workspaces.branches": {

@@ -17,6 +17,7 @@ mod http;
 mod oauth;
 mod offers;
 mod packaged;
+mod pictures;
 mod plugin;
 mod preview;
 mod project_file;

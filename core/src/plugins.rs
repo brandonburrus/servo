@@ -2651,6 +2651,7 @@ impl Plugin for CorePlugin {
         registry.context_policy(std::sync::Arc::new(servo_agent_sdk::IdentityContextPolicy));
         registry.prompt(base());
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
+        registry.command(std::sync::Arc::new(crate::view_image::ViewImage));
         registry.command(std::sync::Arc::new(crate::wake::Wake));
         let home = config.host().servo_home().map(Path::to_path_buf);
         registry.command(std::sync::Arc::new(crate::others::Sessions::new(home)));

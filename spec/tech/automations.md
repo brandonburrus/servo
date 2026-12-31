@@ -336,8 +336,8 @@ The owner then sees one page:
 - how its commands are allowed: its mode in words, and with `auto` the model that reviews them
 - what it may cost at most in a day
 - what is different, when there is one with that name
-- `Save and turn on`, `Save`, or `No`, with `No` selected. The first two work only after the end of
-  the page has been shown
+- `Save and turn on`, `Save`, or `No`, with `No` selected. In the terminal the first two work only
+  after the end of the page has been shown. In the Mac app they work at once, as every card there does
 
 Only a session with an owner there can propose one, and never an agent or a run of an automation.
 **Without a sandbox, a script that the model wrote cannot be proposed**, and `automation enable` refuses one too. The owner can still
@@ -371,8 +371,8 @@ servo automation rm <name> [--yes]
 servo automation serve                       the service itself, where none can be installed
 ```
 
-- **`/automation`** opens a page with the same, and the [Mac app](mac-app.md) lists them beside the
-  sessions. `servo rpc` offers them as `automations.*`.
+- **`/automation`** opens a page with the same, and the [Mac app](mac-app.md#automations) has a page of them.
+  `servo rpc` offers them as [`automations.*`](rpc.md#about-automations-and-workflows).
 - **For the model** there is `automation propose`, `enable`, `ls`, and `show`. Everything else is refused for
   it. `show` prints the task and the script. A sandboxed command can read the files as well, and can write none of them. `state.json`, `log/`, and `checks/` stay closed: they hold the answers of runs and the notes of scripts.
 - **What could not be done** is said in a box that stays until the owner closes it, in `/automation`.

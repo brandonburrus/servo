@@ -1,5 +1,7 @@
 mod source;
 
+use std::path::Path;
+
 use super::seen::{Seen, branch, read_scripts};
 use super::*;
 use crate::plugins::RedactionBoundary;
@@ -87,7 +89,8 @@ fn only_a_text_file_of_the_project_is_read_as_a_script() {
         project.join("missing.sh"),
         project.clone(),
     ];
-    let read = read_scripts(&files, &project);
+    let open = |_: &Path| false;
+    let read = read_scripts(&files, &project, open);
     assert_eq!(
         read,
         [servo_agent_sdk::ReviewedScript::new("a.sh", "echo hi")]
@@ -96,7 +99,16 @@ fn only_a_text_file_of_the_project_is_read_as_a_script() {
     {
         let link = project.join("link.sh");
         std::os::unix::fs::symlink("../outside.sh", &link).expect("a link");
-        assert!(read_scripts(&[link], &project).is_empty());
+        assert!(read_scripts(&[link], &project, open).is_empty());
+        // What is closed goes by where a link leads.
+        let link = project.join("other.sh");
+        std::os::unix::fs::symlink("a.sh", &link).expect("a link");
+        let real = files[0].canonicalize().expect("a path");
+        assert_eq!(
+            read_scripts(std::slice::from_ref(&link), &project, open).len(),
+            1
+        );
+        assert!(read_scripts(&[link], &project, |file| file == real).is_empty());
     }
 }
 
@@ -115,6 +127,16 @@ fn the_branch_is_read_from_a_checkout_and_from_a_worktree() {
     std::fs::write(git.join("HEAD"), "0123abcd\n").expect("written");
     assert_eq!(branch(&temp.path().join("main")), None);
     assert_eq!(branch(temp.path()), None);
+    // It is a small file, and nothing else is waited for or read to the end.
+    std::fs::write(
+        git.join("HEAD"),
+        format!("ref: refs/heads/{}", "x".repeat(20_000)),
+    )
+    .expect("written");
+    assert_eq!(branch(&temp.path().join("main")), None);
+    std::fs::remove_file(git.join("HEAD")).expect("removed");
+    std::os::unix::fs::symlink("worktrees/a/HEAD", git.join("HEAD")).expect("a link");
+    assert_eq!(branch(&temp.path().join("main")), None);
 }
 
 struct Hides;
