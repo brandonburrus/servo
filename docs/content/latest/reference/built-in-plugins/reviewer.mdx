@@ -49,6 +49,8 @@ without a review:
 - `agent start` and `agent send`, because every command the agent runs is reviewed.
 - [Edits that can be undone](#edits-that-skip-the-review).
 
+The first two points are for a line that sets no variable. On one that does, those commands are reviewed too.
+
 ### Edits that skip the review
 
 A command runs without a review when all of these hold:
