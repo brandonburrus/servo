@@ -11,6 +11,7 @@ import { filesSource, numbersSource } from "../model/mentions";
 import { Finder } from "../model/offers";
 import type { Notices } from "../model/notices";
 import type { Place } from "../model/place";
+import { leadOf } from "../model/began";
 import { firstNewer } from "../model/rows";
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
@@ -22,6 +23,7 @@ import { twins } from "../design/orbit.js";
 import { AgentsButton } from "./Agents";
 import { AskCard, NeedCard } from "./Cards";
 import { AttachedRow } from "./Attached";
+import { HandoffCard } from "./Began";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
@@ -36,6 +38,8 @@ import { FixKey } from "./Start";
 import { Message, RowView, Told, wholes } from "./Rows";
 import { Sheets } from "./Sheets";
 import { Under } from "./Under";
+import { WidgetLines } from "./Widgets";
+import { heightOf } from "../model/widgets";
 
 const NONE: never[] = [];
 /** From the top of the dock to the end of the last message, with room for the number of agents. */
@@ -57,12 +61,21 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
   useEffect(load, [at, at.isNew ? at.root : null, desk.changes]);
 
   const need = home.stage.is === "needs" ? home.stage.need : null;
-  const ask = need ? null : (home.asks[0] ?? null);
+  const homeWidgets = useStore(home.widgets);
+  const ask = need ? null : (home.asks[0] ?? homeWidgets.held);
   const crash = home.stage.is === "crashed" ? (home.stage.problem ?? new Problem("This session stopped without a word")) : null;
+
+  const widgets = useStore(at.widgets);
+  const hasWidgets = !at.inside && !at.isBlank;
+  const isQuiet = !!(need || ask);
+  const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
   return (
     <>
-      {!at.isBlank && <Talk at={at} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
+      {over.length > 0 && (
+        <div className="wgtop"><div className="col" style={{ margin: "0 auto" }}><WidgetLines at={at} places={["top", "below_title"]} side="up1" isQuiet={isQuiet} /></div></div>
+      )}
+      {!at.isBlank && <Talk at={at} above={over.reduce((sum, it) => sum + heightOf(it.line!.length), 0)} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
       <div
         className="dock"
         style={{ position: "absolute", left: 0, right: 0, bottom: at.isBlank ? "calc(50% - 90px)" : UNDER_DOCK, pointerEvents: "none" }}
@@ -77,6 +90,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
             </svg>
           </button>
           <AgentsButton at={home} place={place} />
+          {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
           <Grow show={!!(need || ask)} className="card">
             {need ? <NeedCard at={home} need={need} />
             : ask && <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />}
@@ -88,7 +102,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} request={at.requestOf(it.id)} act="Send" press={() => at.sendUnsent(it.id)} />)}
           {[
             ...at.queue.filter((it) => it.id !== at.joining?.id).map((it) => (
-              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={it.text} names={at.namedByWaiting(it)} request={at.requestOf(it.id)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
+              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={at.typedForWaiting(it)} names={at.namedByWaiting(it)} request={at.requestOf(it.id)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
             )),
             ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} at={at} what={it.waits} text={it.text} names={saidIn(it.text, it.files)} request={at.requestOf(it.id)} />] : [])),
             ...(at.joining ? [<Waiting key="joining" at={at} what="Next" text="" request={at.joining.request} />] : []),
@@ -102,7 +116,9 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           )}
           <SaidLine at={home} />
           <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || ask)} />
+          {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
+          {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
         </div>
       </div>
       {home.fixes && <FixKey at={home} server={desk.server} />}
@@ -164,13 +180,15 @@ function SaidLine({ at }: { at: Conversation }) {
 const Waiting = ({ at, what, text, names = [], request, act, press }: { at: Conversation; what: string; text: string; names?: Said[]; request?: Request | null; act?: string; press?: () => void }) => (
   <div className="waits" style={{ display: "flex", alignItems: "center", gap: 9, margin: "0 0 8px", padding: "4px 8px 4px 14px", borderRadius: 14, fontSize: 13, lineHeight: "26px" }}>
     <span style={{ color: "var(--need)", fontWeight: 600 }}>{what}</span>
-    {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} /></span>}
+    {request ? <FixWaits request={request} /> : <span className="cut" style={{ flex: 1 }} title={text}><SaidText text={text} names={names} open={(it) => at.opens(it)} lead={leadOf(text, at.knownCommands)} size={14} /></span>}
     {act && <button type="button" className="tx" onClick={press}>{act}</button>}
   </div>
 );
 
 /** What was said, with its own scrolling. */
-function Talk({ at, dock, read, isAway, setAway, end }: {
+function Talk({ at, above, dock, read, isAway, setAway, end }: {
+  /** How high the widgets are that lie over its beginning. */
+  above: number;
   at: Conversation; dock: HTMLDivElement | null; read: React.RefObject<Reader | null>;
   isAway: boolean; setAway: (is: boolean) => void; end: number;
 }) {
@@ -212,7 +230,13 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
     ends.current = end;
   }, [end]);
 
-  const { spending, failed } = at;
+  const { spending, failed, knownCommands: commands, handoffs } = at;
+  // Each stands after what was there when it was handed off, or nowhere while that is not loaded.
+  const handedAt = handoffs.map((it) => {
+    const last = transcript.loaded.findLast(({ block }) => Date.parse(block.at ?? "") <= Date.parse(it.at));
+    if (!last) return transcript.hasOlder ? -1 : 0;
+    return Math.max(all.findLastIndex(({ row }) => row.order <= last.order), 0);
+  });
   const began = at.browserSince === null ? -1 : all.findIndex(({ row }) => (row.kind === "fold" ? row.last : row.order) >= at.browserSince!);
   const lastWork = all.findLastIndex((it) => "inside" in it || it.row.block.kind === "command" || it.row.block.kind === "shell" || it.row.block.kind === "agent");
   const firstNew = since ? firstNewer(all.map((it) => it.row), since.newest) : -1;
@@ -221,7 +245,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
         <div
           className="col" role="log" aria-label="Conversation"
-          style={{ margin: "0 auto", paddingTop: 80, display: "flex", flexDirection: "column", gap: 22 }}
+          style={{ margin: "0 auto", paddingTop: 80 + above, display: "flex", flexDirection: "column", gap: 22 }}
           onClickCapture={(event) => {
             const button = (event.target as Element).closest("button[aria-expanded],summary");
             if (button) read.current?.keep(button);
@@ -234,7 +258,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
             const cost = block?.kind === "turn_end" && spending ? at.costOf(block) : null;
             const view = (
               <RowView
-                key={row.id} whole={it} at={at} beside={block?.kind === "user" && block.message.includes("@terminal") ? at.besideOf(row.order) : null} canUndo={n < lastWork && !at.inside} cost={cost === null ? null : Words.cost(cost)}
+                key={row.id} whole={it} at={at} known={block?.kind === "user" && /^(\/|<skill)/u.test(block.message) ? commands : null} beside={block?.kind === "user" && block.message.includes("@terminal") ? at.besideOf(row.order) : null} canUndo={n < lastWork && !at.inside} cost={cost === null ? null : Words.cost(cost)}
                 remedies={failed?.order === row.order ? failed.remedies : NONE}
                 next={at.hasNewKey && failed?.order === row.order ? "tryAgain" : null} level={transcript.detail.commands}
                 reply={() => replyBefore(all, n)}
@@ -243,12 +267,13 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
             return [
               n === firstNew && <div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>,
               view,
+              ...handoffs.filter((_, h) => handedAt[h] === n).map((one) => <HandoffCard key={one.id} it={one} at={at} />),
               n === began && <FirstPage key="first" at={at} />,
             ];
           })}
           {begins.map((it) => {
             const request = at.requestOf(it.id);
-            return request ? <FixCard key={it.id} request={request} at={at} /> : <Message key={it.id} text={it.text} sent={it.files} open={(one) => at.opens(one)} nameOf={(tag) => at.markedAs(tag)} />;
+            return request ? <FixCard key={it.id} request={request} at={at} /> : <Message key={it.id} at={at} known={commands} text={it.text} sent={it.files} open={(one) => at.opens(one)} nameOf={(tag) => at.markedAs(tag)} />;
           })}
         </div>
         <div className="past" aria-hidden />

@@ -35,3 +35,38 @@ fn git_directories_and_project_files_are_found_below_a_workspace() {
     ];
     assert_eq!(below.project_files, at(&files));
 }
+
+/// Its files come and go between the look at them and the mounts of bubblewrap.
+#[test]
+fn a_worktree_is_in_the_making_until_git_and_servo_are_done_with_it() {
+    let dir = tempfile::tempdir().expect("folder");
+    let entry = dir.path();
+    let write = |name: &str, text: &str| std::fs::write(entry.join(name), text).expect("file");
+
+    write("locked", "");
+    assert!(is_in_the_making(entry), "git has only begun");
+    write("gitdir", "/a/checkout/.git\n");
+    for (text, expected) in [
+        ("initializing\n", true),
+        (WORKTREE_MARK, true),
+        ("on a disk that is not always there\n", false),
+        ("", false),
+    ] {
+        write("locked", text);
+        assert_eq!(is_in_the_making(entry), expected, "{text:?}");
+    }
+    std::fs::remove_file(entry.join("locked")).expect("removed");
+    assert!(!is_in_the_making(entry));
+}
+
+/// A command can put a pipe there, which nobody writes to.
+#[test]
+fn a_pipe_in_place_of_the_lock_keeps_nobody_waiting() {
+    let dir = tempfile::tempdir().expect("folder");
+    std::fs::write(dir.path().join("gitdir"), "/a/checkout/.git").expect("file");
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.path().join("locked"))
+        .status();
+    assert!(made.expect("mkfifo runs").success());
+    assert!(!is_in_the_making(dir.path()));
+}

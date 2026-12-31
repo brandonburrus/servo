@@ -99,9 +99,23 @@ impl Track {
         if let Some(wait) = wait {
             return wait;
         }
+        let over = |state: &State| state.opening.as_ref().is_some_and(|opening| opening.over);
+        let was_over = over(&self.state());
         if let Err(wait) = self.look().await {
+            let unseen = was_over
+                && self.update(|state| {
+                    let opening = state.opening.as_mut();
+                    opening.is_some_and(|opening| std::mem::take(&mut opening.over))
+                });
+            if unseen {
+                self.note(
+                    "GitHub didn't answer, so Auto-Merge couldn't look for the new pull request. \
+                     Run /auto-merge again once it is open",
+                );
+            }
             return wait;
         }
+        self.take_up(was_over).await;
         let numbers: Vec<u64> = {
             let mut state = self.state();
             if let Some(question) = &mut state.question {
@@ -175,14 +189,23 @@ impl Track {
             (branches, numbers)
         };
         let read = pull::read(&*reader, &branches, &numbers).await;
-        let (place, pulls) = match read {
+        let named = match &read {
+            Ok(_) => self.named(&*reader).await,
+            Err(_) => Ok(Vec::new()),
+        };
+        let (place, mut pulls) = match read {
             Ok(read) => read,
             Err(problem) => return Err(self.unanswered(&problem)),
         };
+        match named {
+            Ok(named) => pulls.extend(named),
+            Err(problem) => return Err(self.unanswered(&problem)),
+        }
         let offers = self.update(|state| {
             state.looked = Some(Instant::now());
             state.problem = None;
             let default = place.default_branch.clone();
+            let owner = place.owner.clone();
             state.place = Some(place);
             let mut fresh = Vec::new();
             for pull in pulls {
@@ -190,9 +213,18 @@ impl Track {
                 if !own {
                     continue;
                 }
-                if state.kept.numbers.insert(pull.number) && state.kept.looked && pull.is_open() {
+                let known = state.kept.numbers.contains(&pull.number);
+                let opening = state.opening.as_mut().filter(|_| !known);
+                let asked_for = opening.filter(|opening| opening.is_new(&pull, &owner));
+                if let Some(opening) = asked_for {
+                    opening.found.insert(pull.number);
+                } else if !known && !branches.contains(&pull.branch) {
+                    // Only a command named it, which makes it nobody's.
+                    continue;
+                } else if !known && state.kept.looked && pull.is_open() {
                     fresh.push(pull.number);
                 }
+                state.kept.numbers.insert(pull.number);
                 // Right after a push GitHub can still answer with the commit before it.
                 let pushed = state.pushed.get(&pull.number);
                 let recent = pushed.is_some_and(|pushed| pushed.elapsed() < STALE);
@@ -210,10 +242,35 @@ impl Track {
         // Until the owner has chosen what it does, it is not theirs yet.
         if self.hub.config().defaults.is_some() {
             for number in offers {
-                self.note(&format!("Opened #{number}. /auto-merge {number} tracks it"));
+                self.offer(number);
             }
         }
         Ok(())
+    }
+
+    /// The pull requests whose address a command printed while one is to be opened, once no turn
+    /// runs. Each is asked for once, and by itself: GitHub answers nothing at all when one of
+    /// several is not there, and anything can stand in what a command prints.
+    async fn named(&self, reader: &dyn GitHubReader) -> Result<Vec<Pull>, GitHubProblem> {
+        let named: Vec<u64> = {
+            let state = self.state();
+            let opening = state.opening.as_ref().filter(|_| state.turn.is_none());
+            let named = opening.iter().flat_map(|opening| &opening.named);
+            let is_new = |number: &&u64| !state.kept.numbers.contains(number);
+            named.filter(is_new).copied().collect()
+        };
+        let mut pulls = Vec::new();
+        for number in &named {
+            match pull::read(reader, &[], &[*number]).await {
+                Ok((_, found)) => pulls.extend(found),
+                Err(GitHubProblem::NoSuch) => {}
+                Err(problem) => return Err(problem),
+            }
+        }
+        if let Some(opening) = &mut self.state().opening {
+            opening.named.retain(|number| !named.contains(number));
+        }
+        Ok(pulls)
     }
 
     fn unanswered(self: &Arc<Self>, problem: &GitHubProblem) -> Duration {

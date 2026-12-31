@@ -154,7 +154,7 @@ It needs input when the model runs `goal blocked`, after the two idle turns abov
 ## Records
 
 The goal is in `goal.json` in the plugin's folder of the session, with the last 200 turns. The log has the lines of the conversation as [`session.notice`](protocols.md), each with a kind of its own, such as `goal_set` or `goal_not_met`. The
-model does not read them.
+model does not read them. How the goal stands is in the log too, as [`command.stands`](protocols.md) with each change, so that the message that set it can say so.
 
 ## What the SDK and the protocol have for it
 

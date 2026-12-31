@@ -829,14 +829,6 @@ set -eu
 head -c 65536 -- "$1"
 "#;
 
-/// Says whether anything is changed, or committed beyond the default branch `$1`.
-const WORK: &str = r#"
-set -eu
-if [ -n "$(git status --porcelain | head -n 1)" ]; then echo work; exit 0; fi
-git rev-parse --verify --quiet HEAD >/dev/null || exit 0
-if [ -n "$(git rev-list --max-count=1 HEAD --not --glob="refs/remotes/*/$1")" ]; then echo work; fi
-"#;
-
 /// What the file at `path` says, as far as the session's commands can read it.
 pub(crate) async fn read_file(
     ctx: &SessionCtx,
@@ -854,16 +846,6 @@ const FORMAT: &str = "git rev-parse --show-object-format";
 pub(crate) async fn format_of(ctx: &SessionCtx, home: &Path) -> Result<ObjectFormat, Failed> {
     let said = Exchange::new(home)?.run(ctx, FORMAT, &[]).await?;
     Ok(ObjectFormat::read(&said))
-}
-
-/// Whether the project has something that a pull request into `base` could hold.
-pub(crate) async fn has_work(ctx: &SessionCtx, home: &Path, base: &str) -> bool {
-    let Ok(exchange) = Exchange::new(home) else {
-        return true;
-    };
-    // The model looks again, so nobody is told wrongly that there is nothing.
-    let said = exchange.run(ctx, WORK, &[base]).await;
-    said.is_ok_and(|said| said.trim() == "work")
 }
 
 /// The branch that the checkout around `cwd` is on.

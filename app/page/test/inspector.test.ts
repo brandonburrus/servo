@@ -4,7 +4,7 @@ import { type Inspector, keysOf } from "../src/model/inspector";
 import { jsonLines } from "../src/model/json-lines";
 import { runsHere } from "../src/model/own";
 import { Place } from "../src/model/place";
-import { detailsOf, reviewOf, sentOf, verdictOf } from "../src/model/sheet";
+import { detailsOf, figuresOf, reviewOf, sentOf, verdictOf } from "../src/model/sheet";
 import { type Reply, SERVO, World, linesOf, until } from "./world";
 
 const text = (json: string) => jsonLines(json).map((line) => line.map((it) => it.text).join("")).join("\n");
@@ -40,6 +40,19 @@ test("the details have the figures first, and lose nothing but the ways to the o
   expect(gone).toEqual({ text: "A summary took its place.", row: 9 });
   expect(facts.map((it) => it.name)).toEqual(["Cost"]);
   expect(sections.map((it) => [it.head?.text, it.parts.map((one) => one.type)])).toEqual([[undefined, ["note"]], ["Command", ["command"]], ["Result", ["output"]]]);
+});
+
+test("the figures of a step have one thing each, what it took and cost first", () => {
+  const step = { took: "4.0s", cost: "$0.01", isCompaction: false, isTold: false };
+  const said = (facts: Servo.PagePart[], of = step) => figuresOf(facts as Servo.PagePartField[], of).map((it) => `${it.name}: ${it.value}`);
+  expect(said([
+    field("Started", "10:00:00"), field("Model", "large, answered in 1.0s"), field("Tokens in", "2,000, 75% from cache"), field("Tokens out", "100"),
+    field("Cost", "$0.0050"), field("Context after", "2.1k"), field("Added", "300"), field("Ran for", "4.0s, of 30s allowed"), field("Folder", "/a, b"),
+  ])).toEqual([
+    "Took: 4.0s", "Cost: $0.0050", "Context after: 2.1k", "Added: 300", "Model: large", "Tokens in: 2,000", "From cache: 75%", "Tokens out: 100", "Answered in: 1.0s", "Time limit: 30s", "Folder: /a, b",
+  ]);
+  expect(said([field("Started", "10:00:00"), field("Model", "large, answered in 1.0s")], { ...step, took: "", isTold: true })).toEqual(["Took: Not run", "Cost: $0.01", "Model: large", "Answered in: 1.0s"]);
+  expect(said([field("Sent", "with 2 requests, unchanged"), field("Size", "~3k")])).toEqual(["Sent: with 2 requests, unchanged", "Size: ~3k"]);
 });
 
 test("a message is known by who sent it", () => {

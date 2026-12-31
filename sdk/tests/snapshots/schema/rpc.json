@@ -749,6 +749,35 @@
       ],
       "type": "object"
     },
+    "AutoMergeFacts": {
+      "description": "What auto-merge was turned on with.",
+      "properties": {
+        "ci": {
+          "description": "What the model is woken for.",
+          "type": "boolean"
+        },
+        "comments": {
+          "type": "boolean"
+        },
+        "conflicts": {
+          "type": "boolean"
+        },
+        "merges": {
+          "$ref": "#/$defs/WhoMerges",
+          "default": "asks"
+        },
+        "pulls": {
+          "description": "The pull requests. None yet when the model is to open one first.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "AutomationRun": {
       "description": "What a session is a run of, when an automation started it.",
       "properties": {
@@ -2729,6 +2758,76 @@
       ],
       "type": "object"
     },
+    "CommandFacts": {
+      "description": "What a slash command began, with what is known of it by now.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/CriticFacts",
+          "properties": {
+            "kind": {
+              "const": "critic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/AutoMergeFacts",
+          "properties": {
+            "kind": {
+              "const": "auto_merge",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/GoalFacts",
+          "properties": {
+            "kind": {
+              "const": "goal",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/WorkflowFacts",
+          "properties": {
+            "kind": {
+              "const": "workflow",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One that this build does not know.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "CommandFilter": {
       "description": "Which of the session's commands a child may see.\n\nThe filter applies to both the index line in the prompt and the `PATH` shim, so\na child cannot run a command it was not told about. A name the session does not\nhost is ignored rather than an error: a filter is a wish, and the session it is\nhanded to is the one that knows what it hosts.",
       "oneOf": [
@@ -3490,6 +3589,44 @@
       },
       "required": [
         "path"
+      ],
+      "type": "object"
+    },
+    "CriticFacts": {
+      "description": "What a critic was started with.",
+      "properties": {
+        "added": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "agent": {
+          "description": "The number of the agent that it is, such as `2`.",
+          "type": "string"
+        },
+        "answer": {
+          "description": "Whether it got the last answer.",
+          "type": "boolean"
+        },
+        "files": {
+          "description": "How many changed files it was told of, and the lines in them.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "description": "The model that looks, as `provider/model`.",
+          "type": "string"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "agent"
       ],
       "type": "object"
     },
@@ -8653,6 +8790,98 @@
       ],
       "type": "object"
     },
+    "GoalFacts": {
+      "description": "A goal, and how far it is.",
+      "properties": {
+        "check": {
+          "description": "The command that has to succeed before it is met.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checked": {
+          "description": "Whether that command succeeded when it last ran.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cost_micros": {
+          "description": "What it cost, in millionths of a dollar. Absent when the price of the model is not known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": "string"
+        },
+        "most_cost_micros": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "most_turns": {
+          "default": 0,
+          "description": "How many Servo may start for it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/GoalState",
+          "default": "working"
+        },
+        "turns": {
+          "default": 0,
+          "description": "How many turns worked on it, the one that runs included.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "goal"
+      ],
+      "type": "object"
+    },
+    "GoalState": {
+      "description": "How a goal stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "working",
+            "paused",
+            "met"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "Something else starts the next turn, such as a job that ends.",
+          "type": "string"
+        },
+        {
+          "const": "needs_input",
+          "description": "The owner's next message goes on with it.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "The owner gave it up, or another one took its place.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
     "GrantBlock": {
       "description": "What a [`BlockKind::Grant`] asks for.",
       "properties": {
@@ -8891,6 +9120,10 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "widgets": {
+          "description": "Whether it draws what the owner's widgets show. None runs for an app that does not.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -9553,6 +9786,10 @@
       },
       "type": "object"
     },
+    "ListWidgets": {
+      "description": "Ask which widgets the owner has. None is started.",
+      "type": "object"
+    },
     "ListWorkspaces": {
       "description": "List the projects that the owner has worked in.\n\nAfter this the app hears of each [`WorkspacesChanged`].",
       "type": "object"
@@ -9585,6 +9822,18 @@
       "required": [
         "about",
         "inside"
+      ],
+      "type": "object"
+    },
+    "LookAtWidget": {
+      "description": "Try a widget, and read what the owner has to know before it is on.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -11156,6 +11405,105 @@
       "required": [
         "from",
         "text"
+      ],
+      "type": "object"
+    },
+    "OwnWidget": {
+      "description": "One widget of the owner.",
+      "properties": {
+        "about": {
+          "description": "What it is for. Empty for one whose files can't be used.",
+          "type": "string"
+        },
+        "facts": {
+          "description": "What it shows, reads, reaches, and runs.",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetPlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its line stands, for one that has a line and that the owner has turned on once."
+        },
+        "problem": {
+          "description": "Why its files can't be used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/OwnWidgetState"
+        },
+        "without_messages": {
+          "description": "Whether the owner said yes to all but their messages and what commands print.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "OwnWidgetState": {
+      "description": "Whether a widget is on, or why it is not.",
+      "oneOf": [
+        {
+          "enum": [
+            "on",
+            "off"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "Its files are not those that the owner said yes to.",
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "It never was on.",
+          "type": "string"
+        },
+        {
+          "const": "broken",
+          "description": "Its files can't be used.",
+          "type": "string"
+        }
+      ]
+    },
+    "OwnWidgets": {
+      "description": "The widgets of the owner.",
+      "properties": {
+        "unavailable": {
+          "description": "Why no widget runs on this machine, when none can.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "widgets": {
+          "description": "Those that were on once, in that order, and then the others by name.",
+          "items": {
+            "$ref": "#/$defs/OwnWidget"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "widgets"
       ],
       "type": "object"
     },
@@ -14924,6 +15272,18 @@
       "description": "Delete everything that was downloaded for it.",
       "type": "object"
     },
+    "RemoveWidget": {
+      "description": "Delete a widget with everything that it saved.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "RenameSession": {
       "description": "Give a session a name, also while it runs.",
       "properties": {
@@ -16268,6 +16628,34 @@
       ],
       "type": "object"
     },
+    "SetWidget": {
+      "description": "Change a widget that was on once. What is left out stays as it is.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "SetWorkspace": {
       "description": "Change what a project is called and how it is shown. What is left out stays as it is.",
       "properties": {
@@ -17367,6 +17755,26 @@
       "description": "Identifies a turn: one user message plus every model round it causes.",
       "type": "string"
     },
+    "TurnOnWidget": {
+      "description": "Turn a widget on whose owner has seen its [`WidgetOffer`].",
+      "properties": {
+        "digest": {
+          "description": "The files that they saw. Others are refused.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "without_messages": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "digest"
+      ],
+      "type": "object"
+    },
     "TurnReason": {
       "description": "Why a turn ended.",
       "oneOf": [
@@ -17645,12 +18053,30 @@
           },
           "type": "array"
         },
+        "command": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandFacts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the slash command began that the message starts with, as it stands now."
+        },
         "files": {
           "description": "The files that the message names, in the order it names them.",
           "items": {
             "$ref": "#/$defs/NamedFile"
           },
           "type": "array"
+        },
+        "handed_off": {
+          "description": "What the owner typed after `/handoff`, in the message that it wrote for them. It is empty\nwhen they typed nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "message": {
           "description": "What they wrote, without what the session added to it.",
@@ -17665,7 +18091,7 @@
               "type": "null"
             }
           ],
-          "description": "Absent for the slash command that started a workflow, which the model does not read."
+          "description": "Absent for a slash command that sent the model no message, such as `/critic`."
         },
         "queue_id": {
           "anyOf": [
@@ -18015,6 +18441,26 @@
       ],
       "type": "object"
     },
+    "WhoMerges": {
+      "description": "Who merges a pull request that auto-merge is on for.",
+      "oneOf": [
+        {
+          "const": "owner",
+          "description": "The owner does it themselves.",
+          "type": "string"
+        },
+        {
+          "const": "asks",
+          "description": "Servo does, once the owner has said yes.",
+          "type": "string"
+        },
+        {
+          "const": "servo",
+          "description": "Servo does it by itself.",
+          "type": "string"
+        }
+      ]
+    },
     "WidgetColor": {
       "description": "The color of a piece, which the theme decides.",
       "enum": [
@@ -18028,6 +18474,47 @@
         "cyan"
       ],
       "type": "string"
+    },
+    "WidgetOffer": {
+      "description": "What to ask the owner before a widget is on.",
+      "properties": {
+        "digest": {
+          "description": "Names its files as they are now, for [`TurnOnWidget`].",
+          "type": "string"
+        },
+        "is_changed": {
+          "description": "Whether the owner said yes to other files before, so that this is about the changes.",
+          "type": "boolean"
+        },
+        "is_private": {
+          "description": "Whether it reads messages or what commands print, which the owner can leave out.",
+          "type": "boolean"
+        },
+        "lines": {
+          "description": "What it draws and may do, or what is different.",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "description": "Its whole program, or what is different in it.",
+          "items": {
+            "$ref": "#/$defs/QuestionSection"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "title",
+        "lines",
+        "sections"
+      ],
+      "type": "object"
     },
     "WidgetPiece": {
       "description": "A part of a row.",
@@ -18154,6 +18641,33 @@
         }
       ]
     },
+    "WidgetPlace": {
+      "description": "Where a widget's line stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "above_field",
+            "below_field"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "top",
+          "description": "Above the title line.",
+          "type": "string"
+        },
+        {
+          "const": "below_title",
+          "description": "Between the title line and the conversation.",
+          "type": "string"
+        },
+        {
+          "const": "bottom",
+          "description": "Below the status line.",
+          "type": "string"
+        }
+      ]
+    },
     "WidgetPress": {
       "description": "What a button does.",
       "oneOf": [
@@ -18230,6 +18744,31 @@
           "type": "string"
         }
       ]
+    },
+    "WorkflowFacts": {
+      "description": "What a workflow was started with.",
+      "properties": {
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/WorkflowGiven"
+          },
+          "type": "array"
+        },
+        "steps": {
+          "description": "How many steps it has, with a group as one. 0 until it runs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workflow": {
+          "description": "Its name, as its file has it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflow"
+      ],
+      "type": "object"
     },
     "WorkflowGiven": {
       "description": "An input of a [`WorkflowStart`].",
@@ -19554,6 +20093,51 @@
       "from": "servo",
       "params": {
         "$ref": "#/$defs/VoiceWarned"
+      }
+    },
+    "widgets.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListWidgets"
+      },
+      "reply": {
+        "$ref": "#/$defs/OwnWidgets"
+      }
+    },
+    "widgets.look": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/LookAtWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/WidgetOffer"
+      }
+    },
+    "widgets.remove": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/RemoveWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "widgets.set": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SetWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "widgets.turn_on": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TurnOnWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "workspaces.branches": {

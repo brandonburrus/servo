@@ -16,6 +16,7 @@ mod facts;
 mod folder;
 mod hooks;
 mod hub;
+mod library;
 mod manifest;
 mod page;
 mod project;
@@ -35,6 +36,8 @@ use servo_agent_sdk::{
 };
 
 use hub::{Hub, Shown};
+
+pub use library::Library;
 
 /// The id of the plugin, and the name of its slash command.
 pub const ID: &str = "widgets";

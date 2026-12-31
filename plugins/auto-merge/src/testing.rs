@@ -65,6 +65,7 @@ pub(crate) struct Fake {
     pub(crate) draft: bool,
     pub(crate) forked: bool,
     pub(crate) by: String,
+    pub(crate) created: jiff::Timestamp,
     pub(crate) mergeable: &'static str,
     pub(crate) status: &'static str,
     /// Each with its conclusion, or nothing while it runs.
@@ -90,6 +91,7 @@ impl Fake {
             draft: false,
             forked: false,
             by: "you".to_owned(),
+            created: jiff::Timestamp::now(),
             mergeable: "MERGEABLE",
             status: "CLEAN",
             checks: vec![("tests".to_owned(), "SUCCESS")],
@@ -197,7 +199,7 @@ impl Hall {
             "title": format!("Change {}", fake.branch), "state": fake.state,
             "isDraft": fake.draft, "isCrossRepository": fake.forked,
             "headRefName": fake.branch, "headRefOid": self.head(&fake.branch),
-            "baseRefName": "main", "author": who(&fake.by), "mergeable": fake.mergeable,
+            "baseRefName": "main", "createdAt": fake.created, "author": who(&fake.by), "mergeable": fake.mergeable,
             "mergeStateStatus": fake.status, "reviewDecision": fake.decision,
             "autoMergeRequest": set, "isInMergeQueue": fake.queued, "mergeCommit": merged,
             "reviewRequests": { "totalCount": 0 },
@@ -325,8 +327,9 @@ impl GitHubReader for Hall {
         for part in query.split("pullRequest(number: ").skip(1) {
             let number = part.split(')').next().unwrap_or_default();
             let of = |fake: &&Fake| fake.number.to_string() == number;
-            let fake = pulls.iter().find(of).map(|fake| self.pull(fake));
-            held[format!("n{number}")] = fake.unwrap_or(Value::Null);
+            // GitHub then answers nothing of the rest either.
+            let fake = pulls.iter().find(of).ok_or(GitHubProblem::NoSuch)?;
+            held[format!("n{number}")] = self.pull(fake);
         }
         Ok(json!({ "data": { "viewer": { "login": "you" }, "repository": held } }))
     }
@@ -369,6 +372,8 @@ pub(crate) struct Asked {
 
 pub(crate) struct Session {
     pub(crate) asked: Asked,
+    /// What the command itself wrote into the log.
+    pub(crate) log: Mutex<Vec<(String, Value)>>,
     ctx: OnceLock<SessionCtx>,
     dir: PathBuf,
     cwd: PathBuf,
@@ -408,6 +413,11 @@ impl SessionRef for Session {
 impl SessionOps for Session {
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid("not here".to_owned()))
+    }
+
+    fn log_event(&self, _plugin: &str, kind: &str, data: Value) -> Result<()> {
+        self.log.lock().unwrap().push((kind.to_owned(), data));
+        Ok(())
     }
 
     fn plugin_ctx(&self, _plugin: &str) -> Option<SessionCtx> {
@@ -626,6 +636,7 @@ impl World {
         state.set_spending(purse.clone());
         let session = Arc::new(Session {
             asked: Asked::default(),
+            log: Mutex::default(),
             ctx: OnceLock::new(),
             dir,
             cwd: project.clone(),

@@ -36,3 +36,6 @@
 @container (max-width:780px){.itb .vn{display:none}}
 @container (max-width:680px){.itb .icx{display:none}.itb{gap:8px}.itb .sg{padding:0 10px!important}}
 @container (max-width:560px){.ifc{grid-template-columns:repeat(2,minmax(0,1fr))}.ifc .w2{grid-column:1/-1}.itb .sg{padding:0 7px!important}}
+/* What fills the context, over its ring. */
+.rmp{width:304px;box-sizing:border-box;border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:12px;outline:none}.rmp>div:first-child{display:flex;align-items:baseline;justify-content:space-between}.rmp>div:last-child{display:flex;gap:8px}
+.rmp dl{margin:0;display:flex;flex-direction:column;gap:5px}.rmp dl>div{display:flex;justify-content:space-between}.rmp dt{color:var(--dim)}.rmp dd{margin:0;font-variant-numeric:tabular-nums}

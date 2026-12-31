@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, Connected, RemoteSession};
@@ -70,7 +71,7 @@ pub(crate) struct Hosts {
     /// What connects to them.
     client: ClientKind,
     /// Whether that draws what widgets show.
-    widgets: bool,
+    widgets: AtomicBool,
     /// The program a host is started from, by way of a copy that no update changes.
     program: PathBuf,
     runs: OnceCell<Runs>,
@@ -120,7 +121,7 @@ impl Hosts {
         Self {
             home,
             client: ClientKind::Surface,
-            widgets: false,
+            widgets: AtomicBool::new(false),
             program,
             runs: OnceCell::new(),
             patience: PATIENCE,
@@ -138,10 +139,13 @@ impl Hosts {
 
     /// These hosts for a surface that draws what widgets show.
     pub(super) fn with_widgets(self) -> Self {
-        Self {
-            widgets: true,
-            ..self
-        }
+        self.draw_widgets(true);
+        self
+    }
+
+    /// Say whether the surface draws what widgets show, for the sessions it opens from now on.
+    pub(crate) fn draw_widgets(&self, draws: bool) {
+        self.widgets.store(draws, Ordering::Relaxed);
     }
 
     /// The same hosts for a look at a session from somewhere else, which nobody is at.
@@ -390,7 +394,7 @@ impl Hosts {
         let env = (self.client == ClientKind::Surface).then(super::surface_env);
         let hello = Hello::new(self.client, SERVO_VERSION)
             .with_env(env)
-            .with_widgets(self.widgets);
+            .with_widgets(self.widgets.load(Ordering::Relaxed));
         match timeout(PATIENCE, J::greet(stream, hello, id)).await {
             Ok(Ok(Err(Error::Timeout(_)))) | Err(_) => Err(silent(id, pid)),
             Ok(joined) => joined,

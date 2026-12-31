@@ -96,6 +96,22 @@ async fn going_back_from_the_first_form_does_nothing() {
 }
 
 #[tokio::test]
+async fn the_conversation_has_the_line_that_turned_it_on() {
+    let world = World::new();
+    world.opened(312, "retry");
+    let ran = || world.session.log.lock().unwrap().clone();
+    type_(&world, &Screen::doing([]), "status").await;
+    type_(&world, &Screen::doing([]), "9").await;
+    assert_eq!(ran(), [], "neither turned anything on");
+    type_(&world, &Screen::doing([]), "312 ci comments ").await;
+    let facts = serde_json::json!({
+        "kind": "auto_merge", "pulls": [312], "ci": true, "comments": true, "merges": "owner",
+    });
+    let data = serde_json::json!({"line": "/auto-merge 312 ci comments", "facts": facts});
+    assert_eq!(ran(), [("command.ran".to_owned(), data)]);
+}
+
+#[tokio::test]
 async fn words_are_for_one_start_and_change_no_default() {
     let world = World::new();
     world.opened(312, "retry");
@@ -348,11 +364,6 @@ async fn configure_changes_only_the_defaults() {
 #[tokio::test]
 async fn without_one_the_model_prepares_it_and_servo_opens_it() {
     let world = World::new();
-    let said = type_(&world, &Screen::doing([]), "").await;
-    assert_eq!(
-        said,
-        "There is no pull request, and nothing to open one with"
-    );
     let tip = world.commit("retry", "b.txt", "two\n", "Add a retry");
     type_(&world, &Screen::doing([]), "ci").await;
     let turns = world.turns();
@@ -400,6 +411,19 @@ async fn without_one_the_model_prepares_it_and_servo_opens_it() {
     };
     assert_eq!(on(&world), [(330, ci)]);
     assert!(!world.heard.all().contains("No pull request is open yet"));
+}
+
+#[tokio::test]
+async fn without_a_change_here_the_model_is_asked_all_the_same() {
+    let world = World::new();
+    assert_eq!(type_(&world, &Screen::doing([]), "").await, "");
+    let turns = world.turns();
+    assert_eq!(turns.len(), 1);
+    assert!(
+        turns[0].text.contains("nothing that belongs in one"),
+        "{}",
+        turns[0].text
+    );
 }
 
 #[tokio::test]

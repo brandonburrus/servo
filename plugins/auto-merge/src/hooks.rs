@@ -64,6 +64,7 @@ impl ToolAfterHook for Own {
     async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
         let track = self.hub.track(ctx, &self.around);
         track.on_branch(ctx.cwd());
+        track.printed(&input.output.text);
         track.say_posted();
         let patch = track.mention().map(|says| {
             let text = input.output.text.trim_end_matches('\n');
@@ -120,8 +121,11 @@ impl Below {
 
 #[async_trait]
 impl ToolAfterHook for Below {
-    async fn call(&self, _input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
+    async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
         self.on_branch(ctx);
+        if let Some(track) = self.0.known() {
+            track.printed(&input.output.text);
+        }
         Ok(ToolAfterAnswer::Continue { patch: None })
     }
 }

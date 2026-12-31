@@ -124,12 +124,30 @@ fn key(place: servo_agent_sdk::WidgetPlace) -> String {
     key.as_str().unwrap_or_default().to_owned()
 }
 
-/// Try the widget `name` with the files `folder` where `session` works.
+/// Where a widget is tried.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Place {
+    /// `None` outside of any project.
+    cwd: Option<PathBuf>,
+    /// What nothing there may read.
+    denied: Vec<PathBuf>,
+}
+
+impl Place {
+    pub(crate) fn of(session: &dyn SessionRef) -> Self {
+        Self {
+            cwd: session.cwd(),
+            denied: session.read_denied().unwrap_or_default(),
+        }
+    }
+}
+
+/// Try the widget `name` with the files `folder` at `place`.
 pub(crate) async fn attempt(
     hub: &Arc<Hub>,
     name: &str,
     folder: &Folder,
-    session: &dyn SessionRef,
+    place: Place,
 ) -> Result<Tried, String> {
     hub.holds().await?;
     let store = hub.store()?;
@@ -138,12 +156,9 @@ pub(crate) async fn attempt(
     written.map_err(|error| format!("{} could not be written: {error}", trial.0.display()))?;
     let manifest = &folder.manifest;
     let reads = granted(manifest, false);
-    let cwd: PathBuf = session.cwd().unwrap_or_default();
+    let cwd = place.cwd.clone().unwrap_or_default();
     let project = match reads.contains(&Reads::Project) {
-        true => {
-            let denied = session.read_denied().unwrap_or_default();
-            project_of(&store, Some(cwd.clone()), denied).await?
-        }
+        true => project_of(&store, place.cwd, place.denied).await?,
         false => None,
     };
     let (files, writable) = (trial.files(), trial.writable());

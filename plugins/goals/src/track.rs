@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::protocol::{CommandFacts, CommandNews, GoalFacts};
 use servo_agent_sdk::{
     GoalNote, NoticeKind, OwnTurn, OwnerNews, PriceTable, QuestionReply, QuestionRequest,
     SessionCtx, SessionId, TurnId, TurnReason,
@@ -62,6 +63,8 @@ pub(crate) struct State {
     /// The question at a limit, while it is up.
     question: Option<AbortHandle>,
     looks: Option<AbortHandle>,
+    /// What the conversation says of the goal. Absent until it has the owner's message.
+    shown: Option<GoalFacts>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -163,6 +166,7 @@ impl Track {
             goal: kept.and_then(|kept| kept.goal),
             ..State::default()
         };
+        state.shown = state.goal.as_ref().map(|goal| goal.facts(&ctx));
         // It worked when the process ended, so nobody said that it is to stop, and nobody is
         // there now who said that it is to go on.
         if let Some(goal) = &mut state.goal
@@ -239,6 +243,7 @@ impl Track {
 
     pub(crate) fn say(&self, note: GoalNote, says: &str) {
         self.ctx.notice(NoticeKind::Goal(note), says);
+        self.show(false);
     }
 
     /// Say what waited for the conversation to have the message it is about.
@@ -246,7 +251,29 @@ impl Track {
         let saying = std::mem::take(&mut self.state().saying);
         for (note, says) in saying {
             self.say(note, &says);
+            if note == GoalNote::Set {
+                self.show(true);
+            }
         }
+    }
+
+    /// Have the conversation say how the goal stands, if that is news. `begins` when the
+    /// owner's last message is the one that set it.
+    fn show(&self, begins: bool) {
+        let facts = {
+            let mut state = self.state();
+            let Some(facts) = state.goal.as_ref().map(|goal| goal.facts(&self.ctx)) else {
+                return;
+            };
+            let is_news = state.shown.as_ref().is_some_and(|shown| *shown != facts);
+            if !begins && !is_news {
+                return;
+            }
+            state.shown = Some(facts.clone());
+            facts
+        };
+        let (kind, data) = CommandNews::stands(CommandFacts::Goal(facts), begins).event();
+        self.ctx.record(&kind, data);
     }
 
     /// Say that the session was closed with an open goal, if that is still to be said. It is
@@ -310,18 +337,22 @@ impl Track {
     }
 
     fn set(self: &Arc<Self>, wish: Wish, cost: Option<u64>) -> String {
+        // The message of the one that it replaces no longer says that it goes on.
+        let replaces = self.update(|state| {
+            let open = state.goal.as_mut().filter(|goal| !goal.stands.is_over());
+            open.map(|goal| goal.stand(Stands::Ended, now_ms()))
+                .is_some()
+        });
+        self.show(false);
         let brief = self.update(|state| {
             state.drop_question();
-            if state
-                .goal
-                .as_ref()
-                .is_some_and(|goal| !goal.stands.is_over())
-            {
+            if replaces {
                 state.saying.push((
                     GoalNote::Replaced,
                     "Goal replaced by the new one".to_owned(),
                 ));
             }
+            state.shown = None;
             let mut goal = Goal::new(wish, now_ms());
             if let Some(turn) = &state.turn {
                 goal.begin_turn(turn.id.to_string());
@@ -573,7 +604,7 @@ impl Track {
     /// A turn begins. `false` when it is one that Servo started for a goal that has stopped
     /// since.
     pub(crate) fn turn_started(&self, id: &TurnId) -> bool {
-        self.update(|state| {
+        let goes_on = self.update(|state| {
             let own = state.pending.take_if(|pending| pending == id).is_some();
             state.turn = Some(Running {
                 id: id.clone(),
@@ -590,7 +621,9 @@ impl Track {
             goal.stand(Stands::Working, now_ms());
             goal.begin_turn(id.to_string());
             true
-        })
+        });
+        self.show(false);
+        goes_on
     }
 
     /// Keep that the model ran a command.
@@ -695,6 +728,7 @@ impl Track {
             ));
         }
         self.next(waits).await;
+        self.show(false);
     }
 
     /// Whether something else will start the next turn.
@@ -821,6 +855,7 @@ impl Track {
                 goal.at_limit = true;
             }
         });
+        self.show(false);
         let track = Arc::clone(self);
         // Held until the question is known, since its answer looks for it.
         let mut state = self.state();

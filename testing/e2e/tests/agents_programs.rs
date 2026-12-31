@@ -380,7 +380,8 @@ fn both_work_at_once() {
     desk.run(&mock, &["go"]);
 
     let logs = desk.ended();
-    assert_eq!(logs.len(), 2, "{logs:?}");
+    let printed = tool_result(&mock.requests()[1]);
+    assert_eq!(logs.len(), 2, "{printed}\n{logs:?}");
     assert_eq!(desk.made(), ["one\n", "two\n"]);
 }
 

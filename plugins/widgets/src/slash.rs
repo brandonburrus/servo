@@ -11,7 +11,7 @@ use servo_agent_sdk::{
 
 use crate::ID;
 use crate::ask::{Decision, InSession, Wants};
-use crate::check::attempt;
+use crate::check::{Place, attempt};
 use crate::hub::{Hub, apart};
 use crate::page;
 use crate::store::Widget;
@@ -154,7 +154,7 @@ impl WidgetsSlash {
         let name = &widget.name;
         let files = widget.folder.clone()?;
         let store = self.0.store()?;
-        let tried = attempt(&self.0, name, &files, &**session).await?;
+        let tried = attempt(&self.0, name, &files, Place::of(&**session)).await?;
         if tried.broke {
             let why = tried.problems.first().cloned().unwrap_or_default();
             return Err(format!("{name} can't be turned on: {why}"));

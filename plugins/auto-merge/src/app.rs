@@ -331,13 +331,6 @@ async fn open_one(track: &Track, way: &Way, settings: Option<Settings>, draft: b
             "send its number",
         ));
     }
-    if !track.has_work().await {
-        return Err(refused(
-            ErrorCode::Invalid,
-            "There is no pull request, and nothing to open one with",
-            "have the model change something first",
-        ));
-    }
     track.prepare(way, settings, draft).await.map_err(failed)
 }
 

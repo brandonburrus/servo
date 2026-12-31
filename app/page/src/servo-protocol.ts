@@ -622,6 +622,17 @@ export interface AttachedFile {
 /** Names a file a client uploaded and has not sent yet. */
 export type AttachmentId = string;
 
+/** What auto-merge was turned on with. */
+export interface AutoMergeFacts {
+  /** What the model is woken for. */
+  ci?: boolean;
+  comments?: boolean;
+  conflicts?: boolean;
+  merges?: WhoMerges;
+  /** The pull requests. None yet when the model is to open one first. */
+  pulls?: number[];
+}
+
 /** What auto-merge does for a pull request, and has done. */
 export interface AutoMergeOn {
   /** What its turns have cost since then, in millionths of a US dollar, and what they may. */
@@ -670,7 +681,7 @@ export interface AutoMergeSettings {
   comments: boolean;
   /** Whether the model is woken for conflicts, and for a branch that is out of date. */
   conflicts: boolean;
-  merge: WhoMerges;
+  merge: WhoMerges2;
   /** Whether it may answer them there, under the owner's name. */
   reply: boolean;
   /** Whether it may resolve those, in a turn that Servo started. */
@@ -1720,6 +1731,35 @@ export interface CommandDoc {
   usage?: string;
 }
 
+export interface CommandFactsCritic extends CriticFacts {
+  kind: "critic";
+}
+
+export interface CommandFactsAutoMerge extends AutoMergeFacts {
+  kind: "auto_merge";
+}
+
+export interface CommandFactsGoal extends GoalFacts {
+  kind: "goal";
+}
+
+export interface CommandFactsWorkflow extends WorkflowFacts {
+  kind: "workflow";
+}
+
+/** One that this build does not know. */
+export interface CommandFactsUnknown {
+  kind: "unknown";
+}
+
+/** What a slash command began, with what is known of it by now. */
+export type CommandFacts =
+  | CommandFactsCritic
+  | CommandFactsAutoMerge
+  | CommandFactsGoal
+  | CommandFactsWorkflow
+  | CommandFactsUnknown;
+
 /** Only the named ones. */
 export interface CommandFilterOnly {
   only: string[];
@@ -2102,6 +2142,10 @@ export type ContextOp =
 
 /** How full a session's context is. */
 export interface ContextUse {
+  /** The estimated tokens of the system prompt, which every request has. */
+  system_prompt?: number | null;
+  /** The estimated tokens of the tool definitions, which every request has. */
+  tools?: number | null;
   /**
    * The input tokens of the last request, when they are known and nothing was edited
    * since.
@@ -2152,6 +2196,20 @@ export interface CreateWorkspace {
   /** As `SetWorkspace::name`. */
   name?: string | null;
   path: string;
+}
+
+/** What a critic was started with. */
+export interface CriticFacts {
+  added?: number;
+  /** The number of the agent that it is, such as `2`. */
+  agent: string;
+  /** Whether it got the last answer. */
+  answer?: boolean;
+  /** How many changed files it was told of, and the lines in them. */
+  files?: number;
+  /** The model that looks, as `provider/model`. */
+  model: string;
+  removed?: number;
 }
 
 export interface DataPrompt {
@@ -4570,6 +4628,38 @@ export interface GlobCheck {
   problem?: string | null;
 }
 
+/** A goal, and how far it is. */
+export interface GoalFacts {
+  /** The command that has to succeed before it is met. */
+  check?: string | null;
+  /** Whether that command succeeded when it last ran. */
+  checked?: boolean | null;
+  /** What it cost, in millionths of a dollar. Absent when the price of the model is not known. */
+  cost_micros?: number | null;
+  goal: string;
+  most_cost_micros?: number;
+  /** How many Servo may start for it. */
+  most_turns?: number;
+  state?: GoalState;
+  /** How many turns worked on it, the one that runs included. */
+  turns?: number;
+}
+
+/** How a goal stands. */
+export type GoalState =
+  | "working"
+  | "paused"
+  | "met"
+  /** Something else starts the next turn, such as a job that ends. */
+  | "waiting"
+  /** The owner's next message goes on with it. */
+  | "needs_input"
+  /** The owner gave it up, or another one took its place. */
+  | "ended"
+  /** One that this build does not know. */
+  | "unknown"
+  | NewerWord;
+
 /** What a `BlockKind::Grant` asks for. */
 export interface GrantBlock {
   agent?: AskingAgent | null;
@@ -4694,6 +4784,8 @@ export interface Hello {
   local_voice?: boolean;
   /** The `PROTOCOL` the app speaks. */
   protocol: number;
+  /** Whether it draws what the owner's widgets show. None runs for an app that does not. */
+  widgets?: boolean;
 }
 
 /** One thing in a `HelpSection`. */
@@ -5149,6 +5241,10 @@ export interface ListSettings {
   cwd?: string | null;
 }
 
+/** Ask which widgets the owner has. None is started. */
+export interface ListWidgets {
+}
+
 /**
  * List the projects that the owner has worked in.
  *
@@ -5186,6 +5282,11 @@ export type Logo =
   /** Nothing. */
   | "off"
   | NewerWord;
+
+/** Try a widget, and read what the owner has to know before it is on. */
+export interface LookAtWidget {
+  name: string;
+}
 
 /**
  * Make a chat a project: a new folder with a copy of its files, where the session goes on.
@@ -6042,6 +6143,42 @@ export interface OutsideText {
   /** Where it came from, as in `Input::from`. */
   from: string;
   text: string;
+}
+
+/** One widget of the owner. */
+export interface OwnWidget {
+  /** What it is for. Empty for one whose files can't be used. */
+  about?: string;
+  /** What it shows, reads, reaches, and runs. */
+  facts?: QuestionLine[];
+  name: string;
+  /** Where its line stands, for one that has a line and that the owner has turned on once. */
+  place?: WidgetPlace | null;
+  /** Why its files can't be used. */
+  problem?: string | null;
+  state: OwnWidgetState;
+  /** Whether the owner said yes to all but their messages and what commands print. */
+  without_messages?: boolean;
+}
+
+/** Whether a widget is on, or why it is not. */
+export type OwnWidgetState =
+  | "on"
+  | "off"
+  /** Its files are not those that the owner said yes to. */
+  | "changed"
+  /** It never was on. */
+  | "new"
+  /** Its files can't be used. */
+  | "broken"
+  | NewerWord;
+
+/** The widgets of the owner. */
+export interface OwnWidgets {
+  /** Why no widget runs on this machine, when none can. */
+  unavailable?: string | null;
+  /** Those that were on once, in that order, and then the others by name. */
+  widgets: OwnWidget[];
 }
 
 /** What is known of one version of a package. */
@@ -8206,6 +8343,12 @@ export interface ReadUsage {
 export interface ReadVoice {
 }
 
+/** Read what is on the page of a widget. */
+export interface ReadWidgetPage {
+  /** The name of the widget. */
+  widget: string;
+}
+
 /** What opening a session did with a process group a dead process left behind. */
 export type ReapOutcome =
   /** The group was proven to be the one the record named, and was killed. */
@@ -8382,6 +8525,11 @@ export interface RemoveProvider {
 
 /** Delete everything that was downloaded for it. */
 export interface RemoveVoice {
+}
+
+/** Delete a widget with everything that it saved. */
+export interface RemoveWidget {
+  name: string;
 }
 
 /** Give a session a name, also while it runs. */
@@ -9259,6 +9407,13 @@ export interface SetSetting {
 export interface SetUpProvider {
 }
 
+/** Change a widget that was on once. What is left out stays as it is. */
+export interface SetWidget {
+  name: string;
+  on?: boolean | null;
+  place?: WidgetPlace | null;
+}
+
 /** Change what a project is called and how it is shown. What is left out stays as it is. */
 export interface SetWorkspace {
   /** As for `icon`. */
@@ -9411,6 +9566,8 @@ export interface ShownWidget {
   line?: WidgetPiece[][];
   /** Its name, which stands at the right end of its line. */
   name: string;
+  /** Its page, when it has one. */
+  page?: WidgetTab | null;
   /** Where its line stands. Lines in the same place stand in the order of the list. */
   place: WidgetPlace;
 }
@@ -10342,6 +10499,14 @@ export interface TurnEndBlock {
 /** Identifies a turn: one user message plus every model round it causes. */
 export type TurnId = string;
 
+/** Turn a widget on whose owner has seen its `WidgetOffer`. */
+export interface TurnOnWidget {
+  /** The files that they saw. Others are refused. */
+  digest: string;
+  name: string;
+  without_messages?: boolean;
+}
+
 /** Why a turn ended. */
 export type TurnReason =
   | "completed"
@@ -10462,11 +10627,18 @@ export interface UserBlock {
   /** The agents that it names. */
   agents?: string[];
   attachments?: AttachedFile[];
+  /** What the slash command began that the message starts with, as it stands now. */
+  command?: CommandFacts | null;
   /** The files that the message names, in the order it names them. */
   files?: NamedFile[];
+  /**
+   * What the owner typed after `/handoff`, in the message that it wrote for them. It is empty
+   * when they typed nothing.
+   */
+  handed_off?: string | null;
   /** What they wrote, without what the session added to it. */
   message: string;
-  /** Absent for the slash command that started a workflow, which the model does not read. */
+  /** Absent for a slash command that sent the model no message, such as `/critic`. */
   msg_id?: MsgId | null;
   /** What it was called while it waited. */
   queue_id?: QueueId | null;
@@ -10729,8 +10901,18 @@ export interface Welcome {
   version: string;
 }
 
-/** Who merges a pull request once nothing is in the way. */
+/** Who merges a pull request that auto-merge is on for. */
 export type WhoMerges =
+  /** The owner does it themselves. */
+  | "owner"
+  /** Servo does, once the owner has said yes. */
+  | "asks"
+  /** Servo does it by itself. */
+  | "servo"
+  | NewerWord;
+
+/** Who merges a pull request once nothing is in the way. */
+export type WhoMerges2 =
   /** The owner, by themselves. */
   | "none"
   /** Servo, once it has asked the owner. */
@@ -10766,6 +10948,38 @@ export type WidgetColor =
   /** The color of a piece, which the theme decides. */
   | "cyan"
   | NewerWord;
+
+/** What to ask the owner before a widget is on. */
+export interface WidgetOffer {
+  /** Names its files as they are now, for `TurnOnWidget`. */
+  digest: string;
+  /** Whether the owner said yes to other files before, so that this is about the changes. */
+  is_changed?: boolean;
+  /** Whether it reads messages or what commands print, which the owner can leave out. */
+  is_private?: boolean;
+  /** What it draws and may do, or what is different. */
+  lines: QuestionLine[];
+  /** Its whole program, or what is different in it. */
+  sections: QuestionSection[];
+  title: string;
+}
+
+/** What is on the page of a widget. */
+export interface WidgetPage {
+  rows: WidgetPageRow[];
+  /** One line about all of it. It can be empty. */
+  summary?: string;
+}
+
+/** A row of a widget's page that can be selected. */
+export interface WidgetPageRow {
+  /** The button that belongs to it. */
+  button?: WidgetPiece | null;
+  /** What there is to read while it is selected. */
+  detail?: WidgetPiece[][];
+  id: string;
+  row: WidgetPiece[];
+}
 
 export interface WidgetPieceText {
   kind: "text";
@@ -10842,6 +11056,18 @@ export type WidgetPress =
   | WidgetPressPress
   | WidgetPressUnknown;
 
+/**
+ * The page of a widget, for a surface that has it beside the conversation. What is on it is
+ * read with `ReadWidgetPage`.
+ */
+export interface WidgetTab {
+  /** The slash command that opens it. */
+  command: string;
+  title: string;
+  /** Another number whenever something else is on it. */
+  version: number;
+}
+
 /** Why a queued message was not sent. */
 export type Withdrawal =
   /** Somebody took it back, to edit it or to keep it. */
@@ -10863,6 +11089,15 @@ export interface WorkflowAt {
   step: string;
   /** Whether a step waits for a decision. */
   waits?: boolean;
+}
+
+/** What a workflow was started with. */
+export interface WorkflowFacts {
+  inputs?: WorkflowGiven[];
+  /** How many steps it has, with a group as one. 0 until it runs. */
+  steps?: number;
+  /** Its name, as its file has it. */
+  workflow: string;
 }
 
 /** An input of a `WorkflowStart`. */
@@ -11102,6 +11337,11 @@ export interface AppCalls {
   "voice.start": { params: StartVoice; reply: EmptyResult };
   "voice.status": { params: ReadVoice; reply: VoiceState };
   "voice.stop": { params: StopVoice; reply: EmptyResult };
+  "widgets.list": { params: ListWidgets; reply: OwnWidgets };
+  "widgets.look": { params: LookAtWidget; reply: WidgetOffer };
+  "widgets.remove": { params: RemoveWidget; reply: EmptyResult };
+  "widgets.set": { params: SetWidget; reply: EmptyResult };
+  "widgets.turn_on": { params: TurnOnWidget; reply: EmptyResult };
   "workspaces.branches": { params: ListBranches; reply: Branches };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
@@ -11195,6 +11435,7 @@ export interface SessionCalls {
   "view.close": { params: ViewClose; reply: EmptyResult };
   "view.history": { params: ReadBlocks; reply: BlockPage };
   "view.open": { params: ViewOpen; reply: ViewMoment };
+  "widget.page": { params: ReadWidgetPage; reply: WidgetPage };
   "widget.press": { params: PressWidget; reply: WidgetAnswer };
 }
 

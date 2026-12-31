@@ -271,7 +271,7 @@ for the same text, and their tokenizer is not published, so they were not measur
   - **The list of tasks is fixed** in `tasks.txt`: software and security, no GPU, at most 4 CPUs for the agent and for the check, under 16 GB. A change to it, to the pinned commit of
     Terminal-Bench, to the version of OpenCode, or to the model starts a new series.
   - **Limits.** An attempt has an hour and $1, which Servo is held to and OpenCode is only counted by, since it has no such limit.
-  - **Results** are recorded in `quality/RESULTS.md`, one entry for each series, from the first run on (`S173`). Release notes and the website quote these and never an eval, which says nothing about other agents.
+  - **Results** are recorded in [`quality/RESULTS.md`](../../quality/RESULTS.md), one entry for each series. The first series is not finished (`S173`): it has one to three attempts of each task. Release notes and the website quote these and never an eval, which says nothing about other agents.
 - **Evals:** whether a change to Servo, or one of its features, helps, on tasks of our own (`servo_bench evals` in `quality/`). One runs before a change to texts that the model reads is merged.
   - **Suites.** `memory`, `goals`, and `wide` (subagents and a workflow) run the same tasks
     with the feature on and off, on small repositories made for them. A check that the model never sees grades each task from 0 to 1.

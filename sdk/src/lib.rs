@@ -441,8 +441,8 @@ pub use paths::{
     SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_USAGE_FILE, SESSIONS_DIR, SHARED_CONFIG_FILE,
     SSH_DIR, SSH_READABLE, STORAGE_FILE, THEMES_DIR, TRUST_FILE, TRUST_FILES_FILE, TURN_LOCK_FILE,
     UNSAVED_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE, WIDGET_STATE_DIR, WIDGETS_DIR,
-    WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
-    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
+    WORKSPACES_FILE, WORKTREE_MARK, WORKTREES_DIR, attachment_read_denied, default_read_deny,
+    follow_links, lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
