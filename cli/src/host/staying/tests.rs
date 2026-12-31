@@ -150,6 +150,7 @@ fn a_new_session_waits_a_while_for_its_first_surface() {
         |root| async move {
             let first = Duration::from_millis(1500);
             let short = Patience {
+                owned: false,
                 first,
                 ..patience(NEVER)
             };
@@ -202,6 +203,7 @@ fn a_stored_session_ends_when_nobody_ever_came() {
         |root| async move {
             store_session(&root, STORED, &root.join("project").to_string_lossy());
             let short = Patience {
+                owned: false,
                 first: A_WHILE,
                 empty: A_WHILE,
             };

@@ -17,6 +17,7 @@ use crate::tests::store_session;
 mod agents;
 mod branching;
 mod browsing;
+mod describing;
 mod inspecting;
 mod keeping;
 mod mcp;

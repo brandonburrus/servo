@@ -40,6 +40,7 @@ use crate::agent::{RunAs, RunSandbox, read_only_note};
 use crate::app::{self, Given};
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions, HeadlessPolicy, Resumed};
+use crate::described::Offered;
 use crate::hint;
 use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
@@ -1172,6 +1173,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     if read_only && !enforced && resumed.is_none() {
         warnings.push(unenforced_read_only(&prepared));
     }
+    let described = prepared.overrides.agent.as_ref().map(Offered::of);
     let role = match &resumed {
         Some(resumed) => crate::plan::Role::Child {
             base: resumed.base.clone(),
@@ -1187,12 +1189,14 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             automation: automation.is_some(),
             purpose: purpose.clone(),
             only_command: only_command.clone(),
+            described: described.clone(),
         },
     };
 
     let mut place = Place::default();
     place.read_only = read_only;
     place.only_command = only_command.as_deref().map(Arc::from);
+    place.reach = prepared.reach();
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
     if let Some(given) = given.or(run_as.as_ref().map(|spec| spec.limits)) {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;

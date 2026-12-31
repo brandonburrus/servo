@@ -12,6 +12,7 @@ mod agents;
 mod attendance;
 mod browsing;
 mod client;
+mod commanding;
 mod completing;
 mod giving;
 mod link;

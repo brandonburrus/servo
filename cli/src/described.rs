@@ -1,0 +1,210 @@
+//! A session that is the agent of a program, as that program described it.
+//!
+//! Nothing of the owner's is read for one: no config, no project, no skills or hooks. What it has
+//! is on a list of its description, so that a plugin or a command that a later version brings is
+//! not in it by itself.
+
+mod read;
+mod tools;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, Reach, Sources, parse_config_key};
+use servo_agent_sdk::protocol::rpc::{DescribedAgent, DescribedTool};
+use servo_agent_sdk::{CommandSpec, GivenAgent, Plugin};
+
+use crate::args::Fail;
+use crate::plugins;
+use servo_agent_plugin_skills::PLUGIN_ID as SKILLS;
+
+/// Where a key that came with a description is looked up. It is no variable of any process.
+const KEY: &str = "SERVO_API_KEY";
+
+/// The variables of Servo that hold for such a session too. The others are config.
+const VARIABLES: [&str; 3] = ["SERVO_HOME", KEY, "SERVO_MODELS_DEV_URL"];
+
+/// What every such session has, whatever is on its list: the loop with its providers, and what
+/// holds it to its limits and keeps it within what its model can take.
+const ALWAYS: [&str; 3] = ["core", "budgeting", "compaction"];
+
+/// The commands of Servo that an agent can have, with the plugin that has each.
+const COMMANDS: [(&str, &str); 3] = [
+    ("skill", SKILLS),
+    ("ask-user", "core"),
+    (read::NAME, "core"),
+];
+
+/// The most tools of an agent, and the most subtools of one.
+const TOOLS_MOST: usize = 128;
+
+/// `sources` of a session that is `agent`: its own settings, and nothing of the owner's.
+pub(crate) fn sources(mut sources: Sources, agent: &GivenAgent) -> Result<Sources, Fail> {
+    sources.user_config = None;
+    sources
+        .env
+        .retain(|name, _| !name.starts_with("SERVO_") || VARIABLES.contains(&name.as_str()));
+    let settings = settings(agent.described())?;
+    Ok(sources
+        .with_project_config(ProjectConfigPolicy::UserOnly)
+        .with_overrides(&settings)
+        .with_agent(Some(agent.clone())))
+}
+
+/// The whole config of `agent`.
+fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
+    let wanted = wanted_plugins(agent);
+    let off = plugins::others(&wanted.iter().map(|id| &**id).collect::<Vec<_>>());
+    let set = |key: &[&str], value: Value| ConfigOverride {
+        key: key.iter().map(|part| (*part).to_owned()).collect(),
+        value,
+    };
+    let mut settings = vec![
+        set(&["model", "default"], json!(agent.model)),
+        // A program starts it and shows nobody a list of sessions.
+        set(&["session", "auto_title"], json!(false)),
+        set(&["session", "output_instructions"], json!("")),
+        set(&["update", "check"], json!(false)),
+    ];
+    if !agent.skills.is_empty() {
+        settings.push(set(&[SKILLS, "global_dirs"], json!(agent.skills)));
+        settings.push(set(&[SKILLS, "project_dirs"], json!([])));
+    }
+    if agent.key.is_some()
+        && let Some((provider, _)) = agent.model.split_once('/')
+    {
+        settings.push(set(&["providers", provider, "api_key_env"], json!(KEY)));
+    }
+    for (key, value) in &agent.settings {
+        settings.push(ConfigOverride {
+            key: parse_config_key(key).map_err(|error| refused(error.to_string()))?,
+            value: value.clone(),
+        });
+    }
+    // Last, so that no setting turns a plugin on, or keeps a session that nobody has.
+    settings.push(set(&["session", "on_disconnect"], json!("stop")));
+    settings.extend(off);
+    Ok(settings)
+}
+
+fn wanted_plugins(agent: &DescribedAgent) -> BTreeSet<&'static str> {
+    let of = |name: &String| COMMANDS.iter().find(|(command, _)| command == name);
+    let theirs = agent.commands.iter().filter_map(of).map(|(_, id)| *id);
+    ALWAYS.into_iter().chain(theirs).collect()
+}
+
+/// Whether `agent` can be built, asked before anything is started for it.
+pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
+    if agent.model.is_empty() {
+        return Err(refused("the agent has no model"));
+    }
+    for name in &agent.commands {
+        if !COMMANDS.iter().any(|(command, _)| command == name) {
+            let names: Vec<&str> = COMMANDS.iter().map(|(name, _)| *name).collect();
+            return Err(Fail::new(
+                format!("an agent cannot have the command {name}"),
+                format!("the commands of Servo for one are {}", names.join(", ")),
+            ));
+        }
+    }
+    if let Some(folder) = agent.skills.iter().find(|folder| !folder.is_dir()) {
+        let problem = format!("there is no folder {} for skills", folder.display());
+        return Err(refused(problem));
+    }
+    check_tools(&agent.tools, None)?;
+    let taken = |tool: &&DescribedTool| COMMANDS.iter().any(|(name, _)| *name == tool.name);
+    if let Some(tool) = agent.tools.iter().find(taken) {
+        let problem = format!(
+            "the name of the tool {} is one of Servo's commands",
+            tool.name
+        );
+        return Err(refused(problem));
+    }
+    settings(agent).map(drop)
+}
+
+/// Whether `tools` can be commands, or the subcommands of `of`.
+fn check_tools(tools: &[DescribedTool], of: Option<&str>) -> Result<(), Fail> {
+    if tools.len() > TOOLS_MOST {
+        return Err(refused(format!("there are more than {TOOLS_MOST} tools")));
+    }
+    let mut names = BTreeSet::new();
+    for tool in tools {
+        let name = match of {
+            Some(of) => format!("{of} {}", tool.name),
+            None => tool.name.clone(),
+        };
+        if !CommandSpec::is_valid_name(&tool.name) {
+            return Err(Fail::new(
+                format!("a tool cannot be named {name:?}"),
+                "a name has 2 to 32 lower-case letters, digits, and hyphens, and begins with a \
+                 letter",
+            ));
+        }
+        if !names.insert(&tool.name) {
+            return Err(refused(format!("there are two tools named {name}")));
+        }
+        if tool.about.trim().is_empty() {
+            return Err(refused(format!(
+                "the tool {name} does not say what it is for"
+            )));
+        }
+        if tool.subtools.is_empty() {
+            tools::Input::of(&tool.input)
+                .map_err(|why| refused(format!("the input of the tool {name} {why}")))?;
+        } else if of.is_some() {
+            return Err(refused(format!(
+                "the subtool {name} has subtools of its own"
+            )));
+        } else {
+            check_tools(&tool.subtools, Some(&tool.name))?;
+        }
+    }
+    Ok(())
+}
+
+fn refused(problem: impl Into<String>) -> Fail {
+    Fail::new(problem.into(), "correct the description of the agent")
+}
+
+/// The plugin with the commands that only such a session has.
+pub(crate) fn plugin(agent: &GivenAgent) -> Arc<dyn Plugin> {
+    Arc::new(tools::Tools(agent.clone()))
+}
+
+/// What a session is that `agent` describes, beside its config.
+#[derive(Clone, Debug)]
+pub(crate) struct Offered {
+    pub(crate) instructions: String,
+    names: BTreeSet<String>,
+}
+
+impl Offered {
+    pub(crate) fn of(agent: &GivenAgent) -> Self {
+        let agent = agent.described();
+        let tools = agent.tools.iter().map(|tool| tool.name.clone());
+        Self {
+            instructions: agent.instructions.clone(),
+            names: agent.commands.iter().cloned().chain(tools).collect(),
+        }
+    }
+
+    /// Whether the command `name` is on its list.
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    /// Whether it can look into long output that was saved.
+    pub(crate) fn can_read(&self) -> bool {
+        self.reach() != Reach::Commands || self.has(read::NAME)
+    }
+
+    /// What a line of its `bash` can run.
+    pub(crate) fn reach(&self) -> Reach {
+        Reach::Commands
+    }
+}
+
+#[cfg(test)]
+mod tests;

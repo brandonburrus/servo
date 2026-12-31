@@ -110,6 +110,10 @@ mod context_sources;
 #[cfg(feature = "plugin")]
 pub use context_sources::*;
 #[cfg(feature = "plugin")]
+mod described;
+#[cfg(feature = "plugin")]
+pub use described::*;
+#[cfg(feature = "plugin")]
 mod diagram;
 #[cfg(feature = "plugin")]
 pub use diagram::*;

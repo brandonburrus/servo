@@ -32,6 +32,7 @@ use crate::warning::Warning;
 mod agents;
 mod branches;
 mod browser;
+mod described;
 mod github;
 mod inspecting;
 mod library;
@@ -56,6 +57,7 @@ pub use browser::{
     ForgetBrowserSite, JobPort, KeepBrowserTabs, ReadBrowserProjects, ReadBrowserTabs,
     TakeDownload, TakenDownload,
 };
+pub use described::{DescribedAgent, DescribedTool, SecretKey};
 pub use github::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
     ReadGitHub, SignInToGitHub, SignOutOfGitHub,
@@ -749,6 +751,10 @@ pub struct OpenSession {
     /// offers it to each host too, with [`OfferBrowser`](super::connection::OfferBrowser).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub browser: bool,
+    /// The agent that the session is, for a program that builds its own. The program gives it
+    /// each time it opens the session, since only its instructions are stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<DescribedAgent>,
 }
 
 impl OpenSession {
@@ -761,6 +767,7 @@ impl OpenSession {
             answers: Answers::default(),
             mcp_servers: None,
             browser: false,
+            agent: None,
         }
     }
 
@@ -770,6 +777,7 @@ impl OpenSession {
         with_answers => answers: Answers,
         with_mcp_servers => mcp_servers: Option<Vec<GivenServer>>,
         with_browser => browser: bool,
+        with_agent => agent: Option<DescribedAgent>,
     );
 }
 

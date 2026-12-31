@@ -58,11 +58,13 @@ use crate::view::{
 use crate::warning::Warning;
 
 mod browser;
+mod commands;
 mod surface_env;
 
 pub use browser::{
     AskForBrowser, BrowserAllowed, BrowserDone, CancelBrowser, OfferBrowser, RunBrowser,
 };
+pub use commands::{CancelCommand, CommandDone, OfferCommands, RunCommand};
 pub use surface_env::SurfaceEnv;
 
 /// The version of this protocol. It moves only when two sides that disagree could
@@ -271,6 +273,7 @@ methods! {
         GiveServers => "servers.give" -> ServersGiven [changes in_place],
         OfferBrowser => "browser.offer" -> EmptyResult,
         AskForBrowser => "browser.ask" -> BrowserAllowed,
+        OfferCommands => "commands.offer" -> EmptyResult,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,
         Answer => "answer" -> EmptyResult [passes_long],
@@ -321,6 +324,7 @@ methods! {
         AskOnPage => "ui.page.ask" -> PageAnswered,
         SwitchTo => "ui.switch" -> Switched,
         RunBrowser => "browser.run" -> BrowserDone,
+        RunCommand => "command.run" -> CommandDone,
     }
     tells {
         StreamItem => "event",
@@ -341,6 +345,7 @@ methods! {
         AgentClosed => "agent.closed",
         AutoMergeStatus => "auto_merge.changed",
         CancelBrowser => "browser.cancel",
+        CancelCommand => "command.cancel",
         Piece => "piece",
     }
     agents {

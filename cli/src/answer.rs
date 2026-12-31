@@ -141,8 +141,15 @@ impl AnswerSchema {
         if deeper_than(&value, DEEPEST_ANSWER) {
             return Err(whole(format!("it nests more than {DEEPEST_ANSWER} levels")));
         }
-        self.validated(value, LONGEST_CHECK)
-            .unwrap_or_else(|| Err(whole("it could not be checked in time".to_owned())))
+        self.fits(value)
+    }
+
+    /// `value` when it fits, or why it does not.
+    pub(crate) fn fits(&self, value: Value) -> Result<Value, Vec<AnswerError>> {
+        self.validated(value, LONGEST_CHECK).unwrap_or_else(|| {
+            let why = "it could not be checked in time".to_owned();
+            Err(vec![AnswerError::new("", why)])
+        })
     }
 
     /// `value` when it fits, or why it does not. `None` when that takes longer than

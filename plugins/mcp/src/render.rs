@@ -1,13 +1,13 @@
 //! What the command prints: tool listings, tool help, and call results.
 
+use servo_agent_sdk::helpers::flags::{self, Part};
 use servo_agent_sdk::json::sorted;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use rmcp::model::{CallToolResult, ContentBlock, ResourceContents, Tool};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::args;
 use crate::escape::{escape, escape_json, escape_line};
 use crate::offers::ResourceInfo;
 
@@ -337,44 +337,11 @@ pub(crate) fn tool_help(server: &str, tool: &Tool) -> String {
     {
         let _ = write!(out, "\n{}\n", escape(description.trim_end()));
     }
-    let flags = args::flags(&tool.input_schema);
-    if !flags.is_empty() {
-        out.push_str("\nFlags:\n");
-        let heads: Vec<String> = flags
-            .iter()
-            .map(|flag| {
-                let placeholder = flag.placeholder();
-                format!(
-                    "--{} {}",
-                    escape_line(&flag.name),
-                    escape_line(&placeholder)
-                )
-            })
-            .collect();
-        let width = heads
-            .iter()
-            .map(|head| head.chars().count())
-            .max()
-            .unwrap_or(0);
-        for (flag, head) in flags.iter().zip(heads) {
-            let mut line = format!("  {head:<width$}");
-            if flag.required {
-                line.push_str("  (required)");
-            }
-            if let Some(text) = one_line(flag.description.as_deref())
-                .strip_prefix("")
-                .filter(|t| !t.is_empty())
-            {
-                let _ = write!(line, "  {text}");
-            }
-            let _ = writeln!(out, "{}", line.trim_end());
-        }
-    }
-    if args::has_unflag_reachable_property(&tool.input_schema) {
-        let schema = serde_json::to_string_pretty(&Value::Object((*tool.input_schema).clone()))
-            .expect("a JSON object serializes");
-        let _ = write!(out, "\nInput schema:\n{}\n", escape_json(&schema));
-    }
+    out.push_str(&flags::help(&tool.input_schema, |part, text| match part {
+        Part::Head => escape_line(text),
+        Part::About => one_line(Some(text)),
+        Part::Json => escape_json(text).into_owned(),
+    }));
     out
 }
 

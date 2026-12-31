@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rmcp::model::Tool;
+use servo_agent_sdk::helpers::flags;
 use servo_agent_sdk::{
     Command, CommandEffect, CommandIo, CommandPreview, CommandSpec, Error, Invocation, Result,
     SessionOps,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::args;
 use crate::connection::{Connections, Server};
 use crate::error::{Kind, McpError};
 use crate::preview::Reads;
@@ -335,10 +335,11 @@ impl McpCommand {
         {
             return Outcome::failed(&hold.error(name, why));
         }
-        let arguments = match args::parse(&tool.input_schema, arguments, stdin) {
-            Ok(arguments) => arguments,
-            Err(error) => return Outcome::failed(&error),
-        };
+        let arguments =
+            match flags::parse(&tool.input_schema, arguments, stdin).map_err(McpError::from) {
+                Ok(arguments) => arguments,
+                Err(error) => return Outcome::failed(&error),
+            };
         let called = match checked_on {
             Some(connection) => self.server.call_checked(connection, name, arguments).await,
             None => self.server.call(name, arguments).await,
@@ -435,7 +436,7 @@ impl Command for McpCommand {
             )));
         };
         let stdin = (!stdin.is_empty()).then_some(stdin);
-        let arguments = args::parse(&tool.input_schema, arguments, stdin);
+        let arguments = flags::parse(&tool.input_schema, arguments, stdin).map_err(McpError::from);
         let arguments = arguments.map_err(|error| told(&error))?;
         let question = format!(
             "Send this change through the {} MCP server?",

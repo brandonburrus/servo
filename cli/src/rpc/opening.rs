@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use servo_agent_core::{
     LoadedConfig, PendingSearch, ProjectWalk, SessionStore, StoreError, chats_folder,
@@ -11,12 +12,13 @@ use servo_agent_sdk::protocol::rpc::{
     PresentSession, Shown, StartSession, TrustAnswer, TrustFolder, TrustNeed, Which,
 };
 use servo_agent_sdk::{
-    BrowserLink, EmptyResult, Error, ErrorCode, GivenServers, ProviderAdmin as _, RpcError,
-    SessionId, SessionLibrary as _, SessionSource, Warning, WorktreeChoice,
+    BrowserLink, EmptyResult, Error, ErrorCode, GivenAgent, GivenServers, ProviderAdmin as _,
+    RpcError, SessionId, SessionLibrary as _, SessionSource, Warning, WorktreeChoice,
 };
 
 use super::passing::{Raw, Stance};
 use super::{App, SESSIONS_MOST, failure, refusal};
+use crate::described;
 use crate::host::{Asked, Hosts, Start};
 use crate::projects::Projects;
 use crate::providers::admin::Admin;
@@ -24,6 +26,12 @@ use crate::sessions::{self, stopping};
 use crate::trust::{Decision, finish_apart, walk_of};
 
 type Result<T> = std::result::Result<T, RpcError>;
+
+/// How long the session of an agent may take to end with the program that had it.
+const ENDS_WITHIN: Duration = Duration::from_secs(5);
+
+/// How long to wait before it is looked at again.
+const NEXT_LOOK: Duration = Duration::from_millis(50);
 
 /// Room for one more session, which is free again when this is dropped.
 struct Room<'a>(&'a App);
@@ -89,9 +97,14 @@ impl App {
             true => &self.previews,
             false => &*self.hosts,
         };
+        if let Some(agent) = &asked.agent {
+            described::check(agent).map_err(|fail| failure(&fail))?;
+            self.alone(hosts, &asked.which).await?;
+        }
+        let agent = asked.agent.map(GivenAgent::new);
         let mut stop_old = asked.answers.stop_old;
         let (reached, warning, search) = loop {
-            let settled = self.settle(hosts, asked.which.clone(), &asked.answers);
+            let settled = self.settle(hosts, asked.which.clone(), &asked.answers, agent.as_ref());
             let (mut start, warning, search) = match settled.await? {
                 Ok(settled) => settled,
                 Err(need) => return Ok(Err(need)),
@@ -165,7 +178,9 @@ impl App {
         hosts: &Hosts,
         which: Which,
         answers: &Answers,
+        agent: Option<&GivenAgent>,
     ) -> Result<std::result::Result<(Start, Option<Warning>, Option<PendingSearch>), Need>> {
+        let described = agent.map(|agent| agent.described().model.clone());
         let (session, dir, new) = match which {
             Which::Id(id) => {
                 // Its host has settled everything already.
@@ -177,13 +192,14 @@ impl App {
                 }
                 self.stored(&id).await?;
                 let dir = self.library.cwd_of(&id).await.map_err(refusal)?;
-                (Asked::Stored { id, model: None }, dir, None)
+                let model = described;
+                (Asked::Stored { id, model }, dir, None)
             }
             Which::New(new) => {
                 let cwd = self.folder_for(&new).map_err(refusal)?;
                 let asked = Asked::New {
                     cwd: Some(cwd.clone()),
-                    model: new.model.clone(),
+                    model: described.or_else(|| new.model.clone()),
                     worktree: new.worktree.clone(),
                     unsaved: false,
                 };
@@ -200,6 +216,8 @@ impl App {
             search,
             warning,
         } = match dir.as_deref().filter(|dir| dir.is_dir()) {
+            // Nothing of a project is read for the agent of a program.
+            _ if agent.is_some() => Settled::default(),
             None => Settled::default(),
             Some(dir) => match self.trusted(dir, answers.trust.clone()).await? {
                 Ok(settled) => settled,
@@ -216,7 +234,7 @@ impl App {
             handed_off_from,
             ..
         } = new.unwrap_or_default();
-        let start = Start {
+        let mut start = Start {
             effort,
             permissions: mode,
             base,
@@ -228,7 +246,28 @@ impl App {
             walk,
             ..self.library.start_in(session, dir.as_deref())
         };
+        start.given.agent = agent.cloned();
         Ok(Ok((start, warning, search)))
+    }
+
+    /// Fail when the session `which` runs already, which is another program's then: the
+    /// commands of its agent run in one. One that is ending is waited for.
+    async fn alone(&self, hosts: &Hosts, which: &Which) -> Result<()> {
+        let Which::Id(id) = which else {
+            return Ok(());
+        };
+        let give_up = Instant::now() + ENDS_WITHIN;
+        while hosts.host_of(id).await.map_err(refusal)?.is_some() {
+            if Instant::now() >= give_up {
+                return Err(RpcError::of(
+                    ErrorCode::Invalid,
+                    format!("the session {id} is open in another program"),
+                    "close it there first",
+                ));
+            }
+            tokio::time::sleep(NEXT_LOOK).await;
+        }
+        Ok(())
     }
 
     /// Where the session `new` is started. A chat gets a folder of its own below that.

@@ -322,6 +322,10 @@ impl Hosts {
 
     /// Start a host, and wait up to `limit` for what it answers.
     async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
+        if start.given.agent.is_some() {
+            // No update puts another program in the place of what a program has with it.
+            return launch(command(&self.program)?, start, limit).await;
+        }
         if !start.speaks()
             && let Some((early, runs)) = early::take(&self.home, &self.program).await
         {
