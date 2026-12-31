@@ -203,7 +203,7 @@ export class Conversation extends Store {
   /** Where a new session works, as the owner or a command wants it. */
   private worktree: Servo.WorktreeChoice | null = null;
   /** What a plugin opens it for, when one does. */
-  private purpose: Pick<Servo.NewSession, "purpose" | "read_only"> = {};
+  private purpose: Pick<Servo.NewSession, "purpose" | "read_only" | "only_command"> = {};
   /** The branch of the pull request that it was started from, until Servo has written that down. */
   fromPull: string | null = null;
   /** The branch that its worktree starts from, when that is not the one its folder is on. */
@@ -243,8 +243,8 @@ export class Conversation extends Store {
   }
 
   /** Have it opened for what the plugin that asked for it says. */
-  isFor({ purpose, read_only }: Servo.NewSession) {
-    this.purpose = { ...(purpose ? { purpose } : {}), ...(read_only ? { read_only } : {}) };
+  isFor({ purpose, read_only, only_command }: Servo.NewSession) {
+    this.purpose = { ...(purpose ? { purpose } : {}), ...(read_only ? { read_only } : {}), ...(only_command ? { only_command } : {}) };
   }
 
   /** The conversation of an agent, which is only read. */

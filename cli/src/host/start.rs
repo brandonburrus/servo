@@ -38,6 +38,9 @@ pub(crate) struct Start {
     /// Whether it only reads where that can be enforced.
     #[serde(default)]
     pub(crate) read_only_if_held: bool,
+    /// The one command that its model can run.
+    #[serde(default)]
+    pub(crate) only_command: Option<String>,
     /// The session whose handoff its first message is.
     #[serde(default)]
     pub(crate) handed_off_from: Option<SessionId>,
@@ -70,6 +73,7 @@ impl Start {
             read_only: false,
             purpose: None,
             read_only_if_held: false,
+            only_command: None,
             handed_off_from: None,
             name: None,
             base: None,

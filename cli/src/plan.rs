@@ -20,9 +20,10 @@ use servo_agent_core::{
     Shell, SpendingSources, StoredLog,
 };
 use servo_agent_sdk::{
-    ApprovalPolicy, ApprovalReport, Audience, AutomationRun, CommandFilter, ContextPolicy, Error,
-    FileRule, Provider, ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook,
-    Result as PluginResult, SessionId, SessionOps, SessionSource, Warning,
+    ApprovalPolicy, ApprovalReport, Audience, AutomationRun, ChangeSource, CommandFilter,
+    ContextPolicy, Error, FileRule, Provider, ReasoningEffort, ReasoningInfo, Registered,
+    RegisteredCommand, RegisteredHook, Result as PluginResult, SessionId, SessionOps,
+    SessionSource, Warning,
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
@@ -54,6 +55,9 @@ pub(crate) enum Role {
         automation: bool,
         /// What a plugin opened it for.
         purpose: Option<String>,
+        /// The one command that its model can run, when it was started like that. Nothing
+        /// that plugins add to a session is in it either.
+        only_command: Option<String>,
     },
     /// A session a plugin spawned, or a resume of one.
     Child {
@@ -99,6 +103,9 @@ impl Role {
     }
 
     pub(crate) fn keeps(&self, name: &str) -> bool {
+        if let Some(only) = self.only_command() {
+            return only == name;
+        }
         match self {
             Self::Top { run_as, .. } => run_as
                 .as_ref()
@@ -122,6 +129,7 @@ impl Role {
                 read_only: None,
                 automation: false,
                 purpose: None,
+                only_command: None,
                 ..
             } => prepared.prompt_for(workspace, *owner),
             Self::Top {
@@ -137,12 +145,16 @@ impl Role {
                 if let Some(note) = read_only {
                     added.about = Some((*note).to_owned());
                 }
+                if let Some(only) = self.only_command() {
+                    added.about = Some(only_command_note(only));
+                }
                 prepared.child_prompt(
                     workspace,
                     hosted,
                     Reader {
                         owner: *owner,
                         step: false,
+                        bare: self.only_command().is_some(),
                     },
                     None,
                     &added.blocks(),
@@ -156,6 +168,7 @@ impl Role {
                     Reader {
                         owner: false,
                         step: self.hands_back(),
+                        bare: false,
                     },
                     base.as_deref(),
                     &added,
@@ -185,6 +198,41 @@ impl Role {
         match self {
             Self::Top { purpose, .. } => purpose.as_deref(),
             Self::Child { .. } => None,
+        }
+    }
+
+    /// The one command that its model can run, when it was started like that.
+    pub(crate) fn only_command(&self) -> Option<&str> {
+        match self {
+            Self::Top { only_command, .. } => only_command.as_deref(),
+            Self::Child { .. } => None,
+        }
+    }
+
+    /// The hooks of a session that hosts `commands`. With one command those are the owner's
+    /// and the ones of the plugin that has it.
+    pub(crate) fn hooks(
+        &self,
+        prepared: &app::Prepared,
+        commands: &[RegisteredCommand],
+    ) -> Vec<RegisteredHook> {
+        let mut hooks = prepared.plugins.session_hooks(self.held());
+        if self.only_command().is_some() {
+            let own =
+                |hook: &RegisteredHook| commands.iter().any(|it| it.plugin() == hook.plugin());
+            hooks.retain(|hook| hook.plugin() == HOOKS || own(hook));
+        }
+        hooks
+    }
+
+    /// What tells the model of changes outside the session.
+    pub(crate) fn change_sources<'a>(
+        &self,
+        prepared: &'a app::Prepared,
+    ) -> &'a [Registered<dyn ChangeSource>] {
+        match self.only_command() {
+            Some(_) => &[],
+            None => prepared.plugins.change_sources(),
         }
     }
 
@@ -297,6 +345,16 @@ impl Role {
             .cloned()
             .collect()
     }
+}
+
+/// What a session is told that has one command.
+fn only_command_note(only: &str) -> String {
+    format!(
+        "You can run one command in this session, `{only}`, and nothing else: no other command, \
+         no program, no pipe, and no redirection. Write each call as one line with every word \
+         written out. Give a long text as a here-document with a quoted end, such as <<'END'. The \
+         user is asked before a call that may change something."
+    )
 }
 
 /// How the session's command socket is brought up.
@@ -645,7 +703,7 @@ impl SessionPlan {
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.warnings().to_vec());
         let blobs: Arc<dyn BlobStore> = open.clone();
-        let mut hooks = prepared.plugins.session_hooks(role.held());
+        let mut hooks = role.hooks(prepared, &commands);
         let mut hook_timeouts =
             effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
         if permissions.own {
@@ -653,6 +711,7 @@ impl SessionPlan {
         } else {
             permissions.hooks.hold(&mut hooks, &mut hook_timeouts);
         }
+        let changes = ChangeSources::new(role.change_sources(prepared));
         let settings = SessionSettings {
             session_id: open.meta().id.clone(),
             parent_id,
@@ -683,7 +742,10 @@ impl SessionPlan {
         // nobody.
         let auto_title = prepared.config.session.auto_title && !open.is_unsaved();
         let context_policy = prepared.plugins.context_policy();
-        let installed = Arc::new(Mutex::new(Installed::of(prepared)));
+        let installed = Arc::new(Mutex::new(Installed::of(
+            prepared,
+            role.only_command().is_some(),
+        )));
         Ok(Self {
             open,
             workspace,
@@ -710,7 +772,7 @@ impl SessionPlan {
             selector,
             reasoning_selector,
             identity,
-            changes: ChangeSources::new(prepared.plugins.change_sources()),
+            changes,
             accounts: SpendingSources::new(prepared.plugins.spending_sources()),
             context,
             hosting,

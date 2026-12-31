@@ -1067,8 +1067,18 @@ impl Shared {
                 opts.worktree = new.worktree;
                 opts.purpose = new.purpose;
                 opts.read_only = new.read_only;
+                opts.only_command = new.only_command;
                 opts.handed_off_from = new.handed_off_from;
                 sessions.create(opts).await?
+            }
+            SwitchTo::Aside(aside) => {
+                drop(opening);
+                let library = self.library().ok_or_else(|| {
+                    Error::Invalid("this terminal has no sessions in the background".to_owned())
+                })?;
+                let cwd = aside.session.cwd.clone();
+                let id = library.start(aside.session, &aside.task).await?;
+                return Ok(Switched::new(id).with_cwd(cwd));
             }
             _ => {
                 return Err(Error::Invalid(

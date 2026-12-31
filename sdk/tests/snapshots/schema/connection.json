@@ -807,6 +807,23 @@
       ],
       "type": "object"
     },
+    "AsideSession": {
+      "description": "A session that starts to work with nobody looking at it.",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/NewSession"
+        },
+        "task": {
+          "description": "Its first message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "task"
+      ],
+      "type": "object"
+    },
     "AskForBrowser": {
       "description": "Whether a run may do what it wants. The person is asked when nothing settles it.",
       "properties": {
@@ -4425,6 +4442,22 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "type": {
+              "const": "session.only_command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "command"
           ],
           "type": "object"
         },
@@ -10017,6 +10050,13 @@
             }
           ],
           "description": "The session whose `/handoff` wrote its first message."
+        },
+        "only_command": {
+          "description": "The one command that its model can run, such as `mcp-jira`. It has no other, no\nprogram, and nothing that plugins add to a session, and the owner is asked before each\ncall that does more than read, whatever their permissions say. A resume keeps it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "purpose": {
           "description": "What a plugin opens it for, in a word that the plugin chose. It has the\n[commands for that](crate::Command::purpose), which no other session has.",
@@ -16636,6 +16676,20 @@
           "properties": {
             "type": {
               "const": "new",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/AsideSession",
+          "description": "One that does not exist yet and works on a task in the background. The surface goes on\nshowing what it shows, and says when that session needs the person.",
+          "properties": {
+            "type": {
+              "const": "aside",
               "type": "string"
             }
           },

@@ -166,6 +166,24 @@ tools does. An answer for the session does not count either, and "always" does, 
 the tool still come first, so a tool with an `ask` entry is asked about, and a yes does not open it without the
 `allow` entry.
 
+### A session with one command
+
+A plugin can start a session whose model can run one Servo command and nothing else (`NewSession::with_only_command`).
+[Reflection](reflection.md#something-wrong-outside-the-project) does it for a change that others see under the owner's name.
+
+- **A line runs only when it is that command, written out**: literal words, plain quotes, and at most one here-document with a quoted
+  end after them. Expansions, operators, assignments, and redirections are refused, and so is a line that the reader is not sure of.
+- **The owner is asked before each call that does more than touch the session** (`Command::effect`). They read `Command::preview`, else the
+  line and its standard input, and answer `No` or `Once`. No mode, `allow` entry, earlier answer, or reviewer settles it. A hook can refuse and
+  not allow. `deny` entries hold as everywhere. Where nobody can answer, it does not run.
+- **It runs only from the model's own line**, and not from a job or a script.
+- **Nothing that plugins add is in it**: no blocks in the prompt, no opening text, no news of changes, and no hooks but the owner's and those of
+  the plugin that has the command.
+- `session.only_command` records it, so a resume keeps it. A fork does not have it. It is not started on another machine, since a Servo there that does not know of it would leave
+  the limit out.
+
+### When a script calls a Servo command
+
 **A Servo command is checked again when it is invoked**, because a script can call one where
 no parser sees it. Each `bash` call, job, and `!` command gets its own token in its
 environment, and the shim sends it back:

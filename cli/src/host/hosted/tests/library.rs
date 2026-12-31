@@ -1,7 +1,7 @@
 use servo_agent_core::SessionStore;
 use servo_agent_sdk::{
-    AttentionKind, Ended, Input, Preview, RunningState, SessionLibrary as _, UsageNews, UsageQuery,
-    WatchFrom,
+    AttentionKind, Ended, Input, NewSession, Preview, RunningState, SessionLibrary as _, UsageNews,
+    UsageQuery, WatchFrom,
 };
 
 use super::*;
@@ -210,7 +210,7 @@ fn a_task_starts_a_session_in_a_folder_with_nobody_there() {
             let sessions = hosted(&root);
             let id = sessions
                 .library
-                .start(&folder, "write it")
+                .start(NewSession::default().with_cwd(&folder), "write it")
                 .await
                 .expect("it begins");
             let store = SessionStore::new(root.join("home/.servo"));
@@ -228,7 +228,10 @@ fn a_task_starts_a_session_in_a_folder_with_nobody_there() {
             sessions.library.stop(&id).await.expect("it ends");
 
             let nowhere = root.join("nowhere");
-            let refused = sessions.library.start(&nowhere, "write it").await;
+            let refused = sessions
+                .library
+                .start(NewSession::default().with_cwd(nowhere), "write it")
+                .await;
             refused.expect_err("there is no such folder");
         },
     );

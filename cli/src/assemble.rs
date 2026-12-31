@@ -22,7 +22,8 @@ use servo_agent_core::{
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
     REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResponseFormat, ResumeFindings, Session,
     SessionRefresh, SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError,
-    StoredKey, StoredLog, TuiConfig, recorded_purpose, recorded_read_only, turn_left_open,
+    StoredKey, StoredLog, TuiConfig, recorded_only_command, recorded_purpose, recorded_read_only,
+    turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
@@ -680,6 +681,8 @@ pub(crate) struct First {
     /// Whether it only reads where something can hold it to that, and is as any other
     /// elsewhere.
     pub(crate) read_only_if_held: bool,
+    /// The one command that its model can run.
+    pub(crate) only_command: Option<String>,
     /// The session whose handoff its first message is.
     pub(crate) handed_off_from: Option<SessionId>,
     /// Where it is started. The sessions after it in this process are from there too.
@@ -837,7 +840,15 @@ pub(crate) struct Installed {
 }
 
 impl Installed {
-    pub(crate) fn of(prepared: &app::Prepared) -> Self {
+    pub(crate) fn of(prepared: &app::Prepared, bare: bool) -> Self {
+        let plugins = &prepared.plugins;
+        let (name_sources, opening_texts) = match bare {
+            true => Default::default(),
+            false => (
+                crate::plugins::name_sources(plugins),
+                crate::plugins::opening_texts(plugins),
+            ),
+        };
         Self {
             config: prepared.config.clone(),
             hint: prepared.hint_context(),
@@ -846,8 +857,8 @@ impl Installed {
             linked: prepared.plugins.linked().to_vec(),
             slash_commands: crate::plugins::commands(&prepared.plugins),
             slash_sources: crate::plugins::command_sources(&prepared.plugins),
-            name_sources: crate::plugins::name_sources(&prepared.plugins),
-            opening_texts: crate::plugins::opening_texts(&prepared.plugins),
+            name_sources,
+            opening_texts,
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
@@ -1053,6 +1064,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         automation,
         purpose,
         read_only_if_held,
+        only_command,
         handed_off_from,
         source,
         last_answer,
@@ -1064,6 +1076,11 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         false => purpose,
     };
     let recorded_read_only = recorded_read_only(&log.events);
+    let recorded_only_command = recorded_only_command(&log.events);
+    let only_command = match resuming {
+        true => recorded_only_command.clone(),
+        false => only_command,
+    };
     let begins = run.is_some();
     let mut said = Said {
         limits,
@@ -1189,11 +1206,13 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             read_only: read_only.then(|| read_only_note(!enforced)),
             automation: automation.is_some(),
             purpose: purpose.clone(),
+            only_command: only_command.clone(),
         },
     };
 
     let mut place = Place::default();
     place.read_only = read_only;
+    place.only_command = only_command.as_deref().map(Arc::from);
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
     if let Some(given) = given.or(run_as.as_ref().map(|spec| spec.limits)) {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;
@@ -1337,6 +1356,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     }
     warnings.extend(ready_to_review(&permissions, asks).await?);
     // What the session was started with says it of an agent.
+    if let Some(only) = only_command.filter(|_| recorded_only_command.is_none()) {
+        session.record_only_command(&only);
+    }
     if read_only && resumed.is_none() && !recorded_read_only {
         session.record_read_only();
     }
@@ -1614,7 +1636,9 @@ impl SessionRefresher for CliRefresher {
             read_only: self.read_only,
             offline: Arc::clone(&self.offline),
         })?;
-        let refreshed = Installed::of(&prepared);
+        let refreshed = Installed::of(&prepared, self.role.only_command().is_some());
+        let name_sources = refreshed.name_sources.clone();
+        let opening_texts = refreshed.opening_texts.clone();
         let hosting = self.hosting.clone();
         let installed = Arc::clone(&self.installed);
         let headless = Arc::clone(&self.headless);
@@ -1628,7 +1652,7 @@ impl SessionRefresher for CliRefresher {
         let shared_approval = wired.approval.clone();
         let spend_cap = prepared.plugins.spend_cap();
         let prices = prepared.config.price_table();
-        let mut hooks = prepared.plugins.session_hooks(self.role.held());
+        let mut hooks = self.role.hooks(&prepared, &wired.commands);
         let mut hook_timeouts =
             effective_hook_timeouts(&prepared.plugins, &prepared.config.plugins);
         let run_hooks = self.permissions.hooks.clone();
@@ -1647,7 +1671,7 @@ impl SessionRefresher for CliRefresher {
         }
         let statuses = refreshed.statuses.clone();
         let changes = self.changes.clone();
-        let change_sources = prepared.plugins.change_sources().to_vec();
+        let change_sources = self.role.change_sources(&prepared).to_vec();
         let accounts = self.accounts.clone();
         let spending_sources = prepared.plugins.spending_sources().to_vec();
         let on_commit = Box::new(move || {
@@ -1692,8 +1716,8 @@ impl SessionRefresher for CliRefresher {
             later_commands: wired.later_commands,
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
-            name_sources: crate::plugins::name_sources(&prepared.plugins),
-            opening_texts: crate::plugins::opening_texts(&prepared.plugins),
+            name_sources,
+            opening_texts,
             approval: Some(wired.approval),
             permissions: self
                 .permissions

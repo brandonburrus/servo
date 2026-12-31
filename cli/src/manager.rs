@@ -1387,6 +1387,7 @@ impl Manager {
             unsaved,
             purpose,
             read_only,
+            only_command,
             handed_off_from,
             mut open,
             ..
@@ -1395,6 +1396,7 @@ impl Manager {
         let mut first = first;
         first.purpose = purpose.or(first.purpose);
         first.read_only_if_held |= read_only;
+        first.only_command = only_command.or(first.only_command);
         first.handed_off_from = handed_off_from.or(first.handed_off_from);
         first.source = first.source.or(*self.sessions_source());
         if first.agent.is_some() {

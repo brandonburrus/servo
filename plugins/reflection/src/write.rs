@@ -424,6 +424,31 @@ fn outcome(
     }
 }
 
+/// A note with the line `about`, which code made from what the owner typed.
+pub(crate) fn noted(
+    name: &str,
+    about: &str,
+    why: Option<String>,
+    from: Shown,
+    taken: &mut BTreeSet<String>,
+) -> Result<Outcome, &'static str> {
+    let (about, details) = words(about, "")?;
+    Ok(Outcome {
+        name: free(name, taken).ok_or(NO_WORDS)?,
+        about,
+        details,
+        was: None,
+        removed: false,
+        seen: None,
+        did: Did::Made,
+        why,
+        from,
+        costly: false,
+        everybody: false,
+        stops: None,
+    })
+}
+
 /// A note about two commands, in code's own words.
 fn worded(failed: &str, passed: &str) -> (String, String) {
     let one = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");

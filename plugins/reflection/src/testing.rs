@@ -16,14 +16,15 @@ use servo_agent_sdk::{
     AgentDraft, AgentSources, AgentSourcesHandle, ChildSpec, CommandDoc, ConfigAdmin,
     ConfigApplied, ConfigApply, ConfigChange, ConfigEntry, ContextDraft, ContextSources,
     ContextSourcesHandle, ContextStrategy, Error, EventStream, FileDiff, FrontendServices, Input,
-    KeptMemory, KnownAgent, KnownWorkflow, LineSide, Memories, MemoryBy, MemoryEdit, MemoryHandle,
-    MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelInfo, ModelOffers, ModelPick,
-    ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page,
-    PageAct, PageAnswer, PageContent, PagePart, PageQuestion, PastCommand, PastPart, PastSession,
-    PastSessions, PastTask, PastText, PastWhat, PastWords, PickItem, ProjectContext, ReplyEnd,
-    Result, RuleDraft, SessionCtx, SessionDriver, SessionHandle, SessionId, SessionMemory,
-    SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, StricterRule, SwitchTo, Switched,
-    Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome, WorkOrigin, WorkflowDraft, WorkflowSources,
+    KeptMemory, KnownAgent, KnownServer, KnownTool, KnownWorkflow, LineSide, McpSources,
+    McpSourcesHandle, Memories, MemoryBy, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed,
+    MemoryProblem, MemoryStore, ModelInfo, ModelOffers, ModelPick, ModelRef, NoDraft, NoticeKind,
+    OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page, PageAct, PageAnswer, PageContent,
+    PagePart, PageQuestion, PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText,
+    PastWhat, PastWords, PickItem, ProjectContext, ReplyEnd, Result, RuleDraft, SessionCtx,
+    SessionDriver, SessionHandle, SessionId, SessionMemory, SessionOps, SessionRef,
+    SessionSnapshot, Sessions, Spawned, StricterRule, SwitchTo, Switched, Theme, ThemeAdmin,
+    ThemeList, TurnId, TurnOutcome, WorkOrigin, WorkflowDraft, WorkflowSources,
     WorkflowSourcesHandle,
 };
 
@@ -406,12 +407,31 @@ impl AgentSources for Agents {
     }
 }
 
+/// The MCP servers that a test says there are.
+#[derive(Default)]
+pub(crate) struct Servers(pub(crate) Mutex<Vec<KnownServer>>);
+
+impl McpSources for Servers {
+    fn find(&self) -> Vec<KnownServer> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// `mcp-jira`, whose tools are named with whether each only reads.
+pub(crate) fn jira(tools: &[(&str, bool)]) -> KnownServer {
+    let tools = tools
+        .iter()
+        .map(|(name, reads)| KnownTool::new(*name, *reads));
+    KnownServer::new("jira", "mcp-jira", tools.collect())
+}
+
 pub(crate) struct World {
     pub(crate) home: tempfile::TempDir,
     pub(crate) notes: Arc<Notes>,
     pub(crate) session: Arc<Session>,
     pub(crate) reflection: Arc<Reflection>,
     pub(crate) context: Arc<Files>,
+    pub(crate) servers: Arc<Servers>,
     state: SessionState,
 }
 
@@ -437,6 +457,7 @@ impl World {
         std::fs::create_dir(&project).expect("a folder");
         let context = Arc::new(Files::default());
         let agents = AgentSourcesHandle::of(Arc::new(Agents(project.clone())));
+        let servers = Arc::<Servers>::default();
         let notes = Arc::new(Notes::default());
         let reader = Reader::default();
         *reader.price.lock().unwrap() = Some(1_000);
@@ -456,6 +477,7 @@ impl World {
             context: ContextSourcesHandle::of(context.clone()),
             workflows: WorkflowSourcesHandle::of(Arc::new(Flows)),
             agents,
+            servers: McpSourcesHandle::of(servers.clone()),
             hub: Arc::<Hub>::default(),
         });
         let state = SessionState::new();
@@ -468,6 +490,7 @@ impl World {
             session,
             reflection,
             context,
+            servers,
             state,
         }
     }
@@ -483,6 +506,7 @@ impl World {
             context: self.reflection.context.clone(),
             workflows: self.reflection.workflows.clone(),
             agents: self.reflection.agents.clone(),
+            servers: self.reflection.servers.clone(),
             hub: Arc::clone(&self.reflection.hub),
         })
     }

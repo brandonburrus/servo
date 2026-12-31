@@ -54,6 +54,29 @@ pub enum SwitchTo {
     Stored(StoredSession),
     /// A session that does not exist yet.
     New(NewSession),
+    /// One that does not exist yet and works on a task in the background. The surface goes on
+    /// showing what it shows, and says when that session needs the person.
+    Aside(AsideSession),
+}
+
+/// A session that starts to work with nobody looking at it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AsideSession {
+    pub session: NewSession,
+    /// Its first message.
+    pub task: String,
+}
+
+impl AsideSession {
+    #[must_use]
+    pub fn new(session: NewSession, task: impl Into<String>) -> Self {
+        Self {
+            session,
+            task: task.into(),
+        }
+    }
 }
 
 /// Which stored session a command asks for.
@@ -93,6 +116,11 @@ pub struct NewSession {
     /// Elsewhere it is a session like any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// The one command that its model can run, such as `mcp-jira`. It has no other, no
+    /// program, and nothing that plugins add to a session, and the owner is asked before each
+    /// call that does more than read, whatever their permissions say. A resume keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_command: Option<String>,
     /// The session whose `/handoff` wrote its first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handed_off_from: Option<SessionId>,
@@ -124,6 +152,13 @@ impl NewSession {
     #[must_use]
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
+        self
+    }
+
+    /// The same session, whose model can run `command` and nothing else.
+    #[must_use]
+    pub fn with_only_command(mut self, command: impl Into<String>) -> Self {
+        self.only_command = Some(command.into());
         self
     }
 

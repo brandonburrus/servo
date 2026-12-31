@@ -306,6 +306,14 @@ pub trait Command: Send + Sync {
         CommandEffect::Acts
     }
 
+    /// What the owner reads before this runs in a session that has
+    /// [only this command](crate::NewSession::only_command): everything that it would send or
+    /// change. `None` shows them the line and what it reads from standard input. An error is
+    /// what the model is told in place of a question, about a call that cannot work.
+    async fn preview(&self, _argv: &[String], _stdin: &[u8]) -> Result<Option<CommandPreview>> {
+        Ok(None)
+    }
+
     /// Whether this command, with the arguments after its name, may only be used
     /// from the model's own `bash` line. `None` is a word known only when the line
     /// runs. What it reads from standard input has to be written out there too, in a
@@ -368,6 +376,26 @@ pub trait Command: Send + Sync {
     /// returns `Ok(None)` must not have written anything, or the output doubles.
     async fn help(&self, _invocation: Invocation, _io: CommandIo) -> Result<Option<i32>> {
         Ok(None)
+    }
+}
+
+/// What a command would do, for the owner to decide on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CommandPreview {
+    /// What they are asked, in one line.
+    pub question: String,
+    /// What would happen, a line each.
+    pub about: Vec<String>,
+}
+
+impl CommandPreview {
+    #[must_use]
+    pub fn new(question: impl Into<String>, about: Vec<String>) -> Self {
+        Self {
+            question: question.into(),
+            about,
+        }
     }
 }
 

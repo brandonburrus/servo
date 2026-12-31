@@ -2,16 +2,18 @@
 //!
 //! The names, titles, and descriptions are kept in a file between sessions, so that they can
 //! be suggested before the server has been started. What a prompt or a resource holds is
-//! never kept.
+//! never kept. The names of its tools are kept too, with whether each only reads, so that
+//! another plugin can tell what a server can do without starting it.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use rmcp::RoleClient;
-use rmcp::model::{ErrorCode, Prompt, Resource, ResourceTemplate};
+use rmcp::model::{ErrorCode, Prompt, Resource, ResourceTemplate, Tool};
 use rmcp::service::{Peer, ServiceError};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
@@ -84,6 +86,28 @@ pub(crate) struct Offers {
     pub resources: Vec<ResourceInfo>,
 }
 
+/// A tool of the server, without what it takes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ToolInfo {
+    pub name: String,
+    /// Whether the server says that it only reads.
+    pub read_only: bool,
+}
+
+impl From<&Tool> for ToolInfo {
+    fn from(tool: &Tool) -> Self {
+        let tags = tool.annotations.as_ref();
+        Self {
+            name: tool.name.to_string(),
+            // One that also says it can destroy something is not believed.
+            read_only: tags.is_some_and(|tags| {
+                tags.read_only_hint == Some(true) && tags.destructive_hint != Some(true)
+            }),
+        }
+    }
+}
+
 fn clipped(text: Option<String>) -> String {
     let text = text.unwrap_or_default();
     match text.char_indices().nth(LONGEST) {
@@ -143,6 +167,10 @@ impl From<ResourceTemplate> for ResourceInfo {
 #[derive(Debug, Default)]
 pub(crate) struct Shelf {
     file: Option<PathBuf>,
+    /// Beside it, since the tools are listed at other times.
+    tools_file: Option<PathBuf>,
+    /// The tools that the file has, once this process listed some.
+    tools: Mutex<Option<Vec<ToolInfo>>>,
     /// `None` until the file has been looked for.
     held: RwLock<Option<Arc<Offers>>>,
     /// Set off each time a server has listed them.
@@ -153,13 +181,14 @@ impl Shelf {
     /// The shelf of the server `def` describes, kept in a file of `dir`. The file goes by the
     /// whole definition, so a changed server does not offer what the one before it did.
     pub(crate) fn new(dir: Option<&Path>, def: &ServerDef) -> Self {
-        let file = dir.map(|dir| {
+        let named = |kind: &str| {
             let digest = def.definition_sha256();
             let short: String = digest.as_str().chars().take(16).collect();
-            dir.join(format!("{}-{short}.json", def.name))
-        });
+            dir.map(|dir| dir.join(format!("{}-{short}{kind}.json", def.name)))
+        };
         Self {
-            file,
+            file: named(""),
+            tools_file: named(".tools"),
             ..Self::default()
         }
     }
@@ -180,54 +209,43 @@ impl Shelf {
 
     /// A file that cannot be read is one that is not there: the server lists it all again.
     fn kept(&self) -> Option<Offers> {
-        let file = self.file.as_ref()?;
-        if std::fs::metadata(file).ok()?.len() > LARGEST_FILE {
-            return None;
+        read(self.file.as_deref()?)
+    }
+
+    /// The tools of the server as it last listed them, in this process or an earlier one.
+    /// Empty when it never did.
+    pub(crate) fn tools(&self) -> Vec<ToolInfo> {
+        let tools = self.tools.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = || read(self.tools_file.as_deref()?);
+        tools.clone().or_else(kept).unwrap_or_default()
+    }
+
+    /// The server just listed `tools`.
+    pub(crate) fn put_tools(&self, tools: &[Tool]) {
+        let new: Vec<ToolInfo> = tools.iter().take(MOST).map(Into::into).collect();
+        let mut held = self.tools.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.as_ref() == Some(&new) {
+            return;
         }
-        serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+        if let Some(file) = &self.tools_file
+            && let Err(error) = keep(file, &new)
+        {
+            tracing::warn!(target: "servo_mcp", "could not keep the names of a server's tools: {error}");
+        }
+        *held = Some(new);
     }
 
     fn put(&self, offers: Offers) {
         let known = !self.unknown();
         if !known || *self.offers() != offers {
-            if let Err(error) = self.keep(&offers) {
+            if let Some(file) = &self.file
+                && let Err(error) = keep(file, &offers)
+            {
                 tracing::warn!(target: "servo_mcp", "could not keep what a server offers: {error}");
             }
             *self.held.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(offers));
         }
         self.listed.notify_waiters();
-    }
-
-    /// Written beside the file and moved over it, so another process never reads half of it.
-    fn keep(&self, offers: &Offers) -> std::io::Result<()> {
-        use std::io::Write as _;
-        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
-        let Some(file) = &self.file else {
-            return Ok(());
-        };
-        let dir = file.parent().unwrap_or_else(|| Path::new("."));
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-        let text = serde_json::to_vec(offers)?;
-        // Two sessions of one process may write it at once.
-        static WRITTEN: AtomicU64 = AtomicU64::new(0);
-        let turn = WRITTEN.fetch_add(1, Ordering::Relaxed);
-        let beside = file.with_extension(format!("{}-{turn}.tmp", std::process::id()));
-        // One that a crash left behind holds nothing of use.
-        let _ = std::fs::remove_file(&beside);
-        let written = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&beside)
-            .and_then(|mut out| out.write_all(&text))
-            .and_then(|()| std::fs::rename(&beside, file));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&beside);
-        }
-        written
     }
 
     /// Keep the shelf as the server lists it, for as long as its connection is up.
@@ -256,6 +274,42 @@ impl Shelf {
             Err(_) => Err(format!("it took over {} seconds", LISTING.as_secs())),
         }
     }
+}
+
+fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {
+    if std::fs::metadata(file).ok()?.len() > LARGEST_FILE {
+        return None;
+    }
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
+/// Written beside the file and moved over it, so another process never reads half of it.
+fn keep(file: &Path, what: &impl Serialize) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    let dir = file.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let text = serde_json::to_vec(what)?;
+    // Two sessions of one process may write it at once.
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
+    let turn = WRITTEN.fetch_add(1, Ordering::Relaxed);
+    let beside = file.with_extension(format!("{}-{turn}.tmp", std::process::id()));
+    // One that a crash left behind holds nothing of use.
+    let _ = std::fs::remove_file(&beside);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&beside)
+        .and_then(|mut out| out.write_all(&text))
+        .and_then(|()| std::fs::rename(&beside, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
 }
 
 /// What the server lists, of the kinds it says it has.

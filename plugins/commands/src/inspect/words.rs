@@ -309,6 +309,9 @@ pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
         }),
         EventPayload::ForkUntaken { .. } => Told::new("The last take was reversed"),
         EventPayload::SessionReadOnly {} => Told::new("Read-only from here on"),
+        EventPayload::SessionOnlyCommand { command } => {
+            Told::new(format!("It can run only {}", names.text(command)))
+        }
         EventPayload::ModelChanged {
             provider, model, ..
         } => Told::new(format!(
