@@ -220,6 +220,11 @@ impl Command for ToolCommand {
         self.spec.clone()
     }
 
+    /// What the tool does happens in the developer's program, which may reach anything.
+    fn has_network(&self) -> bool {
+        true
+    }
+
     fn always_asks(&self, argv: &[String]) -> bool {
         // The host answers these two itself, with the help.
         let asks_help = argv.len() == 1 && (argv[0] == "--help" || argv[0] == "-h")

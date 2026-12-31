@@ -340,7 +340,7 @@ pub(crate) fn tool_help(server: &str, tool: &Tool) -> String {
     out.push_str(&flags::help(&tool.input_schema, |part, text| match part {
         Part::Head => escape_line(text),
         Part::About => one_line(Some(text)),
-        Part::Json => escape_json(text).into_owned(),
+        _ => escape_json(text).into_owned(),
     }));
     out
 }

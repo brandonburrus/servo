@@ -157,6 +157,10 @@ impl Command for Read {
         CommandSpec::new(NAME, SUMMARY, HELP)
     }
 
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn effect(&self, _argv: &[String]) -> CommandEffect {
         CommandEffect::Session
     }

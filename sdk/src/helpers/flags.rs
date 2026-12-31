@@ -38,6 +38,7 @@ impl Misuse {
 
 /// What a flag's value is converted to, most specific first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Kind {
     Boolean,
     Integer,
@@ -81,6 +82,7 @@ impl Kind {
 
 /// A top-level property of the input schema that can be set with a flag.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Flag {
     /// The property name, and the flag is `--<name>`.
     pub name: String,
@@ -357,6 +359,7 @@ fn convert(flag: &Flag, text: &str) -> Result<Value, Misuse> {
 
 /// What a text in the [`help`] of a tool is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Part {
     /// A flag with what it takes.
     Head,
