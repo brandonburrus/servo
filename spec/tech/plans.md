@@ -42,7 +42,7 @@ A plan ends in one of three ways:
 | Answer | What happens |
 |---|---|
 | **Approve**, or **Approve with notes** when the owner wrote some | Plan mode ends, the tasks are kept, and the model starts on them. Where the notes differ from the plan, it follows the notes, and adds and drops tasks to match. The plan isn't shown again |
-| **Send back**, which needs notes | Plan mode goes on, and the model works on the plan |
+| **Send back with notes** | Plan mode goes on, and the model works on the plan |
 | **Cancel** | Plan mode ends. The model hears of it with the owner's next message, and starts nothing |
 
 - **There is no plain "reject".** The model would not know what to do next.
@@ -304,7 +304,7 @@ The owner asked for it on the whole screen, because a plan can be long.
 - **Pictures are embedded where the plan has them**, and have a tab, where the terminal [shows images](terminal-attachments.md). Elsewhere the plan has the name as a link, and the tab has the name and the size, and `Ctrl+O` opens the picture in the owner's viewer. That copy is a file of Servo's, and nothing but a picture is opened so.
 - **A notes box is always there**, under the plan and in each tab, because the owner wants to write things down while they read. What they type goes into it, and the arrow keys still scroll. `Shift+Enter` makes a new line, as in the prompt, and the hints always name it.
 - **The notes are kept** when the tab changes, after `Esc`, after a resume, and when the model proposes the plan again before it is answered. They go to the model with an approval or when the plan is sent back, and not with a cancel.
-- **`Enter` opens the three answers** in a box over the notes, so that no single key approves. A click only marks one. `Send back` without notes goes to the notes box and asks what to change.
+- **`Enter` turns the notes box into the answer**: `Approve` or `Approve with notes`, `Send back with notes`, and `Cancel the plan`, with the notes below them. The owner asked for one box and not two. It takes a second key to approve, so no single one does. A click only marks one. `Send back with notes` without any goes to the notes box and asks what to change.
 - **`Esc` closes it and the plan waits**, with a line above the field. `Ctrl+Y` opens it again.
 - **It doesn't open over a draft** or another question, and takes no key in its first moment.
 
@@ -353,7 +353,7 @@ Proposed here, and open:
 1. **A new crate**, `servo-agent-plugin-plan`, which needs their approval. The other way is core, where it can't be removed.
 2. **Outside git the whole folder is held** where the sandbox runs, and not only by instruction as they first asked.
 3. **An ignored folder is writable and a single ignored file isn't.**
-4. `Approve`, `Send back`, and `Cancel` with no plain reject, the frozen copy, one reminder that doesn't block, Markdown and images first, and no tasks without a plan.
+4. `Approve`, `Send back with notes`, and `Cancel` with no plain reject, the frozen copy, one reminder that doesn't block, Markdown and images first, and no tasks without a plan.
 5. **What a cancel means**: before there is a plan the model goes on without one, and after one was proposed it starts nothing.
 6. **What the lines and the frame mean.** The owner gave a picture of Copilot's tasks, and that a frame means `any order` was read from it.
 7. **The texts** for the model, which are in the mock.
@@ -367,7 +367,7 @@ Proposed here, and open:
 | Who starts | Each value of the setting; an agent, `servo run` with and without `--detach`, an automation in a session of its own and in one that is in plan mode; an open goal; `ask` with a no |
 | Switching | In the middle of a turn; a job and an agent that run already, and `agent send` to that agent; an agent started in plan mode, after the approval; the owner's `!` line; `/reload`, a crash, a resume, and a fork in plan mode; the plugin turned off in between; the system prompt and the command list are the same bytes before and after |
 | Proposing | No title, no tasks, 101 tasks, four levels, a colon in a task, a long one; `any order` at the top, in another one, empty, and with one task; no `plan.md`; a link out of the plan's folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
-| Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `/plan cancel` before and after a plan, idle and in the middle of a turn; the model asks to leave, with each answer, twice, and then proposes a plan; a held `Enter`; a draft in the field; notes with each answer, over several tabs, after `Esc`, a resume, and a plan proposed again; `Send back` without notes |
+| Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `/plan cancel` before and after a plan, idle and in the middle of a turn; the model asks to leave, with each answer, twice, and then proposes a plan; a held `Enter`; a draft in the field; notes with each answer, over several tabs, after `Esc`, a resume, and a plan proposed again; `Send back with notes` without any |
 | The review | A plan of 2,000 lines; each tab with its place kept; a terminal with and without images; a picture that can't be read; a `mermaid` block that is drawn, and one that can't be; a narrow terminal with 20 files; a link to a file that isn't part of it |
 | Tasks | Each mark, an unknown number, several numbers; a mark on one with tasks below; one added below a task that was done; all done; a compaction; each reminder and each reason for none; a second plan |
 | Plan folders | 1, then 2 after an approval, a cancel, and a resume; the same after a plan is sent back; a folder that was removed; a fork |
