@@ -3278,6 +3278,19 @@ impl App {
         (input, mentions)
     }
 
+    /// What the session that a handoff opens is sent first, for the message as the person left
+    /// it. A skill that it names stays a word: nothing has loaded it there.
+    pub(crate) fn wire_handoff(&self, draft: &Draft) -> (servo_agent_sdk::Input, Vec<Mention>) {
+        let words = draft.words();
+        let mut expand = self.names(draft);
+        expand.retain(|name| !words[name.clone()].starts_with('/'));
+        let mentions = mention::mentions(draft, &expand);
+        let input = servo_agent_sdk::Input::new(words)
+            .with_expand(expand)
+            .with_attachments(draft.attachments());
+        (input, mentions)
+    }
+
     /// What of `line`, the one read last, keys or a recording wrote.
     pub(crate) fn keyed(&self, line: &str) -> Vec<Range<usize>> {
         self.typed(line).draft.keyed_words()

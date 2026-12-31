@@ -36,6 +36,7 @@ fn type_names_are_dotted() {
     let payload = CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_1"),
         content: vec![ContentPart::Text {
             text: "hello".to_owned(),
@@ -236,6 +237,7 @@ fn a_steered_user_message_says_so_and_round_trips() {
     let payload = CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_2"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),

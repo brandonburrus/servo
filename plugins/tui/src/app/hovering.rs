@@ -83,6 +83,7 @@ impl App {
         let front = self.front();
         let covered = match front {
             Front::Diff | Front::Cost | Front::Usage | Front::Agents | Front::Sessions => true,
+            Front::Modal if self.handing_off().is_some_and(|it| !it.lists()) => false,
             Front::Modal => !matches!(self.shown(), Some(Shown::List { .. } | Shown::Ask { .. })),
             _ => false,
         };

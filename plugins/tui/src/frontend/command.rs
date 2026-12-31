@@ -329,6 +329,10 @@ impl Attended<'_> {
         }
         // A command can want back what a session put away holds until it is closed: its log,
         // or the worktree it works in.
+        let handoff = (name == commands::HANDOFF).then(|| {
+            let keyed = self.shared.app().keyed(&line);
+            (line.clone(), keyed)
+        });
         let closed = (!commands::leaves(&line)).then(|| self.monitor.calls.all_closed());
         let cancellable = command.cancellable();
         let (stop, stopped) = oneshot::channel();
@@ -346,7 +350,13 @@ impl Attended<'_> {
             shared.take_warned();
             let running = seen::watch(seen::acting_on(
                 Arc::clone(&session),
-                caught(&name, command.run(&args, &*shared, session)),
+                caught(&name, async {
+                    match &handoff {
+                        // Its screen is the surface's own, as that of the keybindings is.
+                        Some((line, keyed)) => shared.hand_off(line, keyed, &session).await,
+                        None => command.run(&args, &*shared, session).await,
+                    }
+                }),
             ));
             let ran = match cancellable {
                 true => race(running, unless_opening(&shared, stopped)).await,
@@ -561,6 +571,7 @@ impl Attended<'_> {
                     self.shared.take_submitted_line();
                     self.shared.take_dictate();
                     self.shared.take_fill();
+                    self.shared.take_handed();
                 }
                 if failed {
                     // The command's own, to go with the lines to the session it opened.
@@ -602,6 +613,8 @@ impl Attended<'_> {
             self.shared.app().waiting.sends_a_turn();
             Outgoing::Turns { turns, line }
         });
+        let handed = self.shared.take_handed().filter(|_| opened.is_some());
+        let outgoing = outgoing.or_else(|| handed.map(Outgoing::Prompt));
         if let Some(next) = opened {
             return self.open(next, None, outgoing);
         }

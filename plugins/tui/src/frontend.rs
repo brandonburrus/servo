@@ -766,6 +766,11 @@ impl Attended<'_> {
             .map(|(name, args)| (name.to_owned(), args.to_owned()));
         let line = typed.as_ref().map(|(name, args)| (&**name, &**args));
         self.offers.follow(line, |name, args| {
+            if name == crate::commands::HANDOFF {
+                // Who there is, is for the commands that start them to say.
+                let rows = self.shared.handoff_rows(args);
+                return Some(std::future::ready(rows).boxed());
+            }
             let command = self.shared.find(name)?;
             Some(crate::offers::ask(
                 command,

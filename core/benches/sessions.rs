@@ -46,6 +46,7 @@ fn created(id: &SessionId) -> Event {
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         },
@@ -63,6 +64,7 @@ fn said(seq: u64, text: &str) -> Event {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),

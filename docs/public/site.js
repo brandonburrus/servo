@@ -89,6 +89,28 @@ function initPage() {
     setLoading(link.parentElement, !poster.complete);
   }
 
+  /* iPhones on iOS 27 refuse a video that has an English <track> when it starts to load, with
+     MEDIA_ERR_SRC_NOT_SUPPORTED. So its captions join once its metadata is there, and leave
+     before it gets another source. */
+  function addCaptions(player) {
+    const captions = document.createElement('track');
+    captions.kind = 'captions';
+    captions.srclang = 'en';
+    captions.label = 'English';
+    captions.src = player.dataset.captions;
+    player.append(captions);
+    if (player.dataset.captionsMode) captions.track.mode = player.dataset.captionsMode;
+  }
+
+  function setSource(player, source) {
+    const captions = player.querySelector('track');
+    if (captions) {
+      player.dataset.captionsMode = captions.track.mode;
+      captions.remove();
+    }
+    player.src = source;
+  }
+
   /* Both editions of a video are cut alike, so a theme change goes on at the same moment. */
   function matchVideo(player, theme) {
     const source = player.dataset[theme];
@@ -96,7 +118,7 @@ function initPage() {
     const { currentTime, paused, ended, playbackRate } = player;
     player.removeAttribute('poster');
     setLoading(player.parentElement, true);
-    player.src = source;
+    setSource(player, source);
     player.addEventListener(
       'loadedmetadata',
       () => {
@@ -132,13 +154,9 @@ function initPage() {
         player.dataset.light = link.dataset.light;
         player.dataset.dark = link.dataset.dark;
         player.setAttribute('aria-label', link.dataset.title);
-        const captions = document.createElement('track');
-        captions.kind = 'captions';
-        captions.srclang = 'en';
-        captions.label = 'English';
-        captions.src = link.dataset.captions;
-        player.append(captions);
-        player.src = link.dataset[currentTheme()];
+        player.dataset.captions = link.dataset.captions;
+        player.addEventListener('loadedmetadata', () => addCaptions(player), { signal });
+        setSource(player, link.dataset[currentTheme()]);
         player.poster = link.querySelector(`.doc-video-poster--${currentTheme()}`).src;
         const frame = link.parentElement;
         const note = frame.parentElement.querySelector('.doc-video-note');

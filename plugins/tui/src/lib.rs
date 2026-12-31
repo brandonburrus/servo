@@ -37,6 +37,7 @@ mod flash;
 mod flow;
 mod form;
 mod frontend;
+mod handoff;
 mod held;
 mod help;
 mod highlight;

@@ -22,6 +22,7 @@ mod actions;
 mod command;
 mod cut_off;
 mod desk;
+mod handoff;
 mod host;
 mod late;
 mod moved;

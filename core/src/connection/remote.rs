@@ -18,10 +18,11 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::PressWidget;
 use servo_agent_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckGlob, CheckPermissions, ClientKind, Complete,
-    Data, DeliveryKind, DropQueued, History, Interrupt, Leave, Moved, Open, OutputPart, Phase,
-    Place, Present, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData,
-    ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RetryTurn,
-    RunShell, SendInput, SendUnsent, Set, SetBudget, Settled, State, SteerInput, Stop, TakeQueued,
+    Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave, Moved,
+    Open, OutputPart, Phase, Place, Present, ReadBlob, ReadChangeViews, ReadChanges,
+    ReadContextUse, ReadData, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
+    ReadSpendingTotals, Reload, RetryTurn, RunShell, SendInput, SendUnsent, Set, SetBudget,
+    Settled, State, SteerInput, Stop, StopHandoff, TakeQueued, WriteHandoff,
 };
 use servo_agent_sdk::protocol::{AssistantBlock, ShownWidget, WidgetAnswer};
 use servo_agent_sdk::{
@@ -779,6 +780,24 @@ impl SessionOps for RemoteSession {
     }
 }
 
+/// A handoff that the host is writing. Whoever stops waiting for it wants it stopped, which
+/// the host cannot see.
+struct Writing<'a> {
+    client: &'a Client,
+    over: bool,
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        if !self.over {
+            // Nobody waits for the answer, and a host that cannot be told is gone.
+            let _ = self
+                .client
+                .begin(StopHandoff::new(), lane_of::<StopHandoff>());
+        }
+    }
+}
+
 #[async_trait]
 impl SessionDriver for RemoteSession {
     async fn ask(&self, task: &str) -> Result<String> {
@@ -1049,6 +1068,16 @@ impl SessionDriver for RemoteSession {
             now_model,
             api.unwrap_or_default(),
         ))
+    }
+
+    async fn handoff(&self, next: &str, to: &HandoffTo) -> Result<HandoffDraft> {
+        let mut writing = Writing {
+            client: &self.client,
+            over: false,
+        };
+        let draft = self.call(WriteHandoff::new(next, to.clone())).await;
+        writing.over = true;
+        draft
     }
 
     async fn models(&self, refresh: bool) -> Result<ModelOffers> {

@@ -4114,6 +4114,17 @@
               ],
               "description": "The session and turn this one was copied from, when it is a fork.\nAbsent for a session started from nothing."
             },
+            "handed_off_from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The session whose `/handoff` wrote the first message of this one, for the owner\nto edit. Nothing else of that session is here. A fork of this one has none."
+            },
             "model": {
               "type": "string"
             },
@@ -4598,6 +4609,10 @@
                 "$ref": "#/$defs/ContentPart"
               },
               "type": "array"
+            },
+            "drafted": {
+              "description": "Whether the content began as a handoff that a model wrote and the owner sent.\n`typed` is then what they asked for with it, which can be nothing, and only that\ncounts as their word.",
+              "type": "boolean"
             },
             "keyed": {
               "description": "Which bytes of `typed`, or of the text when that is absent, came from the owner's\nkeyboard or from Servo's own voice input. Absent for a message of a program and in\na log from before this was kept, and then nothing says that the words are theirs.",
@@ -15933,6 +15948,17 @@
           ],
           "description": "Set for a session copied from another one at a finished turn."
         },
+        "handed_off_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose `/handoff` wrote the first message of this one."
+        },
         "id": {
           "$ref": "#/$defs/SessionId"
         },
@@ -16474,6 +16500,17 @@
               "type": "null"
             }
           ]
+        },
+        "handed_off_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose `session.handoff` wrote its first message."
         },
         "mode": {
           "anyOf": [

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use servo_agent_sdk::{
     AgentState, Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource,
     BrowserView, EventPayload, InspectedStep, Inspection, ModelNames, PagePart, PriceTable,
-    PromptReport, Role, SentRequests, SessionId, Sheet, StepKind,
+    PromptReport, Role, SentRequests, SessionId, SessionMeta, Sheet, StepKind,
 };
 
 use super::beside::{blocked, calls};
@@ -81,6 +81,34 @@ pub(super) struct Log {
     pub(super) spans: Vec<Span>,
 }
 
+/// The sessions on either side of a handoff, by title.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Handoffs {
+    /// The one that wrote the first message of this one.
+    pub(super) from: Option<String>,
+    /// Those that began with a message that this one wrote, the first one first.
+    pub(super) to: Vec<String>,
+}
+
+impl Handoffs {
+    /// Those of `id` among `all`.
+    pub(super) fn of(id: &SessionId, all: &[SessionMeta]) -> Self {
+        let called = |meta: &SessionMeta| {
+            let title = meta.title.clone().filter(|title| !title.is_empty());
+            title.unwrap_or_else(|| meta.id.to_string())
+        };
+        let find = |id: &SessionId| all.iter().find(|meta| meta.id == *id);
+        let from = find(id).and_then(|meta| meta.handed_off_from.as_ref());
+        let went = |meta: &&SessionMeta| meta.handed_off_from.as_ref() == Some(id);
+        let mut to: Vec<&SessionMeta> = all.iter().filter(went).collect();
+        to.sort_by_key(|meta| &meta.created_at);
+        Self {
+            from: from.and_then(find).map(called),
+            to: to.into_iter().map(called).collect(),
+        }
+    }
+}
+
 /// Everything the page can show.
 pub(super) struct Book {
     pub(super) logs: Vec<Log>,
@@ -100,6 +128,8 @@ pub(super) struct Book {
     pub(super) names: ModelNames,
     /// Whether a command that was let through says by whom.
     says_who: bool,
+    /// Whom the session was handed off to and from.
+    pub(super) handoffs: Handoffs,
 }
 
 impl Book {
@@ -190,12 +220,19 @@ impl Book {
             said: OnceLock::new(),
             names: ModelNames::default(),
             says_who: false,
+            handoffs: Handoffs::default(),
         }
     }
 
     /// Say of each command who let it run.
     pub(super) fn with_who(mut self) -> Self {
         self.says_who = true;
+        self
+    }
+
+    /// Name the sessions that the work came from and went on in.
+    pub(super) fn with_handoffs(mut self, handoffs: Handoffs) -> Self {
+        self.handoffs = handoffs;
         self
     }
 

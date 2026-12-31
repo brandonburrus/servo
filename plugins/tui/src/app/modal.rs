@@ -18,6 +18,7 @@ use crate::browser::{Ask, Browser, Got};
 use crate::clicks::Clicked;
 use crate::fill::{self, Fill};
 use crate::form::{Answer, Form};
+use crate::handoff;
 use crate::help;
 use crate::history::Walk;
 use crate::input::{Draft, Input};
@@ -56,6 +57,12 @@ pub(crate) enum Shown {
     Ask {
         aside: Box<Aside>,
         heard: oneshot::Sender<String>,
+    },
+    /// The message that `/handoff` wrote is in the field, as an answer would be.
+    Handoff {
+        screen: Box<handoff::Screen>,
+        /// The screen as the person left it, with what they send.
+        heard: oneshot::Sender<(Box<handoff::Screen>, Draft)>,
     },
     Page {
         /// What the command that has it up calls it.
@@ -154,11 +161,26 @@ impl Shown {
         matches!(self, Self::Page { .. })
     }
 
+    /// The line of the person's that waits while this has their field.
+    pub(super) fn aside(&mut self) -> Option<&mut Aside> {
+        match self {
+            Self::Ask { aside, .. } => Some(aside),
+            Self::Handoff { screen, .. } => Some(&mut screen.aside),
+            _ => None,
+        }
+    }
+
+    /// Whether the field is lent to it.
+    pub(crate) fn has_the_field(&self) -> bool {
+        matches!(self, Self::Ask { .. } | Self::Handoff { .. })
+    }
+
     /// Whether nothing waits for it any more, the command that put it up being gone.
     fn abandoned(&self) -> bool {
         match self {
             Self::List { heard, .. } => heard.is_closed(),
             Self::Ask { heard, .. } => heard.is_closed(),
+            Self::Handoff { heard, .. } => heard.is_closed(),
             Self::Page { heard, .. } => heard.is_closed(),
             Self::Keybinds { heard, .. } | Self::Help { heard, .. } => heard.is_closed(),
             Self::Models { heard, .. } => heard.is_closed(),
@@ -184,9 +206,19 @@ impl App {
                 None
             }
         };
-        if let Shown::Ask { aside, .. } = &mut shown {
+        let written = match &mut shown {
+            Shown::Handoff { screen, .. } => Some(screen.take_draft()),
+            _ => None,
+        };
+        if let Some(aside) = shown.aside() {
             self.trade_field(aside);
             self.edit_with(self.hands.clone());
+        }
+        if let Some(written) = written {
+            self.input.restore(written);
+            self.input.start_over();
+            // It is there to be read, from its first word.
+            self.input.goes_to(0);
         }
         if let (Shown::Page { pager, .. }, Some(under)) = (&mut shown, &under)
             && let Shown::Page { pager: below, .. } = &under.shown
@@ -205,7 +237,7 @@ impl App {
     fn close_modal(&mut self) -> Option<Shown> {
         let up = self.modal.take()?;
         let mut shown = up.shown;
-        if let Shown::Ask { aside, .. } = &mut shown {
+        if let Some(aside) = shown.aside() {
             self.trade_field(aside);
             self.input.start_over();
         }
@@ -268,6 +300,14 @@ impl App {
         self.modal.as_ref().map(|up| &up.shown)
     }
 
+    /// The message that is handed off, while it is up.
+    pub(crate) fn handing_off(&self) -> Option<&handoff::Screen> {
+        match self.shown()? {
+            Shown::Handoff { screen, .. } => Some(screen),
+            _ => None,
+        }
+    }
+
     /// Whether a key read now was typed with the modal on screen, when one is up.
     pub(super) fn modal_seen(&self) -> Option<bool> {
         self.modal.as_ref().map(|up| {
@@ -294,10 +334,7 @@ impl App {
     /// what comes back to a line that an ask took the field from.
     pub(crate) fn beneath_modal<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
         let mut up = self.modal.take();
-        let mut aside = up.as_mut().and_then(|up| match &mut up.shown {
-            Shown::Ask { aside, .. } => Some(aside),
-            _ => None,
-        });
+        let mut aside = up.as_mut().and_then(|up| up.shown.aside());
         if let Some(aside) = &mut aside {
             self.trade_field(aside);
         }
@@ -323,6 +360,7 @@ impl App {
             Some(Shown::List { picker, .. }) => picker.resize(height),
             Some(Shown::Keybinds { editor, .. }) => editor.resize(height),
             Some(Shown::Models { screen, .. }) => screen.resize(height),
+            Some(Shown::Handoff { screen, .. }) => screen.resize(height),
             Some(
                 Shown::Ask { .. }
                 | Shown::Page { .. }
@@ -374,6 +412,7 @@ impl App {
                 None => {}
             },
             Shown::Ask { .. } => self.ask_key(keymap, key),
+            Shown::Handoff { .. } => self.handoff_key(keymap, key),
             Shown::Page { pager, heard, .. } => {
                 let control = pager.key(keymap, *key);
                 if pass(heard, pager, control) {
@@ -657,6 +696,7 @@ impl App {
                 *typing = false;
                 screen.click(x, y)
             }
+            Shown::Handoff { screen, .. } => screen.click(x, y),
             Shown::Form { form, typing, .. } if settled || !*typing => {
                 *typing = false;
                 form.click(x, y)
@@ -726,9 +766,68 @@ impl App {
         }
     }
 
+    /// The message is edited as a prompt is, but for what leads out of it: earlier prompts
+    /// and the conversation have no place on this screen.
+    fn handoff_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
+        // A list that finishes a name in the message takes its keys first.
+        let listing = self.list().is_some();
+        let Some(Modal {
+            shown: Shown::Handoff { screen, .. },
+            standing,
+            ..
+        }) = &mut self.modal
+        else {
+            return;
+        };
+        let settled = standing.settled();
+        if screen.lists() {
+            screen.key(key);
+            return;
+        }
+        if key.code == KeyCode::Tab && key.modifiers.is_empty() && !listing {
+            if settled {
+                screen.open_list();
+            }
+            return;
+        }
+        let Some(key) = &self.vim_key(keymap, key, Field::Ask) else {
+            return;
+        };
+        match keymap.focus(key) {
+            Some(KeyAction::Interrupt) => {
+                self.close_modal();
+            }
+            Some(KeyAction::Cancel) if !listing => {
+                self.close_modal();
+            }
+            action if submits(action, key) => {
+                if listing && keymap.completion(key) == Some(KeyAction::Complete) {
+                    self.complete();
+                } else if settled && !self.input.text().trim().is_empty() {
+                    let draft = self.input.draft();
+                    if let Some(Shown::Handoff { screen, heard }) = self.close_modal() {
+                        let _ = heard.send((screen, draft));
+                    }
+                }
+            }
+            Some(KeyAction::SubmitAlternate | KeyAction::Browse | KeyAction::SearchPrompts) => {}
+            Some(KeyAction::CursorUp) if !listing && self.input.on_first_line() => {
+                self.input.line_start();
+            }
+            Some(KeyAction::CursorDown) if !listing && self.input.on_last_line() => {
+                self.input.line_end();
+            }
+            _ => {
+                self.route(keymap, key);
+            }
+        }
+    }
+
     pub(super) fn modal_paste(&mut self, text: &str) {
         match self.modal.as_mut().map(|up| &mut up.shown) {
             Some(Shown::Ask { .. }) => self.input.paste(text),
+            Some(Shown::Handoff { screen, .. }) if screen.lists() => screen.paste(text),
+            Some(Shown::Handoff { .. }) => self.input.paste(text),
             Some(Shown::List { picker, .. }) if picker.typing => self.input.paste(text),
             Some(Shown::Keybinds { typing: true, .. } | Shown::Help { typing: true, .. }) => {
                 self.input.paste(text);
@@ -771,6 +870,11 @@ impl App {
         let down = notch(event)?;
         match self.modal.as_mut().map(|up| &mut up.shown)? {
             Shown::Ask { .. } => None,
+            Shown::Handoff { screen, .. } if screen.lists() => {
+                screen.wheel(down);
+                Some(true)
+            }
+            Shown::Handoff { .. } => None,
             Shown::List { picker, .. } => {
                 // Under a line being written it takes the arrows and nothing else.
                 let moves = !picker.typing && picker.has_row(down);

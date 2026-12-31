@@ -254,6 +254,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         keybinds: None,
         help: None,
         models: None,
+        handoff: None,
         form: None,
         inputs: None,
         workflow: None,

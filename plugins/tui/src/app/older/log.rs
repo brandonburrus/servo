@@ -94,6 +94,7 @@ impl Log {
         self.add(CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(format!("m{}", self.events.len())),
             content: vec![ContentPart::Text {
                 text: words.to_owned(),

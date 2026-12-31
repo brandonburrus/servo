@@ -22,9 +22,11 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use servo_agent_sdk::BackgroundEntryState;
 use servo_agent_sdk::protocol::RunningWorkflow;
-use servo_agent_sdk::protocol::connection::{OUTPUT_PART_MOST, OutputPart};
+use servo_agent_sdk::protocol::connection::{
+    HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart,
+};
 use servo_agent_sdk::{
-    Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BackgroundProcesses,
+    Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BTW_PURPOSE, BackgroundProcesses,
     BackgroundWakeEvent, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
     ConfigApplied, ContentPart, Delivery, EndReason, Error, Event, EventPayload, EventStream,
     FileDiff, HistoryPage, HostedJob, HostedWork, Input, JobPost, LineOutcome, ModelInfo,
@@ -1047,6 +1049,13 @@ impl Driven {
         message.reread(blobs).await
     }
 
+    /// Every event the session has committed.
+    fn said_so_far(&self) -> Vec<Event> {
+        let fanout = self.fanout.as_ref();
+        let fanout = fanout.expect("a forked session has an event fanout");
+        fanout.committed().to_vec()
+    }
+
     /// Ask, keeping how the answer ended: a child's opening turn reports
     /// truncation and interruption differently from a plain complete reply.
     pub(crate) async fn ask_detailed(&self, task: &str) -> Result<Answered> {
@@ -1311,13 +1320,24 @@ impl SessionDriver for Driven {
         if self.idle.ended() {
             return Err(gone(&self.hosted.id()));
         }
-        self.aside.fork(
-            &self
-                .fanout
-                .as_ref()
-                .expect("a forked session has an event fanout")
-                .committed(),
-        )
+        let copy = self.aside.fork(&self.said_so_far(), BTW_PURPOSE)?;
+        Ok(copy.session)
+    }
+
+    async fn handoff(&self, next: &str, to: &HandoffTo) -> Result<HandoffDraft> {
+        reached_itself(&self.hosted.id())?;
+        if self.idle.ended() {
+            return Err(gone(&self.hosted.id()));
+        }
+        if self.hosted.depth() > 0 {
+            return Err(Error::Invalid(
+                "an agent's session cannot be handed off".to_owned(),
+            ));
+        }
+        if self.idle.busy() > 0 {
+            return Err(Error::Busy("a turn is running".to_owned()));
+        }
+        crate::handoff::write(&self.aside, &self.said_so_far(), next, to).await
     }
 
     // The same published cell as the context: what the next request carries is

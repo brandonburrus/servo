@@ -680,6 +680,8 @@ pub(crate) struct First {
     /// Whether it only reads where something can hold it to that, and is as any other
     /// elsewhere.
     pub(crate) read_only_if_held: bool,
+    /// The session whose handoff its first message is.
+    pub(crate) handed_off_from: Option<SessionId>,
     /// Where it is started. The sessions after it in this process are from there too.
     pub(crate) source: Option<SessionSource>,
     /// What the run before it of that automation answered.
@@ -1051,6 +1053,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         automation,
         purpose,
         read_only_if_held,
+        handed_off_from,
         source,
         last_answer,
         item,
@@ -1270,6 +1273,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         depth: 0,
         automation,
         purpose,
+        handed_off_from,
         source,
         approval: Some(approval),
         parent_redaction: None,
