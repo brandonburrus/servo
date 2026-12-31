@@ -5,7 +5,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use nix::fcntl::Flock;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{LOCKS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, Sha256Hex};
@@ -13,7 +12,7 @@ use servo_agent_sdk::{LOCKS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, Sha256Hex};
 use super::contents::{Approvable, Format};
 use super::update::Seen;
 use super::{PackageError, files};
-use crate::durable::{self, LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
+use crate::durable::{self, FileLock, LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
 
 const RECORD_FILE: &str = "packages.json";
 /// The format that this build writes.
@@ -315,7 +314,7 @@ pub(crate) fn change<T>(
     };
     files::private_dir_all(&places.packages()).map_err(unwritable)?;
     let (path, file) = places.lock_file("packages.lock").map_err(unwritable)?;
-    let _lock: Flock<File> = lock_exclusive(file, LOCK_PATIENCE).map_err(|error| {
+    let _lock: FileLock = lock_exclusive(file, LOCK_PATIENCE).map_err(|error| {
         PackageError::new(
             format!("{} could not be locked: {error}", path.display()),
             LOCK_HELD_HINT,

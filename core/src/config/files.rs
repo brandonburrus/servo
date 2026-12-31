@@ -8,13 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use jsonc_parser::{CollectOptions, JsonValue, ParseOptions, parse_to_ast, parse_to_value};
-use nix::fcntl::Flock;
 use serde_json::{Map, Number, Value};
 use servo_agent_sdk::{LOCK_SUFFIX, lock_beside};
 
 use super::error::ConfigError;
 use super::schema;
-use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
+use crate::durable::{FileLock, LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
 
 /// The file name a project uses, at the repository root and in any directory
 /// between it and the working directory.
@@ -583,10 +582,7 @@ fn file_edit(
 ///
 /// The lock file sits beside `target` unless `lock_dir` says otherwise, in which case
 /// it is named for a digest of the target's path.
-pub(super) fn lock_config(
-    target: &Path,
-    lock_dir: Option<&Path>,
-) -> Result<Flock<std::fs::File>, ConfigError> {
+pub(super) fn lock_config(target: &Path, lock_dir: Option<&Path>) -> Result<FileLock, ConfigError> {
     lock_config_within(target, lock_dir, LOCK_PATIENCE)
 }
 
@@ -595,7 +591,7 @@ fn lock_config_within(
     target: &Path,
     lock_dir: Option<&Path>,
     limit: Duration,
-) -> Result<Flock<std::fs::File>, ConfigError> {
+) -> Result<FileLock, ConfigError> {
     let lock_path = match lock_dir {
         Some(dir) => {
             use sha2::{Digest, Sha256};
