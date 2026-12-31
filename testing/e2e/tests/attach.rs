@@ -415,8 +415,8 @@ fn the_model_hears_of_view_image_once_there_is_a_picture() {
 #[test]
 fn a_picture_that_was_dropped_is_not_told_of_after_a_resume() {
     let scratch = scratch();
-    let drops = "for id in $(context usage | grep -oE 'msg_[0-9]+' | sort -u); do \
-                 [ $id = msg_2 ] || context drop $id; done > /dev/null 2>&1; echo dropped";
+    // The call with its output, and the note behind it.
+    let drops = "context drop msg_4; context drop msg_5; context drop msg_6; echo dropped";
     let mock = Mock::start(vec![
         runs("ls shot.png"),
         runs(drops),
