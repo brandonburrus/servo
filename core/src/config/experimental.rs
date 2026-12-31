@@ -26,6 +26,7 @@ pub(super) const ROOT: &str = "experimental";
 /// it out when its feature is released. The published schema leaves these out.
 pub(super) const UNRELEASED: &[&[&str]] = &[
     &["agents", "critic_model"],
+    &["agents", "programs"],
     &["app", "bash_verbosity"],
     &["app", "transcript_verbosity"],
     &["app"],

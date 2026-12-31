@@ -9,9 +9,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use servo_agent_sdk::packages::{Package, Packages};
 use servo_agent_sdk::{
-    AGENT_DEFINITION_PARENTS, Error, HostContext, PluginConfig, Result, SpendLimits, joined,
+    AGENT_DEFINITION_PARENTS, AgentProgram, Error, HostContext, PluginConfig, Result, SpendLimits,
+    joined,
 };
 
+use crate::program::{Program, ProgramSettings, read_settings};
 use crate::{PLUGIN_ID, limits};
 
 /// The directory under each prefix that holds the definitions.
@@ -58,6 +60,39 @@ pub(crate) struct Raw {
     /// Folders of definition files within a project, relative to its root. Replaces the
     /// default list; `[]` turns the scope off.
     project_dirs: Option<Vec<String>>,
+    /// Claude Code (`claude-code`) and Codex (`codex`) as agents: another path, whether to
+    /// leave one out, and variables to hand on to it. Only your own config can set this.
+    #[cfg_attr(feature = "schema", schemars(schema_with = "programs_schema"))]
+    programs: Option<Value>,
+}
+
+#[cfg(feature = "schema")]
+fn programs_schema(_: &mut SchemaGenerator) -> Schema {
+    let program = json_schema!({
+        "type": ["object", "null"],
+        "properties": {
+            "path": {
+                "type": ["string", "null"],
+                "description": "An absolute path to the program, in place of the first on PATH.",
+            },
+            "disabled": {
+                "type": ["boolean", "null"],
+                "default": false,
+                "description": "Leave it out.",
+            },
+            "env": {
+                "type": ["array", "null"],
+                "items": { "type": "string" },
+                "description": "Names of variables to hand on, such as an API key.",
+            },
+        },
+        "additionalProperties": false,
+    });
+    json_schema!({
+        "type": ["object", "null"],
+        "properties": { "claude-code": program, "codex": program },
+        "additionalProperties": false,
+    })
 }
 
 #[cfg(feature = "schema")]
@@ -100,6 +135,8 @@ pub(crate) struct Settings {
     pub(crate) models: BTreeMap<String, String>,
     pub(crate) allow_unenforced_read_only: bool,
     pub(crate) dirs: Dirs,
+    /// What it says of the programs that can be agents.
+    pub(crate) programs: BTreeMap<AgentProgram, ProgramSettings>,
 }
 
 impl Settings {
@@ -149,7 +186,26 @@ impl Settings {
                 }
             },
             dirs: Dirs::resolve(raw.global_dirs, raw.project_dirs, config.host())?,
+            programs: read_settings(raw.programs)?,
         })
+    }
+
+    /// The program `name`, which is at `found` when the settings say nothing else.
+    pub(crate) fn program(&self, name: AgentProgram, found: Option<PathBuf>) -> Result<Program> {
+        let settings = self.programs.get(&name).cloned().unwrap_or_default();
+        let title = name.title();
+        if settings.disabled {
+            return Err(Error::Invalid(format!(
+                "the user turned {title} off, with {PLUGIN_ID}.programs.{name}.disabled"
+            )));
+        }
+        let path = settings.path.clone().or(found).ok_or_else(|| {
+            Error::Invalid(format!("{title} is not installed: it is nowhere on PATH"))
+        })?;
+        // One that the settings name can be gone.
+        std::fs::metadata(&path)
+            .map_err(|error| Error::Invalid(format!("{title} could not be run: {error}")))?;
+        Ok(Program::new(name, path, &settings))
     }
 }
 

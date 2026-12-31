@@ -1004,10 +1004,12 @@ impl Conversation {
                 ..
             } => self.developer_message(content, trigger, steered),
             EventPayload::AgentQueued { id, label, spec } => {
-                if let Some(definition) = spec.definition {
-                    self.working.insert(id.clone(), definition.name);
+                let program = spec.program;
+                let name = program.as_ref().map(|it| it.name.as_str().to_owned());
+                if let Some(name) = name.or(spec.definition.map(|it| it.name)) {
+                    self.working.insert(id.clone(), name);
                 }
-                self.agent(id, Step::Queued { label, at });
+                self.agent(id, Step::Queued { label, program, at });
                 false
             }
             // One whose end is reported already has no answer to come.
@@ -1570,6 +1572,7 @@ impl Conversation {
                 words: words.trim().to_owned(),
                 state: heading.state,
                 took_ms: heading.took_ms,
+                program: heading.program,
                 expanded: false,
             });
         }
@@ -1608,6 +1611,7 @@ impl Conversation {
             words,
             state: None,
             took_ms: None,
+            program: None,
             expanded: false,
         });
         self.reply = None;

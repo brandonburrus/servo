@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Claude Code and Codex as agents
-description: "The planned @claude-code and @codex: how a session hands a task to the owner's own Claude Code or Codex, what Servo can and can't guard there, and how the answer comes back."
+description: "@claude-code and @codex: how a session hands a task to the owner's own Claude Code or Codex, what Servo can and can't guard there, and how the answer comes back."
 tags: [spec, tech, agents, plugins]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -9,8 +9,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Claude Code and Codex as agents
 
-**Status**: The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#agents) on 2026-12-30. Nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F223`) · **Decision**: [ADR-0167](../adr/0167-an-agent-can-be-another-program.md) (proposed) · **Builds on**: [Subagents](subagents.md)
+**Status**: The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#agents) on 2026-12-30. Built. Still open: OpenAI's terms, and a trial of the real Codex on the owner's plan · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F223`) · **Decision**: [ADR-0167](../adr/0167-an-agent-can-be-another-program.md) · **Builds on**: [Subagents](subagents.md)
 
 An owner who pays for a Claude or ChatGPT plan can use it only in the tools of that company. Here Servo hands a task to the Claude Code or Codex that they installed, as it does to any other agent, and the plan
 pays for it. It also gives a second opinion from a tool that works differently.
@@ -36,7 +36,7 @@ The first start in a project asks the owner, whoever started it. The model can't
 - **The choices** are a worktree of its own, which comes first, this folder, and no. The answer is kept for the project, for each of the two, in Servo's own state and not in a file of the project.
 - **Refused** in a project that isn't trusted, where nobody can answer and the owner hasn't said yes yet, and always in a run that must have [no network](automations.md), whatever was answered before.
 - **After the yes, a start is still a command that acts.** Only the model's own line can start or message one (`Command::model_only`), so a script that runs in the sandbox can't. `manual` asks each time, and `auto` reviews the task as it
-  reviews a command. [Today](auto-permissions.md) `auto` reviews neither `agent start` nor `agent send`, because every command of an agent is checked. That isn't so here, and the line changes with this.
+  reviews a command, unlike [the start of a session](auto-permissions.md), whose every command is checked.
 - The model reads about the two only in projects where the owner said yes.
 
 ## How it runs
@@ -51,10 +51,13 @@ Servo starts the program itself, as the owner installed it. Nothing is downloade
 | A message while it works | Another line of input | `turn/steer` |
 | Going on later | `--resume <id>` | `thread/resume` |
 
+Neither is shown, offered, or told to the model unless its program is there. Where agents are listed, in `/help`, `/agents`, and `/handoff`, the programs stand last under `External Agents`, each name in its own color. In the `@` list they come after the files.
+
 - **It keeps the owner's settings of it**, its permission mode included. Servo passes no option that loosens them, and never `--dangerously-skip-permissions` or its like.
 - **It gets no settings from the project.** A `claude -p` run [uses](https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder) a project's hooks, `env` block, helper commands, and MCP servers even in a folder it was never told to trust, and
   Servo's own model can write some of those files. `--setting-sources user` leaves them out, and a project's `CLAUDE.md` with them, so the task names the project's context files for it to read. Codex reads a project's `.codex/config.toml` once
-  the owner trusted that folder there. `S1054` finds the option that leaves it out. Without one, Codex is refused in a project that has such a file.
+  the owner trusted that folder there, and such a file can turn its questions off. Servo passes `-c projects={"<folder>"={trust_level="untrusted"}}` for each folder of the project, and then asks `config/read` which files count. If one of the project's
+  still does, the agent fails before it is told anything.
 - **What it asks, the owner answers.** The question has its name and folder on it, and waits like [those of other agents](permissions.md#questions-from-agents). There are two answers, once and no. "From now on" belongs in its own
   settings. Servo's `deny` entries and the commands that Servo always refuses are answered with no without asking. That holds only for what it asks about.
 - **What it is given** of the environment: the usual variables of a login, the proxy and certificate ones, `SERVO_BASH`, and a marker of its own under which `servo run` is refused, because such a run would start with none of the session's rules. A key such as `ANTHROPIC_API_KEY` is held back, because
@@ -71,13 +74,13 @@ running the unmodified Claude Code, signed in by the end user. Running `claude` 
 - Servo never signs in for anyone, reads no token, and pays for nobody's use.
 - The product may say in plain text that it runs Claude Code. The name and logo are not part of a name of Servo's.
 
-OpenAI's terms for this were not read, because its pages can't be opened from where this was written. Reading them is part of `S1054`.
+OpenAI's terms for this were not read yet, because its pages can't be opened from where this was written. Reading them is part of `S1054`.
 
 ## What Servo can't promise there
 
 | Servo's promise | With these two |
 |---|---|
-| Commands run in the sandbox | They don't. A program that keeps its own sandbox and sign-in is not expected to work inside Servo's, which `S1054` tries |
+| Commands run in the sandbox | They don't. Claude Code can't save its conversation in a sandbox that can't write the home folder, and the two have sandboxes of their own |
 | The permission rules decide | Only for what the program asks about |
 | A limit stops the work | A plan has no price for a task. Tokens are shown when the program tells them, and no budget counts them. An option that sets a limit for one is refused. `agents.limits` doesn't apply, and the start says so |
 | The network setting holds | It doesn't. The program needs the network, and what it runs has whatever its own settings give |
@@ -87,10 +90,27 @@ OpenAI's terms for this were not read, because its pages can't be opened from wh
 | `--model`, `--effort`, `--fork` | Refused. Its own settings decide, and it starts without the conversation |
 | Secrets are redacted | In what it reports to Servo, as everywhere. Not in what it reads and sends |
 
+## In the terminal
+
+- **The questions** use the forms of [permission questions](permissions.md#questions-from-agents), with the program's name in its color. The second answer opens the field for a reason.
+- **While one works** and the session is idle, the line over the prompt says `Waiting for @claude-code`. What it does now is under `/agents`.
+- **Its result** stands on its own line, `@claude-code completed`, with the time and `Claude plan` in place of a cost. It is never folded with those of other agents.
+- **`/agents`** shows its version, its tokens and plan, that no budget counts it, and the command that opens its conversation.
+
+## How it is built
+
+| Part | Where |
+|---|---|
+| Asking the owner, running the process, its questions, its log | `core/src/agents/program.rs` |
+| The protocol of each, without input or output of its own (`ProgramDriver`) | `plugins/agents/src/program/` |
+| Finding the program, its version and sign-in, its environment | `cli/src/program.rs` |
+
+Claude Code asks through an MCP server that it starts itself. That is `servo __agent-side <socket>`, a hidden command that only passes lines between its input and a socket that the session listens at, which the same user alone can open.
+
 ## Records
 
-- **The parent's log** has the same `agent.queued` and `agent.ended`, with the program, its version, and its own session ID. This is a new field, and an older Servo refuses such a log.
-- **There is no session log.** What the program reported is kept in a file beside the parent's log, through redaction, and `agent transcript` prints it. It has the commands as the program describes them.
+- **The parent's log** has the same `agent.queued` and `agent.ended`, with the program, its version, and its own session ID. An older Servo refuses such a log.
+- **There is no session log.** What the program reported is kept in `agents/<number>.jsonl` in the folder of the parent's session, in the format of a session's log and through redaction, and `agent transcript` prints it. It has the commands as the program describes them.
 - **Opening it directly** is not possible with `servo session resume`. The page in `/agents` names the command that does it, such as `claude --resume <id>`.
 - **Its worktree** follows the [rules of every agent's](subagents.md#worktrees), the turn that asks it to commit included.
 
@@ -102,7 +122,7 @@ OpenAI's terms for this were not read, because its pages can't be opened from wh
 | The version is older than the one Servo was tested with | Refused, with both versions |
 | The plan's limit is reached | The agent is `limited`, with the time the limit ends when the program tells it |
 | It stops, or sends something Servo can't read | The agent is `failed` with its last words. `agent send` continues its session |
-| Servo ends or crashes | Its input closes, and its process group is stopped. After a crash the agent is `interrupted` |
+| Servo ends or crashes | Its input closes, and its process group is stopped, by the next Servo after a crash. The agent is then `interrupted` |
 | It asks and nobody is there | As `session.on_ask_detached` says |
 
 ## Testing
