@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
-    ConfigAdmin, ConfigApply, Error, FrontendServices, OfferedPrice, OpenPage, Page, PageAction, PageAnswer,
-    PageChoice, PageField, PageKey, PagePart, PageQuestion, PermissionMode, PermissionReport,
-    ProviderAdmin, ProviderSetup, Result, ReviewContext, ReviewerChoice, ReviewerChoices, Role,
-    SecretValue, SessionHandle, SetupKey, Sheet,
+    ConfigAdmin, ConfigApply, Error, FrontendServices, OfferedPrice, OpenPage, Page, PageAction,
+    PageAnswer, PageChoice, PageField, PageKey, PagePart, PageQuestion, PermissionMode,
+    PermissionReport, ProviderAdmin, ProviderSetup, Result, ReviewContext, ReviewerChoice,
+    ReviewerChoices, Role, SecretValue, SessionHandle, SetupKey, Sheet,
 };
 
 use super::page::{Part, TITLE, sees};

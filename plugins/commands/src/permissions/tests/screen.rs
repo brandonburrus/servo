@@ -575,7 +575,9 @@ async fn a_rule_is_changed_where_the_owner_wrote_it() {
 async fn a_rule_that_is_saved_says_what_else_the_reload_changed() {
     let ran = after(vec![act("change", "rule run git push "), chose(0)]).await;
     assert!(
-        ran.warned.iter().any(|said| said.contains("sandbox executor")),
+        ran.warned
+            .iter()
+            .any(|said| said.contains("sandbox executor")),
         "{:?}",
         ran.warned
     );
