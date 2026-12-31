@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 
-use servo_agent_sdk::{BlobRef, CallId, ContentPart, Event, EventPayload, Sha256Hex, TurnReason};
+use servo_agent_sdk::{CallId, Event, EventPayload, Sha256Hex, TurnReason};
 
 /// Why a session cannot be forked where it was asked to be.
 #[derive(Debug)]
@@ -213,7 +213,7 @@ pub(crate) fn settled(events: &[Event]) -> usize {
 
 /// The system prompt a request was sent with, by the hash that names its blob.
 ///
-/// A request does not cite it by [`BlobRef`], so [`cited_blobs`] does not find it;
+/// A request does not cite it by `BlobRef`, so [`EventPayload::cited_blobs`] does not find it;
 /// a hook that replaces the prompt makes it a blob the session record does not
 /// name.
 pub(crate) fn cited_prompt(payload: &EventPayload) -> Option<&Sha256Hex> {
@@ -223,109 +223,6 @@ pub(crate) fn cited_prompt(payload: &EventPayload) -> Option<&Sha256Hex> {
             ..
         } => Some(system_prompt_sha256),
         _ => None,
-    }
-}
-
-/// Every blob a record cites, so a fork can hold each one it keeps.
-///
-/// The match is exhaustive on purpose: a new event that cites a blob has to be
-/// added here, or a fork would copy a record whose blob it does not hold.
-pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
-    match payload {
-        EventPayload::SessionCreated {
-            system_prompt_blob, ..
-        }
-        | EventPayload::SessionResumed {
-            system_prompt_blob, ..
-        }
-        | EventPayload::SessionReloaded {
-            system_prompt_blob, ..
-        }
-        | EventPayload::PromptRenewed {
-            system_prompt_blob, ..
-        } => vec![system_prompt_blob],
-        EventPayload::ModelRequest {
-            messages_blob,
-            tools_blob,
-            ..
-        } => messages_blob.iter().chain(tools_blob).collect(),
-        EventPayload::ModelResponse { reply_blob, .. } => reply_blob.iter().collect(),
-        // The files that came with a message or a command's result, which it cites and nothing else
-        // holds. Only these: a file a hook adds to a request lives in that
-        // request's `messages_blob`, which is copied but not opened.
-        EventPayload::UserMessage { content, .. }
-        | EventPayload::OutsideMessage { content, .. }
-        | EventPayload::MessageQueued {
-            attachments: content,
-            ..
-        }
-        | EventPayload::ToolFinished { parts: content, .. } => content
-            .iter()
-            .filter_map(|part| match part {
-                ContentPart::Image { blob, .. }
-                | ContentPart::Document { blob, .. }
-                | ContentPart::Audio { blob, .. } => Some(blob),
-                _ => None,
-            })
-            .collect(),
-        EventPayload::DeveloperMessage { .. }
-        | EventPayload::AgentReport { .. }
-        | EventPayload::HookContext { .. }
-        | EventPayload::AgentDirected { .. }
-        | EventPayload::AgentDirections { .. }
-        | EventPayload::AgentQueued { .. }
-        | EventPayload::AgentEnded { .. }
-        | EventPayload::ModelChanged { .. }
-        | EventPayload::ModelBackupSkipped { .. }
-        | EventPayload::ReasoningChanged { .. }
-        | EventPayload::SessionRenamed { .. }
-        | EventPayload::ForkTaken { .. }
-        | EventPayload::ForkUntaken { .. }
-        | EventPayload::SessionReadOnly {}
-        | EventPayload::SessionOnlyCommand { .. }
-        | EventPayload::TurnStarted { .. }
-        | EventPayload::ThinkingDropped { .. }
-        | EventPayload::ModelRetry { .. }
-        | EventPayload::ModelError { .. }
-        | EventPayload::ModelSideRequest { .. }
-        | EventPayload::ModelUnfinished { .. }
-        | EventPayload::ToolStarted { .. }
-        | EventPayload::ToolVetoed { .. }
-        | EventPayload::ShellStarted { .. }
-        | EventPayload::ShellFinished { .. }
-        | EventPayload::PluginError { .. }
-        | EventPayload::HookCompleted { .. }
-        | EventPayload::SteerRefused { .. }
-        | EventPayload::MessageWithdrawn { .. }
-        | EventPayload::McpElicitationRequested { .. }
-        | EventPayload::McpElicitationResolved { .. }
-        | EventPayload::ChildSpawned { .. }
-        | EventPayload::ContextEdit { .. }
-        | EventPayload::TurnFinished { .. }
-        | EventPayload::CommandReaped { .. }
-        | EventPayload::CommandInvoked { .. }
-        | EventPayload::CommandFinished { .. }
-        | EventPayload::ApprovalRequested { .. }
-        | EventPayload::ApprovalResolved { .. }
-        | EventPayload::PermissionRequested { .. }
-        | EventPayload::PermissionResolved { .. }
-        | EventPayload::PermissionRemembered { .. }
-        | EventPayload::PermissionForgotten { .. }
-        | EventPayload::PermissionModeChanged { .. }
-        | EventPayload::BudgetChanged { .. }
-        | EventPayload::GrantRequested { .. }
-        | EventPayload::GrantResolved { .. }
-        | EventPayload::GrantForgotten { .. }
-        | EventPayload::QuestionRequested { .. }
-        | EventPayload::QuestionResolved { .. }
-        | EventPayload::Warning { .. }
-        | EventPayload::RunResult { .. }
-        | EventPayload::RunStarted { .. }
-        | EventPayload::RunEnded { .. }
-        | EventPayload::PluginEvent { .. }
-        | EventPayload::Unknown { .. } => Vec::new(),
-        EventPayload::Transient(_) => Vec::new(),
-        _ => Vec::new(),
     }
 }
 

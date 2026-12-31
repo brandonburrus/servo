@@ -1344,6 +1344,112 @@ macro_rules! event_payload {
         }
 
         impl EventPayload {
+            /// Every blob this record cites, so a copy of a log can hold each one it keeps.
+            ///
+            /// The match has no `_` arm on purpose: a new event does not compile until it says
+            /// what it cites, or a fork would copy a record whose blob it does not hold.
+            #[must_use]
+            pub fn cited_blobs(&self) -> Vec<&BlobRef> {
+            match self {
+                Self::SessionCreated {
+                    system_prompt_blob, ..
+                }
+                | Self::SessionResumed {
+                    system_prompt_blob, ..
+                }
+                | Self::SessionReloaded {
+                    system_prompt_blob, ..
+                }
+                | Self::PromptRenewed {
+                    system_prompt_blob, ..
+                } => vec![system_prompt_blob],
+                Self::ModelRequest {
+                    messages_blob,
+                    tools_blob,
+                    ..
+                } => messages_blob.iter().chain(tools_blob).collect(),
+                Self::ModelResponse { reply_blob, .. } => reply_blob.iter().collect(),
+                // The files that came with a message or a command's result, which it cites and nothing else
+                // holds. Only these: a file a hook adds to a request lives in that
+                // request's `messages_blob`, which is copied but not opened.
+                Self::UserMessage { content, .. }
+                | Self::OutsideMessage { content, .. }
+                | Self::MessageQueued {
+                    attachments: content,
+                    ..
+                }
+                | Self::ToolFinished { parts: content, .. } => content
+                    .iter()
+                    .filter_map(|part| match part {
+                        ContentPart::Image { blob, .. }
+                        | ContentPart::Document { blob, .. }
+                        | ContentPart::Audio { blob, .. } => Some(blob),
+                        ContentPart::Text { .. } => None,
+                    })
+                    .collect(),
+                Self::DeveloperMessage { .. }
+                | Self::AgentReport { .. }
+                | Self::HookContext { .. }
+                | Self::AgentDirected { .. }
+                | Self::AgentDirections { .. }
+                | Self::AgentQueued { .. }
+                | Self::AgentEnded { .. }
+                | Self::ModelChanged { .. }
+                | Self::ModelBackupSkipped { .. }
+                | Self::ReasoningChanged { .. }
+                | Self::SessionRenamed { .. }
+                | Self::ForkTaken { .. }
+                | Self::ForkUntaken { .. }
+                | Self::SessionReadOnly {}
+                | Self::SessionOnlyCommand { .. }
+                | Self::TurnStarted { .. }
+                | Self::ThinkingDropped { .. }
+                | Self::ModelRetry { .. }
+                | Self::ModelError { .. }
+                | Self::ModelSideRequest { .. }
+                | Self::ModelUnfinished { .. }
+                | Self::ToolStarted { .. }
+                | Self::ToolVetoed { .. }
+                | Self::ShellStarted { .. }
+                | Self::ShellFinished { .. }
+                | Self::PluginError { .. }
+                | Self::HookCompleted { .. }
+                | Self::SteerRefused { .. }
+                | Self::MessageWithdrawn { .. }
+                | Self::McpElicitationRequested { .. }
+                | Self::McpElicitationResolved { .. }
+                | Self::ChildSpawned { .. }
+                | Self::ContextEdit { .. }
+                | Self::TurnFinished { .. }
+                | Self::CommandReaped { .. }
+                | Self::CommandInvoked { .. }
+                | Self::CommandFinished { .. }
+                | Self::ApprovalRequested { .. }
+                | Self::ApprovalResolved { .. }
+                | Self::PermissionRequested { .. }
+                | Self::PermissionResolved { .. }
+                | Self::PermissionRemembered { .. }
+                | Self::PermissionForgotten { .. }
+                | Self::PermissionModeChanged { .. }
+                | Self::BudgetChanged { .. }
+                | Self::GrantRequested { .. }
+                | Self::GrantResolved { .. }
+                | Self::GrantForgotten { .. }
+                | Self::QuestionRequested { .. }
+                | Self::QuestionResolved { .. }
+                | Self::Warning { .. }
+                | Self::RunResult { .. }
+                | Self::RunStarted { .. }
+                | Self::RunEnded { .. }
+                | Self::PluginEvent { .. }
+                | Self::SessionMoved { .. }
+                | Self::Notice { .. }
+                | Self::PermissionReviewed { .. }
+                | Self::Transient(_)
+                | Self::Unknown { .. } => Vec::new(),
+            }
+            }
+
     /// The line that tells a person about a backup model: that the session goes on with
     /// one, or that one was passed over. `None` for every other event.
     ///
