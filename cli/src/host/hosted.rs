@@ -113,6 +113,7 @@ impl Hosted {
             mut notes,
         } = reached?;
         early::end();
+        session.on_unread(self.manager.log_unread(session.id()));
         self.manager.note_opened();
         // One that cannot be marked is only shown as new for longer.
         let _ = self.library.mark_seen(&session.id()).await;

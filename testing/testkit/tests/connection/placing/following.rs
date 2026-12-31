@@ -6,7 +6,7 @@ use servo_agent_sdk::{
 };
 
 use super::super::remote::joined;
-use super::super::scripted::Scripted;
+use super::super::scripted::{Scripted, tell};
 use super::*;
 
 /// Read `events` to their end.
@@ -170,4 +170,41 @@ async fn what_the_host_said_last_is_read_though_it_reads_no_more() {
         left.expect("the host has answered");
         unread.expect_err("the host is gone");
     }
+}
+
+#[tokio::test]
+async fn why_the_host_hung_up_is_why_the_connection_was_lost() {
+    let (mut host, session) = Scripted::join().await;
+    let (stopped, ()) = tokio::join!(session.interrupt(), async {
+        host.asked("interrupt").await;
+        let refusal = serde_json::json!({
+            "jsonrpc": "2.0", "id": null,
+            "error": {"code": -32700, "message": "the line is too long"},
+        });
+        host.say(&[refusal]).await;
+        drop(host);
+    });
+
+    let error = stopped.expect_err("the host is gone");
+    assert!(
+        error.message().contains("the line is too long"),
+        "{}",
+        error.message()
+    );
+}
+
+#[tokio::test]
+async fn what_of_the_host_cannot_be_read_is_written_down_once() {
+    let (mut host, session) = Scripted::join().await;
+    let (log, logged) = std::sync::mpsc::channel();
+    session.on_unread(move |method| log.send(method.to_owned()).expect("it is kept"));
+    let unreadable = tell("state", serde_json::json!({"activity": 5}));
+    host.say(&[unreadable.clone(), unreadable]).await;
+    let (stopped, ()) = tokio::join!(session.interrupt(), async {
+        let call = host.asked("interrupt").await;
+        host.answer(&call, serde_json::json!({})).await;
+    });
+
+    stopped.expect("the host has answered");
+    assert_eq!(logged.try_iter().collect::<Vec<_>>(), ["state"]);
 }

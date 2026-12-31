@@ -517,8 +517,14 @@ impl RemoteSession {
             None if seen.phase() == Some(Phase::Ended) => {
                 Error::Other(format!("{} is no longer running", self.id))
             }
-            None => lost(),
+            None => self.client.lost(),
         }
+    }
+
+    /// Have `log` write down what the host told and this surface could not read, by its
+    /// method.
+    pub fn on_unread(&self, log: impl Fn(&str) + Send + 'static) {
+        self.client.on_unread(log);
     }
 }
 

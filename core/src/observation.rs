@@ -209,6 +209,10 @@ impl<'a> Observation<'a> {
         Self::new("process.panicked", LogLevel::Error, false).log("at", at)
     }
 
+    pub(crate) fn unread(method: &'a str) -> Self {
+        Self::new("connection.unread", LogLevel::Warn, false).log("method", method)
+    }
+
     /// `boundary` is the hook point and plugin, which only the log repeats at
     /// the end of a hook: the span has carried both since it started.
     pub(crate) fn hook_finished(

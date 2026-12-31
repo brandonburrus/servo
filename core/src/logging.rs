@@ -488,6 +488,11 @@ impl LocalLogHandle {
         self.emit(session, &Observation::panicked(at));
     }
 
+    /// Write that the host of `session` told a `method` that this surface could not read.
+    pub fn unread(&self, session: &SessionId, method: &str) {
+        self.emit(session, &Observation::unread(method));
+    }
+
     fn emit(&self, session: &SessionId, observed: &Observation<'_>) {
         if self.level == LogLevel::Off || !self.level.allows(observed.level) || self.log.is_paused()
         {
