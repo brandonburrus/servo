@@ -6,8 +6,9 @@
 //! those answers here is what stops the two surfaces from drifting.
 
 use servo_agent_sdk::{
-    HookListing, PluginAdornmentListing, PluginApply, PluginListing, PluginPromptListing,
-    PluginRuntimeView, PluginStatusListing, PluginToggle,
+    Dictation, HookListing, PluginAdornmentListing, PluginApply, PluginListing,
+    PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle, Redactor,
+    SecretStore, SpendingSource,
 };
 
 use crate::config::{self, Sources, StoredKey};
@@ -93,21 +94,21 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 ));
         }
     }
-    for store in contributions.secret_stores() {
-        if let Some(index) = row_for(&mut rows, store.plugin()) {
-            rows[index]
-                .contributions
-                .secret_stores
-                .push(store.item().id().to_owned());
-        }
+    if let Some(store) = contributions.service::<dyn SecretStore>()
+        && let Some(index) = row_for(&mut rows, store.plugin())
+    {
+        rows[index]
+            .contributions
+            .secret_stores
+            .push(store.item().id().to_owned());
     }
-    for redactor in contributions.redactors() {
-        if let Some(index) = row_for(&mut rows, redactor.plugin()) {
-            rows[index]
-                .contributions
-                .redactors
-                .push(redactor.item().id().to_owned());
-        }
+    if let Some(redactor) = contributions.service::<dyn Redactor>()
+        && let Some(index) = row_for(&mut rows, redactor.plugin())
+    {
+        rows[index]
+            .contributions
+            .redactors
+            .push(redactor.item().id().to_owned());
     }
     for executor in contributions.executors() {
         if let Some(index) = row_for(&mut rows, executor.plugin()) {
@@ -152,13 +153,13 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 ));
         }
     }
-    for source in contributions.dictations() {
-        if let Some(index) = row_for(&mut rows, source.plugin()) {
-            rows[index]
-                .contributions
-                .dictations
-                .push(source.item().id().to_owned());
-        }
+    if let Some(source) = contributions.service::<dyn Dictation>()
+        && let Some(index) = row_for(&mut rows, source.plugin())
+    {
+        rows[index]
+            .contributions
+            .dictations
+            .push(source.item().id().to_owned());
     }
     for source in contributions.change_sources() {
         if let Some(index) = row_for(&mut rows, source.plugin()) {
@@ -168,13 +169,13 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
                 .push(source.item().id().to_owned());
         }
     }
-    for source in contributions.spending_sources() {
-        if let Some(index) = row_for(&mut rows, source.plugin()) {
-            rows[index]
-                .contributions
-                .spending_sources
-                .push(source.item().id().to_owned());
-        }
+    if let Some(source) = contributions.service::<dyn SpendingSource>()
+        && let Some(index) = row_for(&mut rows, source.plugin())
+    {
+        rows[index]
+            .contributions
+            .spending_sources
+            .push(source.item().id().to_owned());
     }
     for external in contributions.external_commands() {
         if let Some(index) = row_for(&mut rows, external.plugin()) {
@@ -264,8 +265,8 @@ fn held<'a>(
         return Some(Held::Executor(executor.item().id()));
     }
     let key = stored_key?;
-    let mut stores = contributions.secret_stores().iter();
-    let store = stores.find(|store| store.plugin() == id)?;
+    let store = contributions.service::<dyn SecretStore>();
+    let store = store.filter(|store| store.plugin() == id)?;
     Some(Held::Key {
         store: store.item().id(),
         key,

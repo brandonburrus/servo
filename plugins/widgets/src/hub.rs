@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use servo_agent_sdk::{
-    Error, GitHubHandle, Result, SessionHandle, SessionId, ShownWidget, SlashCommandEntry, Warning,
-    WidgetAnswer, WidgetHost, WidgetPage, WidgetRun, WidgetTab, Widgets,
+    Error, GitHubReader, Result, ServiceHandle, SessionHandle, SessionId, ShownWidget,
+    SlashCommandEntry, Warning, WidgetAnswer, WidgetHost, WidgetPage, WidgetRun, WidgetTab,
+    Widgets,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
@@ -49,7 +50,7 @@ const SAYS: usize = 64;
 pub(crate) struct Hub {
     pub(crate) host: Arc<dyn WidgetHost>,
     pub(crate) store: OnceLock<Store>,
-    github: Mutex<GitHubHandle>,
+    github: Mutex<ServiceHandle<dyn GitHubReader>>,
     rooms: Mutex<HashMap<SessionId, Arc<Room>>>,
     commands: Mutex<Option<Vec<source::Entry>>>,
     /// Whether the model has the command in a session of this process.
@@ -136,7 +137,7 @@ impl Hub {
     }
 
     /// Begin anew, as `/reload` does: what failed is tried again.
-    pub(crate) fn set_up(&self, github: GitHubHandle) {
+    pub(crate) fn set_up(&self, github: ServiceHandle<dyn GitHubReader>) {
         *lock(&self.github) = github;
         *lock(&self.commands) = None;
         for room in lock(&self.rooms).values() {
@@ -581,7 +582,7 @@ impl Due {
         let every = if self.runs_checks { PULL_RUNS } else { PULL };
         if room.wants("pull_request") && (turn_over || is_due(&mut self.pull, every)) {
             self.pull = Some(Instant::now());
-            let reader = lock(&hub.github).reader();
+            let reader = lock(&hub.github).get();
             let cwd = session.cwd();
             if let Some(pull) = facts::pull_request(reader, cwd).await {
                 self.runs_checks = facts::runs_checks(&pull);

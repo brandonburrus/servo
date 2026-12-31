@@ -99,7 +99,7 @@ impl Slash {
         let said = match said {
             HostSaid::Aside(mut aside) => {
                 let ended = match (aside.text.take(), aside.error.take()) {
-                    (_, Some(error)) => Err(Error::Other(error)),
+                    (_, Some(error)) => Err(Error::from(error)),
                     (Some(text), None) => Ok(text),
                     (None, None) => return self.float(client, aside),
                 };

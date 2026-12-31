@@ -355,13 +355,7 @@ impl RpcError {
         Self {
             code: code.json_rpc_code(),
             message: message.clone(),
-            data: Some(ErrorEnvelope {
-                code,
-                message,
-                hint: Some(hint.into()),
-                retryable: false,
-                status: None,
-            }),
+            data: Some(ErrorEnvelope::new(code, message, false).with_hint(hint)),
         }
     }
 }

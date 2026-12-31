@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use servo_agent_core::ConfigOverride;
 use servo_agent_plugin_github::{Account, SignInProblem, Via};
-use servo_agent_sdk::{Role, SecretsSlot};
+use servo_agent_sdk::Role;
 
 use crate::app::{host_context, load_from, require_plugin, sources_for};
 use crate::args::{Fail, GitHubArgs};
@@ -18,10 +18,8 @@ pub(crate) fn run(args: GitHubArgs, verb: &Verb, overrides: &[ConfigOverride]) -
     let sources = sources_for(verb.needs, overrides)?;
     let (sources, _, set) = load_from(&sources, verb.needs.plugin_set()?)?;
     require_plugin(&set, verb.plugin)?;
-    let slot = SecretsSlot::new();
-    slot.provide(set.secret_store());
     let host = host_context(&sources);
-    let account = Account::new(slot.handle(), host.servo_home());
+    let account = Account::new(set.service(), host.servo_home());
     let mut out = Out::stdout();
     let ink = style::stdout_ink();
     let runtime = crate::runtime(verb.needs)?;

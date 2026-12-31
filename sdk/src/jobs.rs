@@ -30,6 +30,8 @@ pub trait SessionJobs: Send + Sync + 'static {
     async fn stop(&self, session: Arc<dyn SessionHandle>, asked: StopJob) -> Result<(), RpcError>;
 }
 
+crate::service::services!(dyn SessionJobs => "what knows the background jobs");
+
 /// Read the background jobs of the session. The ids of those that run are in its state, so a
 /// surface asks again when these change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

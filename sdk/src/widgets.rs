@@ -42,6 +42,8 @@ pub trait Widgets: Send + Sync + 'static {
     fn page(&self, session: &dyn SessionHandle, widget: &str) -> Result<WidgetPage>;
 }
 
+crate::service::services!(dyn Widgets => "what runs widgets");
+
 /// What the plugin that runs widgets asks of its host.
 #[async_trait]
 pub trait WidgetHost: Send + Sync {

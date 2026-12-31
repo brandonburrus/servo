@@ -1,11 +1,11 @@
 //! A project's repository on GitHub, with the owner's login.
 //!
 //! One plugin knows how to ask GitHub and contributes a [`GitHubReader`]; the others reach
-//! it through [`GitHubHandle`]. It reads, and only the repository of the project. Where
+//! it through [`ServiceHandle`](crate::ServiceHandle). It reads, and only the repository of the project. Where
 //! Servo's own sign-in can change that repository, the reader has a [`GitHubWriter`] too.
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -237,54 +237,7 @@ pub trait GitHubWriter: Send + Sync + 'static {
     async fn password(&self) -> Result<SecretValue, GitHubProblem>;
 }
 
-/// A plugin's way to the build's [`GitHubReader`] after it has registered.
-///
-/// It is filled once every plugin has registered, and is empty when none contributed one. A
-/// reload builds a fresh one.
-#[derive(Clone, Default)]
-pub struct GitHubHandle {
-    cell: Arc<OnceLock<Option<Arc<dyn GitHubReader>>>>,
-}
-
-impl GitHubHandle {
-    /// A handle that already has `reader` behind it.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn of(reader: Arc<dyn GitHubReader>) -> Self {
-        let handle = Self::default();
-        handle.provide(Some(reader));
-        handle
-    }
-
-    /// What asks GitHub, when an enabled plugin does.
-    #[must_use]
-    pub fn reader(&self) -> Option<Arc<dyn GitHubReader>> {
-        self.cell.get().cloned().flatten()
-    }
-
-    /// Fill it. The host calls this once, after every plugin registered; a second call is
-    /// ignored.
-    #[cfg(any(feature = "host", test))]
-    pub fn provide(&self, reader: Option<Arc<dyn GitHubReader>>) {
-        let _ = self.cell.set(reader);
-    }
-}
-
-impl PartialEq for GitHubHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.cell, &other.cell)
-    }
-}
-
-impl Eq for GitHubHandle {}
-
-impl fmt::Debug for GitHubHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GitHubHandle")
-            .field("provided", &self.reader().is_some())
-            .finish()
-    }
-}
+crate::service::services!(dyn GitHubReader => "a GitHub reader");
 
 #[cfg(test)]
 mod tests {
@@ -312,17 +265,6 @@ mod tests {
                 "{host} {owner}/{name}"
             );
         }
-    }
-
-    #[test]
-    fn a_handle_is_empty_until_the_host_fills_it() {
-        let handle = GitHubHandle::default();
-        assert!(handle.reader().is_none());
-        assert_eq!(format!("{handle:?}"), "GitHubHandle { provided: false }");
-        handle.provide(None);
-        assert!(handle.reader().is_none());
-        assert_eq!(handle, handle.clone());
-        assert_ne!(handle, GitHubHandle::default());
     }
 
     #[test]

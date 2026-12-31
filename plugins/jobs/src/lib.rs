@@ -25,7 +25,7 @@ mod timer;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+    HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SessionJobs, SlashCommandOptions,
 };
 
 use command::JobCommand;
@@ -64,7 +64,7 @@ impl Plugin for Jobs {
             Arc::new(JobsSlash),
             SlashCommandOptions::new().topic(HelpTopic::Background),
         );
-        registry.jobs(Arc::new(app::App));
+        registry.service::<dyn SessionJobs>(Arc::new(app::App));
         registry.prompt_adornment(Arc::new(timer::Readout::default()));
         for hook in hooks::all(settings) {
             registry.register(hook);

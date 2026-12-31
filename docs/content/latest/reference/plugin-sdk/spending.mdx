@@ -18,8 +18,8 @@ pub trait SpendingSource: Send + Sync {
 }
 ```
 
-Register one with `Registry::spending_source(Arc::new(MySource))`. With several, the
-first one by plugin priority is asked.
+Register one with `Registry::service::<dyn SpendingSource>(Arc::new(MySource))`. At most one
+enabled plugin may contribute one.
 
 `report` covers `session` and every session below it. It can be called while a turn
 runs, and an open `/cost` calls it about once a second, so do not read again what has

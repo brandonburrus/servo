@@ -624,6 +624,7 @@ fn capital(text: &str) -> String {
     format!("{}{}", first.unwrap_or_default(), chars.as_str())
 }
 
+#[cfg(feature = "plugin")]
 /// `text` with a capital at its start, unless that is something to be typed as it is, such as
 /// the name of a setting.
 fn sentence(text: &str) -> String {
