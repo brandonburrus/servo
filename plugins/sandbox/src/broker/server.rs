@@ -19,9 +19,15 @@ pub(crate) struct Connections {
 }
 
 struct ConnectionsInner {
-    streams: Mutex<HashMap<u64, TcpStream>>,
+    streams: Mutex<HashMap<u64, Tracked>>,
     next_id: AtomicU64,
     stopping: Arc<AtomicBool>,
+}
+
+/// An open stream, and the credential it was opened with, once that is known.
+struct Tracked {
+    stream: TcpStream,
+    holder: Option<String>,
 }
 
 impl Connections {
@@ -35,7 +41,7 @@ impl Connections {
         }
     }
 
-    fn register(&self, stream: &TcpStream) -> Option<u64> {
+    fn register(&self, stream: &TcpStream, holder: Option<&str>) -> Option<u64> {
         let clone = stream.try_clone().ok()?;
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let mut streams = self
@@ -48,8 +54,38 @@ impl Connections {
             let _ = clone.shutdown(Shutdown::Both);
             return None;
         }
-        streams.insert(id, clone);
+        let holder = holder.map(str::to_owned);
+        let stream = clone;
+        streams.insert(id, Tracked { stream, holder });
         Some(id)
+    }
+
+    /// Note that the streams `ids` were opened with the credential `holder`.
+    fn hold(&self, ids: &[u64], holder: &str) {
+        let mut streams = self
+            .inner
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for id in ids {
+            if let Some(tracked) = streams.get_mut(id) {
+                tracked.holder = Some(holder.to_owned());
+            }
+        }
+    }
+
+    /// Shut down the streams that were opened with the credential `holder`.
+    pub(super) fn shutdown_of(&self, holder: &str) {
+        let streams = self
+            .inner
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for tracked in streams.values() {
+            if tracked.holder.as_deref() == Some(holder) {
+                let _ = tracked.stream.shutdown(Shutdown::Both);
+            }
+        }
     }
 
     fn remove(&self, id: u64) {
@@ -66,8 +102,8 @@ impl Connections {
             .streams
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for stream in streams.values() {
-            let _ = stream.shutdown(Shutdown::Both);
+        for tracked in streams.values() {
+            let _ = tracked.stream.shutdown(Shutdown::Both);
         }
     }
 
@@ -87,6 +123,7 @@ impl Connections {
 pub(crate) struct Tracker<'a> {
     connections: &'a Connections,
     ids: Vec<u64>,
+    holder: Option<String>,
 }
 
 impl<'a> Tracker<'a> {
@@ -94,13 +131,21 @@ impl<'a> Tracker<'a> {
         Self {
             connections,
             ids: Vec::new(),
+            holder: None,
         }
     }
 
     pub(crate) fn track(&mut self, stream: &TcpStream) {
-        if let Some(id) = self.connections.register(stream) {
+        if let Some(id) = self.connections.register(stream, self.holder.as_deref()) {
             self.ids.push(id);
         }
+    }
+
+    /// Everything tracked, now and later, was opened with the credential `holder` and ends
+    /// when that is revoked.
+    pub(crate) fn held_by(&mut self, holder: &str) {
+        self.connections.hold(&self.ids, holder);
+        self.holder = Some(holder.to_owned());
     }
 }
 
