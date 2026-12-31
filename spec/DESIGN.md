@@ -568,7 +568,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   knows the marks never shows half of one. One that does not know them ignores them.
 - **The question stays in view.** While the message that a person reads an answer to is above the window, its first words
   stand on the transcript's first row behind their `◆`, with how far up it is at the right: `↑ 42 rows`. More than 400 blocks
-  up only the arrow is drawn, because counting would lay out every row between.
+  up, or past rows whose layout was let go, only the arrow is drawn, because counting would
+  lay out every row between.
 - **New rows are counted, not shown.** While frozen, rows that arrive below the
   snapshot are counted on the transcript's bottom row, which holds nothing else
   then: `↓ 7 new rows, Ctrl+End to follow` in `DIM` with the arrow in `ACCENT`.
