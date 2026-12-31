@@ -267,10 +267,34 @@ fn a_png_that_providers_would_refuse_goes_as_a_jpeg() {
     let fitted = made(encoded(&image.into(), ImageFormat::Png)).expect("it fits");
     let kind = fitted.file.kind().expect("a kind");
     assert_eq!(kind.media_type(), "image/jpeg");
-    assert!(fitted.file.bytes().len() < LARGEST_PNG);
+    assert!(fitted.file.bytes().len() < LARGEST_SENT);
 
     let clear = on_white(RgbaImage::from_pixel(1, 1, Rgba([0, 0, 0, 0])).into());
     assert_eq!(clear.into_rgb8().get_pixel(0, 0), &Rgb([255, 255, 255]));
     let gray = on_white(GrayAlphaImage::from_pixel(1, 1, image::LumaA([0, 255])).into());
     assert_eq!(gray.into_luma8().get_pixel(0, 0), &image::Luma([0]));
+}
+
+/// A session sends what it has with every request, so one that is refused would end it.
+#[test]
+fn a_color_profile_cannot_make_a_picture_too_large() {
+    let mut profile = vec![7; LARGEST_PROFILE + 1];
+    profile[16..20].copy_from_slice(b"RGB ");
+    let pixels = drawn(4, 4);
+    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+        let mut bytes = Vec::new();
+        match format {
+            ImageFormat::Png => encode(PngEncoder::new(&mut bytes), &pixels, Some(profile.clone())),
+            _ => encode(JpegEncoder::new(&mut bytes), &pixels, Some(profile.clone())),
+        }
+        .expect("it encodes");
+        let fitted = made(bytes).expect("it fits");
+        assert!(fitted.file.bytes().len() < LARGEST_PROFILE, "{format:?}");
+    }
+}
+
+#[test]
+fn a_very_long_picture_is_made_smaller_too() {
+    let fitted = made(png(40_000, 1)).expect("it fits");
+    assert_eq!((fitted.size, fitted.shown), ((40_000, 1), (LONGEST, 1)));
 }

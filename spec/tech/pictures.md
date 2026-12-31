@@ -70,7 +70,7 @@ executor, `cat`, and takes the bytes from its output. `CommandIo::read_file` doe
   only the sandbox finds, because a variable or a script named it, is refused and not asked about.
 - **`$TMPDIR` and `/tmp` are the ones that the model's programs write to.** Screenshots often go there, and the check of `browser upload` would refuse them, because it closes the whole folder of sessions.
 - **The line is checked before it runs**, with the paths in it held against the file rules, as for every command.
-- **Without a sandbox** it is as open as `cat` is there, and no more.
+- **Without a sandbox** it is as open as `cat` is there, and no more. The `cat` that reads is one that no command of the session could have put on `PATH`.
 - **In `manual` it runs without a question.** It only touches the session (`CommandEffect::Session`), as `context` does. File rules hold in every mode.
 - **Nothing in a picture can be redacted.** What it shows goes to the provider, as with one that the owner attaches. The command's help says so.
 - **What a picture says is not the owner's word.** Text in one can try to instruct the model, and approves nothing.
@@ -80,9 +80,9 @@ executor, `cat`, and takes the bytes from its output. `CommandIo::read_file` doe
 Core makes every picture fit, in place of each command doing it. `view-image`, `browser picture`, MCP servers, and plugins then follow one rule:
 
 - **A longer side over 1,568 pixels is scaled down to it.** A smaller picture keeps its size, and none is made larger. A region is cut out first, so that it is encoded only once.
-- **It is written anew**, turned as its Exif data says and without any of that data, such as where a photo was taken. A color profile stays when it is about the colors that are sent. A JPEG stays one, at quality 85, and all others become a PNG.
-- **A PNG over 3.75 MB becomes a JPEG**, on white where it was see-through. Some providers refuse a picture of more than 5 MB in base64, and the session would then send it again with each request.
-- **At most 4 for each `bash` call**, as today. A place is taken before the picture is decoded.
+- **It is written anew**, turned as its Exif data says and without any of that data, such as where a photo was taken. A color profile stays when it is about the colors that are sent and has at most 256 KiB. A JPEG stays one, at quality 85, and all others become a PNG.
+- **A PNG over 3.75 MB becomes a JPEG**, on white where it was see-through, and a JPEG that is still larger gets a lower quality. Some providers refuse a picture of more than 5 MB in base64, and the session would then send it again with each request.
+- **At most 4 for each `bash` call**, as today, and at most 16 are tried. A place is taken before the picture is decoded.
 - **A picture can't take the session down.** Bytes and pixels are limited before it is decoded, the decoder has a limit for memory, only one is decoded at a time in a process, and that happens off the session's own threads.
 
 `CommandIo::pictures` takes one or more, each with an optional region, and has an answer for each: its number in the call and both sizes, or why it is not shown.

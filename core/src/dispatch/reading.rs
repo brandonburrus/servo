@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::helpers::program;
 use servo_agent_sdk::{Error, Executor, FileHost, FileRule, Result, SpawnSpec, Stdin};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
@@ -43,16 +44,19 @@ impl FileHost for Reader {
         } else {
             path.to_owned()
         };
-        let spec = SpawnSpec::new("cat", cwd)
+        let unread = |error: &dyn std::fmt::Display| {
+            Error::Process(format!("it could not be read: {error}"))
+        };
+        // The owner is not asked about this, so it is no program that the project or a command
+        // put on `PATH`.
+        let cat = program::find("cat", cwd).map_err(|error| unread(&error))?;
+        let spec = SpawnSpec::new(cat.display().to_string(), cwd)
             .with_args(vec!["--".to_owned(), named.clone()])
             .with_env(self.confinement.env.clone())
             .with_stdin(Stdin::Null)
             .with_files(file_access(&self.permissions.policy(), &self.approved))
             .with_errors_apart(true)
             .with_offline(true);
-        let unread = |error: &dyn std::fmt::Display| {
-            Error::Process(format!("it could not be read: {error}"))
-        };
         self.confinement.executor.prepare().await;
         let child = self
             .confinement

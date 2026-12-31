@@ -27,10 +27,18 @@ const MOST_PIXELS: u64 = 64_000_000;
 /// colors.
 const MOST_MEMORY: u64 = MOST_PIXELS * 8;
 
-const JPEG_QUALITY: u8 = 85;
+/// How good a JPEG is, and what is tried when that is too large: noise is, at this size.
+const JPEG_QUALITIES: [u8; 3] = [85, 60, 30];
 
-/// The largest PNG that is sent. Some providers take 5 MB for a picture, counted in base64.
-const LARGEST_PNG: usize = 3_750_000;
+/// The largest file that is sent. Some providers take 5 MB for a picture, counted in base64.
+const LARGEST_SENT: usize = 3_750_000;
+
+/// The largest color profile that is kept. Those of screens and cameras have a few KiB.
+const LARGEST_PROFILE: usize = 256 * 1024;
+
+/// The longest side that is scaled well. On the way the scaler holds a row of this many pixels
+/// for each row it makes, in 16 bytes each.
+const LONGEST_SCALED: u32 = 4 * LONGEST;
 
 /// One picture is decoded at a time in the process, however many agents look at one.
 static DECODING: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(1)));
@@ -104,6 +112,7 @@ fn fitted(picture: &Picture) -> Result<Fitted> {
     // Neither is worth losing the picture over.
     let turn = decoder.orientation().ok();
     let profile = decoder.icc_profile().ok().flatten();
+    let profile = profile.filter(|profile| profile.len() <= LARGEST_PROFILE);
     let mut image = DynamicImage::from_decoder(decoder).map_err(|error| undecoded(&error))?;
     if let Some(turn) = turn {
         image.apply_orientation(turn);
@@ -115,6 +124,10 @@ fn fitted(picture: &Picture) -> Result<Fitted> {
         .transpose()?;
     if let Some(part) = region {
         image = image.crop_imm(part.x, part.y, part.width, part.height);
+    }
+    if image.width().max(image.height()) > 4 * LONGEST_SCALED {
+        // It holds nothing but the pixels it makes.
+        image = image.thumbnail(LONGEST_SCALED, LONGEST_SCALED);
     }
     if image.width().max(image.height()) > LONGEST {
         image = image.resize(LONGEST, LONGEST, FilterType::CatmullRom);
@@ -182,7 +195,7 @@ fn written(
     let encoder =
         PngEncoder::new_with_quality(&mut bytes, CompressionType::Default, Filter::Adaptive);
     encode(encoder, &image, profile.clone())?;
-    if bytes.len() > LARGEST_PNG {
+    if bytes.len() > LARGEST_SENT {
         return jpeg(&on_white(image), profile);
     }
     Ok(bytes)
@@ -193,11 +206,14 @@ fn jpeg(
     profile: Option<Vec<u8>>,
 ) -> std::result::Result<Vec<u8>, ImageError> {
     let mut bytes = Vec::new();
-    encode(
-        JpegEncoder::new_with_quality(&mut bytes, JPEG_QUALITY),
-        image,
-        profile,
-    )?;
+    for quality in JPEG_QUALITIES {
+        bytes.clear();
+        let encoder = JpegEncoder::new_with_quality(&mut bytes, quality);
+        encode(encoder, image, profile.clone())?;
+        if bytes.len() <= LARGEST_SENT {
+            break;
+        }
+    }
     Ok(bytes)
 }
 

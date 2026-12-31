@@ -3907,8 +3907,13 @@ impl Session {
         }
         let entries = self.transcript.entries();
         let from = std::mem::replace(&mut self.pictures_seen, entries.len());
-        let mut new = entries.iter().skip(from);
-        let is_named = new.any(|entry| view_image::names_picture(&entry.message));
+        let named = |entry: &&Arc<TranscriptEntry>| view_image::names_picture(&entry.message);
+        let mut named = entries.iter().skip(from).filter(named).peekable();
+        // After a resume it looks at everything, and what was compacted away names nothing.
+        let is_named = named.peek().is_some() && {
+            let removed = self.removed();
+            named.any(|entry| entry.id.as_ref().is_none_or(|id| !removed.contains(id)))
+        };
         if is_named && !self.reads(view_image::is_known) {
             self.tell_once(view_image::NOTE.to_owned(), true);
         }

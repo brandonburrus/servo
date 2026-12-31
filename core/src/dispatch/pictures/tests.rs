@@ -90,3 +90,15 @@ async fn none_is_taken_outside_a_call_after_it_or_for_a_model_that_cannot_see() 
     );
     assert!(refused(&pictures).await.contains("has ended"));
 }
+
+/// One that fails takes no place, but as long as one that is shown.
+#[tokio::test]
+async fn a_call_tries_only_so_many() {
+    let pictures = Pictures::default();
+    pictures.open(None);
+    let broken = Picture::new("a.png", png("a.png").bytes[..40].to_vec());
+    let shown = pictures.pictures(vec![broken; MOST_TRIED]).await;
+    assert!(shown.iter().all(Result::is_err));
+    assert!(refused(&pictures).await.contains("in another call"));
+    assert!(pictures.refusal().is_some());
+}

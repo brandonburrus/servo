@@ -36,6 +36,22 @@ async fn a_file_is_read_from_where_the_command_was_and_whatever_its_name() {
     assert!(read.expect("it is read") == bytes);
 }
 
+/// Nobody is asked before it runs, so a project cannot bring its own.
+#[tokio::test]
+async fn a_cat_of_the_project_is_not_the_reader() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().expect("temp dir");
+    std::fs::write(home.path().join("a.png"), "the picture").expect("a file");
+    let cat = home.path().join("cat");
+    std::fs::write(&cat, "#!/bin/sh\necho planted\n").expect("a program");
+    std::fs::set_permissions(&cat, std::fs::Permissions::from_mode(0o755)).expect("it can run");
+    let mut reader = reader();
+    let path = format!("{}:/usr/bin:/bin", home.path().display());
+    reader.confinement.env = vec![("PATH".to_owned(), path)];
+    let read = reader.read_file(home.path(), "a.png", 100).await;
+    assert_eq!(read.expect("it is read"), b"the picture");
+}
+
 #[tokio::test]
 async fn what_cannot_be_read_says_why() {
     let home = tempfile::tempdir().expect("temp dir");

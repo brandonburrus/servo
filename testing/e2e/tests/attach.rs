@@ -411,6 +411,27 @@ fn the_model_hears_of_view_image_once_there_is_a_picture() {
     assert_eq!(mock.failures(), Vec::<String>::new());
 }
 
+/// What the model no longer has names nothing, also for a session that reads its log again.
+#[test]
+fn a_picture_that_was_dropped_is_not_told_of_after_a_resume() {
+    let scratch = scratch();
+    let drops = "for id in $(context usage | grep -oE 'msg_[0-9]+' | sort -u); do \
+                 [ $id = msg_2 ] || context drop $id; done > /dev/null 2>&1; echo dropped";
+    let mock = Mock::start(vec![
+        runs("ls shot.png"),
+        runs(drops),
+        reply("done"),
+        reply("still done"),
+    ]);
+    succeeded(&servo(scratch.path(), &mock, &["run", "go"]));
+    succeeded(&servo(scratch.path(), &mock, &["run", "-r", "go on"]));
+    let last = mock.requests().last().expect("a request").to_string();
+    assert!(last.contains("dropped"), "{last}");
+    assert!(!last.contains("shot.png"), "{last}");
+    assert!(!last.contains("view-image <path>"), "{last}");
+    assert_eq!(mock.failures(), Vec::<String>::new());
+}
+
 /// A model that is declared not to take pictures reads why, and nothing is stored.
 #[test]
 fn a_model_that_cannot_see_reads_why_a_commands_picture_is_not_shown() {
