@@ -692,6 +692,7 @@ export class Browser extends Store {
         leaf.hasCrashed = true;
         this.changed();
       },
+      closed: () => leaf.view === view && this.close(leaf),
     });
     if (!this.leaves.includes(leaf)) {
       this.views.close(view);

@@ -63,6 +63,9 @@ export class TauriHost implements Host {
   chooseSave(name: string) {
     return invoke<string | null>("choose_save", { name });
   }
+  saved(out: string) {
+    return invoke<string>("saved", { out });
+  }
   async chooseFiles() {
     return (await invoke<string[]>("choose_files")).map((path) => ({ path }));
   }

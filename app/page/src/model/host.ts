@@ -28,8 +28,10 @@ export interface Host {
   chooseFolder(): Promise<string | null>;
   /** The folders that the app was asked to open since the last call, as `servo app` does. `picks` hears `opened` for a new one. */
   opened?(): Promise<string[]>;
-  /** Where the owner wants to save a file that is called `name` at first. Nothing is at that place then. */
+  /** Where to write a file that is called `name` at first, as the owner chooses. Nothing is at that place then. */
   chooseSave(name: string): Promise<string | null>;
+  /** The file is at the place that `chooseSave` gave, so it can replace an old one. It says where it is now. */
+  saved(out: string): Promise<string>;
   chooseFiles(): Promise<Given[]>;
   /** The paths of the files that the owner copied, such as in the Finder. */
   copiedFiles(): Promise<string[]>;

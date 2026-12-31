@@ -305,6 +305,10 @@ export class WebHost implements Host {
     const folder = await this.folders?.ask("Save");
     return folder ? `${folder === "/" ? "" : folder}/${name}` : null;
   }
+  // Servo refuses to write over a file, and nothing in a browser lets the owner choose one to replace.
+  async saved(out: string) {
+    return out;
+  }
   chooseFiles() {
     return new Promise<Given[]>((done) => {
       const field = Object.assign(document.createElement("input"), { type: "file", multiple: true });

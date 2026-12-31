@@ -222,8 +222,16 @@ export class Desk extends Store implements Listener {
   private async save(file: StoreFile) {
     clearTimeout(this.saving.get(file));
     this.saving.delete(file);
-    await this.host.write(file, JSON.stringify({ drafts: this.drafts, edits: this.edits.unsaved, tabs: this.tabs, workspaces: this.own }[file]));
+    const writes = () => this.host.write(file, JSON.stringify({ drafts: this.drafts, edits: this.edits.unsaved, tabs: this.tabs, workspaces: this.own }[file]));
+    // Two at once could end the other way around, with the older one kept.
+    const now = this.writing.get(file)?.then(writes) ?? writes();
+    const over = now.catch(() => {}).then(() => {
+      if (this.writing.get(file) === over) this.writing.delete(file);
+    });
+    this.writing.set(file, over);
+    await now;
   }
+  private writing = new Map<StoreFile, Promise<void>>();
 
   tabsOf = (session: string): KeptTabs | null => this.tabs[session] ?? null;
 

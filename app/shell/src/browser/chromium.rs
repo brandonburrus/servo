@@ -203,7 +203,7 @@ wrap_request_context_handler! {
     struct Profile { name: String }
     impl RequestContextHandler {
         fn on_request_context_initialized(&self, context: Option<&mut RequestContext>) {
-            let Some(context) = context else { return };
+            let Some(context) = context else { return none_for(&self.name) };
             prefer(context, quiet::of_profile());
             let waiting = WAITING.with_borrow_mut(|all| all.remove(&self.name));
             for (open, parent) in waiting.unwrap_or_default() {
@@ -239,8 +239,21 @@ pub fn open(open: Open, parent: usize) {
     };
     let mut handler = Profile::new(name.clone());
     let context = cef::request_context_create_context(Some(&settings), Some(&mut handler));
-    if let Some(context) = context {
-        PROFILES.with_borrow_mut(|all| all.insert(name, context));
+    match context {
+        Some(context) => {
+            PROFILES.with_borrow_mut(|all| all.insert(name, context));
+        }
+        None => none_for(&name),
+    }
+}
+
+/// The profile `name` can't be had, so its tabs wait no more. The next one tries again.
+fn none_for(name: &str) {
+    PROFILES.with_borrow_mut(|all| all.remove(name));
+    let waiting = WAITING.with_borrow_mut(|all| all.remove(name));
+    for (Open { tab, .. }, _) in waiting.unwrap_or_default() {
+        let why = "The browser could not open its profile".into();
+        tell(Told::Failed { tab, why });
     }
 }
 
@@ -315,14 +328,24 @@ pub fn is_hidden(view: usize, is_hidden: bool) {
 }
 
 pub fn close(tab: &str) {
-    downloads::close(tab);
-    let gone = TABS.with_borrow_mut(|all| all.remove(tab));
-    if let Some(host) = gone.and_then(|it| it.browser.host()) {
+    WAITING.with_borrow_mut(|all| {
+        for waiting in all.values_mut() {
+            waiting.retain(|(it, _)| it.tab != tab);
+        }
+    });
+    if let Some(host) = forget(tab).and_then(|it| it.browser.host()) {
         host.close_browser(1);
     }
 }
 
+/// What the app has of a tab that closes. The number of its view can be that of another one soon.
+fn forget(tab: &str) -> Option<Tab> {
+    downloads::close(tab);
+    TABS.with_borrow_mut(|all| all.remove(tab))
+}
+
 fn close_all() {
+    WAITING.with_borrow_mut(|all| all.values_mut().for_each(Vec::clear));
     let names: Vec<_> = TABS.with_borrow(|all| all.keys().cloned().collect());
     for name in names {
         close(&name);
@@ -412,6 +435,8 @@ wrap_life_span_handler! {
             1
         }
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            // Chromium can close one by itself.
+            drop(forget(&self.tab));
             tell(Told::Closed { tab: self.tab.clone() });
         }
     }

@@ -58,6 +58,8 @@ export interface Watcher {
   /** `isByClick` says that somebody clicked or typed in the page for it. */
   wants(address: string, isByClick: boolean): void;
   crashed(): void;
+  /** Chromium closed the view by itself, so it is gone. */
+  closed(): void;
   gives(file: Wanted): void;
   writes(file: Progress): void;
 }
@@ -160,6 +162,10 @@ export class Views {
       case "gives": return view.watcher.gives(it);
       case "writes": return view.watcher.writes(it);
       case "failed": return view.failed(new Problem(it.why));
+      case "closed":
+        this.views.delete(it.tab);
+        view.failed(new Problem("The browser closed the tab."));
+        return view.watcher.closed();
       default:
     }
   }

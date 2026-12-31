@@ -184,6 +184,18 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     decision = { decision: "once" };
   };
 
+  it("has no tab any more once Chromium closed it by itself", async () => {
+    await run("open", own());
+    await run("open", "--new", other());
+    const [first, second] = played.opened;
+    played.heard({ closed: { tab: second!.tab } });
+    expect(browser.leaves.map((it) => it.view)).toEqual([first!.tab]);
+    expect((await run("read")).stdout).toContain("Server 0");
+    // What the app closed itself is told too, and nobody waits for it.
+    played.heard({ closed: { tab: second!.tab } });
+    expect(browser.leaves).toHaveLength(1);
+  });
+
   it("downloads what a page gives once the owner allows it, and says where it is", async () => {
     await run("open", own());
     allows();

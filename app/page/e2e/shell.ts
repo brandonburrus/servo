@@ -11,6 +11,8 @@ import type { NodeHost } from "../test/world";
 const PAGE = new URL("../dist/", import.meta.url).pathname;
 const SCENES = new URL("../dist-scenes/", import.meta.url).pathname;
 const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
+/** What the shell gives with each script of the page, for the workers. */
+const OF_SCRIPTS = new URL("../../shell/script-policy.txt", import.meta.url);
 const TERMINALS = new URL("../../shell/target/debug/terminals-for-tests", import.meta.url).pathname;
 const TYPES: Record<string, string> = {
   ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".ttf": "font/ttf",
@@ -83,6 +85,7 @@ function give(folder: string, path: string, response: ServerResponse) {
   const file = join(folder, normalize(path));
   if (!existsSync(file) || !statSync(file).isFile()) return void response.writeHead(404).end();
   response.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
+  response.setHeader("Content-Security-Policy", readFileSync(OF_SCRIPTS, "utf8").trim());
   createReadStream(file).pipe(response);
 }
 
@@ -326,6 +329,7 @@ export class Shell {
       case "read": return host.read(args.name as StoreFile);
       case "write": return host.write(args.name as StoreFile, args.text);
       case "choose_folder": case "choose_save": return this.chosen;
+      case "saved": return args.out;
       case "choose_files": return this.files;
       case "opened": return this.opened.splice(0);
       case "copied_files": return [];

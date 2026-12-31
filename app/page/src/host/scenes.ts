@@ -201,6 +201,9 @@ export class SceneHost implements Host {
   async chooseSave(name: string) {
     return `/Users/sam/Desktop/${name}`;
   }
+  async saved(out: string) {
+    return out;
+  }
   async chooseFiles() {
     return [];
   }
