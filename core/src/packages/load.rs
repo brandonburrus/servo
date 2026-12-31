@@ -296,13 +296,7 @@ impl<'a> Filling<'a> {
             let value = PackageValue::text(self.fill_project(&self.fill_folders(value, format)));
             (name.clone(), value)
         });
-        // What the owner gives counts before what the hook sets.
-        let given = self.environment(format).into_iter();
-        filled.env = own
-            .chain(given)
-            .collect::<BTreeMap<_, _>>()
-            .into_iter()
-            .collect();
+        filled.env = self.program_environment(format, own).into_iter().collect();
         filled.folder = hook.dialect.is_copilot().then_some(folder);
         filled.starts = hook.starts;
         filled.only = hook.only;
@@ -337,12 +331,19 @@ impl<'a> Filling<'a> {
         text.replace("${CLAUDE_PROJECT_DIR}", &self.project.display().to_string())
     }
 
-    /// What every program of the package gets: its folders, and what the owner granted.
-    fn environment(&self, format: Format) -> BTreeMap<String, PackageValue> {
+    /// The environment of a program of the package, whether it is a hook or a server: what the
+    /// package sets for it in `own`, its folders, and what the owner granted. The owner's
+    /// counts before the package's.
+    fn program_environment(
+        &self,
+        format: Format,
+        own: impl IntoIterator<Item = (String, PackageValue)>,
+    ) -> BTreeMap<String, PackageValue> {
         let granted = self.grants.iter();
         let granted = granted.map(|(name, grant)| (name.clone(), PackageValue(vec![piece(grant)])));
-        // The last one of a name counts, and there is one of each.
-        self.folders(format).into_iter().chain(granted).collect()
+        // The last one of a name counts.
+        let given = self.folders(format).into_iter().chain(granted);
+        own.into_iter().chain(given).collect()
     }
 
     fn stdio(&self, stdio: &Stdio, format: Format) -> Result<PackageTransport, PackageWarning> {
@@ -379,14 +380,15 @@ impl<'a> Filling<'a> {
             }
         };
         let args = stdio.args.iter().map(|arg| self.fill(arg, format));
-        let mut env = self.environment(format);
-        for (name, value) in &stdio.env {
-            env.insert(name.clone(), self.fill(value, format)?);
-        }
+        let own = stdio
+            .env
+            .iter()
+            .map(|(name, value)| Ok((name.clone(), self.fill(value, format)?)))
+            .collect::<Result<Vec<_>, PackageWarning>>()?;
         Ok(PackageTransport::Stdio {
             program,
             args: args.collect::<Result<_, _>>()?,
-            env: env.into_iter().collect(),
+            env: self.program_environment(format, own).into_iter().collect(),
             cwd,
         })
     }

@@ -5,7 +5,7 @@ use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::{
     Change, HookPoint, Machine, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
     StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, is_opening_text,
-    memory_touches, outside_words, skill_turns, split_mentions, wake_caption,
+    memory_touches, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
 };
 use servo_agent_sdk::{GrantRequest, ReasoningBlock, TextBlock};
 
@@ -1537,13 +1537,9 @@ impl Conversation {
         self.push_block(Block::Workflow(news));
     }
 
-    /// Mark the agents in the message before `note`, which names them to the model: each has
-    /// a line there that starts with `- @` and its name.
+    /// Mark the agents in the message before `note`, which names them to the model.
     fn names_agents(&mut self, note: &str) -> bool {
-        let lines = note.lines().filter_map(|line| line.strip_prefix("- @"));
-        let names: Vec<&str> = lines
-            .filter_map(|line| Some(line.split_once(": ")?.0))
-            .collect();
+        let names: Vec<&str> = noted_agents(note).collect();
         let is_message = |block: &Block| matches!(block, Block::User { .. });
         let at = self.blocks.rposition(is_message);
         let Some(at) = at.filter(|_| !names.is_empty()) else {

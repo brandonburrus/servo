@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, Completion, CompletionKind, Completions, NameNote, NameSource, NamedLine, Reference,
-    Result, SessionOps,
+    Result, SessionOps, agent_note_line,
 };
 
 use crate::command::listed;
@@ -112,7 +112,8 @@ impl NameSource for Mentions {
                     format!("{wanted}Start a new one with: agent start --agent {name} \"<task>\"")
                 }
             };
-            note.push_str(&format!("\n- @{name}: {running}. {start}"));
+            note.push('\n');
+            note.push_str(&agent_note_line(name, &format!("{running}. {start}")));
         }
         Some(NameNote::new(note).with_manual(manual()))
     }

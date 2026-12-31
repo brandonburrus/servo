@@ -892,7 +892,7 @@ fn content_error(path: &Path, error: std::io::Error) -> TrustError {
 
 /// A git pointer file's text. Anything but a small regular file is ignored, so
 /// a FIFO or a device in the registry cannot stall the trust check.
-fn read_git_pointer(path: &Path) -> Option<String> {
+pub(crate) fn read_git_pointer(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_GIT_POINTER_BYTES {
         return None;
