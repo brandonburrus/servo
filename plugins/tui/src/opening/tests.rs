@@ -8,9 +8,10 @@ use futures::StreamExt;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::protocol::ExecOutcome;
 use servo_agent_sdk::{
-    CommandActivity, CommandLevel, CreateOpts, FrontendHost, ListFilter, Listing, NoticeKind, Page,
-    PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan,
-    ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions, SlashCommand, TurnId,
+    CommandActivity, CommandLevel, CreateOpts, FrontendHost, ImportAdmin, ListFilter, Listing,
+    NoticeKind, Page, PickItem, Placed, Presentation, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, ResumeOpts, SessionId, SessionMeta, SessionSurfaces, Sessions,
+    SlashCommand, TurnId,
 };
 use tokio::sync::Notify;
 
@@ -244,19 +245,20 @@ impl Desk {
     }
 
     fn with(start: FrontendStart) -> Self {
-        Self::on(start, None, None)
+        Self::on(start, None, None, None)
     }
 
     /// The same on a host that can set providers up.
     pub(crate) fn over(start: FrontendStart, providers: Option<Arc<dyn ProviderAdmin>>) -> Self {
-        Self::on(start, None, providers)
+        Self::on(start, None, providers, None)
     }
 
-    /// A desk whose host has `library` and can set `providers` up.
-    fn on(
+    /// A desk whose host has `library`, can set `providers` up, and has `imports` to bring.
+    pub(crate) fn on(
         start: FrontendStart,
         library: Option<Arc<FakeLibrary>>,
         providers: Option<Arc<dyn ProviderAdmin>>,
+        imports: Option<Arc<dyn ImportAdmin>>,
     ) -> Self {
         let host = Arc::new(Host::default());
         let (typed, mut keys) = mpsc::unbounded_channel();
@@ -273,6 +275,9 @@ impl Desk {
         }
         if let Some(providers) = &providers {
             offers = offers.with_providers(Arc::clone(providers));
+        }
+        if let Some(imports) = imports {
+            offers = offers.with_imports(imports);
         }
         let shared = Arc::new(Shared::detached_with(app, offers));
         let keys = futures::stream::poll_fn(move |cx| keys.poll_recv(cx)).boxed();
@@ -2178,7 +2183,7 @@ fn two_sessions() -> Arc<FakeLibrary> {
 
 /// A desk with a session on it and others to go to.
 async fn among_others() -> Desk {
-    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()), None);
+    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()), None, None);
     desk.shared.replace_slash_commands(Vec::new());
     desk.host.goes_on();
     desk.ready().await;
@@ -2271,7 +2276,7 @@ async fn leaving_the_list_leaves_the_session_as_it_was() {
 /// A line sent behind `/sessions` while the session was still opening was not meant for it.
 #[tokio::test(start_paused = true)]
 async fn what_waits_behind_the_list_is_not_sent_to_the_session_under_it() {
-    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()), None);
+    let desk = Desk::on(FrontendStart::default(), Some(two_sessions()), None, None);
     desk.shared.replace_slash_commands(Vec::new());
     desk.sends("/sessions");
     desk.sends("then this");
@@ -2332,7 +2337,7 @@ fn at_the_list() -> FrontendStart {
 /// Nothing is opened before the person has picked it.
 #[tokio::test(start_paused = true)]
 async fn a_start_at_the_list_opens_the_session_that_is_picked() {
-    let desk = Desk::on(at_the_list(), Some(two_sessions()), None);
+    let desk = Desk::on(at_the_list(), Some(two_sessions()), None, None);
     desk.shows("Docs search").await;
     settled().await;
     assert!(!desk.host.open.asked() && !desk.host.startup.asked());
@@ -2371,7 +2376,7 @@ async fn a_start_at_the_list_can_be_left_with_no_session() {
         (KeyCode::Esc, KeyModifiers::NONE),
         (KeyCode::Char('c'), KeyModifiers::CONTROL),
     ] {
-        let desk = Desk::on(at_the_list(), Some(two_sessions()), None);
+        let desk = Desk::on(at_the_list(), Some(two_sessions()), None, None);
         desk.shows("Docs search").await;
         desk.press(code, held);
         let host = Arc::clone(&desk.host);
@@ -2383,7 +2388,7 @@ async fn a_start_at_the_list_can_be_left_with_no_session() {
 /// The session comes after they have left, and goes on without them.
 #[tokio::test(start_paused = true)]
 async fn leaving_while_one_is_opened_lets_go_of_it() {
-    let desk = Desk::on(at_the_list(), Some(two_sessions()), None);
+    let desk = Desk::on(at_the_list(), Some(two_sessions()), None, None);
     desk.shows("Docs search").await;
     desk.press(KeyCode::Enter, KeyModifiers::NONE);
     desk.until("asked for", |desk| desk.host.open.asked()).await;

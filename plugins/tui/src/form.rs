@@ -5,6 +5,7 @@
 //! edge says which step of what it is. Whoever leads puts up the next one when this one
 //! is answered. Its keys are fixed, as the other screens' that can be typed into.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -28,6 +29,10 @@ pub(crate) enum Answer {
     Row(usize),
     /// Something was typed.
     Typed(String),
+    /// The rows that were ticked when `Enter` was pressed.
+    Ticked(Vec<usize>),
+    /// All there is of one row is to be shown, with these rows ticked.
+    Read(usize, Vec<usize>),
     /// Go to the step before.
     Back,
     /// Leave all of it.
@@ -40,6 +45,8 @@ impl std::fmt::Debug for Answer {
         match self {
             Self::Row(row) => f.debug_tuple("Row").field(row).finish(),
             Self::Typed(_) => f.write_str("Typed(..)"),
+            Self::Ticked(rows) => f.debug_tuple("Ticked").field(rows).finish(),
+            Self::Read(row, ticked) => f.debug_tuple("Read").field(row).field(ticked).finish(),
             Self::Back => f.write_str("Back"),
             Self::Leave => f.write_str("Leave"),
         }
@@ -59,6 +66,28 @@ pub(crate) enum Field {
     Secret(&'static str),
 }
 
+/// The mark before a row of a step whose rows are ticked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tick {
+    On,
+    Off,
+    /// It needs no tick, because it is there already.
+    Done,
+    /// It cannot have one.
+    Never,
+}
+
+impl Tick {
+    fn mark(self) -> (&'static str, Role) {
+        match self {
+            Self::On => ("✓ ", Role::Accent),
+            Self::Off => ("○ ", Role::Dim),
+            Self::Done => ("✓ ", Role::Dim),
+            Self::Never => ("– ", Role::Dim),
+        }
+    }
+}
+
 /// A row that answers a step.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Choice {
@@ -75,6 +104,12 @@ pub(crate) struct Choice {
     under: Option<String>,
     /// What is said of it below the list while the cursor is on it, each by what it is.
     detail: Vec<(&'static str, String, Role)>,
+    /// Its mark, on a step whose rows are ticked.
+    tick: Option<Tick>,
+    /// Of the rows with the same word here, only one is ticked at a time.
+    one_of: Option<String>,
+    /// What `v` does on it.
+    reads: Option<&'static str>,
 }
 
 impl Choice {
@@ -92,6 +127,22 @@ impl Choice {
 
     pub(crate) fn good(mut self) -> Self {
         self.good = true;
+        self
+    }
+
+    pub(crate) fn tick(mut self, tick: Tick) -> Self {
+        self.tick = Some(tick);
+        self
+    }
+
+    pub(crate) fn one_of(mut self, word: Option<String>) -> Self {
+        self.one_of = word;
+        self
+    }
+
+    /// Have `v` show all there is of it, which `verb` says.
+    pub(crate) fn reads(mut self, verb: &'static str) -> Self {
+        self.reads = Some(verb);
         self
     }
 
@@ -148,6 +199,9 @@ impl Choice {
     }
 }
 
+/// What to say of the rows that are ticked, if anything.
+type Warns = Arc<dyn Fn(&[usize]) -> Option<String> + Send + Sync>;
+
 pub(crate) struct Form {
     keymap: Arc<Keymap>,
     /// What is being done, and the way to this step of it.
@@ -164,8 +218,13 @@ pub(crate) struct Form {
     room: usize,
     /// What `Enter` does, for the status row.
     verb: &'static str,
+    /// What `Esc` does, where it is more than a step back.
+    leaves: Option<&'static str>,
     /// Whether something is being waited for, so that `Enter` answers nothing.
     busy: bool,
+    /// Asked for `warning` whenever a tick changes.
+    warns: Option<Warns>,
+    warning: Option<String>,
     clicks: Clicks<Zone>,
 }
 
@@ -185,7 +244,10 @@ impl Form {
             window: list::Window::default(),
             room: usize::MAX,
             verb: "Next",
+            leaves: None,
             busy: false,
+            warns: None,
+            warning: None,
             clicks: Clicks::default(),
         }
     }
@@ -238,9 +300,67 @@ impl Form {
         self
     }
 
+    pub(crate) fn leaves(mut self, leaves: &'static str) -> Self {
+        self.leaves = Some(leaves);
+        self
+    }
+
     pub(crate) fn busy(mut self) -> Self {
         self.busy = true;
         self
+    }
+
+    /// Say under the rows what `warns` has to say of those that are ticked.
+    pub(crate) fn warns(mut self, warns: Warns) -> Self {
+        self.warning = warns(&self.ticked());
+        self.warns = Some(warns);
+        self
+    }
+
+    /// Whether `Enter` answers with the rows that are ticked.
+    fn ticks(&self) -> bool {
+        self.rows.iter().any(|row| row.tick.is_some())
+    }
+
+    fn ticked(&self) -> Vec<usize> {
+        let on = self.rows.iter().enumerate();
+        let on = on.filter(|(_, row)| row.tick == Some(Tick::On));
+        on.map(|(at, _)| at).collect()
+    }
+
+    /// The row that the cursor is on.
+    fn on(&self) -> Option<usize> {
+        self.shown().get(self.window.picked).copied()
+    }
+
+    fn toggle(&mut self) {
+        let Some(on) = self.on() else { return };
+        let ticked = match self.rows[on].tick {
+            Some(Tick::On) => Tick::Off,
+            Some(Tick::Off) => Tick::On,
+            _ => return,
+        };
+        if ticked == Tick::On
+            && let Some(word) = self.rows[on].one_of.clone()
+        {
+            for row in &mut self.rows {
+                if row.one_of.as_ref() == Some(&word) && row.tick == Some(Tick::On) {
+                    row.tick = Some(Tick::Off);
+                }
+            }
+        }
+        self.rows[on].tick = Some(ticked);
+        if let Some(warns) = &self.warns {
+            self.warning = warns(&self.ticked());
+        }
+    }
+
+    /// How many lines the row at `index` of those shown takes with its heading.
+    fn lines_of(&self, shown: &[usize], index: usize) -> usize {
+        match self.ticks() && self.rows[shown[index]].under.is_some() {
+            true => 2 + usize::from(index > 0),
+            false => 1,
+        }
     }
 
     /// The rows on offer, by where they are among all of them.
@@ -329,6 +449,10 @@ impl Form {
         match self.clicks.at(x, y) {
             _ if self.busy => Clicked::Missed,
             Some((Zone::Row(_), _)) if self.typed() => Clicked::Missed,
+            Some((Zone::Row(row), _)) if self.ticks() => {
+                self.window.picked = row;
+                Clicked::code(KeyCode::Char(' '))
+            }
             Some((Zone::Row(row), _)) if row == self.window.picked => Clicked::code(KeyCode::Enter),
             Some((Zone::Row(row), _)) => {
                 self.window.picked = row;
@@ -381,6 +505,19 @@ impl Form {
             return None;
         }
         let len = self.shown().len();
+        if self.ticks() && !ctrl && !alt {
+            match event.code {
+                KeyCode::Char(' ') => {
+                    self.toggle();
+                    return None;
+                }
+                KeyCode::Char('v') => {
+                    let on = self.on().filter(|&on| self.rows[on].reads.is_some());
+                    return on.map(|on| Answer::Read(on, self.ticked()));
+                }
+                _ => {}
+            }
+        }
         match event.code {
             KeyCode::Up | KeyCode::Down => {
                 self.window.step(len, len, event.code == KeyCode::Down);
@@ -406,6 +543,9 @@ impl Form {
     }
 
     fn answer(&mut self) -> Option<Answer> {
+        if self.ticks() {
+            return Some(Answer::Ticked(self.ticked()));
+        }
         let typed = self.text.trim();
         if matches!(self.field, Field::Text(_) | Field::Secret(_)) && !typed.is_empty() {
             return Some(Answer::Typed(typed.to_owned()));
@@ -415,18 +555,38 @@ impl Form {
     }
 
     /// The keys that do something here, and what.
-    pub(crate) fn hints(&self) -> Vec<(&'static [&'static str], &'static str)> {
-        let mut hints: Vec<(&'static [&'static str], &'static str)> = Vec::new();
+    pub(crate) fn hints(&self) -> Vec<(&'static [&'static str], Cow<'static, str>)> {
+        let mut hints: Vec<(&'static [&'static str], Cow<'static, str>)> = Vec::new();
+        let ticks = self.ticks();
+        if ticks && !self.busy {
+            let on = self.on().map(|on| &self.rows[on]);
+            if let Some(verb) = on.and_then(|row| row.reads) {
+                hints.push((&["v"], verb.into()));
+            }
+            if on.is_some_and(|row| matches!(row.tick, Some(Tick::On | Tick::Off))) {
+                hints.push((&["Space"], "Toggle".into()));
+            }
+        }
         if !self.busy {
-            hints.push((&["Enter"], self.verb));
+            hints.push((
+                &["Enter"],
+                match (ticks, self.ticked().len()) {
+                    (false, _) => self.verb.into(),
+                    (true, 0) => "Close".into(),
+                    (true, ticked) => format!("{} {ticked}", self.verb).into(),
+                },
+            ));
         }
         hints.push((
             &["Esc"],
             match (self.searching, self.path.len()) {
                 (true, _) => "End search",
+                _ if self.leaves.is_some() => self.leaves.unwrap_or_default(),
+                (false, 0 | 1) if ticks => "Cancel",
                 (false, 0 | 1) => "Leave",
                 (false, _) => "Back",
-            },
+            }
+            .into(),
         ));
         hints
     }
@@ -571,6 +731,12 @@ pub(crate) fn draw(
     }
 
     let shown = form.shown();
+    let ticks = form.ticks();
+    let warning = form.warning.as_ref().map(|warning| {
+        let said = wrap(&format!("▲ {warning}"), inner).into_iter();
+        said.map(|line| vec![Span::styled(line, palette.style(Role::Warn))])
+    });
+    let warning: Vec<_> = warning.into_iter().flatten().collect();
     let room = (height - 1).saturating_sub(lines.len());
     // Headings and details are there when they leave every row its place. The details take
     // the room of the longest, so that nothing moves while the cursor does.
@@ -580,18 +746,31 @@ pub(crate) fn draw(
         .iter()
         .map(|&row| form.rows[row].details(inner, palette).len())
         .max()
+        // The list of rows to tick can be long, and what is said of one matters more there.
+        .map(|most| if ticks { (most + warning.len()).min(room / 2) } else { most })
         .filter(|&most| most > 0)
         .map_or(0, |most| most + 1);
     let shows_headings = shown.len() + headings <= room;
-    let shows_details = details > 0 && shown.len() + headings + details <= room;
+    let shows_headings = shows_headings || ticks;
+    let shows_details = details > 0 && (ticks || shown.len() + headings + details <= room);
+    // Beside details that always show, the rows scroll in what is left.
+    let room = if ticks { room - details } else { room };
     let mut window = form.window;
-    window.follow(|_| 1, room.max(1));
+    window.follow(|index| form.lines_of(&shown, index), room.max(1));
+    let above = lines.len();
+    let mut last = window.first;
     // A field that has text answers with that, so no row is marked beside it.
     let typing = form.typed();
     for (index, &row) in shown.iter().enumerate().skip(window.first).take(room) {
         let choice = &form.rows[row];
+        if ticks && lines.len() - above + form.lines_of(&shown, index) > room {
+            break;
+        }
+        last = index + 1;
         if let Some(heading) = choice.under.as_ref().filter(|_| shows_headings) {
-            lines.push(blank());
+            if !ticks || index > 0 {
+                lines.push(blank());
+            }
             let heading = Span::styled(list::fit(heading, inner), dim);
             lines.push(list::row(width, vec![heading], Vec::new(), false, palette));
         }
@@ -600,13 +779,21 @@ pub(crate) fn draw(
             Some(brief) if !fits(&choice.note) => brief,
             _ => &choice.note,
         };
-        let note = list::fit(note, inner / 2);
+        // Names are what a row to tick is about, and stand in the same column.
+        let (mark, inner) = match choice.tick {
+            Some(tick) => (Some(tick.mark()), inner.saturating_sub(2)),
+            None => (None, inner),
+        };
+        let note = list::fit(note, if ticks { inner * 2 / 3 } else { inner / 2 });
         let label_room = inner.saturating_sub(list::cells(&note) + list::GAP);
         let tone = if choice.good { Role::User } else { Role::Dim };
         form.clicks.add_row(area, lines.len(), Zone::Row(index));
         lines.push(list::row(
             width,
-            vec![Span::styled(list::fit(&choice.label, label_room), prose)],
+            mark.map(|(mark, role)| Span::styled(mark, palette.style(role)))
+                .into_iter()
+                .chain([Span::styled(list::fit(&choice.label, label_room), prose)])
+                .collect(),
             vec![Span::styled(note, palette.style(tone))],
             index == window.picked && !typing,
             palette,
@@ -625,16 +812,26 @@ pub(crate) fn draw(
             width,
             palette,
         ));
-        for said in form.rows[on].details(inner, palette) {
+        let mut said = form.rows[on].details(inner, palette);
+        if ticks {
+            said.splice(0..0, warning);
+            said.truncate(details - 1);
+            // The rows end where they do, and what is said of them stays in one place.
+            let seam = lines.pop();
+            while lines.len() + details < height - 1 {
+                lines.push(blank());
+            }
+            lines.extend(seam);
+        }
+        for said in said {
             lines.push(list::row(width, said, Vec::new(), false, palette));
         }
     }
     while lines.len() < height - 1 {
         lines.push(blank());
     }
-    let last = (window.first + room).min(shown.len());
-    let range =
-        (shown.len() > room).then(|| format!("{}–{last} of {}", window.first + 1, shown.len()));
+    let range = (last - window.first < shown.len())
+        .then(|| format!("{}–{last} of {}", window.first + 1, shown.len()));
     let behind = range.map_or_else(Vec::new, |range| {
         vec![Span::styled(format!(" {range} "), faint)]
     });

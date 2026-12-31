@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use servo_agent_sdk::{KeptMemory, KnownWorkflow, Memories, PastWhat, SessionMemory};
 
 use crate::by_hand::{self, Noted};
+use crate::helpers;
 use crate::text::{self, Text};
 use crate::weaken::masked;
 
@@ -62,8 +63,8 @@ pub(crate) const INSTRUCTIONS: &str = "You read one session of a coding agent ag
      \"costly\": {\"n\": 12, \"text\": \"...\"} or null}], \"used\": [{\"name\": \"its-name\", \
      \"n\": 12, \"text\": \"...\" or null}]}. `quotes` is empty for `commands`.";
 
-/// The schema of the answer, with room for plans when they are looked for.
-pub(crate) fn schema(plans: bool) -> Value {
+/// The schema of the answer, with room for plans and helpers when they are looked for.
+pub(crate) fn schema(plans: bool, helpers: bool) -> Value {
     let number = json!({ "type": ["integer", "null"] });
     let name = json!({ "type": ["string", "null"] });
     let quote = json!({
@@ -96,20 +97,28 @@ pub(crate) fn schema(plans: bool) -> Value {
             }
         } } }
     });
+    let mut required = vec!["lessons", "used"];
     if plans {
         schema["properties"]["by_hand"] = by_hand::seen_schema();
-        schema["required"] = json!(["lessons", "used", "by_hand"]);
+        required.push("by_hand");
     }
+    if helpers {
+        schema["properties"]["helpers"] = helpers::seen_schema();
+        required.push("helpers");
+    }
+    schema["required"] = json!(required);
     schema
 }
 
-/// What the call reads, with the plans that came up once and the workflows that there are when
-/// those are looked for.
+/// What the call reads. When plans are looked for, it has those that came up once and the
+/// workflows that there are, and for helpers those that came up once.
 pub(crate) fn input(
     text: &Text,
     memories: &Memories,
     start: &[SessionMemory],
-    plans: Option<(&[Noted], &[KnownWorkflow])>,
+    noted: &[Noted],
+    plans: Option<&[KnownWorkflow]>,
+    helpers: bool,
 ) -> String {
     let notes: Vec<Value> = worth_naming(text, memories, start)
         .into_iter()
@@ -133,10 +142,16 @@ pub(crate) fn input(
         "parts_left_out": text.left_out,
         "session": text.json(),
     });
-    if let Some((noted, workflows)) = plans {
-        let noted = noted.iter();
+    let before = |helper: bool| -> Value {
+        let noted = noted.iter().filter(|one| one.helper == helper);
         let noted = noted.map(|one| json!({ "id": one.id, "what": one.what }));
-        input["seen_before"] = noted.collect();
+        noted.collect()
+    };
+    if helpers {
+        input["helpers_before"] = before(true);
+    }
+    if let Some(workflows) = plans {
+        input["seen_before"] = before(false);
         let known = workflows.iter();
         let known = known.map(|one| json!({ "name": one.name, "description": one.description }));
         input["workflows"] = known.collect();

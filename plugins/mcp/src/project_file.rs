@@ -48,11 +48,13 @@ pub(crate) struct Skipped {
     hint: String,
 }
 
-/// Fills in the variables of a server of the file.
+/// Fills in the variables of a server of the file, or of the owner's own config.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Template {
-    /// The root of the project, which the file is in.
+    /// The folder that the file is in, which is a project's root when it is a project's.
     root: PathBuf,
+    /// Whether it is the owner's own config.
+    owned: bool,
 }
 
 /// Whether the file defines `entry`.
@@ -142,7 +144,8 @@ fn read(file: &Path) -> Result<Map<String, Value>, String> {
 
 /// `written` as the part of a command after `mcp-`, which has only lower-case letters,
 /// digits, and single hyphens.
-fn command_name(written: &str) -> String {
+#[must_use]
+pub fn command_name(written: &str) -> String {
     let mut name = String::with_capacity(written.len());
     for c in written.trim().chars() {
         let c = c.to_ascii_lowercase();
@@ -178,7 +181,7 @@ fn entry(
     }
     let (server, ignored) = translated(server).map_err(|problem| (problem, own.to_owned()))?;
     let root = file.parent().unwrap_or(file).to_path_buf();
-    let written = parse_template(name, &server, Template { root })
+    let written = parse_template(name, &server, Template { root, owned: false })
         .map_err(|error| (error.problem().to_owned(), error.hint().to_owned()))?;
     let mut def = written.clone();
     config::anchor_paths(&mut def, file);
@@ -307,10 +310,12 @@ pub(crate) fn has_variables(text: &str) -> bool {
 /// The variables of the environment that `def` names, each once.
 pub(crate) fn variables(def: &ServerDef) -> Vec<String> {
     let mut seen = HashSet::new();
+    let owned = def.template.as_ref().is_some_and(|template| template.owned);
     texts(&def.transport)
         .into_iter()
         .flat_map(placeholders)
-        .filter(|placeholder| placeholder.name != PROJECT_DIR && seen.insert(placeholder.name))
+        .filter(|placeholder| owned || placeholder.name != PROJECT_DIR)
+        .filter(|placeholder| seen.insert(placeholder.name))
         .map(|placeholder| placeholder.name.to_owned())
         .collect()
 }
@@ -339,6 +344,14 @@ fn texts(transport: &Transport) -> Vec<&str> {
 }
 
 impl Template {
+    /// The one of the owner's own config, which is in `folder`.
+    pub(crate) fn owned(folder: PathBuf) -> Self {
+        Self {
+            root: folder,
+            owned: true,
+        }
+    }
+
     /// `def` with every variable filled in from `lookup`, else from its default.
     ///
     /// No failure says what a variable holds: it can be a secret.
@@ -348,7 +361,7 @@ impl Template {
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Result<ServerDef, McpError> {
         let value = |placeholder: &Placeholder<'_>| match placeholder.name {
-            PROJECT_DIR => Some(self.root.display().to_string()),
+            PROJECT_DIR if !self.owned => Some(self.root.display().to_string()),
             name => lookup(name).or_else(|| placeholder.default.map(str::to_owned)),
         };
         let mut missing: Vec<&str> = Vec::new();
@@ -372,8 +385,9 @@ impl Template {
                     joined(&missing)
                 ),
                 format!(
-                    "set {} before you start Servo, or give a default in {FILE}, as in ${{{first}:-value}}",
-                    if missing.len() == 1 { "it" } else { "them" }
+                    "set {} before you start Servo, or give a default in {}, as in ${{{first}:-value}}",
+                    if missing.len() == 1 { "it" } else { "them" },
+                    if self.owned { "your config" } else { FILE }
                 ),
             ));
         }

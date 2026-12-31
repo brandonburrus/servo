@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Reflection
 
-**Status**: Editing memory, lines in context files and their upkeep, rules for commands, workflows, and reviews are built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
+**Status**: Editing memory, lines in context files and their upkeep, rules for commands, workflows, agent definitions, and reviews are built, and [the rest](#what-is-built) is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md), [ADR-0159](../adr/0159-reflection-runs-by-itself-and-is-set-up-on-a-page.md)
 
 Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
@@ -24,12 +24,13 @@ who has to correct the same thing two or three times is frustrated already.
 | Built | Planned |
 |---|---|
 | Rounds in the background, `/reflect` with what came of them, `/reflect setup`, and the attention line | |
-| [Reviews](#reviewing-with-a-model) of lines, rules, and workflows, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
+| [Reviews](#reviewing-with-a-model) of lines, rules, workflows, and agent definitions, with `r` or `/reflect review` | Revising the other kinds, once they are suggested |
 | [Which context files the project uses](#which-context-files-the-project-uses), a new line in them, and one in place of a wrong line | Taking something out of a full file |
 | [Upkeep of context files](#upkeep-of-context-files): entries to take out | Upkeep of skills, and a line that the owner contradicted without a new one in its place |
-| `ask` and `deny` rules for commands, from the owner's words | Skills, agents, hooks, and updates outside the project |
+| `ask` and `deny` rules for commands, from the owner's words | Skills, hooks, and updates outside the project |
+| [Agent definitions](#a-helper-that-could-be-an-agent-file) for a helper that the owner asked for twice | `model` and `effort` that the owner named. A line that becomes a definition in a review |
 | [Workflows](#work-that-could-be-a-workflow) from work that the owner directed by hand, and a notebook of what came up once | The model that wrote nearly the same workflow twice. The page names which parts come from what agents were told, and says when an entry lets the model start one without a question. More than one workflow for each session |
-| `changes` with `memory`, `context_files`, `permissions`, and `workflows` | Its other values, which are refused |
+| `changes` with `memory`, `context_files`, `permissions`, `workflows`, and `agents` | Its other values, which are refused |
 | What the owner declined, by its words and as every call is told of it | Counting what was dropped for it, and the same lesson for another place. It is dropped everywhere until then |
 | Accepting, editing, declining, and taking back | Removing a memory that says what an accepted suggestion says |
 | Lessons from typed words, from commands, and from what the model took back in words | The other rows of [what counts as evidence](#what-counts-as-evidence), and what else takes two times |
@@ -115,7 +116,7 @@ file by hand is among the choices.
 
 ### What it may change
 
-`"changes": ["memory", "context_files", "permissions", "workflows"]` today. `skills`, `agents`, `hooks`, and `outside` are planned.
+`"changes": ["memory", "context_files", "permissions", "workflows", "agents"]` today. `skills`, `hooks`, and `outside` are planned.
 
 **`changes` lists the kinds of change that reflection may make or suggest.** All are on by default. An owner who wants it for their memories only writes `["memory"]`, and one who cares about the project's
 files `["context_files", "skills"]`.
@@ -382,9 +383,12 @@ An owner may ask again and again for the same kind of helper: "have another agen
 
 - **An agent or a skill:** an agent when the work wants a fresh look or a context of its own, as a review does. A skill when the session itself should work that way.
 - **Only what the owner asked for counts.** Agents that the model started by its own choice are no reason.
+- **The call that observes finds it**, beside [work that could be a workflow](#work-that-could-be-a-workflow), and code checks it the same way: the owner typed the messages, and after them an agent was started without `--agent`. What came up once waits in the same notebook.
+- **A call of its own words it**, from what the owner typed and what the agents were told. The `agents` plugin writes the file from that, so no field comes from the text of a model but the four below. When something is wrong, the call is told why and tries once more.
 - **What it holds:** a name, a description that says when to use it, and what the owner asked for each time. What differed from one time to the next is left out, because it belongs in the task.
-- **`read_only: true`** when the owner said that it changes nothing, or it was started that way each time. `model` and `effort` only when the owner named them. No `commands`, so it gets no more than an agent has without a definition.
-- **A definition that covers it already** is changed in its place. When the owner described by hand what a definition says, its description is what has to improve.
+- **`read_only: true`** when the owner said that it changes nothing, or it was started that way each time. `model` and `effort` are left out for now, also when the owner named them. No `commands`, so it gets no more than an agent has without a definition.
+- **A definition that covers it already** is changed in its place. When the owner described by hand what a definition says, its description is what has to improve. Its other fields stay, and only the project's own is changed.
+- **It has no `e`**, as a workflow. A review can reword it, but give it no other field, and not let one that is there change files.
 - **Where it goes:** the project's `agents/` folder with the most definitions, else `.servo/agents`.
 - **Without the `agents` plugin**, this is not looked for.
 
@@ -528,7 +532,7 @@ It is a session like any other, on the owner's usual model, except for these poi
   | `reflect revise <id> [--as <kind>]` | Replaces the change with the text on standard input. It can become another kind of change to the project that [is on](#what-it-may-change), such as an agent definition in place of a line |
   | `reflect note <id> <why>` | Keeps in one line why the owner does not want it |
 
-  Of these kinds `context_files`, `workflows`, and `permissions` are built, and only a suggested workflow can be revised as one:
+  Of these kinds `context_files`, `workflows`, `agents`, and `permissions` are built. A workflow or an agent definition can only be revised as what it is:
 
   | What is revised | Standard input |
   |---|---|
@@ -591,20 +595,22 @@ model was not fooled either way. It was one request for each run, not the separa
 | `undone`, a `plugin.event` of `checkpoints` | Which files `/undo` put back |
 | `HostContext::memories` | The [`MemoryStore`](memory.md#what-it-uses) |
 | `HostContext::workflow_sources` | The `WorkflowSources` of the `workflows` plugin: its guide, the workflows that are there, and a check of a draft |
+| `HostContext::agent_sources` | The `AgentSources` of the `agents` plugin: the definitions that are there, the folder for a new one, the text of a file for what a draft says, and what a text says |
 | `HostContext::context_sources` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
 | `NewSession::with_purpose` and `with_read_only`, `Command::purpose`, and `PastSession::purpose` | The [review](#reviewing-with-a-model): a session with a command of its own, read-only where the sandbox can hold it to that, and its purpose in the log |
 | `ConfigAdmin::draft_project_rule` and `add_project_rule` | The exact text of the `.servo.json` with a stricter rule for a command, and writing just that with the project still trusted. No looser rule can be asked for |
+| `ConfigAdmin::write_project_agent` | Writes one definition file of the project and keeps trust for exactly that. It refuses every other file, a link on the way, and a project that changed since it was trusted |
 
 ## What has to be added
 
 | Addition | Why |
 |---|---|
 | The parts of a session apart: the arguments of an MCP call, a workflow file, and how a job ended | The first two can stand on the standard input of a command, and the end of a job only in a message to the model |
-| The project's skills and agent definitions, and a check of a draft of each | They belong to other plugins, and a plugin does not get their settings |
+| The project's skills, and a check of a draft | They belong to another plugin, and a plugin does not get its settings |
 | A handler that is found on `PATH` and runs in the session's sandbox | Hooks can be suggested only then |
 | A session whose `bash` runs one MCP server's command and no program, without the parts that other plugins add, and that asks at each call that is not read-only, with `No` and `Once` | Permissions belong to the whole config today, and an `allow` entry or the mode `all` would skip the question. A read-only session would refuse the call |
 | Which MCP servers are configured and approved, and the names and read-only tags of their tools, kept between sessions | They belong to the `mcp` plugin, which keeps prompts and resources only |
-| A host call that writes a skill, an agent definition, or a hook of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only. A workflow needs none, since a new one is [trusted by its name](workflows.md) |
+| A host call that writes a skill or a hook of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only. A workflow needs none, since a new one is [trusted by its name](workflows.md) |
 | Opening a session at a place in it, from a page | A page can only open the session |
 
 What came of a session, with the owner's words that it rests on, is in `plugins/reflection/passes.json` in the folder of that session, so it goes when the session is deleted. What a day cost and when each project was looked at are in

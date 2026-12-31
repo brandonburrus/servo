@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Other harnesses
-description: "The planned support for the files of other coding agents: which project files Servo reads beside AGENTS.md, and /import, which copies a person's own setup from six other tools once."
+description: "The files of other coding agents: /import, which copies a person's own setup from six other tools, and the planned reading of more project files beside AGENTS.md."
 tags: [spec, tech, plugins, config, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Other harnesses
 
-**Status**: The owner approved the direction of the project files and the screens of `/import` on 2026-12-30. Nothing is built, and reading more of a project needs a decision on [trust](#project-files) first · **Owner**: @brandonburrus
+**Status**: `/import` is built, with the screens that the owner approved on 2026-12-30. The project files are planned: the owner approved their direction, and reading more of a project needs a decision on [trust](#project-files) first · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F220`, `F216`) · **Builds on**: [ADR-0125](../adr/0125-user-level-context-files.md), [ADR-0127](../adr/0127-project-mcp-json-interoperability.md)
 
 A person who comes from another harness should lose nothing. Two parts do that, and the line between them is who owns the file:
@@ -88,6 +88,8 @@ the files that match **and** that git ignores. A tracked file is never copied th
 
 ## `/import`
 
+Code: [`cli/src/imports.rs`](../../cli/src/imports.rs) reads and writes, [`plugins/tui/src/importing.rs`](../../plugins/tui/src/importing.rs) shows, and `ImportAdmin` in the SDK is between them.
+
 ```
 /import [claude|codex|cursor|copilot|opencode|pi]
 servo import [claude|codex|cursor|copilot|opencode|pi] [--dry-run] [--yes]
@@ -115,9 +117,9 @@ The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7
 | Permission rules | None: it keeps approvals for each folder, and the screen says that they are not copied | `permissions` with the action `shell` | None: Pi has no such rules |
 | Skills and agents | They work already | Not read from `~/.config/opencode` today, and listed as not copied | Skills in `~/.agents/skills` work already |
 
-- **Variables.** `{env:NAME}` of OpenCode and `$NAME` of Copilot become `${NAME}`. One with a default (`${NAME:-value}`), `{file:path}`, and a value of Pi that runs a command (`!command`) are not copied, and are listed with the reason.
+- **Variables.** `{env:NAME}` of OpenCode and `$NAME` of Copilot become `${NAME}`. Claude Code's `${NAME:-value}` means the same in Servo and stays. `{file:path}` and a value of Pi that runs a command (`!command`) are not copied, and are listed with the reason.
 - **OpenCode's last rule that matches wins**, and in Servo a denied command always is. So a rule is copied only when no later one contradicts it. `git push *` becomes `"git push"`, and a pattern with a `*` or `?` elsewhere is listed as not copied.
-- **A server that is switched off** there (`disabled`, `enabled: false`) starts unticked.
+- **A server that is switched off** there (`disabled`, `enabled: false`), or of which only some tools are used there, starts unticked.
 - **The same thing in two tools is copied once**: instructions with the same text, and servers with the same name and the same address or command. Two servers that share only the name are both listed, and one can be ticked.
 
 Not copied, and named with the reason when they are there: hooks, because each tool gives them other input; the model, because it needs a provider in Servo; themes and keys;
@@ -132,20 +134,21 @@ logins; and memories and conversations. Memories can follow once their format is
   that Servo reads differently, is listed as not copied, in its own words.
 - **A key never lands in the config.** A value in `env` or `headers` goes to the keychain and the config names it there. The screen says how many
   keys that is and shows none. With no keychain the server is not copied, and the screen says why. The same goes for a server with what looks like a key in its arguments or its address.
-- **`${NAME}` in a server** is filled from the environment only in a `.mcp.json` today, and `mcp.servers` would send it as it stands. `S1042` makes the owner's own config fill it in too.
-- **More files are closed to the model.** `~/.claude.json` is closed to its commands today. `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.copilot/mcp-config.json`, `~/.config/opencode/opencode.json`, and `~/.pi/agent/mcp.json` join it, because they can hold keys too.
+- **`${NAME}` in a server** is filled from the environment in the owner's own config, as it is in a `.mcp.json`. A `.servo.json` is not filled in.
+- **Files that can hold keys are closed to the model**: `~/.claude.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.copilot/mcp-config.json`, `~/.config/opencode/opencode.json` and `.jsonc`, and `~/.pi/agent/mcp.json`.
 - **An imported server is not started by the import.** The next session does it, as for one that was added by hand. One that needs a sign-in shows `needs login`.
 - **An allowed command is copied only when Servo's rule is no wider.** A Servo rule also allows what follows the words, so `Bash(npm test)`, which allows that line alone, is listed as not copied.
 - **Too long is said.** `~/.servo/AGENTS.md` is cut at 3,500 tokens or 200 lines, like every context file. When the import would pass that, the screen says how much the model would not see.
 - **What Servo has wins.** A server or rule with the same name is left as it is and listed so.
-- **Again.** Copied instructions stand between two comments that name their source and the day. A second import offers only what is new or changed, and replaces the text between them. Changes that the owner made there
-  are shown first.
+- **Instructions are copied as they are**, with nothing of Servo's around them, because the model reads the file (the owner, 2026-12-31).
+- **Again.** A second import offers only what is new or changed. The copy from before is found by its text, and the new one takes its place. One that the owner changed or took out is
+  left alone: the row starts unticked, shows what changed in the other tool, and adds the new text at the end when it is ticked. `imports.json` in Servo's home keeps the day, the texts, the servers without their keys, and what was on the list. The model can read it and not write it.
 - **At the end** one screen lists each file that was written, so that it can be undone by hand.
 
 ### In the first setup
 
 When a folder of one of the six tools is found, the [setup](provider-setup.md#setup) gets one step before **Done**: "Bring your setup from Claude Code?" with **Choose what to bring**, which opens the screen above, and
-**Not now**. `Esc` means not now. It is asked once. A person who has used Servo already is not asked, and finds `/import` in `/help`. What was chosen is written with the rest of the setup, in one go.
+**Not now**. `Esc` means not now. It is asked once. A person who has used Servo already is not asked, and finds `/import` in `/help`. What was chosen is written right after the provider. When that fails, the owner can try again or go on without it.
 
 ## Later
 

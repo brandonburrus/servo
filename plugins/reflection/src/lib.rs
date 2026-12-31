@@ -31,6 +31,7 @@ use crate::slash::ReflectSlash;
 mod by_hand;
 mod entries;
 mod files;
+mod helpers;
 mod kept;
 mod observe;
 mod page;
@@ -107,6 +108,7 @@ impl Plugin for ReflectionPlugin {
                     root: host.project_root().or(host.cwd()).map(Path::to_path_buf),
                     context: host.context_sources(),
                     workflows: host.workflow_sources(),
+                    agents: host.agent_sources(),
                     hub: Arc::clone(&self.hub),
                 });
                 self.hub.lock().latest = Some(Arc::clone(&reflection));

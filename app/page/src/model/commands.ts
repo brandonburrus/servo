@@ -61,7 +61,7 @@ const KNOWN: [group: string, commands: Known[]][] = [
 ];
 
 /** What the app has menus of its own for, or what only a terminal needs. */
-const HIDDEN = new Set(["sessions", "theme", "keybinds", "help", "detach", "quit", "voice", "update"]);
+const HIDDEN = new Set(["sessions", "theme", "keybinds", "help", "detach", "quit", "voice", "import", "update"]);
 
 /** The icon beside what a command says. */
 export const drawingOf = (name: string): Drawing =>

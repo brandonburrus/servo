@@ -15,7 +15,7 @@ use servo_agent_sdk::{
 use crate::kept::{Did, Outcome, Pass, Shown};
 use crate::pass::{FILES, Reflection, Running, title};
 use crate::settings::Change;
-use crate::suggest::{self, Because, Does, Draft, Flow, Maker, State, Suggestion};
+use crate::suggest::{self, Because, Does, Draft, Flow, Helper, Maker, State, Suggestion};
 use crate::upkeep::Looked;
 
 pub(crate) const SETUP: &str = "setup";
@@ -299,6 +299,10 @@ impl Look {
                         Does::Workflow(Flow { old: Some(_), .. }) => "workflow",
                         _ => "new workflow",
                     },
+                    (_, Change::Agents) => match &offer.suggestion.does {
+                        Does::Agent(Helper { old: Some(_), .. }) => "agent",
+                        _ => "new agent",
+                    },
                     _ if matches!(offer.suggestion.does, Does::Remove { .. }) => "old line",
                     _ => "instructions",
                 };
@@ -310,7 +314,8 @@ impl Look {
                             actions.push(accept.with_read_first(true));
                         }
                         actions.push(letter(REVIEW, 'r', "Review together with Servo"));
-                        if offer.suggestion.kind() != Change::Workflows {
+                        let kind = offer.suggestion.kind();
+                        if !matches!(kind, Change::Workflows | Change::Agents) {
                             actions.push(letter(EDIT, 'e', "Edit"));
                         }
                         actions.push(letter(DECLINE, 'd', "Decline"));
@@ -523,6 +528,13 @@ impl Look {
                 self.says(&format!("A run may use at most {}.", flow.limits)),
             ));
         }
+        if let Does::Agent(helper) = &suggestion.does {
+            parts.push(PagePart::text(self.says(&helper.about)));
+            parts.push(PagePart::note(match helper.read_only {
+                true => "This agent changes no files.",
+                false => "This agent can change files, as your permissions allow.",
+            }));
+        }
         for edit in offer.draft.iter().flat_map(Draft::edits) {
             let inside = self.root.as_ref().map(|root| edit.file.strip_prefix(root));
             let path = match inside {
@@ -608,6 +620,17 @@ impl Look {
         }
     }
 
+    /// What they did more than once, on which days, and what they typed the last time.
+    fn by_hand(&self, parts: &mut Vec<PagePart>, what: &str, days: &[i64], said: &[String]) {
+        let mut days: Vec<String> = days.iter().map(|at| day(*at)).collect();
+        days.dedup();
+        let says = format!("{what}, on {}", days.join(" and "));
+        parts.push(PagePart::text(self.says(&says)));
+        for message in said {
+            parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
+        }
+    }
+
     fn evidence(&self, parts: &mut Vec<PagePart>, from: &Shown) {
         match from {
             Shown::Said(messages) => {
@@ -630,13 +653,7 @@ impl Look {
                 agents,
             } => {
                 parts.push(PagePart::heading("What you did by hand"));
-                let mut days: Vec<String> = days.iter().map(|at| day(*at)).collect();
-                days.dedup();
-                let says = format!("{what}, on {}", days.join(" and "));
-                parts.push(PagePart::text(self.says(&says)));
-                for message in said {
-                    parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
-                }
+                self.by_hand(parts, what, days, said);
                 parts.push(PagePart::note(match agents {
                     0 => {
                         "A model wrote the workflow from what you typed and the commands that \
@@ -647,6 +664,14 @@ impl Look {
                           passed, and what the session's model told its agents."
                     }
                 }));
+            }
+            Shown::Asked { what, days, said } => {
+                parts.push(PagePart::heading("You asked for it by hand"));
+                self.by_hand(parts, what, days, said);
+                parts.push(PagePart::note(
+                    "A model wrote the definition from what you typed, and from what the \
+                      session's model told that agent.",
+                ));
             }
             Shown::Reply(reply) => {
                 parts.push(PagePart::heading("The model said"));

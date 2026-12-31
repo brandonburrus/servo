@@ -132,6 +132,9 @@ pub(crate) const APIS: Value = Value::OneOf(&[
     "interactions",
     "systemone",
 ]);
+/// The tools of [`servo_agent_sdk::IMPORT_TOOLS`].
+pub(crate) const IMPORT_FROM: Value =
+    Value::OneOf(&["claude", "codex", "cursor", "copilot", "opencode", "pi"]);
 pub(crate) const PERMISSION_MODE: Value = Value::OneOf(&["all", "manual"]);
 
 pub(crate) const fn takes(words: &'static [Value], flags: &'static [Flag]) -> Takes {

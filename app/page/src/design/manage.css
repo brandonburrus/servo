@@ -15,7 +15,9 @@
 .hbar .veil{z-index:4}.hm:has(.pop.on){z-index:5}
 .only{margin:0;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--bad) 14%,transparent);font-size:13.5px;line-height:20px}
 .toast .tx{flex:none}
-.icos{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:2px;height:134px;overflow:auto;align-content:start}
+.icp{align-items:stretch;gap:14px;height:402px;padding:12px 0}.icn{flex:none;width:164px;overflow:auto;scrollbar-width:none;margin-left:-8px}.icn .opt{height:25px;padding:0 8px;font-size:12.5px;color:var(--dim)}.icn .opt[aria-current=true]{background:var(--fill);color:var(--ink)}.icn .opt:disabled{opacity:.4;background:none}
+.icr{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}.icr .well{flex:none;display:flex;align-items:center;gap:7px;height:28px;padding:0 10px;border-radius:9px}
+.icos{position:relative;flex:1;min-height:0;overflow:auto;margin-right:-8px;padding-right:4px}.icos section>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));gap:2px}.icos.all section:last-child{min-height:100%}.icos h4{margin:0;padding:8px 8px 4px;font-size:12px;line-height:16px;font-weight:600;color:var(--dim)}.icos p{margin:0;padding:8px;color:var(--dim)}
 .snote{flex:1;min-width:0;align-self:center;font-size:12px;line-height:17px;color:var(--dim);padding-right:12px}
 /* On the page of one workspace nothing stands over the name, so the time is beside it. */
 .hcn{display:flex;align-items:center;gap:12px;min-width:0}.hcn h4{flex:1;min-width:0}.hcn .hct{flex:none}

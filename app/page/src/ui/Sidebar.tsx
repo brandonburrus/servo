@@ -1,8 +1,9 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Desk } from "../model/desk";
+import { type Details, briefly } from "../model/manage";
 import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
-import { short } from "../model/seen";
+import { short, spelled } from "../model/seen";
 import { nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago, told } from "../model/words";
@@ -24,6 +25,8 @@ export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
 };
 /** What a line of `--row` is higher by when it has a second line. */
 const SECOND = 17;
+/** What the card of a session that waits is high until it was measured, and the gap below it. */
+const CARD = { height: 93, gap: 6 };
 
 const rowHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
 const at = (y: number, more?: CSSProperties): CSSProperties => ({
@@ -38,17 +41,18 @@ function whereOf(item: Item, view: Desk["view"]): string {
 }
 
 /** Where everything stands. Each part is placed by hand, so that it glides when the order changes. */
-function layOut(desk: Desk, row: number) {
+function layOut(desk: Desk, row: number, tall: Map<string, number>) {
   const { waiting, pinned, groups, sections } = desk.lists;
   const { view } = desk;
   const heads: { name: string; y: number; opens?: boolean }[] = [];
   const rows: { item: Item; group: Group | undefined; y: number; h: number; isApart: boolean; isOff: boolean; where: string }[] = [];
+  const cards: { item: Item; group: Group | undefined; y: number; h: number; where: string }[] = [];
   const spaces: { group: Group; y: number; isOpen: boolean }[] = [];
   const texts: { key: string; y: number; text: string; press?: () => void }[] = [];
   let y = 0;
   const put = (item: Item, group: Group | undefined, isApart: boolean, folded?: number) => {
     const where = whereOf(item, view);
-    const h = row + (item.mark === "needsYou" && item.line ? SECOND : 0) + (where ? SECOND : 0);
+    const h = row + (where ? SECOND : 0);
     rows.push({ item, group, y: folded ?? y, h, isApart, isOff: folded !== undefined, where });
     if (folded === undefined) y += h + 1;
   };
@@ -64,8 +68,14 @@ function layOut(desk: Desk, row: number) {
     y += row + 1;
   };
   if (waiting.length) {
-    apart("Needs you", waiting);
-    y += 12;
+    heads.push({ name: "Needs you", y });
+    y += 26;
+    for (const item of waiting) {
+      const h = tall.get(item.id) ?? CARD.height;
+      cards.push({ item, group: groups.find((it) => it.root === item.root), y, h, where: whereOf(item, view) });
+      y += h + CARD.gap;
+    }
+    y += 12 - CARD.gap;
   }
   if (pinned.length) {
     apart("Pinned", pinned);
@@ -99,7 +109,7 @@ function layOut(desk: Desk, row: number) {
     rest(group.root, group.more, group.items.length, SHOWN);
     y += 4;
   }
-  return { heads, rows, spaces, texts, height: y };
+  return { heads, rows, cards, spaces, texts, height: y };
 }
 
 export function Sidebar({ desk, place, hide, search }: {
@@ -125,7 +135,10 @@ export function Sidebar({ desk, place, hide, search }: {
     return () => clearInterval(timer);
   }, [desk]);
 
-  const { heads, rows, spaces, texts, height } = layOut(desk, row);
+  const [tall, setTall] = useState(new Map<string, number>());
+  const grew = (id: string, height: number) => setTall((all) => (all.get(id) === height ? all : new Map(all).set(id, height)));
+
+  const { heads, rows, cards, spaces, texts, height } = layOut(desk, row, tall);
   const now = place.conversation;
   const chosen = rows.find((it) => it.item.id === now?.session);
   const hover = useHover();
@@ -137,18 +150,30 @@ export function Sidebar({ desk, place, hide, search }: {
   const move = (event: React.KeyboardEvent) => {
     if ((event.target as Element).matches("input")) return;
     const by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    const seen = rows.filter((it) => !it.isOff).sort((a, b) => a.y - b.y);
+    const seen = [...cards, ...rows.filter((it) => !it.isOff)].sort((a, b) => a.y - b.y);
     if (!by || !seen.length) return;
     event.preventDefault();
-    const next = seen[Math.min(Math.max(seen.findIndex((it) => it === chosen) + by, 0), seen.length - 1)]!;
+    const next = seen[Math.min(Math.max(seen.findIndex((it) => it.item.id === now?.session) + by, 0), seen.length - 1)]!;
     place.open(next.item.id);
     list.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(next.item.id)}"]`)?.focus();
   };
 
+  const handles = ({ id }: Item): Handles => ({
+    open: () => { hover.hide(); place.open(id); },
+    openMenu: (x, top) => { hover.hide(); setMenu({ item: desk.item(id)!, x, y: top }); },
+    over: (row) => hover.over(id, row), out: hover.out, hide: hover.hide,
+    beginName: () => { hover.hide(); manage.rename(id); },
+    rename: manage.renames?.id === id && manage.renames.at === "sidebar" ? (name) => {
+      const isByKey = isNaming();
+      void manage.renamed(id, name);
+      if (isByKey) requestAnimationFrame(() => place.toField());
+    } : null,
+  });
+
   return (
     <>
     <nav
-      className="glass" aria-label="Sessions"
+      className="side1" aria-label="Sessions"
       style={{
         position: "absolute", top: 8, bottom: 8, left: 8, width: 264, boxSizing: "border-box",
         borderRadius: "var(--corner)", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 18,
@@ -220,19 +245,11 @@ export function Sidebar({ desk, place, hide, search }: {
               <span key={it.key} className="glide" style={style}>{it.text}</span>
             );
           })}
+          {[...cards].sort((a, b) => (a.item.id < b.item.id ? -1 : 1)).map((it) => (
+            <Waiting key={it.item.id} {...it} {...handles(it.item)} desk={desk} isChosen={it.item.id === now?.session} grew={grew} />
+          ))}
           {[...rows].sort((a, b) => (a.item.id < b.item.id ? -1 : 1)).map((it) => (
-            <Session
-              key={it.item.id} {...it} isChosen={it === chosen} showsTime={view.time}
-              open={() => { hover.hide(); place.open(it.item.id); }}
-              openMenu={(x, top) => { hover.hide(); setMenu({ item: it.item, x, y: top }); }}
-              over={(row) => hover.over(it.item.id, row)} out={hover.out} hide={hover.hide}
-              beginName={() => { hover.hide(); manage.rename(it.item.id); }}
-              rename={manage.renames?.id === it.item.id && manage.renames.at === "sidebar" ? (name) => {
-                const isByKey = isNaming();
-                void manage.renamed(it.item.id, name);
-                if (isByKey) requestAnimationFrame(() => place.toField());
-              } : null}
-            />
+            <Session key={it.item.id} {...it} {...handles(it.item)} isChosen={it === chosen} showsTime={view.time} />
           ))}
           {desk.problem && (
             <div className="notice" style={{ position: "absolute", top: height + 8, left: 0, right: 0 }}>
@@ -339,10 +356,101 @@ function Space({ group, y, isOpen, isAlert, isChosen, desk, place, openMenu, cre
   );
 }
 
-function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime, open, openMenu, over, out, hide, beginName, rename }: {
-  item: Item; group: Group | undefined; y: number; h: number; where: string; isApart: boolean; isOff: boolean;
-  isChosen: boolean; showsTime: boolean; open: () => void; openMenu: (x: number, y: number) => void;
-  over: (row: Element) => void; out: () => void; hide: () => void; beginName: () => void; rename: ((name: string | null) => void) | null;
+/** What can be done with a session in the list, however it is drawn. */
+interface Handles {
+  open: () => void;
+  openMenu: (x: number, y: number) => void;
+  over: (row: Element) => void;
+  out: () => void;
+  hide: () => void;
+  beginName: () => void;
+  rename: ((name: string | null) => void) | null;
+}
+
+/** A session that waits for the owner, with what it asks. What is short is answered here, and anything else in the session. */
+function Waiting({ item, group, y, where, desk, isChosen, grew, open, openMenu, over, out, hide, beginName, rename }: Handles & {
+  item: Item; group: Group | undefined; y: number; where: string; desk: Desk; isChosen: boolean; grew: (id: string, height: number) => void;
+}) {
+  const own = useRef<HTMLDivElement>(null);
+  const { manage } = desk;
+  const { id } = item;
+  /** The question that was answered here, by its place in the session. */
+  const [answered, setAnswered] = useState<number | null>(null);
+  // One that was answered stays in view until Servo says what is next. Under the pointer nothing else changes, as its
+  // buttons and the rows below would move.
+  const kept = useRef<Details | null>(null);
+  const next = manage.known(id);
+  const [was, is] = [kept.current?.ask?.order, next?.ask?.order];
+  const isAnswered = was !== undefined && was === answered;
+  if (next && (isAnswered ? is !== undefined : !desk.isHeld || was === is)) kept.current = next;
+  const details = kept.current;
+  const ask = details?.ask ?? null;
+  const brief = briefly(ask);
+  /** Nothing is written until it is known what it asks, so that it doesn't change right away. */
+  const isKnown = !!details || desk.isHeld;
+  const waits = item.mark === "needsYou";
+  // While the pointer is over the list, one that was answered stays as high as it was.
+  const last = useRef(0);
+  useEffect(() => void (waits && manage.about(id)), [id, waits, manage.version, desk.version]);
+  useLayoutEffect(() => {
+    const it = own.current;
+    if (!it) return;
+    const say = () => {
+      last.current = it.offsetHeight;
+      grew(id, it.offsetHeight);
+    };
+    say();
+    const sizes = new ResizeObserver(say);
+    sizes.observe(it);
+    return () => sizes.disconnect();
+  }, [id]);
+  const answer = (choice: { answer: Parameters<typeof manage.answer>[1]["answer"] }) => async (event: React.MouseEvent) => {
+    // The second press of a double click is for nothing.
+    if (event.detail > 1 || !ask) return;
+    setAnswered(ask.order);
+    if (!(await manage.answer(id, choice))) setAnswered(null);
+  };
+  return (
+    <div
+      ref={own} className={`glide needs ${isChosen ? "on" : ""}`} role="group" aria-label={`${item.name} needs you`}
+      style={at(y, { left: 0, right: 0, minHeight: waits ? undefined : last.current })}
+      onMouseLeave={out}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        openMenu(event.clientX, event.clientY);
+      }}
+    >
+      <span className="wh"><SpaceIcon icon={group?.icon ?? null} color={group?.color ?? null} /></span>
+      {rename ? (
+        <div className="nmf"><NameField name={item.name} label="Name of the session" done={rename} /></div>
+      ) : (
+        <button
+          type="button" className="nm cut" data-id={id} aria-current={isChosen} onClick={open} onDoubleClick={beginName} onBlur={out}
+          onMouseEnter={() => over(own.current!)}
+          onFocus={(event) => event.currentTarget.matches(":focus-visible") && over(own.current!)}
+          onKeyDown={(event) => event.key === "Escape" && hide()}
+          aria-label={[item.name, group && `in ${group.name}`, waits && MARKS.needsYou[1]].filter(Boolean).join(", ")}
+        >
+          {item.name}
+        </button>
+      )}
+      {where && <span className="cut wr">{where}</span>}
+      {!waits ? <p className="cut" style={{ color: "var(--dim)" }}>{item.mark ? MARKS[item.mark][1] : "Answered"}</p> : (
+        <>
+          <p className={brief ? "" : "clamp"} style={isKnown ? {} : { visibility: "hidden" }}>{ask?.title ?? spelled(item.line ?? "Needs you")}</p>
+          <div className="as">
+            {brief ? brief.choices.map((it, n) => (
+              <button key={n} type="button" className="ch" disabled={ask!.order === answered} onClick={answer(it)}>{it.name}</button>
+            )) : isKnown && <button type="button" className="ch go" onClick={open}>Answer</button>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime, open, openMenu, over, out, hide, beginName, rename }: Handles & {
+  item: Item; group: Group | undefined; y: number; h: number; where: string; isApart: boolean; isOff: boolean; isChosen: boolean; showsTime: boolean;
 }) {
   const title = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -395,9 +503,6 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
           <span ref={title} className="ttl" style={{ lineHeight: "18px", color: item.isArchived ? "var(--dim)" : "var(--ink)" }}>
             <span><span>{item.name}</span><span aria-hidden>{item.name}</span></span>
           </span>
-          {item.mark === "needsYou" && item.line && (
-            <span className="cut" style={{ fontSize: 12, lineHeight: "16px", color: "var(--need)" }}>{item.line}</span>
-          )}
           {where && <span className="cut" style={{ fontSize: 12, lineHeight: "16px", color: "var(--dim)" }}>{where}</span>}
         </span>
         <span className={`tm ${showsTime ? "on" : ""}`}>{ago(item.used)}</span>

@@ -6,15 +6,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    ContextSourcesHandle, KnownWorkflow, Memories, MemoryEdit, MemoryHandle, MemoryMade,
-    MemoryNeed, MemoryProblem, MemoryStore, ModelRef, NoDraft, OwnChoice, OwnModel, OwnRequest,
-    PastPart, PastSession, PastSessions, PastWhat, ReplyEnd, SessionCtx, SessionId, SessionMemory,
-    SessionOps, WorkflowSources, WorkflowSourcesHandle,
+    AgentSourcesHandle, ContextSourcesHandle, KnownWorkflow, Memories, MemoryEdit, MemoryHandle,
+    MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelRef, NoDraft, OwnChoice, OwnModel,
+    OwnRequest, PastPart, PastSession, PastSessions, PastWhat, ReplyEnd, SessionCtx, SessionId,
+    SessionMemory, SessionOps, WorkflowSources, WorkflowSourcesHandle,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::by_hand::{self, Noted, Plan, Time, Written};
+use crate::helpers::{self, Defines};
 use crate::kept::{About, Did, Kept, Outcome, Pass, Shown, now};
 use crate::observe::{self, Lesson};
 use crate::settings::{Change, Settings};
@@ -64,6 +65,7 @@ pub(crate) const FILES: &str = "files";
 /// How often a workflow is written, when the first one does not work.
 const TRIES: u64 = 2;
 const ONCE: &str = "you directed it by hand only once so far";
+const HELPED_ONCE: &str = "you asked for such an agent only once so far";
 
 /// The pass that runs in this process.
 #[derive(Clone, Debug)]
@@ -159,6 +161,7 @@ pub(crate) struct Reflection {
     pub(crate) root: Option<PathBuf>,
     pub(crate) context: ContextSourcesHandle,
     pub(crate) workflows: WorkflowSourcesHandle,
+    pub(crate) agents: AgentSourcesHandle,
     pub(crate) hub: Arc<Hub>,
 }
 
@@ -228,14 +231,23 @@ fn observing(
     text: &Text,
     memories: &Memories,
     start: &[SessionMemory],
+    noted: &[Noted],
     flows: Option<&Flows>,
+    defines: Option<&Defines>,
 ) -> OwnRequest {
-    let plans = flows.map(|flows| (&*flows.noted, &*flows.there));
-    let input = observe::input(text, memories, start, plans);
-    let more = if flows.is_some() { by_hand::LOOKS } else { "" };
-    let instructions = format!("{}{more}", observe::INSTRUCTIONS);
+    let helpers = defines.is_some();
+    let plans = flows.map(|flows| &*flows.there);
+    let input = observe::input(text, memories, start, noted, plans, helpers);
+    let mut instructions = observe::INSTRUCTIONS.to_owned();
+    for (is_on, more) in [
+        (flows.is_some() || helpers, by_hand::TOLD),
+        (flows.is_some(), by_hand::LOOKS),
+        (helpers, helpers::LOOKS),
+    ] {
+        instructions.push_str(if is_on { more } else { "" });
+    }
     OwnRequest::new(PURPOSE, instructions, input)
-        .with_schema(Some(observe::schema(flows.is_some())))
+        .with_schema(Some(observe::schema(flows.is_some(), helpers)))
         .with_max_output_tokens(ANSWER)
 }
 
@@ -257,11 +269,10 @@ fn writing(kind: Kind, asks: Asks, input: String) -> OwnRequest {
         .with_max_output_tokens(ANSWER)
 }
 
-/// The workflows of the project, and what came up once.
+/// The workflows of the project.
 struct Flows {
     sources: Arc<dyn WorkflowSources>,
     there: Vec<KnownWorkflow>,
-    noted: Vec<Noted>,
 }
 
 fn flowing(sources: &dyn WorkflowSources, input: String) -> OwnRequest {
@@ -271,12 +282,19 @@ fn flowing(sources: &dyn WorkflowSources, input: String) -> OwnRequest {
         .with_max_output_tokens(ANSWER)
 }
 
+fn defining(input: String) -> OwnRequest {
+    OwnRequest::new(PURPOSE, helpers::INSTRUCTIONS, input)
+        .with_schema(Some(helpers::schema()))
+        .with_max_output_tokens(ANSWER)
+}
+
 /// The most that a whole pass costs that starts with `first`. `None` without a known price.
 fn most(
     model: &dyn OwnModel,
     first: &OwnRequest,
     asks: Asks,
     flows: Option<&Flows>,
+    defines: Option<&Defines>,
 ) -> Option<u64> {
     let evidence = "x".repeat(EVIDENCE);
     let later = Kind::ALL.map(|kind| model.most(&writing(kind, asks, evidence.clone())));
@@ -292,7 +310,14 @@ fn most(
         }
         None => 0,
     };
-    Some(model.most(first)? + later? + places + flow)
+    let define = match defines {
+        Some(_) => {
+            let input = "x".repeat(helpers::EVIDENCE + by_hand::THERE);
+            model.most(&defining(input))? * TRIES
+        }
+        None => 0,
+    };
+    Some(model.most(first)? + later? + places + flow + define)
 }
 
 /// What a session's lessons became.
@@ -340,9 +365,12 @@ impl Reflection {
     pub(crate) fn suggestions(&self) -> Vec<Suggestion> {
         let mut there = self.kept.suggestions(&self.project);
         let has_flows = self.workflows.sources().is_some();
+        let has_agents = self.agents.sources().is_some();
         there.retain(|one| {
             let kind = one.kind();
-            self.may(kind) && (kind != Change::Workflows || has_flows)
+            self.may(kind)
+                && (kind != Change::Workflows || has_flows)
+                && (kind != Change::Agents || has_agents)
         });
         there
     }
@@ -354,13 +382,35 @@ impl Reflection {
         let Some(sources) = sources else {
             return Ok(None);
         };
-        let (kept, project) = (self.kept.clone(), self.project.clone());
         let read = tokio::task::spawn_blocking(move || Flows {
             there: sources.find(),
-            noted: kept.noted(&project),
             sources,
         });
         Ok(Some(read.await.map_err(failed)?))
+    }
+
+    /// What is needed to suggest an agent definition, when that may be done.
+    async fn defines(&self) -> Result<Option<Defines>, NotRead> {
+        let sources = self.agents.sources().filter(|_| self.may(Change::Agents));
+        let (Some(sources), Some(root)) = (sources, self.root.clone()) else {
+            return Ok(None);
+        };
+        let read = tokio::task::spawn_blocking(move || {
+            Some(Defines {
+                there: sources.find(),
+                folder: sources.folder()?,
+                root,
+                sources,
+            })
+        });
+        read.await.map_err(failed)
+    }
+
+    /// What came up once in this project.
+    async fn noted(&self) -> Result<Vec<Noted>, NotRead> {
+        let (kept, project) = (self.kept.clone(), self.project.clone());
+        let read = tokio::task::spawn_blocking(move || kept.noted(&project));
+        read.await.map_err(failed)
     }
 
     /// Settle what each of `outcomes` becomes: a rule, a memory, or a line in the context files,
@@ -433,11 +483,14 @@ impl Reflection {
         past: &PastSession,
         text: &Text,
         plan: &Plan,
-        flows: &mut Flows,
+        noted: &mut Vec<Noted>,
     ) -> Result<Option<Vec<(Time, i64)>>, NotRead> {
         let same = plan.before.as_ref();
-        let same = same.and_then(|id| flows.noted.iter().position(|one| one.id == *id));
-        let before = same.map(|at| flows.noted.remove(at));
+        let same = same.and_then(|id| {
+            let is_it = |one: &Noted| one.id == *id && one.helper == plan.helper;
+            noted.iter().position(is_it)
+        });
+        let before = same.map(|at| noted.remove(at));
         let mut times = Vec::new();
         if let Some(before) = &before {
             let is_same = before.session == past.id.as_str();
@@ -458,15 +511,17 @@ impl Reflection {
         }
         let is_enough = plan.has_rounds || times.len() > 1;
         if !is_enough && let Some(messages) = plan.times.first() {
-            flows.noted.push(Noted {
-                id: format!("{}-{}", past.id, messages[0]),
+            let kind = if plan.helper { "-helper" } else { "" };
+            noted.push(Noted {
+                id: format!("{}-{}{kind}", past.id, messages[0]),
                 what: plan.what.clone(),
                 session: past.id.to_string(),
                 messages: messages.clone(),
                 at: last,
+                helper: plan.helper,
             });
         }
-        let kept = self.kept.note(&self.project, flows.noted.clone());
+        let kept = self.kept.note(&self.project, noted.clone());
         kept.map_err(|error| failed(format!("the notebook could not be written: {error}")))?;
         Ok(is_enough.then_some(times))
     }
@@ -557,8 +612,11 @@ impl Reflection {
         let model = model.as_ref();
         let sessions = session.past_sessions().map_err(failed)?;
         let mut text = sessions.read(&past.id).await.map_err(failed)?;
-        let mut flows = self.flows().await?;
-        if flows.is_none() {
+        let (flows, defines) = (self.flows().await?, self.defines().await?);
+        let mut noted = Vec::new();
+        if flows.is_some() || defines.is_some() {
+            noted = self.noted().await?;
+        } else {
             // What agents were told is read for nothing else.
             let is_told = |part: &PastPart| !matches!(part.what, PastWhat::Agent(_));
             text.parts.retain(is_told);
@@ -572,8 +630,15 @@ impl Reflection {
         let memories = suggest::with_known(&memories, &self.kept.suggestions(&self.project));
         let asks = self.asks();
         let start = store.at_start(&past.id).await.map_err(failed)?;
-        let first = observing(&text, &memories, &start, flows.as_ref());
-        let most = most(model, &first, asks, flows.as_ref());
+        let first = observing(
+            &text,
+            &memories,
+            &start,
+            &noted,
+            flows.as_ref(),
+            defines.as_ref(),
+        );
+        let most = most(model, &first, asks, flows.as_ref(), defines.as_ref());
         let most = most.ok_or_else(|| NotRead::NoPrice(named(&model.model())))?;
         if most > self.left() {
             return Err(NotRead::Limit);
@@ -625,12 +690,12 @@ impl Reflection {
             let said = ask(request).await?;
             self.place(&past.id, lines, said, &mut sorted).await?;
         }
-        if let Some(flows) = &mut flows {
+        if let Some(flows) = &flows {
             // The others come up again when they matter.
             for plan in by_hand::check(&said, &text).iter().take(1) {
                 let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, plan, flows).await?;
-                let Some(times) = times else {
+                let times = self.times(sessions, past, &text, plan, &mut noted);
+                let Some(times) = times.await? else {
                     sorted.dropped.push(ONCE);
                     continue;
                 };
@@ -666,6 +731,52 @@ impl Reflection {
                             agents: last.agents.len(),
                         };
                         sorted.suggest(&past.id, Does::Workflow(*flow), &from);
+                    }
+                    (Err(why), _) => sorted.dropped.push(why),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(defines) = &defines {
+            for plan in helpers::check(&said, &text).iter().take(1) {
+                let sessions = sessions.as_ref();
+                let times = self.times(sessions, past, &text, plan, &mut noted);
+                let Some(times) = times.await? else {
+                    sorted.dropped.push(HELPED_ONCE);
+                    continue;
+                };
+                let (times, days): (Vec<Time>, Vec<i64>) = times.into_iter().unzip();
+                let evidence = helpers::Evidence {
+                    what: &plan.what,
+                    times: &times,
+                    there: &defines.there,
+                    root: &defines.root,
+                    folder: &defines.folder,
+                    declined: crate::declined(&memories),
+                };
+                let mut wrong: Option<(String, String)> = None;
+                let mut tries = 0;
+                let helper = loop {
+                    let was = wrong.as_ref().map(|(text, why)| (&**text, &**why));
+                    let said = ask(defining(evidence.input(was))).await?;
+                    tries += 1;
+                    match evidence.read(defines.sources.as_ref(), &said) {
+                        helpers::Written::Helper(helper) => break Ok(helper),
+                        helpers::Written::Nothing(why) => break Err(why),
+                        helpers::Written::Wrong(_) if tries == TRIES => {
+                            break Err("the agent definition for it does not work");
+                        }
+                        helpers::Written::Wrong(why) => wrong = Some((said, why)),
+                    }
+                };
+                match (helper, times.last()) {
+                    (Ok(helper), Some(last)) => {
+                        let from = Shown::Asked {
+                            what: plan.what.clone(),
+                            days,
+                            said: last.said.clone(),
+                        };
+                        sorted.suggest(&past.id, Does::Agent(*helper), &from);
                     }
                     (Err(why), _) => sorted.dropped.push(why),
                     _ => {}
