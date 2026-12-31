@@ -90,7 +90,7 @@ impl Automations {
             worked: &worked,
             now: now.timestamp(),
         };
-        let memories = store.memories(name);
+        let memories = store.memories(name).map_err(|error| error.to_string())?;
         let mut tried = Vec::new();
         let mut problems = Vec::new();
         let mut needs_login = true;

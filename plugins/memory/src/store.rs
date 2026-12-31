@@ -1,12 +1,13 @@
 //! The notes on disk: a folder for every project, and one for each.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files::FileLock;
 use servo_agent_sdk::{
     MemoryMade, MemoryNeed, MemoryProblem, PLUGIN_STATE_DIR, SESSIONS_DIR, SessionId,
 };
@@ -321,7 +322,7 @@ impl Store {
     }
 
     /// Lock the folder of `scope` for a change. A first one makes it.
-    fn locked(&self, scope: Scope) -> Result<(PathBuf, File), Problem> {
+    fn locked(&self, scope: Scope) -> Result<(PathBuf, FileLock), Problem> {
         let folder = self.held(scope)?;
         files::private_dir(&self.root)?;
         let lock = files::lock(&folder)?;
@@ -928,7 +929,7 @@ fn put_mark(folder: &Path, mut entry: Entry, important: Important) -> Result<(),
     let changed = fs::symlink_metadata(&path)?.modified()?;
     files::write(&path, &entry.note.file())?;
     // Only the order of a list hangs on it.
-    let _ = File::options()
+    let _ = fs::File::options()
         .write(true)
         .open(&path)
         .and_then(|file| file.set_modified(changed));

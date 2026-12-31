@@ -716,7 +716,8 @@ session is placed, opened, or closed.
   to learn whether a turn is going. Both are deadlines, and frames go on until then.
 - **A slash command or a skill runs on a thread of its own**, so one that blocks it leaves the screen
   and the keys working. Placing the session in a worktree and reading another one run there too, one
-  of all these at a time.
+  of all these at a time. That is also so while the session's process cannot be reached: a second
+  command waits behind the first.
 - **A new session is made ready out of sight** and then shown in one step. It gets the draft, the
   input history, the held lines, what the command printed, and the question about leaving when that
   is up. The old session is [left to go on](detached-sessions.md#leaving-and-coming-back) after that, or closed
@@ -738,7 +739,8 @@ session is placed, opened, or closed.
   dropped halfway, such as `/reload` or `/config set`, would leave its work half done. It waits for a
   placement too, closes the session that made, and keeps the prompt in the input history.
 - **A command that closes the session and then fails** ends the surface with exit code `1`, and so
-  does a next session that cannot be read. The failure is printed after the terminal is given back,
+  does a next session that cannot be read. An earlier failure of a command does not count when the
+  session ends for a reason of its own: only one of the last two seconds does. The failure is printed after the terminal is given back,
   and the draft, the held lines, and the prompt that was to be sent go to the input history.
 - **A picker, an ask, a page, and the keybindings screen** get their keys from the loop, and only
   those typed [after a frame has shown them](#keys-typed-before-a-box). An ask takes the field and
@@ -748,7 +750,11 @@ session is placed, opened, or closed.
 - **A command asks for a frame** and never draws one. What it prints is marked as its own, so that a
   new session gets that and nothing else.
 - **The terminal is given back before anything is printed to it**, also while a command still runs.
-- **`Ctrl+E` still stops the loop**, because the terminal is the editor's until it closes.
+- **`Ctrl+E` still stops the loop**, because the terminal is the editor's until it closes. The
+  surface reads no key meanwhile, so the editor gets the first one too.
+- **A `SIGTSTP`**, as `kill -TSTP` sends it, gives the terminal back before the process stops and
+  takes it again, with a full redraw, when the process goes on. The keys of the terminal send none,
+  because `Ctrl+Z` is a key like any other here.
 
 ### Worktree commands
 

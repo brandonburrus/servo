@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use servo_agent_sdk::helpers::front_matter;
 use servo_agent_sdk::is_invisible;
 use sha2::{Digest as _, Sha256};
 
@@ -203,16 +204,10 @@ impl Note {
     }
 }
 
-/// The front matter and what follows it.
+/// The front matter and what follows it. `None` too when it does not end.
 fn front_matter(file: &str) -> Option<(&str, &str)> {
-    let rest = file.trim_start_matches('\n').strip_prefix("---\n")?;
-    if let Some(body) = rest.strip_prefix("---\n") {
-        return Some(("", body));
-    }
-    match rest.split_once("\n---\n") {
-        Some(parts) => Some(parts),
-        None => rest.strip_suffix("\n---").map(|head| (head, "")),
-    }
+    let whole = front_matter::split(file.trim_start_matches('\n')).ok()??;
+    Some((whole.yaml, whole.body))
 }
 
 /// `value` as YAML reads it back: in quotes when it holds anything that means something.
@@ -221,6 +216,7 @@ fn quoted(value: &str) -> String {
         && !value.contains(": ")
         && !value.contains(" #")
         && !value.ends_with(':')
+        && !value.contains(char::is_control)
         && !matches!(
             value,
             "true" | "false" | "null" | "yes" | "no" | "on" | "off"

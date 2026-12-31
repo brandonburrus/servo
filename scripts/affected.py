@@ -68,6 +68,7 @@ TEST_INPUTS = {
     "docs/content/latest/reference/configuration/": ("servo-agent-core",),
     "docs/public/config.json": ("servo-agent",),
     "testing/docs-markdown/": ("servo-agent",),
+    "testing/jsonc/": ("servo-agent-core", "servo-agent-tui"),
     "testing/project-walk/": ("servo-agent-core", "servo-agent-plugin-sandbox"),
 }
 

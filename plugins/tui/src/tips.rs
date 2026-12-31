@@ -422,7 +422,7 @@ impl App {
 
     /// Whether nothing was said yet.
     pub(crate) fn is_empty(&self) -> bool {
-        self.blocks.start() == self.blocks.end() && self.older.is_none()
+        self.blocks.is_empty() && self.older.is_none()
     }
 
     /// Whether the mark is behind the conversation, which is while nothing was said.

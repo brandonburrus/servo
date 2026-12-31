@@ -18,7 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+    Dictation, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
+    SlashCommandOptions,
 };
 
 pub use app::AppVoice;
@@ -68,8 +69,9 @@ pub async fn listen(servo_home: &Path) -> std::io::Result<()> {
 ///
 /// # Errors
 ///
-/// Something could not be deleted, or a download runs, which is
-/// [`WouldBlock`](std::io::ErrorKind::WouldBlock).
+/// Something could not be deleted, a download runs, which is
+/// [`WouldBlock`](std::io::ErrorKind::WouldBlock), or a helper has the files in use, which is
+/// [`ResourceBusy`](std::io::ErrorKind::ResourceBusy).
 pub fn remove(servo_home: &Path) -> std::io::Result<u64> {
     download::Store::new(models_dir(servo_home)).remove()
 }
@@ -96,7 +98,7 @@ impl Plugin for VoicePlugin {
                 .for_surface(),
         );
         registry.status(Arc::new(ModelStatus(Arc::clone(&setup))));
-        registry.dictation(Arc::new(Voice::new(setup, launch)));
+        registry.service::<dyn Dictation>(Arc::new(Voice::new(setup, launch)));
         Ok(())
     }
 

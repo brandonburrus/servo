@@ -1,5 +1,5 @@
-//! Records the stdio servers this process started so the next process can reap
-//! any that outlive a killed `servo`.
+//! Records of the programs that a process started and that outlive it, so that a later one can
+//! end what a killed `servo` left running.
 //!
 //! The record names both the child's process group and its process-start
 //! identity. A record is only acted on after the owner is shown gone and the
@@ -7,6 +7,8 @@
 //! system for an unrelated process is never signaled.
 
 use std::fs;
+use std::io::{self, ErrorKind, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -15,11 +17,18 @@ use nix::errno::Errno;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 
+use super::files::{create_private, private_dir, read_text};
+use super::program::{self, End, Limits};
+
 const EXTENSION: &str = "pid";
 const VERSION: &str = "servo-mcp-pid-v1";
 const GRACE: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(20);
 const MAX_RECORD_BYTES: u64 = 4096;
+
+/// How long `ps` may take to answer. It needs some milliseconds, and one that is stuck must
+/// hold up nobody.
+const PS_LIMIT: Duration = Duration::from_secs(1);
 
 static NEXT_RECORD: AtomicU64 = AtomicU64::new(0);
 
@@ -45,77 +54,44 @@ enum Group {
 struct Record {
     owner_pid: u32,
     owner_start: String,
+    /// The child, whose number is that of its group too.
     pid: u32,
-    pgid: u32,
     start: String,
 }
 
-/// Record a just-spawned child as the leader of `pgid` (its own process group).
+/// Record in `dir` that this process started `child` as the leader of a process group of its
+/// own, for `label`, so that [`reap_stale`] finds the group once this process is gone.
 ///
-/// Returns the record's path when the child's identity could be read. A child
-/// that has already exited leaves nothing to reap and no record.
-pub(crate) fn register(
-    dir: Option<&Path>,
-    server: &str,
-    child_pid: Option<u32>,
-) -> Option<PathBuf> {
-    let (dir, pid) = (dir?, child_pid?);
+/// Answers with the file, or `None` when the child has ended or cannot be told apart from
+/// another one, which leaves nothing to record. This can block for a few seconds.
+///
+/// # Errors
+///
+/// The record cannot be written.
+pub fn record(dir: &Path, label: &str, child: u32) -> io::Result<Option<PathBuf>> {
     let owner_pid = std::process::id();
-    let owner_start = match probe_identity(owner_pid) {
-        Probe::Found(start) => start,
-        _ => return None,
+    let (Probe::Found(owner_start), Probe::Found(start)) =
+        (probe_identity(owner_pid), probe_identity(child))
+    else {
+        return Ok(None);
     };
-    let start = match probe_identity(pid) {
-        Probe::Found(start) => start,
-        _ => return None,
+    let record = Record {
+        owner_pid,
+        owner_start,
+        pid: child,
+        start,
     };
-    match write_record(
-        dir,
-        server,
-        &Record {
-            owner_pid,
-            owner_start: owner_start.clone(),
-            pid,
-            pgid: pid,
-            start: start.clone(),
-        },
-    ) {
-        Ok(path) => {
-            prune_ended(dir, owner_pid, &owner_start, &path);
-            Some(path)
-        }
-        Err(error) => {
-            tracing::warn!(
-                target: "servo_mcp",
-                server,
-                "could not record the server's process group: {error}"
-            );
-            None
-        }
-    }
+    let path = write_record(dir, label, &record)?;
+    prune_ended(dir, &record, &path);
+    Ok(Some(path))
 }
 
-fn write_record(dir: &Path, server: &str, record: &Record) -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-
-    match fs::symlink_metadata(dir) {
-        Ok(metadata) if metadata.file_type().is_dir() => {}
-        Ok(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                format!("{} is not a directory", dir.display()),
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)?;
-        }
-        Err(error) => return Err(error),
+fn write_record(dir: &Path, label: &str, record: &Record) -> io::Result<PathBuf> {
+    private_dir(dir)?;
+    if !fs::symlink_metadata(dir)?.is_dir() {
+        return Err(ErrorKind::NotADirectory.into());
     }
-    let _ = fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
-
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     let unique = NEXT_RECORD.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -124,24 +100,19 @@ fn write_record(dir: &Path, server: &str, record: &Record) -> std::io::Result<Pa
         "{}-{}-{nanos}-{unique}.{EXTENSION}",
         record.owner_pid, record.pid
     ));
-    let body = record_text(server, record);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    use std::io::Write;
-    let mut file = options.open(&path)?;
-    file.write_all(body.as_bytes())?;
+    create_private(&path)?.write_all(record_text(label, record).as_bytes())?;
     Ok(path)
 }
 
-fn record_text(server: &str, record: &Record) -> String {
+fn record_text(label: &str, record: &Record) -> String {
     format!(
         "version={VERSION}\nowner_pid={}\nowner_start={}\npid={}\npgid={}\nstart={}\nserver={}\n",
         record.owner_pid,
         record.owner_start,
         record.pid,
-        record.pgid,
+        record.pid,
         record.start,
-        server.escape_default()
+        label.escape_default()
     )
 }
 
@@ -172,22 +143,24 @@ fn parse_record(text: &str) -> Option<Record> {
         owner_pid: owner_pid?,
         owner_start: owner_start.filter(|value| !value.is_empty())?,
         pid: pid?,
-        pgid: pgid?,
         start: start.filter(|value| !value.is_empty())?,
     };
-    (record.pid == record.pgid).then_some(record)
+    // To a signal, 0 and 1 are other things than a group, and a larger number is a negative one.
+    let is_group = (2..=i32::MAX.unsigned_abs()).contains(&record.pid);
+    (is_group && pgid == Some(record.pid)).then_some(record)
 }
 
-/// Reap children recorded by owners that are gone. Returns how many process
-/// groups were signaled.
-pub(crate) fn reap_stale(dir: &Path) -> usize {
+/// End the groups that `dir` has records of and whose owners are gone. Answers with how many
+/// were told to end. This can block for a few seconds.
+///
+/// # Errors
+///
+/// The folder is there and cannot be read.
+pub fn reap_stale(dir: &Path) -> io::Result<usize> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 0,
-        Err(error) => {
-            tracing::warn!(target: "servo_mcp", "could not read {}: {error}", dir.display());
-            return 0;
-        }
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
     };
     let mut pending: Vec<(PathBuf, Record)> = Vec::new();
     let mut reaped = 0;
@@ -205,12 +178,12 @@ pub(crate) fn reap_stale(dir: &Path) -> usize {
             Probe::Unavailable => continue,
             _ => {}
         }
-        match group_state(record.pgid, &record.start) {
+        match group_state(record.pid, &record.start) {
             Group::Gone | Group::Reused => {
                 let _ = fs::remove_file(&path);
             }
             Group::Original => {
-                if signal_group(record.pgid, Signal::SIGTERM) {
+                if signal_group(record.pid, Signal::SIGTERM) {
                     reaped += 1;
                     pending.push((path, record));
                 }
@@ -219,18 +192,18 @@ pub(crate) fn reap_stale(dir: &Path) -> usize {
         }
     }
     if pending.is_empty() {
-        return 0;
+        return Ok(0);
     }
 
     let deadline = std::time::Instant::now() + GRACE;
     loop {
         pending.retain(
-            |(path, record)| match group_state(record.pgid, &record.start) {
+            |(path, record)| match group_state(record.pid, &record.start) {
                 Group::Original => {
                     if std::time::Instant::now() < deadline {
                         true
                     } else {
-                        signal_group(record.pgid, Signal::SIGKILL);
+                        signal_group(record.pid, Signal::SIGKILL);
                         let _ = fs::remove_file(path);
                         false
                     }
@@ -250,12 +223,12 @@ pub(crate) fn reap_stale(dir: &Path) -> usize {
         }
         std::thread::sleep(POLL);
     }
-    reaped
+    Ok(reaped)
 }
 
 /// Drop records of this owner whose groups have ended, so normal reconnects do
 /// not accumulate files between starts.
-fn prune_ended(dir: &Path, owner_pid: u32, owner_start: &str, keep: &Path) {
+fn prune_ended(dir: &Path, own: &Record, keep: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -269,10 +242,10 @@ fn prune_ended(dir: &Path, owner_pid: u32, owner_start: &str, keep: &Path) {
         let Some(record) = read_record(&path) else {
             continue;
         };
-        if record.owner_pid != owner_pid || record.owner_start != owner_start {
+        if record.owner_pid != own.owner_pid || record.owner_start != own.owner_start {
             continue;
         }
-        match group_state(record.pgid, &record.start) {
+        match group_state(record.pid, &record.start) {
             Group::Gone | Group::Reused => {
                 let _ = fs::remove_file(&path);
             }
@@ -282,11 +255,7 @@ fn prune_ended(dir: &Path, owner_pid: u32, owner_start: &str, keep: &Path) {
 }
 
 fn read_record(path: &Path) -> Option<Record> {
-    let metadata = fs::symlink_metadata(path).ok()?;
-    if !metadata.file_type().is_file() || metadata.len() > MAX_RECORD_BYTES {
-        return None;
-    }
-    parse_record(&fs::read_to_string(path).ok()?)
+    parse_record(&read_text(path, MAX_RECORD_BYTES).ok()??)
 }
 
 fn group_exists(pgid: u32) -> Result<bool, Errno> {
@@ -310,18 +279,9 @@ fn group_state(pgid: u32, start: &str) -> Group {
     }
 }
 
+/// Whether there was a group to signal, and it may be signalled.
 fn signal_group(pgid: u32, signal: Signal) -> bool {
-    match killpg(Pid::from_raw(pgid as i32), signal) {
-        Ok(()) => true,
-        Err(Errno::ESRCH) => false,
-        Err(error) => {
-            tracing::warn!(
-                target: "servo_mcp",
-                "could not reap stale MCP process group {pgid}: {error}"
-            );
-            false
-        }
-    }
+    killpg(Pid::from_raw(pgid as i32), signal).is_ok()
 }
 
 fn probe_identity(pid: u32) -> Probe {
@@ -359,22 +319,22 @@ fn linux_probe(pid: u32) -> Option<Probe> {
 }
 
 fn ps_probe(pid: u32) -> Probe {
-    let output = std::process::Command::new("ps")
-        .env("LC_ALL", "C")
-        .args(["-o", "lstart=", "-p", &pid.to_string()])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output();
-    match output {
-        Ok(output) if output.status.success() => {
-            let start = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-            if start.is_empty() {
-                Probe::Absent
-            } else {
-                Probe::Found(format!("ps:{start}"))
+    let Ok(mut ps) = program::command("ps", Path::new("/")) else {
+        return Probe::Unavailable;
+    };
+    ps.env("LC_ALL", "C")
+        .args(["-o", "lstart=", "-p", &pid.to_string()]);
+    let Ok(ran) = program::run(ps, b"", Limits::new(PS_LIMIT)) else {
+        return Probe::Unavailable;
+    };
+    match ran.end {
+        End::Exited(status) if status.success() => {
+            match String::from_utf8_lossy(&ran.stdout).trim() {
+                "" => Probe::Absent,
+                start => Probe::Found(format!("ps:{start}")),
             }
         }
-        Ok(output) if output.status.code() == Some(1) => Probe::Absent,
+        End::Exited(status) if status.code() == Some(1) => Probe::Absent,
         _ => Probe::Unavailable,
     }
 }

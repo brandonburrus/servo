@@ -4,16 +4,14 @@
 //! A suggestion is kept as what it says and where it goes. The exact text is made anew from the
 //! files each time that it is shown, and it is written only when it is still the one shown.
 
-use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use servo_agent_sdk::helpers::files::Replace;
 use servo_agent_sdk::{
     ConfigAdmin, ConfigDraft, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide,
     McpSources, Memories, MemoryChange, MemoryWhat, NoDraft, ProjectContext, SessionHandle,
@@ -23,7 +21,7 @@ use servo_agent_sdk::{
 use crate::always;
 use crate::by_hand;
 use crate::entries;
-use crate::files;
+use crate::files::{self, ByProject};
 use crate::kept::{Did, Kept, Outcome, Shown, now};
 use crate::outside;
 use crate::settings::Change as KindOf;
@@ -292,40 +290,28 @@ pub(crate) struct Offered {
     pub(crate) from: Shown,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct All {
-    projects: BTreeMap<String, Vec<Suggestion>>,
-}
+type All = ByProject<Suggestion>;
 
 impl Kept {
     /// The suggestions for `project`, the first that were made first.
-    pub(crate) fn suggestions(&self, project: &str) -> Vec<Suggestion> {
-        let mut all: All = files::read(&self.folder().join(FILE)).unwrap_or_default();
-        all.projects.remove(project).unwrap_or_default()
+    pub(crate) fn suggestions(&self, project: &str) -> io::Result<Vec<Suggestion>> {
+        let all: Option<All> = files::read(&self.folder().join(FILE))?;
+        Ok(all.unwrap_or_default().of(project))
     }
 
     /// Change the suggestions for `project`, one process at a time.
-    pub(crate) fn change_suggestions<T>(
+    pub(crate) async fn change_suggestions<T>(
         &self,
         project: &str,
-        change: impl FnOnce(&mut Vec<Suggestion>) -> T,
+        change: impl FnOnce(&mut Vec<Suggestion>) -> T + Send,
     ) -> io::Result<T> {
         let folder = self.folder();
         files::private_dir(&folder)?;
         // Whoever has it only writes one small file.
-        let mut tries = 0;
-        let _held = loop {
-            match files::lock(&folder.join(LOCK))? {
-                Some(lock) => break lock,
-                None if tries == 100 => return Err(io::ErrorKind::TimedOut.into()),
-                None => tries += 1,
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
+        let _held = files::lock_soon(&folder.join(LOCK)).await?;
         let file = folder.join(FILE);
-        let mut all: All = files::read(&file).unwrap_or_default();
-        let done = change(all.projects.entry(project.to_owned()).or_default());
+        let mut all: All = files::read(&file)?.unwrap_or_default();
+        let done = all.change(project, change);
         files::write(&file, &all)?;
         Ok(done)
     }
@@ -889,8 +875,13 @@ fn write_all(root: &Path, edits: &[Edit]) -> io::Result<bool> {
             return Ok(false);
         }
     }
-    for edit in edits {
-        write_one(edit)?;
+    for (at, edit) in edits.iter().enumerate() {
+        if let Err(error) = write_one(edit) {
+            for done in edits[..at].iter().rev() {
+                take_back(done);
+            }
+            return Err(error);
+        }
     }
     Ok(true)
 }
@@ -899,27 +890,23 @@ fn write_all(root: &Path, edits: &[Edit]) -> io::Result<bool> {
 fn write_one(edit: &Edit) -> io::Result<()> {
     let folder = edit.file.parent().unwrap_or(Path::new("/"));
     fs::create_dir_all(folder)?;
-    let temporary = folder.join(format!(".servo-reflection.{}.tmp", std::process::id()));
-    let mode = fs::metadata(&edit.file)
-        .ok()
-        .map(|it| it.permissions().mode());
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o666)
-        .open(&temporary)
-        .and_then(|mut file| {
-            file.write_all(edit.new.as_bytes())?;
-            if let Some(mode) = mode {
-                file.set_permissions(fs::Permissions::from_mode(mode))?;
-            }
-            file.sync_all()?;
-            fs::rename(&temporary, &edit.file)
-        });
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
+    let new = Replace::new(&edit.file).keeping_mode();
+    new.write(edit.new.as_bytes())
+}
+
+/// Undo `edit`, because one that belongs to it could not be made. What somebody wrote there
+/// since stays.
+fn take_back(edit: &Edit) {
+    if now_at(&edit.file).ok().flatten().as_ref() != Some(&edit.new) {
+        return;
     }
-    written
+    let _ = match &edit.old {
+        Some(old) => {
+            let was = Replace::new(&edit.file).keeping_mode();
+            was.write(old.as_bytes())
+        }
+        None => fs::remove_file(&edit.file),
+    };
 }
 
 /// How `edit` differs, with a few lines around it.

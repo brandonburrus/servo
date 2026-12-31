@@ -641,7 +641,7 @@ impl<'a> From<&'a App> for View<'a> {
             flash: app.flash(),
             hover: app.hover,
             since: app.since,
-            lights: (app.lights, app.look.lights),
+            lights: (app.lights, app.look.prompt_lights),
             holds: app.look.motion,
             thinking: app.look.thinking,
             rows: &app.look.rows,
@@ -2612,9 +2612,10 @@ fn browse_row(view: &View<'_>, browse: &Browse) -> Vec<Piece> {
     let Some(find) = &browse.find else {
         return Vec::new();
     };
+    let (before, after) = find.text.text().split_at(find.text.cursor());
     let caret = if find.typing { "▏" } else { "" };
     let mut row = vec![vec![Span::styled(
-        format!("/ {}{caret}", plain(&find.text)),
+        format!("/ {}{caret}{}", plain(before), plain(after)),
         palette.style(Role::Prose),
     )]];
     let said = match find.count() {
@@ -3258,12 +3259,12 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     }
     if let Some(ticks) = view.logo
-        && view.blocks.start() == view.blocks.end()
+        && view.blocks.is_empty()
     {
         crate::logo::draw(frame, area, ticks, view.palette);
     }
     if let Some(tip) = view.tip
-        && view.blocks.start() == view.blocks.end()
+        && view.blocks.is_empty()
         && height > 0
     {
         crate::tips::draw(frame, area, tip, view.palette, view.keys);

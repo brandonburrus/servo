@@ -6,11 +6,12 @@
 //! spelling of a folder, or a file that is swapped while it is read does not get past. All of
 //! it waits for the disk, so none of it runs on the thread that draws.
 
-use std::fs::{File, Metadata};
+use std::fs::Metadata;
 use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
+use servo_agent_sdk::helpers::files::{FileId, open_pinned};
 use servo_agent_sdk::{
     Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES, Warning, display_safe,
     resolve_links,
@@ -164,13 +165,6 @@ pub(crate) fn named(written: &str, places: &Places, reach: Reach) -> Result<Atta
     read(&path, places, reach)
 }
 
-/// A file or a folder, whatever it is called.
-type Id = (u64, u64);
-
-fn id(meta: &Metadata) -> Id {
-    (meta.dev(), meta.ino())
-}
-
 /// Read the file at `path`, if it may be and is one that can be attached.
 ///
 /// It is opened once, one folder at a time from the root and through no link, and the bytes
@@ -188,7 +182,13 @@ fn read_beside(
     meanwhile: impl FnOnce(),
 ) -> Result<Attachment, Refused> {
     let canonical = path.canonicalize().map_err(|_| Refused::Missing)?;
-    let Pinned { mut file, above } = Pinned::open(&canonical).map_err(|_| Refused::Missing)?;
+    // The folders that are gone through to it, and then the file itself.
+    let mut above = Vec::new();
+    let file = open_pinned(&canonical, |id| {
+        above.push(id);
+        Ok(())
+    });
+    let mut file = file.map_err(|_| Refused::Missing)?;
     meanwhile();
     let meta = file.metadata().map_err(|_| Refused::Missing)?;
     if is_denied(&canonical, &meta, &above, places.denied.as_deref()) {
@@ -196,7 +196,7 @@ fn read_beside(
     }
     let folder = places.folder.as_ref();
     let folder = folder.and_then(|folder| folder.metadata().ok());
-    let is_inside = folder.is_some_and(|folder| above.contains(&id(&folder)));
+    let is_inside = folder.is_some_and(|folder| above.contains(&FileId::of(&folder)));
     if !meta.is_file() {
         return Err(Refused::NotOne);
     }
@@ -242,7 +242,7 @@ fn read_beside(
         return Err(too_large(bytes.len() as u64));
     }
     let is_as_it_was = |now: &Metadata| {
-        id(now) == id(&meta)
+        FileId::of(now) == FileId::of(&meta)
             && now.len() == meta.len()
             && (now.mtime(), now.mtime_nsec()) == (meta.mtime(), meta.mtime_nsec())
     };
@@ -267,64 +267,20 @@ fn has_the_name_of_one(path: &Path) -> bool {
 
 /// Whether the file at `canonical`, which is `file` and was reached through the folders
 /// `above`, is one of `denied` or in one of them.
-fn is_denied(canonical: &Path, file: &Metadata, above: &[Id], denied: Option<&[PathBuf]>) -> bool {
+fn is_denied(
+    canonical: &Path,
+    file: &Metadata,
+    above: &[FileId],
+    denied: Option<&[PathBuf]>,
+) -> bool {
     denied.unwrap_or_default().iter().any(|denied| {
         // One that cannot be looked at still has its name.
         let is_it = |denied: Metadata| {
-            let denied = id(&denied);
-            denied == id(file) || above.contains(&denied)
+            let denied = FileId::of(&denied);
+            denied == FileId::of(file) || above.contains(&denied)
         };
         denied.metadata().is_ok_and(is_it) || canonical.starts_with(resolve_links(denied))
     })
-}
-
-/// A file that is open, and the folders that were gone through to it.
-struct Pinned {
-    file: File,
-    above: Vec<Id>,
-}
-
-impl Pinned {
-    /// Open `canonical` one folder at a time, each through the one before it.
-    ///
-    /// Every link in the path was followed a moment ago, so one that is there now was put
-    /// there since, and is refused where it stands. A pipe is not waited on.
-    fn open(canonical: &Path) -> std::io::Result<Self> {
-        use nix::fcntl::{OFlag, open, openat};
-        use nix::sys::stat::Mode;
-        use std::path::Component;
-
-        let refused = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
-        // A folder that may be passed through may not always be listed.
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        let pass = OFlag::O_PATH;
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let pass = OFlag::O_RDONLY;
-        let folder = pass | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        let mut names = canonical.components().peekable();
-        if names.next() != Some(Component::RootDir) {
-            return Err(refused());
-        }
-        let mut held = File::from(open("/", folder, Mode::empty())?);
-        let mut above = vec![id(&held.metadata()?)];
-        while let Some(component) = names.next() {
-            let Component::Normal(name) = component else {
-                return Err(refused());
-            };
-            if names.peek().is_none() {
-                let flags = OFlag::O_RDONLY
-                    | OFlag::O_NOFOLLOW
-                    | OFlag::O_NONBLOCK
-                    | OFlag::O_NOCTTY
-                    | OFlag::O_CLOEXEC;
-                let file = File::from(openat(&held, name, flags, Mode::empty())?);
-                return Ok(Self { file, above });
-            }
-            held = File::from(openat(&held, name, folder, Mode::empty())?);
-            above.push(id(&held.metadata()?));
-        }
-        Err(refused())
-    }
 }
 
 #[cfg(test)]

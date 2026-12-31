@@ -6,6 +6,8 @@ use async_trait::async_trait;
 use servo_agent_sdk::PageContent;
 use tempfile::TempDir;
 
+use servo_agent_sdk::{BrowserRowKind, Sheet};
+
 use super::*;
 use crate::state::Sessions;
 

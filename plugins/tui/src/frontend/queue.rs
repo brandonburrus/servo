@@ -89,8 +89,9 @@ impl Attended<'_> {
         self.dirty = true;
         match ask {
             Ask::Edit(_) | Ask::Clear => {
-                if self.pressed.is_none() {
-                    self.pressed = Some(Pressed::Waits(Box::new(ask), Instant::now() + QUIET));
+                if self.shown.pressed.is_none() {
+                    self.shown.pressed =
+                        Some(Pressed::Waits(Box::new(ask), Instant::now() + QUIET));
                     self.follow_queue();
                 }
             }
@@ -119,8 +120,8 @@ impl Attended<'_> {
                 self.monitor.watch(Arc::clone(self.session));
             }
             // A second `Enter` finds it taken already.
-            Ask::Take(found) if !matches!(self.pressed, Some(Pressed::Takes(_))) => {
-                self.pressed = Some(Pressed::Takes(found.clone()));
+            Ask::Take(found) if !matches!(self.shown.pressed, Some(Pressed::Takes(_))) => {
+                self.shown.pressed = Some(Pressed::Takes(found.clone()));
                 self.call(Kind::Ask, |session| async move {
                     let taken = of(&*session, &found.id, session.take_queued(&found.id)).await;
                     Came::Queue(Box::new(Answer::Taken { found, taken }))
@@ -134,13 +135,13 @@ impl Attended<'_> {
     /// Do what a key was pressed for, once every line that shows is in the session's list or
     /// had the time to be.
     pub(super) fn follow_queue(&mut self) {
-        let Some(Pressed::Waits(_, until)) = &self.pressed else {
+        let Some(Pressed::Waits(_, until)) = &self.shown.pressed else {
             return;
         };
         if self.shared.app().queue.expects() && Instant::now() < *until {
             return;
         }
-        let Some(Pressed::Waits(ask, _)) = self.pressed.take() else {
+        let Some(Pressed::Waits(ask, _)) = self.shown.pressed.take() else {
             return;
         };
         self.dirty = true;
@@ -168,7 +169,7 @@ impl Attended<'_> {
         if found.unsent {
             return self.shared.app().open_left(found);
         }
-        self.pressed = Some(Pressed::Takes(found.clone()));
+        self.shown.pressed = Some(Pressed::Takes(found.clone()));
         self.call(Kind::Ask, |session| async move {
             let taken = of(&*session, &found.id, session.take_queued(&found.id)).await;
             Came::Queue(Box::new(Answer::Opened { found, end, taken }))
@@ -179,7 +180,7 @@ impl Attended<'_> {
     /// message in. The words of one that was asked for are kept to be recalled: the session
     /// may not have it any more, and what it answers comes too late.
     pub(super) fn keep_taken(&mut self) {
-        if let Some(Pressed::Takes(found)) = self.pressed.take() {
+        if let Some(Pressed::Takes(found)) = self.shown.pressed.take() {
             self.shared.app().recall(&found.typed().text);
         }
     }
@@ -224,7 +225,7 @@ impl Attended<'_> {
         }
         match answer {
             Answer::Opened { found, end, taken } => {
-                self.pressed = None;
+                self.shown.pressed = None;
                 let mut app = self.shared.app();
                 match taken {
                     Ok(input) => app.open_queued(&found, input, end),
@@ -239,10 +240,10 @@ impl Attended<'_> {
                 }
             }
             Answer::Taken { found, taken } => {
-                self.pressed = None;
+                self.shown.pressed = None;
                 let mut app = self.shared.app();
                 match taken {
-                    Ok(input) => self.enter_again = app.taken_to_send(input),
+                    Ok(input) => self.shown.enter_again = app.taken_to_send(input),
                     Err(Refusal::Gone) => {
                         app.put_back(true);
                         app.gone();
@@ -275,7 +276,7 @@ impl Attended<'_> {
                 app.queue.taken_back(ticket);
                 match error {
                     // It waits where it did, and the dock says so.
-                    Refusal::Stays(_) if self.stopped => {}
+                    Refusal::Stays(_) if self.shown.stopped => {}
                     Refusal::Gone => {
                         app.recall(&found.typed().text);
                         app.gone();

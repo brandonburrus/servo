@@ -17,11 +17,10 @@ schema = ["dep:schemars", "servo-agent-sdk/schema"]
 [dependencies]
 async-trait.workspace = true
 jiff.workspace = true
-nix = { workspace = true, features = ["fs"] }
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk.workspace = true
+servo-agent-sdk = { workspace = true, features = ["front-matter"] }
 tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [dev-dependencies]

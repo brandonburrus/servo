@@ -1,6 +1,6 @@
 //! Finding every command in a line, wherever it sits, and its words.
 
-use super::{check_commands, check_unreadable};
+use super::{check_commands, check_unreadable, commands};
 
 #[test]
 fn a_command_is_found_wherever_it_sits() {
@@ -146,6 +146,20 @@ fn braces_are_expanded_where_they_only_list_words() {
         ("rm {a,\"b c\"}", &["rm a b c"]),
         ("rm {1..3} {a..c}", &["rm ? ?"]),
     ]);
+}
+
+/// A loop is read again from where its body ends, and what the first reading noted about a
+/// function in it must not be taken for something of the second.
+#[test]
+fn a_loop_read_twice_keeps_nothing_of_the_first_time() {
+    let list = "{0,1,2,3,4,5,6,7,8,9}".repeat(3);
+    for length in [10, 30, 45, 60, 75, 90] {
+        let long = "P".repeat(length);
+        let line = format!("y=$(while true; do echo {long}{list}; f() {{ :; }} > a; cd x; done)");
+        if let Err(why) = commands(&line) {
+            assert_ne!(why, "reading it failed", "{length}");
+        }
+    }
 }
 
 #[test]

@@ -215,11 +215,6 @@ impl GrantDecision {
     /// The spelling events and wire types use.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Deny => "deny",
-            Self::Once => "once",
-            Self::Session => "session",
-            Self::Project => "project",
-        }
+        crate::protocol::wire_name(&self)
     }
 }

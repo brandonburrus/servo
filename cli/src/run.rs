@@ -18,7 +18,9 @@ use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, Store
 use servo_agent_plugin_workflows::Ready;
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult, WorkflowState};
 use servo_agent_sdk::signals::SignalWatcher;
-use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel, grouped, joined};
+use servo_agent_sdk::{
+    AgentWorkspace, BackgroundProcesses, BackgroundWakeEvent, CommandLevel, grouped, joined,
+};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
 use servo_agent_sdk::{HostContext, RunWorkflow, WorkflowOutlook};
@@ -50,7 +52,7 @@ mod detached;
 /// flag at all are different requests, and only the first of them outranks the
 /// setting the terminal surface reads from the same file.
 fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
-    flag.unwrap_or(tui.bash_verbosity)
+    flag.unwrap_or(tui.shown.commands)
 }
 
 /// What a run leaves for its caller to delete, once nothing holds it any more.
@@ -624,7 +626,9 @@ impl Chosen {
         // The person asked for it, and is warned where nothing holds the session to it.
         spec.allow_unenforced_read_only |= self.read_only;
         // A resumed session keeps the directory it was started in.
-        spec.worktree &= !resuming;
+        if resuming {
+            spec.workspace = AgentWorkspace::Given;
+        }
         self.worktree = defined_worktree(&spec, std::mem::take(&mut self.worktree), access)?;
         self.model = spec.model.take();
         self.effort = self.effort.take().or(spec.effort.take());
@@ -697,11 +701,17 @@ pub(crate) fn defined_worktree(
         // One it could not write to is of no use.
         WorktreeChoice::Auto if spec.read_only => Ok(WorktreeChoice::Off),
         // What a bash tool call may not ask for, it may not get from a file either.
-        WorktreeChoice::Auto if spec.worktree && access == Access::AgentBash => Err(Fail::new(
-            "an agent definition that works in a worktree is not available from a bash tool call",
-            "pass --no-worktree to work in this directory",
-        )),
-        WorktreeChoice::Auto if spec.worktree => Ok(WorktreeChoice::New(None)),
+        WorktreeChoice::Auto
+            if spec.workspace == AgentWorkspace::Own && access == Access::AgentBash =>
+        {
+            Err(Fail::new(
+                "an agent definition that works in a worktree is not available from a bash tool call",
+                "pass --no-worktree to work in this directory",
+            ))
+        }
+        WorktreeChoice::Auto if spec.workspace == AgentWorkspace::Own => {
+            Ok(WorktreeChoice::New(None))
+        }
         choice => Ok(choice),
     }
 }

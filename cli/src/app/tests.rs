@@ -51,14 +51,14 @@ const NO_MODEL_CONFIG: &str = r#"{
 fn the_command_level_comes_from_the_workspace_that_asked_for_it() {
     let dir = tree(&[(".servo.json", r#"{"tui": {"bash_verbosity": "output"}}"#)]);
     assert_eq!(
-        tui_of(&Sources::new(dir.path())).bash_verbosity,
+        tui_of(&Sources::new(dir.path())).shown.commands,
         CommandLevel::Output
     );
     // A workspace with no setting of its own says nothing, and the level a
     // run with no flag shows is the one left over.
     let quiet = tree(&[]);
     assert_eq!(
-        tui_of(&Sources::new(quiet.path())).bash_verbosity,
+        tui_of(&Sources::new(quiet.path())).shown.commands,
         CommandLevel::default()
     );
 }
@@ -70,12 +70,12 @@ fn the_transcript_verbosity_comes_from_the_workspace_that_asked_for_it() {
         r#"{"tui": {"transcript_verbosity": "full"}}"#,
     )]);
     assert_eq!(
-        tui_of(&Sources::new(dir.path())).transcript_verbosity,
+        tui_of(&Sources::new(dir.path())).shown.transcript,
         TranscriptVerbosity::Full
     );
     let quiet = tree(&[]);
     assert_eq!(
-        tui_of(&Sources::new(quiet.path())).transcript_verbosity,
+        tui_of(&Sources::new(quiet.path())).shown.transcript,
         TranscriptVerbosity::Condensed
     );
     let broken = tree(&[(
@@ -83,7 +83,7 @@ fn the_transcript_verbosity_comes_from_the_workspace_that_asked_for_it() {
         r#"{"tui": {"transcript_verbosity": "nope"}}"#,
     )]);
     assert_eq!(
-        tui_of(&Sources::new(broken.path())).transcript_verbosity,
+        tui_of(&Sources::new(broken.path())).shown.transcript,
         TranscriptVerbosity::Condensed
     );
 }
@@ -97,13 +97,15 @@ fn the_submit_mode_comes_from_the_user_config_and_a_bad_one_leaves_the_default()
     let sources =
         Sources::new(queueing.path()).with_user_config(queueing.path().join("home/config.json"));
     assert_eq!(
-        tui_of(&sources).submit_while_running,
+        tui_of(&sources).shown.submit_while_running,
         SubmitWhileRunning::Queue
     );
 
     let quiet = tree(&[]);
     assert_eq!(
-        tui_of(&Sources::new(quiet.path())).submit_while_running,
+        tui_of(&Sources::new(quiet.path()))
+            .shown
+            .submit_while_running,
         SubmitWhileRunning::Steer,
         "a workspace with no setting of its own steers"
     );
@@ -114,7 +116,7 @@ fn the_submit_mode_comes_from_the_user_config_and_a_bad_one_leaves_the_default()
     let sources =
         Sources::new(broken.path()).with_user_config(broken.path().join("home/config.json"));
     assert_eq!(
-        tui_of(&sources).submit_while_running,
+        tui_of(&sources).shown.submit_while_running,
         SubmitWhileRunning::Steer,
         "a config that will not load is a display setting's failure, not a refusal to open"
     );

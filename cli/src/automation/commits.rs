@@ -4,13 +4,18 @@
 //! else's.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use servo_agent_sdk::RunCommit;
+use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_sdk::helpers::program::{Limits, Ran};
 
 /// How far back the log is read.
 const MOVES: &str = "--max-count=1000";
+
+/// How long git may take for that, and how much it may say.
+const TIME: Duration = Duration::from_secs(30);
+const LOG_MAX: usize = 4 * 1024 * 1024;
 
 /// A repository keeps whole seconds.
 const SECOND: Duration = Duration::from_secs(1);
@@ -19,18 +24,19 @@ const SECOND: Duration = Duration::from_secs(1);
 /// none in a folder that is no checkout, or is gone.
 pub(super) fn since(cwd: &Path, from: SystemTime) -> Vec<RunCommit> {
     let from = from.checked_sub(SECOND).unwrap_or(from);
-    let log = Command::new("git")
-        .args(["--no-pager", "--no-optional-locks"])
-        // Neither has git run a program of the repository's choice.
-        .args(["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"])
-        .args(["log", "--walk-reflogs", "--date=unix", MOVES])
-        .args(["--format=%H%x09%gd%x09%gs", "HEAD", "--"])
-        .current_dir(cwd)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
-    let log = log.map(|log| log.stdout).unwrap_or_default();
+    let args = [
+        "log",
+        "--walk-reflogs",
+        "--date=unix",
+        MOVES,
+        "--format=%H%x09%gd%x09%gs",
+        "HEAD",
+        "--",
+    ];
+    let limits = Limits::new(TIME).with_stdout(LOG_MAX);
+    let log = HostGit::at(cwd).run(args, &[], limits).ok();
+    let log = log.filter(Ran::success).map(|log| log.stdout);
+    let log = log.unwrap_or_default();
     let log = String::from_utf8_lossy(&log);
     let moves = log.lines().filter_map(|line| {
         let mut parts = line.splitn(3, '\t');

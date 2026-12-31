@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{RunItem, SessionId};
 
 use crate::state::{StateError, Store};
@@ -157,8 +158,8 @@ impl Store {
         self.dir().join("log").join(format!("{name}.jsonl"))
     }
 
-    /// Add `line` to the log of `name`.
-    pub(crate) fn log(&self, name: &str, line: &Line) -> Result<(), StateError> {
+    /// Add `line` to the log of `name`, for the holder of its lock: see [`Store::log`].
+    pub(crate) fn add_line(&self, name: &str, line: &Line) -> Result<(), StateError> {
         let path = self.log_file(name);
         let mut lines = self.read_log(name)?;
         let mut text = serde_json::to_string(line).unwrap_or_default();
@@ -173,19 +174,14 @@ impl Store {
                 .collect::<String>();
             return self.write(&path, (kept + &text).as_bytes());
         }
-        let failed = |error| StateError::Io(path.clone(), error);
-        let dir = self.dir().join("log");
-        fs::create_dir_all(&dir).map_err(failed)?;
-        let mut file = fs::OpenOptions::new();
-        file.append(true).create(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            file.mode(0o600);
-        }
-        file.open(&path)
+        files::private_dir(&self.dir().join("log"))
+            .and_then(|()| {
+                let mut append = fs::OpenOptions::new();
+                append.append(true).create(true);
+                files::open_private(&path, &mut append)
+            })
             .and_then(|mut file| file.write_all(text.as_bytes()))
-            .map_err(failed)
+            .map_err(|error| StateError::Io(path, error))
     }
 
     /// The last lines of the log of `name`, oldest first. One that cannot be read is left out:

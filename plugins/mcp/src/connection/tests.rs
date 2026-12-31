@@ -9,12 +9,7 @@ use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::host::SecretsSlot;
 use tokio::time::Instant;
 
-const CWD: &str = "/work";
 const USER_FILE: &str = "/home/me/.servo/config.json";
-
-fn cwd() -> &'static Path {
-    Path::new(CWD)
-}
 
 /// A server over `fake`, with retry delays too short to wait for.
 fn server(fake: &Arc<Fake>) -> Server {
@@ -62,7 +57,7 @@ async fn a_server_connects_on_first_use_and_lists_its_tools() {
     let server = server(&fake);
     assert_eq!(fake.attempts(), 0, "nothing connects before it is asked to");
 
-    let tools = server.tools(cwd()).await.expect("lists its tools");
+    let tools = server.tools().await.expect("lists its tools");
 
     assert_eq!(fake.attempts(), 1);
     let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
@@ -76,8 +71,8 @@ async fn the_tool_list_is_fetched_once_per_connection() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
 
-    let first = server.tools(cwd()).await.expect("lists");
-    let second = server.tools(cwd()).await.expect("lists again");
+    let first = server.tools().await.expect("lists");
+    let second = server.tools().await.expect("lists again");
 
     assert!(
         Arc::ptr_eq(&first, &second),
@@ -90,22 +85,22 @@ async fn the_tool_list_is_fetched_once_per_connection() {
 async fn the_tool_list_is_fetched_again_after_the_server_says_it_changed() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    let before = server.tools(cwd()).await.expect("lists");
+    let before = server.tools().await.expect("lists");
     assert!(!before.iter().any(|tool| tool.name == "grown"));
 
     server
-        .call(cwd(), "grow", serde_json::Map::new())
+        .call("grow", serde_json::Map::new())
         .await
         .expect("grows");
 
     // The notification is handled on the client's own task, a moment after the reply.
     eventually("the refreshed list shows the new tool", || async {
-        let tools = server.tools(cwd()).await.expect("lists");
+        let tools = server.tools().await.expect("lists");
         tools.iter().any(|tool| tool.name == "grown")
     })
     .await;
-    let after = server.tools(cwd()).await.expect("lists");
-    let again = server.tools(cwd()).await.expect("lists");
+    let after = server.tools().await.expect("lists");
+    let again = server.tools().await.expect("lists");
     assert!(
         Arc::ptr_eq(&after, &again),
         "the refreshed list is cached in turn"
@@ -117,15 +112,15 @@ async fn the_tool_list_is_fetched_again_after_the_server_says_it_changed() {
 async fn a_server_with_a_hundred_tools_lists_them_all_and_calls_one() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    let before = server.tools(cwd()).await.expect("lists");
+    let before = server.tools().await.expect("lists");
     assert!(!before.iter().any(|tool| tool.name.starts_with("bulk-")));
 
     server
-        .call(cwd(), "many", serde_json::Map::new())
+        .call("many", serde_json::Map::new())
         .await
         .expect("adds the bulk tools");
     eventually("all hundred tools are listed", || async {
-        let listed = server.tools(cwd()).await.expect("lists");
+        let listed = server.tools().await.expect("lists");
         (0..100).all(|index| {
             listed
                 .iter()
@@ -134,7 +129,7 @@ async fn a_server_with_a_hundred_tools_lists_them_all_and_calls_one() {
     })
     .await;
 
-    let tools = server.tools(cwd()).await.expect("lists");
+    let tools = server.tools().await.expect("lists");
     assert_eq!(
         tools
             .iter()
@@ -143,7 +138,7 @@ async fn a_server_with_a_hundred_tools_lists_them_all_and_calls_one() {
         100
     );
     let result = server
-        .call(cwd(), "bulk-099", serde_json::Map::new())
+        .call("bulk-099", serde_json::Map::new())
         .await
         .expect("calls one of the later tools");
     assert_eq!(text_of(&result), "bulk-099");
@@ -156,7 +151,7 @@ async fn a_call_returns_what_the_tool_returned() {
     let server = server(&fake);
 
     let result = server
-        .call(cwd(), "echo", arguments(json!({ "text": "hello" })))
+        .call("echo", arguments(json!({ "text": "hello" })))
         .await
         .expect("calls");
 
@@ -170,7 +165,7 @@ async fn a_tool_level_error_is_a_result_and_not_a_failure() {
     let server = server(&fake);
 
     let result = server
-        .call(cwd(), "fail", serde_json::Map::new())
+        .call("fail", serde_json::Map::new())
         .await
         .expect("the call itself succeeds");
 
@@ -184,7 +179,7 @@ async fn a_json_rpc_error_names_the_server_and_leaves_the_connection_usable() {
     let server = server(&fake);
 
     let error = server
-        .call(cwd(), "echo", serde_json::Map::new())
+        .call("echo", serde_json::Map::new())
         .await
         .expect_err("the server refuses a call without its argument");
 
@@ -200,7 +195,7 @@ async fn a_json_rpc_error_names_the_server_and_leaves_the_connection_usable() {
         error.problem()
     );
     let result = server
-        .call(cwd(), "echo", arguments(json!({ "text": "still here" })))
+        .call("echo", arguments(json!({ "text": "still here" })))
         .await
         .expect("the same connection answers the next call");
     assert_eq!(text_of(&result), "still here");
@@ -217,7 +212,7 @@ async fn an_input_required_response_is_an_actionable_failure_and_keeps_the_conne
     let server = server(&fake);
 
     let error = server
-        .call(cwd(), "ask", serde_json::Map::new())
+        .call("ask", serde_json::Map::new())
         .await
         .expect_err("the call did not complete");
 
@@ -234,7 +229,7 @@ async fn an_input_required_response_is_an_actionable_failure_and_keeps_the_conne
         error.problem()
     );
     let result = server
-        .call(cwd(), "echo", arguments(json!({ "text": "still here" })))
+        .call("echo", arguments(json!({ "text": "still here" })))
         .await
         .expect("the same connection answers the next call");
     assert_eq!(text_of(&result), "still here");
@@ -269,7 +264,7 @@ async fn calling_a_tool_the_server_does_not_have_is_a_request_failure() {
     let server = server(&fake);
 
     let error = server
-        .call(cwd(), "nope", serde_json::Map::new())
+        .call("nope", serde_json::Map::new())
         .await
         .expect_err("unknown");
 
@@ -285,9 +280,9 @@ async fn calling_a_tool_the_server_does_not_have_is_a_request_failure() {
 async fn status_reports_a_ready_server_with_its_tool_count() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    let count = server.tools(cwd()).await.expect("lists").len();
+    let count = server.tools().await.expect("lists").len();
 
-    assert_eq!(server.status(cwd()).await, Status::Ready { tools: count });
+    assert_eq!(server.status().await, Status::Ready { tools: count });
 }
 
 #[tokio::test]
@@ -296,7 +291,7 @@ async fn status_reports_a_server_that_cannot_start_as_failed_with_the_reason() {
     let server = server(&fake);
 
     assert_eq!(
-        server.status(cwd()).await,
+        server.status().await,
         Status::Failed(
             "mcp server fixture could not be reached: the fixture refused to start".to_owned()
         )
@@ -308,7 +303,7 @@ async fn status_reports_a_server_that_wants_a_login_as_needing_one() {
     let fake = Arc::new(Fake::scripted([Step::NeedsLogin]));
     let server = server(&fake);
 
-    assert_eq!(server.status(cwd()).await, Status::NeedsLogin);
+    assert_eq!(server.status().await, Status::NeedsLogin);
 }
 
 #[tokio::test]
@@ -320,18 +315,15 @@ async fn an_unapproved_project_server_never_starts_and_reports_how_to_approve_it
     let unapproved = McpError::needs_approval("fixture");
 
     for result in [
-        server.tools(cwd()).await.map(|_| ()),
-        server
-            .call(cwd(), "echo", arguments(json!({})))
-            .await
-            .map(|_| ()),
+        server.tools().await.map(|_| ()),
+        server.call("echo", arguments(json!({}))).await.map(|_| ()),
     ] {
         let error = result.expect_err("refused");
         assert_eq!(error.kind(), Kind::NeedsApproval);
         assert_eq!(error.problem(), unapproved.problem());
         assert!(error.hint().contains("servo mcp approve fixture"));
     }
-    assert_eq!(server.status(cwd()).await, Status::NeedsApproval);
+    assert_eq!(server.status().await, Status::NeedsApproval);
     assert_eq!(
         fake.attempts(),
         0,
@@ -348,7 +340,7 @@ async fn a_failed_start_is_retried_after_half_a_second_a_second_and_two_seconds(
         fake.clone(),
     );
 
-    server.tools(cwd()).await.expect("the fourth start serves");
+    server.tools().await.expect("the fourth start serves");
 
     let starts = fake.started_at();
     assert_eq!(starts.len(), 4);
@@ -369,7 +361,7 @@ async fn a_retry_that_succeeds_after_failures_gives_a_working_connection() {
     let server = server(&fake);
 
     let result = server
-        .call(cwd(), "echo", arguments(json!({ "text": "up" })))
+        .call("echo", arguments(json!({ "text": "up" })))
         .await
         .expect("the third start serves");
 
@@ -382,7 +374,7 @@ async fn retrying_stops_when_the_delays_run_out() {
     let fake = Arc::new(Fake::scripted([Step::Refuse { retry: true }; 10]));
     let server = server(&fake);
 
-    let error = server.tools(cwd()).await.expect_err("never comes up");
+    let error = server.tools().await.expect_err("never comes up");
 
     assert_eq!(fake.attempts(), 4, "one start and three retries");
     assert_eq!(error.kind(), Kind::Connect);
@@ -393,11 +385,7 @@ async fn concurrent_callers_share_one_attempt_and_a_cached_failure() {
     let fake = Arc::new(Fake::scripted([Step::Refuse { retry: true }; 4]));
     let server = server(&fake).with_failure_cache(FAILURE_CACHE);
 
-    let (first, second, third) = tokio::join!(
-        server.tools(cwd()),
-        server.tools(cwd()),
-        server.tools(cwd())
-    );
+    let (first, second, third) = tokio::join!(server.tools(), server.tools(), server.tools());
     for result in [first, second, third] {
         let error = result.expect_err("the server is blackholed");
         assert_eq!(error.kind(), Kind::Connect);
@@ -409,7 +397,7 @@ async fn concurrent_callers_share_one_attempt_and_a_cached_failure() {
     );
 
     let cached = server
-        .tools(cwd())
+        .tools()
         .await
         .expect_err("a failure is remembered briefly");
     assert_eq!(cached.kind(), Kind::Connect);
@@ -417,7 +405,7 @@ async fn concurrent_callers_share_one_attempt_and_a_cached_failure() {
 
     tokio::time::advance(FAILURE_CACHE).await;
     let tools = server
-        .tools(cwd())
+        .tools()
         .await
         .expect("the cache expires and the next attempt starts a server");
     assert!(!tools.is_empty());
@@ -430,7 +418,7 @@ async fn a_cancelled_connection_attempt_releases_the_next_caller() {
     let server = Arc::new(server(&fake));
     let first = tokio::spawn({
         let server = Arc::clone(&server);
-        async move { server.tools(cwd()).await }
+        async move { server.tools().await }
     });
     eventually("the hanging attempt has begun", || async {
         fake.attempts() == 1
@@ -440,7 +428,7 @@ async fn a_cancelled_connection_attempt_releases_the_next_caller() {
     first.abort();
     let _ = first.await;
     let tools = server
-        .tools(cwd())
+        .tools()
         .await
         .expect("the next caller takes over after cancellation");
 
@@ -455,7 +443,7 @@ async fn a_connection_attempt_is_bounded() {
     let started = Instant::now();
 
     let error = server
-        .tools(cwd())
+        .tools()
         .await
         .expect_err("a hanging start eventually fails");
 
@@ -480,7 +468,7 @@ async fn shutdown_cancels_an_attempt_in_progress_without_waiting_for_the_lock() 
     let server = Arc::new(server(&fake));
     let connecting = tokio::spawn({
         let server = Arc::clone(&server);
-        async move { server.tools(cwd()).await }
+        async move { server.tools().await }
     });
     eventually("the hanging attempt has begun", || async {
         fake.attempts() == 1
@@ -502,7 +490,7 @@ async fn shutdown_cancels_an_attempt_in_progress_without_waiting_for_the_lock() 
     );
     assert_eq!(fake.attempts(), 1, "the cancelled attempt never came back");
     let tools = server
-        .tools(cwd())
+        .tools()
         .await
         .expect("a request after shutdown connects afresh");
     assert!(!tools.is_empty());
@@ -513,12 +501,12 @@ async fn shutdown_cancels_an_attempt_in_progress_without_waiting_for_the_lock() 
 async fn shutdown_ends_a_call_that_is_in_flight_without_waiting_for_its_timeout() {
     let fake = Arc::new(Fake::serving());
     let server = Arc::new(server(&fake));
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
     let calling = tokio::spawn({
         let server = Arc::clone(&server);
         async move {
             server
-                .call(cwd(), "slow", arguments(json!({ "ms": 300_000 })))
+                .call("slow", arguments(json!({ "ms": 300_000 })))
                 .await
         }
     });
@@ -544,7 +532,7 @@ async fn a_failure_retrying_cannot_change_is_not_retried() {
     let fake = Arc::new(Fake::scripted([Step::Refuse { retry: false }; 10]));
     let server = server(&fake);
 
-    let error = server.tools(cwd()).await.expect_err("is refused");
+    let error = server.tools().await.expect_err("is refused");
 
     assert_eq!(fake.attempts(), 1);
     assert_eq!(error.kind(), Kind::Connect);
@@ -555,7 +543,7 @@ async fn a_server_that_wants_a_login_is_not_retried() {
     let fake = Arc::new(Fake::scripted([Step::NeedsLogin; 10]));
     let server = server(&fake);
 
-    let error = server.tools(cwd()).await.expect_err("needs a login");
+    let error = server.tools().await.expect_err("needs a login");
 
     assert_eq!(fake.attempts(), 1);
     assert_eq!(error.kind(), Kind::NeedsLogin);
@@ -566,7 +554,7 @@ async fn with_no_delays_a_failed_start_is_reported_at_once() {
     let fake = Arc::new(Fake::scripted([Step::Refuse { retry: true }; 10]));
     let server = server(&fake).with_delays(Vec::new());
 
-    server.tools(cwd()).await.expect_err("is refused");
+    server.tools().await.expect_err("is refused");
 
     assert_eq!(fake.attempts(), 1);
 }
@@ -575,14 +563,11 @@ async fn with_no_delays_a_failed_start_is_reported_at_once() {
 async fn a_server_that_recovers_is_picked_up_by_the_next_request() {
     let fake = Arc::new(Fake::scripted([Step::Refuse { retry: true }; 4]));
     let server = server(&fake);
-    server
-        .tools(cwd())
-        .await
-        .expect_err("the first cycle fails");
+    server.tools().await.expect_err("the first cycle fails");
     assert_eq!(fake.attempts(), 4);
 
     let tools = server
-        .tools(cwd())
+        .tools()
         .await
         .expect("the next cycle starts afresh and serves");
 
@@ -594,11 +579,11 @@ async fn a_server_that_recovers_is_picked_up_by_the_next_request() {
 async fn a_call_on_a_connection_that_closed_fails_once_and_the_next_call_reconnects() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
     fake.hang_up();
 
     let error = server
-        .call(cwd(), "echo", arguments(json!({ "text": "lost" })))
+        .call("echo", arguments(json!({ "text": "lost" })))
         .await
         .expect_err("the connection is gone");
 
@@ -616,7 +601,7 @@ async fn a_call_on_a_connection_that_closed_fails_once_and_the_next_call_reconne
         "the failed call was not repeated on a new connection"
     );
     let result = server
-        .call(cwd(), "echo", arguments(json!({ "text": "back" })))
+        .call("echo", arguments(json!({ "text": "back" })))
         .await
         .expect("the next call reconnects");
     assert_eq!(text_of(&result), "back");
@@ -631,7 +616,7 @@ async fn a_server_that_goes_away_mid_call_is_not_asked_the_same_call_again() {
     let server = server(&fake);
 
     let error = server
-        .call(cwd(), "die", serde_json::Map::new())
+        .call("die", serde_json::Map::new())
         .await
         .expect_err("the server never answers");
 
@@ -645,7 +630,7 @@ async fn a_server_that_goes_away_mid_call_is_not_asked_the_same_call_again() {
     assert_eq!(fake.dies(), 1);
     assert_eq!(fake.attempts(), 1);
     let result = server
-        .call(cwd(), "echo", arguments(json!({ "text": "next" })))
+        .call("echo", arguments(json!({ "text": "next" })))
         .await
         .expect("reconnects");
     assert_eq!(text_of(&result), "next");
@@ -657,13 +642,13 @@ async fn a_server_that_goes_away_mid_call_is_not_asked_the_same_call_again() {
 async fn concurrent_in_flight_failures_do_not_replay_and_the_next_call_reconnects() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
 
     let (slow, dying) = tokio::join!(
-        server.call(cwd(), "slow", arguments(json!({ "ms": 300_000 }))),
+        server.call("slow", arguments(json!({ "ms": 300_000 }))),
         async {
             tokio::task::yield_now().await;
-            server.call(cwd(), "die", serde_json::Map::new()).await
+            server.call("die", serde_json::Map::new()).await
         },
     );
 
@@ -684,7 +669,7 @@ async fn concurrent_in_flight_failures_do_not_replay_and_the_next_call_reconnect
         "neither failed call started a connection"
     );
     let result = server
-        .call(cwd(), "echo", arguments(json!({ "text": "next" })))
+        .call("echo", arguments(json!({ "text": "next" })))
         .await
         .expect("reconnects");
     assert_eq!(text_of(&result), "next");
@@ -703,11 +688,11 @@ fn server_with_timeout(fake: &Arc<Fake>, seconds: u64) -> Server {
 async fn a_shorter_call_timeout_drops_the_call_at_the_configured_time() {
     let fake = Arc::new(Fake::serving());
     let server = server_with_timeout(&fake, 5);
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
     let started = Instant::now();
 
     let error = server
-        .call(cwd(), "slow", arguments(json!({ "ms": 10_000 })))
+        .call("slow", arguments(json!({ "ms": 10_000 })))
         .await
         .expect_err("the call times out");
 
@@ -724,11 +709,11 @@ async fn a_shorter_call_timeout_drops_the_call_at_the_configured_time() {
 async fn a_longer_call_timeout_lets_a_call_past_two_minutes_finish() {
     let fake = Arc::new(Fake::serving());
     let server = server_with_timeout(&fake, 600);
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
     let started = Instant::now();
 
     server
-        .call(cwd(), "slow", arguments(json!({ "ms": 300_000 })))
+        .call("slow", arguments(json!({ "ms": 300_000 })))
         .await
         .expect("the call finishes inside its timeout");
 
@@ -739,11 +724,11 @@ async fn a_longer_call_timeout_lets_a_call_past_two_minutes_finish() {
 async fn a_call_that_takes_longer_than_two_minutes_drops_its_connection_and_is_not_replayed() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
     let started = Instant::now();
 
     let error = server
-        .call(cwd(), "slow", arguments(json!({ "ms": 300_000 })))
+        .call("slow", arguments(json!({ "ms": 300_000 })))
         .await
         .expect_err("the call times out");
 
@@ -762,7 +747,7 @@ async fn a_call_that_takes_longer_than_two_minutes_drops_its_connection_and_is_n
     );
     assert_eq!(fake.attempts(), 1, "the call was not repeated");
     let result = server
-        .call(cwd(), "echo", arguments(json!({ "text": "next" })))
+        .call("echo", arguments(json!({ "text": "next" })))
         .await
         .expect("reconnects");
     assert_eq!(text_of(&result), "next");
@@ -773,13 +758,13 @@ async fn a_call_that_takes_longer_than_two_minutes_drops_its_connection_and_is_n
 async fn a_listing_after_the_connection_closed_reconnects_instead_of_serving_a_dead_list() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
     fake.hang_up();
     eventually("the server side has ended", || async { fake.open() == 0 }).await;
     // The client's own task notices the end of the stream a moment after the server's.
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    server.tools(cwd()).await.expect("lists");
+    server.tools().await.expect("lists");
 
     assert_eq!(
         fake.attempts(),
@@ -793,68 +778,59 @@ async fn a_stale_failure_does_not_tear_down_a_fresh_connection() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
     server
-        .call(cwd(), "echo", arguments(json!({ "text": "first" })))
+        .call("echo", arguments(json!({ "text": "first" })))
         .await
         .expect("connects");
-    let mut state = server.state.lock().await;
-    let stale_generation = state.live.as_ref().expect("live").generation;
-    assert_eq!(stale_generation, 1);
-    let live = state.live.take().expect("live");
-    drop(live);
-    state.next_generation = 1;
-    state.live = Some(Live {
-        generation: 2,
-        client: {
-            let (client, _) = fake
-                .serve("fixture", Arc::<Stale>::default(), Arc::default())
-                .await
-                .expect("serves");
-            client
-        },
-        stale: Arc::<Stale>::default(),
-        following: JoinSet::new(),
-        stderr: None,
-    });
-    state.tools = Some(Arc::new(Vec::new()));
-    let error = server.broken(&mut state, stale_generation, ServiceError::TransportClosed);
+    let (client, _) = fake
+        .serve("fixture", Arc::<Stale>::default(), Arc::default())
+        .await
+        .expect("serves");
+    {
+        let mut state = server.state.lock().await;
+        assert!(state.live(1).is_some());
+        state.next_generation = 2;
+        state.link = Link::Up(Live {
+            generation: 2,
+            client,
+            stale: Arc::<Stale>::default(),
+            busy: Arc::default(),
+            tools: Some(Arc::new(Vec::new())),
+            following: JoinSet::new(),
+            stderr: None,
+        });
+    }
+    let kept = async || {
+        let mut state = server.state.lock().await;
+        state.live(2).is_some_and(|live| live.tools.is_some())
+    };
+    let told = |text: &'static str| ServiceError::McpError(ErrorData::internal_error(text, None));
+
+    let error = server.broken(1, ServiceError::TransportClosed).await;
     assert!(
         error
             .problem()
             .contains("the connection closed during the request")
     );
-    assert_eq!(state.live.as_ref().map(|live| live.generation), Some(2));
-    assert!(state.tools.is_some());
-    let error = server.broken(
-        &mut state,
-        stale_generation,
-        ServiceError::McpError(ErrorData::internal_error("a stale request failed", None)),
-    );
+    assert!(kept().await);
+    let error = server.broken(1, told("a stale request failed")).await;
     assert!(error.problem().contains("a stale request failed"));
-    assert_eq!(state.live.as_ref().map(|live| live.generation), Some(2));
-    let error = server.broken(
-        &mut state,
-        2,
-        ServiceError::McpError(ErrorData::internal_error("an ordinary server error", None)),
-    );
+    assert!(kept().await);
+    let error = server.broken(2, told("an ordinary server error")).await;
     assert!(error.problem().contains("an ordinary server error"));
-    assert_eq!(state.live.as_ref().map(|live| live.generation), Some(2));
-    assert!(state.tools.is_some());
-    let error = server.broken(
-        &mut state,
-        2,
-        ServiceError::McpError(ErrorData::new(
-            ErrorCode::INTERNAL_ERROR,
-            STREAM_CLOSED,
-            Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
-        )),
+    assert!(kept().await);
+
+    let closed = ErrorData::new(
+        ErrorCode::INTERNAL_ERROR,
+        STREAM_CLOSED,
+        Some(json!({ "io.modelcontextprotocol/transportClosed": 7_u64 })),
     );
+    let error = server.broken(2, ServiceError::McpError(closed)).await;
     assert!(
         error
             .problem()
             .contains("the connection closed during the request")
     );
-    assert!(state.live.is_none());
-    assert!(state.tools.is_none());
+    assert!(matches!(server.state.lock().await.link, Link::Down));
 }
 
 #[test]
@@ -891,12 +867,12 @@ fn only_the_exact_closed_stream_signal_is_recognized() {
 async fn calls_to_one_server_overlap() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
     let started = Instant::now();
 
     let (first, second) = tokio::join!(
-        server.call(cwd(), "slow", arguments(json!({ "ms": 1000 }))),
-        server.call(cwd(), "slow", arguments(json!({ "ms": 1000 }))),
+        server.call("slow", arguments(json!({ "ms": 1000 }))),
+        server.call("slow", arguments(json!({ "ms": 1000 }))),
     );
 
     first.expect("the first finishes");
@@ -912,19 +888,19 @@ async fn calls_to_one_server_overlap() {
 async fn a_listing_is_not_held_up_by_a_call_in_flight() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
     let started = Instant::now();
 
     let (call_done, listing_done) = tokio::join!(
         async {
             server
-                .call(cwd(), "slow", arguments(json!({ "ms": 1000 })))
+                .call("slow", arguments(json!({ "ms": 1000 })))
                 .await
                 .expect("finishes");
             started.elapsed()
         },
         async {
-            server.tools(cwd()).await.expect("lists");
+            server.tools().await.expect("lists");
             started.elapsed()
         },
     );
@@ -940,7 +916,7 @@ async fn a_listing_is_not_held_up_by_a_call_in_flight() {
 async fn shutting_down_closes_the_connection_and_the_next_call_makes_a_new_one() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
     assert_eq!(fake.open(), 1);
 
     server.shutdown().await;
@@ -950,7 +926,7 @@ async fn shutting_down_closes_the_connection_and_the_next_call_makes_a_new_one()
     })
     .await;
     let result = server
-        .call(cwd(), "echo", arguments(json!({ "text": "again" })))
+        .call("echo", arguments(json!({ "text": "again" })))
         .await
         .expect("reconnects");
     assert_eq!(text_of(&result), "again");
@@ -966,7 +942,7 @@ async fn shutting_down_a_server_that_never_connected_does_nothing() {
 
     assert_eq!(fake.attempts(), 0);
     server
-        .tools(cwd())
+        .tools()
         .await
         .expect("it can still connect afterwards");
 }
@@ -977,7 +953,7 @@ async fn shutting_down_does_not_wait_out_a_connection_attempt_in_progress() {
     let server = Arc::new(server(&fake));
     let connecting = tokio::spawn({
         let server = Arc::clone(&server);
-        async move { server.tools(cwd()).await }
+        async move { server.tools().await }
     });
     eventually("the attempt has begun", || async { fake.attempts() == 1 }).await;
     let started = Instant::now();
@@ -1008,7 +984,7 @@ async fn the_handle_given_at_registration_resolves_secrets_when_it_is_filled_lat
         MemoryStore::new().with("fixture-token", "s3cret"),
     )));
 
-    server.tools(cwd()).await.expect("connects");
+    server.tools().await.expect("connects");
 
     assert_eq!(
         fake.resolved_envs(),
@@ -1141,7 +1117,7 @@ async fn a_missing_secret_fails_the_start_without_a_retry() {
     );
     let server = Server::new(entry, handle_with(MemoryStore::new()), fake.clone());
 
-    let error = server.tools(cwd()).await.expect_err("cannot resolve");
+    let error = server.tools().await.expect_err("cannot resolve");
 
     assert_eq!(error.kind(), Kind::MissingSecret);
     assert_eq!(
@@ -1158,10 +1134,7 @@ async fn a_listing_that_never_answers_fails_after_a_minute_naming_the_server() {
     let server = server(&fake);
     let started = Instant::now();
 
-    let error = server
-        .tools(cwd())
-        .await
-        .expect_err("the server never lists");
+    let error = server.tools().await.expect_err("the server never lists");
 
     assert_eq!(error.kind(), Kind::Request);
     assert!(
@@ -1187,7 +1160,7 @@ async fn a_listing_that_never_answers_fails_after_a_minute_naming_the_server() {
         error.problem()
     );
     fake.stall_listing(false);
-    let tools = server.tools(cwd()).await.expect("reconnects");
+    let tools = server.tools().await.expect("reconnects");
     assert!(!tools.is_empty());
     assert_eq!(fake.attempts(), 2);
 }
@@ -1197,17 +1170,17 @@ async fn a_stalled_listing_does_not_hold_up_a_call_and_timeout_drops_only_that_c
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
     server
-        .call(cwd(), "echo", arguments(json!({ "text": "connected" })))
+        .call("echo", arguments(json!({ "text": "connected" })))
         .await
         .expect("connects");
     fake.stall_listing(true);
     let started = Instant::now();
 
-    let (listing, called) = tokio::join!(server.tools(cwd()), async {
+    let (listing, called) = tokio::join!(server.tools(), async {
         tokio::time::sleep(Duration::from_millis(100)).await;
         tokio::time::timeout(
             Duration::from_secs(1),
-            server.call(cwd(), "echo", arguments(json!({ "text": "during" }))),
+            server.call("echo", arguments(json!({ "text": "during" }))),
         )
         .await
         .expect("the call does not wait for the listing")
@@ -1219,10 +1192,7 @@ async fn a_stalled_listing_does_not_hold_up_a_call_and_timeout_drops_only_that_c
     assert_eq!(text_of(&called), "during");
     assert!(started.elapsed() >= LIST_TIMEOUT, "{:?}", started.elapsed());
     fake.stall_listing(false);
-    server
-        .tools(cwd())
-        .await
-        .expect("the next listing reconnects");
+    server.tools().await.expect("the next listing reconnects");
     assert_eq!(fake.attempts(), 2);
 }
 
@@ -1232,7 +1202,7 @@ async fn a_connection_that_closes_during_a_listing_is_dropped_and_the_next_listi
     fake.stall_listing(true);
     let server = server(&fake);
 
-    let (listing, ()) = tokio::join!(server.tools(cwd()), async {
+    let (listing, ()) = tokio::join!(server.tools(), async {
         eventually("the server was asked to list", || async {
             fake.attempts() == 1
         })
@@ -1250,10 +1220,7 @@ async fn a_connection_that_closes_during_a_listing_is_dropped_and_the_next_listi
         error.problem()
     );
     fake.stall_listing(false);
-    let tools = server
-        .tools(cwd())
-        .await
-        .expect("the next listing reconnects");
+    let tools = server.tools().await.expect("the next listing reconnects");
     assert!(!tools.is_empty());
     assert_eq!(fake.attempts(), 2);
 }
@@ -1290,52 +1257,25 @@ async fn connections_hold_one_server_per_name_in_name_order() {
 }
 
 #[tokio::test]
-async fn the_session_directory_wins_over_a_callers() {
+async fn servers_start_where_the_session_is_and_else_where_the_first_caller_was() {
     let connections = connections(&[], &Arc::new(Fake::serving()));
+    assert!(!connections.knows_cwd());
+    let here = std::env::current_dir().expect("a folder");
+    assert_eq!(
+        connections.place.folder(),
+        here,
+        "a guess until it is known"
+    );
+    assert!(!connections.knows_cwd(), "which settles nothing");
+
+    connections.called_from(Path::new("/caller"));
+    connections.called_from(Path::new("/other"));
+    assert!(connections.knows_cwd());
+    assert_eq!(connections.place.folder(), Path::new("/caller"));
+
     connections.set_cwd(Path::new("/session"));
-
-    assert_eq!(
-        connections.cwd_or(Path::new("/caller")),
-        PathBuf::from("/session")
-    );
-}
-
-#[tokio::test]
-async fn with_no_session_directory_the_callers_is_used() {
-    let connections = connections(&[], &Arc::new(Fake::serving()));
-
-    assert_eq!(
-        connections.cwd_or(Path::new("/caller")),
-        PathBuf::from("/caller")
-    );
-}
-
-#[tokio::test]
-async fn the_first_session_directory_announced_is_the_one_kept() {
-    let connections = connections(&[], &Arc::new(Fake::serving()));
-    connections.set_cwd(Path::new("/first"));
     connections.set_cwd(Path::new("/second"));
-
-    assert_eq!(
-        connections.cwd_or(Path::new("/caller")),
-        PathBuf::from("/first")
-    );
-}
-
-#[tokio::test]
-async fn a_session_directory_announced_after_a_callers_replaces_the_callers() {
-    let connections = connections(&[], &Arc::new(Fake::serving()));
-    assert_eq!(
-        connections.cwd_or(Path::new("/caller")),
-        PathBuf::from("/caller")
-    );
-
-    connections.set_cwd(Path::new("/session"));
-
-    assert_eq!(
-        connections.cwd_or(Path::new("/other")),
-        PathBuf::from("/session")
-    );
+    assert_eq!(connections.place.folder(), Path::new("/session"));
 }
 
 #[tokio::test]
@@ -1343,7 +1283,8 @@ async fn warming_starts_every_server_in_the_background_in_the_given_directory() 
     let fake = Arc::new(Fake::serving());
     let connections = eager_connections(&["alpha", "beta"], &fake);
 
-    connections.warm(Path::new("/session"));
+    connections.set_cwd(Path::new("/session"));
+    connections.warm();
 
     eventually("both servers were started", || async { fake.open() == 2 }).await;
     assert_eq!(fake.attempts(), 2);
@@ -1362,7 +1303,7 @@ async fn warming_does_not_fail_when_a_server_will_not_start() {
     let fake = Arc::new(Fake::serving().with_server("beta", Step::Refuse { retry: false }));
     let connections = eager_connections(&["alpha", "beta"], &fake);
 
-    connections.warm(cwd());
+    connections.warm();
 
     eventually("both servers were tried", || async { fake.attempts() == 2 }).await;
     eventually("the healthy server is up", || async { fake.open() == 1 }).await;
@@ -1378,7 +1319,7 @@ async fn warming_skips_unapproved_project_servers() {
     resolved.servers.get_mut("alpha").expect("alpha").approved = false;
     let connections = Connections::new(resolved, &SecretsHandle::new(), fake.clone());
 
-    connections.warm(cwd());
+    connections.warm();
 
     eventually("the approved server was started", || async {
         fake.open() == 1
@@ -1386,7 +1327,7 @@ async fn warming_skips_unapproved_project_servers() {
     .await;
     assert_eq!(fake.attempts(), 1, "only the approved server was attempted");
     let statuses: Vec<Status> =
-        futures::future::join_all(connections.servers().map(|server| server.status(cwd()))).await;
+        futures::future::join_all(connections.servers().map(|server| server.status())).await;
     assert!(statuses.contains(&Status::NeedsApproval));
 }
 
@@ -1395,14 +1336,14 @@ async fn warming_leaves_lazy_servers_unstarted_until_a_command_needs_them() {
     let fake = Arc::new(Fake::serving());
     let connections = connections(&["alpha", "beta"], &fake);
 
-    connections.warm(cwd());
+    connections.warm();
     tokio::task::yield_now().await;
 
     assert_eq!(fake.attempts(), 0);
     connections
         .get("alpha")
         .expect("alpha")
-        .tools(cwd())
+        .tools()
         .await
         .expect("lazy server starts on demand");
     assert_eq!(fake.attempts(), 1);
@@ -1413,7 +1354,7 @@ async fn warming_with_no_servers_does_nothing() {
     let fake = Arc::new(Fake::serving());
     let connections = connections(&[], &fake);
 
-    connections.warm(cwd());
+    connections.warm();
 
     assert_eq!(fake.attempts(), 0);
 }
@@ -1422,7 +1363,7 @@ async fn warming_with_no_servers_does_nothing() {
 async fn shutting_down_closes_every_server_at_once() {
     let fake = Arc::new(Fake::serving());
     let connections = eager_connections(&["alpha", "beta", "gamma"], &fake);
-    connections.warm(cwd());
+    connections.warm();
     eventually("all three are up", || async { fake.open() == 3 }).await;
 
     connections.shutdown().await;
@@ -1434,7 +1375,7 @@ async fn shutting_down_closes_every_server_at_once() {
 async fn shutting_down_every_server_does_not_hang_on_one_that_is_still_connecting() {
     let fake = Arc::new(Fake::serving().with_server("beta", Step::Hang));
     let connections = eager_connections(&["alpha", "beta"], &fake);
-    connections.warm(cwd());
+    connections.warm();
     eventually("both were started", || async { fake.attempts() == 2 }).await;
     let started = Instant::now();
 
@@ -1470,7 +1411,7 @@ async fn a_configured_cwd_wins_absolute_as_written_and_relative_to_the_caller() 
         SecretsHandle::new(),
         fake.clone(),
     );
-    absolute.tools(cwd()).await.expect("lists");
+    absolute.tools().await.expect("lists");
     assert_eq!(fake.cwds(), [PathBuf::from("/configured/work")]);
 
     let relative = Server::new(
@@ -1481,7 +1422,8 @@ async fn a_configured_cwd_wins_absolute_as_written_and_relative_to_the_caller() 
         SecretsHandle::new(),
         fake.clone(),
     );
-    relative.tools(cwd()).await.expect("lists");
+    relative.place.called_from(Path::new("/work"));
+    relative.tools().await.expect("lists");
     assert_eq!(
         fake.cwds()[1],
         PathBuf::from("/work/relative/work"),
@@ -1495,7 +1437,7 @@ async fn user_scope_ignores_the_session_and_caller_directory_and_uses_the_neutra
     let connections = Connections::new(resolved(&["fixture"]), &SecretsHandle::new(), fake.clone());
     connections.set_cwd(Path::new("/session"));
     let server = connections.get("fixture").expect("configured");
-    server.tools(Path::new("/caller")).await.expect("lists");
+    server.tools().await.expect("lists");
     assert_eq!(fake.cwds(), [PathBuf::from("/home/me/.servo")]);
 }
 
@@ -1505,7 +1447,7 @@ async fn a_user_scope_server_without_a_neutral_directory_fails_without_starting(
     let mut entry = entry("fixture", ConfigScope::User, USER_FILE);
     entry.default_cwd = None;
     let server = Server::new(entry, SecretsHandle::new(), fake.clone());
-    let error = server.tools(cwd()).await.expect_err("refused");
+    let error = server.tools().await.expect_err("refused");
     assert_eq!(
         fake.attempts(),
         0,
@@ -1529,20 +1471,20 @@ async fn project_scope_uses_the_session_or_caller_directory() {
     );
     resolved.project_root = Some("/repo".into());
     let caller = Connections::new(resolved.clone(), &SecretsHandle::new(), fake.clone());
-    let caller_cwd = caller.cwd_or(Path::new("/caller"));
+    caller.called_from(Path::new("/caller"));
     caller
         .get("fixture")
         .expect("configured")
-        .tools(&caller_cwd)
+        .tools()
         .await
         .expect("lists");
     let session = Connections::new(resolved, &SecretsHandle::new(), fake.clone());
     session.set_cwd(Path::new("/session"));
-    let session_cwd = session.cwd_or(Path::new("/other-caller"));
+    session.called_from(Path::new("/other-caller"));
     session
         .get("fixture")
         .expect("configured")
-        .tools(&session_cwd)
+        .tools()
         .await
         .expect("lists");
 
@@ -1575,7 +1517,7 @@ async fn every_server_shares_the_connections_elicitation_bridge() {
 async fn a_checked_call_never_runs_on_a_connection_made_since() {
     let fake = Arc::new(Fake::serving());
     let server = server(&fake);
-    let (tools, checked) = server.current_tools(cwd()).await.expect("lists");
+    let (tools, checked) = server.current_tools().await.expect("lists");
     assert!(tools.iter().any(|tool| tool.name == "die"));
     let call = |on| server.call_checked(on, "die", serde_json::Map::new());
 
@@ -1592,7 +1534,7 @@ async fn a_checked_call_never_runs_on_a_connection_made_since() {
     assert_eq!(fake.attempts(), 1, "it did not connect again");
 
     // Another command connects in between.
-    let (_, current) = server.current_tools(cwd()).await.expect("connects");
+    let (_, current) = server.current_tools().await.expect("connects");
     assert_ne!(current, checked);
     call(checked).await.expect_err("checked on the one before");
     assert_eq!((fake.attempts(), fake.dies()), (2, 0));
@@ -1600,4 +1542,104 @@ async fn a_checked_call_never_runs_on_a_connection_made_since() {
     // On its own connection it runs.
     let _ = call(current).await;
     assert_eq!(fake.dies(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_that_took_long_is_remembered_even_when_a_retry_could_not_help() {
+    let slow = Step::TimeOut(crate::client::HANDSHAKE_TIMEOUT);
+    let quick = Step::Refuse { retry: false };
+    for (step, attempts) in [(slow, 1), (quick, 3)] {
+        let fake = Arc::new(Fake::scripted([step; 3]));
+        let server = server(&fake).with_failure_cache(FAILURE_CACHE);
+        let started = Instant::now();
+
+        let (first, second) = tokio::join!(server.tools(), server.tools());
+        assert!(first.is_err() && second.is_err());
+        server
+            .tools()
+            .await
+            .expect_err("and so does who comes next");
+
+        assert_eq!(fake.attempts(), attempts, "{step:?}");
+        assert!(started.elapsed() < Duration::from_secs(31), "{step:?}");
+    }
+}
+
+/// How a request of `took` ends on a server that has 120 seconds for one, when a question
+/// is open on `asked` from `from` for `answering`.
+async fn budgeted(
+    server: &Server,
+    took: Duration,
+    asked: &Arc<Stale>,
+    (from, answering): (Duration, Duration),
+) -> bool {
+    let line = server.ready().await.expect("connects");
+    let owner = async {
+        tokio::time::sleep(from).await;
+        let open = asked.asked.open();
+        tokio::time::sleep(answering).await;
+        drop(open);
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        done = server.within_budget(&line, tokio::time::sleep(took)) => done.is_some(),
+        () = owner => unreachable!(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_time_the_owner_takes_is_not_the_servers() {
+    let seconds = Duration::from_secs;
+    let fake = Arc::new(Fake::serving());
+    let server = server(&fake);
+    let own = Arc::clone(&server.ready().await.expect("connects").stale);
+
+    // Answered before the time was up, and still not counted.
+    assert!(budgeted(&server, seconds(130), &own, (seconds(100), seconds(15))).await);
+    // Open when it was up.
+    assert!(budgeted(&server, seconds(700), &own, (seconds(100), seconds(590))).await);
+    // The rest of the time is what the server had left, and not all of it again.
+    assert!(!budgeted(&server, seconds(730), &own, (seconds(100), seconds(590))).await);
+    // The owner thinks about a question of another server.
+    let other = Arc::<Stale>::default();
+    assert!(!budgeted(&server, seconds(130), &other, (seconds(100), seconds(590))).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_that_is_given_up_drops_only_a_connection_that_is_stuck() {
+    let fake = Arc::new(Fake::serving());
+    let server = server(&fake);
+    server.tools().await.expect("connects");
+    let give_up = async || {
+        let call = server.call("slow", arguments(json!({ "ms": 300_000 })));
+        tokio::time::timeout(Duration::from_secs(1), call)
+            .await
+            .expect_err("is given up");
+        server.abandoned().await;
+    };
+
+    give_up().await;
+    server.tools().await.expect("lists");
+    assert_eq!(fake.attempts(), 1, "it answers, so it stays");
+
+    let running = async {
+        // Read before it hangs.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        fake.hang(true);
+        give_up().await;
+    };
+    let long = server.call("slow", arguments(json!({ "ms": 60_000 })));
+    let (other, ()) = tokio::join!(long, running);
+    assert!(other.is_ok(), "a call that runs on is not cut off");
+    assert_eq!(fake.attempts(), 1);
+
+    let started = Instant::now();
+    give_up().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "in the time a command has"
+    );
+    fake.hang(false);
+    server.tools().await.expect("connects again");
+    assert_eq!(fake.attempts(), 2);
 }

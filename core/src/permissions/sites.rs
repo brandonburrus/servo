@@ -61,7 +61,8 @@ impl Permissions {
     /// holds for each port.
     fn settled(&self, site: &HostPort) -> Option<bool> {
         let port = site.port.unwrap_or(443);
-        let state = self.state();
+        let project = self.project_sites();
+        let state = self.look();
         let mut is_allowed = false;
         for rule in &state.sites {
             let Some(names) = HostPort::parse(&rule.site) else {
@@ -72,8 +73,7 @@ impl Permissions {
             }
             is_allowed |= rule.is_allowed && names.is_site(&site.host, port);
         }
-        let project = state.project_sites();
-        let mut given = state.granted.sites.iter().chain(&project);
+        let mut given = state.chose.granted.sites.iter().chain(&project);
         is_allowed |= given.any(|given| {
             HostPort::parse(given).is_some_and(|given| given.is_site(&site.host, port))
         });

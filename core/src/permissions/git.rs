@@ -5,17 +5,22 @@
 //! run, with [`hardened_git_env`]. The rest are looked for in the configuration
 //! itself, because turning off a filter would show differences that are not there.
 
+use std::ffi::OsStr;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::resolve_links;
+use servo_agent_sdk::helpers::files;
+use servo_agent_sdk::{GIT_STEERS, resolve_links, steers_git};
 
 use super::examine::Surroundings;
 use super::line::{Places, Word};
 use super::options::{Given, Grammar, all, leading};
 use super::tools::Tools;
+
+/// The most bytes read of a `.git` file, which holds one path.
+const MOST_POINTER: u64 = 64 * 1024;
 
 /// How long git has to say what its configuration is.
 const LIMIT: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 2 });
@@ -49,23 +54,23 @@ macro_rules! diff_options {
          name-status no-abbrev no-color no-color-moved no-ext-diff no-indent-heuristic no-patch \
          no-prefix no-relative no-renames no-textconv numstat patch patch-with-raw \
          patch-with-stat patience pickaxe-all pickaxe-regex quiet raw relative? shortstat \
-         src-prefix= stat? summary text unified= word-diff? word-diff-regex= \
+         src-prefix= stat? summary text unified? word-diff? word-diff-regex= \
          ws-error-highlight="
     };
 }
 
 const LOG: Grammar = Grammar {
     flags: "EFPRWabcgimpstuwz",
-    valued: "GLSUln",
-    attached: "BCM",
+    valued: "GLSln",
+    attached: "BCMU",
     long: concat!(
         diff_options!(),
         " abbrev-commit after= all all-match ancestry-path? author= author-date-order \
          basic-regexp before= boundary branches? cherry cherry-mark cherry-pick children \
          clear-decorations committer= date= date-order decorate? decorate-refs= \
-         decorate-refs-exclude= dense do-walk encoding= exclude= extended-regexp first-parent \
-         fixed-strings follow format= full-diff full-history glob= graph grep= grep-reflog= \
-         invert-grep left-only left-right log-size max-count= max-parents= merges min-parents= \
+         decorate-refs-exclude= dense do-walk encoding? exclude= extended-regexp first-parent \
+         fixed-strings follow format? full-diff full-history glob= graph grep= grep-reflog= \
+         invert-grep left-only left-right log-size max-count= max-parents? merges min-parents? \
          no-abbrev-commit no-decorate no-graph no-mailmap no-max-parents no-merges \
          no-min-parents no-notes no-walk? not notes? oneline parents perl-regexp pretty? \
          regexp-ignore-case relative-date remotes? reverse right-only show-linear-break? \
@@ -75,7 +80,9 @@ const LOG: Grammar = Grammar {
     digits: true,
 };
 
-/// The subcommands that only read, with the options each accepts.
+/// The subcommands that only read, with the options each accepts. An option whose value
+/// git takes only when it is attached ends in `?`, one that must have a value included:
+/// the next word is read as an option of its own.
 const COMMANDS: [(&str, Grammar); 7] = [
     (
         "status",
@@ -92,8 +99,8 @@ const COMMANDS: [(&str, Grammar); 7] = [
         "diff",
         Grammar {
             flags: "RWabpsuwz",
-            valued: "GSUl",
-            attached: "BCM",
+            valued: "GSl",
+            attached: "BCMU",
             long: concat!(diff_options!(), " cached staged"),
             ..Grammar::NONE
         },
@@ -106,7 +113,7 @@ const COMMANDS: [(&str, Grammar); 7] = [
             flags: "bcefklnpstw",
             valued: "L",
             attached: "CM",
-            long: "abbrev= color-by-age color-lines date= encoding= first-parent ignore-rev= \
+            long: "abbrev? color-by-age color-lines date= encoding? first-parent ignore-rev= \
                    incremental line-porcelain minimal no-progress porcelain progress reverse \
                    root score-debug show-email show-name show-number show-stats since= until=",
             ..Grammar::NONE
@@ -116,12 +123,12 @@ const COMMANDS: [(&str, Grammar); 7] = [
         "rev-parse",
         Grammar {
             flags: "q",
-            long: "abbrev-ref? absolute-git-dir all branches? default= exclude= flags \
-                   git-common-dir git-dir git-path= glob= is-bare-repository is-inside-git-dir \
-                   is-inside-work-tree is-shallow-repository no-flags no-revs not path-format= \
+            long: "abbrev-ref? absolute-git-dir all branches? default= exclude? flags \
+                   git-common-dir git-dir git-path= glob? is-bare-repository is-inside-git-dir \
+                   is-inside-work-tree is-shallow-repository no-flags no-revs not path-format? \
                    prefix= quiet remotes? revs-only short? show-cdup show-object-format? \
-                   show-prefix show-ref-format show-toplevel since= symbolic \
-                   symbolic-full-name tags? until= verify",
+                   show-prefix show-ref-format show-toplevel since? symbolic \
+                   symbolic-full-name tags? until? verify",
             ..Grammar::NONE
         },
     ),
@@ -151,7 +158,10 @@ pub(super) fn only_reads(arguments: &[Word]) -> bool {
         .iter()
         .find(|(name, _)| command.known() == Some(name))
         .and_then(|(_, grammar)| all(rest, grammar))
-        .is_some_and(|read| !read.options.iter().any(checks_signatures))
+        .is_some_and(|read| {
+            let mut options = read.options.iter();
+            !options.any(|given| given.value_reads_as_option() || checks_signatures(given))
+        })
 }
 
 /// Whether an option has git show who signed a commit, which runs a program.
@@ -275,8 +285,9 @@ struct OwnFiles {
 impl OwnFiles {
     fn of(around: &Surroundings) -> Self {
         let checkout = resolve_links(&around.checkout);
-        let elsewhere = std::fs::read_to_string(checkout.join(".git"))
+        let elsewhere = files::read_text(&checkout.join(".git"), MOST_POINTER)
             .ok()
+            .flatten()
             .and_then(|text| {
                 let folder = text.strip_prefix("gitdir:")?.trim().to_owned();
                 Some(resolve_links(&checkout.join(folder)))
@@ -288,19 +299,9 @@ impl OwnFiles {
     }
 
     fn holds(&self, file: &Path) -> bool {
-        let named = file
-            .file_name()
-            .is_some_and(|name| name == "config" || name == "config.worktree");
-        let inside = |file: &Path| {
-            file.strip_prefix(&self.checkout).is_ok_and(|rest| {
-                rest.parent().is_some_and(|folder| {
-                    folder
-                        .iter()
-                        .any(|part| part.to_string_lossy().ends_with(".git"))
-                })
-            })
-        };
-        named && (inside(file) || file.parent() == self.elsewhere.as_deref())
+        let steers = |name: &OsStr| GIT_STEERS.iter().any(|steers| name == *steers);
+        let inside = file.strip_prefix(&self.checkout).is_ok_and(steers_git);
+        inside || file.file_name().is_some_and(steers) && file.parent() == self.elsewhere.as_deref()
     }
 }
 
@@ -436,6 +437,21 @@ fn settings(text: &str) -> Option<Vec<Setting>> {
         });
     }
     Some(settings)
+}
+
+/// Each option that takes the next word for its value, with its subcommand.
+#[cfg(test)]
+pub(super) fn with_a_word_of_their_own() -> Vec<(&'static str, String)> {
+    let options = |grammar: &Grammar| {
+        let letters = grammar.valued.chars().map(|letter| format!("-{letter}"));
+        let long = grammar.long.split_whitespace();
+        let long = long.filter_map(|name| Some(format!("--{}", name.strip_suffix('=')?)));
+        letters.chain(long).collect::<Vec<_>>()
+    };
+    let commands = COMMANDS.iter();
+    commands
+        .flat_map(|(name, grammar)| options(grammar).into_iter().map(move |it| (*name, it)))
+        .collect()
 }
 
 /// The subcommands on the read-only list.

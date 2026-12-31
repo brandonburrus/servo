@@ -189,8 +189,8 @@ impl Plugin for FullPlugin {
         registry.hook_session_start(Arc::new(HookOne));
         registry.frontend(Arc::new(FrontendOne));
         registry.slash_command(Arc::new(SlashOne));
-        registry.secret_store(Arc::new(StoreOne));
-        registry.redactor(Arc::new(RedactorOne));
+        registry.service::<dyn servo_agent_sdk::SecretStore>(Arc::new(StoreOne));
+        registry.service::<dyn servo_agent_sdk::Redactor>(Arc::new(RedactorOne));
         registry.provider(Arc::new(ProviderFactoryOne));
         registry.executor(Arc::new(ExecutorFactoryOne));
         registry.context_policy(Arc::new(PolicyOne));

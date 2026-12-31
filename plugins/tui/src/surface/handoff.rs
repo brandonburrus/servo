@@ -4,6 +4,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use servo_agent_sdk::handoff::{starts_agent, starts_workflow};
 use servo_agent_sdk::{
     Completion, CreateOpts, EndReason, Error, FrontendServices as _, HelpEntry, Input, ModelOffers,
     PickItem, ReasoningEffort, Result, SessionHandle, Warning, joined,
@@ -15,7 +16,7 @@ use crate::app::modal::Shown;
 use crate::commands;
 use crate::frontend::attaching::read_named;
 use crate::frontend::route;
-use crate::handoff::{Choices, From, Screen, Target, keyed_in, start_agent, start_workflow};
+use crate::handoff::{Choices, From, Screen, Target, keyed_in};
 use crate::input::Draft;
 use crate::leaving::Going;
 use crate::seen;
@@ -133,7 +134,8 @@ impl Shared {
                         .await
                 }
                 Target::Agent { name, effort } => {
-                    let line = start_agent(&name, effort.as_deref(), &draft.words());
+                    let line = starts_agent(&name, effort.as_deref(), &draft.words());
+                    let line = format!("/{} {line}", commands::AGENTS);
                     self.starts_an_agent(session, line, &draft).await
                 }
                 Target::Workflow { name, inputs } => {
@@ -236,7 +238,7 @@ impl Shared {
                 }
             }
         };
-        let args = start_workflow(name, &input, &draft.words());
+        let args = starts_workflow(name, &input, &draft.words());
         command.run(&args, self, Arc::clone(session)).await?;
         Ok(Sent::Done)
     }

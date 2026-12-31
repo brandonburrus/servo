@@ -75,6 +75,7 @@ use crate::whole::{DRAWING, Whole};
 
 mod handoff;
 mod page;
+mod stopping;
 
 /// The terminal a surface draws on.
 ///
@@ -345,6 +346,8 @@ pub(crate) struct Shared {
     /// The reply a command floated a box for, held until the command has returned.
     parked: Mutex<Option<BoxFuture<'static, Result<String>>>>,
     frames: Mutex<Frames>,
+    /// Told when the process is to stop, which it does once the terminal was given back.
+    stop_asked: Notify,
     /// Whether the person is at the terminal, by all that it has reported.
     presence: Mutex<Presence>,
     /// What the terminal was sent to tell the person something.
@@ -396,6 +399,7 @@ impl Shared {
             submitted: Submitted::default(),
             parked: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
+            stop_asked: Notify::new(),
             presence: Mutex::new(Presence::new(Instant::now())),
             #[cfg(test)]
             told: Mutex::new(Vec::new()),
@@ -428,9 +432,8 @@ impl Shared {
     /// The editor is told apart from the other failures by what the person can do
     /// about it: there is none to run, which is the one with a hint.
     ///
-    /// The loop awaits this, so nothing polls keys meanwhile, but the stream is kept
-    /// and its reader could in principle compete with the editor for stdin. The
-    /// end-to-end editors never read stdin, so no test covers that: open the line
+    /// Nothing here reads the terminal meanwhile, or the editor would lose keys to it. The
+    /// end-to-end editors never read what is typed: open the line, and a note of `/memory`,
     /// with `EDITOR=vi` by hand after changing this path.
     pub(crate) async fn edit(&self, draft: &str) -> std::result::Result<Edited, (String, String)> {
         self.with_editor(
@@ -481,6 +484,7 @@ impl Shared {
         work: impl Future<Output = T>,
     ) -> std::result::Result<T, String> {
         self.hear_page().await;
+        let paused = self.keys_wait().await;
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -491,6 +495,7 @@ impl Shared {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .resume();
+        drop(paused);
         self.presence().edited(Instant::now());
         // What the surface drew is not what the terminal shows now, so the next
         // frame is drawn in full rather than as the difference from one that left.
@@ -646,6 +651,9 @@ impl Shared {
         let answered = poll_fn(|cx| pin!(self.keys().answer()).poll(cx));
         let _ = tokio::time::timeout(REPLY, answered).await;
         self.hear_page().await;
+        // What is typed from here on is for the shell.
+        let paused = self.keys_wait().await;
+        self.keys().leave_to(paused);
         self.screen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -655,6 +663,13 @@ impl Shared {
             .lock()
             .expect("the record is not poisoned")
             .push(String::new());
+    }
+
+    /// Have nothing here read the terminal until what this answers is dropped.
+    async fn keys_wait(&self) -> Option<crate::reader::Paused> {
+        let paused = self.keys().pause();
+        let paused = tokio::time::timeout(REPLY, paused).await;
+        paused.ok().flatten()
     }
 
     /// Wait for what the terminal was asked of its page, though not for long.
@@ -832,7 +847,8 @@ impl Shared {
             let event = pin!(keys.next()).poll(cx);
             // Looked at once before it is waited for, which is what tells a key that was
             // there from one still to be typed.
-            if event.is_pending() && !std::mem::replace(&mut waited, true) {
+            if event.is_pending() && !waited && keys.is_through() {
+                waited = true;
                 self.app().caught_up();
             }
             self.ask_page(&mut keys);
@@ -1212,7 +1228,6 @@ impl Shared {
             }
             Shown::Models {
                 screen: Box::new(screen),
-                typing: app.released,
                 heard,
             }
         };
@@ -1302,7 +1317,6 @@ impl Shared {
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Keybinds {
             editor: Box::new(editor),
-            typing: self.app().released,
             heard,
         };
         if self.wait_at(shown, closed).await.is_ok() {
@@ -1317,7 +1331,6 @@ impl Shared {
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Help {
             screen: Box::new(crate::help::Screen::new(self.slash_docs(), &clean)),
-            typing: self.app().released,
             heard,
         };
         if self.wait_at(shown, closed).await.is_ok() {
@@ -1513,7 +1526,6 @@ impl FrontendServices for Shared {
             }
             Shown::Inputs {
                 fill: Box::new(fill),
-                typing: app.released,
                 heard,
             }
         };

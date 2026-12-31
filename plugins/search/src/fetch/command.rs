@@ -141,6 +141,12 @@ impl Command for Fetch {
         true
     }
 
+    /// It refuses by itself when a run has no network, so that its help and what it kept still
+    /// work there.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let cancel = invocation.cancel.clone();
         let ended = tokio::select! {

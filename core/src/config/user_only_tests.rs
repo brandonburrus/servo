@@ -140,7 +140,7 @@ fn the_environment_and_the_command_line_still_outrank_the_user_file() {
     assert_eq!(read(&from_env).tui().theme.name(), "ansi");
     let loaded = read(&from_command_line);
     assert_eq!(loaded.tui().theme.name(), "dark");
-    assert_eq!(loaded.tui().bash_verbosity, CommandLevel::Output);
+    assert_eq!(loaded.tui().shown.commands, CommandLevel::Output);
     assert_eq!(loaded.sandbox_setup().plugins["hello"]["mine"], 3);
 }
 

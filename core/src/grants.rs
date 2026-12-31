@@ -12,12 +12,16 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{AgentProgram, GRANTS_FILE, ProgramPlace, lock_beside};
 
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, atomic_write, lock_exclusive};
 
 /// The format this build writes.
 pub(crate) const GRANTS_VERSION: u64 = 1;
+
+/// The most bytes read of the file.
+const MOST_GRANTS: u64 = 16 * 1024 * 1024;
 
 /// The ports that jobs of a project may listen on.
 const LISTEN: &str = "listen";
@@ -236,15 +240,15 @@ impl GrantsStore {
                 lock_path.display()
             )
         })?;
-        let mut document = match fs::read(&self.path) {
-            Ok(bytes) if bytes.is_empty() => json!({}),
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+        let mut document = match files::read(&self.path, MOST_GRANTS) {
+            Ok(None) => json!({}),
+            Ok(Some(bytes)) if bytes.is_empty() => json!({}),
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(|error| {
                 format!(
                     "{} is not valid JSON: {error}; fix or remove it, then try again",
                     self.path.display()
                 )
             })?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => json!({}),
             Err(error) => {
                 return Err(format!("could not read {}: {error}", self.path.display()));
             }
@@ -318,9 +322,10 @@ fn root_key(root: &Path) -> String {
 }
 
 fn read(path: &Path) -> Result<Value, String> {
-    match fs::read(path) {
-        Ok(bytes) if bytes.is_empty() => Ok(json!({})),
-        Ok(bytes) => {
+    match files::read(path, MOST_GRANTS) {
+        Ok(None) => Ok(json!({})),
+        Ok(Some(bytes)) if bytes.is_empty() => Ok(json!({})),
+        Ok(Some(bytes)) => {
             let value: Value = serde_json::from_slice(&bytes)
                 .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))?;
             if let Some(version) = value.get("version")
@@ -333,7 +338,6 @@ fn read(path: &Path) -> Result<Value, String> {
             }
             Ok(value)
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(json!({})),
         Err(error) => Err(format!("could not read {}: {error}", path.display())),
     }
 }

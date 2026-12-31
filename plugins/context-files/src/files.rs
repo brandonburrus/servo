@@ -169,8 +169,7 @@ fn decode(mut bytes: Vec<u8>, truncated: bool) -> Option<String> {
 ///
 /// A cut prefix ends on a line boundary, so a rule's body never ends in half a
 /// line. `None` when the file is missing, not a file, or not text.
-pub(crate) fn read_prefix(path: &Path, max: usize) -> Option<(String, u64, u64)> {
-    let mut file = File::open(path).ok()?;
+pub(crate) fn read_prefix(mut file: File, max: usize) -> Option<(String, u64, u64)> {
     let meta = file.metadata().ok()?;
     if !meta.is_file() {
         return None;
@@ -259,8 +258,7 @@ fn clip(text: &str, limits: Limits) -> Clipped {
 ///
 /// The file is read once in chunks, so memory is the excerpt and one chunk. The
 /// read covers the whole file because the footer names how many lines it has.
-pub(crate) fn excerpt(path: &Path, limits: Limits) -> Option<Excerpt> {
-    let file = File::open(path).ok()?;
+pub(crate) fn excerpt(file: File, limits: Limits) -> Option<Excerpt> {
     let meta = file.metadata().ok()?;
     if !meta.is_file() {
         return None;
@@ -351,16 +349,16 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
-    /// The file at `path`, whose links are followed to `canonical`, unless it has
+    /// `file`, whose path with its links followed is `canonical`, unless it has
     /// nothing to say that was not read before.
     ///
     /// A `CLAUDE.md` that is a symlink to `AGENTS.md` is one file, and two different
     /// files with the same text are one instruction, not two.
-    fn take(&mut self, path: &Path, canonical: PathBuf, limits: Limits) -> Option<Excerpt> {
+    fn take(&mut self, canonical: PathBuf, file: File, limits: Limits) -> Option<Excerpt> {
         if self.has(&canonical) {
             return None;
         }
-        self.add(canonical, excerpt(path, limits)?)
+        self.add(canonical, excerpt(file, limits)?)
     }
 
     /// Whether the file at `canonical` was read.
@@ -452,14 +450,14 @@ pub(crate) fn root_files(
             }
             path = file;
         }
-        let Ok(canonical) = fs::canonicalize(&path) else {
+        let Some(target) = importer.gate.own(vec![path]).pop() else {
             continue;
         };
-        if !contained(root, &canonical) {
+        let Some(file) = importer.gate.open(&target) else {
             continue;
-        }
-        if let Some(excerpt) = read.take(&path, canonical, limits) {
-            let file = Shown::new(root, path, excerpt);
+        };
+        if let Some(excerpt) = read.take(target.real, file, limits) {
+            let file = Shown::new(root, target.path, excerpt);
             found.extend(importer.with_imports(file, read));
         }
     }
@@ -477,7 +475,7 @@ pub(crate) fn user_files(home: &Path, limits: Limits, read: &mut Seen) -> Vec<Sh
         .filter_map(|name| {
             let path = home.join(name);
             let canonical = fs::canonicalize(&path).ok()?;
-            let excerpt = read.take(&path, canonical, limits)?;
+            let excerpt = read.take(canonical, File::open(&path).ok()?, limits)?;
             Some(Shown {
                 label: path.to_string_lossy().into_owned(),
                 path,

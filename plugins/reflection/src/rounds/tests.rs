@@ -3,6 +3,7 @@ use servo_agent_sdk::{EndReason, SessionInfo, Sha256Hex};
 
 use super::*;
 use crate::suggest::Does;
+use crate::testing::at_once;
 use crate::testing::{HOUR, World, settings, typed};
 
 fn nothing(world: &World, times: usize) {
@@ -19,10 +20,10 @@ fn work() -> Vec<servo_agent_sdk::PastPart> {
     vec![typed(1, "do it")]
 }
 
-#[test]
-fn suggestions_are_told_of_once() {
+#[tokio::test]
+async fn suggestions_are_told_of_once() {
     let world = crate::suggest::tests::world("");
-    assert!(!world.reflection.has_news());
+    assert!(!world.reflection.has_news().await);
     let add = |text: &str| {
         let does = Does::Line {
             line: text.to_owned(),
@@ -33,16 +34,15 @@ fn suggestions_are_told_of_once() {
         let one = crate::suggest::new("one", 0, does, &from);
         let project = &world.reflection.project;
         let kept = &world.reflection.kept;
-        kept.change_suggestions(project, |there| there.push(one))
-            .unwrap();
+        at_once(kept.change_suggestions(project, |there| there.push(one))).unwrap();
     };
     add("Use pnpm");
     let off = world.set(settings());
-    assert!(!off.has_news(), "that kind is off");
-    assert!(world.reflection.has_news());
-    assert!(!world.reflection.has_news());
+    assert!(!off.has_news().await, "that kind is off");
+    assert!(world.reflection.has_news().await);
+    assert!(!world.reflection.has_news().await);
     add("Be kind");
-    assert!(world.reflection.has_news());
+    assert!(world.reflection.has_news().await);
 }
 
 #[tokio::test]

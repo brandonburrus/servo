@@ -3,7 +3,8 @@
 //!
 //! The model only says what. Servo does it outside the sandbox, with the owner's login, on a
 //! pull request that they turned auto-merge on for, and after the same looks each time. It
-//! works in every turn. In one that Servo started, the owner's settings say what may be posted.
+//! works in every turn. Only in one that the owner's message began do their settings and limits
+//! not hold.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -39,10 +40,16 @@ impl From<Wait> for NoPush {
 
 impl Track {
     /// Whether the turn that runs is one that Servo started for `number`.
-    fn is_own_turn(&self, number: u64) -> bool {
+    fn is_woken_for(&self, number: u64) -> bool {
+        let woken = self.state().woken_for();
+        woken == Some(number)
+    }
+
+    /// Whether the turn that runs is one that the owner's message began. In every other one,
+    /// whoever started it, their settings and limits hold.
+    fn is_owners_turn(&self) -> bool {
         let state = self.state();
-        let running = state.running.as_ref();
-        running.is_some_and(|run| run.number == number && state.turn.as_ref() == Some(&run.turn))
+        state.owners && state.woken_for().is_none()
     }
 
     /// Which pull request a command is about that does not have to name one.
@@ -58,9 +65,8 @@ impl Track {
                 false => Err(format!("auto-merge is not on for #{number}")),
             };
         }
-        let running = state.running.as_ref();
-        if let Some(running) = running.filter(|run| state.turn.as_ref() == Some(&run.turn)) {
-            return Ok(running.number);
+        if let Some(number) = state.woken_for() {
+            return Ok(number);
         }
         let current = state.kept.branches.last();
         let mut on = followed.values().filter(|one| Some(&one.branch) == current);
@@ -92,7 +98,7 @@ impl Track {
             return Err(format!("#{number} is {} already", pull.state.name()));
         }
         if let Some(why) = &followed.paused
-            && self.is_own_turn(number)
+            && !self.is_owners_turn()
         {
             return Err(format!(
                 "auto-merge is paused for #{number}, and waits for the user: {}",
@@ -106,8 +112,10 @@ impl Track {
     pub(crate) async fn push_now(self: &Arc<Self>, number: Option<u64>, now: bool) -> Done {
         let number = self.which(number)?;
         let (way, followed, pull) = self.at_hand(number).await?;
-        let own = self.is_own_turn(number);
-        if own && let Err(why) = self.has_room(&followed, false) {
+        let own = self.is_woken_for(number);
+        if !self.is_owners_turn()
+            && let Err(why) = self.has_room(&followed, false)
+        {
             self.pause(number, &why);
             return Err(format!(
                 "nothing was pushed, because {why}. The user has to look now"
@@ -204,6 +212,7 @@ impl Track {
         own: bool,
     ) -> Result<(), NoPush> {
         let number = pull.number;
+        let counts = !self.is_owners_turn();
         let asked = self.may_push(followed, pull, new).await?;
         let store = self.store(way).await?;
         // A merge of the base branch and nothing else leaves a yes as it is.
@@ -224,7 +233,7 @@ impl Track {
                     ..yes
                 });
                 one.doubts.extend(new.changes_checks().filter(|_| !clean));
-                one.pushed(&new.tip, new.commits.clone(), own);
+                one.pushed(&new.tip, new.commits.clone(), counts);
             }
             if let Some(pull) = state.pulls.get_mut(&number) {
                 // What GitHub said was about the commit before.
@@ -300,15 +309,16 @@ impl Track {
         let (number, known) = named.ok_or_else(|| self.no_comment(id))?;
         self.which(Some(number))?;
         let (way, followed, _) = self.at_hand(number).await?;
-        let own = self.is_own_turn(number);
-        if own && resolve && !followed.settings.resolve {
+        let own = self.is_woken_for(number);
+        let limited = !self.is_owners_turn();
+        if limited && resolve && !followed.settings.resolve {
             return Err(
                 "the user turned resolving off for turns that Servo starts. Leave it open: they \
                  see to it"
                     .to_owned(),
             );
         }
-        if own && text.is_some() && !followed.settings.reply {
+        if limited && text.is_some() && !followed.settings.reply {
             return Err(format!(
                 "the user turned replies off for turns that Servo starts{}",
                 match resolve {
@@ -355,7 +365,7 @@ impl Track {
                 Some(_) => {}
             }
         }
-        let writer = self.writer(&way.repository).await?;
+        let writer = self.writer().await?;
         let refused =
             |refusal: crate::write::Refusal| format!("GitHub refused it: {}", refusal.says);
         if let Some(text) = text {
@@ -484,7 +494,7 @@ impl Track {
             });
         };
         let number = *number;
-        let (way, followed, pull) = self.at_hand(number).await?;
+        let (_, followed, pull) = self.at_hand(number).await?;
         let job = pull
             .failed()
             .find(|check| check.name == name)
@@ -503,7 +513,7 @@ impl Track {
                 quoted(name)
             ));
         }
-        let writer = self.writer(&way.repository).await?;
+        let writer = self.writer().await?;
         let asked = writer.rerun(job).await;
         // GitHub runs one again only when the rest of its workflow is done.
         let waits = matches!(&asked, Err(refusal) if refusal.status == Some(403) && pull.runs());

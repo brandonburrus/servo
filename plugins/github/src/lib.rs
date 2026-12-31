@@ -115,7 +115,7 @@ impl Plugin for GitHub {
         let reader = Reader::new(Arc::clone(&finder), github.clone(), cwd);
         let reader = Arc::new(reader);
         registry.slash_command_with(slash(cwd, Some(Arc::clone(&reader))), options());
-        registry.github_reader(reader);
+        registry.service::<dyn GitHubReader>(reader);
         registry.name_source(Arc::new(References::new(
             finder,
             github,

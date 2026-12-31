@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use servo_agent_sdk::{ChildSpec, Registry, SessionId, SessionRef, Spawned, SpendingSession};
+use servo_agent_sdk::{ChildSpec, SessionId, SessionRef, Spawned, SpendingSession};
 
 use super::*;
 
@@ -44,32 +44,24 @@ impl SpendingSource for Source {
     }
 }
 
-fn sources(all: impl IntoIterator<Item = Source>) -> Vec<RegisteredSpendingSource> {
-    let mut registry = Registry::new("test");
-    for source in all {
-        registry.spending_source(Arc::new(source));
-    }
-    registry.into_contributions().spending_sources().to_vec()
-}
-
-fn named(id: &'static str) -> Source {
-    Source { id, broken: false }
+fn named(id: &'static str) -> Option<Arc<dyn SpendingSource>> {
+    Some(Arc::new(Source { id, broken: false }))
 }
 
 #[tokio::test]
-async fn the_first_source_is_asked_until_a_reload_brings_others() {
-    let cell = SpendingSources::new(&sources([named("logs"), named("other")]));
+async fn the_source_is_asked_until_a_reload_brings_another() {
+    let cell = SpendingSources::new(named("logs"));
     let shared = cell.clone();
     let report = shared.report(&Nobody).await.unwrap().expect("a report");
     assert_eq!(report.sessions[0].label, "logs");
     assert_eq!(report.sessions[0].id, Nobody.id());
     assert_eq!(format!("{cell:?}"), r#"SpendingSources(Some("logs"))"#);
 
-    cell.set(&sources([named("other")]));
+    cell.set(named("other"));
     let report = shared.report(&Nobody).await.unwrap().expect("a report");
     assert_eq!(report.sessions[0].label, "other");
 
-    cell.set(&[]);
+    cell.set(None);
     assert_eq!(shared.report(&Nobody).await.unwrap(), None);
 }
 
@@ -79,7 +71,7 @@ async fn a_source_that_panics_is_an_error_and_not_the_end_of_the_session() {
         id: "logs",
         broken: true,
     };
-    let cell = SpendingSources::new(&sources([broken]));
+    let cell = SpendingSources::new(Some(Arc::new(broken)));
     let error = cell.report(&Nobody).await.unwrap_err();
     assert!(error.to_string().contains("keeps count failed"), "{error}");
 }

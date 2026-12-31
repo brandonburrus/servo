@@ -227,7 +227,8 @@ A step that fails [waits for a repair](#when-a-step-fails), unless `retry` says 
 ### What a command gives
 
 - **`lines` is what it printed to standard output**, one entry for each line that is not empty, so a later step can say `for each: file in Changed.lines`. When a step uses
-  `lines` and there are more than a list can hold, the command has failed, because a list that was cut would look complete.
+  `lines` and there are more than a list can hold, the command has failed, because a list that was cut would look complete. A `next` script
+  of the group around it is given the command without its `lines` then.
 - **With `outputs` it prints one JSON object** with a value for each, and nothing else to standard output. Anything else fails the step.
 
 ### One agent for every round
@@ -348,7 +349,7 @@ each value whether any of it came from a step, also through the inputs of a sub-
   delimiters with a random token, and its place names it.
 - **In a command**, each value is one argument that Servo quotes, and a list is one for each entry. `{{...}}`
   can only be an argument of a simple command. The check refuses it inside quotes, as the name of the command, in `[[ ]]`, arithmetic, and here-documents, as code for
-  a shell, `eval`, or an interpreter's `-c`, and anywhere in `setup` or `next`. There a result could run as code. A text or a list entry that begins with `-`
+  a shell, `eval`, or an interpreter's `-c`, in the name of a file behind `<` or `>`, and anywhere in `setup` or `next`. For `awk`, `sed`, and `jq` it knows which options take a value, so it refuses one where their program stands, also behind options. There a result could run as code. A text or a list entry that begins with `-`
   fails the step, because the command would read it as an option.
 
 **Files:**
@@ -394,7 +395,8 @@ It answers on standard output with one of these:
 
 - **It can only start steps that the group has.** Tasks, models, and permissions stay in the Markdown.
 - **It keeps nothing between calls**, so a restart loses nothing and a corrected script takes over at the next one.
-- **A step that fails does not hold up the group.** The script finds it under `failed` and decides what follows. One
+- **A step that fails does not hold up the group.** The script finds it under `failed` and decides what follows. A command that exits with
+  anything but `0` is one, as everywhere, unless a step or condition reads its `passed`. One
   experiment in a hundred that crashes needs nobody, so the coordinator is not told of each one. `redo`, `finish`, and `skip` are refused for a step of the group,
   and an `agent send` no longer changes how it ended.
 - **A step of the group can be a group or a sub-workflow itself.** When anything in it fails, the whole step has failed and its other work is stopped, so the script
@@ -774,10 +776,14 @@ a loop runs out; or when a `next` script goes wrong.
 - **The coordinator is told**, in the two parts that an [agent's result](subagents.md#results) has: what Servo knows, then the words
   of the step or its output as data. For a step that did not hand back its results, Servo says what its last `workflow finish` was refused for,
   or that there was none, and its last message says why it gave up. Failures that are ready together arrive together.
+- **It is told once of each failure.** A group whose script fails again after a `redo` is told of again, and a restart tells of none twice.
 - **It can look into what went wrong**: `workflow show <step>` prints the inputs, the task, and what a command or script printed, and `agent
   transcript` everything that the agent did.
 - **It can repair the run in four ways**: `redo`, `finish` with the results given by hand, `skip`, or `stop`. It can also change the workflow first, or
-  continue the step's own session with `agent send`, and the step has finished if a `workflow finish` then succeeds.
+  continue the step's own session with `agent send`, and the step has finished if a `workflow finish` then succeeds. Only the agent that a step
+  was started with last speaks for it: one that was cut off, and whose step started again with another, changes nothing any more.
+- **A step that was skipped by hand** counts as one that `or skip` dropped: it was started and gave nothing.
+- **A failed entry needs no repair** once `stop when` has ended its step.
 - **A group is repaired as a whole, and keeps what it has:**
 
   | Group | `redo` | `finish` |
@@ -800,7 +806,7 @@ coordinator edits it as any file, and nothing happens until `workflow change`. `
 - **It applies to steps that have not started.** A finished step is final. A running one keeps what it was told. In a loop it applies
   from the next round, and in a dynamic group from the next call.
 - **A step that has started or finished cannot be removed or renamed.** A new one cannot stand before one that has started, unless a round of a loop still follows.
-- **A workflow that this one `uses` stays as it was** when the run started.
+- **A workflow that this one `uses` stays as it was** when the run started. One that the change adds to `uses` is copied from where it is now.
 - **Raising or removing one of the `limits` asks the owner**, and is refused when nobody is there. Lowering them does not.
 - **The run's own steps cannot reach the folder**, because each has a temporary folder of its own.
 
@@ -956,7 +962,7 @@ Servo keeps a run as one graph, which `workflow show --json` prints. It is for r
 | Spending | The workflow's `limits` over all of its steps and their helpers together, then the session's [budget](subagents.md#budgets), which holds in any case |
 | `time` | The time in which the run is `preparing` or `running`, without what it waits for the owner |
 | A `run` command | 30 minutes without a `time limit` |
-| Files that steps hand on | 1 GiB for a run |
+| Files that steps hand on | 1 GiB for a run. What a later `workflow finish` of the same step replaced, or was refused, does not count |
 
 At one of its `limits` a run starts nothing more, its steps are stopped at once and are `interrupted`, and it is `limited`. `workflow resume` goes on once the limit is
 raised.
@@ -987,6 +993,9 @@ trust, since the session wrote it, and everything it runs is held to the same ru
   `plugin.event`. That an agent is a step of a run is part of its session, which raises the version of the log.
 - **The state decides what a run does next**, and the log is a record. Servo writes that a step is about to start before it starts it, and the agent carries which step
   it is. So a crash in between neither loses a step nor starts it twice.
+- **A start that was cut off** before its run began leaves no record. It is no run, and the next start removes its folder.
+- **A record that cannot be read**, such as one that another version wrote, is said by `workflow list` and `workflow resume`. `workflow show` and
+  `workflow save` go by the newest run that can be read.
 - **After a restart** a run is `interrupted`, and so are its agents. The coordinator is told at the owner's next turn, and nothing goes on by
   itself. `workflow resume` runs again the steps that were cut off, in the worktree that they had, and tells them
   that earlier work may be there. Finished steps stay finished. `next` is called once, in case the crash was during a call.
@@ -1021,7 +1030,7 @@ The owner approved these additions. These are built:
 | `ChildSpec` with `step`, `job`, and `assignment` | An agent that answers to a plugin. `Assigner` takes what it hands back and hears of its end |
 | `SessionOps::run_line`, `PluginLine` | A command that no model ran, under the session's rules, hooks, and sandbox |
 | `PluginLine::with_file`, `LineFile` | A command whose output goes into a file of the plugin, byte for byte. Workflows copy files with it |
-| `SessionOps::start_worktree`, `end_worktree`, `ChildSpec::shared_worktree`, `PluginLine::with_worktree` | A worktree that a run owns, for its agents and commands |
+| `SessionOps::start_worktree`, `end_worktree`, `AgentWorkspace::Shared`, `PluginLine::with_worktree` | A worktree that a run owns, for its agents and commands |
 | `ChildHandle::assign` | An agent that has ended goes on for another step |
 | `Assigner::attachments` | The images that go with a child's task |
 | `SessionOps::allow_start`, `StartRequest` | The question at a start |

@@ -9,7 +9,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::Attended;
-use super::command::Refused;
+use super::command::{Fell, Refused};
 use super::permission::Chosen;
 use crate::app::App;
 use crate::cut_off::CutOff;
@@ -117,10 +117,10 @@ impl Attended<'_> {
                     let back = app.machine.as_ref();
                     back.map(|machine| machine.comes_back(&self.session.id()))
                 };
-                self.fell = Some(Refused {
+                self.fell = Some(Fell::now(Refused {
                     problem: error.to_string(),
                     hint: crate::error_hint::hint(&error, &back.unwrap_or_default()),
-                });
+                }));
                 return false;
             }
         }
@@ -146,7 +146,9 @@ impl Attended<'_> {
             if !app.hurries(key) {
                 return false;
             }
-            let lost = app.cut_off.as_mut();
+            // What it comes to would be put up over a command that is still at work. The loop
+            // tries by itself once that has ended.
+            let lost = app.cut_off.as_mut().filter(|_| self.running.is_none());
             lost.is_some_and(|lost| lost.hurries(Instant::now().into_std()))
         };
         self.dirty = true;

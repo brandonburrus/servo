@@ -142,7 +142,7 @@ impl Snapshot {
         });
         let joined = self.joined(blocks, shown.as_ref());
         let joins = joined.is_some();
-        let layout = joined.unwrap_or_else(|| units(blocks.before(seam), self.settings.transcript));
+        let layout = joined.unwrap_or_else(|| units(blocks.until(seam), self.settings.transcript));
         let count = layout.len() - usize::from(joins);
         let start = if joins { layout[count].start() } else { seam };
         self.settings = self.settings.clone().joined(seam, start);
@@ -176,7 +176,7 @@ impl Snapshot {
     /// `shown` of it.
     fn joined(&self, blocks: BlocksRef<'_>, shown: Option<&Thawed>) -> Option<Vec<Unit>> {
         let first = self.keys.first()?;
-        let layout = units(blocks.before(first.unit.end()), self.settings.transcript);
+        let layout = units(blocks.until(first.unit.end()), self.settings.transcript);
         let last = layout.last()?;
         let whole = last.start() <= first.unit.start() && last.end() == first.unit.end();
         let same = shown.is_none_or(|(rows, coloured)| {

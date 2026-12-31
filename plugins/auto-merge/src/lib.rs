@@ -37,14 +37,13 @@ use servo_agent_sdk::{
 pub use settings::ID;
 
 use track::{Around, Hub};
-use write::Programs;
 
 /// The plugin handle for the composition root.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
     // Looked up once, so that no command of a session can change which ones are used.
     Arc::new(AutoMerge {
-        hub: Arc::new(Hub::new(Programs::look_up())),
+        hub: Arc::new(Hub::default()),
     })
 }
 
@@ -67,7 +66,7 @@ impl Plugin for AutoMerge {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let read = settings::Config::read(config)?;
         let host = config.host();
-        self.hub.set_up(read, host.github());
+        self.hub.set_up(read, host.service());
         let around = Around {
             trusted: host.project_trusted(),
             claims: host.servo_home().map(|home| home.join("auto-merge")),
@@ -84,7 +83,7 @@ impl Plugin for AutoMerge {
             hub: Arc::clone(&self.hub),
             around: around.clone(),
         }));
-        registry.auto_merge(Arc::new(app::App {
+        registry.service::<dyn servo_agent_sdk::AutoMerge>(Arc::new(app::App {
             hub: Arc::clone(&self.hub),
             around: around.clone(),
         }));

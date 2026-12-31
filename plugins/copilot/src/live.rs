@@ -26,7 +26,7 @@ use servo_agent_sdk::{CancellationToken, Error, Result};
 
 use crate::body::{Body, File, Mark, TIERS, Turn};
 use crate::decode::{End, Reply, Step};
-use crate::runtime::{Runtime, gone, within};
+use crate::runtime::{Runtime, gone};
 
 /// How many conversations are kept for a next request. One that is dropped costs its
 /// next request the prompt cache and the model's own notes, and nothing else.
@@ -86,11 +86,9 @@ impl Lives {
     fn keep(&self, live: Live) -> Option<Live> {
         let mut lives = self.lock();
         lives.push(live);
-        (lives.len() > MAX_LIVE).then(|| {
-            // One that waits for a command's result is in the middle of a turn.
-            let at = lives.iter().position(|live| live.open.is_empty());
-            lives.remove(at.unwrap_or(0))
-        })
+        // Also one that waits for a command's result: when a request began a new conversation
+        // in the middle of a turn, that result never comes.
+        (lives.len() > MAX_LIVE).then(|| lives.remove(0))
     }
 
     #[cfg(test)]
@@ -205,7 +203,7 @@ impl Going {
     /// Start a conversation with the history of `body`, and send its last words.
     async fn begin(runtime: Arc<Runtime>, body: &Body) -> Result<Self> {
         let made = runtime.client.create_session(setup(body, &runtime)?);
-        let session = within("session.create", made).await?;
+        let session = runtime.answers("session.create", made).await?;
         let going = Self {
             live: Some(Live {
                 events: session.subscribe(),
@@ -255,7 +253,9 @@ impl Going {
             if let Turn::User { text, files } = turn {
                 let mut message = MessageOptions::new(text).with_mode(DeliveryMode::Immediate);
                 message.attachments = (!files.is_empty()).then(|| attachments(files));
-                within("session.send", live.session.send(message)).await?;
+                self.runtime
+                    .answers("session.send", live.session.send(message))
+                    .await?;
             }
         }
         for turn in turns {
@@ -274,7 +274,9 @@ impl Going {
                         let tools = live.session.rpc();
                         let tools = tools.tools();
                         let answered = tools.handle_pending_tool_call(answer(request, &result)?);
-                        within("session.tools.handlePendingToolCall", answered).await?;
+                        self.runtime
+                            .answers("session.tools.handlePendingToolCall", answered)
+                            .await?;
                     }
                     None => {
                         live.answers.insert(call_id.clone(), result);
@@ -504,9 +506,12 @@ impl Reading {
                     match event {
                         Ok(Ok(event)) => self.read(&event),
                         Ok(Err(_)) => Step::Failed(gone()),
-                        Err(_) => Step::Failed(Error::Timeout(
-                            "the copilot program said nothing for 15 minutes".to_owned(),
-                        )),
+                        Err(_) => {
+                            self.going.runtime.gave_no_answer();
+                            Step::Failed(Error::Timeout(
+                                "the copilot program said nothing for 15 minutes".to_owned(),
+                            ))
+                        }
                     }
                 }
             };

@@ -411,6 +411,33 @@ export interface Answers {
   trust?: TrustAnswer | null;
 }
 
+/**
+ * What an endpoint's error body says went wrong, as far as it says.
+ *
+ * Every field is optional because endpoints disagree on which they send. The
+ * endpoint's strings are kept as the endpoint wrote them, so a rule that keys on one
+ * (`insufficient_quota`, `context_length_exceeded`) matches the endpoint's own
+ * spelling rather than a servo-defined enum that would go stale.
+ *
+ * Non-exhaustive so a later field does not break a plugin that builds one.
+ */
+export interface ApiError {
+  /** The error's `code`. */
+  code?: string | null;
+  /**
+   * The kind of failure this is, in the words the log uses for every API.
+   *
+   * The provider states it, because only the provider can read its API's own
+   * codes. Without it the log records `quota` or `context_length` where the
+   * strings above say so, and `http_status` otherwise.
+   */
+  error_kind?: ErrorKind | null;
+  /** The error's `type`. */
+  kind?: string | null;
+  /** The request parameter the error blames, when it names one. */
+  param?: string | null;
+}
+
 /** Which app it is. */
 export interface App {
   name: string;
@@ -514,7 +541,7 @@ export interface ArchiveSession {
  */
 export interface Aside {
   aside_id: number;
-  error?: string | null;
+  error?: ErrorEnvelope | null;
   text?: string | null;
   title: string;
 }
@@ -2556,12 +2583,18 @@ export type ErrorCode =
  * than failing the log.
  */
 export interface ErrorEnvelope {
+  /** What the provider said of its refusal, beside the message. */
+  api_error?: ApiError | null;
   /** Stable classification. */
   code: ErrorCode;
   /** What the person can do about it, when the error knows. */
   hint?: string | null;
   /** Human-readable explanation, already safe to record. */
   message: string;
+  /** The plugin that failed, for a failure of one. */
+  plugin?: FailedPlugin | null;
+  /** The earliest time worth another try, when the provider named one. */
+  retry_after_ms?: number | null;
   /** Whether retrying the same operation could help. */
   retryable: boolean;
   /** HTTP status, for a provider refusal. */
@@ -2680,7 +2713,7 @@ export interface EventSessionResumed {
   /**
    * The event-log schema version that wrote this record. A resumed run's
    * `--json` stream starts here, so it is the stream's schema version too.
-   * A record written before this field existed reads as schema 1.
+   * A record written before this field existed reads as the current schema.
    */
   schema_version?: number;
   servo_version: string;
@@ -3967,6 +4000,13 @@ export interface ExportSession {
   out?: string | null;
   /** Whether Markdown has what the model thought. The log always has it. */
   thinking?: boolean;
+}
+
+/** Which plugin an `ErrorEnvelope` is of, and where it failed. */
+export interface FailedPlugin {
+  id: string;
+  /** The point or command, when known. */
+  point?: string | null;
 }
 
 /** What to do about the failure that `Block::text` has. */

@@ -2398,3 +2398,22 @@ async fn leaving_while_one_is_opened_lets_go_of_it() {
     assert_eq!(desk.ends().await.expect("it leaves"), 0);
     assert_eq!(host.left().len() + host.closed().len(), 1);
 }
+
+/// The terminal's own end is the first signal, and only one after it says not to wait.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_signal_of_a_terminal_that_went_is_not_somebody_who_will_not_wait() {
+    let hangs_up = || async {
+        let sent = tokio::process::Command::new("kill")
+            .args(["-HUP", &std::process::id().to_string()])
+            .status();
+        assert!(sent.await.expect("kill runs").success());
+    };
+    let short = Duration::from_millis(50);
+    let mut again = Again::install(true);
+    hangs_up().await;
+    assert!(tokio::time::timeout(short, again.heard()).await.is_err());
+    hangs_up().await;
+    let heard = tokio::time::timeout(Duration::from_secs(5), again.heard());
+    assert!(heard.await.is_ok());
+}

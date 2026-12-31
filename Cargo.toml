@@ -135,7 +135,7 @@ boon = "0.6"
 # The terminal frontend's own crates. `crossterm` is the terminal, `ratatui` is
 # the drawing, and the two are versioned together: `ratatui`'s backend and the
 # event reader must be the same `crossterm` or a resize arrives twice.
-crossterm = { version = "0.29", default-features = false, features = ["events", "event-stream"] }
+crossterm = { version = "0.29", default-features = false, features = ["events"] }
 # The microphone on macOS, for voice input. Linux does not build it.
 cpal = { version = "0.18", default-features = false }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }

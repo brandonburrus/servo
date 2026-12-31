@@ -1,16 +1,16 @@
 //! A project's repository on GitHub, with the owner's login.
 //!
 //! One plugin knows how to ask GitHub and contributes a [`GitHubReader`]; the others reach
-//! it through [`GitHubHandle`]. It reads, and only the repository of the project. Where
+//! it through [`ServiceHandle`](crate::ServiceHandle). It reads, and only the repository of the project. Where
 //! Servo's own sign-in can change that repository, the reader has a [`GitHubWriter`] too.
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::{OpenPage, SecretValue};
+use crate::{OpenPage, SecretValue, SessionRef};
 
 /// One repository of a GitHub host.
 ///
@@ -78,6 +78,8 @@ pub enum GitHubProblem {
     RateLimit,
     /// The program that has the login is not there.
     NotInstalled,
+    /// The program that has the login can't be trusted with it, for this reason.
+    NotTrusted(String),
     /// There is no login for this host.
     NotSignedIn(String),
     /// Nothing came back.
@@ -103,6 +105,7 @@ impl fmt::Display for GitHubProblem {
             Self::NoSuch => f.write_str("no such issue or PR, or no access to this repository"),
             Self::RateLimit => f.write_str("GitHub rate limit reached"),
             Self::NotInstalled => f.write_str("gh is not installed"),
+            Self::NotTrusted(why) => f.write_str(why),
             Self::NotSignedIn(host) if host == "github.com" => {
                 f.write_str("not signed in to GitHub: run /github")
             }
@@ -138,6 +141,13 @@ pub trait GitHubReader: Send + Sync + 'static {
     /// and a number as `$number` when there is one. Anything but a query is refused.
     async fn query(&self, query: &str, number: Option<u64>) -> Result<Value, GitHubProblem>;
 
+    /// The branches that `session` or an agent of it left a commit or a push on, or opened a
+    /// pull request for, the last one last. Also those of a worktree that a command only named.
+    fn worked_on(&self, session: &dyn SessionRef) -> Vec<String> {
+        let _ = session;
+        Vec::new()
+    }
+
     /// The end of the log of the Actions job `job`, at most `most` bytes of it.
     async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem>;
 
@@ -150,7 +160,11 @@ pub trait GitHubReader: Send + Sync + 'static {
     /// What changes the repository with the login that also reads it: Servo's own sign-in where
     /// it reaches, and else the one of `gh`.
     ///
-    /// Only for what the owner does themselves at an app. Its password is not given out.
+    /// Only for what the owner asked for. The password of `gh` is not given out.
+    ///
+    /// # Errors
+    ///
+    /// There is no such login, or no `gh` to use it with.
     async fn owners_writer(&self) -> Result<Arc<dyn GitHubWriter>, GitHubProblem> {
         self.writer().await?.ok_or(GitHubProblem::NoSuch)
     }
@@ -237,54 +251,7 @@ pub trait GitHubWriter: Send + Sync + 'static {
     async fn password(&self) -> Result<SecretValue, GitHubProblem>;
 }
 
-/// A plugin's way to the build's [`GitHubReader`] after it has registered.
-///
-/// It is filled once every plugin has registered, and is empty when none contributed one. A
-/// reload builds a fresh one.
-#[derive(Clone, Default)]
-pub struct GitHubHandle {
-    cell: Arc<OnceLock<Option<Arc<dyn GitHubReader>>>>,
-}
-
-impl GitHubHandle {
-    /// A handle that already has `reader` behind it.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn of(reader: Arc<dyn GitHubReader>) -> Self {
-        let handle = Self::default();
-        handle.provide(Some(reader));
-        handle
-    }
-
-    /// What asks GitHub, when an enabled plugin does.
-    #[must_use]
-    pub fn reader(&self) -> Option<Arc<dyn GitHubReader>> {
-        self.cell.get().cloned().flatten()
-    }
-
-    /// Fill it. The host calls this once, after every plugin registered; a second call is
-    /// ignored.
-    #[cfg(any(feature = "host", test))]
-    pub fn provide(&self, reader: Option<Arc<dyn GitHubReader>>) {
-        let _ = self.cell.set(reader);
-    }
-}
-
-impl PartialEq for GitHubHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.cell, &other.cell)
-    }
-}
-
-impl Eq for GitHubHandle {}
-
-impl fmt::Debug for GitHubHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GitHubHandle")
-            .field("provided", &self.reader().is_some())
-            .finish()
-    }
-}
+crate::service::services!(dyn GitHubReader => "a GitHub reader");
 
 #[cfg(test)]
 mod tests {
@@ -312,17 +279,6 @@ mod tests {
                 "{host} {owner}/{name}"
             );
         }
-    }
-
-    #[test]
-    fn a_handle_is_empty_until_the_host_fills_it() {
-        let handle = GitHubHandle::default();
-        assert!(handle.reader().is_none());
-        assert_eq!(format!("{handle:?}"), "GitHubHandle { provided: false }");
-        handle.provide(None);
-        assert!(handle.reader().is_none());
-        assert_eq!(handle, handle.clone());
-        assert_ne!(handle, GitHubHandle::default());
     }
 
     #[test]

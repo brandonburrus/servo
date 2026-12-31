@@ -10,13 +10,98 @@
 //! --no-textconv`, or a guard for filters.
 
 use std::ffi::{OsStr, OsString};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::program::{self, Limits, Missing, Ran};
+
+/// A folder of a repository with files in it, as git's own files describe it. Reading them is
+/// much faster than starting git.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Checkout {
+    /// What this folder has to itself, such as its `HEAD`.
+    pub own: PathBuf,
+    /// Where the repository keeps what its worktrees share. The same as `own` in the main one.
+    pub common: PathBuf,
+    /// The branch that is checked out, or `None` when it is on none.
+    pub branch: Option<String>,
+}
+
+impl Checkout {
+    /// The one that `folder` is in, or `None` when neither it nor a folder above it is one.
+    ///
+    /// # Errors
+    ///
+    /// There is one, and its files cannot be read or say something else than git writes.
+    pub fn around(folder: &Path) -> io::Result<Option<Self>> {
+        for dir in folder.ancestors() {
+            if let Some(found) = Self::at(dir)? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The one whose top folder is `dir`, or `None` when it is not one.
+    ///
+    /// # Errors
+    ///
+    /// As for [`around`](Self::around).
+    pub fn at(dir: &Path) -> io::Result<Option<Self>> {
+        let dot = dir.join(".git");
+        let own = match std::fs::metadata(&dot) {
+            Ok(found) if found.is_dir() => dot,
+            Ok(_) => {
+                // A linked worktree has a file there, which says where the rest is.
+                let says = line_of(&dot)?;
+                let to = says.strip_prefix("gitdir:").ok_or(ErrorKind::InvalidData)?;
+                dir.join(to.trim())
+            }
+            Err(error) if is_missing(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let common = match line_of(&own.join("commondir")) {
+            Ok(shared) => own.join(shared),
+            Err(error) if is_missing(&error) => own.clone(),
+            Err(error) => return Err(error),
+        };
+        let head = line_of(&own.join("HEAD"))?;
+        let branch = head.strip_prefix("ref: refs/heads/");
+        Ok(Some(Self {
+            branch: branch.filter(|name| is_branch(name)).map(str::to_owned),
+            own,
+            common,
+        }))
+    }
+}
+
+fn is_missing(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
+fn line_of(path: &Path) -> io::Result<String> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(text.trim_end_matches(['\n', '\r']).to_owned())
+}
+
+/// Whether `name` can be the name of a branch: no option of git, no way out of a folder, and
+/// nothing that git reads as more than a name.
+#[must_use]
+pub fn is_branch(name: &str) -> bool {
+    let odd = |letter: char| letter.is_control() || " ~^:?*[\\".contains(letter);
+    name.len() <= 255
+        && !name.starts_with('-')
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains(odd)
+        && name
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.'))
+}
 
 /// What every git is told, whatever it does.
 const SETTINGS: [&str; 12] = [

@@ -2,8 +2,8 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use servo_agent_sdk::{
-    ChildHandle, ChildSpec, EventPayload, PermissionAnswer, ProgramDriver, ReasoningEffort,
-    SpendLimits, Transcript, Warning,
+    AgentWorkspace, ChildHandle, ChildSpec, EventPayload, PermissionAnswer, ProgramDriver,
+    ReasoningEffort, SpendLimits, Transcript, Warning,
 };
 
 use super::super::tests::{Top, World, eventually, in_state};
@@ -391,7 +391,7 @@ async fn it_is_told_once_what_it_has_not_committed() {
     let script = "read a; echo done early; read b; echo \"done $b\"; read a";
     let top = top(Some(ProgramPlace::Worktree), script).await;
     *top.world.uncommitted.lock().unwrap() = vec!["draft".to_owned()];
-    let spec = spec().with_worktree(true);
+    let spec = spec().with_workspace(AgentWorkspace::Own);
     let agent = top.model.start_child(spec).await.unwrap();
     let answer = agent.wait().await.unwrap().answer.unwrap();
     assert!(answer.contains("1 file that is not committed"), "{answer}");
@@ -404,7 +404,7 @@ async fn failing_after_its_answer_does_not_lose_the_answer() {
     let script = "read a; echo done early; read b; echo failed badly; read c";
     let top = top(Some(ProgramPlace::Worktree), script).await;
     *top.world.uncommitted.lock().unwrap() = vec!["draft".to_owned()];
-    let spec = spec().with_worktree(true);
+    let spec = spec().with_workspace(AgentWorkspace::Own);
     let agent = top.model.start_child(spec).await.unwrap();
     let outcome = agent.wait().await.unwrap();
     assert_eq!(outcome.info.state, AgentState::Failed);

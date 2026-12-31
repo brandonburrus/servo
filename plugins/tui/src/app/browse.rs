@@ -28,7 +28,6 @@ pub(crate) struct Stood {
 }
 
 /// The keyboard is in the transcript.
-#[derive(Debug)]
 pub(crate) struct Browse {
     /// Where the person was reading, or none when the view followed the newest row.
     back: Option<Mark>,
@@ -37,9 +36,9 @@ pub(crate) struct Browse {
 }
 
 /// A search in the transcript.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Find {
-    pub(crate) text: String,
+    pub(crate) text: Input,
     /// Whether the words are still being written.
     pub(crate) typing: bool,
     pub(crate) words: Words,
@@ -145,7 +144,7 @@ impl App {
         let (blocks, busy) = (self.blocks.all(), self.status.busy());
         let drawn = |at: usize, open: bool| {
             let open = open && self.open.has(Spot::Block(at));
-            !matches!(blocks[at], Block::Turn(_)) && crate::view::draws(blocks, at, open)
+            !matches!(blocks.get(at), Some(Block::Turn(_))) && crate::view::draws(blocks, at, open)
         };
         let mut items = Vec::new();
         for unit in units(blocks, self.transcript) {
@@ -182,8 +181,9 @@ impl App {
             Spot::Block(at) => self.blocks.get(at).is_some_and(expandable),
             Spot::Group(start) => {
                 let blocks = self.blocks.all();
-                let end = (start..blocks.end())
-                    .find(|&at| !groupable(&blocks[at]))
+                let end = blocks
+                    .numbers(start..blocks.end())
+                    .find(|&at| !blocks.get(at).is_some_and(groupable))
                     .unwrap_or(blocks.end());
                 unit_expandable(
                     blocks,
@@ -534,7 +534,7 @@ impl App {
         let Some(find) = self.find() else {
             return;
         };
-        let mut text = find.text.clone();
+        let before = find.text.text().to_owned();
         match key.code {
             KeyCode::Enter if find.at.is_some() => {
                 find.typing = false;
@@ -542,19 +542,11 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Esc => return self.ends_find(),
             _ if keymap.focus(key) == Some(KeyAction::Interrupt) => return self.ends_find(),
-            KeyCode::Char('u') if ctrl => text.clear(),
-            KeyCode::Char('w') if ctrl => {
-                let kept = text.trim_end();
-                let from = kept.rfind(char::is_whitespace).map_or(0, |at| at + 1);
-                text.truncate(from);
-            }
-            KeyCode::Backspace => {
-                text.pop();
-            }
-            KeyCode::Char(ch) if !ctrl && !alt => text.push(ch),
-            _ => return,
+            KeyCode::Char('u') if ctrl => find.text.clear(),
+            KeyCode::Char(_) if alt && keymap.focus(key).is_none() => return,
+            _ => find.text.edit_line(keymap, key),
         }
-        self.looks_for(text);
+        self.looks_for(&before);
     }
 
     /// Put pasted text in the search. Says whether one is being written.
@@ -566,21 +558,22 @@ impl App {
             .chars()
             .map(|ch| if ch.is_control() { ' ' } else { ch })
             .collect();
-        let text = find.text.clone() + &line;
-        self.looks_for(text);
+        let before = find.text.text().to_owned();
+        find.text.insert(&line);
+        self.looks_for(&before);
         true
     }
 
-    fn looks_for(&mut self, text: String) {
-        let words = Words::phrase(&text);
-        let Some(find) = self.find() else {
+    /// Look for what the search says now, which said `before` until this key.
+    fn looks_for(&mut self, before: &str) {
+        let Some(find) = self.find().filter(|find| find.text.text() != before) else {
             return;
         };
+        let words = Words::phrase(find.text.text());
         // What had fewer letters in it is all that can have more.
-        let within = (!find.words.is_empty() && text.starts_with(&find.text))
+        let within = (!find.words.is_empty() && find.text.text().starts_with(before))
             .then(|| std::mem::take(&mut find.hits));
         let same = find.words == words;
-        find.text = text;
         find.words = words;
         self.reads(within);
         if !same {

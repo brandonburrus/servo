@@ -236,6 +236,31 @@ pub fn read_json<T: DeserializeOwned>(path: &Path, most: u64) -> io::Result<Opti
     value.map_err(|error| io::Error::new(ErrorKind::InvalidData, error))
 }
 
+/// Rename the file at `path` to a name beside it that nothing has yet, such as
+/// `state.json.broken`, and give that name. For one that cannot be read, which nobody should
+/// write over.
+///
+/// # Errors
+///
+/// It cannot be renamed, or there are a hundred of them already.
+pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let name = path.file_name().ok_or(ErrorKind::InvalidInput)?;
+    let beside = |number: u32| {
+        let mut beside = name.to_owned();
+        if number > 0 {
+            beside.push(format!(".{number}"));
+        }
+        beside.push(".broken");
+        path.with_file_name(beside)
+    };
+    let free = (0..100)
+        .map(beside)
+        .find(|aside| aside.symlink_metadata().is_err())
+        .ok_or(ErrorKind::AlreadyExists)?;
+    fs::rename(path, &free)?;
+    Ok(free)
+}
+
 /// A file that nobody else holds the lock on. It is let go when this is dropped, and by the
 /// system when the process ends.
 #[derive(Debug)]

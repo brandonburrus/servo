@@ -166,6 +166,10 @@ fn xargs_and_find_are_looked_through() {
             &["find . -type f -exec rm -f {} +", "rm -f ?"],
         ),
         (
+            "find . -ok rm {} + -rf keep ';'",
+            &["find . -ok rm {} + -rf keep ;", "rm ? + -rf keep"],
+        ),
+        (
             "find . -execdir a {} ';' -o -ok b x{} \\; -okdir c \\;",
             &[
                 "a ?",
@@ -306,6 +310,8 @@ fn a_wrapper_whose_command_cannot_be_told_is_unreadable() {
         "find . -exec $X {} \\;",
         "find . -exec {} \\;",
         "find . -exec rm x",
+        "find . -ok rm {} +",
+        "shopt -s lastpipe; true | cd migrations; rm 1.sql",
         "eval $X",
         "eval \"rm $X\"",
         "eval 'rm' *",

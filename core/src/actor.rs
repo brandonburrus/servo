@@ -785,6 +785,18 @@ impl SessionRef for Driven {
         self.hosted.is_offline()
     }
 
+    fn assignment(&self) -> Option<servo_agent_sdk::Assignment> {
+        self.hosted.assignment()
+    }
+
+    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
+        self.hosted.automation()
+    }
+
+    fn plugin_dir(&self, plugin: &str) -> Option<std::path::PathBuf> {
+        self.hosted.plugin_dir(plugin)
+    }
+
     fn read_denied(&self) -> Option<Vec<std::path::PathBuf>> {
         self.hosted.read_denied()
     }
@@ -1110,6 +1122,39 @@ impl SessionOps for Driven {
         request: servo_agent_sdk::ElicitationRequest,
     ) -> servo_agent_sdk::ElicitationOutcome {
         self.hosted.elicit(request).await
+    }
+
+    async fn grant_listen(
+        &self,
+        ports: &[u16],
+        command: &str,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        self.hosted
+            .grant_listen(ports, command, call_id, cancel)
+            .await
+    }
+
+    async fn ask_browser(
+        &self,
+        wants: servo_agent_sdk::GrantRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<servo_agent_sdk::BrowserAllowed> {
+        self.hosted.ask_browser(wants, call_id, cancel).await
+    }
+
+    fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+        self.hosted.tell_owner(news);
+    }
+
+    fn goes_on(&self) -> bool {
+        self.hosted.goes_on()
+    }
+
+    fn stay_open(&self) -> Option<servo_agent_sdk::StayOpen> {
+        self.hosted.stay_open()
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
@@ -1443,7 +1488,9 @@ impl SessionDriver for Driven {
 
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
         reached_itself(&self.hosted.id())?;
-        self.permissions.forget(pattern)
+        let permissions = Arc::clone(&self.permissions);
+        let pattern = pattern.map(str::to_owned);
+        off_the_runtime(move || permissions.forget(pattern.as_deref())).await
     }
 
     async fn resolve_grant(&self, grant_id: &GrantId, decision: GrantDecision) -> Result<()> {
@@ -3667,11 +3714,11 @@ async fn serve(
             Served::Continue
         }
         Call::Apply { reply: Some(reply) } => {
-            let _ = reply.send(session.reload().await.map(ConfigApplied::Now));
+            let _ = reply.send(session.apply_config().await.map(ConfigApplied::Now));
             Served::Continue
         }
         Call::Apply { reply: None } => {
-            if let Err(error) = session.reload().await {
+            if let Err(error) = session.apply_config().await {
                 session.config_not_applied(&error);
             }
             Served::Continue

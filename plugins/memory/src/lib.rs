@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    HelpTopic, Manifest, NarrowRule, OpeningText, Plugin, PluginConfig, Registry, Result,
-    SessionCtx, SessionOps, SlashCommandOptions, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
-    ToolAfterPatch, WorkOrigin,
+    HelpTopic, Manifest, MemoryStore, NarrowRule, OpeningText, Plugin, PluginConfig, Registry,
+    Result, SessionCtx, SessionOps, SlashCommandOptions, ToolAfterAnswer, ToolAfterHook,
+    ToolAfterInput, ToolAfterPatch, WorkOrigin,
 };
 
 use crate::command::MemoryCommand;
@@ -108,7 +108,7 @@ impl Plugin for MemoryPlugin {
         registry.slash_command_with(Arc::new(MemorySlash::On(Arc::clone(&memory))), topic);
         registry.prompt_adornment(Arc::new(ToApprove(Arc::clone(&memory))));
         registry.command(Arc::new(MemoryCommand(Arc::clone(&memory))));
-        registry.memory_store(Arc::new(Serves {
+        registry.service::<dyn MemoryStore>(Arc::new(Serves {
             memory: Arc::clone(&memory),
             approve: settings.approve.reflections(),
         }));
@@ -143,6 +143,10 @@ impl OpeningText for Opening {
             session.work_origin(),
             Some(WorkOrigin::Agent | WorkOrigin::Nested)
         ) {
+            return None;
+        }
+        // Somebody else can have a say in what such a run does and answers.
+        if session.is_offline() {
             return None;
         }
         let memory = Arc::clone(&self.0);

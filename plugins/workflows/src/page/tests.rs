@@ -95,8 +95,8 @@ pub(super) fn screen(stage: &Stage) -> Screen {
     let working = moment.run.working();
     let heard = working.iter().map(|work| (*work, "one\n\ntwo".to_owned()));
     Screen::new(
-        vec![moment],
-        found,
+        vec![Arc::new(moment)],
+        Arc::new(found),
         heard.collect(),
         Arc::new(str::to_owned),
     )

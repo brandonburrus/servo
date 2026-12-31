@@ -109,7 +109,7 @@ async fn the_conversation_hears_how_it_stands_and_only_what_is_news() {
     assert_eq!((stood[0].0, stood[0].1.state), (false, GoalState::Paused));
     // Another one takes its place, and the message of the first says so.
     track.wish(wish("y"));
-    track.heard("y").await.expect("set");
+    track.heard("y", None).await.expect("set");
     let stood = world.stood();
     assert_eq!(stood.len(), 1, "{stood:?}");
     let first = (stood[0].1.goal.as_str(), stood[0].1.state);
@@ -148,7 +148,7 @@ async fn a_question_waits_for_the_owners_next_message() {
     world.ends("turn_1", true).await;
     assert_eq!(world.turns(), 0);
     track.turn_started(&turn("turn_2"));
-    let told = track.heard("Yes, it may").await;
+    let told = track.heard("Yes, it may", None).await;
     assert!(
         matches!(&told, Some(Told::Reminder(says)) if says.contains("stays open")),
         "{told:?}"
@@ -207,7 +207,7 @@ async fn an_interrupt_and_a_failure_pause_it() {
         let said = format!("Goal paused, {why}. /goal resume goes on");
         assert_eq!(world.said(), [said]);
         assert_eq!(world.turns(), 0);
-        assert_eq!(track.heard("Something else").await, None);
+        assert_eq!(track.heard("Something else", None).await, None);
         track.resume().await.expect("it goes on");
         assert_eq!(world.said(), ["Goal goes on"]);
         assert_eq!(world.turns(), 1);
@@ -296,7 +296,7 @@ async fn a_session_that_closes_at_the_limit_does_not_answer_for_the_owner() {
     while track.state().question.is_some() {
         tokio::task::yield_now().await;
     }
-    assert_eq!(world.goal().stands, Stands::NeedsInput);
+    assert_eq!(world.goal().stands, Stands::AtLimit);
     assert!(world.said().is_empty());
 }
 
@@ -308,9 +308,13 @@ async fn while_the_question_stands_the_goal_can_be_given_up() {
     let track = world.set(wanted).await;
     world.spend(10);
     world.ends("turn_1", true).await;
-    assert_eq!(world.goal().stands, Stands::NeedsInput);
+    assert_eq!(world.goal().stands, Stands::AtLimit);
     track.resume().await.expect_err("it is asked already");
-    assert_eq!(track.heard("Hm").await, None, "the question has the answer");
+    assert_eq!(
+        track.heard("Hm", None).await,
+        None,
+        "the question has the answer"
+    );
     world.said();
     track.give_up().expect("ended");
     assert_eq!(world.said(), ["Goal ended. What was done stays"]);
@@ -379,8 +383,29 @@ async fn another_message_sets_no_goal() {
     let world = World::new();
     let track = world.track();
     track.wish(wish("all tests pass"));
-    assert_eq!(track.heard("What is this?").await, None);
-    assert!(track.heard("all tests pass").await.is_some());
+    assert_eq!(track.heard("What is this?", None).await, None);
+    assert!(track.heard("all tests pass", None).await.is_some());
+}
+
+#[tokio::test]
+async fn a_longer_message_that_begins_with_the_goal_sets_no_goal() {
+    let world = World::new();
+    let track = world.track();
+    track.wish(wish("fix the login bug"));
+    let longer = "fix the login bug on mobile too";
+    assert_eq!(track.heard(longer, Some(longer)).await, None);
+    assert!(track.open().is_none());
+}
+
+#[tokio::test]
+async fn the_message_of_the_command_sets_the_goal_with_what_was_added_to_it() {
+    let world = World::new();
+    let track = world.track();
+    track.wish(wish("fix @a.rs"));
+    let message = "fix @a.rs\n\n<file>a</file>";
+    let told = track.heard(message, Some("/goal  fix @a.rs ")).await;
+    assert!(told.is_some());
+    assert_eq!(world.goal().text, "fix @a.rs");
 }
 
 #[tokio::test]
@@ -481,6 +506,118 @@ async fn a_goal_that_is_over_stays_over() {
     assert_eq!(world.goal().stands, Stands::Ended);
 }
 
+/// A world whose goal reached its limit of cost, and whose owner answers as `owner`.
+async fn at_its_limit(owner: Option<Owner>) -> World {
+    let world = World::new();
+    let mut wanted = wish("x");
+    wanted.most_cost = 1;
+    world.set(wanted).await;
+    world.spend(10);
+    if let Some(owner) = owner {
+        world.owner(owner);
+    }
+    world.ends("turn_1", true).await;
+    world
+}
+
+/// The goal as a new process finds it, and what it says of it.
+fn opened_again(world: World) -> (Stands, Vec<String>) {
+    let world = world.again();
+    let stands = world.goal().stands;
+    world.said();
+    world.track().say_what_waits();
+    (stands, world.said())
+}
+
+#[tokio::test]
+async fn a_goal_ended_or_paused_at_its_limit_is_opened_as_it_was_left() {
+    for (choice, stands) in [
+        ("End the goal", Stands::Ended),
+        ("Leave it paused", Stands::Paused),
+    ] {
+        let world = at_its_limit(Some(Owner::Chooses(choice))).await;
+        world.until(stands).await;
+        assert_eq!(opened_again(world), (stands, Vec::new()));
+    }
+}
+
+#[tokio::test]
+async fn a_question_at_a_limit_that_was_not_answered_is_opened_paused() {
+    let world = at_its_limit(None).await;
+    let (stands, said) = opened_again(world);
+    assert_eq!(stands, Stands::Paused);
+    assert_eq!(said.len(), 1, "{said:?}");
+}
+
+#[tokio::test]
+async fn a_state_file_with_a_flag_for_the_limit_is_read() {
+    for (written, stands) in [
+        ("needs_input", Stands::Paused),
+        ("ended", Stands::Ended),
+        ("paused", Stands::Paused),
+    ] {
+        let world = World::new();
+        world.set(wish("x")).await;
+        let file = goal_file(&world);
+        let mut kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).expect("kept")).expect("json");
+        kept["goal"]["stands"] = written.into();
+        kept["goal"]["at_limit"] = true.into();
+        std::fs::write(&file, kept.to_string()).expect("written");
+        assert_eq!(opened_again(world).0, stands, "{written}");
+    }
+}
+
+fn goal_file(world: &World) -> std::path::PathBuf {
+    let home = world.ctx().plugin_dir().expect("a stored session");
+    home.join(FILE)
+}
+
+#[tokio::test]
+async fn a_state_file_that_cannot_be_read_is_moved_aside_and_told_of_once() {
+    let world = World::new();
+    let file = goal_file(&world);
+    std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+    std::fs::write(&file, "{half").expect("written");
+    let aside = file.with_file_name("goal.json.broken");
+    std::fs::write(&aside, "earlier").expect("written");
+
+    assert_eq!(world.track().stands(), None);
+    world.track();
+    let warned = world.warned.lock().unwrap().clone();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].starts_with("The session's goal couldn't be read: "),
+        "{warned:?}"
+    );
+    world.set(wish("x")).await;
+    let second = file.with_file_name("goal.json.1.broken");
+    assert_eq!(std::fs::read_to_string(second).expect("moved"), "{half");
+    assert_eq!(std::fs::read_to_string(aside).expect("kept"), "earlier");
+    assert!(read(&file).expect("read").expect("kept").goal.is_some());
+}
+
+#[tokio::test]
+async fn a_state_file_that_cannot_be_moved_is_not_written_over() {
+    let world = World::new();
+    let file = goal_file(&world);
+    std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+    std::fs::write(&file, "{half").expect("written");
+    // Every name that it could be moved to is taken.
+    std::fs::write(file.with_file_name("goal.json.broken"), "").expect("written");
+    for number in 1..100 {
+        let taken = file.with_file_name(format!("goal.json.{number}.broken"));
+        std::fs::write(taken, "").expect("written");
+    }
+    world.set(wish("x")).await;
+    assert_eq!(std::fs::read_to_string(&file).expect("there"), "{half");
+    let warned = world.warned.lock().unwrap().clone();
+    assert!(
+        warned[1].starts_with("The goal couldn't be written down: "),
+        "{warned:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_model_without_a_price_goes_by_turns_alone() {
     let world = World::new();
@@ -532,8 +669,11 @@ async fn changes_at_the_same_time_keep_the_last_one() {
     let warned = world.warned.lock().unwrap().clone();
     assert!(warned.is_empty(), "{warned:?}");
     let home = track.ctx.plugin_dir().expect("a stored session");
-    let kept = read(&home.join(FILE)).expect("kept");
-    assert_eq!(kept.goal.expect("a goal").started, started + 200);
+    let kept = read(&home.join(FILE)).expect("read");
+    assert_eq!(
+        kept.expect("kept").goal.expect("a goal").started,
+        started + 200
+    );
 }
 
 #[tokio::test]
@@ -541,10 +681,11 @@ async fn a_goal_that_cannot_be_kept_is_worked_on_all_the_same() {
     let world = World::new();
     std::fs::write(world.temp.path().join("session"), "no folder").expect("written");
     world.set(wish("x")).await;
-    let warned = world.warned.lock().unwrap()[0].clone();
+    let warned = world.warned.lock().unwrap().clone();
+    let written = "The goal couldn't be written down: ";
     assert!(
-        warned.starts_with("The goal couldn't be written down: "),
-        "{warned}"
+        warned.iter().any(|one| one.starts_with(written)),
+        "{warned:?}"
     );
     assert_eq!(world.goal().stands, Stands::Working);
 }

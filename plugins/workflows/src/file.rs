@@ -3,10 +3,12 @@
 //! Everything wrong with a file is found in one reading, so that nobody corrects one mistake
 //! at a time.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Map, Value as Json};
+use servo_agent_sdk::helpers::front_matter::{self, FrontMatter};
 use servo_agent_sdk::{ReasoningEffort, SpendLimits};
 
 use crate::condition::Condition;
@@ -365,26 +367,27 @@ impl Reader {
     }
 
     fn workflow(&mut self, text: &str) -> Option<Workflow> {
+        let front = match front_matter::split(text) {
+            Ok(Some(front)) => front,
+            Ok(None) => {
+                let text = "the file has to begin with `---` and its name and description";
+                self.wrong(1, None, text);
+                return None;
+            }
+            Err(_) => {
+                self.wrong(1, None, "the part between `---` lines is not closed");
+                return None;
+            }
+        };
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let lines: Vec<&str> = text.lines().collect();
-        if lines.first().is_none_or(|line| line.trim_end() != "---") {
-            self.wrong(
-                1,
-                None,
-                "the file has to begin with `---` and its name and description",
-            );
-            return None;
-        }
-        let Some(end) = lines[1..].iter().position(|line| line.trim_end() == "---") else {
-            self.wrong(1, None, "the part between `---` lines is not closed");
-            return None;
-        };
-        let front = self.front(&lines[1..=end])?;
-        let steps = self.steps(&lines, end + 2);
+        let body = front.body_line() - 1;
+        let front = self.front(&front)?;
+        let steps = self.steps(&lines, body);
         self.takers(&steps);
         if steps.is_empty() && self.problems.is_empty() {
             self.wrong(
-                number(end + 1),
+                number(body - 1),
                 None,
                 "there is no step; a heading such as `# Plan` is one",
             );
@@ -403,15 +406,14 @@ impl Reader {
 
     // The part between the `---` lines.
 
-    fn front(&mut self, lines: &[&str]) -> Option<Workflow> {
-        let front = match serde_saphyr::from_str::<Json>(&lines.join("\n")) {
-            Ok(Json::Object(front)) => front,
-            Ok(_) => Map::new(),
-            Err(error) => {
-                let said = error.to_string();
-                let said = said.lines().next().unwrap_or_default();
+    fn front(&mut self, front: &FrontMatter<'_>) -> Option<Workflow> {
+        let lines: Vec<&str> = front.yaml.lines().collect();
+        let front = match front.fields() {
+            Ok(front) => front,
+            Err(said) => {
+                let said = said.strip_prefix("the frontmatter").unwrap_or(&said);
                 let text = format!(
-                    "the part between `---` lines is not valid YAML: {said}; a text with `: ` in it needs quotes"
+                    "the part between `---` lines{said}; a text with `: ` in it needs quotes"
                 );
                 self.wrong(1, None, text);
                 return None;
@@ -622,6 +624,7 @@ impl Reader {
                 ),
             }
         }
+        let mut lines = HashMap::new();
         for (at, section) in sections.iter().enumerate() {
             let Section { name, line, .. } = *section;
             if !is_heading(name) {
@@ -630,12 +633,9 @@ impl Reader {
                 );
                 self.wrong(line, None, text);
             }
-            let same = |other: &&Section<'_>| other.name.to_lowercase() == name.to_lowercase();
-            if let Some(first) = sections[..at].iter().find(same) {
-                let text = format!(
-                    "the heading `{name}` is already used on line {}",
-                    first.line
-                );
+            let first = *lines.entry(name.to_lowercase()).or_insert(line);
+            if first != line {
+                let text = format!("the heading `{name}` is already used on line {first}");
                 self.wrong(line, None, text);
             }
             let above = at.checked_sub(1).map_or(0, |above| sections[above].level);

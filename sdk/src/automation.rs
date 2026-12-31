@@ -32,6 +32,13 @@ pub trait RunHost: Send + Sync {
     /// Start a session, and leave it to itself once it has its task.
     async fn start(&self, run: StartRun) -> Result<SessionId>;
 
+    /// The session that was started at `since` or later for just the automation and the item of
+    /// `run`, when there is one. It is asked after whoever started it was stopped in between.
+    async fn begun(&self, run: &AutomationRun, since: SystemTime) -> Result<Option<SessionId>> {
+        let _ = (run, since);
+        Ok(None)
+    }
+
     /// Have a run begin with `input` in a session that is there already, and leave it to
     /// itself once it has the message. [`Error::Busy`](crate::Error::Busy) says that the
     /// session is at work, or waits for the owner.

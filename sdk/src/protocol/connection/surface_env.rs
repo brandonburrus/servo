@@ -27,6 +27,19 @@ pub struct SurfaceEnv {
     xauthority: Option<String>,
 }
 
+/// Every variable by its name, with its place in a [`SurfaceEnv`].
+macro_rules! slots {
+    ($env:expr $(, $mutable:tt)?) => {
+        [
+            ("SSH_AUTH_SOCK", &$($mutable)? $env.ssh_auth_sock),
+            ("SSH_CONNECTION", &$($mutable)? $env.ssh_connection),
+            ("DISPLAY", &$($mutable)? $env.display),
+            ("WAYLAND_DISPLAY", &$($mutable)? $env.wayland_display),
+            ("XAUTHORITY", &$($mutable)? $env.xauthority),
+        ]
+    };
+}
+
 impl SurfaceEnv {
     /// The variables that `get` has a value for. One that no command could be given, or that
     /// is over 4,096 bytes, is left out.
@@ -41,24 +54,13 @@ impl SurfaceEnv {
 
     /// Each variable by its name, with its value if the surface has it.
     pub fn vars(&self) -> impl Iterator<Item = (&'static str, Option<&str>)> {
-        [
-            ("SSH_AUTH_SOCK", self.ssh_auth_sock.as_deref()),
-            ("SSH_CONNECTION", self.ssh_connection.as_deref()),
-            ("DISPLAY", self.display.as_deref()),
-            ("WAYLAND_DISPLAY", self.wayland_display.as_deref()),
-            ("XAUTHORITY", self.xauthority.as_deref()),
-        ]
-        .into_iter()
+        slots!(self)
+            .into_iter()
+            .map(|(name, value)| (name, value.as_deref()))
     }
 
     fn slots(&mut self) -> [(&'static str, &mut Option<String>); 5] {
-        [
-            ("SSH_AUTH_SOCK", &mut self.ssh_auth_sock),
-            ("SSH_CONNECTION", &mut self.ssh_connection),
-            ("DISPLAY", &mut self.display),
-            ("WAYLAND_DISPLAY", &mut self.wayland_display),
-            ("XAUTHORITY", &mut self.xauthority),
-        ]
+        slots!(self, mut)
     }
 }
 

@@ -7,17 +7,15 @@
 use std::fs;
 use std::path::Path;
 
+use servo_agent_sdk::helpers::git::Checkout;
+
 /// The files do not say it plainly.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Unclear;
 
 /// The address of the remote that the branch of `folder` follows, or else of `origin`.
 pub(super) fn remote(folder: &Path) -> Result<Option<String>, Unclear> {
-    let Some(git) = folder
-        .ancestors()
-        .map(|above| above.join(".git"))
-        .find(|git| git.exists())
-    else {
+    let Some(checkout) = Checkout::around(folder).map_err(|_| Unclear)? else {
         // The folder can be a repository without a checkout.
         return if folder.join("HEAD").exists() {
             Err(Unclear)
@@ -26,27 +24,21 @@ pub(super) fn remote(folder: &Path) -> Result<Option<String>, Unclear> {
         };
     };
     // A linked worktree has its branch to itself and shares the config.
-    let own = if git.is_dir() {
-        git
-    } else {
-        let pointer = line_of(&git)?;
-        let to = pointer.strip_prefix("gitdir:").ok_or(Unclear)?.trim();
-        git.parent().ok_or(Unclear)?.join(to)
-    };
-    let common = match own.join("commondir") {
-        shared if shared.exists() => own.join(line_of(&shared)?),
-        _ => own.clone(),
-    };
+    let Checkout {
+        own,
+        common,
+        branch,
+        ..
+    } = checkout;
     let mut remotes = Remotes::default();
     remotes.read(&text_of(&common.join("config"))?)?;
     let of_worktree = own.join("config.worktree");
     if remotes.of_worktrees && of_worktree.exists() {
         remotes.read(&text_of(&of_worktree)?)?;
     }
-    let head = line_of(&own.join("HEAD"))?;
-    let branch = head.strip_prefix("ref: refs/heads/");
     // A branch that follows another one here has `.` for its remote.
     let followed = branch
+        .as_deref()
         .and_then(|branch| last(&remotes.followed, branch))
         .filter(|remote| *remote != ".");
     Ok(last(&remotes.urls, followed.unwrap_or("origin")).map(str::to_owned))
@@ -54,11 +46,6 @@ pub(super) fn remote(folder: &Path) -> Result<Option<String>, Unclear> {
 
 fn text_of(path: &Path) -> Result<String, Unclear> {
     fs::read_to_string(path).map_err(|_| Unclear)
-}
-
-fn line_of(path: &Path) -> Result<String, Unclear> {
-    let text = text_of(path)?;
-    Ok(text.trim_end_matches(['\n', '\r']).to_owned())
 }
 
 /// The value that counts for `name`, which is the last one.

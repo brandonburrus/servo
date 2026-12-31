@@ -13,7 +13,7 @@ keywords = ["servo", "agent", "tui", "terminal", "ai"]
 categories = ["command-line-interface"]
 
 [dependencies]
-servo-agent-sdk = { workspace = true, features = ["files", "palette"] }
+servo-agent-sdk = { workspace = true, features = ["files", "palette", "helpers"] }
 async-trait.workspace = true
 base64.workspace = true
 crossterm.workspace = true
