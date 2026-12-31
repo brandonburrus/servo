@@ -1,0 +1,154 @@
+"""Measure how soon the real Servo.app answers a key or a click with something on the screen (needs a Mac and its screen).
+
+speed.py <Servo.app>
+
+It takes pictures of a part of the screen, one after the other, and says when the first one was different: what the
+owner sees as an answer, a skeleton included. The last one that changed says when all of it was there. A picture takes
+some milliseconds itself, so the app was a little sooner than what is written here.
+"""
+
+import statistics
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import Quartz
+from app import COMMA, COMMAND, ESCAPE, FAILED, OPTION, RETURN, App, B, Box, Screen, W, box, check, click, key, move, runs, write
+
+K, S = 40, 1
+SHORTCUT = "Alt+Cmd+KeyS"
+TURNS = 6
+LOOKS_FOR = 1.6
+GOAL = 40
+"""What a person takes for at once, in milliseconds."""
+
+
+def picture(of: Box) -> bytes:
+    left, top, right, bottom = of
+    rect = Quartz.CGRectMake(left, top, right - left, bottom - top)
+    image = Quartz.CGWindowListCreateImage(rect, Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID, Quartz.kCGWindowImageNominalResolution)
+    return bytes(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image))) if image else b""
+
+
+def differs(one: bytes, other: bytes) -> bool:
+    """A caret that blinks or a shade that moves by one is no answer."""
+    if len(one) != len(other):
+        return bool(one and other)
+    # Every seventh point is enough for anything that a person sees.
+    step = 28
+    changed = sum(abs(a - b) > 6 for a, b in zip(one[1::step], other[1::step], strict=True))
+    return changed > len(one) / step / 100
+
+
+def press(code: int, flags: int = 0) -> None:
+    for is_down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(None, code, is_down)
+        Quartz.CGEventSetFlags(event, flags)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+
+
+def tap(x: float, y: float) -> None:
+    for kind in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(None, kind, (x, y), Quartz.kCGMouseButtonLeft))
+
+
+def answers(act: Callable[[], None], of: Box) -> tuple[float, float, int]:
+    """When the first picture was different, and the last one, in milliseconds, and how many pictures there were."""
+    before = picture(of)
+    began = time.monotonic()
+    act()
+    looks = []
+    while time.monotonic() - began < LOOKS_FOR:
+        # What is in a picture was on the screen when it was asked for.
+        at = time.monotonic()
+        looks.append(((at - began) * 1000, picture(of)))
+    first = next((at for at, it in looks if differs(before, it)), float("inf"))
+    last = first
+    for (_, one), (at, other) in zip(looks, looks[1:], strict=False):
+        if differs(one, other):
+            last = max(last, at)
+    return first, last, len(looks)
+
+
+def says(what: str, all_of: list[tuple[float, float, int]]) -> float:
+    first = statistics.median(it[0] for it in all_of)
+    last = statistics.median(it[1] for it in all_of)
+    each = ", ".join(f"{it[0]:.0f}" for it in all_of)
+    every = LOOKS_FOR * 1000 / statistics.median(it[2] for it in all_of)
+    print(f"speed {what}: something after {first:.0f} ms, all of it after {last:.0f} ms (each: {each}; a picture every {every:.0f} ms)", flush=True)
+    return first
+
+
+def settings_at(app: App) -> Box:
+    """A part of the settings with the ends of their pages and the first rows, from where their window comes up."""
+    key(COMMA, COMMAND)
+    time.sleep(2)
+    left, top, *_ = box(app.window)
+    Screen().show("settings")
+    key(W, COMMAND)
+    time.sleep(1)
+    return left + 20, top + 70, left + 620, top + 270
+
+
+def main() -> None:
+    app = Path(sys.argv[1]).resolve()
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    replies = [{"text": "First answer"}, {"text": "Second answer"}]
+    began = time.monotonic()
+    firsts = {}
+    with runs(app, {"theme": "dark", "quick": SHORTCUT}, replies) as (it, _):
+        check("the window is there", it.find("Message", "AXTextArea", seconds=60) is not None)
+        print(f"speed the start: a message can be written after {(time.monotonic() - began) * 1000:.0f} ms", flush=True)
+        time.sleep(5)
+        # Their window is 940 wide in the middle of the screen, and nothing is known of it before it was open once.
+        whole = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size
+        middle = whole.width / 2, whole.height / 2
+        says("the settings, the first time", [answers(lambda: press(COMMA, COMMAND), (middle[0] - 400, middle[1] - 200, middle[0] + 200, middle[1]))])
+        key(W, COMMAND)
+        time.sleep(1)
+        at = settings_at(it)
+
+        def often(what: str, act: Callable[[], None], back: Callable[[], None], of: Box) -> None:
+            found = []
+            for _ in range(TURNS):
+                found.append(answers(act, of))
+                back()
+                time.sleep(0.8)
+            firsts[what] = says(what, found)
+
+        often("the settings, again", lambda: press(COMMA, COMMAND), lambda: key(W, COMMAND), at)
+        left, top, right, bottom = box(it.window)
+        inside = (left + 300, top + 120, right - 300, top + 420)
+        often("the search", lambda: press(K, COMMAND), lambda: key(ESCAPE), inside)
+        often("the side panel", lambda: press(B, COMMAND | OPTION), lambda: key(B, COMMAND | OPTION), (right - 400, top + 100, right - 100, top + 400))
+        quick = (middle[0] - 250, whole.height * 0.2 + 20, middle[0] + 250, whole.height * 0.2 + 100)
+        often("the quick window", lambda: press(S, COMMAND | OPTION), lambda: key(ESCAPE), quick)
+
+        it.press("Message", "AXTextArea")
+        write("hello")
+        key(RETURN)
+        check("the session answers", it.find("First answer", seconds=40, starts=True) is not None)
+        row = it.find("The title", seconds=10, starts=True)
+        check("the session is in the sidebar", row is not None)
+        add = it.find("New", "AXButton") or it.find("New", "AXPopUpButton") or it.find("New")
+        if row is not None and add is not None:
+            a, b, c, d = box(add)
+            spot = ((a + c) / 2, (b + d) / 2)
+            move(*spot)
+            time.sleep(0.5)
+            often("the menu for a new session", lambda: tap(*spot), lambda: key(ESCAPE), (a - 20, d + 12, a + 160, d + 90))
+            click(*spot)
+            it.press("New Session", starts=True)
+            time.sleep(1)
+            Screen().show("sessions")
+        check("the app still runs", it.process.poll() is None)
+    for what, first in firsts.items():
+        print(f"{'fast' if first <= GOAL else 'SLOW'} {what}: {first:.0f} ms", flush=True)
+    if FAILED:
+        sys.exit(f"{len(FAILED)} did not hold")
+
+
+if __name__ == "__main__":
+    main()

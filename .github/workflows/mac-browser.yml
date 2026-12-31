@@ -107,3 +107,6 @@ jobs:
       - name: Use its quick window and its item in the menu bar
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/quick.py app/shell/target/release/bundle/macos/Servo.app'
+      - name: Measure how soon it answers
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/speed.py app/shell/target/release/bundle/macos/Servo.app'
