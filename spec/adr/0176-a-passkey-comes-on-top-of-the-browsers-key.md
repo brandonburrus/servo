@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0175: A passkey comes on top of the browser's key"
+title: "ADR-0176: A passkey comes on top of the browser's key"
 description: A browser that is signed in to the web interface can have a passkey, which it is asked for after 12 hours away. It never lets a browser in by itself.
 tags: [spec, adr, web, security]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 ---
 
-# ADR-0175: A passkey comes on top of the browser's key
+# ADR-0176: A passkey comes on top of the browser's key
 
 **Status**: Accepted
 **Date**: 2026-12-31

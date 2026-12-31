@@ -172,7 +172,8 @@ read-only list:
   word or option leaves open what the line runs, and to write that part out. The next one before the owner's next message is asked about.
 - **MCP tools and Servo commands that act** are reviewed with their arguments. `agent start`
   and `agent send` are not: they change nothing themselves, and every command the agent runs is
-  checked. They are for an agent that is [another program](program-agents.md), whose commands are not.
+  checked. They are for an agent that is [another program](program-agents.md), whose commands are not. On a line that
+  sets a variable they are reviewed too, because `agent` could then be another program.
 - **A Servo command that a script calls** is reviewed when it is invoked, as rules are.
 - `!` commands are the owner's and are never reviewed.
 
@@ -249,8 +250,8 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
 - **An agent's task is labelled as written by a model.** Only the owner's words can show that the
   owner asked for something, however deep the agent is.
 - **`scripts`** adds a file that `python`, `node`, `bash`, or a similar command is given by
-  name, or that is run by its path, when it is text of at most 32 KiB inside the project. The
-  text in a file can try to talk the reviewer into a yes, and `/permissions` says so while
+  name, or that is run by its path, when it is text of at most 32 KiB inside the project and
+  commands may read it. The text in a file can try to talk the reviewer into a yes, and `/permissions` says so while
   this is on.
 - **Everything is redacted** as a model request is. When redaction would take out more than one
   word of the line or of a script, such as a block over several lines, the reviewer is not asked
@@ -472,7 +473,8 @@ line after 200 commands took 0.68 ms.
 
 Owner decision, 2026-12-28: `auto` is the default before it is measured, which reverses the earlier one to wait
 ([ADR-0143](../adr/0143-auto-is-the-default-mode.md)). The measurement is still built, as part of the harness evals (`F133`). It reports, for
-each reviewer and context level, how many risky commands were let through and how many harmless ones were flagged. The cutoffs above are
+each reviewer and context level, how many risky commands were let through and how many harmless ones were flagged. It is the suite
+`reviewer` in `quality/`, with four models that one subscription serves, and it has not run yet (`S521`). The cutoffs above are
 then replaced with measured ones.
 
 ## Testing

@@ -1,11 +1,10 @@
 //! What a reviewer is shown, trimmed to what fits.
 
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{
     EarlierCommand, FlagEntry, OwnerRefusal, ReviewContext, ReviewPlace, ReviewRequest,
-    ReviewedScript, Said, estimate_tokens,
+    ReviewedScript, Said, estimate_tokens, read_unlinked,
 };
 
 use crate::config::AutoConfig;
@@ -16,6 +15,8 @@ use crate::plugins::RedactionBoundary;
 const MOST_TOKENS: u64 = 24_000;
 /// The largest script whose text is shown.
 const MOST_SCRIPT_BYTES: u64 = 32 * 1024;
+/// The largest file of git's that says where something is.
+const MOST_GIT_BYTES: u64 = 16 * 1024;
 
 /// Everything there is to show, before it is trimmed.
 #[derive(Clone, Debug, Default)]
@@ -156,8 +157,13 @@ fn newest<T>(all: Vec<T>, mut fits: impl FnMut(&T) -> bool) -> Vec<T> {
     kept
 }
 
-/// The text of each of `files` that is a script inside `project`.
-pub(crate) fn read_scripts(files: &[PathBuf], project: &Path) -> Vec<ReviewedScript> {
+/// The text of each of `files` that is a script inside `project`, without those whose real
+/// path is `closed` to commands.
+pub(crate) fn read_scripts(
+    files: &[PathBuf],
+    project: &Path,
+    closed: impl Fn(&Path) -> bool,
+) -> Vec<ReviewedScript> {
     let Ok(project) = project.canonicalize() else {
         return Vec::new();
     };
@@ -165,20 +171,15 @@ pub(crate) fn read_scripts(files: &[PathBuf], project: &Path) -> Vec<ReviewedScr
         .iter()
         .filter_map(|file| {
             let real = file.canonicalize().ok()?;
-            let shown = real.strip_prefix(&project).ok()?.display().to_string();
-            // Opening anything but a file, such as a pipe, could wait for ever.
-            if !real.metadata().ok()?.is_file() {
+            if closed(&real) {
                 return None;
             }
-            let mut bytes = Vec::new();
-            std::fs::File::open(&real)
-                .ok()?
-                .take(MOST_SCRIPT_BYTES + 1)
-                .read_to_end(&mut bytes)
-                .ok()?;
-            if bytes.len() as u64 > MOST_SCRIPT_BYTES || bytes.contains(&0) {
+            let inside = real.strip_prefix(&project).ok()?;
+            let bytes = read_unlinked(&project, inside, MOST_SCRIPT_BYTES).ok()?;
+            if bytes.contains(&0) {
                 return None;
             }
+            let shown = inside.display().to_string();
             Some(ReviewedScript::new(shown, String::from_utf8(bytes).ok()?))
         })
         .collect()
@@ -186,14 +187,18 @@ pub(crate) fn read_scripts(files: &[PathBuf], project: &Path) -> Vec<ReviewedScr
 
 /// The branch checked out in `checkout`, read from its files so that nothing runs.
 pub(crate) fn branch(checkout: &Path) -> Option<String> {
+    let read = |folder: &Path, file: &str| {
+        let bytes = read_unlinked(folder, Path::new(file), MOST_GIT_BYTES).ok()?;
+        String::from_utf8(bytes).ok()
+    };
     let git = checkout.join(".git");
     let folder = if git.is_dir() {
         git
     } else {
         // A worktree has a file that says where its own is.
-        let written = std::fs::read_to_string(&git).ok()?;
+        let written = read(checkout, ".git")?;
         checkout.join(written.trim().strip_prefix("gitdir:")?.trim())
     };
-    let head = std::fs::read_to_string(folder.join("HEAD")).ok()?;
+    let head = read(&folder, "HEAD")?;
     Some(head.trim().strip_prefix("ref: refs/heads/")?.to_owned())
 }

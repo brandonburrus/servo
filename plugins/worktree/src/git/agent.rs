@@ -11,9 +11,10 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::io::Write as _;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
+use servo_agent_sdk::helpers::files::create_private;
 use servo_agent_sdk::{AgentWorktree, WORKTREE_MARK};
 
 use super::guard::OFFLINE;
@@ -93,6 +94,20 @@ pub struct Scratch<'a> {
     /// The files git may not read in the checkout. One that did not change is taken
     /// as git has it, and one that did stops the start.
     pub unread: &'a dyn Fn(&Path) -> bool,
+}
+
+impl Scratch<'_> {
+    /// Write a file `name` of this folder anew, and give its path. What a command left there
+    /// by that name goes first, because a link would have this write somewhere else.
+    pub(super) fn write(&self, name: &str, contents: impl AsRef<[u8]>) -> io::Result<PathBuf> {
+        let path = self.dir.join(name);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        create_private(&path)?.write_all(contents.as_ref())?;
+        Ok(path)
+    }
 }
 
 impl fmt::Debug for Scratch<'_> {
@@ -980,18 +995,18 @@ pub(super) fn as_now(
                 ))
             })?;
     }
-    let list = scratch.dir.join("unread");
-    if !kept.is_empty() {
-        fs::write(&list, &kept).map_err(|error| {
+    let list = match kept.is_empty() {
+        true => None,
+        false => Some(scratch.write("unread", &kept).map_err(|error| {
             Refusal::new(format!(
                 "the files to leave unread could not be listed: {error}"
             ))
-        })?;
-    }
+        })?),
+    };
     let copied = Copied {
         own: &own,
         copy: &scratch.dir.join("index"),
-        unread: (!kept.is_empty()).then_some(list.as_path()),
+        unread: list.as_deref(),
     };
     repo.commit(copied, head, message, files)
         .map_err(|refusal| {

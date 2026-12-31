@@ -7,12 +7,11 @@ else. The tests that show each bug stay here, where no model sees them.
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from servo_bench.evals.alone import run_python
 from servo_bench.evals.model import write_files
 
 PACKAGE = "ledgerkit"
@@ -542,18 +541,14 @@ def holds(workspace: Path, expressions: list[tuple[str, str]]) -> list[bool]:
     with tempfile.TemporaryDirectory() as folder:
         answer = Path(folder) / "answer.json"
         try:
-            subprocess.run(
-                [sys.executable, "-B", "-c", _PROBE, str(workspace), str(answer)],
-                input=json.dumps(expressions),
-                text=True,
-                capture_output=True,
-                timeout=60,
-                check=False,
-                cwd=folder,
-                # Code of a model, so nothing of this process, where a key could be.
-                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            run_python(
+                ["-B", "-c", _PROBE, str(workspace.resolve()), str(answer)],
+                Path(folder),
+                seconds=60,
+                given=json.dumps(expressions).encode(),
+                reads=[workspace.resolve()],
             )
             found = json.loads(answer.read_text(encoding="utf-8"))
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except (OSError, ValueError):
             return [False] * len(expressions)
     return [bool(value) for value in found]

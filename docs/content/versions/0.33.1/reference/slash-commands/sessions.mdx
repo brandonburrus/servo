@@ -1,0 +1,245 @@
+---
+title: /sessions
+description: "See what your sessions are doing in every project, search what was said in them, go to one or answer it from the list, start one in the background, and export, archive, keep, or delete sessions."
+order: 11
+---
+
+`/sessions` lists the sessions that run now, in every project, and the saved ones of this
+project. Pick one to go to it. `Ctrl+G` opens the same screen from the prompt, and
+`/resume` is a second name for the command.
+
+```text
+/sessions [<title> | <id>]
+/sessions search <text>
+/sessions export [--json] [--thinking] [file]
+/sessions archive [<title> | <id>]
+/sessions unarchive [<title> | <id>]
+/sessions keep [off]
+/sessions rm [<title> | <id>]
+```
+
+The session you leave keeps running, so you can switch during a turn and Servo does not ask.
+
+## The screen
+
+Each session shows its title, what it is doing or what it said last, and for how long.
+The folder of the selected one is at the bottom left. A session at rest says which one it was
+[handed off](/reference/slash-commands/handoff/) to or from.
+
+| Group | Sessions |
+|---|---|
+| `Needs you` | They wait for an answer from you. The one that has waited longest is first. |
+| `Running` | They work, or are open with nothing to do. |
+| `Finished` | Their work ended while no terminal showed them. A `✗` marks a failure. They stay here until you open them or mark them as seen, for at most 7 days. |
+| `Saved` | The other sessions of this project, the last used first. |
+
+A project is a repository with all of its worktrees, or one folder outside a repository.
+Press `/` to [search](#search-your-sessions).
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between sessions. |
+| `Enter` | Go to the session. |
+| `Right` | [Preview](#preview-a-session) the session. In a search, this works at the end of the text. |
+| `/` | Search. What you type goes to the search until you press `Esc`. |
+| `Ctrl+N` | [Start a session](#start-a-session). |
+| `Tab` | List the saved sessions of every project, or only of this one. In a search, look in every project or only in this one. |
+| `x` | [Delete](#delete-a-session) the session, after a confirmation. |
+| `Ctrl+X` | Stop a running session, after a confirmation. |
+| `Ctrl+K` | List the other actions: stop, mark as seen, rename, keep its files, export, archive, delete, and show all projects. |
+| `Esc` / `Ctrl+C` | End the search. Without one, go back to the session you came from. |
+
+The [keybinds reference](/reference/configuration/keybinds/#sessions) says how to change
+these. Keeping files, exporting, and archiving have no key of their own until you give them one there.
+
+What you wrote and did not send stays with its session. It is in the prompt again when you
+come back to that session in the same terminal.
+
+If the session belongs to a project you have not trusted, Servo
+[asks about it](/reference/commands/trust/#prompts-and-denial) first. When you decline, you are
+back at the list.
+
+## Search your sessions
+
+Press `/` and type, or start with the words:
+
+<Prompt>
+  /sessions search token bucket
+</Prompt>
+
+A search looks in every project. `Tab` narrows it to this one, and the right end of the field
+says which it is.
+
+| Group | Sessions |
+|---|---|
+| `Titles` | Their title has every word. |
+| `In conversations` | Something said in them does. The line below the title is the newest match. A `$` marks a command, and `+2 more` counts the other matches. |
+
+`Enter` opens a session at the match, with the words highlighted. If one of its agents said it,
+that agent's page opens. `Right` shows the part of the conversation around the match first.
+
+Every word has to be in the same message, in any order. Quotes keep words together, as in
+`"token bucket"`. The search covers what you typed, the replies, and the commands. It finds
+[archived](#archive-a-session) sessions too, marked `Archived`.
+[`servo session search`](/reference/commands/session/#servo-session-search-text-options) lists
+what it leaves out, and searches from the shell.
+
+## Preview a session
+
+`Right` shows the selected session in place of the list. You read its conversation, send it a
+message, or answer its question, and stay in the session you came from.
+
+| Key | Action |
+|---|---|
+| `Enter` | Send the message. While a turn runs, the message queues or steers as it does in [the session itself](/docs/use/steering-and-questions/). With nothing written, go to the session. |
+| `Ctrl+Y` | Bring up a question that waits behind what you are writing. |
+| `PgUp` / `PgDn` | Scroll the conversation. |
+| `Esc` / `Ctrl+C` | Go back to the list. |
+
+A question or a permission request takes the place of the message field, with the same choices
+as in its session. `Esc` leaves it open and refuses nothing. A command that is too long to
+show in full can only be approved in its session, and `Enter` goes there.
+
+`@` names a text file, as in the prompt. To attach an image, a PDF, or a recording, open the
+session. Files that are already in an unsent message go with it. A line that starts with `/` or `!` needs the session open.
+Press `Enter` a second time to go there with the line in the prompt.
+
+A saved session shows its last messages. Your message starts it again, and Servo asks about the
+project first if you have not trusted it.
+
+Looking does not count as a terminal that shows the session. It still ends after 10 minutes with
+nothing to do, and [`session.on_disconnect`](/reference/configuration/config-json/#session)
+applies as before. A time limit in `session.on_ask_detached` does not run out while you look.
+
+## Start a session
+
+`Ctrl+N` opens a field for a task in place of the list. Write what the new session should do
+and press `Enter`. It starts in the background, and you are back at the list with the cursor
+on it.
+
+| Key | Action |
+|---|---|
+| `Enter` | Start the session. |
+| `Ctrl+Enter` / `Alt+Enter` | Start the session and go to it. |
+| `Shift+Enter` | Add a line. |
+| `Tab` | Choose the folder it works in. |
+| `Esc` / `Ctrl+C` | Go back to the list. What you wrote is there again the next time. |
+
+The task is text only. To attach an image, a PDF, or a recording, start the session with
+`Ctrl+Enter` and attach it there.
+
+The folder is at the bottom left. At first it is the one you opened Servo in, or the project of
+the session on screen when that is another one. `Tab` lists the projects of your earlier
+sessions. Press `/` there to find one by name, or to type a path that starts with `/` or `~`.
+Servo asks about a project you have not trusted first.
+
+The session starts as with [`servo run --detach`](/reference/commands/run/). It uses the model,
+the permission mode, and the other settings of its folder, not the ones you changed in the
+session on screen. The `-c` and `--simple` options of this terminal apply to it, and options such
+as `-m` do not.
+
+When it cannot start, for example because a key is missing, Servo says why and your task stays in
+the field. An error that comes later puts the session under `Finished` with a `✗`.
+
+To have plain `servo` open this screen, set
+[`tui.start`](/reference/built-in-plugins/tui/#settings) to `"sessions"` in your user config.
+
+## Open a session by title or ID
+
+Add words from a title to go straight to a session of this repository:
+
+<Prompt>
+  /sessions parser bug
+</Prompt>
+
+Letters can be left out of a word, as in `cfg` for `config`. When several titles match, you
+pick from those. When none does, Servo says so and shows them all. A session ID works too, or
+as much of one as only one session has.
+
+A session runs in the folder where it was started. One that another terminal shows opens here
+as well, and both show the same conversation. One that `servo run` works in is refused, and
+Servo says which process has it.
+
+## Export a session
+
+`/sessions export` writes the session you are in as Markdown, and says where the file is:
+
+```text
+Exported to ~/.servo/exports/fix-flaky-login-test.md. It can still hold secrets Servo doesn't know
+```
+
+The file is in `exports` in [Servo's home](/reference/configuration/environment-variables/), outside
+your project, so no commit picks it up. Only you can read it. Its name comes from the title, with a
+number added when a file has that name already.
+
+| Argument | Meaning |
+|---|---|
+| `file` | The name to write to in `exports`, or a path that starts with `/` or `~/`. A file that exists is not overwritten. |
+| `--json` | Write the session's log, one event on each line. |
+| `--thinking` | Include what the model thought. |
+
+For another session, select it in the list, press `Ctrl+K`, and choose `Export as Markdown`.
+[`servo session export`](/reference/commands/session/#servo-session-export-id-options) lists what is
+in the file.
+
+## Archive a session
+
+Archive a session that you are done with and do not want in the list. Select it, press `Ctrl+K`, and
+choose `Archive`, or name it from the prompt:
+
+<Prompt>
+  /sessions archive docs search
+</Prompt>
+
+Its agents go with it, and nothing is deleted. A search still finds it. Going on in it brings it back,
+and so do `Unarchive` in the same menu and `/sessions unarchive`. Without a title, both commands show
+the sessions to pick from.
+
+A running session cannot be archived, and neither can the one you are in.
+
+## Keep a session's files
+
+`/sessions keep` protects the session you are in. Neither the
+[daily cleanup](/reference/commands/storage/#the-daily-cleanup) nor a trim you ask
+for removes its restore points, saved output, or job logs, and the same holds for
+its agents.
+
+`/sessions keep off` stops that, and the cleanup may trim the session once you
+have not used it for a while. Both work while a turn is running.
+
+From the shell,
+[`servo session keep`](/reference/commands/session/#servo-session-keep-id---off)
+does the same for any session, `Keep its files` in the `Ctrl+K` menu for the selected one, and
+[`/storage sessions`](/reference/slash-commands/storage/#storage-sessions) does it
+for the largest ones.
+
+## Delete a session
+
+Select a session in the list and press `x`. Servo says how much goes with it. Press `Enter` to delete
+it, or `Esc` to keep it. The next session is then selected, so you can clear out several in a row. In a
+search `x` is text, so press `Ctrl+K` there and choose `Delete`.
+
+You can also name a session from the prompt:
+
+<Prompt>
+  /sessions rm docs search
+</Prompt>
+
+The session, its agents, and its prompts in the
+history go, and nothing brings them back. Its cost
+[stays in `servo usage`](/reference/commands/usage/#deleted-sessions). `remove` and `delete` work in
+place of `rm`.
+
+Servo asks in a box, with `No` selected, when there is more to know. A worktree or a branch with work
+in it stays, and the box names it. It also says so when you keep the session, or when the only copy of
+changes you never committed may go with it. `/sessions rm` always asks in the box.
+[`servo session rm`](/reference/commands/session/#servo-session-rm-id---yes) lists what goes and what
+stays.
+
+Stop a running session before you delete it. To delete the one you are in, go to another one first.
+
+## Related
+
+- [`servo --sessions`](/reference/commands/#open-the-list-of-sessions)
+- [`/storage`](/reference/slash-commands/storage/)
+- [Managing Sessions](/docs/use/sessions/)

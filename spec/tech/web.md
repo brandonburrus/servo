@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Web interface
 
 **Status**: Approved by the owner on 2026-12-24. `servo web` works on this computer and through SSH, and is [not in the help yet](#what-is-built) · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md), [ADR-0175](../adr/0175-a-passkey-comes-on-top-of-the-browsers-key.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F71`, `F162`, `F163`) · **Decisions**: [ADR-0084](../adr/0084-the-web-interface-signs-in-with-a-key.md), [ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md), [ADR-0176](../adr/0176-a-passkey-comes-on-top-of-the-browsers-key.md), [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)
 
 `servo web` shows Servo in a browser: on this computer, on another one, and on a phone. Sessions and
 conversations are there to be found, followed, steered, and answered, with the changes and the agents
@@ -243,7 +243,7 @@ The owner can set a password that is asked for **on top of** the link, never in 
 
 A browser can have a passkey: Touch ID, Face ID, Windows Hello, or a security key. It is asked for
 **on top of** the browser's own key, never in its place
-([ADR-0175](../adr/0175-a-passkey-comes-on-top-of-the-browsers-key.md)).
+([ADR-0176](../adr/0176-a-passkey-comes-on-top-of-the-browsers-key.md)).
 
 - **It is asked for** when the browser comes back after 12 hours away, as [the
   password](#an-access-password) is. Whoever sets a new password has it asked for by itself once.
@@ -581,7 +581,7 @@ End-to-end tests run a real `servo web` with a scripted model, and a real browse
 | React | The owner's choice. Most libraries, and what coding agents write best |
 | The Mac app's page and look | The owner's choice. One page to build and to learn |
 | A password only on top of the link | The owner's choice ([ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md)) |
-| A passkey on top of the key, after 12 hours away | The owner's choice, in place of an hour ([ADR-0175](../adr/0175-a-passkey-comes-on-top-of-the-browsers-key.md)) |
+| A passkey on top of the key, after 12 hours away | The owner's choice, in place of an hour ([ADR-0176](../adr/0176-a-passkey-comes-on-top-of-the-browsers-key.md)) |
 | One WebSocket for everything | Browsers allow six ordinary connections to a server across all tabs, and a cookie would be the only way to guard a picture's address |
 | Hidden pages are previews | A tab that is open behind others would otherwise keep a question waiting as if someone were there |
 | A message has an ID, and nothing is replayed | One small addition makes a phone safe after any break. Keeping the connection's state would cover only short ones |
