@@ -319,7 +319,13 @@ impl Fold {
         self.leave_unfinished();
         let live: Vec<u64> = self.live().collect();
         for order in live {
-            self.change(order, |block| block.state = BlockState::Done);
+            self.change(order, |block| {
+                // A command of the owner goes on when a turn ends, and here it ends too.
+                if let BlockKind::Shell(it) = &mut block.kind {
+                    it.ran = CommandState::Stopped;
+                }
+                block.state = BlockState::Done;
+            });
         }
         self.said.clear();
     }
