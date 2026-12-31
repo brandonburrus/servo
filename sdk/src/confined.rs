@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use futures::future::FusedFuture as _;
+use futures::future::{Either, FusedFuture as _};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
 use crate::{ExecChild, ExitStatus, ProcessSignal, Result, SessionCtx, Signal, SpawnSpec};
@@ -137,22 +137,21 @@ async fn finish(mut child: Box<dyn ExecChild>, limits: RunLimits) -> Result<Fini
     let mut errors = child.errors();
     let status = {
         let read = async {
-            tokio::join!(
-                async {
-                    let mut piece = [0; 8 * 1024];
-                    // A pipe that cannot be read has no more to give.
-                    while let Ok(read @ 1..) = output.read(&mut piece).await {
-                        kept.add(&piece[..read], limits);
-                    }
-                },
-                drop_all(errors.as_mut()),
-            )
+            let output = async {
+                let mut piece = [0; 8 * 1024];
+                // A pipe that cannot be read has no more to give.
+                while let Ok(read @ 1..) = output.read(&mut piece).await {
+                    kept.add(&piece[..read], limits);
+                }
+            };
+            futures::future::join(output, drop_all(errors.as_mut())).await
         };
         let mut read = std::pin::pin!(read.fuse());
         let ended = tokio::time::timeout(limits.time, async {
-            tokio::select! {
-                status = child.wait() => status,
-                _ = &mut read => child.wait().await,
+            let first = futures::future::select(child.wait(), &mut read).await;
+            match first {
+                Either::Left((status, _)) => status,
+                Either::Right((_, waiting)) => waiting.await,
             }
         })
         .await;
