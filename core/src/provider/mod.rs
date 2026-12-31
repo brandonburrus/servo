@@ -4,6 +4,7 @@
 
 mod chat_completions;
 mod check;
+mod conversation;
 mod generate_content;
 #[cfg(test)]
 mod golden;
