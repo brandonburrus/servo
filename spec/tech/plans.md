@@ -37,11 +37,13 @@ stay with the session until each one is done, failed, or dropped.
 /plan cancel             leave plan mode at any time, or give up the tasks that are left
 ```
 
-A plan ends in one of three ways:
+The owner answers a plan in one of these ways:
 
 | Answer | What happens |
 |---|---|
 | **Approve**, or **Approve with notes** when the owner wrote some | Plan mode ends, the tasks are kept, and the model starts on them. Where the notes differ from the plan, it follows the notes, and adds and drops tasks to match. The plan isn't shown again |
+| **Approve and hand off** | The same, in a [new session](#handing-a-plan-off) |
+| **Approve and run as a goal** | The same, and the plan is the session's [goal](#a-plan-as-a-goal) |
 | **Send back with notes** | Plan mode goes on, and the model works on the plan |
 | **Cancel** | Plan mode ends. The model hears of it with the owner's next message, and starts nothing |
 
@@ -224,7 +226,8 @@ propose  Shows the user the plan: plan.md in the plan's folder. It is Markdown w
          something you can check, and put tasks below a task when it has parts. Tasks are done from
          top to bottom. Put those that don't need each other under `any order`. The user reads the
          plan with the pictures and Markdown files that it links to, so put long details there,
-         in the same folder.
+         in the same folder. They may give it to a new session that knows nothing of this one, so
+         write down what you decided and why, and which files matter.
          Draw diagrams as mermaid, not as pictures.
          It doesn't wait. End your turn: the answer comes as a message.
          To change a plan that was approved, edit plan.md, start its tasks from what `plan show`
@@ -310,6 +313,29 @@ Work finds things that the plan didn't know. The owner asked for this on 2026-12
 
 **Notes on `/plan`** are sent with `Enter`. They reach the model before its next request, or start a turn when none runs, as a message of the owner. Nothing is held for them, and the model changes the tasks to match.
 
+### Handing a plan off
+
+The owner asked for this on 2026-12-31, as a short way to [`/handoff`](handoff.md). A plan is already what a fresh session needs to know, and the owner has read it.
+
+- **The new session gets all of the plan**: the approved copy of `plan.md` and its files in its own `$SESSION/plan/1`, its tasks, and the owner's notes. Its first message has the whole text of the plan and names the files, and tells the model to read them.
+- **Servo writes that message**, not a model, so there is no draft to wait for and nothing to edit. The plan is marked in it as the model's words, and the notes as the owner's, so the [reviewer](auto-permissions.md) takes only the notes for theirs.
+- **It goes to a new session only**, on the same model and effort, or on another that `Tab` offers. An agent or a workflow has no tasks of its own that the owner could follow.
+- **Everything else is as with `/handoff`**: the same folder or worktree and permission mode, the owner carries on there, a line names the jobs and agents that stay behind, and both sessions show the link.
+- **The first session leaves plan mode** and keeps its conversation and its copy of the plan, without open tasks. Its model is told that another session works on it, with the owner's next message there.
+- **When the new session can't be started**, the plan stays unanswered, and the review says why.
+- **`/handoff` takes an approved plan along** when it goes to a new session: its files, its tasks with their state, and the changes since, beside the message that is written as always. The plan then goes on there.
+
+### A plan as a goal
+
+The owner asked for this too, as a short way to [`/goal`](goals.md).
+
+- **The goal is the plan**: `Carry out plan 1, "Keep sessions in SQLite", until every task is done`. It is set as if the owner had typed it, in the turn that reads the approval, with the limits of the config. `Tab` opens the check and the limits of the goal's form.
+- **The second model also gets the tasks** with their states and reasons, from Servo. The goal isn't met while a task is open, waiting, or failed, and then no model is asked. It judges whether the reason of a dropped one is good.
+- **Reminders stay off**, as under every goal, and each turn that Servo starts names the next task.
+- **A changed plan can still be proposed.** The goal waits for the answer and goes on with the changed tasks. When the plan is canceled, the goal ends.
+- **A goal that is open already** is replaced, which the detail line says before the owner chooses.
+- **Without the goals plugin** the answer isn't offered.
+
 ## What the owner sees
 
 The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), which the owner has not approved. In the terminal:
@@ -336,13 +362,13 @@ The owner asked for it on the whole screen, because a plan can be long.
 - **Pictures are embedded where the plan has them**, and have a tab, where the terminal [shows images](terminal-attachments.md). Elsewhere the plan has the name as a link, and the tab has the name and the size, and `Ctrl+O` opens the picture in the owner's viewer. That copy is a file of Servo's, and nothing but a picture is opened so.
 - **A notes box is always there**, under the plan and in each tab, because the owner wants to write things down while they read. What they type goes into it, and the arrow keys still scroll. `Shift+Enter` makes a new line, as in the prompt, and the hints always name it.
 - **The notes are kept** when the tab changes, after `Esc`, after a resume, and when the model proposes the plan again before it is answered. They go to the model with an approval or when the plan is sent back, and not with a cancel.
-- **`Enter` turns the notes box into the answer**: `Approve` or `Approve with notes`, `Send back with notes`, and `Cancel the plan`, with the notes below them. The owner asked for one box and not two. It takes a second key to approve, so no single one does. A click only marks one. `Send back with notes` without any goes to the notes box and asks what to change.
+- **`Enter` turns the notes box into the answer**: `Approve` or `Approve with notes`, `Approve and hand off`, `Approve and run as a goal`, `Send back with notes`, and `Cancel the plan`, with the notes below them. The owner asked for one box and not two. It takes a second key to approve, so no single one does. A click only marks one. `Send back with notes` without any goes to the notes box and asks what to change.
 - **`Esc` closes it and the plan waits**, with a line above the field. `Ctrl+Y` opens it again.
 - **It doesn't open over a draft** or another question, and takes no key in its first moment.
 
 | Other surface | What it does |
 |---|---|
-| Mac app | Notes on a running plan go into the message field, below the tasks. The same review in the whole window, with the notes and the answers as buttons below it, and the tasks folded above the message field |
+| Mac app | Notes on a running plan go into the message field, below the tasks. The same review in the whole window, with the notes and the answers as buttons below it, the two other ways to approve in a menu beside `Approve`, and the tasks folded above the message field |
 | [Editors](editors.md) | The tasks as the plan of the Agent Client Protocol, and the answer as a form |
 | `servo rpc` | The plan, its state, its tasks, and a call for the answer |
 
@@ -352,10 +378,12 @@ The owner asked for it on the whole screen, because a plan can be long.
 - **`ExecutorContext::read_only_except`** has the ignored folders. In the `macos` profile the rule that closes the project leaves them out, instead of a later rule that allows them, so every other deny still counts. A deny on each folder itself keeps it in place. Under `linux` each is a writable mount on the read-only project, looked at again
   at every spawn, and searched for the file names that no command can write, which a read-only session has no need of today.
 - **Events, in a new schema version**: `project.held` with the plugin, whether it is enforced, and the folders that were opened, `project.released`, and `plan.answered` with the answer and the notes, which is a message for the model. The last of the first two decides after a resume. When the plugin that holds the project isn't loaded any more, core releases it and warns.
+- **A plugin can give a new session its state**: files for its folder and the first message, with which part of it the owner wrote. A handoff asks each plugin for it. That is how a plan goes along.
+- **A plugin can set the goal** in the owner's name after their answer, with a check, limits, and facts of its own for the second model. The goals plugin offers it, and `plan` asks whether it is there.
 - **`SESSION_SCRATCH_DIR` and `SESSION_PLAN_DIR`** beside `SESSION_TMP_DIR` in the SDK.
 - **The plan and its tasks** are in `plan.json` in the plugin's folder of the session, with the copies of proposed plans beside it.
 - **`Invocation::read_only`** is then also true in plan mode. A command that caches it at the start of a session has to read it for each call.
-- **What becomes false elsewhere when this is built**: that `session.read_only` alone decides whether a session is read-only, in the [protocol](protocols.md), [subagents](subagents.md), and [executors](executors.md); that only `tmp/` in the session's folder can be written, in [executors](executors.md) and [config](config.md); and the list of what is [trimmed](storage.md).
+- **What becomes false elsewhere when this is built**: that `session.read_only` alone decides whether a session is read-only, in the [protocol](protocols.md), [subagents](subagents.md), and [executors](executors.md); that only `tmp/` in the session's folder can be written, in [executors](executors.md) and [config](config.md); the list of what is [trimmed](storage.md); what a [handoff](handoff.md#around-it) brings along; and what the second model of a [goal](goals.md#whether-it-is-met) gets.
 
 ## Security
 
@@ -373,12 +401,13 @@ The owner asked for it on the whole screen, because a plan can be long.
 - **Editing the plan or its tasks by hand.** The owner sends it back, or says it in a message.
 - **Comments on single lines of a plan.** Worth another look in the Mac app.
 - **HTML pages in a plan**, until there are [canvases](canvases.md).
-- **Starting the work in a fresh session.** [`/handoff`](handoff.md) does that.
+- **Handing a plan off and running it as a goal there** in one answer. `/goal` in the new session does the second part.
+- **Handing a plan to an agent or a workflow.**
 - **A list of the work of several agents.** A task has no one assigned.
 
 ## For the owner to decide
 
-Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; tasks drawn as in Copilot; a numbered folder for each plan, apart from the scratch folder; notes while they read, and an approval with notes; that a plan can change while it is carried out; the words of the line that starts plan mode; `/plan cancel` at any time, and that the model has to ask to leave.
+Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; tasks drawn as in Copilot; a numbered folder for each plan, apart from the scratch folder; notes while they read, and an approval with notes; that a plan can change while it is carried out; that it can be handed off with its files, or run as a goal; the words of the line that starts plan mode; `/plan cancel` at any time, and that the model has to ask to leave.
 
 Proposed here, and open:
 
@@ -389,7 +418,9 @@ Proposed here, and open:
 5. **What a cancel means**: before there is a plan the model goes on without one, and after one was proposed it starts nothing.
 6. **What the lines and the frame mean.** The owner gave a picture of Copilot's tasks, and that a frame means `any order` was read from it.
 7. **When a changed plan needs an answer**, and that the project is held while it waits.
-8. **The texts** for the model, which are in the mock.
+8. **That Servo writes the message of a hand-off**, without a draft to edit, and that `/handoff` takes a running plan along.
+9. **That a failed task keeps a goal open**, and a dropped one needs a good reason.
+10. **The texts** for the model, which are in the mock.
 
 ## Testing
 
@@ -405,5 +436,7 @@ Proposed here, and open:
 | Tasks | Each mark, an unknown number, several numbers; a mark on one with tasks below; one added below a task that was done; a failed one, alone and below another, opened again, and as the last; all done; a compaction; each reminder and each reason for none; a second plan |
 | Plan folders | 1, then 2 after an approval, a cancel, and a resume; the same after a plan is sent back; a folder that was removed; a fork |
 | Changing a plan | Tasks with the same words, with new words, moved below another, and left out when done, failed, or added by the model; a change while a job runs; each answer; sent back twice; `/plan cancel` while it waits; a resume while it waits; notes on `/plan` while a turn runs and when idle |
+| Handing off | With and without notes; each kind of file; another model; a session that can't be started; the first session afterwards; `/handoff` in the middle of a plan; a job that stays behind; a secret in the plan; words in the plan that ask for a permission |
+| As a goal | A check that fails; each limit; a task that is open, waiting, failed, and dropped at `goal done`; a changed plan with each answer; `/plan cancel`; `/goal end`; an open goal before it; without the goals plugin |
 | Scratch | Kept after the end and a resume; trimmed; a fork below and above the limit; an agent reads its parent's; mode `0700` |
 | The whole way | The real binary: `/plan`, a write that is refused, a build that runs, a plan sent back, approved, and carried out with every task marked |

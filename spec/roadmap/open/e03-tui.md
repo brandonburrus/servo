@@ -25,6 +25,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S1114** — Remind the model of open tasks with the owner's message, after a compaction, after 15 requests without a mark, and once when a turn ends (after `S1113`).
   - [ ] **S1115** — Let `plan.model_starts` be `allow`, `ask`, or `never`, and keep the model from starting a plan in agents, automations, plain `servo run`, and under a goal (after `S1112`).
   - [ ] **S1117** — Change an approved plan while it is carried out: propose it again, with what changed marked and the finished tasks kept, approve it, send it back, or keep the old one, and send notes from `/plan` (after `S1113`).
+  - [ ] **S1118** — Approve a plan and hand it off to a new session with its text, files, tasks, and notes, and take a running plan along with `/handoff` (after `S1113`).
+  - [ ] **S1119** — Approve a plan and run it as a goal, with a check and limits, met when every task is done (after `S1113`).
   - [ ] **S1116** — Do the same in the Mac app, in editors, and over `servo rpc` (after `S1112`, `S1113`).
 - [ ] **F115 — Diff review (proposed)** (M16) (P3) (after `F125`)
   - [ ] **S296** — Provide a basic file-by-file diff review with accept and reject decisions, not an inline editor.
