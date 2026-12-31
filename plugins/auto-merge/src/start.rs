@@ -59,6 +59,7 @@ impl Track {
             .and_then(|spending| spending.cost_micros());
         let (ended, opened) = self.update(|state| {
             state.turn = None;
+            (state.owners, state.wrote) = (false, false);
             state.mentioned.clear();
             let ended = state.running.take_if(|run| run.turn == *turn);
             if let Some(run) = &ended
@@ -217,6 +218,15 @@ impl Track {
         state.due = true;
         drop(state);
         self.wake.notify_one();
+    }
+
+    /// The owner wrote a message, which begins the next turn or goes to the one that runs.
+    pub(crate) fn wrote(&self) {
+        let mut state = self.state();
+        match state.turn {
+            Some(_) => state.owners = true,
+            None => state.wrote = true,
+        }
     }
 
     /// The owner wrote a message. Gives what the model has to hear with it, once.
@@ -432,7 +442,8 @@ impl Track {
             let followed = state.kept.followed.values().next_back();
             match (&state.opening, followed) {
                 (Some(opening), _) => (opening.settings, opening.draft, false),
-                (None, Some(one)) => (Some(one.settings), false, true),
+                // What the owner chose is for the ones that they chose it for.
+                (None, Some(_)) => (None, false, true),
                 (None, None) => {
                     return Err(
                         "this works once the user has run /auto-merge, which is theirs to do"
@@ -446,11 +457,15 @@ impl Track {
             state.kept.numbers.insert(number);
             state.opening = None;
         });
-        self.note(&format!(
+        let mut says = format!(
             "Opened #{number} {}{}",
             pull::line(&self.ctx.redact(title), 200),
             if draft { " as a draft" } else { "" }
-        ));
+        );
+        if asks {
+            says.push_str(&format!(". /auto-merge {number} tracks it"));
+        }
+        self.note(&says);
         let Some(settings) = settings else {
             // It is shown now, and nothing more is done about it.
             let _ = self.look().await;
@@ -703,6 +718,7 @@ impl Track {
             // What was off, or was put off, is looked at anew.
             if before != settings {
                 one.put_off = None;
+                one.yes = None;
                 one.told.retain(|told| told == crate::track::RESTARTED);
             }
             Some(before != settings)
@@ -747,19 +763,10 @@ impl Track {
     /// Merge one that is ready, since the owner said so.
     /// It is not merged when its newest commit is another than `head`, which they saw.
     pub(crate) fn merge_now(&self, number: u64, head: &str) {
-        self.update(|state| {
-            let Some(pull) = state.pulls.get(&number).cloned() else {
-                return;
-            };
-            if let Some(one) = state.kept.followed.get_mut(&number) {
-                one.refused = None;
-                one.yes = Some(crate::track::Yes {
-                    head: head.to_owned(),
-                    base: pull.base,
-                    asked_ms: Some(crate::track::now_ms()),
-                });
-            }
-        });
+        let pull = self.state().pulls.get(&number).cloned();
+        if let Some(pull) = pull.filter(|pull| pull.head == head) {
+            self.yes(&pull, Some(crate::track::now_ms()));
+        }
         self.hurry();
     }
 

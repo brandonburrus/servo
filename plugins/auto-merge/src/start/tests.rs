@@ -224,7 +224,10 @@ async fn one_can_be_opened_in_a_later_turn_and_another_only_after_a_yes() {
     world.gh_says("echo '{\"number\":331}'");
     open(&world, &track).await.expect("opened");
     assert_eq!(world.questions()[1].look.warning, None);
-    assert!(track.state().kept.followed.contains_key(&331));
+    let kept = track.state().kept.clone();
+    assert!(!kept.followed.contains_key(&331), "nobody turned it on");
+    let heard = world.heard.all();
+    assert!(heard.contains(". /auto-merge 331 tracks it"), "{heard}");
 }
 
 /// The model pushes and opens `number` by itself, from a checkout that Servo doesn't look at.

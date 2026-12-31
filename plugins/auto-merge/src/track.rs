@@ -16,7 +16,7 @@ use tokio::task::AbortHandle;
 
 use crate::git::Store;
 use crate::pull::{Place, Pull, Talk};
-use crate::settings::{Config, Settings};
+use crate::settings::{Config, Merge, Settings};
 
 /// The file in the plugin's folder of the session.
 const FILE: &str = "state.json";
@@ -158,6 +158,44 @@ pub(crate) struct Yes {
     pub(crate) base: String,
     /// When they were asked, or `None` when `auto` was their yes.
     pub(crate) asked_ms: Option<u64>,
+    /// How it was to be merged when they said so.
+    #[serde(default)]
+    pub(crate) mode: Merge,
+    /// What was not as usual about it then. Anything more is not covered.
+    #[serde(default)]
+    pub(crate) about: BTreeSet<String>,
+}
+
+impl Yes {
+    /// Whether it still stands for merging `pull`, about which `now` is not as usual.
+    pub(crate) fn holds(&self, pull: &Pull, mode: Merge, now: &[String]) -> bool {
+        self.head == pull.head
+            && self.base == pull.base
+            && self.mode == mode
+            && now.iter().all(|says| self.about.contains(says))
+    }
+}
+
+/// How far a merge is that GitHub was asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "at", rename_all = "snake_case")]
+pub(crate) enum MergeStep {
+    /// It was asked for, and there was no answer, for the reason that `why` has.
+    Sent { since_ms: u64, why: String },
+    /// GitHub works on it, under this name.
+    Pending { name: String },
+    /// It waits in the merge queue.
+    Queued,
+}
+
+impl MergeStep {
+    /// Just asked for.
+    pub(crate) fn sent() -> Self {
+        Self::Sent {
+            since_ms: now_ms(),
+            why: "there was no answer".to_owned(),
+        }
+    }
 }
 
 /// A merge that GitHub was asked for.
@@ -165,8 +203,9 @@ pub(crate) struct Yes {
 pub(crate) struct Merges {
     pub(crate) yes: Yes,
     pub(crate) method: String,
-    /// What GitHub calls it. `None` once it waits in the merge queue.
-    pub(crate) name: Option<String>,
+    /// One that an older build wrote down has none.
+    #[serde(default = "MergeStep::sent")]
+    pub(crate) step: MergeStep,
 }
 
 /// A pull request that auto-merge is on for.
@@ -177,35 +216,52 @@ pub(crate) struct Followed {
     pub(crate) settings: Settings,
     pub(crate) since_ms: u64,
     /// The commits that were its last one with Servo's knowledge.
+    #[serde(default)]
     pub(crate) own: BTreeSet<String>,
+    #[serde(default)]
     pub(crate) fixes: Vec<Fix>,
     /// How many pushes count toward the limit: those in turns that Servo started.
+    #[serde(default)]
     pub(crate) counted: u32,
     /// What those turns cost, in millionths of a dollar.
+    #[serde(default)]
     pub(crate) cost: u64,
     /// How often each check was handed over since the owner last looked.
+    #[serde(default)]
     pub(crate) tried: BTreeMap<String, u32>,
     /// Why it waits for the owner.
+    #[serde(default)]
     pub(crate) paused: Option<String>,
     /// What the owner was told, so that they are told once.
+    #[serde(default)]
     pub(crate) told: BTreeSet<String>,
     /// The comments outside of threads that were there at the start, or were handed over.
+    #[serde(default)]
     pub(crate) seen: BTreeSet<String>,
     /// The comments that the owner handed over.
+    #[serde(default)]
     pub(crate) handed: BTreeSet<String>,
     /// The people whose comments the model took care of and nobody has looked at since.
+    #[serde(default)]
     pub(crate) settled: BTreeSet<String>,
     /// Who else pushed to it.
+    #[serde(default)]
     pub(crate) others: BTreeSet<String>,
     /// The commits that may be pushed whatever is in them.
+    #[serde(default)]
     pub(crate) allowed: BTreeSet<String>,
     /// What it was like when the owner said `Not yet`.
+    #[serde(default)]
     pub(crate) put_off: Option<String>,
     /// The commit that GitHub refused to merge.
+    #[serde(default)]
     pub(crate) refused: Option<String>,
+    #[serde(default)]
     pub(crate) yes: Option<Yes>,
+    #[serde(default)]
     pub(crate) merges: Option<Merges>,
     /// The names of the checks of the commit before this one, and this one's.
+    #[serde(default)]
     pub(crate) checks: BTreeMap<String, BTreeSet<String>>,
     /// What the model was told of, so that it is told once. See [`Cause::key`].
     #[serde(default)]
@@ -268,6 +324,7 @@ impl Followed {
         self.tried.clear();
         self.refused = None;
         self.put_off = None;
+        self.yes = None;
         // What is still in the way is handed over again.
         self.told_model.clear();
     }
@@ -466,6 +523,10 @@ pub(crate) struct State {
     pub(crate) pushed: HashMap<u64, Instant>,
     /// The turn that runs.
     pub(crate) turn: Option<TurnId>,
+    /// Whether that turn is the owner's: it began with a message of theirs, or got one.
+    pub(crate) owners: bool,
+    /// Whether the owner wrote a message that begins the next turn.
+    pub(crate) wrote: bool,
     /// When a surface last showed the session.
     pub(crate) shown: Option<Instant>,
     /// When GitHub last answered, and since when it does not, with why.
@@ -482,6 +543,14 @@ pub(crate) struct State {
     pub(crate) claims: BTreeMap<u64, File>,
     /// Who can write to the repository, as of when.
     pub(crate) writers: HashMap<String, (Instant, bool)>,
+}
+
+impl State {
+    /// The pull request that Servo started the turn for that runs.
+    pub(crate) fn woken_for(&self) -> Option<u64> {
+        let running = self.running.as_ref()?;
+        (self.turn.as_ref() == Some(&running.turn)).then_some(running.number)
+    }
 }
 
 /// What does not depend on the session.
@@ -563,6 +632,8 @@ impl Track {
             state.kept = read(&home.join(FILE)).unwrap_or_default();
         }
         for followed in state.kept.followed.values_mut() {
+            // Whoever continues says what is to be merged.
+            followed.yes = None;
             if followed.paused.is_none() {
                 followed.paused = Some(RESTARTED.to_owned());
                 followed.told.remove(RESTARTED);

@@ -121,13 +121,16 @@ fn unknown(word: &str) -> String {
     )
 }
 
+/// Where the last word of `args` begins.
+pub(crate) fn last_word(args: &str) -> usize {
+    args.trim_end_matches(|letter: char| !letter.is_whitespace())
+        .len()
+}
+
 /// What can stand where the last word of `args` is: each word with what it is for.
 /// `numbers` are the pull requests that can be named, each with its title.
 pub(crate) fn complete(args: &str, numbers: &[(u64, String)]) -> Vec<(String, String)> {
-    let (before, typed) = match args.rfind(char::is_whitespace) {
-        Some(at) => args.split_at(at + 1),
-        None => ("", args),
-    };
+    let (before, typed) = args.split_at(last_word(args));
     let given: Vec<&str> = before.split_whitespace().collect();
     let hashed = typed.starts_with('#');
     let digits = typed.strip_prefix('#').unwrap_or(typed);

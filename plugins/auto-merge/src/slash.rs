@@ -107,9 +107,7 @@ impl SlashCommand for AutoMergeSlash {
             .filter(|pull| shows_all || pull.is_open())
             .map(|pull| (pull.number, pull.title.clone()))
             .collect();
-        let before = args
-            .rfind(char::is_whitespace)
-            .map_or("", |at| &args[..=at]);
+        let before = &args[..words::last_word(args)];
         words::complete(args, &named)
             .into_iter()
             .map(|(word, says)| {
