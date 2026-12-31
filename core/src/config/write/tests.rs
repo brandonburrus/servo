@@ -94,7 +94,7 @@ fn a_property_added_inside_one_line_objects_opens_them_all() {
     );
     assert_eq!(
         updated,
-        "{\n  \"providers\": {\n    \"local\": {\n      \"base_url\": \"x\",\n      \"models\": {\n        \"m\": {\n          \"context_window\": 9\n        }\n      },\n    },\n  }, // p\n}\n"
+        "{\n  \"providers\": {\n    \"local\": {\n      \"base_url\": \"x\",\n      \"models\": {\n        \"m\": {\n          \"context_window\": 9,\n        },\n      },\n    },\n  }, // p\n}\n"
     );
     // Replacing a value that is there keeps a one-line object on one line.
     let replaced = set("{ \"a\": { \"b\": 1 } }", &["a", "b"], json!(2));
