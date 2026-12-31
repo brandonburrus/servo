@@ -1,0 +1,29 @@
+version: "3"
+
+tasks:
+  sync:
+    desc: Create or refresh the uv environment
+    cmds:
+      - uv sync --locked
+
+  lint:
+    desc: Lint and format-check the benchmark and the evals
+    cmds:
+      - uv run --locked ruff check .
+      - uv run --locked ruff format --check .
+
+  fmt:
+    desc: Apply formatting and safe lint fixes
+    cmds:
+      - uv run --locked ruff format .
+      - uv run --locked ruff check --fix .
+
+  test:
+    desc: Unit tests for the benchmark and the evals themselves
+    cmds:
+      - uv run --locked pytest
+
+  bench:
+    desc: 'Run, report, or compare (task quality:bench -- evals report FOLDER)'
+    cmds:
+      - uv run --locked python -m servo_bench {{.CLI_ARGS}}
