@@ -24,7 +24,7 @@ use servo_agent_sdk::{
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::frontend::command::Ran;
+use crate::frontend::command::{JobId, Ran};
 use crate::frontend::queue;
 use crate::held::{Ahead, Position, Work};
 use crate::queue::Ticket;
@@ -111,7 +111,7 @@ pub(crate) enum Came {
         answer: Result<WidgetAnswer>,
     },
     /// The command came to an end.
-    Ran(Ran),
+    Ran(JobId, Ran),
 }
 
 /// A call that was answered.

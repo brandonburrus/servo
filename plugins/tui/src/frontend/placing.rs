@@ -15,11 +15,10 @@ use servo_agent_sdk::{
     SessionHandle, SessionSurfaces,
 };
 
-use super::command::{Job, Ran, Refused};
-use super::{Attended, Beside, SEND_AGAIN, STEER_AGAIN, apply_presentation, ended_as};
+use super::command::{Fell, Job, Ran, Refused};
+use super::{Attended, Beside, OnScreen, SEND_AGAIN, STEER_AGAIN, apply_presentation, ended_as};
 use crate::app::{App, Block, ERROR_ABOVE, NoteKind};
 use crate::calls::{Came, Kind};
-use crate::files::Asking;
 use crate::held::{Line, Work};
 use crate::history::History;
 use crate::joining::join;
@@ -139,7 +138,8 @@ impl Attended<'_> {
     /// under the turn already sent.
     pub(super) fn send_placed(&mut self, outgoing: Outgoing) {
         self.dirty = true;
-        if self.shared.app().placed {
+        // A message that waited was this session's already, so nobody asks where it belongs.
+        if self.shared.app().placed || !outgoing.comes_back() {
             return self.send_now(outgoing);
         }
         let Some(control) = self.caps.control.clone() else {
@@ -153,13 +153,13 @@ impl Attended<'_> {
     /// another surface can have sent it its first message. Says whether that is looked at.
     /// It is also how a session that is lost is told from one that has ended.
     pub(super) fn follows(&mut self) -> bool {
-        if self.followed {
+        if self.shown.followed {
             return false;
         }
         let Some(control) = self.caps.control.clone() else {
             return false;
         };
-        self.followed = true;
+        self.shown.followed = true;
         self.dirty = true;
         // Still why the session went, if it went nowhere.
         let fell = self.fell.take();
@@ -188,10 +188,10 @@ impl Attended<'_> {
                     "nothing was sent; press Enter to try placing the session again",
                 );
                 // For when the session is gone, and nobody can try that.
-                self.fell = Some(Refused {
+                self.fell = Some(Fell::now(Refused {
                     problem: error.to_string(),
                     hint: crate::error_hint::hint(&error, GONE),
-                });
+                }));
                 let mut app = self.shared.app();
                 let Some(outgoing) = outgoing else {
                     return app.report(error.to_string(), hint);
@@ -383,11 +383,10 @@ impl Attended<'_> {
         self.shared.replace(app);
         self.bring_draft();
         self.go_to_place();
-        self.reads(stream);
-        // What the other session was asked is no answer of this one.
-        self.files = Asking::default();
         self.keep_taken();
-        self.stopped = false;
+        // What the other session was asked is no answer of this one, and what it was told
+        // this one was not.
+        self.shown = OnScreen::saying(stream);
         self.monitor.put_away();
         // Closed once the replacement is up, so nothing running is lost to a switch that
         // served nothing, and the way it ended: a `/new` typed after a turn failed is not

@@ -9,7 +9,7 @@ use super::*;
 use crate::app::{Action, Block};
 use crate::frontend::tests::{
     Compacts, Dropped, Goes, Quiet, Taking, Where, attended, attended_on, checkout, ends, entry,
-    slash, surface, within,
+    leaves, slash, surface, within,
 };
 use crate::opening::tests::{Desk, settled, stood, unrun};
 use crate::surface::Signals;
@@ -298,7 +298,7 @@ async fn leaving_while_a_command_can_be_cancelled_gives_back_the_session_it_open
         attended.shared.app().quit = quit;
         let left = Arc::clone(&attended.shared);
 
-        assert_eq!(within(attended.leave(None)).await, Ok(code));
+        assert_eq!(within(leaves(attended, None)).await, Ok(code));
 
         assert_eq!(
             manager.closed().len(),
@@ -1125,4 +1125,83 @@ async fn a_command_shown_from_the_diff_screen_leaves_no_line() {
     assert!(app.history.entries().is_empty(), "nothing to recall");
     let screen = app.diff.as_ref().expect("the screen is still up");
     assert!(screen.said().contains("there is no /inspect"));
+}
+
+/// While the machine cannot be reached a command still goes, and the next one waits for it as
+/// it does at any other time. What the first comes to is its own.
+#[tokio::test]
+async fn a_second_command_waits_for_the_first_also_while_the_session_is_cut_off() {
+    let mut session: Arc<dyn SessionHandle> = Taking::named("s");
+    let mut attended = attended(&mut session, Signals::none());
+    let (go, ran) = (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
+    attended.shared.replace_slash_commands(vec![
+        entry(Stands {
+            go: Arc::clone(&go),
+            comes_to: Outcome::Fails,
+            cancellable: false,
+        }),
+        entry(Runs(Arc::clone(&ran))),
+    ]);
+    let now = std::time::Instant::now();
+    attended.shared.app().cut_off = Some(crate::cut_off::CutOff::new("box".to_owned(), now));
+    attended.run_slash("/stand".to_owned());
+    assert!(!attended.release().await.expect("goes on"));
+    assert!(attended.shared.app().waiting.takes());
+    attended.run_slash("/runs".to_owned());
+    go.notify_one();
+    ends(&mut attended).await;
+    let said = texts(&attended.shared);
+    let back = "1 command was not run because the command above failed; it is back in the prompt";
+    assert_eq!(said, ["/stand", "it fell", back]);
+    assert!(!ran.load(Ordering::SeqCst), "it was to follow the first");
+}
+
+/// What a job came to is not taken for what the one after it did.
+#[test]
+fn a_result_goes_to_its_own_job() {
+    let mut running = Running {
+        id: JobId(2),
+        job: Job::Place(None),
+        since: Instant::now(),
+        stop: None,
+        ran: None,
+    };
+    running.came_to(JobId(1), Ran::Stopped);
+    assert!(!running.is_over());
+    running.came_to(JobId(2), Ran::Stopped);
+    assert!(running.is_over());
+}
+
+/// Nothing more need be sent for that: a while is enough.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_ends_much_later_did_not_go_with_the_command() {
+    for (later, code) in [(false, 1), (true, 0)] {
+        let (desk, go) = doing(&[Step::Fail], false).await;
+        go.notify_one();
+        desk.until("over", |desk| !desk.shared.app().running).await;
+        if later {
+            tokio::time::sleep(SETTLE * 2).await;
+        }
+        desk.host.session().falls_silent();
+        assert_eq!(within(desk.ends()).await, Ok(code), "later: {later}");
+    }
+}
+
+/// The page is for every command, also for one that the surface answers by itself.
+#[tokio::test]
+async fn a_help_flag_after_a_subcommand_does_not_run_it() {
+    let app = App::new("a/model".to_owned(), crate::history::History::at(None));
+    let sessions = Arc::new(Where::default()) as Arc<dyn servo_agent_sdk::Sessions>;
+    let library = crate::sessions::fake::FakeLibrary::of([], []);
+    let host = servo_agent_sdk::FrontendHost::new(sessions).with_library(library as _);
+    let shared = Arc::new(Shared::detached_with(app, host));
+    let mut session = Taking::named("s") as Arc<dyn SessionHandle>;
+    shared.replace_slash_commands(crate::commands::builtins());
+    for line in ["/sessions search --help", "/resume search -h"] {
+        slash(&shared, &mut session, line).await;
+        let said = texts(&shared);
+        let page = said.last().expect("a page");
+        assert!(page.starts_with("**`/sessions search"), "{line}: {page}");
+        assert!(shared.app().sessions.is_none());
+    }
 }
