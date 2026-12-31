@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{AgentProgram, GRANTS_FILE, ProgramPlace, lock_beside};
 
+use crate::config::read_own;
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, atomic_write, lock_exclusive};
 
 /// The format this build writes.
@@ -240,10 +240,10 @@ impl GrantsStore {
                 lock_path.display()
             )
         })?;
-        let mut document = match files::read(&self.path, MOST_GRANTS) {
+        let mut document = match read_own(&self.path, MOST_GRANTS) {
             Ok(None) => json!({}),
-            Ok(Some(bytes)) if bytes.is_empty() => json!({}),
-            Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(|error| {
+            Ok(Some(text)) if text.is_empty() => json!({}),
+            Ok(Some(text)) => serde_json::from_str(&text).map_err(|error| {
                 format!(
                     "{} is not valid JSON: {error}; fix or remove it, then try again",
                     self.path.display()
@@ -322,11 +322,11 @@ fn root_key(root: &Path) -> String {
 }
 
 fn read(path: &Path) -> Result<Value, String> {
-    match files::read(path, MOST_GRANTS) {
+    match read_own(path, MOST_GRANTS) {
         Ok(None) => Ok(json!({})),
-        Ok(Some(bytes)) if bytes.is_empty() => Ok(json!({})),
-        Ok(Some(bytes)) => {
-            let value: Value = serde_json::from_slice(&bytes)
+        Ok(Some(text)) if text.is_empty() => Ok(json!({})),
+        Ok(Some(text)) => {
+            let value: Value = serde_json::from_str(&text)
                 .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))?;
             if let Some(version) = value.get("version")
                 && version.as_u64() != Some(GRANTS_VERSION)
