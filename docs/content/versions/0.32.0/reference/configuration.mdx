@@ -1,0 +1,48 @@
+---
+title: Configuration
+description: "Where Servo reads configuration, how layers override each other, and links to the reference of every setting."
+order: 20
+---
+
+Servo reads configuration from JSONC files, environment variables, and
+command-line flags. Later layers override earlier ones key by key, and unknown
+keys fail with an error instead of being ignored. Keyboard shortcuts are not
+configuration: they live in their own file, `~/.servo/keybinds.json`, described
+in [Keybinds](/reference/configuration/keybinds/#customize-keybinds).
+
+## Pages
+
+| Page | Covers |
+|---|---|
+| [config.json](/reference/configuration/config-json/) | User and project file layers, JSONC syntax, an index of every top-level key, the small settings blocks, error messages, and the default config |
+| [Models and Providers](/reference/configuration/models/) | `model` and `providers`: roles, backup models, credential sources, prompt caching, attachments, and prices |
+| [Provider APIs](/reference/configuration/provider-apis/) | What each provider API does differently, request settings, retries and timeouts, and reply warnings |
+| [Sandbox and Permissions](/reference/configuration/sandbox-and-permissions/) | `sandbox`, `permissions`, and `bash` |
+| [Terminal](/reference/configuration/terminal/) | `tui` and `theme`: the title line and status line, and notifications |
+| [Plugin Settings](/reference/configuration/plugin-settings/) | Turning a plugin off, and the block of each plugin |
+| [Environment Variables](/reference/configuration/environment-variables/) | Variables Servo reads, terminal conventions, and variables it sets in session commands |
+| [Keybinds](/reference/configuration/keybinds/) | Every keyboard shortcut and `keybinds.json` |
+| [Themes](/reference/configuration/themes/) | The built-in themes and the theme file format |
+
+## Precedence
+
+From lowest to highest:
+
+1. The shared user file at `~/.agents/servo.json`.
+2. The user file at `~/.servo/config.json`.
+3. Project `.servo.json` files, from the repository root down to the working directory.
+4. The environment.
+5. `-c <key>=<value>` overrides.
+6. `-m` or `--model`, `--effort` or `--thinking`, `--bash-verbosity LEVEL`, `--approve`,
+   and `--permissions` on `servo run`. Bare `servo` and `servo session resume` take the
+   model, effort, and permission options too.
+
+The [config.json reference](/reference/configuration/config-json/#layers-and-precedence)
+details how each layer applies and what user-only keys restrict.
+
+## Related
+
+- [Configuration and trust](/docs/customize/configuration-and-trust/)
+- [Set Up a Model Provider](/docs/setup-provider/)
+- [Keybinds](/reference/configuration/keybinds/)
+- [Themes](/reference/configuration/themes/)
