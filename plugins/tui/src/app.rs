@@ -47,6 +47,7 @@ use crate::keymap::{Context, KeyAction, Keymap};
 use crate::leaving::{Answer, Leaving, Parting};
 use crate::mention::{self, Mention};
 use crate::menu::{Candidate, Kind, Menu, Offered, Source};
+use crate::naming::OtherSessions;
 use crate::numbers::Numbers;
 use crate::queue::{End, Queue, Ticket};
 use crate::view::{Docked, WEDGE};
@@ -1759,6 +1760,8 @@ pub(crate) struct App {
     pub(crate) files: Files,
     /// The issues and pull requests a `#` can name.
     pub(crate) numbers: Numbers,
+    /// The other sessions that an `&` can name.
+    pub(crate) others: OtherSessions,
     /// Where the words of the line just handed to the frontend name files and skills, to
     /// follow them to the session: set by [`App::submit`] and taken by [`App::wire`] in the
     /// same pass.
@@ -1969,6 +1972,7 @@ impl App {
             offered: Offered::default(),
             files: Files::default(),
             numbers: Numbers::default(),
+            others: OtherSessions::default(),
             expand: Vec::new(),
             notice: None,
             news: Vec::new(),
@@ -2311,6 +2315,7 @@ impl App {
             self.workspace = path.to_path_buf();
             self.files = Files::default();
             self.numbers = Numbers::default();
+            self.others = OtherSessions::default();
         }
     }
 
@@ -2373,6 +2378,15 @@ impl App {
             let names = || sent.is_some_and(|line| !mention::numbers(&line.draft).is_empty());
             (self.numbers.unasked() && names()).then(String::new)
         })
+    }
+
+    /// What to ask the session of the others: what is being typed after an `&`.
+    pub(crate) fn wants_sessions(&mut self) -> Option<String> {
+        let naming = crate::menu::session_at(self.input.text(), self.input.cursor());
+        let naming = naming.filter(|naming| {
+            self.look.max_completions > 0 && self.input.typed_at(naming.range.start)
+        });
+        self.others.question(naming.as_ref())
     }
 
     /// Where `draft` names what the session is to read. Where it has no issues, a `#` is only
@@ -4443,14 +4457,11 @@ impl App {
         if self.look.max_completions == 0 {
             return None;
         }
-        let menu = Menu::of(
-            &self.candidates,
-            &self.files,
-            &self.numbers,
-            self.input.text(),
-            self.input.cursor(),
-        )
-        .or_else(|| Menu::arguments(&self.offered, self.input.text()))?;
+        let (text, cursor) = (self.input.text(), self.input.cursor());
+        // Ahead of the others, because a title can have a word that looks like another name.
+        let menu = Menu::sessions(&self.others, text, cursor)
+            .or_else(|| Menu::of(&self.candidates, &self.files, &self.numbers, text, cursor))
+            .or_else(|| Menu::arguments(&self.offered, self.input.text()))?;
         // A word read from the text can run into a placeholder, which is one
         // character: what a row replaces stops at its edge.
         let mut menu = menu.of_at_most(most);
@@ -4524,6 +4535,14 @@ impl App {
         };
         if menu.word().is_some() {
             return self.spell(&menu);
+        }
+        if menu
+            .picked()
+            .is_some_and(|row| row.kind == Kind::Everywhere)
+        {
+            self.others.look_everywhere(menu.range.start);
+            self.walk = None;
+            return;
         }
         let Some(done) = menu.completed(self.input.text()) else {
             return;

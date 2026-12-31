@@ -33,6 +33,7 @@ can be turned off with `tui.disabled`.
   | A leading `/` | Slash commands and skills |
   | `@` | Agent definitions and workspace files |
   | `#` | The project's issues and pull requests |
+  | `&` | Your other sessions |
   | A command's name and a space | What the command offers for its arguments, as `/sessions` and `/help` do |
 
   `Tab` moves through the list, and [`Enter`](/reference/configuration/keybinds/#completion) runs a
@@ -45,6 +46,7 @@ can be turned off with `tui.disabled`.
   give that agent its part.
 - `#123` mentions: the title and text of an issue or a pull request, from the
   [GitHub plugin](/reference/built-in-plugins/github/).
+- `&"Title"` mentions: the model is told [which session you mean](/docs/use/sessions/#name-the-session-you-mean).
 - `!command`: a line you type that starts with `!` runs as a shell command
   through the session's executor between turns, without a model turn, and the
   model reads it with your next message. Its line is shown like a message of
@@ -52,7 +54,7 @@ can be turned off with `tui.disabled`.
 - `Ctrl+E`: write the prompt in `$VISUAL` or `$EDITOR`.
 - Prompt colors: a typed leading `/` command turns cyan, a typed `@` mention
   of a file turns blue and one of an agent purple, a `#123` takes the color GitHub gives its
-  status, and a line starting with `!` turns the prompt outline and send arrow orange. A large
+  status, the name of a session turns pink, and a line starting with `!` turns the prompt outline and send arrow orange. A large
   paste placeholder is pale purple.
 - [Markdown in the prompt](#markdown-in-the-prompt), drawn in the colors of a reply while you type.
 - The slash commands that act on the terminal:

@@ -1609,6 +1609,32 @@ fn a_number_lists_the_issues_under_their_own_name() {
     insta::assert_snapshot!(drawn);
 }
 
+/// The other sessions are listed by their titles, with what each is at the right, and the last
+/// row says that there are more.
+#[test]
+fn an_and_lists_the_other_sessions() {
+    use servo_agent_sdk::{Completion, CompletionKind};
+    let titled = |title: &str, detail| {
+        let quoted = format!("\"{title}\"");
+        Completion::new(quoted.as_str(), detail).with_label(quoted.as_str())
+    };
+    let long = "Find out why the release for Linux on ARM takes twice as long as the others";
+    let rows = vec![
+        titled("Rename the flag", "working · 01K3TA"),
+        titled(long, "saved · 01K3SB"),
+        Completion::new("01K3RC", "idle · 01K3RC"),
+        Completion::new("", "2 more").with_kind(Some(CompletionKind::Elsewhere)),
+    ];
+    let mut others = crate::naming::OtherSessions::default();
+    others.offer("", servo_agent_sdk::Completions::new(rows));
+    let mut open = view(&[], &Status::Idle);
+    open.prompt = "ask &";
+    open.cursor = open.prompt.len();
+    let menu = Menu::sessions(&others, open.prompt, open.cursor).expect("it is open");
+    open.menu = Some(menu.of_at_most(8));
+    insta::assert_snapshot!(drawn_at(&open, 80, 16));
+}
+
 /// The list the field opens on a slash is part of the field: its own top edge
 /// is the only rounded one left, and the field's is replaced by the seam they
 /// meet on, so the two rows read as one box that grew upwards.

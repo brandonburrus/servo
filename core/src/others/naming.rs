@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     Completion, CompletionKind, Completions, NameNote, NameSign, NameSource, NamedLine,
     NamedSession, OtherSession, OtherSessions, OtherState, Reference, Result, SessionOps,
+    session_note_line,
 };
 
 use super::finding::{Matching, Scope};
@@ -78,8 +79,8 @@ fn told(found: &[(&str, NamedSession)]) -> Option<String> {
         };
         let _ = writeln!(
             text,
-            "- {written} is session {}, which {state}.",
-            session.short
+            "{}",
+            session_note_line(written, &session.short, state)
         );
     }
     let (one, id) = match found {
