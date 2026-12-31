@@ -1108,6 +1108,7 @@ impl Contributions {
             undo_checks: _,
             secret_env: _,
             warnings: _,
+            on_used: _,
         } = self;
         use ContributionListing as Kind;
         std::iter::empty()

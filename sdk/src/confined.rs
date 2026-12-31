@@ -30,7 +30,7 @@ pub enum Keep {
 #[non_exhaustive]
 pub struct RunLimits {
     pub time: Duration,
-    /// In bytes.
+    /// In bytes, for the output and for errors that are kept apart, each.
     pub output: usize,
     pub keep: Keep,
 }
@@ -60,9 +60,11 @@ pub struct Finished {
     /// How it ended, or `None` when its time was up and it was stopped.
     pub status: Option<ExitStatus>,
     /// Its standard output, with its standard error unless the
-    /// [spec](SpawnSpec::with_errors_apart) keeps them apart. Those are dropped then.
+    /// [spec](SpawnSpec::with_errors_apart) keeps them apart.
     pub output: Vec<u8>,
-    /// Whether it printed more than was kept.
+    /// Its standard error, where that is kept apart.
+    pub errors: Vec<u8>,
+    /// Whether there was more output than was kept.
     pub cut: bool,
 }
 
@@ -106,6 +108,14 @@ struct Kept {
 }
 
 impl Kept {
+    async fn read(&mut self, from: &mut (dyn AsyncRead + Send + Unpin), limits: RunLimits) {
+        let mut piece = [0; 8 * 1024];
+        // A pipe that cannot be read has no more to give.
+        while let Ok(read @ 1..) = from.read(&mut piece).await {
+            self.add(&piece[..read], limits);
+        }
+    }
+
     fn add(&mut self, piece: &[u8], limits: RunLimits) {
         match limits.keep {
             Keep::Start => {
@@ -132,19 +142,17 @@ impl Kept {
 
 async fn finish(mut child: Box<dyn ExecChild>, limits: RunLimits) -> Result<Finished> {
     let group = Group(child.signal_handle());
-    let mut kept = Kept::default();
+    let (mut kept, mut said) = (Kept::default(), Kept::default());
     let mut output = child.output();
     let mut errors = child.errors();
     let status = {
         let read = async {
-            let output = async {
-                let mut piece = [0; 8 * 1024];
-                // A pipe that cannot be read has no more to give.
-                while let Ok(read @ 1..) = output.read(&mut piece).await {
-                    kept.add(&piece[..read], limits);
+            let errors = async {
+                if let Some(errors) = &mut errors {
+                    said.read(errors, limits).await;
                 }
             };
-            futures::future::join(output, drop_all(errors.as_mut())).await
+            futures::future::join(kept.read(&mut output, limits), errors).await
         };
         let mut read = std::pin::pin!(read.fuse());
         let ended = tokio::time::timeout(limits.time, async {
@@ -167,18 +175,14 @@ async fn finish(mut child: Box<dyn ExecChild>, limits: RunLimits) -> Result<Fini
     };
     if limits.keep == Keep::End {
         kept.shorten(limits.output);
+        said.shorten(limits.output);
     }
     Ok(Finished {
         status,
         output: kept.bytes,
+        errors: said.bytes,
         cut: kept.cut,
     })
-}
-
-async fn drop_all(from: Option<&mut Box<dyn AsyncRead + Send + Unpin>>) {
-    if let Some(from) = from {
-        let _ = tokio::io::copy(from, &mut tokio::io::sink()).await;
-    }
 }
 
 #[cfg(all(test, feature = "process"))]

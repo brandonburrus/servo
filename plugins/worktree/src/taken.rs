@@ -88,6 +88,20 @@ pub fn leave(state: &Path, note: Note) -> io::Result<()> {
     files::replace(&path, &serde_json::to_vec(&notes)?)
 }
 
+/// The model was told of `told`. What was left since stays.
+fn forget(path: &Path, told: &[Note]) -> io::Result<()> {
+    let mut notes = read(path)?;
+    for note in told {
+        if let Some(at) = notes.iter().position(|kept| kept == note) {
+            notes.remove(at);
+        }
+    }
+    if notes.is_empty() {
+        return fs::remove_file(path);
+    }
+    files::replace(path, &serde_json::to_vec(&notes)?)
+}
+
 /// Says it with the owner's next message.
 pub(crate) struct Tell;
 
@@ -107,14 +121,20 @@ impl UserMessageHook for Tell {
         if notes.is_empty() {
             return Ok(UserMessageAnswer::unchanged());
         }
-        if let Err(error) = fs::remove_file(&path) {
-            ctx.warn(
-                &format!("the model is told again of the files that came from a fork: {error}"),
-                "check the permissions of the session's folder",
-            );
-        }
-        let told: Vec<String> = notes.iter().map(Note::said).collect();
-        let patch = UserMessagePatch::new(input.input).with_note(Some(told.join("\n")));
+        let said: Vec<String> = notes.iter().map(Note::said).collect();
+        let ctx = ctx.clone();
+        let patch = UserMessagePatch::new(input.input)
+            .with_note(Some(said.join("\n")))
+            .when_told(move || {
+                if let Err(error) = forget(&path, &notes) {
+                    ctx.warn(
+                        &format!(
+                            "the model is told again of the files that came from a fork: {error}"
+                        ),
+                        "check the permissions of the session's folder",
+                    );
+                }
+            });
         Ok(UserMessageAnswer::Continue { patch: Some(patch) })
     }
 }

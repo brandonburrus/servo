@@ -7,11 +7,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     FaultPolicy, FileAccess, FileRule, PathGlob, PermissionAccess, PermissionVerdict, Result,
-    SessionCtx, Signal, SpawnSpec, StorageRoom, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
+    RunLimits, SessionCtx, SpawnSpec, StorageRoom, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
     ToolBeforeAnswer, ToolBeforeHook, ToolBeforeInput, TurnEndAnswer, TurnEndHook, TurnEndInput,
     TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
-use tokio::io::AsyncReadExt as _;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -20,6 +19,9 @@ use crate::git::{Refusal, turns};
 
 /// How long recording one turn may take. Its files are not known after that.
 const LONGEST: Duration = Duration::from_secs(10);
+
+/// The most that is read of what git prints.
+const PRINTED: usize = 1024 * 1024;
 
 /// Where git finds the owner's own configuration. What they ignore and filter everywhere is
 /// said there, and the environment of a command may lack it.
@@ -181,30 +183,20 @@ async fn run(
         .with_env(env)
         .with_files(FileAccess::enforced(vec![own]))
         .with_own_state(Some(PathBuf::from(store)));
-    let mut child = ctx.spawn(spec).await.map_err(|error| error.to_string())?;
-    let mut output = child.output();
-    let mut printed = Vec::new();
-    let ended = tokio::time::timeout_at(ends, async {
-        output.read_to_end(&mut printed).await?;
-        child.wait().await.map_err(std::io::Error::other)
-    })
-    .await;
-    // With whatever a filter left running.
-    let _ = child.signal_group(Signal::Kill);
-    let status = match ended {
-        Ok(status) => status.map_err(|error| error.to_string())?,
-        Err(_) => {
-            let _ = child.wait().await;
-            return Err(format!(
-                "it took longer than {} seconds to record them",
-                LONGEST.as_secs()
-            ));
+    let limits = RunLimits::new(ends.saturating_duration_since(Instant::now()), PRINTED);
+    let ended = ctx.run_to_end(spec, limits).await;
+    let ended = ended.map_err(|error| error.to_string())?;
+    let printed = String::from_utf8_lossy(&ended.output).into_owned();
+    match ended.status {
+        None => Err(format!(
+            "it took longer than {} seconds to record them",
+            LONGEST.as_secs()
+        )),
+        Some(status) if status.success() && ended.cut => {
+            Err("git printed more than is read".to_owned())
         }
-    };
-    let printed = String::from_utf8_lossy(&printed).into_owned();
-    match status.success() {
-        true => Ok(printed),
-        false => Err(printed),
+        Some(status) if status.success() => Ok(printed),
+        Some(_) => Err(printed),
     }
 }
 
