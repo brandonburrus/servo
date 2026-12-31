@@ -15,8 +15,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::Queue;
 use super::{
-    Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, enqueue_next,
-    reached_itself, serve_while_running,
+    Call, Closer, Counted, Desk, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing,
+    enqueue_next, reached_itself, serve_while_running,
 };
 use crate::accounts::SpendingSources;
 use crate::aside::AsideSeed;
@@ -117,6 +117,10 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
     assert_eq!(idle.busy(), 0, "the refused turn was not counted");
 }
 
+fn desk<'a>(ids: &'a Ids, queue: &'a Queue, idle: &'a Arc<Idle>) -> Desk<'a> {
+    Desk { ids, queue, idle }
+}
+
 /// A turn queued behind the one that ended never runs, so a frontend waiting
 /// on it is told the session is over rather than handed the previous turn's
 /// outcome: the ending is published before the queued counts are released.
@@ -124,21 +128,21 @@ async fn a_command_cannot_send_into_the_session_it_runs_inside() {
 async fn a_waiter_is_told_the_session_ended_rather_than_given_the_previous_turn() {
     let id = SessionId::from("01J0000000000000000000000A");
     let idle = Arc::new(Idle::default());
-    idle.begin();
-    idle.begin();
+    let running = Counted::by(&idle);
+    let queued = Counted::by(&idle);
     let waiting = tokio::spawn({
         let idle = Arc::clone(&idle);
         let id = id.clone();
         async move { idle.wait(&id).await }
     });
     tokio::task::yield_now().await;
-    idle.finish(Some(TurnOutcome::new(
+    running.finish(TurnOutcome::new(
         TurnId::from("01J0000000000000000000001A"),
         TurnReason::Completed,
         "",
-    )));
+    ));
     idle.end();
-    idle.finish(None);
+    drop(queued);
     let outcome = waiting.await.expect("the waiter task");
     assert!(
         matches!(outcome, Err(Error::Other(_))),
@@ -154,7 +158,7 @@ async fn a_waiter_is_told_the_session_ended_rather_than_given_the_previous_turn(
 async fn a_close_deferred_behind_the_only_turn_is_what_a_waiter_hears() {
     let id = SessionId::from("01J0000000000000000000000A");
     let idle = Arc::new(Idle::default());
-    idle.begin();
+    let running = Counted::by(&idle);
     let waiting = tokio::spawn({
         let idle = Arc::clone(&idle);
         let id = id.clone();
@@ -162,11 +166,11 @@ async fn a_close_deferred_behind_the_only_turn_is_what_a_waiter_hears() {
     });
     tokio::task::yield_now().await;
     idle.end();
-    idle.finish(Some(TurnOutcome::new(
+    running.finish(TurnOutcome::new(
         TurnId::from("01J0000000000000000000001A"),
         TurnReason::Completed,
         "",
-    )));
+    ));
     let outcome = waiting.await.expect("the waiter task");
     assert!(
         matches!(outcome, Err(Error::Other(_))),
@@ -222,6 +226,52 @@ fn a_turn_with_nothing_waiting_on_it_ends_open() {
     assert_eq!(held.len(), 1, "an interrupt is held rather than answered");
 }
 
+/// Whatever ends a session while a close waits answers that close, and only that one.
+#[test]
+fn every_ending_answers_the_close_that_waits() {
+    type End = fn(&mut Mailbox<'_>) -> super::Closing;
+    let endings: [(End, EndReason); 3] = [
+        (super::Closing::interrupted, EndReason::Interrupted),
+        (
+            |mailbox| super::Closing::gone(mailbox, TurnReason::Error),
+            EndReason::Completed,
+        ),
+        (
+            |mailbox| super::Closing::failed(mailbox.deferred, None),
+            EndReason::Error,
+        ),
+    ];
+    for (ending, reason) in endings {
+        for early in [true, false] {
+            let mut held = std::collections::VecDeque::new();
+            let (calls, mut mailbox) = mpsc::unbounded_channel();
+            let (reply, mut answered) = oneshot::channel();
+            let close = Call::End {
+                reason: EndReason::Completed,
+                answer: None,
+                reply,
+            };
+            if early {
+                held.push_back(close);
+            } else {
+                calls.send(close).expect("the mailbox is open");
+            }
+            let mut mailbox = Mailbox {
+                deferred: &mut held,
+                calls: &mut mailbox,
+            };
+            let found = closing(&mut mailbox);
+            let closing = ending(&mut mailbox);
+            assert!(found);
+            assert_eq!(closing.reason, reason);
+            let ack = closing.ack.expect("the close is answered");
+            ack.send(Ok(())).expect("its sender waits");
+            assert!(answered.try_recv().expect("answered").is_ok());
+            assert!(held.is_empty());
+        }
+    }
+}
+
 /// A switch asked for in the middle of a turn is not the running turn's to
 /// take: the turn that is going is the one the model was chosen for, and
 /// changing it under that turn would leave the log naming a model that
@@ -239,9 +289,7 @@ fn a_model_switch_asked_for_during_a_turn_waits_for_the_next_one() {
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
-        &Ids::new(),
-        &queue,
-        &Idle::default(),
+        desk(&Ids::new(), &queue, &Arc::default()),
     );
     assert!(
         matches!(held, Some(Call::SetModel { .. })),
@@ -267,9 +315,7 @@ fn a_reasoning_change_asked_for_during_a_turn_waits_for_the_next_one() {
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
-        &Ids::new(),
-        &queue,
-        &Idle::default(),
+        desk(&Ids::new(), &queue, &Arc::default()),
     );
     assert!(
         matches!(held, Some(Call::SetReasoning { .. })),
@@ -368,9 +414,7 @@ fn a_shell_command_asked_for_during_a_turn_is_refused_at_once() {
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
-        &Ids::new(),
-        &queue,
-        &Idle::default(),
+        desk(&Ids::new(), &queue, &Arc::default()),
     );
     assert!(held.is_none(), "a command is refused rather than deferred");
     assert!(queue.is_empty());
@@ -390,9 +434,7 @@ fn an_interrupt_during_a_command_cancels_it() {
         Call::Interrupt { reply },
         &cancel,
         &std::sync::atomic::AtomicU8::new(0),
-        &Ids::new(),
-        &Queue::default(),
-        &Idle::default(),
+        desk(&Ids::new(), &Queue::default(), &Arc::default()),
     );
     assert!(held.is_none());
     assert!(cancel.is_cancelled());
@@ -481,10 +523,8 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
             reply: first_reply,
         },
         &mut session,
-        &Ids::new(),
         &mut mailbox,
-        &Queue::default(),
-        &idle,
+        desk(&Ids::new(), &Queue::default(), &idle),
     )
     .await;
 
@@ -1212,21 +1252,19 @@ fn steered_by(steering: Steering) -> Queue {
 fn steered_input_the_running_turn_takes_does_not_stay_counted() {
     let steering = Steering::default();
     steering.open(servo_agent_sdk::TurnId::from("turn_1"));
-    let idle = Idle::default();
-    idle.begin(); // the running turn's own count
-    idle.begin(); // the one `steer` took before asking the actor
+    let idle = Arc::default();
+    let _running = Counted::by(&idle);
     let queue = steered_by(steering);
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
             message: said("use the v2 api"),
+            count: Counted::by(&idle),
             reply,
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
-        &Ids::new(),
-        &queue,
-        &idle,
+        desk(&Ids::new(), &queue, &idle),
     );
     assert!(held.is_none(), "a steer is answered at once");
     assert!(queue.is_empty(), "it joined the turn instead of queueing");
@@ -1246,21 +1284,19 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
     let steering = Steering::default();
     steering.open(servo_agent_sdk::TurnId::from("turn_1"));
     assert!(steering.close_if_empty(), "the last reply is decided");
-    let idle = Idle::default();
-    idle.begin();
-    idle.begin();
+    let idle = Arc::default();
+    let _running = Counted::by(&idle);
     let queue = steered_by(steering);
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
             message: said("one more thing"),
+            count: Counted::by(&idle),
             reply,
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
-        &Ids::new(),
-        &queue,
-        &idle,
+        desk(&Ids::new(), &queue, &idle),
     );
     assert!(held.is_none());
     let servo_agent_sdk::Delivery::Queued(turn) = answered
@@ -1289,10 +1325,9 @@ fn a_message_can_be_taken_back_while_it_moves() {
         queue.steering.open(turn.clone());
         queue.steer(said("mine")).expect("the inbox is open");
         let id = servo_agent_sdk::QueueId::new("queue_1");
-        let idle = Idle::default();
+        let idle = Arc::default();
         let taken = std::thread::scope(|threads| {
-            let taking =
-                threads.spawn(|| queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken, &idle));
+            let taking = threads.spawn(|| queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken));
             queue.requeue_unread(&ids, &idle);
             taking.join().expect("it does not panic")
         });
@@ -1307,16 +1342,20 @@ fn a_message_can_be_taken_back_while_it_moves() {
 #[test]
 fn a_message_that_starts_at_once_cannot_be_taken_back() {
     let queue = Queue::default();
-    let idle = Idle::default();
-    idle.begin();
+    let idle = Arc::default();
     let message = Accepted {
         remote: true,
         ..said("go")
     };
     let (reply, _answer) = oneshot::channel();
-    enqueue_next(message, &Ids::new(), &queue, &idle, reply);
+    enqueue_next(
+        message,
+        Counted::by(&idle),
+        desk(&Ids::new(), &queue, &idle),
+        reply,
+    );
     let id = servo_agent_sdk::QueueId::new("queue_1");
-    let taken = queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken, &idle);
+    let taken = queue.withdraw(&id, servo_agent_sdk::Withdrawal::Taken);
     assert_eq!(taken, None);
     let next = queue.next().expect("it is still there to run");
     assert_eq!(next.message.queue_id, Some(id));
@@ -3071,25 +3110,29 @@ mod through_a_driver {
             background_status(BackgroundState::Running),
         )]);
 
-        let idle = Idle::default();
+        let idle = Arc::new(Idle::default());
         idle.end();
         let (calls, mut mailbox) = tokio::sync::mpsc::unbounded_channel();
         deliver_wake(&calls.downgrade(), &idle, &event);
         assert_eq!(idle.busy(), 0);
         assert!(mailbox.try_recv().is_err(), "an ended session runs nothing");
 
-        let idle = Idle::default();
+        let idle = Arc::default();
         let (calls, mailbox) = tokio::sync::mpsc::unbounded_channel();
         drop(mailbox);
         deliver_wake(&calls.downgrade(), &idle, &event);
         assert_eq!(idle.busy(), 0, "a dropped mailbox releases its count");
 
-        let idle = Idle::default();
+        let idle = Arc::default();
         let (calls, mut mailbox) = tokio::sync::mpsc::unbounded_channel();
         deliver_wake(&calls.downgrade(), &idle, &event);
         assert_eq!(idle.busy(), 1);
         match mailbox.try_recv().expect("the wake is sent") {
-            Call::Wake { input, trigger } => {
+            Call::Wake {
+                input,
+                trigger,
+                count: _,
+            } => {
                 assert!(input.contains("- build: still running"));
                 assert_eq!(
                     trigger,
@@ -3098,8 +3141,7 @@ mod through_a_driver {
             }
             _ => panic!("unexpected call"),
         }
-        idle.finish(None);
-        assert_eq!(idle.busy(), 0);
+        assert_eq!(idle.busy(), 0, "and the call that is dropped its own");
     }
 
     #[tokio::test]
@@ -3292,7 +3334,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         idle: Arc::clone(&idle),
         watch: Watch::default(),
     };
-    idle.begin();
+    let running = Counted::by(&idle);
     let refused = driven
         .reload()
         .await
@@ -3301,7 +3343,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         matches!(&refused, Error::Invalid(message) if message.contains("the session is busy")),
         "{refused:?}"
     );
-    idle.finish(None);
+    drop(running);
 
     let queue = Queue::default();
     let (reply, mut answered) = oneshot::channel();
@@ -3309,9 +3351,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
         Call::Reload { reply },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
-        &Ids::new(),
-        &queue,
-        &Idle::default(),
+        desk(&Ids::new(), &queue, &Arc::default()),
     );
     assert!(held.is_none(), "a reload is refused rather than queued");
     assert!(queue.is_empty());
@@ -3329,19 +3369,17 @@ fn a_message_the_model_no_longer_takes_is_refused_rather_than_acknowledged() {
     let queue = steered_by(Steering::default().checking(Arc::new(|_: &Input| {
         Err(Error::Invalid("no image input".to_owned()))
     })));
-    let idle = Idle::default();
-    idle.begin();
+    let idle = Arc::default();
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Send {
             message: said("look"),
+            count: Counted::by(&idle),
             reply,
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
-        &Ids::new(),
-        &queue,
-        &idle,
+        desk(&Ids::new(), &queue, &idle),
     );
     assert!(held.is_none(), "it is answered at once");
     assert!(queue.is_empty());
@@ -3357,21 +3395,19 @@ fn steered_input_the_model_no_longer_takes_is_refused_rather_than_queued() {
     let steering = Steering::default().checking(Arc::new(|_: &Input| {
         Err(Error::Invalid("no image input".to_owned()))
     }));
-    let idle = Idle::default();
-    idle.begin();
-    idle.begin();
+    let idle = Arc::default();
+    let _running = Counted::by(&idle);
     let queue = steered_by(steering);
     let (reply, mut answered) = oneshot::channel();
     let held = serve_while_running(
         Call::Steer {
             message: said("look"),
+            count: Counted::by(&idle),
             reply,
         },
         &CancellationToken::new(),
         &std::sync::atomic::AtomicU8::new(0),
-        &Ids::new(),
-        &queue,
-        &idle,
+        desk(&Ids::new(), &queue, &idle),
     );
 
     assert!(held.is_none(), "a steer is answered at once");
