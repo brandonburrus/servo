@@ -122,6 +122,12 @@ pub(super) fn gh(cwd: &Path, home: &Path, path: &OsStr) -> Result<PathBuf, Strin
     Open::new(cwd, home)?.refuse(&gh).map(|()| gh)
 }
 
+/// Say no to a `program` of Servo's own that a command of a session could have put there, or
+/// put another in its place. `home` is Servo's own folder.
+pub(super) fn out_of_reach(program: &Path, home: &Path) -> Result<(), String> {
+    Open::new(Path::new(""), home)?.refuse(program)
+}
+
 /// The first program `name` in the folders of `path`.
 fn on_path(name: &str, path: &OsStr) -> Option<PathBuf> {
     let mut folders = std::env::split_paths(path).filter(|folder| folder.is_absolute());

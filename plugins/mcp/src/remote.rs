@@ -73,10 +73,11 @@ fn custom_headers(
 
 /// A failure of the OAuth setup, as the outcome the connection layer acts on.
 fn setup_failed(error: McpError) -> StartError {
-    if error.kind() == Kind::NeedsLogin {
-        StartError::AuthRequired
-    } else {
-        StartError::Failed(error.problem().to_owned())
+    match error.kind() {
+        Kind::NeedsLogin => StartError::AuthRequired,
+        // It will not be stored by waiting.
+        Kind::MissingSecret => StartError::Known(error),
+        _ => StartError::Failed(error.problem().to_owned()),
     }
 }
 

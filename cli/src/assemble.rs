@@ -32,7 +32,7 @@ use servo_agent_sdk::{
     SpendLimits, Warning,
 };
 use servo_agent_sdk::{
-    CommandSpec, NameSource, OpeningText, Plugin, PromptAdornment, Provider, Reaped,
+    CommandSpec, NameSource, OpeningText, Plugin, PromptAdornment, Provider, Reaped, Registering,
     Result as PluginResult, SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
@@ -1515,7 +1515,7 @@ impl CliRefresher {
 
     /// [`prepare`](Self::prepare) with the plugins the session has, registered again. What
     /// they hold for the session, such as running servers, is theirs to carry over.
-    fn prepare_again(&self, model: &str) -> PluginResult<app::Prepared> {
+    fn prepare_again(&self, model: &str, registering: Registering) -> PluginResult<app::Prepared> {
         let linked = self
             .installed
             .lock()
@@ -1533,7 +1533,7 @@ impl CliRefresher {
                 &config.plugins,
                 &config.price_table(),
                 loaded.sources(),
-                Load::Full,
+                Load::Again(registering),
             )
             .map_err(app::fail_plugin)?;
             app::prepare_from(&loaded, &self.overrides, Some(model), None, Some(plugins))
@@ -1607,8 +1607,13 @@ impl SessionRefresher for CliRefresher {
             .map_err(|fail| Error::Other(fail.message()))
     }
 
-    fn refresh(&self, settings: &SessionSettings) -> PluginResult<SessionRefresh> {
-        let prepared = self.prepare_again(&format!("{}/{}", settings.provider, settings.model))?;
+    fn refresh(
+        &self,
+        settings: &SessionSettings,
+        registering: Registering,
+    ) -> PluginResult<SessionRefresh> {
+        let model = format!("{}/{}", settings.provider, settings.model);
+        let prepared = self.prepare_again(&model, registering)?;
         if self.enforced {
             still_holds_read_only(&prepared).map_err(|fail| Error::Other(fail.message()))?;
         }
@@ -1673,8 +1678,12 @@ impl SessionRefresher for CliRefresher {
         let changes = self.changes.clone();
         let change_sources = self.role.change_sources(&prepared).to_vec();
         let accounts = self.accounts.clone();
+        let on_used = prepared.plugins.on_used().to_vec();
         let spending_source = prepared.plugins.spending_source();
         let on_commit = Box::new(move || {
+            for used in on_used {
+                used.call();
+            }
             changes.set(&change_sources);
             accounts.set(spending_source);
             *installed

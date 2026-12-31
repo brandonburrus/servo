@@ -400,6 +400,12 @@ impl PluginSet {
         self.contributions.change_sources()
     }
 
+    /// What to call once a session goes by this set in place of an earlier one.
+    #[must_use]
+    pub fn on_used(&self) -> &[servo_agent_sdk::OnUsed] {
+        self.contributions.on_used()
+    }
+
     /// The source of what was spent, when an enabled plugin is one.
     #[must_use]
     pub fn spending_source(&self) -> Option<Arc<dyn servo_agent_sdk::SpendingSource>> {

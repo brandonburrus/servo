@@ -1,20 +1,17 @@
 //! The files that a context file names with `@path`, which are shown after it.
 //!
-//! A context file loads without trust in the project, so an import must not reach what a
-//! stranger's repository could not say itself: nothing outside the workspace, nothing that git
-//! ignores or keeps for itself, and nothing that the owner closed to the model. The contract is
+//! What may be read is in `gate.rs`. The contract is
 //! "Imports in a context file" in `spec/tech/other-harnesses.md`.
 
 use std::fs;
-use std::io::Write;
 use std::ops::Range;
-use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{Event, Parser, Tag};
 use servo_agent_sdk::ClosedFiles;
 
 use crate::files::{Limits, Seen, Shown};
+use crate::gate::{Gate, NOT_TEXT, OUTSIDE, Reason, Target};
 use crate::prompt::shorten;
 
 /// The files whose imports are followed, and with them the files that those import.
@@ -28,6 +25,8 @@ const IMPORTING: [&str; 4] = [
 const DEPTH: usize = 4;
 /// What all imports of one file may add up to, in limits of one file.
 const BUDGET_FILES: usize = 4;
+/// How many of the names in one file are looked up.
+const MOST_NAMES: usize = 100;
 
 /// Whether the imports of the context file at `path` are followed.
 pub(crate) fn follows(path: &Path) -> bool {
@@ -72,37 +71,15 @@ pub(crate) fn named(text: &str) -> Vec<String> {
     found
 }
 
-/// Why an import is not shown, in the words that follow the name of the file.
-type Reason = &'static str;
-
-const OUTSIDE: Reason = "which is outside this project and was not read";
 const MISSING: Reason = "which does not exist";
-const NOT_TEXT: Reason = "which is not text and was not read";
-const OF_GIT: Reason = "which belongs to git and was not read";
-const IGNORED: Reason = "which git ignores and was not read";
-const UNCHECKED: Reason = "which git could not check and was not read";
-const HIDDEN: Reason = "which is hidden and was not read";
-const CLOSED: Reason = "which the user closed to you and was not read";
 const DEEP: Reason = "which is too many files deep, read it with cat";
 const OVER: Reason = "which is over the limit for imports, read it with cat";
 
-/// An import that names a file of the project.
-struct Target {
-    /// Below the root, without `.` and `..`.
-    path: PathBuf,
-    /// With its links followed.
-    real: PathBuf,
-}
-
 /// Follows the imports of context files in one workspace.
 pub(crate) struct Importer<'a> {
-    root: &'a Path,
-    /// With its links followed.
-    real_root: PathBuf,
+    pub(crate) gate: Gate<'a>,
     home: Option<&'a Path>,
-    closed: Option<&'a ClosedFiles>,
     limits: Limits,
-    in_git: bool,
 }
 
 /// How much the imports of one file may still add.
@@ -117,15 +94,10 @@ impl<'a> Importer<'a> {
         closed: Option<&'a ClosedFiles>,
         limits: Limits,
     ) -> Self {
-        let real_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let in_git = real_root.ancestors().any(|it| it.join(".git").exists());
         Self {
-            root,
-            real_root,
+            gate: Gate::new(root, closed),
             home,
-            closed,
             limits,
-            in_git,
         }
     }
 
@@ -151,21 +123,23 @@ impl<'a> Importer<'a> {
         left: &mut Left,
         shown: &mut Vec<Shown>,
     ) {
-        let folder = file.path.parent().unwrap_or(self.root).to_path_buf();
+        let folder = file.path.parent().unwrap_or(self.gate.root).to_path_buf();
         let names = named(&file.excerpt.text);
         let importing = file.label.clone();
         let at = shown.len();
         shown.push(file);
 
+        // Each name is looked up and asked about, and no limit shows as many files as this.
+        let (names, over) = names.split_at(names.len().min(MOST_NAMES));
         let mut found: Vec<(String, Result<Target, Reason>)> = names
-            .into_iter()
+            .iter()
             .filter_map(|name| {
-                let target = self.locate(&folder, &name)?;
-                Some((name, target))
+                let target = self.locate(&folder, name)?;
+                Some((name.clone(), target))
             })
             .filter(|(_, target)| !target.as_ref().is_ok_and(|it| seen.has(&it.real)))
             .collect();
-        self.check_with_git(&mut found);
+        self.gate.check_with_git(&mut found);
 
         let mut notes = Vec::new();
         for (name, target) in found {
@@ -179,6 +153,8 @@ impl<'a> Importer<'a> {
                 }
             }
         }
+        let over = over.iter().filter(|name| looks_like_a_path(name));
+        notes.extend(over.map(|name| format!("[{importing} names @{}, {OVER}]", shorten(name))));
         shown[at].notes = notes;
     }
 
@@ -196,7 +172,11 @@ impl<'a> Importer<'a> {
         if depth == DEPTH {
             return Err(DEEP);
         }
-        let excerpt = crate::files::excerpt(&target.real, self.limits).ok_or(NOT_TEXT)?;
+        let excerpt = self
+            .gate
+            .open(&target)
+            .and_then(|file| crate::files::excerpt(file, self.limits))
+            .ok_or(NOT_TEXT)?;
         if excerpt.text.len() > left.bytes {
             return Err(OVER);
         }
@@ -204,7 +184,7 @@ impl<'a> Importer<'a> {
             return Ok(None);
         };
         left.bytes -= excerpt.text.len();
-        Ok(Some(Shown::new(self.root, target.path, excerpt)))
+        Ok(Some(Shown::new(self.gate.root, target.path, excerpt)))
     }
 
     /// The file that `name` in a file of `folder` leads to, or why it is not read. `None` when
@@ -224,7 +204,7 @@ impl<'a> Importer<'a> {
         }
         let there = std::iter::once(first).chain(paths);
         let there = there.filter(|path| self.is_inside(path)).find_map(|path| {
-            let path = crate::files::overriding(self.root, &path).unwrap_or(path);
+            let path = crate::files::overriding(self.gate.root, &path).unwrap_or(path);
             let real = fs::canonicalize(&path).ok()?;
             Some((path, real))
         });
@@ -234,7 +214,7 @@ impl<'a> Importer<'a> {
         if real.is_dir() {
             return None;
         }
-        Some(self.check(path, real))
+        Some(self.gate.import(path, real))
     }
 
     /// The absolute path that `name` stands for, or `name` when it is relative. `None` for the
@@ -249,122 +229,8 @@ impl<'a> Importer<'a> {
     }
 
     fn is_inside(&self, path: &Path) -> bool {
-        path.starts_with(self.root) || path.starts_with(&self.real_root)
+        path.starts_with(self.gate.root) || path.starts_with(&self.gate.real_root)
     }
-
-    fn check(&self, path: PathBuf, real: PathBuf) -> Result<Target, Reason> {
-        let Ok(below) = real.strip_prefix(&self.real_root) else {
-            return Err(OUTSIDE);
-        };
-        let named = path
-            .strip_prefix(self.root)
-            .or_else(|_| path.strip_prefix(&self.real_root))
-            .unwrap_or(&path);
-        let parts = || below.components().chain(named.components());
-        let is_hidden = |part: Component<'_>| part.as_os_str().as_encoded_bytes()[0] == b'.';
-        if parts().any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
-            || self.is_in_git_dir(&real)
-        {
-            return Err(OF_GIT);
-        }
-        if !self.in_git && parts().any(is_hidden) {
-            return Err(HIDDEN);
-        }
-        if self.closed.is_some_and(|closed| closed.has(&real)) {
-            return Err(CLOSED);
-        }
-        if !real.is_file() {
-            return Err(NOT_TEXT);
-        }
-        Ok(Target { path, real })
-    }
-
-    /// Whether `real` is in a git directory by any name, such as that of a bare repository.
-    fn is_in_git_dir(&self, real: &Path) -> bool {
-        real.ancestors()
-            .skip(1)
-            .take_while(|folder| folder.starts_with(&self.real_root))
-            .any(|folder| folder.join("HEAD").is_file() && folder.join("objects").is_dir())
-    }
-
-    /// Refuse those of `found` that git ignores, by the name they have or by where it leads.
-    fn check_with_git(&self, found: &mut [(String, Result<Target, Reason>)]) {
-        if !self.in_git || found.iter().all(|(_, target)| target.is_err()) {
-            return;
-        }
-        let places = |target: &Target| {
-            // Git looks at nothing behind a link, so the folder has its links followed.
-            let folder = target
-                .path
-                .parent()
-                .and_then(|it| fs::canonicalize(it).ok());
-            let link = folder.zip(target.path.file_name());
-            let link = link.map(|(folder, name)| folder.join(name));
-            let mut places = vec![target.real.clone()];
-            places.extend(link.filter(|link| *link != target.real));
-            places
-        };
-        let all: Vec<PathBuf> = found
-            .iter()
-            .filter_map(|(_, target)| target.as_ref().ok())
-            .flat_map(places)
-            .collect();
-        let at_once = ignored(&self.real_root, &all);
-        for (_, target) in found {
-            let Ok(file) = &target else {
-                continue;
-            };
-            let mine = places(file);
-            // One path that git refuses to look at, as in a submodule, fails them all.
-            let ignored = match &at_once {
-                Some(ignored) => Some(ignored.clone()),
-                None => ignored(&self.real_root, &mine),
-            };
-            match ignored {
-                Some(ignored) if mine.iter().any(|path| ignored.contains(path)) => {
-                    *target = Err(IGNORED);
-                }
-                Some(_) => {}
-                None => *target = Err(UNCHECKED),
-            }
-        }
-    }
-}
-
-/// Which of `paths` git ignores in the repository around `root`. `None` when it cannot say.
-fn ignored(root: &Path, paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
-    use std::os::unix::ffi::OsStrExt;
-
-    let mut git = Command::new("git")
-        // No program that the repository's config names.
-        .args(["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"])
-        .current_dir(root)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut given = Vec::new();
-    for path in paths {
-        given.extend_from_slice(path.as_os_str().as_bytes());
-        given.push(0);
-    }
-    let mut stdin = git.stdin.take()?;
-    // On a thread, because git answers while it reads and either pipe can be full.
-    let (written, output) = std::thread::scope(|scope| {
-        let writing = scope.spawn(move || stdin.write_all(&given));
-        let output = git.wait_with_output();
-        (writing.join(), output)
-    });
-    let output = output.ok()?;
-    if !matches!(written, Ok(Ok(()))) || !matches!(output.status.code(), Some(0 | 1)) {
-        return None;
-    }
-    let names = output.stdout.split(|byte| *byte == 0);
-    let names = names.filter(|name| !name.is_empty());
-    let paths = names.map(|name| PathBuf::from(std::ffi::OsStr::from_bytes(name)));
-    Some(paths.collect())
 }
 
 /// Whether a word that leads to no file was meant as one, so that saying so helps.

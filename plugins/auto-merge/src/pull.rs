@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub(crate) use servo_agent_sdk::one_line as line;
+pub(crate) use servo_agent_sdk::helpers::words::line;
 use servo_agent_sdk::{GitHubProblem, GitHubReader, GithubState};
 
 /// The most branches that are asked about at once, the last ones that were worked on.

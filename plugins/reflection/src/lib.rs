@@ -17,9 +17,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use servo_agent_sdk::helpers::words::line;
 use servo_agent_sdk::{
     HelpTopic, Manifest, Memories, MemoryWhat, NarrowRule, Plugin, PluginConfig, Registry, Result,
-    SlashCommandOptions, one_line as line,
+    SlashCommandOptions,
 };
 
 use crate::kept::Kept;

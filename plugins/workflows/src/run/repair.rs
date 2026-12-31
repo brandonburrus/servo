@@ -15,7 +15,14 @@ impl Run {
         if !self.record.state.goes_on() {
             return Vec::new();
         }
+        self.unrepaired()
+    }
+
+    /// The lanes that a repair is needed for once the run goes on, also while it is paused.
+    pub(crate) fn unrepaired(&self) -> Vec<(usize, usize)> {
         let stages = self.record.stages.iter().enumerate();
+        // One that `stop when` has ended goes on without those that had failed.
+        let stages = stages.filter(|(_, stage)| stage.state == Progress::Running);
         let lanes = stages.flat_map(|(at, stage)| {
             let lanes = stage.lanes.iter().enumerate();
             lanes
@@ -157,10 +164,13 @@ impl Run {
     pub fn skip(&mut self, name: &str) -> Result<Vec<Action>, String> {
         let (stage, lane) = self.failed(name)?;
         self.halt(stage, lane, "its group was skipped");
+        let keeps = self
+            .heading(self.record.stages[stage].step)
+            .keep_if
+            .is_some();
         let lane = &mut self.record.stages[stage].lanes[lane];
-        lane.passed_over = true;
         lane.ran_out = false;
-        lane.kept = Some(false);
+        lane.pass_over(keeps);
         Ok(self.advance())
     }
 

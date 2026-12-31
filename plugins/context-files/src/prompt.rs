@@ -10,6 +10,7 @@ use servo_agent_sdk::{InstructionSource, PromptBlock, PromptContribution, Prompt
 
 use crate::Config;
 use crate::files::{self, Seen, Shown};
+use crate::gate::Gate;
 use crate::imports::Importer;
 use crate::rules::{self, Kind, Mode, Problem, Rule};
 
@@ -38,17 +39,18 @@ impl PromptContribution for RootFiles {
     }
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
-        let root = Path::new(&env.workspace_root);
-        let limits = self.config.limits;
-        let mut read = Seen::default();
-        let own = self
-            .servo_home
-            .as_deref()
-            .map(|home| files::user_files(home, limits, &mut read))
-            .unwrap_or_default();
-        let found = self.config.root_files(root, &mut read);
-        let nested =
-            self.config.read_nested && crate::ahead::has_nested(root, &self.config.nested_names);
+        let (config, home) = (Arc::clone(&self.config), self.servo_home.clone());
+        let root = PathBuf::from(&env.workspace_root);
+        // Files are read, and git is asked about those that a link or an import leads to.
+        let reading = tokio::task::spawn_blocking(move || {
+            let mut read = Seen::default();
+            let own = home.map(|home| files::user_files(&home, config.limits, &mut read));
+            let found = config.root_files(&root, &mut read);
+            let nested =
+                config.read_nested && crate::ahead::has_nested(&root, &config.nested_names);
+            (own.unwrap_or_default(), found, nested)
+        });
+        let (own, found, nested) = reading.await.ok()?;
         if own.is_empty() && found.is_empty() && !nested {
             return None;
         }
@@ -151,7 +153,9 @@ impl PromptContribution for Rules {
     }
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
-        let loaded = load_all(Path::new(&env.workspace_root), &self.0);
+        let (config, root) = (Arc::clone(&self.0), PathBuf::from(&env.workspace_root));
+        let reading = tokio::task::spawn_blocking(move || load_all(&root, &config));
+        let loaded = reading.await.ok()?;
         let (rules, problems) = (&loaded.rules, &loaded.problems);
         if rules.is_empty() && problems.is_empty() {
             return None;
@@ -241,8 +245,9 @@ pub(crate) fn load_all(root: &Path, config: &Config) -> Arc<LoadedRules> {
         (&config.claude_rule_directories, Kind::Claude),
     ];
     let (mut rules, mut problems) = (Vec::new(), Vec::new());
+    let gate = Gate::new(root, config.closed.as_ref());
     for (directories, kind) in kinds {
-        let (more, more_problems) = rules::load(root, directories, kind);
+        let (more, more_problems) = rules::load(&gate, directories, kind);
         rules.extend(more);
         problems.extend(more_problems);
     }

@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use servo_agent_sdk::helpers::words::asks_help;
 use servo_agent_sdk::{
     Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, MemoryDid, Result,
     SessionOps, UNSAVED_FILE, WorkOrigin,
@@ -22,6 +23,10 @@ const SUMMARY: &str = "Use when the user tells you something that will still hol
 in passing, such as a fact, a preference, or a decision, when you find out something that a \
 later session would need, or when a note in the memory list bears on the task: save, read, \
 search, and remove notes that outlast this session.";
+
+/// What a run is told that somebody else can have a say in.
+const OFFLINE: &str = "this run has no memories, because its automation can be started by, or \
+gets text from, someone other than the user; go on without them";
 
 /// The most notes that a search prints.
 const MOST_FOUND: usize = 20;
@@ -79,6 +84,9 @@ struct Call<'a> {
 
 impl Call<'_> {
     fn run(&self, request: Request) -> Outcome {
+        if self.session.is_offline() {
+            return Err(Refusal::new(OFFLINE));
+        }
         match request {
             Request::Save {
                 name,
@@ -401,7 +409,7 @@ impl Command for MemoryCommand {
     }
 
     fn model_only(&self, argv: &[Option<String>]) -> bool {
-        !arguments::asks_help(argv)
+        !asks_help(argv)
     }
 
     fn has_model_only(&self) -> bool {

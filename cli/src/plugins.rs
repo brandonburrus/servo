@@ -556,8 +556,12 @@ pub(crate) fn register_from(
     let host = crate::app::host_context(sources).with_extension(pricing.clone());
     let workflows = crate::workflows::support(settings, &host, sources);
     let host = host.with_extension(workflows);
+    let host = match load {
+        Load::Again(registering) => host.with_extension(registering),
+        Load::Full | Load::Listing => host,
+    };
     match load {
-        Load::Full => block_on(PluginSet::load_in(
+        Load::Full | Load::Again(_) => block_on(PluginSet::load_in(
             builtins,
             settings,
             REQUIRED,

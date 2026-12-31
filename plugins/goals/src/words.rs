@@ -1,6 +1,7 @@
 //! What the owner and the model read about a goal.
 
-pub(crate) use servo_agent_sdk::{end_of as tail, one_line as line};
+pub(crate) use servo_agent_sdk::end_of as tail;
+pub(crate) use servo_agent_sdk::helpers::words::line;
 
 use crate::goal::Goal;
 

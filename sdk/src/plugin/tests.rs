@@ -554,3 +554,21 @@ fn the_variables_of_every_plugin_are_kept_together() {
     }
     assert_eq!(contributions.secret_env(), ["A_KEY", "B_KEY"]);
 }
+
+#[test]
+fn what_waits_for_the_registration_runs_when_the_session_goes_by_it() {
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut registry = Registry::new("mcp");
+    let counted = Arc::clone(&runs);
+    registry.on_used(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    let mut merged = Contributions::default();
+    merged.add(registry);
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    for used in merged.on_used() {
+        used.call();
+    }
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

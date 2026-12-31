@@ -456,13 +456,13 @@ pub use permissions::{
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
-    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
+    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, OnUsed,
+    Plugin, PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredExecutor,
     RegisteredExternalCommand, RegisteredFrontend, RegisteredNameSource, RegisteredOpeningText,
     RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredReviewer,
     RegisteredSlashCommand, RegisteredSlashCommandSource, RegisteredStatus, RegisteredUndoCheck,
-    Registry, SettingsLayer,
+    Registering, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{

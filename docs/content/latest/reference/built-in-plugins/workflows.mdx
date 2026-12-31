@@ -185,7 +185,8 @@ gets how things stand as JSON on standard input, and prints one JSON object:
 | `{"finish": {"best": "91b0e2d"}}` | End the group with these `outputs`. |
 
 - It can only start steps below the group's heading.
-- A failed step does not hold the group up. The script finds it under `failed` and decides.
+- A failed step does not hold the group up. The script finds it under `failed` and decides. A command
+  that exits with another code than 0 has failed here too, unless something reads its `passed`.
 - It has 60 seconds. An error code, an answer that cannot be read, or nothing to do while no step runs
   fails the group.
 
@@ -233,7 +234,7 @@ scripts of the workflow are in that copy, with what `setup` made.
 | `workflow resume` | Go on with an interrupted run. |
 | `workflow redo <step>` | Run a failed step again. |
 | `workflow finish <step> [name=value]...` | Give the results of a failed step by hand. |
-| `workflow skip <step>` | Go on without a failed step. |
+| `workflow skip <step>` | Go on without a failed step. It still counts as one that gave no result, as with `or skip`. |
 | `workflow stop` | End the run. |
 
 A folder has to be in the session's temporary folder. A list is given by repeating its name, and
@@ -244,7 +245,8 @@ or cannot be read, and 1 for any other failure and for a check that found someth
 
 - Servo copies the folder when a run starts, so an edit there counts from the next start.
 - The session can change the run's copy. `workflow change` applies it to the steps that have not
-  started. Raising or removing a limit asks you.
+  started. Raising or removing a limit asks you. Workflows under `uses` stay as they were when the
+  run started.
 - When the model starts a workflow, you are asked in every permission mode. An `allow` entry for
   `workflow start <name>` under
   [`permissions.commands`](/reference/configuration/sandbox-and-permissions/) answers for you. A
