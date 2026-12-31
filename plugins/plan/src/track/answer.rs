@@ -25,7 +25,7 @@ const BYTES: u64 = 4;
 /// What a plan that waits asks.
 enum Asks {
     Leave(String),
-    Review(QuestionRequest, u32),
+    Review(Box<QuestionRequest>, u32),
 }
 
 impl Track {
@@ -120,7 +120,7 @@ impl Track {
         let models = offers.hand.as_ref().map(|hand| hand.models.clone());
         let (request, asks) = match self.waits(&offers)? {
             Asks::Leave(why) => (leaving(&why), None),
-            Asks::Review(request, number) => (request, Some(number)),
+            Asks::Review(request, number) => (*request, Some(number)),
         };
         let track = Arc::clone(self);
         self.put(&session, request, move |reply| async move {
@@ -166,7 +166,7 @@ impl Track {
             .with_choices(labels, false)
             .with_only_choices()
             .with_page(page);
-        Ok(Asks::Review(request, copy.number))
+        Ok(Asks::Review(Box::new(request), copy.number))
     }
 
     /// Ask `request` in place of what is up, and have `then` go on with the reply.

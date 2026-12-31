@@ -213,10 +213,9 @@ pub(crate) fn of_proposed(
         home,
         plan.id,
         copy,
-        about,
         &tasks,
         (note, String::new()),
-        text,
+        (about, text),
     );
     Ok(QuestionReview::new(tabs, HINT)
         .with_notes(notes.to_owned())
@@ -246,10 +245,9 @@ pub(crate) fn of_running(home: &Path, plan: &Plan) -> Result<QuestionReview, Str
         home,
         plan.id,
         copy,
-        Vec::new(),
         &plan.tasks,
         (note, warns),
-        text,
+        (Vec::new(), text),
     );
     let hint = match plan.state {
         servo_agent_sdk::protocol::PlanState::Working => WHILE_IT_WORKS,
@@ -275,14 +273,14 @@ fn changes(new: usize, removed: usize) -> String {
     said.join(", ")
 }
 
+/// The parts of the plan, with `above` and `below` its tasks.
 fn tabs(
     home: &Path,
     id: u32,
     copy: &Copy,
-    about: Vec<ReviewPart>,
     tasks: &Tasks,
     (note, warns): (String, String),
-    text: Vec<ReviewPart>,
+    (above, below): (Vec<ReviewPart>, Vec<ReviewPart>),
 ) -> Vec<ReviewTab> {
     let list = ReviewPart::Tasks {
         tasks: tasks.shown(),
@@ -293,9 +291,9 @@ fn tabs(
         warns: warns.clone(),
     };
     let mut parts = vec![ReviewPart::markdown(format!("# {}", copy.title))];
-    parts.extend(about);
+    parts.extend(above);
     parts.extend([label, list.clone(), ReviewPart::Rule]);
-    parts.extend(text);
+    parts.extend(below);
     let mut tabs = vec![
         ReviewTab::new("Plan", parts),
         ReviewTab::new("Tasks", vec![list])

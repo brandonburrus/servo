@@ -93,8 +93,8 @@ fn project() -> TempDir {
 }
 
 fn env() -> Vec<(String, String)> {
-    let kept = |(name, _): &(String, String)| name == "PATH" || name == "HOME";
-    std::env::vars().filter(kept).collect()
+    let kept = |name: &str| Some((name.to_owned(), std::env::var(name).ok()?));
+    ["PATH", "HOME"].into_iter().filter_map(kept).collect()
 }
 
 async fn held_in(cwd: &Path, enforced: bool) -> (ProjectHold, String) {

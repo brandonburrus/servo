@@ -3683,7 +3683,6 @@ fn layout_never_makes_shared_or_overlapping_paths_a_scratch_root() {
             .map(|name| session.join(name))
             .into_iter()
             .chain([root.join("private-temp")])
-            .into_iter()
             .map(|path| normalized(&path))
             .collect::<Vec<_>>()
             .into_iter()
