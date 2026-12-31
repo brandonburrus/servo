@@ -128,6 +128,7 @@ impl Seeded {
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         });
@@ -157,6 +158,7 @@ impl Seeded {
         self.emitter.commit(CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(msg_id),
             content,
             steered: false,
@@ -1906,6 +1908,7 @@ fn driven(
         depth: 0,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         cwd: dir.display().to_string(),
         model: MODEL.to_owned(),

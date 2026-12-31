@@ -1796,6 +1796,7 @@ impl Taking {
                 forked_from: None,
                 automation: None,
                 purpose: None,
+                handed_off_from: None,
                 source: None,
                 chat: false,
             },

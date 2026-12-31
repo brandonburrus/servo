@@ -17,6 +17,7 @@ fn user(msg_id: &str, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
             text: text.to_owned(),
@@ -666,6 +667,7 @@ fn a_steered_message_is_listed_where_the_log_put_it() {
     let steered = CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_3"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),

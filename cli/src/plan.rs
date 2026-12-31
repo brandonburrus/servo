@@ -379,6 +379,8 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) automation: Option<AutomationRun>,
     /// What a plugin opens it for, when one does.
     pub(crate) purpose: Option<String>,
+    /// The session whose handoff its first message is.
+    pub(crate) handed_off_from: Option<SessionId>,
     pub(crate) source: Option<SessionSource>,
     pub(crate) approval: Option<ApprovalReport>,
     pub(crate) parent_redaction: Option<RedactionBoundary>,
@@ -542,6 +544,7 @@ impl SessionPlan {
             depth,
             automation,
             purpose,
+            handed_off_from,
             source,
             approval,
             parent_redaction,
@@ -715,6 +718,7 @@ impl SessionPlan {
             depth,
             automation,
             purpose,
+            handed_off_from,
             source,
             cwd: workspace.clone(),
             model: prepared.config.model.id.clone(),

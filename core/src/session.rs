@@ -627,6 +627,8 @@ pub struct SessionSettings {
     pub automation: Option<AutomationRun>,
     /// What a plugin opens it for, when one does.
     pub purpose: Option<String>,
+    /// The session whose handoff its first message is.
+    pub handed_off_from: Option<SessionId>,
     /// Where the session was started.
     pub source: Option<SessionSource>,
     pub cwd: String,
@@ -1015,6 +1017,8 @@ struct Typed {
     text: String,
     /// What of it came from the keyboard.
     keyed: Vec<Range<usize>>,
+    /// Whether the message is a handoff, which a model wrote.
+    drafted: bool,
 }
 
 /// One running conversation.
@@ -1173,7 +1177,7 @@ pub struct Session {
     title_task: Option<tokio::task::JoinHandle<()>>,
     /// Where what this session used is recorded, when it is a copy that answers a side
     /// question of another one.
-    beside: Option<Meter>,
+    beside: Option<(Meter, &'static str)>,
     /// What a copy of this session is built from, published for the handle that
     /// has to make one while a turn holds the session.
     aside: AsideSeed,
@@ -1658,9 +1662,9 @@ impl Session {
     }
 
     /// Record what is used from here on with `meter`, that of the session whose side
-    /// question this one answers.
-    pub(crate) fn answer_beside(&mut self, meter: Meter) {
-        self.beside = Some(meter);
+    /// question this one answers, as used for `purpose`.
+    pub(crate) fn answer_beside(&mut self, meter: Meter, purpose: &'static str) {
+        self.beside = Some((meter, purpose));
     }
 
     /// How many sessions sit above this one.
@@ -2202,6 +2206,7 @@ impl Session {
             blobs: self.settings.blobs.as_ref().map(Arc::downgrade),
             prompt: self.prompt.clone(),
             provider: Arc::clone(&self.provider),
+            providers: self.settings.providers.clone(),
             context_policy: Arc::clone(&self.context_policy),
             redaction: self.redaction.clone(),
             tools_disabled: self.tools_disabled,
@@ -3515,10 +3520,19 @@ impl Session {
         turn_id: TurnId,
         input: &str,
         attachments: Vec<ContentPart>,
-        origin: TurnOrigin,
+        mut origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.ensure_created();
+        // A model wrote it, so nothing in it is the owner's word unless their surface says so.
+        if self.settings.handed_off_from.is_some()
+            && self.has_no_message()
+            && let TurnOrigin::User {
+                from: None, typed, ..
+            } = &mut origin
+        {
+            typed.get_or_insert_default();
+        }
         // Open from the first moment the turn is running, start hooks included,
         // so an input that arrives while they run is steered rather than queued.
         // The task that drives the session closes it when the turn is over.
@@ -4289,7 +4303,7 @@ impl Session {
         let typed = typed.map(|typed| {
             let logged = self.redaction.redact_text(&typed.text);
             let keyed = keyed::moved(&typed.text, &logged, &typed.keyed);
-            (logged, keyed)
+            (logged, (keyed, typed.drafted))
         });
         // An agent's messages belong to the work of the session the owner opened, which
         // hears of the ones that are the owner's where they are sent.
@@ -4310,9 +4324,9 @@ impl Session {
                 pass.name(from);
             }
         }
-        let (typed, keyed) = typed.unzip();
-        let typed = typed.filter(|typed| *typed != text);
-        let keyed = keyed.unwrap_or_default();
+        let (typed, said) = typed.unzip();
+        let (keyed, drafted) = said.unwrap_or_default();
+        let typed = typed.filter(|typed| drafted || *typed != text);
         let msg_id = MsgId::from(self.mint("msg"));
         let payload = match from {
             Some(from) => {
@@ -4335,6 +4349,7 @@ impl Session {
                     msg_id,
                     content,
                     typed,
+                    drafted,
                     keyed,
                     steered,
                     queue_id,
@@ -4654,6 +4669,7 @@ impl Session {
                 Some(Typed {
                     text: input.typed.unwrap_or(input.text),
                     keyed: input.keyed,
+                    drafted: false,
                 }),
                 true,
                 sent,
@@ -4988,6 +5004,18 @@ impl Session {
         ControlFlow::Continue(said)
     }
 
+    /// Whether nobody has written to the session yet, a developer message aside.
+    fn has_no_message(&self) -> bool {
+        !self.transcript.entries().iter().any(|entry| {
+            let written = matches!(
+                entry.message,
+                Message::User { .. } | Message::Outside { .. }
+            );
+            let id = entry.id.as_ref();
+            written && !id.is_some_and(|id| self.transcript.is_directions(id))
+        })
+    }
+
     /// Commit the message that opens a turn.
     fn record_input(
         &mut self,
@@ -5010,24 +5038,14 @@ impl Session {
                 // brings a person's history with it and keeps the title it has. One that
                 // began with text from somewhere else is called by where that came from,
                 // which a title a model made of it would not say.
-                let written = |message: &Message| {
-                    matches!(message, Message::User { .. } | Message::Outside { .. })
-                };
-                let entries = self.transcript.entries();
-                let for_agents = |entry: &TranscriptEntry| {
-                    let id = entry.id.as_ref();
-                    id.is_some_and(|id| self.transcript.is_directions(id))
-                };
-                let first = from.is_none()
-                    && !entries
-                        .iter()
-                        .any(|entry| written(&entry.message) && !for_agents(entry));
+                let first = from.is_none() && self.has_no_message();
                 let text = self.record_user_message(
                     text,
                     attachments,
                     Some(Typed {
                         text: typed.map_or_else(|| input.to_owned(), Into::into),
                         keyed,
+                        drafted: first && self.settings.handed_off_from.is_some(),
                     }),
                     false,
                     sent,
@@ -6293,6 +6311,7 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt: &Prompt) -> Commit
         forked_from: None,
         automation: settings.automation.clone(),
         purpose: settings.purpose.clone(),
+        handed_off_from: settings.handed_off_from.clone(),
         source: settings.source,
         chat: settings.parent_id.is_none() && is_chat(&settings.cwd, &settings.session_id),
     }

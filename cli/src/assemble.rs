@@ -683,6 +683,8 @@ pub(crate) struct First {
     pub(crate) read_only_if_held: bool,
     /// The one command that its model can run.
     pub(crate) only_command: Option<String>,
+    /// The session whose handoff its first message is.
+    pub(crate) handed_off_from: Option<SessionId>,
     /// Where it is started. The sessions after it in this process are from there too.
     pub(crate) source: Option<SessionSource>,
     /// What the run before it of that automation answered.
@@ -1057,6 +1059,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         purpose,
         read_only_if_held,
         only_command,
+        handed_off_from,
         source,
         last_answer,
         item,
@@ -1283,6 +1286,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         depth: 0,
         automation,
         purpose,
+        handed_off_from,
         source,
         approval: Some(approval),
         parent_redaction: None,

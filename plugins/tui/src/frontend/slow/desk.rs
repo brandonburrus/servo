@@ -277,6 +277,7 @@ impl Desk {
             }
             Call::Library | Call::StopSession => panic!("a test opens the list by itself"),
             Call::Reach => panic!("the test itself cuts the connection"),
+            Call::Handoff => desk.sends("/handoff"),
             Call::News => panic!("the clock makes this call, and nothing that is typed"),
             // Whoever leaves with nothing on screen going asks the session itself.
             Call::Outcome => desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c')),

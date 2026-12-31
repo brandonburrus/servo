@@ -294,6 +294,7 @@ fn session_named_reasoning(
             depth: 0,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             cwd: cwd.display().to_string(),
             model: "echo".to_owned(),

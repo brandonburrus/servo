@@ -93,6 +93,7 @@ The first record of a log.
 | `chat?` | `true` for a chat, which an app started in no project. Its folder is `app/chats/<session id>` of the Servo home. Once a `session.moved` follows, it is an ordinary session. |
 | `purpose?` | What a plugin opened it for, such as `reflection-review`. Its commands for that belong to this session only. A fork has none. |
 | `forked_from?` | `{session_id, turn, seq, first?, workspace?}`. `first` is the session that a fork of a fork began in. `workspace` is `{source, worktree?, branch?, start?, files}` and says [where the fork works](/reference/session-files/#forks). |
+| `handed_off_from?` | The ID of the session whose [`/handoff`](/reference/slash-commands/handoff/) wrote the first message. A fork has none. |
 
 #### `session.resumed`
 
@@ -209,6 +210,7 @@ A message from the person.
 | `msg_id` | The message. |
 | `content` | A list of [content parts](#content-parts). |
 | `typed?` | What the person typed, when hooks, skills, or files they named made `content` differ from it. |
+| `drafted?` | `true` for a message that a model wrote for [`/handoff`](/reference/slash-commands/handoff/) and the person sent. `typed` is then what they typed after the command, which can be empty. |
 | `keyed?` | A list of `{start, end}`: the byte ranges of `typed`, or of the text without it, that came from the keyboard or from `/voice`. Pasted and recalled text is left out. |
 | `steered?` | `true` when it reached a turn that was already running. Absent for the message that opens a turn. |
 | `queue_id?` | The [`message.queued`](#messagequeued) that recorded it earlier and no longer waits. |
@@ -504,7 +506,7 @@ turn, and nothing of it is in the transcript.
 | Field | Meaning |
 |---|---|
 | `req_id` | The request. |
-| `purpose` | `compaction` for a compaction summary, `review` for a [permission review](#permissionreviewed), `title` for the session's title, or `btw` for a [side question](/reference/slash-commands/btw/). |
+| `purpose` | `compaction` for a compaction summary, `review` for a [permission review](#permissionreviewed), `title` for the session's title, `btw` for a [side question](/reference/slash-commands/btw/), or `handoff` for the message of a [handoff](/reference/slash-commands/handoff/). |
 | `provider`, `model` | What it asked. |
 | `finish_reason`, `usage`, `latency_ms` | As in `model.response`. |
 | `cache_ttl?` | As in `model.request`. |

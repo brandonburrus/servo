@@ -297,6 +297,8 @@ pub struct CreateOpts {
     pub read_only: bool,
     /// The [one command](crate::NewSession::only_command) that its model can run.
     pub only_command: Option<String>,
+    /// The session whose `/handoff` wrote its first message.
+    pub handed_off_from: Option<SessionId>,
     /// How the session is opened.
     pub open: OpenOptions,
 }
@@ -361,6 +363,13 @@ impl CreateOpts {
     #[must_use]
     pub fn with_only_command(mut self, command: Option<String>) -> Self {
         self.only_command = command;
+        self
+    }
+
+    /// The same options, for a session whose first message `from` wrote.
+    #[must_use]
+    pub fn with_handed_off_from(mut self, from: Option<SessionId>) -> Self {
+        self.handed_off_from = from;
         self
     }
 

@@ -799,6 +799,9 @@ pub struct StartSession {
     /// The one command that its model can run, as `ui.switch` said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only_command: Option<String>,
+    /// The session whose `session.handoff` wrote its first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_from: Option<SessionId>,
 }
 
 impl StartSession {
@@ -828,6 +831,7 @@ impl StartSession {
         with_purpose => purpose: Option<String>,
         with_read_only => read_only: bool,
         with_only_command => only_command: Option<String>,
+        with_handed_off_from => handed_off_from: Option<SessionId>,
     );
 }
 

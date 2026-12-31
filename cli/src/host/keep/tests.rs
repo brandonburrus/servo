@@ -550,6 +550,7 @@ async fn a_run_that_began_with_a_message_is_told_as_its_automation_says() {
             steered: false,
             queue_id: None,
             typed: None,
+            drafted: false,
         })
     };
     let run = |tells| {

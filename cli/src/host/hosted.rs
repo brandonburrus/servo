@@ -93,6 +93,7 @@ impl Hosted {
             purpose: purpose.of,
             read_only_if_held: purpose.read_only,
             only_command: purpose.only_command,
+            handed_off_from: purpose.handed_off_from,
             name: asked.name,
             base: asked.base,
             agent: asked.agent,
@@ -151,14 +152,17 @@ impl Hosted {
     }
 }
 
-/// What a plugin opens a session for.
+/// What a session is opened for.
 #[derive(Default)]
 struct Purpose {
+    /// What a plugin opens it for.
     of: Option<String>,
     /// Whether it only reads where that can be enforced.
     read_only: bool,
     /// The one command that its model can run.
     only_command: Option<String>,
+    /// The session whose handoff its first message is.
+    handed_off_from: Option<SessionId>,
 }
 
 #[async_trait]
@@ -177,6 +181,7 @@ impl Sessions for Hosted {
             of: opts.purpose,
             read_only: opts.read_only,
             only_command: opts.only_command,
+            handed_off_from: opts.handed_off_from,
         };
         self.reached(new, dir.as_deref(), opts.open.effort, purpose)
             .await

@@ -22,6 +22,7 @@ fn start() -> Start {
         walk: ProjectWalk::default(),
         read_only: true,
         purpose: Some("review".to_owned()),
+        handed_off_from: None,
         read_only_if_held: true,
         only_command: Some("mcp-jira".to_owned()),
         name: Some("Login page".to_owned()),

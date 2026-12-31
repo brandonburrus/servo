@@ -123,6 +123,7 @@ fn session_created(id: &str) -> CommittedPayload {
         forked_from: None,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         chat: false,
     }
@@ -321,6 +322,7 @@ fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
     trace.observe(&EventPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg-0"),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: format!("USER_{suffix}"),
@@ -710,6 +712,7 @@ async fn a_steered_message_is_recorded_on_the_turn_it_was_steered_into() {
         let user = |id: &str, text: &str, steered: bool| EventPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(id),
             content: vec![servo_agent_sdk::ContentPart::Text { text: text.into() }],
             steered,
@@ -770,6 +773,7 @@ async fn boundary_values_resolved_after_setup_are_redacted_from_telemetry() {
         trace.observe(&EventPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from("msg-late"),
             content: vec![servo_agent_sdk::ContentPart::Text {
                 text: "VISIBLE LATE_PROVIDER_KEY_123".into(),
@@ -831,6 +835,7 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
         trace.observe(&EventPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from("msg-0"),
             content: vec![servo_agent_sdk::ContentPart::Text {
                 text: format!("USER_VISIBLE {message}"),

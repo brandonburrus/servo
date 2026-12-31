@@ -39,6 +39,7 @@ impl World {
         let said = CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             queue_id: None,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),

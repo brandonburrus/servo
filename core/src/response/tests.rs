@@ -251,6 +251,7 @@ fn a_response_lookup_refuses_an_event_that_is_not_a_model_response() {
     seeded.emitter.commit(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_user"),
         content: Vec::new(),
         steered: false,

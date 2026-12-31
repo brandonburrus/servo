@@ -652,6 +652,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
     let user = EventPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_0"),
         content: vec![ContentPart::Text {
             text: "private prompt".to_owned(),
@@ -747,6 +748,7 @@ fn session_event_never_records_cwd_or_prompt_blobs() {
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         },
@@ -785,6 +787,7 @@ fn reasoning_events_record_the_effort_they_use() {
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         },

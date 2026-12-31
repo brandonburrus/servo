@@ -97,6 +97,7 @@ fn read(session: &FakeTree, text: &str) {
     session.commit(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from(text),
         content: vec![ContentPart::Text {
             text: text.to_owned(),

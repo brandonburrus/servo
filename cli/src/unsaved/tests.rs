@@ -13,6 +13,7 @@ fn started(open: OpenSession) -> (SessionId, Arc<OpenSession>) {
     let said = CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,

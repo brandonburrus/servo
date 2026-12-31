@@ -2531,6 +2531,11 @@ export interface EventSessionCreated {
    * Absent for a session started from nothing.
    */
   forked_from?: ForkedFrom | null;
+  /**
+   * The session whose `/handoff` wrote the first message of this one, for the owner
+   * to edit. Nothing else of that session is here. A fork of this one has none.
+   */
+  handed_off_from?: SessionId | null;
   model: string;
   parent_id?: SessionId | null;
   plugins: PluginRef[];
@@ -2724,6 +2729,12 @@ export interface EventSessionOnlyCommand {
 export interface EventUserMessage {
   type: "user.message";
   content: ContentPart[];
+  /**
+   * Whether the content began as a handoff that a model wrote and the owner sent.
+   * `typed` is then what they asked for with it, which can be nothing, and only that
+   * counts as their word.
+   */
+  drafted?: boolean;
   /**
    * Which bytes of `typed`, or of the text when that is absent, came from the owner's
    * keyboard or from Servo's own voice input. Absent for a message of a program and in
@@ -4624,6 +4635,37 @@ export interface GuardState {
   sandbox?: SandboxPosture | null;
 }
 
+/** A handoff as the model wrote it, for the owner to edit. */
+export interface HandoffDraft {
+  /** Whether the model was cut off at its output limit, so that the end is missing. */
+  cut_off?: boolean;
+  text: string;
+}
+
+export interface HandoffToNewSession {
+  kind: "new_session";
+}
+
+export interface HandoffToAgent {
+  kind: "agent";
+  /** What its definition says of it. */
+  about?: string;
+  name: string;
+}
+
+export interface HandoffToWorkflow {
+  kind: "workflow";
+  /** What its file says of it. */
+  about?: string;
+  name: string;
+}
+
+/** Who gets the work, which the model that writes the message is told. */
+export type HandoffTo =
+  | HandoffToNewSession
+  | HandoffToAgent
+  | HandoffToWorkflow;
+
 /** The first call of an app. Nothing else is answered before it. */
 export interface Hello {
   client: App;
@@ -4637,6 +4679,8 @@ export interface Hello {
 export interface HelpEntry {
   /** What is known of it, each as a label and what it says: `Model`, `openai/gpt-5`. */
   facts?: ([string, string])[];
+  /** How it takes a message that `/handoff` wrote, when it is something that does work. */
+  handoff?: TakesHandoff | null;
   /** What choosing it writes in the prompt, for the person to finish and send. */
   insert?: string;
   name: string;
@@ -5564,6 +5608,8 @@ export interface NewPullText {
 export interface NewSession {
   /** The directory it works in; `None` is the manager's own. */
   cwd?: string | null;
+  /** The session whose `/handoff` wrote its first message. */
+  handed_off_from?: SessionId | null;
   /**
    * The one command that its model can run, such as `mcp-jira`. It has no other, no
    * program, and nothing that plugins add to a session, and the owner is asked before each
@@ -8976,6 +9022,8 @@ export interface SessionRow {
   ended?: LastEvent | null;
   /** Set for a session copied from another one at a finished turn. */
   forked_from?: ForkedFrom | null;
+  /** The session whose `/handoff` wrote the first message of this one. */
+  handed_off_from?: SessionId | null;
   id: SessionId;
   /** Whether the owner keeps its files from every cleanup. */
   kept?: boolean;
@@ -9621,6 +9669,8 @@ export interface StartSession {
   /** The folder it works in. A chat has one of its own. */
   cwd?: string | null;
   effort?: ReasoningEffort | null;
+  /** The session whose `session.handoff` wrote its first message. */
+  handed_off_from?: SessionId | null;
   mode?: PermissionMode | null;
   model?: string | null;
   /** The one command that its model can run, as `ui.switch` said. */
@@ -9705,6 +9755,13 @@ export interface Steered {
 export interface StopAutoMerge {
   /** Which pull request. Without it that is all of them, and one that the model opens. */
   number?: number | null;
+}
+
+/**
+ * Stop what this client asked for with `WriteHandoff`, which is then answered with an
+ * error. One that is over is left as it is.
+ */
+export interface StopHandoff {
 }
 
 /** Stop a background job. It is answered once the job has ended. */
@@ -9986,6 +10043,21 @@ export interface Taken {
 export interface TakenDownload {
   /** Where it is now. */
   path: string;
+}
+
+/** How an agent or a workflow takes a message that `/handoff` wrote. */
+export interface TakesHandoff {
+  /** What tells it from the others, in a few words: `4 steps, asks for branch`. */
+  about?: string;
+  /** The effort it asks for when that is not the model's own. */
+  effort?: string | null;
+  /**
+   * For a workflow, the inputs of which the message can fill one. With none, it takes no
+   * message.
+   */
+  inputs?: string[];
+  /** The model it asks when that is not the session's, as `provider/model`. */
+  model?: string | null;
 }
 
 /**
@@ -10716,6 +10788,21 @@ export interface WriteFile {
   text: string;
 }
 
+/**
+ * Have the session's model write the message that hands its work to somebody who knows
+ * nothing of it, as `SessionDriver::handoff` does.
+ *
+ * Nothing is started or sent: the owner reads the text and edits it first. What they send
+ * then begins a session that is [started](crate::NewSession::handed_off_from) from this one,
+ * with `SendInput::typed` holding `next`, so that a text a model wrote never counts as
+ * something the owner asked for.
+ */
+export interface WriteHandoff {
+  /** What comes next, as the owner typed it. Empty for whatever is left to do. */
+  next?: string;
+  to?: HandoffTo;
+}
+
 /** A file that was saved. */
 export interface WrittenFile {
   /** As `FileContent::sha256`, for the next time that it is saved. */
@@ -10905,6 +10992,8 @@ export interface SessionCalls {
   "reload": { params: Reload; reply: ReloadReport };
   "send": { params: SendInput; reply: Sent };
   "servers.give": { params: GiveServers; reply: ServersGiven };
+  "session.handoff": { params: WriteHandoff; reply: HandoffDraft };
+  "session.handoff.stop": { params: StopHandoff; reply: EmptyResult };
   "session.models": { params: ReadModels; reply: ModelOffers };
   "session.take": { params: ForkTake; reply: EmptyResult };
   "set": { params: Set; reply: EmptyResult };

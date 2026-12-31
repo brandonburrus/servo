@@ -360,6 +360,7 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Begin
             purpose: start.purpose,
             read_only_if_held: start.read_only_if_held,
             only_command: start.only_command,
+            handed_off_from: start.handed_off_from,
             automation: by.map(|by| by.automation.clone()),
             source,
             last_answer: by.and_then(|by| by.last_answer.clone()),
