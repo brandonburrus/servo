@@ -41,7 +41,7 @@ impl Permissions {
         let request = request.redacted(|text| desk.redaction.redact_text(text));
         let grant_id = desk.next_grant_id();
         let attended = desk.attended();
-        let mut waiting = attended.then(|| desk.owner.wait_for_grant(grant_id.clone()));
+        let waiting = attended.then(|| desk.owner.wait_for_grant(grant_id.clone()));
         desk.emitter.commit(CommittedPayload::GrantRequested {
             grant_id: grant_id.clone(),
             call_id: call_id.cloned(),
@@ -49,7 +49,7 @@ impl Permissions {
             agent: agent.cloned(),
         });
         if desk.emitter.failure().is_some() {
-            desk.owner.forget_grant(&grant_id);
+            desk.owner.forget(Waiting::Grant(&grant_id));
             return Err(invalid("the session log could not record the question"));
         }
         let resolve = |decision, by| {
@@ -60,20 +60,12 @@ impl Permissions {
             });
         };
 
-        let answer = match waiting.take() {
+        let answer = match waiting {
             None => None,
-            Some(mut receiver) => {
-                let answer = {
-                    let waiting = desk.owner.wait(Waiting::Grant(&grant_id), &mut receiver);
-                    tokio::pin!(waiting);
-                    tokio::select! {
-                        biased;
-                        () = cancel.cancelled() => None,
-                        answer = &mut waiting => Some(answer),
-                    }
-                };
-                desk.owner.forget_grant(&grant_id);
-                let Some(answer) = answer else {
+            Some(receiver) => {
+                let request = Waiting::Grant(&grant_id);
+                let waiting = desk.owner.wait_unless_cancelled(request, receiver, cancel);
+                let Some(answer) = waiting.await else {
                     resolve(GrantDecision::Deny, ApprovalBy::User);
                     return Err(invalid("the question was interrupted"));
                 };
@@ -101,6 +93,9 @@ impl Permissions {
         }
         if desk.emitter.failure().is_some() {
             return Err(invalid("the session log could not record the answer"));
+        }
+        if cancel.is_cancelled() {
+            return Err(invalid("the question was interrupted"));
         }
         Ok(match decision {
             GrantDecision::Deny => Answered::Refused,

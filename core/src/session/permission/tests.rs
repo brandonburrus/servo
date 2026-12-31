@@ -613,21 +613,22 @@ async fn an_answer_for_the_session_is_recorded_and_settles_the_next_one() {
     )));
 }
 
+/// A log with no room left for an answer.
+#[derive(Clone, Default)]
+struct Full(Log);
+
+impl EventSink for Full {
+    fn write(&self, event: Event) -> std::io::Result<()> {
+        if matches!(event.payload, EventPayload::PermissionResolved { .. }) {
+            return Err(std::io::Error::other("no space left"));
+        }
+        self.0.write(event)
+    }
+}
+
 /// An answer the log could not take is no answer: nothing it allows may run.
 #[tokio::test]
 async fn nothing_runs_on_an_answer_the_log_does_not_hold() {
-    #[derive(Clone, Default)]
-    struct Full(Log);
-
-    impl EventSink for Full {
-        fn write(&self, event: Event) -> std::io::Result<()> {
-            if matches!(event.payload, EventPayload::PermissionResolved { .. }) {
-                return Err(std::io::Error::other("no space left"));
-            }
-            self.0.write(event)
-        }
-    }
-
     let log = Log::default();
     let asks = config(PermissionMode::All, &[("printf", PermissionVerdict::Ask)]);
     let mut session = session_on(
@@ -1289,7 +1290,10 @@ struct Above {
 impl Above {
     fn new(permissions: &PermissionsConfig, asks: bool) -> Self {
         let log = Log::default();
-        let session = session(&[], permissions, asks, &log);
+        Self::of(session(&[], permissions, asks, &log), log)
+    }
+
+    fn of(session: Session, log: Log) -> Self {
         Self {
             shared: session.permissions(),
             session,
@@ -1437,6 +1441,34 @@ async fn an_agent_is_told_why_the_owner_refused_it() {
     let refusals = log.refusals();
     assert!(refusals[0].contains("the user refused"), "{refusals:?}");
     assert!(refusals[0].contains("not that file"), "{refusals:?}");
+}
+
+/// The log above an agent holds the answer, so the agent's own turn goes on without it, and
+/// its call must not stay without a result.
+#[tokio::test]
+async fn an_agent_is_told_that_the_answer_could_not_be_saved() {
+    let log = Log::default();
+    let full = session_on(
+        Arc::new(LocalExecutor::new()),
+        &[],
+        &config(PermissionMode::Manual, &[]),
+        asking(),
+        Arc::new(Full(log.clone())),
+    );
+    let above = Above::of(full, log);
+    let log = Log::default();
+    let mut agent = above.agent("1", &["touch /dev/null"], &log).await;
+
+    let answering = async {
+        let id = above.log.question(0).await;
+        above.answer(&id, PermissionAnswer::Once);
+    };
+    tokio::join!(run(&mut agent), answering);
+
+    assert!(log.started().is_empty());
+    let refusals = log.refusals();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(refusals[0].contains("could not be saved"), "{refusals:?}");
 }
 
 /// A tree full of agents that wait for the owner must not keep the others from
@@ -1888,6 +1920,40 @@ async fn asked_grant(log: &Log, port: u16) -> servo_agent_sdk::GrantId {
 fn free_port() -> u16 {
     let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
     held.local_addr().expect("its address").port()
+}
+
+/// Whoever answered was told that it counts, so it is recorded and kept, and what asked
+/// goes nowhere.
+#[tokio::test]
+async fn a_grant_that_came_before_the_interrupt_stands_and_opens_nothing() {
+    let port = free_port();
+    let log = Log::default();
+    let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+    let permissions = session.permissions();
+    let cancel = CancellationToken::new();
+    let posture = sandboxed_off();
+    let wanted = [port];
+    let asking =
+        permissions.grant_listen(&wanted, "npm run dev", None, None, Some(&posture), &cancel);
+    let answering = async {
+        let id = asked_grant(&log, port).await;
+        session
+            .approvals()
+            .resolve_grant(&id, servo_agent_sdk::GrantDecision::Session)
+            .expect("pending");
+        cancel.cancel();
+    };
+    let (result, ()) = tokio::join!(asking, answering);
+
+    result.expect_err("the call was interrupted");
+    assert_eq!(permissions.report(false).local_ports.session, vec![port]);
+    assert!(log.payloads().iter().any(|payload| matches!(
+        payload,
+        EventPayload::GrantResolved {
+            decision: servo_agent_sdk::GrantDecision::Session,
+            ..
+        }
+    )));
 }
 
 #[tokio::test]

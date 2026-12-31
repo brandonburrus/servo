@@ -343,24 +343,25 @@ impl Session {
         let Some(run) = &mut self.run else {
             return false;
         };
-        run.went = Some(Went {
+        let went = Went {
             reason,
             stopped_by: stopped_by.cloned(),
-        });
+        };
         let unanswered = stopped_by
             .and_then(|by| by.kind.as_ref())
             .is_some_and(|kind| kind.as_str() == StopKind::PERMISSION);
         if failed || unanswered {
-            self.end_run();
+            self.end_run(went);
             return true;
         }
+        run.went = Some(went);
         false
     }
 
     /// Nothing is at work any more, which ends the run if it has had a turn.
     pub(crate) fn run_is_quiet(&mut self) {
-        if self.run.as_ref().is_some_and(|run| run.went.is_some()) {
-            self.end_run();
+        if let Some(went) = self.run.as_mut().and_then(|run| run.went.take()) {
+            self.end_run(went);
         }
         if self.run.is_none() {
             self.lift_run_limits();
@@ -379,14 +380,14 @@ impl Session {
             .chain(terms.max_active_ms)
             .min()
             .unwrap_or_default();
-        run.went = Some(Went {
+        let went = Went {
             reason: TurnReason::Stopped,
             stopped_by: Some(out_of_time(most)),
-        });
+        };
         self.place.agents.ask_all_to_stop(StopAgents::Owner);
         let others = run.others.take();
         self.stop_jobs(others.as_ref(), "the time of the run is up");
-        self.end_run();
+        self.end_run(went);
     }
 
     /// Stop the jobs of a session that goes on, without a turn to tell the model of it. Those
@@ -433,29 +434,23 @@ impl Session {
         let Some(run) = &mut self.run else {
             return;
         };
-        if !quiet || run.went.is_none() {
-            let reason = match reason {
+        let went = run.went.take().filter(|_| quiet).unwrap_or(Went {
+            reason: match reason {
                 EndReason::Error => TurnReason::Error,
                 _ => TurnReason::Interrupted,
-            };
-            run.went = Some(Went {
-                reason,
-                stopped_by: None,
-            });
-        }
-        self.end_run();
+            },
+            stopped_by: None,
+        });
+        self.end_run(went);
     }
 
-    /// Record how the run went, and be an ordinary session from here on.
+    /// Record that the run went like `went`, and be an ordinary session from here on.
     ///
     /// Its spend limits stay, and its commands stay offline, until nothing it started is at
     /// work or a person says something: what goes on after a failure must not have what the
     /// run could not.
-    fn end_run(&mut self) {
+    fn end_run(&mut self, went: Went) {
         let Some(run) = self.run.take() else {
-            return;
-        };
-        let Some(went) = run.went else {
             return;
         };
         if let Some(others) = &run.others {

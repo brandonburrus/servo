@@ -19,8 +19,8 @@ use crate::{
 };
 
 use super::{
-    CallId, ContextPolicy, Emitter, EndReason, Message, MsgId, ResumeFindings, Session,
-    SessionSettings, ToolCall,
+    CallId, CancelCause, ContextPolicy, Emitter, EndReason, Message, MsgId, ResumeFindings,
+    Session, SessionSettings, ToolCall,
 };
 
 mod backup;
@@ -1840,11 +1840,19 @@ async fn a_session_that_refuses_every_call_never_forces_one() {
     let sent = params_sent_by(tool_knob_profile("required"), |_| {}).await;
     assert_eq!(sent["tool_choice"], "required", "a session that runs calls");
 
-    let sent = params_sent_by(tool_knob_profile("required"), Session::refuse_tools).await;
+    let sent = params_sent_by(tool_knob_profile("required"), |session| {
+        let tools = session.request_tools();
+        session.refuse_tools(tools);
+    })
+    .await;
     assert!(!sent.contains_key("tool_choice"), "{sent:?}");
     assert_eq!(sent["parallel_tool_calls"], false);
 
-    let sent = params_sent_by(tool_knob_profile("none"), Session::refuse_tools).await;
+    let sent = params_sent_by(tool_knob_profile("none"), |session| {
+        let tools = session.request_tools();
+        session.refuse_tools(tools);
+    })
+    .await;
     assert_eq!(sent["tool_choice"], "none", "only a forced call is dropped");
 }
 
@@ -13101,6 +13109,48 @@ async fn a_turn_cancelled_while_its_turn_start_hook_runs_commits_no_input() {
     assert_eq!(kinds(&keeps), ["turn.started", "turn.finished"]);
 }
 
+/// Nobody would say again what the harness said, so a turn that is interrupted before it
+/// reads that keeps it for the next one.
+#[tokio::test]
+async fn a_developer_turn_cancelled_before_it_reads_its_words_keeps_them() {
+    let cwd = std::env::temp_dir();
+    for early in [true, false] {
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let gate = pointed(
+            "gate",
+            servo_agent_sdk::HookPoint::TurnStart,
+            move |_: &mut TestEvent<'_>| {
+                trigger.cancel();
+                Ok(TestOutcome::Continue)
+            },
+        );
+        let mut session = session_watched(&cwd, &keeps, Arc::new(UnusedProvider), vec![gate]);
+        if early {
+            cancel.cancel();
+        }
+
+        let trigger = servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 };
+        let turn = session
+            .send_developer_as(
+                servo_agent_sdk::TurnId::from("turn_wake"),
+                "a job settled",
+                Some(trigger),
+                &cancel,
+            )
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        assert_eq!(
+            kinds(&keeps),
+            ["developer.message", "turn.started", "turn.finished"],
+            "cancelled before it began: {early}"
+        );
+    }
+}
+
 /// Which messages were steered in is something the log says and the transcript
 /// does not, so the context a command reads has to carry it: a caller looking for
 /// where the last turn began must not stop at one, live or after a resume.
@@ -13390,7 +13440,8 @@ async fn a_session_that_refuses_its_calls_still_offers_the_tool_and_runs_none() 
         saying("done", FinishReason::STOP),
     ]);
     let mut session = session_with(&cwd, &keeps, provider.clone());
-    session.refuse_tools();
+    let tools = session.request_tools();
+    session.refuse_tools(tools);
 
     let turn = session
         .send("read this", &CancellationToken::new())
@@ -14712,9 +14763,7 @@ async fn configured_interrupt_runs_once_before_turn_end_and_names_its_source() {
         instructed_prompt(),
         asks(true, servo_agent_sdk::ApprovalPolicy::Never),
     );
-    session
-        .cancel_source()
-        .store(2, std::sync::atomic::Ordering::Relaxed);
+    session.cancel_source().set(CancelCause::SessionEnd);
     let turn = session
         .send("think", &cancel)
         .await
