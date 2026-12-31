@@ -192,7 +192,7 @@ publish() {
     if cargo publish "${publish_flags[@]}" -p "$crate" 2>&1 | tee "$PUBLISH_LOG"; then
       return 0
     fi
-    if [ "$attempt" -eq 5 ] || ! grep -Eq '429|Too Many Requests' "$PUBLISH_LOG"; then
+    if [ "$attempt" -eq 5 ] || ! grep -Eq '(status|code|got) 429|Too Many Requests' "$PUBLISH_LOG"; then
       return 1
     fi
     echo "crates.io limits how fast versions are published; waiting ${RATE_LIMIT_WAIT}s"
