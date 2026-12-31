@@ -5,3 +5,4 @@ edition="2024"
 [workspace]
 [dependencies]
 itoa="1"
+ryu="1"
