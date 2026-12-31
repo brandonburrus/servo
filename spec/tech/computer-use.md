@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Computer use
 
-**Status**: Proposed. The owner chose on 2026-12-30 what it is for first, that only `/computer-use` turns it on, that `Esc` twice stops it, that pictures are small unless the model asks for more, and that the spec comes before a prototype. Nothing is built. Of the screens, the owner chose the mark on the window on 2026-12-31. A [prototype](#what-the-prototype-showed) answered some of the [open questions](#what-a-prototype-has-to-show), and the others can still change the design · **Owner**: @brandonburrus
+**Status**: Proposed. The owner chose on 2026-12-30 what it is for first, that only `/computer-use` turns it on, that `Esc` twice stops it, that pictures are small unless the model asks for more, and that the spec comes before a prototype. Nothing is built. The owner approved the screens in the mock on 2026-12-31. A [prototype](#what-the-prototype-showed) answered some of the [open questions](#what-a-prototype-has-to-show), and the others can still change the design · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F225`) · **Decision**: [ADR-0169](../adr/0169-the-model-uses-the-apps-that-a-session-builds.md) (proposed) · **Builds on**: [Browser canvas](browser.md), [Executors](executors.md), [Permissions](permissions.md)
 
 The model changes a Mac app and cannot see what came of it. With this it starts the app that it built, reads its window, clicks through it, and
