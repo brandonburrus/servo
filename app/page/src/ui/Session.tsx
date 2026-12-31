@@ -37,13 +37,14 @@ import { Offered } from "./Offered";
 import { Grow } from "./Parts";
 import { type Reader, reader } from "./reader";
 import { FixKey } from "./Start";
-import { Message, RowView, Told, wholes } from "./Rows";
+import { Message, RowView, Told, type Whole, wholes } from "./Rows";
 import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 import { WidgetLines } from "./Widgets";
 import { heightOf } from "../model/widgets";
 
 const NONE: never[] = [];
+const blockOf = ({ row }: Whole) => (row.kind === "block" ? row.block : null);
 /** From the top of the dock to the end of the last message, with room for the number of agents. */
 const OVER_DOCK = 48;
 const UNDER_DOCK = 14;
@@ -223,6 +224,10 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
   }, [at, dock]);
   const all = useMemo(() => wholes(transcript.rows), [transcript.rows]);
   const begins = at.sending.filter((it) => !it.waits);
+  // An automation said the first of them, so it stands in its card and not as the owner's.
+  const isAutomatic = !at.inside && !transcript.hasOlder && at.session !== null && desk.row(at.session)?.source === "automation";
+  const firstSaid = isAutomatic ? all.findIndex(({ row }) => row.kind === "block" && row.block.kind === "user") : -1;
+  const task = firstSaid < 0 ? null : blockOf(all[firstSaid]!);
   useLayoutEffect(() => read.current?.fit(), [all, begins.length]);
   // A short first page may not fill the window, so nothing would scroll to ask for more.
   useEffect(() => {
@@ -255,13 +260,13 @@ function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
             if (button) read.current?.keep(button);
           }}
         >
-          {!at.inside && !transcript.hasOlder && at.session && <FromAutomation desk={desk} place={place} id={at.session} />}
+          {isAutomatic && <FromAutomation desk={desk} place={place} id={at.session!} task={task?.kind === "user" ? task : null} />}
           {at.isComing && !all.length && !begins.length && <ComingTalk />}
           {all.flatMap((it, n) => {
             const { row } = it;
-            const block = row.kind === "block" ? row.block : null;
+            const block = blockOf(it);
             const cost = block?.kind === "turn_end" && spending ? at.costOf(block) : null;
-            const view = (
+            const view = n !== firstSaid && (
               <RowView
                 key={row.id} whole={it} at={at} known={block?.kind === "user" && /^(\/|<skill)/u.test(block.message) ? commands : null} beside={block?.kind === "user" && block.message.includes("@terminal") ? at.besideOf(row.order) : null} canUndo={n < lastWork && !at.inside} cost={cost === null ? null : Words.cost(cost)}
                 remedies={failed?.order === row.order ? failed.remedies : NONE}

@@ -37,7 +37,7 @@
 .at-flow b{font-weight:600}
 .at-in>.sk{display:contents}.at-run.still{padding-right:12px}.at-hd>.sw2:disabled{opacity:.5}
 .at-inputs{padding:4px 16px!important}.at-says{margin:0;font-size:13px;line-height:19px;color:var(--dim)}.at-says.need{color:var(--need)}
-.at-from .at-text{white-space:pre-line;overflow-wrap:anywhere}
+.at-from .at-task{position:relative;padding:11px 10px 13px}.at-from div+.at-task{padding-top:0}.at-from>div:has(+.at-task){padding-bottom:6px}.at-task .md,:is(.fl-look .paper,.fl-task) .md{font-size:13.5px;line-height:21px;color:inherit}
 .pills{position:absolute;left:24px;top:-36px;display:flex;gap:8px;pointer-events:none}.pills>*{pointer-events:auto}
 .fl-big{display:flex;flex-direction:column;gap:8px}.at-fact.fl-ran{width:100%;padding:9px 0;text-align:left;border-radius:0!important}.fl-ran:hover>span:last-child{text-decoration:underline;text-underline-offset:3px}
 .at-sheet{gap:0!important}

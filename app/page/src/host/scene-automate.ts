@@ -210,7 +210,7 @@ function lookAt(id: string, at: string): Servo.WorkflowStepDetail {
   const file = FILES[Number(/\d+$/u.exec(id)?.[0] ?? 0)]!;
   if (id.startsWith("test"))
     return { line: `cargo test --lib ${file}`, branch: `convert-${file.replace(".rs", "")}`, tail: at === "fails" && file === "export.rs" ? TAIL : "running 9 tests\n.........\ntest result: ok. 9 passed", ...(at === "fails" && file === "export.rs" ? { why: "1 of 9 tests failed" } : {}) };
-  if (id.startsWith("rewrite")) return { task: `Change ${file}: callbacks to async functions. Keep what it does. Commit it.`, ...((FAR[at] ?? [])[Number(id.slice(7))] === 1 ? { tail: "Reading how the queue calls it back." } : { gave: "summary: It waits for the queue now" }), branch: `convert-${file.replace(".rs", "")}` };
+  if (id.startsWith("rewrite")) return { task: `Change ${file}: callbacks to async functions. Keep what it does. Commit it.`, ...((FAR[at] ?? [])[Number(id.slice(7))] === 1 ? { tail: "Reading how the queue calls it back." } : { tail: "**Done.** It waits for the queue now, and `run` returns a future.", gave: "summary: It waits for the queue now" }), branch: `convert-${file.replace(".rs", "")}` };
   if (id === "find") return { task: "List the files in src/jobs that still need this: callbacks to async functions", gave: `files: ${FILES.join(", ")}` };
   if (id === "ask") return { task: "Merge the 6 converted files into main?" };
   return { task: "Merge these branches: 6 branches, one for each file" };
@@ -219,6 +219,7 @@ function lookAt(id: string, at: string): Servo.WorkflowStepDetail {
 /** Told by the servo part of the app when a run began, ended, or asks. */
 const note = (text: string, workflow: Servo.WorkflowNote) => block("note", { about: "other", workflow }, { text });
 const MOVE = [user("The background jobs still use callbacks. Move all of them to async."), command("List the jobs that take a callback", "rg -l 'callback' src/jobs", { took_ms: 300 })];
+const LAST = "I couldn't find the cause of the failed check on #396. The log ends after `cargo test --workspace --locked` and says nothing of the reason, so I ran it again twice and it ended the same way.";
 const START = note("Convert workflow started", { name: "Convert", run: 1, is_start: true });
 const SAYS = reply("It runs now. You can keep working here, and I'll come back when a step needs a decision or when it is done.");
 const asks = (more: object) => block("question", { call_id: "c", question_id: "q", ...more } as object as Servo.QuestionBlock, { state: "live" });
@@ -230,10 +231,12 @@ Object.assign(SCENES, {
     asks({ question: "Save this automation?", choices: ["Save and turn on", "Save", "No"], page: page(automations()[3]!), about: ["", "Saves it, turned off", ""] }),
   ]),
   fixing: scene("fixing", [
+    user(TASKS["fix-ci"]!), block("outside", { from: "last-run", message: LAST }, { text: `From last-run: ${LAST}` }),
     command("Read why the check failed", "gh run view --log-failed", { took_ms: 1800 }),
     reply("Lint failed because the new cache left an import that nothing uses. I removed it, ran the linter and the tests again, and pushed to the same branch. The checks are running."),
   ], { cost: 3.1e11, full: 12, own: ofAutomation("fixing", "Fix lint on #407", "settings-cache") }),
   sorting: scene("sorting", [
+    user(TASKS["sort-bugs"]!),
     reply("#421 and #398 are the same bug: the total rounds each line before it adds them up. #421 has the steps to see it, so I would keep that one and close #398."),
     block("permission", {
       permission_id: "p", call_id: "c", line: 'gh issue close 398 --reason "not planned" --comment "Duplicate of #421"',
