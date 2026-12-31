@@ -222,7 +222,7 @@ impl Attended<'_> {
             && let Some(since) = crate::usage::since_named(args)
         {
             let session = &self.session;
-            let project = session.cwd().or_else(|| super::here().ok());
+            let project = super::choosing::works_in(&self.shared, &***session);
             let app = &mut *self.shared.app();
             let screen = crate::usage::Screen::new(app.names.clone(), session.title(), project);
             app.used = Some(match since {

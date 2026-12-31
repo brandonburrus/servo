@@ -134,7 +134,7 @@ async fn a_new_session_begins_with_the_message_that_was_edited() {
     assert_eq!(input.text, format!("Read @src/b.rs. {HANDOFF}"));
     assert_eq!(input.typed.as_deref(), Some("build the refund page"));
     // What the model wrote names nothing.
-    assert_eq!(input.expand, [5..15]);
+    assert_eq!(input.expand, vec![5..15; 1]);
     let created = desk.host.created.lock().expect("not poisoned").clone();
     let from = created[1].handed_off_from.as_ref();
     assert_eq!(from.map(|id| id.as_str()), Some("session-0"));

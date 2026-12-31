@@ -8,7 +8,7 @@ use servo_agent_sdk::{
 };
 
 use super::{Saved, Screen};
-use crate::app::{plain, shorten};
+use crate::app::plain;
 use crate::commands::{millis_of, pick_label, when};
 
 /// The parts of the list, from the top.
@@ -125,7 +125,7 @@ pub(super) fn of(screen: &Screen) -> Vec<Row> {
     let found = &screen.found.sessions;
     for session in found {
         if !rows.iter().any(|row| row.id == session.meta.id) {
-            let mut row = saved(&session.meta, false, None);
+            let mut row = saved(screen, &session.meta, false, None);
             row.archived = session.archived;
             rows.push(row);
         }
@@ -170,7 +170,7 @@ fn said(found: &FoundSession) -> Option<Said> {
 }
 
 /// The row of a session that does not run.
-fn saved(meta: &SessionMeta, here: bool, ended: Option<&Ended>) -> Row {
+fn saved(screen: &Screen, meta: &SessionMeta, here: bool, ended: Option<&Ended>) -> Row {
     let cwd = PathBuf::from(&meta.cwd);
     Row {
         id: meta.id.clone(),
@@ -181,7 +181,7 @@ fn saved(meta: &SessionMeta, here: bool, ended: Option<&Ended>) -> Row {
         mark: ended.map_or(Mark::None, came_to),
         title: plain(&pick_label(meta)),
         line: ended.map_or_else(String::new, |ended| plain(&ended.line)),
-        place: shorten(&cwd),
+        place: screen.shorten(&cwd),
         cwd,
         since: ended.map_or_else(|| meta.updated_at.clone(), |ended| ended.at.clone()),
         runs: false,
@@ -223,7 +223,7 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
             mark,
             title,
             line,
-            place: shorten(&session.cwd),
+            place: screen.shorten(&session.cwd),
             cwd: session.cwd.clone(),
             since: match ended {
                 Some(ended) if group == Group::Finished => ended.at.clone(),
@@ -253,7 +253,7 @@ fn every(screen: &Screen, seeks: bool) -> Vec<Row> {
             if !shown {
                 continue;
             }
-            let mut row = saved(meta, *here, ended);
+            let mut row = saved(screen, meta, *here, ended);
             (row.kept, row.archived) = (session.kept, session.archived);
             if ended.is_none() && screen.everywhere {
                 row.line.clone_from(&row.place);

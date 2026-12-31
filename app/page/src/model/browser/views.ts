@@ -11,6 +11,24 @@ export interface Placed {
   is_shown: boolean;
 }
 
+/** A page wants to give the owner a file. Nothing is kept of it before somebody says so. */
+export interface Wanted {
+  /** Chromium's number for it, which no other view has. */
+  id: number;
+  name: string;
+  address: string;
+  size: number | null;
+}
+/** How far that is. */
+export interface Progress {
+  id: number;
+  got: number;
+  size: number | null;
+  is: "loading" | "done" | "stopped";
+  /** What it is called in the folder that Chromium writes into. */
+  file: string;
+}
+
 /** What the app hears of its views, each by its name. */
 export type Told =
   | { opened: { tab: string } }
@@ -18,6 +36,8 @@ export type Told =
   | { touched: { tab: string } }
   | { wants: { tab: string; address: string } }
   | { crashed: { tab: string } }
+  | { gives: { tab: string } & Wanted }
+  | { writes: { tab: string } & Progress }
   | { closed: { tab: string } }
   | { failed: { tab: string; why: string } };
 
@@ -28,6 +48,8 @@ export interface Chromium {
   send(tab: string, messages: string[]): void;
   place(tab: string, place: Placed): void;
   close(tab: string): void;
+  /** Have a file that a page gives, or stop it. */
+  take(tab: string, id: number, isTaken: boolean): void;
 }
 
 /** What a view tells of itself beside its developer protocol. */
@@ -35,6 +57,8 @@ export interface Watcher {
   touched(): void;
   wants(address: string): void;
   crashed(): void;
+  gives(file: Wanted): void;
+  writes(file: Progress): void;
 }
 
 interface View {
@@ -113,12 +137,15 @@ export class Views {
   place(view: string, place: Placed) {
     if (this.views.has(view)) this.chromium.place(view, place);
   }
+  take(view: string, id: number, isTaken: boolean) {
+    if (this.views.has(view)) this.chromium.take(view, id, isTaken);
+  }
   close(view: string) {
     if (this.views.delete(view)) this.chromium.close(view);
   }
 
   private hears(told: Told) {
-    const [[kind, it]] = Object.entries(told) as [[string, { tab: string; message: string; address: string; why: string }]];
+    const [[kind, it]] = Object.entries(told) as [[string, { tab: string; message: string; address: string; why: string } & Wanted & Progress]];
     const view = this.views.get(it.tab);
     if (!view) return;
     switch (kind) {
@@ -129,6 +156,8 @@ export class Views {
       case "touched": return view.watcher.touched();
       case "wants": return view.watcher.wants(it.address);
       case "crashed": return view.watcher.crashed();
+      case "gives": return view.watcher.gives(it);
+      case "writes": return view.watcher.writes(it);
       case "failed": return view.failed(new Problem(it.why));
       default:
     }

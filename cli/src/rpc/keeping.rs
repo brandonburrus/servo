@@ -9,14 +9,14 @@ use servo_agent_core::host::Teller;
 use servo_agent_core::{SessionStore, storage};
 use servo_agent_sdk::protocol::rpc::{
     ArchiveSession, DeleteSession, ExportSession, ForkAnswer, ForkSession, ForkTaken, FoundRow,
-    FoundSessions, KeepSession, NewFork, PinSession, ReadDeletion, ReadForkChanges, ReadForkFile,
-    RenameSession, SearchSessions, SeeSession, SessionExported, SessionRenamed, StartFromPull,
-    TakeFork, TellOwner, UntakeFork,
+    FoundSessions, KeepSession, NewFork, PinSession, ReadDeletion, ReadEvents, ReadForkChanges,
+    ReadForkFile, RenameSession, SearchSessions, SeeSession, SessionExported, SessionRenamed,
+    StartFromPull, TakeFork, TellOwner, UntakeFork,
 };
 use servo_agent_sdk::{
     Deleted, Deletion, EmptyResult, Error, ErrorCode, ExportRequest, FileDiff, ForkChanges,
-    ForkOpts, ForkedFiles, FoundSession, RpcError, SearchItem, SessionId, SessionLibrary as _,
-    SessionQuery, Taken,
+    ForkOpts, ForkedFiles, FoundSession, HistoryPage, RpcError, SearchItem, SessionId,
+    SessionLibrary as _, SessionQuery, Taken,
 };
 use tokio::sync::oneshot;
 
@@ -77,6 +77,14 @@ fn rows(home: &Path, found: Vec<FoundSession>) -> servo_agent_sdk::Result<Vec<Fo
     Ok(found
         .map(|(found, row)| FoundRow::new(row, found.matches, found.more))
         .collect())
+}
+
+pub(super) async fn events(app: Arc<App>, asked: ReadEvents) -> Result<HistoryPage> {
+    let read = match asked.around {
+        Some(seq) => app.library.around(&asked.id, seq).await,
+        None => app.library.newest(&asked.id).await,
+    };
+    read.map_err(refusal)
 }
 
 pub(super) async fn rename(app: Arc<App>, asked: RenameSession) -> Result<SessionRenamed> {

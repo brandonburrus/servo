@@ -474,15 +474,13 @@ fn the_lines_that_start_something_hold_the_message_whole() {
 }
 
 #[test]
+#[allow(clippy::single_range_in_vec_init)] // One range of what was typed is meant.
 fn what_was_typed_is_counted_in_the_words() {
     let line = "/handoff @reviewer build it now";
     let words = &line[19..];
     assert_eq!(words, "build it now");
     assert_eq!(keyed_in(line, words, &[0..24, 28..31]), [0..5, 9..12]);
-    assert_eq!(
-        keyed_in(line, words, &[Range { start: 0, end: 9 }]),
-        Vec::<Range<usize>>::new()
-    );
+    assert_eq!(keyed_in(line, words, &[0..9]), Vec::<Range<usize>>::new());
     assert!(keyed_in(line, "", &[0..31]).is_empty());
 }
 

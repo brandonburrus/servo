@@ -4155,6 +4155,8 @@ fn on_opens_a_session_of_the_machine_that_is_named() {
         &["--on", "mini", "--cwd", "~/code/app"][..],
         &["--cwd=code/app", "-P", "auto", "--on", "mini"][..],
         &["--cwd", "app", "--on", "mini", "-r"][..],
+        &["--on", "mini"][..],
+        &["--sessions", "--on", "mini"][..],
     ] {
         assert_eq!(terminal_of(argv).on.as_deref(), Some("mini"), "{argv:?}");
     }
@@ -4165,6 +4167,10 @@ fn on_opens_a_session_of_the_machine_that_is_named() {
     };
     assert_eq!(args.folder, Some(PathBuf::from("app")));
     assert_eq!(terminal_of(&["-r"]).on, None);
+    assert!(terminal_of(&["--on", "mini"]).lists_there());
+    assert!(terminal_of(&["--on", "mini", "-s"]).lists_there());
+    assert!(!terminal_of(&["--on", "mini", "-r"]).lists_there());
+    assert!(!terminal_of(&["-s"]).lists_there());
 }
 
 #[test]
@@ -4187,10 +4193,39 @@ fn on_takes_one_name_that_is_no_option_of_ssh() {
 }
 
 #[test]
+fn the_sessions_of_another_machine_are_printed_for_a_person() {
+    let there = invoke(&[
+        "session",
+        "ls",
+        "--on",
+        "mini",
+        "-j",
+        "--running",
+        "-l",
+        "3",
+    ])
+    .unwrap();
+    let asked = SessionArgs::LsThere {
+        machine: "mini".to_owned(),
+        running: true,
+        archived: false,
+        json: true,
+        limit: Some(3),
+    };
+    assert_eq!(there.command, Command::Session(asked));
+    assert!(invoke(&["session", "--on", "mini"]).is_ok());
+    let error = invoke(&["session", "ls", "--on", "mini", "--unreadable"]).unwrap_err();
+    assert_eq!(error.problem, "--unreadable cannot be used with --on");
+    let refused = Access::AgentBash.denied(&there).expect("refused");
+    assert!(refused.to_string().contains("--on is not available"));
+    assert!(!help(HelpTopic::SessionLs, Access::AgentBash).contains("--on"));
+}
+
+#[test]
 fn on_says_what_it_cannot_do() {
     for (argv, said) in [
         (
-            &["--on", "mini"][..],
+            &["--on", "mini", "-m", "a/b"][..],
             "--on mini needs a session or a folder",
         ),
         (
@@ -4206,7 +4241,7 @@ fn on_says_what_it_cannot_do() {
             "--simple cannot be used with --on",
         ),
         (
-            &["--on", "mini", "--sessions"][..],
+            &["--on", "mini", "--cwd", "app", "--sessions"][..],
             "--sessions opens the list of sessions, and only --cwd goes with it",
         ),
     ] {

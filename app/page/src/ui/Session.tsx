@@ -25,6 +25,7 @@ import { AttachedRow } from "./Attached";
 import { FixCard, FixWaits } from "./FixCard";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
+import { SiteIcon, short as shortAddress } from "./Web";
 import { SaidText, Tip } from "./Mention";
 import { FindInTalk } from "./FindInTalk";
 import { Icon, Line, Ui } from "./icons";
@@ -212,6 +213,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
   }, [end]);
 
   const { spending, failed } = at;
+  const began = at.browserSince === null ? -1 : all.findIndex(({ row }) => (row.kind === "fold" ? row.last : row.order) >= at.browserSince!);
   const lastWork = all.findLastIndex((it) => "inside" in it || it.row.block.kind === "command" || it.row.block.kind === "shell" || it.row.block.kind === "agent");
   const firstNew = since ? firstNewer(all.map((it) => it.row), since.newest) : -1;
   return (
@@ -238,9 +240,11 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
                 reply={() => replyBefore(all, n)}
               />
             );
-            return n === firstNew
-              ? [<div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>, view]
-              : [view];
+            return [
+              n === firstNew && <div key="since" className="since" role="separator"><span>New since {since!.time}</span></div>,
+              view,
+              n === began && <FirstPage key="first" at={at} />,
+            ];
           })}
           {begins.map((it) => {
             const request = at.requestOf(it.id);
@@ -252,6 +256,19 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
       <FindInTalk at={at} box={box} read={read} rows={transcript.rows} />
       <div ref={knob} className="knob" aria-hidden data-away={isAway} />
     </>
+  );
+}
+
+/** The page that Servo opened first, which leads to the browser. */
+function FirstPage({ at }: { at: Conversation }) {
+  const { first } = useStore(at.browser!);
+  if (!first) return null;
+  return (
+    <button type="button" className="cvl" onClick={() => at.opensFirst()}>
+      <span className="ci"><SiteIcon of={first.icon} size={first.icon ? 32 : 17} /></span>
+      <b className="cut">{spelled(first.name)}</b><span className="cut">{spelled(shortAddress(first.address))}</span>
+      <span className="cgo"><Icon of="CHEV" /></span>
+    </button>
   );
 }
 

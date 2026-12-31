@@ -30,7 +30,7 @@ A command the model runs in a `bash` call is refused these:
 `search`, `resume`, `stop`, `send`, `wait`, `fork`, `take`, `move`, `export`,
 `archive`, `unarchive`, `keep`, `rm`
 
-## `servo session ls [--all] [--running] [--archived] [--unreadable] [--limit N] [--json]`
+## `servo session ls [--all] [--running] [--archived] [--unreadable] [--on <machine>] [--limit N] [--json]`
 
 Aliases: `list`. By default only sessions started
 [here](#which-sessions-are-here), including the ones a plugin spawned.
@@ -41,6 +41,7 @@ Aliases: `list`. By default only sessions started
 | `--running` | List only the sessions that are running, from every directory. |
 | `--archived` | List only the [archived](#servo-session-archive-id) sessions of the ones the other flags choose. The listing leaves them out otherwise. |
 | `--unreadable` | List only the sessions whose logs cannot be read, from every directory, with the reason for each. It cannot be used with `--running` or `--archived`. |
+| `--on <machine>` | List the sessions of [another machine](/docs/use/ssh/) that `ssh` reaches, from every directory there. It cannot be used with `--unreadable`. |
 | `-j`, `--json` | Print one JSON object per session. |
 
 The table's `STATUS` column says what a session is doing, or how it ended:

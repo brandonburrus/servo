@@ -637,9 +637,11 @@ async fn a_client_of_a_host_that_is_killed_is_not_told_the_session_ended() {
 }
 
 /// Named so that the native sandbox job runs it, as the surface's own test is.
-#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn an_approved_rerun_is_granted_over_the_connection_only_by_its_own_name() {
+    if !harness::has_sandbox() {
+        return;
+    }
     use servo_agent_sdk::{ApprovalDecision, ApprovalId};
 
     struct Outside(PathBuf);
@@ -649,10 +651,8 @@ async fn an_approved_rerun_is_granted_over_the_connection_only_by_its_own_name()
         }
     }
     // Outside the workspace and the temporary directories, so refused at first.
-    let target = Outside(PathBuf::from(format!(
-        "/Users/Shared/servo-e2e-connection-{}",
-        std::process::id()
-    )));
+    let target =
+        Outside(harness::outside().join(format!("servo-e2e-connection-{}", std::process::id())));
     let scratch = tempfile::tempdir().expect("a scratch directory");
     let command = format!("echo ok > {}", target.0.display());
     let mock = Mock::start(vec![runs(&command), says("done")]);
@@ -690,24 +690,23 @@ async fn an_approved_rerun_is_granted_over_the_connection_only_by_its_own_name()
 
 /// What is allowed from another process runs as one allowed at the terminal does: in the
 /// sandbox, with the entry in the owner's config.
-#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_sandboxed_command_runs_once_another_process_has_allowed_it() {
+    if !harness::has_sandbox() {
+        return;
+    }
     use servo_agent_sdk::{
         ApprovalDecision, ApprovalId, PermissionAnswer, PermissionDecision, PermissionId,
         PermissionPattern,
     };
 
     // Outside the workspace and the temporary directories, so the sandbox refuses it.
-    let outside = PathBuf::from(format!(
-        "/Users/Shared/servo-e2e-permission-{}",
-        std::process::id()
-    ));
+    let outside = harness::outside().join(format!("servo-e2e-permission-{}", std::process::id()));
     let scratch = tempfile::tempdir().expect("a scratch directory");
     let config = scratch.path().join(".servo/config.json");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     let asks = serde_json::json!({
-        "sandbox": {"mode": "macos"}, "permissions": {"mode": "manual"},
+        "sandbox": {"mode": harness::SANDBOX}, "permissions": {"mode": "manual"},
     });
     std::fs::write(&config, asks.to_string()).unwrap();
     let mock = Mock::start(vec![

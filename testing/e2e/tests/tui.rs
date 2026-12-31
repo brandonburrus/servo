@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use servo_agent_core::host::HostFiles;
 use servo_agent_e2e::common::agents::{self, Workspace, asks, never, runs, to, told};
-use servo_agent_e2e::common::harness;
+use servo_agent_e2e::common::harness::{self, WHO, process_of};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
 use servo_agent_e2e::common::screen::Screen;
@@ -842,15 +842,7 @@ fn quitting_with_a_job_running_asks_before_it_ends_it() {
     surface.type_at("\r");
     surface.wait_until_gone("Still running");
 
-    let pid = std::fs::read_to_string(scratch.path().join("job.pid")).expect("the job's pid");
-    let alive = || {
-        std::process::Command::new("kill")
-            .args(["-0", pid.trim()])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .expect("running kill")
-            .success()
-    };
+    let alive = || process_of(&scratch.path().join("job.pid")).is_some();
     assert!(alive(), "a cancelled question stopped nothing");
     surface.type_at("\u{3}");
     surface.wait_for("Still running: 1 job");
@@ -905,7 +897,7 @@ fn over(workspace: &Workspace, args: &[&str], mock: &Mock) -> Surface {
 
 /// A command that says which process it is in `<name>.pid` and then never ends.
 fn stays(name: &str) -> Reply {
-    runs(&format!("echo $$ > {name}.pid; exec sleep 300"))
+    runs(&format!("echo {WHO} > {name}.pid; exec sleep 300"))
 }
 
 /// Wait until `ready`, which is something no screen shows.
@@ -924,17 +916,7 @@ fn wait_until(surface: &Surface, what: &str, ready: impl Fn() -> bool) {
 /// Whether the process that wrote `<name>.pid` in the project is there. One that has
 /// not written it yet is not.
 fn alive(workspace: &Workspace, name: &str) -> bool {
-    let file = workspace.project.join(format!("{name}.pid"));
-    let Ok(pid) = std::fs::read_to_string(file) else {
-        return false;
-    };
-    !pid.trim().is_empty()
-        && std::process::Command::new("kill")
-            .args(["-0", pid.trim()])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .expect("running kill")
-            .success()
+    process_of(&workspace.project.join(format!("{name}.pid"))).is_some()
 }
 
 /// `/agents start` takes the options of `agent start` and needs no model to do it. The
@@ -1007,11 +989,13 @@ fn agents_at_work_are_counted_beside_the_prompt_as_jobs_are() {
 }
 
 /// A reload changes what an agent already at work may read, from its next command.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_guarded_file_added_by_a_reload_is_kept_from_an_agent_at_work() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let workspace = Workspace::new();
-    workspace.configure(&serde_json::json!({"sandbox": {"mode": "macos"}}));
+    workspace.configure(&serde_json::json!({"sandbox": {"mode": harness::SANDBOX}}));
     workspace.write("secrets/key", "owner only\n");
     workspace.write("read.sh", "cat secrets/key\n");
     let mock = Mock::start(vec![
@@ -1033,7 +1017,7 @@ fn a_guarded_file_added_by_a_reload_is_kept_from_an_agent_at_work() {
     surface.wait_until_idle();
 
     workspace.configure(&serde_json::json!({
-        "sandbox": {"mode": "macos"},
+        "sandbox": {"mode": harness::SANDBOX},
         "permissions": {"files": {"secrets/**": {"read": "deny"}}},
     }));
     surface.type_at("/reload\r");
@@ -1048,7 +1032,9 @@ fn a_guarded_file_added_by_a_reload_is_kept_from_an_agent_at_work() {
         .pop()
         .expect("a request")
         .to_string();
-    assert!(told.contains("Operation not permitted"), "{told}");
+    // As macOS and Linux say it.
+    let said = ["Operation not permitted", "Permission denied"];
+    assert!(said.iter().any(|said| told.contains(said)), "{told}");
     assert!(!told.contains("owner only"), "{told}");
 }
 
@@ -1221,11 +1207,11 @@ fn the_owner_reads_a_growing_log_and_stops_the_job() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
         to("read the parser", stays("reader")),
-        runs(
-            "job start --name server -- sh -c 'echo $$ > server.pid; echo listening; \
+        runs(&format!(
+            "job start --name server -- sh -c 'echo {WHO} > server.pid; echo listening; \
              until test -e go; do sleep 0.05; done; echo reloaded; exec sleep 300'; \
-             agent start --name reader 'read the parser'",
-        ),
+             agent start --name reader 'read the parser'"
+        )),
         says("both are up"),
     ]);
     let mut surface = over(&workspace, &[], &mock);
@@ -3156,7 +3142,9 @@ fn a_startup_warning_clears_when_the_first_line_is_sent() {
         delay_ms: 0,
         ..Reply::default()
     }]);
-    let mut surface = Surface::start(scratch.path(), &mock);
+    // The only warning, also on a computer that cannot run the sandbox.
+    let args = ["-c", "sandbox.mode=none"];
+    let mut surface = Surface::start_in(scratch.path(), scratch.path(), &args, &mock);
     surface.wait_for("share a name");
     surface.wait_until_ready();
 
@@ -6487,19 +6475,20 @@ fn a_reload_to_another_key_variable_keeps_withholding_the_old_one() {
 /// The whole approval journey under the real sandbox: the box appears, each of
 /// its three answers does what it says, `/sandbox` reports the grants, and a
 /// resume does not ask again.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_refused_command_is_answered_at_the_surface() {
+    if !harness::has_sandbox() {
+        return;
+    }
     // Outside the workspace and the temporary directories, so refused, and named
     // for this run so that nothing else's file is ever touched.
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("the clock")
         .as_nanos();
-    let target = &format!(
-        "/Users/Shared/servo-e2e-surface-{}-{nanos}",
-        std::process::id()
-    );
+    let folder = harness::outside();
+    let folder = folder.to_str().expect("text");
+    let target = &format!("{folder}/servo-e2e-surface-{}-{nanos}", std::process::id());
     struct Cleanup<'a>(&'a str);
     impl Drop for Cleanup<'_> {
         fn drop(&mut self) {
@@ -6549,7 +6538,7 @@ fn a_refused_command_is_answered_at_the_surface() {
     surface.type_at("narrow\r");
     surface.wait_for("Run once without the sandbox");
     surface.wait_for_selected("Deny");
-    surface.wait_for("Allow once: write /Users/Shared");
+    surface.wait_for(&format!("Allow once: write {folder}"));
     // The box names the command it would run again, and only the refusal that
     // matters: the terminal is refused to every command.
     surface.wait_for("Command: echo ok >");
@@ -6622,9 +6611,11 @@ fn a_refused_command_is_answered_at_the_surface() {
 /// `bash` opens `/dev/tty` as it starts and the sandbox refuses that, which says
 /// nothing about why a command failed: a plain failure goes to the model without
 /// a question.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_failed_command_does_not_ask_to_leave_the_sandbox() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let fails = Reply {
         tool_calls: vec![servo_agent_e2e::common::scenario::ToolCall {
@@ -6659,9 +6650,11 @@ fn a_failed_command_does_not_ask_to_leave_the_sandbox() {
 /// A sandboxed command cannot write to the terminal through `/dev/tty`, so it
 /// cannot set the clipboard with OSC 52 or repaint over the approval box. No
 /// question offers to lift that.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_sandboxed_command_cannot_write_to_the_terminal() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let asks = || Reply {
         assert: Assert::default(),
@@ -6681,7 +6674,9 @@ fn a_sandboxed_command_cannot_write_to_the_terminal() {
     };
     let refused = Reply {
         assert: Assert {
-            last_tool_result: Some("(?s)^exit=1.*/dev/tty: Operation not permitted".to_owned()),
+            last_tool_result: Some(
+                "(?s)^exit=1.*/dev/tty: (Operation not permitted|Permission denied)".to_owned(),
+            ),
             ..Assert::default()
         },
         text: Some("tty blocked".to_owned()),
@@ -8284,21 +8279,19 @@ fn a_session_of_only_commands_exits_cleanly_and_can_be_cleared() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Answer the question asked before a line that reads a secret. Only macOS has a
-/// sandbox here, so only there is it asked.
-#[cfg(target_os = "macos")]
+/// Answer the question asked before a line that reads a secret, where there is a sandbox.
 fn past_the_sandbox(surface: &mut Surface) {
+    if !harness::has_sandbox() {
+        return;
+    }
     surface.wait_for("Run once without the sandbox");
     surface.mark("\u{1b}[B", "Run once");
     surface.press_until_gone("\r", "Run once without the sandbox");
 }
 
-#[cfg(not(target_os = "macos"))]
-fn past_the_sandbox(_: &mut Surface) {}
-
 /// `!servo secret get` is a person's to run: a program it is piped into gets the
 /// real value, and the screen, the log, and the model get only the marker, for a
-/// value no pattern recognizes. The macOS sandbox keeps a command from the store,
+/// value no pattern recognizes. The sandbox keeps a command from the store,
 /// so there the person is asked before the line runs: a pipe's status is its last
 /// program's, so a refusal inside one would hand that program nothing.
 #[test]

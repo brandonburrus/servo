@@ -23,7 +23,7 @@
 //! adornment or to say a status, has no way back here to want another.
 
 use servo_agent_sdk::{
-    CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched, UpdateAdmin,
+    CreateOpts, EndReason, Machine, ResumeOpts, ResumeTarget, SwitchTo, Switched, UpdateAdmin,
 };
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
@@ -1367,6 +1367,10 @@ pub(crate) fn named<'a>(
 
 #[async_trait]
 impl FrontendServices for Shared {
+    fn machine(&self) -> Option<Arc<Machine>> {
+        self.app().machine.clone()
+    }
+
     fn print(&self, markdown: &str) {
         seen::printed();
         self.app().said(&servo_agent_sdk::tilde_said(markdown));

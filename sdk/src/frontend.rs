@@ -2239,6 +2239,12 @@ impl fmt::Debug for SlashCommandEntry {
 /// session the frontend is no longer showing.
 #[async_trait]
 pub trait FrontendServices: Send + Sync {
+    /// The machine that the sessions are on, when it is not the one that the surface is on. No
+    /// path of such a session is one here.
+    fn machine(&self) -> Option<Arc<Machine>> {
+        None
+    }
+
     /// Show a block of markdown in the conversation.
     ///
     /// It is rendered the way a reply is, and it is not logged: a slash command

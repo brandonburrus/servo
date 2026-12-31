@@ -962,6 +962,59 @@ pub(crate) fn permissions_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
     )
 }
 
+/// Whether anything holds what a command can change.
+pub(crate) fn sandbox_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
+    let Some(settings) = &diagnosis.settings else {
+        return check(
+            "sandbox",
+            Status::Skip,
+            "the configuration could not be read",
+            None,
+            json!({}),
+        );
+    };
+    let mode = settings.sandbox_mode.as_str();
+    let is_default = settings.sandbox_mode_is_default;
+    let missing = missing_sandbox(mode, is_default);
+    let (status, summary) = match &missing {
+        // Every command fails, or Servo does not start.
+        Some((why, _)) if mode != DEFAULT_SANDBOX_MODE => (Status::Fail, format!("{mode}: {why}")),
+        Some((why, _)) => (
+            Status::Warn,
+            format!("none: {why}, so commands can change any of your files"),
+        ),
+        None if mode == DEFAULT_SANDBOX_MODE => (
+            Status::Pass,
+            "none, so commands can change any of your files".to_owned(),
+        ),
+        None => (Status::Pass, format!("{mode} holds the commands")),
+    };
+    check(
+        "sandbox",
+        status,
+        summary,
+        missing.as_ref().map(|(_, fix)| fix.as_str()),
+        json!({
+            "mode": mode,
+            "mode_is_default": is_default,
+            "problem": missing.as_ref().map(|(why, _)| why),
+        }),
+    )
+}
+
+/// Why the sandbox that `mode` names, or that would be the default, cannot run, and the fix.
+#[cfg(target_os = "linux")]
+fn missing_sandbox(mode: &str, is_default: bool) -> Option<(String, String)> {
+    let wanted = mode == servo_agent_core::LINUX_SANDBOX_MODE || is_default;
+    let missing = wanted.then(servo_agent_plugin_sandbox::missing).flatten()?;
+    Some((missing.why, missing.fix))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn missing_sandbox(_mode: &str, _is_default: bool) -> Option<(String, String)> {
+    None
+}
+
 pub(crate) fn capture_terminal(env: &BTreeMap<String, String>) -> TerminalFacts {
     let stdin_tty = std::io::stdin().is_terminal();
     let stdout_tty = std::io::stdout().is_terminal();

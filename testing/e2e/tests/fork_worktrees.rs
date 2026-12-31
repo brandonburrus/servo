@@ -699,6 +699,8 @@ fn take(work: &Workspace, mock: &Mock, args: &[&str]) -> String {
 #[test]
 fn what_a_fork_did_can_be_taken_into_its_source_and_put_back() {
     let work = Workspace::repo();
+    // With no sandbox, which keeps a session in a subfolder from what is above it.
+    work.configure(&json!({ "sandbox": { "mode": "none" } }));
     work.write("app/main", "code\n");
     work.write("app/old", "old\n");
     work.git(&["add", "."]);

@@ -12,13 +12,13 @@ use servo_agent_sdk::view::{
 };
 use servo_agent_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
-    EventPayload, ExecOutcome, FinishReason, GrantId, InvocationId, MemoryCounts, ModelNames,
-    MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId, PermissionMode, QuestionId,
-    QuestionOutcome, ReapOutcome, ReportedAgent, ReqId, ReviewResult, StoppedBy, ToolCall,
-    ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, agent_answers,
-    display_safe, ended_caption, format_usd, hook_caption, hook_words, is_memory_alone,
-    is_opening_text, is_skill_name, memory_sentence, memory_touches, model_error_hint,
-    outside_words, skill_turns, split_mentions, wake_caption,
+    EventPayload, ExecOutcome, FinishReason, GrantDecision, GrantId, GrantRequest, InvocationId,
+    MemoryCounts, ModelNames, MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId,
+    PermissionMode, QuestionId, QuestionOutcome, ReapOutcome, ReportedAgent, ReqId, ReviewResult,
+    StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
+    agent_answers, display_safe, ended_caption, format_usd, hook_caption, hook_words,
+    is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
+    model_error_hint, outside_words, skill_turns, split_mentions, wake_caption,
 };
 
 use super::{Entry, output};
@@ -97,6 +97,10 @@ pub(crate) struct Fold {
     approvals: HashMap<ApprovalId, u64>,
     /// The same for the questions about ports.
     grants: HashMap<GrantId, (u64, bool)>,
+    /// The files that the owner is asked whether a call may download.
+    wanted: HashMap<GrantId, CallId>,
+    /// How many it may, until its command is over.
+    taking: HashMap<u64, u64>,
     agents: HashMap<String, Agent>,
     /// The owner's last message.
     user: Option<u64>,
@@ -170,6 +174,8 @@ enum Inside {
     Mcp,
     AgentStarted,
     WebPage,
+    Browser,
+    Picture,
 }
 
 #[derive(Debug, Default)]
@@ -688,6 +694,7 @@ impl Fold {
                 outcome,
                 cwd,
                 annotations,
+                parts,
                 ..
             } => {
                 self.sequences.remove(call_id);
@@ -704,6 +711,7 @@ impl Fold {
                 self.command(order, |block, it| {
                     it.dir = dir;
                     it.memories = memories;
+                    it.pictures = parts.iter().filter_map(AttachedFile::of).collect();
                     ended(block, it, outcome, now);
                 });
                 self.loaded_skill(order);
@@ -756,6 +764,10 @@ impl Fold {
                 let Some((order, Some(kind))) = self.inside.remove(invocation_id) else {
                     return;
                 };
+                let taken = match kind {
+                    Inside::Browser => self.taking.remove(&order).unwrap_or_default(),
+                    _ => 0,
+                };
                 if *exit_code == 0 {
                     let counts = &mut self.facts.entry(order).or_default().inside;
                     let count = match kind {
@@ -763,8 +775,11 @@ impl Fold {
                         Inside::Mcp => &mut counts.mcp_calls,
                         Inside::WebPage => &mut counts.web_pages,
                         Inside::AgentStarted => &mut counts.agents_started,
+                        Inside::Picture => &mut counts.pictures,
+                        Inside::Browser if taken > 0 => &mut counts.downloads,
+                        Inside::Browser => &mut counts.browser,
                     };
-                    *count += 1;
+                    *count += taken.max(1);
                     self.counted(order);
                 }
             }
@@ -906,12 +921,21 @@ impl Fold {
                 let order = self.ask(BlockKind::Grant(asked), request.question());
                 self.grants
                     .insert(grant_id.clone(), (order, call_id.is_some()));
+                if let (GrantRequest::Download { .. }, Some(call)) = (request, call_id) {
+                    self.wanted.insert(grant_id.clone(), call.clone());
+                }
             }
             EventPayload::GrantResolved {
                 grant_id,
                 decision,
                 by,
             } => {
+                let wanted = self.wanted.remove(grant_id);
+                if *decision != GrantDecision::Deny
+                    && let Some(order) = wanted.and_then(|call| self.calls.get(&call).copied())
+                {
+                    *self.taking.entry(order).or_default() += 1;
+                }
                 if let Some((order, _)) = self.grants.remove(grant_id) {
                     self.change(order, |block| {
                         block.state = BlockState::Done;
@@ -1779,6 +1803,8 @@ impl Inside {
             ("agent", "start") => Some(Self::AgentStarted),
             ("fetch", flag) if flag != "--help" && flag != "-h" => Some(Self::WebPage),
             // Listing the tools of a server, and reading about one, calls nothing on it.
+            ("browser", "picture") => Some(Self::Picture),
+            ("browser", _) => Some(Self::Browser),
             _ if name.starts_with("mcp-") && !first.starts_with('-') => Some(Self::Mcp),
             _ => None,
         }

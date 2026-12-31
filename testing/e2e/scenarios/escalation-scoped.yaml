@@ -4,7 +4,7 @@ reply:
   - tool_calls:
       - name: bash
         arguments:
-          command: "f=/Users/Shared/servo-e2e-scoped-$$; echo ok > $f && rm -f $f && echo escalated"
+          command: "f={outside}/servo-e2e-scoped-$$; echo ok > $f && rm -f $f && echo escalated"
           description: "Write outside the configured roots"
   - assert:
       last_tool_result: "(?s)^exit=1.*sandbox denied: file-write.*Not rerun: refused by policy"
