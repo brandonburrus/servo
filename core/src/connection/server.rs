@@ -13,6 +13,7 @@ use futures::future::BoxFuture;
 use futures::stream::{BoxStream, Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
+use servo_agent_sdk::Widgets;
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, Attach, AttachmentId, Call,
     CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data,
@@ -25,7 +26,7 @@ use servo_agent_sdk::protocol::connection::{
     SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest,
     TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome, WriteHandoff,
 };
-use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
+use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart, PressWidget};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
 use servo_agent_sdk::{
     Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, ContinueAutoMerge, Delivery,
@@ -515,6 +516,8 @@ struct Served {
     arriving: Option<Counted>,
     /// Held by a client that is a person's screen.
     screen: Option<Screen>,
+    /// Whether that screen draws what widgets show.
+    draws_widgets: bool,
     /// What it means when the connection ends without a word.
     on_lost: Option<OnLost>,
     /// Held by a client that only looks.
@@ -586,6 +589,7 @@ impl Served {
             greeting: Greeting::Awaited,
             arriving: Some(arriving),
             screen: None,
+            draws_widgets: false,
             on_lost: None,
             preview: None,
             lends: None,
@@ -836,9 +840,12 @@ impl Served {
         let state = (self.greeting == Greeting::Given && !follow).then(|| {
             let shared = &self.shared;
             shared.surfaces.catch_up(&shared.frontend, &shared.session);
-            let mut state = shared
-                .surfaces
-                .read(&*self.shared.session, &mut self.told_commands);
+            let screen = self.screen.as_ref();
+            let looks = self.draws_widgets && screen.is_some_and(Screen::has_view);
+            let mut state =
+                shared
+                    .surfaces
+                    .read(&self.shared.session, &mut self.told_commands, looks);
             if let Some(activity) = &mut state.activity {
                 activity.phase = match activity.phase {
                     _ if over => Phase::Ended,
@@ -1384,6 +1391,11 @@ impl Served {
                 }),
             )),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
+            PressWidget::METHOD => self.run(id, params, |asked: PressWidget| async move {
+                let widgets = widgets(&shared)
+                    .ok_or_else(|| Error::Other("this session has no widgets".to_owned()))?;
+                widgets.press(session, &asked.widget, &asked.id).await
+            }),
             ReadAutoMerge::METHOD => {
                 let merges = merges(&self.shared);
                 let answer = parsed::<ReadAutoMerge>(params).map(|asked| (merges, asked));
@@ -1562,6 +1574,7 @@ impl Served {
         };
         if greeting == Greeting::Given && hello.client == ClientKind::Surface {
             self.screen = Some(self.shared.register.shows_surface());
+            self.draws_widgets = hello.widgets;
             self.lends = (self.shared.attached.get().zip(hello.env.clone()))
                 .map(|(attached, env)| attached.attach(env));
         }
@@ -2012,6 +2025,11 @@ fn merges(shared: &Shared) -> std::result::Result<Arc<dyn AutoMerge>, RpcError> 
             "turn the auto_merge plugin on in the config",
         )
     })
+}
+
+/// What runs the owner's widgets in the session.
+fn widgets(shared: &Shared) -> Option<Arc<dyn Widgets>> {
+    shared.frontend.surfaces()?.widgets(&shared.session)
 }
 
 /// What knows the session's background jobs.

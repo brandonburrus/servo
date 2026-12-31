@@ -3503,6 +3503,8 @@ export interface EventQuestionRequested {
    * turn asked it. The host says so.
    */
   is_beside?: boolean;
+  /** What there is to know before answering, under the question's words. */
+  lines?: QuestionLine[];
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -3975,6 +3977,8 @@ export interface FillIn {
  * in it. It comes once the command has succeeded.
  */
 export interface FillPrompt {
+  /** Whether it counts as pasted, so that a `!`, a `/`, or an `@` in it is only a character. */
+  pasted?: boolean;
   text: string;
 }
 
@@ -7079,6 +7083,14 @@ export interface Presentation {
   transcript: TranscriptVerbosity;
 }
 
+/** Tell a widget that its button was pressed. */
+export interface PressWidget {
+  /** The id of the button, as the widget gave it. */
+  id: string;
+  /** The name of the widget. */
+  widget: string;
+}
+
 /** Read what a text comes to that is being typed in answer to an `AskOnPage`. */
 export interface PreviewAnswer {
   page_id: number;
@@ -7637,6 +7649,8 @@ export interface QuestionBlock {
    * turn asked it. The host says so.
    */
   is_beside?: boolean;
+  /** What there is to know before answering, under the question's words. */
+  lines?: QuestionLine[];
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -7700,6 +7714,14 @@ export interface QuestionLineNote {
   text: string;
 }
 
+/** A row like those of widgets. */
+export interface QuestionLineRow {
+  type: "row";
+  row: WidgetPiece[];
+  /** The widget that would show it, when it is a line of one. */
+  widget?: string | null;
+}
+
 /** A line that a change adds. */
 export interface QuestionLineAdded {
   type: "added";
@@ -7722,6 +7744,7 @@ export type QuestionLine =
   | QuestionLineField
   | QuestionLineText
   | QuestionLineNote
+  | QuestionLineRow
   | QuestionLineAdded
   | QuestionLineRemoved
   | QuestionLineUnknown;
@@ -9315,6 +9338,18 @@ export interface ShownRow {
   has_detail?: boolean;
 }
 
+/** What a widget shows now. */
+export interface ShownWidget {
+  /** What it shows beside the model. Empty for one that shows nothing there. */
+  entry?: WidgetPiece[];
+  /** The rows of its line. Empty for a widget that shows none now. */
+  line?: WidgetPiece[][];
+  /** Its name, which stands at the right end of its line. */
+  name: string;
+  /** Where its line stands. Lines in the same place stand in the order of the list. */
+  place: WidgetPlace;
+}
+
 /** Begin to sign in. `GitHubSignedIn` says how it went. One that is under way ends without it. */
 export interface SignInToGitHub {
 }
@@ -9690,6 +9725,8 @@ export interface State {
   session?: SessionState | null;
   /** How many clients are a person's screen, this one included if it is. */
   surfaces?: number | null;
+  /** What the owner's widgets show, in the order in which they were turned on. */
+  widgets?: ShownWidget[] | null;
 }
 
 /** Something that is still there once a session is deleted. */
@@ -10624,6 +10661,109 @@ export type WhoMerges =
   | "auto"
   | NewerWord;
 
+/** What a widget answers when its button was pressed. */
+export interface WidgetAnswer {
+  /** What to put in the message field, as if it had been pasted. */
+  fill?: string | null;
+  /** What to tell the person, on one line. */
+  text?: string | null;
+}
+
+/** The color of a piece, which the theme decides. */
+export type WidgetColor =
+  /** The color of a piece, which the theme decides. */
+  | "bright"
+  /** The color of a piece, which the theme decides. */
+  | "dim"
+  /** The color of a piece, which the theme decides. */
+  | "faint"
+  /** The color of a piece, which the theme decides. */
+  | "green"
+  /** The color of a piece, which the theme decides. */
+  | "red"
+  /** The color of a piece, which the theme decides. */
+  | "amber"
+  /** The color of a piece, which the theme decides. */
+  | "blue"
+  /** The color of a piece, which the theme decides. */
+  | "cyan"
+  | NewerWord;
+
+export interface WidgetPieceText {
+  kind: "text";
+  color?: WidgetColor | null;
+  text: string;
+}
+
+export interface WidgetPieceBar {
+  kind: "bar";
+  color?: WidgetColor | null;
+  /** How much of it is full, from 0 to 1000. */
+  permille: number;
+  /** How many cells wide it is. */
+  width: number;
+}
+
+/** Something that turns while the widget waits for what it shows. The surface animates it. */
+export interface WidgetPieceSpinner {
+  kind: "spinner";
+  color?: WidgetColor | null;
+}
+
+export interface WidgetPieceButton {
+  kind: "button";
+  does: WidgetPress;
+  label: string;
+}
+
+/** Something that this version does not know. */
+export interface WidgetPieceUnknown {
+  kind: "unknown";
+}
+
+/** A part of a row. */
+export type WidgetPiece =
+  | WidgetPieceText
+  | WidgetPieceBar
+  | WidgetPieceSpinner
+  | WidgetPieceButton
+  | WidgetPieceUnknown;
+
+/** Where a widget's line stands. */
+export type WidgetPlace =
+  | "above_field"
+  | "below_field"
+  /** Above the title line. */
+  | "top"
+  /** Between the title line and the conversation. */
+  | "below_title"
+  /** Below the status line. */
+  | "bottom"
+  | NewerWord;
+
+/** Puts `text` in the message field, as if it had been pasted. */
+export interface WidgetPressFill {
+  kind: "fill";
+  text: string;
+}
+
+/** Asks the widget, with `PressWidget`. */
+export interface WidgetPressPress {
+  kind: "press";
+  id: string;
+}
+
+/** Something that this version does not know. */
+export interface WidgetPressUnknown {
+  kind: "unknown";
+}
+
+/** What a button does. */
+export type WidgetPress =
+  | WidgetPressFill
+  | WidgetPressPress
+  | WidgetPressUnknown;
+
 /** Why a queued message was not sent. */
 export type Withdrawal =
   /** Somebody took it back, to edit it or to keep it. */
@@ -10977,6 +11117,7 @@ export interface SessionCalls {
   "view.close": { params: ViewClose; reply: EmptyResult };
   "view.history": { params: ReadBlocks; reply: BlockPage };
   "view.open": { params: ViewOpen; reply: ViewMoment };
+  "widget.press": { params: PressWidget; reply: WidgetAnswer };
 }
 
 /** What an app asks about an agent of a session. Sent as `session.<method>` with {@link InSession}. */

@@ -46,6 +46,13 @@ impl App {
             return Some(self.agents_said(outcome));
         }
         if is_click(event)
+            && self.modal_seen().is_none()
+            && self.front() == Front::Prompt
+            && let Some(Press::Widget(widget, does)) = self.pressed(event)
+        {
+            return Some(self.presses_widget(widget, does));
+        }
+        if is_click(event)
             && let Some(Hit::Code { block, tag }) = self.hit_clicked(event)
             && let Some(Block::Reply { text, .. }) = self.blocks.get(block)
             && let Some(text) = crate::markdown::code_tagged(text, tag)
@@ -165,7 +172,7 @@ impl App {
             Press::Waiting(action) if front == Front::Prompt => {
                 Clicked::key(self.keymap.first(action))
             }
-            Press::Row(_) | Press::Waiting(_) | Press::Over => Clicked::Missed,
+            Press::Row(_) | Press::Waiting(_) | Press::Widget(..) | Press::Over => Clicked::Missed,
         }
     }
 

@@ -238,7 +238,7 @@ impl Far {
 
     /// Put `ready` on screen.
     async fn join(&self, ready: Ready) -> Result<(Arc<RemoteSession>, Opened)> {
-        let hello = Hello::new(ClientKind::Surface, SERVO_VERSION);
+        let hello = Hello::new(ClientKind::Surface, SERVO_VERSION).with_widgets(true);
         let connected = Client::over(ready.stream, hello).await?;
         let session = RemoteSession::join(connected).await?;
         self.open.remember(&session);

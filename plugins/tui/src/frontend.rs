@@ -912,9 +912,12 @@ impl Attended<'_> {
         let noted = self.say_what_is_going_on();
         let contributed = self.refresh_contributed() | self.follow_settings();
         let switched = self.follow_branch();
+        let shown = self.session.widgets();
+        let widgets = self.shared.app().widgets_show(shown);
         let spinned = self.shared.app().spin();
         if self.arrived
             || contributed
+            || widgets
             || background
             || noted
             || spinned
@@ -1114,6 +1117,13 @@ impl Attended<'_> {
             }
             Came::Permitted(taken) => self.permitted(taken),
             Came::Copied(said) => self.shared.app().say(said),
+            Came::Widget { widget, answer } => {
+                let mut app = self.shared.app();
+                match answer {
+                    Ok(answer) => app.widget_answered(&widget, answer),
+                    Err(error) => app.warning(error.to_string(), "/widgets says how it runs"),
+                }
+            }
             Came::Saved(warnings) => {
                 // Not through the services, which speak for the command that is running.
                 let mut app = self.shared.app();
@@ -1196,6 +1206,13 @@ impl Attended<'_> {
                 let shared = Arc::clone(&self.shared);
                 self.call(Kind::Refresh, |_| async move {
                     Came::Copied(shared.copy_words(&copying).await)
+                });
+                self.dirty = true;
+            }
+            Action::PressWidget { widget, id } => {
+                self.call(Kind::Refresh, |session| async move {
+                    let answer = session.press_widget(&widget, &id).await;
+                    Came::Widget { widget, answer }
                 });
                 self.dirty = true;
             }

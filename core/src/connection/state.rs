@@ -11,7 +11,8 @@ use servo_agent_sdk::protocol::connection::{
 };
 use servo_agent_sdk::{
     AgentInfo, CHATS_DIR, CommandDoc, FrontendHost, Presentation, PromptAdornment,
-    PromptAdornmentEnv, SandboxPosture, SessionHandle, SlashCommandEntry, StatusContribution,
+    PromptAdornmentEnv, SandboxPosture, SessionHandle, ShownWidget, SlashCommandEntry,
+    StatusContribution, Widgets,
 };
 
 /// How long a branch is believed before it is read again. Nothing tells the host that
@@ -30,6 +31,7 @@ struct Live {
     /// not been told of this many, rather than on each reading.
     replaced: u64,
     adornments: Vec<Arc<dyn PromptAdornment>>,
+    widgets: Option<Arc<dyn Widgets>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
     display: Presentation,
     /// Nothing until they were listed once.
@@ -44,6 +46,7 @@ impl Default for Live {
             // Ahead of a client that was told of none, so an empty list is told too.
             replaced: 1,
             adornments: Vec::new(),
+            widgets: None,
             statuses: Vec::new(),
             display: Presentation::default(),
             agents: None,
@@ -67,6 +70,7 @@ impl Surfaces {
         let commands = surfaces.slash_commands(session);
         let adornments = surfaces.prompt_adornments(session);
         let statuses = surfaces.statuses(session);
+        let widgets = surfaces.widgets(session);
         let display = session.cwd().map(|cwd| surfaces.presentation(&cwd));
         let mut live = self.live();
         if let Some(commands) = commands {
@@ -76,6 +80,7 @@ impl Surfaces {
         if let Some(adornments) = adornments {
             live.adornments = adornments;
         }
+        live.widgets = widgets;
         if let Some(statuses) = statuses {
             live.statuses = statuses;
         }
@@ -127,8 +132,14 @@ impl Surfaces {
     }
 
     /// What a surface shows around the conversation, as it is now. The commands are left
-    /// out unless they were replaced since `told`, which is what the caller has of them.
-    pub(super) fn read(&self, session: &dyn SessionHandle, told: &mut Told) -> State {
+    /// out unless they were replaced since `told`, which is what the caller has of them. What
+    /// widgets show is asked for only when it is `widgets_seen`.
+    pub(super) fn read(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        told: &mut Told,
+        widgets_seen: bool,
+    ) -> State {
         let activity = session.activity();
         let jobs = session
             .background()
@@ -151,7 +162,7 @@ impl Surfaces {
             (false, true) => Phase::Working,
             (false, false) => Phase::Idle,
         };
-        let (branch, display, agents, commands, statuses, adornments) = {
+        let (branch, display, agents, commands, statuses, adornments, widgets) = {
             let mut live = self.live();
             (
                 cwd.as_deref().and_then(|cwd| live.branch(cwd)),
@@ -163,6 +174,7 @@ impl Surfaces {
                 }),
                 live.statuses.clone(),
                 live.adornments.clone(),
+                live.widgets.clone().filter(|_| widgets_seen),
             )
         };
         // Plugins draw after the lock is let go: one may ask what holds it.
@@ -180,7 +192,7 @@ impl Surfaces {
         let adornments = adornments
             .iter()
             .filter_map(|adornment| {
-                adornment.shown(session);
+                adornment.shown(&**session);
                 let spans = adornment.render(&env).filter(|spans| !spans.is_empty())?;
                 Some(Adornment::new(
                     adornment.id(),
@@ -223,6 +235,9 @@ impl Surfaces {
                     .collect()
             }))
             .with_prompt(Some(PromptState::new(status, adornments)))
+            .with_widgets(Some(
+                widgets.map_or_else(Vec::new, |widgets| widgets.shown(session)),
+            ))
     }
 
     fn live(&self) -> MutexGuard<'_, Live> {
@@ -286,6 +301,10 @@ pub(super) fn redacted(mut state: State, clean: impl Fn(&str) -> String) -> Stat
         for span in prompt.adornments.iter_mut().flat_map(|it| &mut it.spans) {
             span.text = clean(&span.text);
         }
+    }
+    let widgets = state.widgets.iter_mut().flatten();
+    for text in widgets.flat_map(ShownWidget::texts_mut) {
+        *text = clean(text);
     }
     for command in state.commands.iter_mut().flatten() {
         redact_doc(&mut command.doc, clean);

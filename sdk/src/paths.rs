@@ -74,6 +74,10 @@ pub const RUN_DIR: &str = "run";
 pub const AUTOMATIONS_DIR: &str = "automations";
 /// Where the checks of automations have what is their own, under the servo home.
 pub const AUTOMATIONS_CHECKS: &str = "automations/checks";
+/// The owner's widgets under the servo home, one folder each.
+pub const WIDGETS_DIR: &str = "widgets";
+/// Which widgets are on, and what each one runs from and writes, under the servo home.
+pub const WIDGET_STATE_DIR: &str = "widget-state";
 /// Installed Agent Plugins under the servo home, with the record of them.
 pub const PACKAGES_DIR: &str = "packages";
 /// What the programs of Agent Plugins write, under the servo home.
@@ -148,6 +152,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     "automations/state.json",
     "automations/log",
     AUTOMATIONS_CHECKS,
+    WIDGET_STATE_DIR,
     PACKAGES_DATA_DIR,
     BROWSER_DIR,
     WEB_DIR,
@@ -169,6 +174,7 @@ pub const SERVO_HOME_READABLE: &[&str] = &[
     HISTORY_DIR,
     LOGS_DIR,
     AUTOMATIONS_DIR,
+    WIDGETS_DIR,
     PLUGIN_STATE_DIR,
 ];
 

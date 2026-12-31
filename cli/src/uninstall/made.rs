@@ -12,7 +12,7 @@ use servo_agent_sdk::{
     AUTOMATIONS_DIR, BROWSER_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, IMPORTS_FILE, KEPT_FILE,
     KEYBINDS_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE, PACKAGE_CACHE_DIR,
     RUN_DIR, SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE,
-    WORKTREES_DIR,
+    WIDGET_STATE_DIR, WIDGETS_DIR, WORKTREES_DIR,
 };
 
 use crate::automation::service::LOG_FILE;
@@ -89,6 +89,12 @@ const FOLDERS: &[Folder] = &[
         // The owner's own, as their config is, with the log of each.
         name == "log" || name.ends_with(".md") || of_any(name, &["state.json"])
     }),
+    (WIDGETS_DIR, |name| {
+        // The owner's own, with what an interrupted write left behind.
+        name.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
+    }),
+    (WIDGET_STATE_DIR, |_| true),
     ("app", |name| name == "chats"),
     (BROWSER_DIR, |name| {
         matches!(name, "chromium" | "downloads" | "tabs") || of_any(name, &["cleared.json"])

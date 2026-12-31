@@ -809,7 +809,7 @@ impl Fold {
                 asked.own_words = *own_words;
                 asked.look = look.clone();
                 asked.look.warning = look.warning.as_deref().map(safe);
-                for text in asked.look.choice_texts_mut() {
+                for text in asked.look.texts_mut() {
                     *text = safe(text);
                 }
                 // As it is written: a surface has to show what would mislead the owner.

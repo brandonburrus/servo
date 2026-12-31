@@ -22,8 +22,8 @@ mod commits;
 pub(crate) mod host;
 #[cfg(any(test, not(target_os = "linux")))]
 mod links;
-mod runner;
-mod script;
+pub(crate) mod runner;
+pub(crate) mod script;
 pub(crate) mod service;
 
 /// What to do about an automation that cannot be used as it is.
