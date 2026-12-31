@@ -603,20 +603,19 @@ impl Screen {
     /// A key while what is looked for is typed. Says whether it was one of those: a key
     /// that moves ends the typing and moves.
     fn find_key(&mut self, key: &KeyEvent) -> bool {
-        let held = key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let held = control || key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
             KeyCode::Enter => self.finding = false,
             KeyCode::Esc => {
                 self.finding = false;
                 self.find.clear();
             }
-            KeyCode::Char('c') if held => {
+            KeyCode::Char('c') if control => {
                 self.finding = false;
                 self.find.clear();
             }
-            KeyCode::Char('u') if held => self.find.clear(),
+            KeyCode::Char('u') if control => self.find.clear(),
             KeyCode::Backspace => {
                 self.find.pop();
             }
@@ -707,9 +706,7 @@ impl Screen {
 
     /// A key while a comment is written.
     fn write_key(&mut self, keymap: &Keymap, key: &KeyEvent) {
-        let held = key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Enter => {
                 if let Some(writing) = self.writing.take() {
@@ -718,7 +715,7 @@ impl Screen {
                 self.anchor = None;
             }
             KeyCode::Esc => self.writing = None,
-            KeyCode::Char('c') if held => self.writing = None,
+            KeyCode::Char('c') if control => self.writing = None,
             _ => {
                 if let Some(writing) = &mut self.writing {
                     writing.field.edit_line(keymap, key);
@@ -844,6 +841,16 @@ impl Screen {
             .unwrap_or(0)
     }
 
+    /// Show a level again that was under another. An answer to what it asked for may have
+    /// come meanwhile, when nothing took it, so it is asked for once more.
+    fn restore(&mut self, mut level: Level) {
+        if std::mem::replace(&mut level.asking, false) {
+            level.again = true;
+            level.quietly = true;
+        }
+        self.level = level;
+    }
+
     /// Go back a level, or say that there is none.
     fn leave(&mut self) -> Outcome {
         if self.anchor.take().is_some() || self.open.take().is_some() {
@@ -855,7 +862,7 @@ impl Screen {
         }
         match self.outer.take() {
             Some(outer) => {
-                self.level = *outer;
+                self.restore(*outer);
                 Outcome::Stay
             }
             None => Outcome::Close,
@@ -1066,7 +1073,7 @@ impl Screen {
                 if part == 0
                     && let Some(outer) = self.outer.take()
                 {
-                    self.level = *outer;
+                    self.restore(*outer);
                 }
             }
             Zone::Within(_) | Zone::Find => {}

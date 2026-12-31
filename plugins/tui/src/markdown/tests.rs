@@ -1541,3 +1541,44 @@ fn a_block_that_a_plugin_knows_has_its_colors() {
     let calm = super::render("```markdown\nplan b\ngo\n```\n", 30, calm);
     assert_eq!(calm.len(), lines.len(), "it is measured as it is drawn");
 }
+
+#[test]
+fn a_tab_is_four_cells_wherever_it_is_written() {
+    let lines = text(&render("a\tb\n\n```go\n\treturn\n```", 40));
+    assert_eq!(lines[0], "a    b");
+    assert!(
+        lines.iter().any(|line| line.contains("    return")),
+        "{lines:?}"
+    );
+}
+
+/// Each level of a quote, a list or a mark is one more call deep, so there is a bound.
+#[test]
+fn what_nests_past_the_bound_is_drawn_without_a_call_for_each_level() {
+    let lists = (0..3_000).map(|at| format!("{}- x\n", "  ".repeat(at.min(60))));
+    for source in [
+        format!("{} word", ">".repeat(20_000)),
+        format!("{}word", "- ".repeat(5_000)),
+        lists.collect(),
+        format!("{}word{}", "*_".repeat(3_000), "_*".repeat(3_000)),
+    ] {
+        let lines = text(&render(&source, 80));
+        assert!(
+            lines.iter().any(|line| line.contains(['w', 'x'])),
+            "{lines:?}"
+        );
+    }
+}
+
+/// An emoji sequence is one symbol two cells wide, and a row is padded for that.
+#[test]
+fn a_table_keeps_its_edge_beside_an_emoji_sequence() {
+    let source = "| a | b |\n|---|---|\n| \u{26a0}\u{fe0f} | \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} |\n| cc | d |";
+    let lines = text(&render(source, 40));
+    let widths: Vec<usize> = lines
+        .iter()
+        .filter(|line| !line.is_empty())
+        .map(|line| Line::from(line.as_str()).width())
+        .collect();
+    assert!(widths.windows(2).all(|two| two[0] == two[1]), "{lines:?}");
+}

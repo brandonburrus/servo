@@ -23,7 +23,6 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use unicode_width::UnicodeWidthChar;
 
 use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keymap::{Context, DEFS, Def, Key, KeyAction, Keymap};
@@ -953,20 +952,19 @@ pub(crate) fn tail_fit(text: &str, room: usize) -> String {
     if list::cells(text) <= room {
         return text.to_owned();
     }
-    let mut kept: Vec<char> = Vec::new();
+    let pieces: Vec<&str> = crate::cells::clusters(text).collect();
+    let mut from = text.len();
     // The mark takes a cell, and a wide character takes two, so the count is in
     // cells and never in characters.
     let mut used = 1;
-    for ch in text.chars().rev() {
-        let wide = UnicodeWidthChar::width(ch).unwrap_or(0);
-        if used + wide > room {
+    for piece in pieces.into_iter().rev() {
+        used += crate::cells::width(piece);
+        if used > room {
             break;
         }
-        used += wide;
-        kept.push(ch);
+        from -= piece.len();
     }
-    kept.reverse();
-    format!("…{}", kept.into_iter().collect::<String>())
+    format!("…{}", &text[from..])
 }
 
 #[cfg(test)]
