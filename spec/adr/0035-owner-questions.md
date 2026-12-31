@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.126", at: "2026-12-19T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-19
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0129](0129-search-starts-as-a-trial-and-halts-at-its-limit.md)
+**Amended by**: [ADR-0129](0129-search-starts-as-a-trial-and-halts-at-its-limit.md), [ADR-0174](0174-a-question-can-wait-while-the-model-works.md)
 **Relates to**: [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md)
 
 ## Context
