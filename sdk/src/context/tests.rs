@@ -171,6 +171,7 @@ fn a_summary_with_no_text_changes_nothing() {
         op: ContextOp::Summarize,
         msg_ids: vec![id(1)],
         text: None,
+        owner: None,
     };
     assert_eq!(view(vec![edit]), ["q1", "a1", "r1", "q2", "a2"]);
 }
