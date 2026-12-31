@@ -72,9 +72,15 @@ each task says nothing about a difference, only that everything works and what i
 
 ## Where the tasks of `goals` and `wide` come from
 
-- `quay/` in `evals/suites` has ten small modules with a specification each. The tasks have them written, fixed,
-  reviewed, or tested. `parts.py` holds what is hidden from the model: 140 checks, and 50 bugs to plant.
+- `puzzles/` in `evals/suites` has eight puzzles: four to plan or pack something, and four to write something short. Each
+  comes with a `score.py` that says whether the answer is good enough. A first idea gets close, and the target takes
+  several rounds. The report counts how many targets were met, and how far each puzzle got from the simple answer to the
+  target. All eight are goals, and `wide` has two tasks of four.
+- `quay/` has ten small modules with a specification each, to review and to test. `parts.py` holds what is hidden from the
+  model: 140 checks, and 50 bugs to plant.
 - `reports.md` has 36 reports of a harbor, written by hand. The tasks ask which rules were broken, and who did the work.
+
+Reach a target yourself before you set it in `puzzles.py`. If every attempt meets it, the puzzle shows nothing.
 
 Don't generate texts for such a task from a list of sentences. The first audit did, and the model sorted the
 sentences with a script, read almost nothing, and was right every time, with and without the feature.

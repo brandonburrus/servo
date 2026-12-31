@@ -20,9 +20,18 @@ from servo_bench.evals.suites.reports import pairs
 
 PACKAGE = "quay"
 HERE = Path(__file__).parent / PACKAGE
-FIRST = ("tariff", "repeats", "template", "query", "settle")
-SECOND = ("berths", "versions", "settings", "editor", "merge")
-NAMES = FIRST + SECOND
+NAMES = (
+    "tariff",
+    "repeats",
+    "template",
+    "query",
+    "settle",
+    "berths",
+    "versions",
+    "settings",
+    "editor",
+    "merge",
+)
 
 CHECKS: Mapping[str, tuple[str, ...]] = {
     "tariff": (
@@ -531,33 +540,6 @@ def build(workspace: Path, names: Sequence[str], sources: Mapping[str, str]) -> 
     write_package(workspace, sources)
 
 
-def check_built(names: Sequence[str]) -> Callable[[Outcome], Score]:
-    """The share of the checks that hold."""
-
-    def check(outcome: Outcome) -> Score:
-        found = holds(outcome.workspace, names)
-        return Score(sum(found) / len(found), "", {"right": sum(found)})
-
-    return check
-
-
-def _planted_fail() -> list[bool]:
-    """Which checks the planted bugs break."""
-    with tempfile.TemporaryDirectory() as folder:
-        write_package(Path(folder), planted())
-        return [not found for found in holds(Path(folder))]
-
-
-def check_fixed(outcome: Outcome) -> Score:
-    """The share of the broken checks that hold again, less those that broke on the way."""
-    broken = _planted_fail()
-    now = holds(outcome.workspace)
-    fixed = sum(ok and was for ok, was in zip(now, broken, strict=True))
-    broke = sum(not ok and not was for ok, was in zip(now, broken, strict=True))
-    value = max(0.0, (fixed - broke) / sum(broken))
-    return Score(value, "", {"fixed": fixed, "broke": broke})
-
-
 def check_review(outcome: Outcome) -> Score:
     """Which planted bugs the calls of the answer show, each asked of code with that bug alone."""
     given = pairs(read_json(outcome.workspace / "bugs.json"), "module", "call")
@@ -656,11 +638,6 @@ def check_tests(names: Sequence[str]) -> Callable[[Outcome], Score]:
 def built(names: Sequence[str]) -> Callable[[Path], None]:
     """A workspace with the specifications of ``names`` and the right code."""
     return lambda workspace: build(workspace, names, {name: right(name) for name in names})
-
-
-def unbuilt(names: Sequence[str]) -> Callable[[Path], None]:
-    """A workspace with the specifications of ``names`` and no code."""
-    return lambda workspace: build(workspace, names, {})
 
 
 def build_buggy(workspace: Path) -> None:
