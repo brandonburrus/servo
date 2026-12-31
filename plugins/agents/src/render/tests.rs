@@ -1,4 +1,4 @@
-use servo_agent_sdk::{AgentState, SpendLimits};
+use servo_agent_sdk::{AgentProgram, AgentState, ProgramInfo, ProgramVersion, SpendLimits};
 
 use super::*;
 
@@ -110,4 +110,20 @@ fn a_length_of_time_keeps_only_what_is_worth_reading() {
         [59, 60, 3_599, 3_600, 86_399, 86_400].map(elapsed),
         ["59s", "1m", "59m", "1h", "23h", "1d"]
     );
+}
+
+#[test]
+fn a_program_shows_its_plan_and_tokens_and_how_to_open_it() {
+    let version = ProgramVersion::new(AgentProgram::Codex, "0.180.0").with_on_plan(true);
+    let known = ProgramInfo::new(version, Some("abc".to_owned())).with_tokens(1_000, 50);
+    let codex = AgentInfo::new("2", "codex", "Look", AgentState::Finished)
+        .with_started_at_ms(1_000)
+        .with_ended_at_ms(Some(13_000))
+        .with_program(Some(known));
+    assert_eq!(
+        line(&codex, 99_000, &same),
+        "2\tcodex\tfinished\t-\tChatGPT plan\t12s\tCodex 0.180.0\t\
+         1000 tokens in, 50 out\topen it with codex resume abc"
+    );
+    assert_eq!(object(&codex, &same)["program"]["session_id"], "abc");
 }

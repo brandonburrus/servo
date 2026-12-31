@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Automations
 
-**Status**: Approved by the owner on 2026-12-24, with changes on 2026-12-26 and 2026-12-28; the first of three parts is [built](#what-is-built) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, with changes on 2026-12-26 and 2026-12-28, and [built](#what-is-built) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F100`) · **Decisions**: [ADR-0083](../adr/0083-automations-run-from-a-small-service.md), [ADR-0104](../adr/0104-an-automation-can-use-auto.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 An automation starts work without the owner: every morning, when CI breaks, or when a script the

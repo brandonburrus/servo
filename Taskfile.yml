@@ -104,7 +104,7 @@ tasks:
       # Build the production and fixture binaries separately so the E2E
       # package's `fixtures` feature does not unify into the production binary.
       - cargo build -p servo-agent --bin servo --locked
-      - cargo build -p servo-agent-e2e --bin servo-fixture --locked
+      - cargo build -p servo-agent-e2e --bins --locked
       - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
       - cargo nextest run -p servo-agent-e2e --no-fail-fast --no-tests=pass --locked
       - task: test:doctests

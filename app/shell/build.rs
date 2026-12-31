@@ -21,6 +21,7 @@ fn main() {
             "fonts",
             "open_settings",
             "settings_changed",
+            "write_message",
             "show",
             "drawn",
             "notifying",

@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use servo_agent_sdk::{
     AgentState, Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource,
-    BrowserView, EventPayload, InspectedStep, Inspection, ModelNames, PagePart, PriceTable,
+    BrowserView, CallId, EventPayload, InspectedStep, Inspection, ModelNames, PagePart, PriceTable,
     PromptReport, Role, SentRequests, SessionId, SessionMeta, Sheet, StepKind,
 };
 
@@ -126,8 +126,9 @@ pub(super) struct Book {
     said: OnceLock<Vec<String>>,
     /// What people call the models.
     pub(super) names: ModelNames,
-    /// Whether a command that was let through says by whom.
-    says_who: bool,
+    /// Whether an app reads it, which is told more than the terminal shows: who let a command
+    /// run, which call it was, and what a step added to the context.
+    pub(super) is_for_app: bool,
     /// Whom the session was handed off to and from.
     pub(super) handoffs: Handoffs,
 }
@@ -219,14 +220,14 @@ impl Book {
             prompt,
             said: OnceLock::new(),
             names: ModelNames::default(),
-            says_who: false,
+            is_for_app: false,
             handoffs: Handoffs::default(),
         }
     }
 
-    /// Say of each command who let it run.
-    pub(super) fn with_who(mut self) -> Self {
-        self.says_who = true;
+    /// Say also what only an app shows.
+    pub(super) fn for_app(mut self) -> Self {
+        self.is_for_app = true;
         self
     }
 
@@ -497,6 +498,10 @@ impl Book {
             figure_cells(&mut cells, own, own.ms());
             made.views.push(COST);
         }
+        // Some models begin to number their calls anew, so the call alone is not one row's.
+        if let (true, 0, Some((seq, call))) = (self.is_for_app, index, call_of(step)) {
+            made = made.with_id(format!("{seq}:{call}"));
+        }
         made.sheets = vec![Sheet::Details, Sheet::Records];
         if step.request.is_some() {
             made.sheets.extend([Sheet::Request, Sheet::RequestBody]);
@@ -576,7 +581,7 @@ impl Book {
         }
         cells[STATUS] = outcome.cell();
         cells[ALLOWED] = match let_run_by(step) {
-            Some(who) if self.says_who && outcome.ran() => BrowserCell::new(who, Role::Dim),
+            Some(who) if self.is_for_app && outcome.ran() => BrowserCell::new(who, Role::Dim),
             _ => outcome.allowed(),
         };
         let mut views = vec![EVERYTHING, COMMANDS];
@@ -591,7 +596,7 @@ impl Book {
             views.push(PROBLEMS);
         }
         // Where each command says who let it run, the ones that nobody looked at are listed too.
-        if was_judged(step) || (self.says_who && let_run_by(step).is_some()) {
+        if was_judged(step) || (self.is_for_app && let_run_by(step).is_some()) {
             views.push(PERMISSIONS);
         }
         let person = step.kind == StepKind::Shell;
@@ -726,6 +731,14 @@ pub(super) fn leads(steps: &[InspectedStep], at: usize) -> bool {
         before.request == steps[at].request && before.kind != StepKind::Event
     });
     steps[at].request.is_none() || !same
+}
+
+/// The call that a command of the agent ran as, and the event it started with.
+fn call_of(step: &InspectedStep) -> Option<(u64, &CallId)> {
+    step.events.iter().find_map(|event| match &event.payload {
+        EventPayload::ToolStarted { call_id, .. } => event.seq().map(|seq| (seq, call_id)),
+        _ => None,
+    })
 }
 
 /// Whether anybody or anything was asked if the command may run.

@@ -248,6 +248,8 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
 | `Agent` | `#b58bff` | `#7d3fb5` | the name of an agent: a mention in the prompt and in the turn it became, its completion row, the note that says who got a line, the send arrow of a line for an agent, and its name on a page |
+| `ClaudeCode` | `#d97757` | `#b04a28` | the same of `@claude-code`, in Claude's orange |
+| `Codex` | `#7a9dff` | `#3941ff` | the same of `@codex`, in the blue of its icon |
 | `Workflow` | `#5d5bff` | `#1f1aa8` | everything that is a workflow: the `❯` of a line about it, its name in the conversation, over the prompt, and on a page, and a typed `/<name>` with the names of its inputs |
 | `GithubOpen` | `#3fb950` | `#1a7f37` | the number of an issue or a pull request that is open on GitHub: in the prompt, on its completion row, in the turn it became, and in the row under it |
 | `GithubMerged` | `#a371f7` | `#8250df` | the same of a pull request that is merged, and of an issue that is closed because it is done |
@@ -261,7 +263,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 **Contrast.** Against the page, `dark` (`#17151c`) / `light` (`#fdf6e3`): prose
 14.77 / 15.39, dim 6.27 / 6.20, faint 3.93 / 4.97, accent 8.19 / 5.13, user 9.13 /
 5.78, queued 7.76 / 5.46, steer 7.32 / 6.38, alert 5.61 / 6.06, warn 9.04 / 5.71,
-heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, workflow 3.80 / 10.99, paste 9.66 / 5.20,
+heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, Claude Code 5.80 / 5.05, Codex 6.98 / 5.77, workflow 3.80 / 10.99, paste 9.66 / 5.20,
 shell 8.72 / 5.80, GitHub's open 7.12 / 4.71, merged 5.40 / 4.68, and closed 5.40 / 4.96. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.51 / 4.75 on the band). Prose on the band is 13.19 / 14.72 and on the
 selected row 11.43 / 13.25, and dim is 5.60 / 5.93 on the band and 4.86 / 5.34 on
@@ -352,7 +354,7 @@ no page painted, both are the terminal's.
 (`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
 for `ansi`), `Accent` → `Cyan`, `User` → `Green`, `Queued` → `Yellow`, `Steer` →
 `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`, `Heading` → `LightGreen`,
-`Key` → `LightGreen`, `Agent` → `Magenta`, `Workflow` → `Magenta`, `GithubOpen` → `Green`, `GithubMerged` → `Magenta`, `GithubClosed` → `Red`, `Paste` → `LightMagenta`, `Shell` →
+`Key` → `LightGreen`, `Agent`, `ClaudeCode`, and `Codex` → `Magenta`, `Workflow` → `Magenta`, `GithubOpen` → `Green`, `GithubMerged` → `Magenta`, `GithubClosed` → `Red`, `Paste` → `LightMagenta`, `Shell` →
 `Yellow`, `Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
 background, and only the ink flips. Where a slot cannot carry the job at all, a band
 and a selected row become an attribute instead of a different hue, and the page
@@ -1639,7 +1641,7 @@ page's box and its rules hold here, with these of its own:
 - **A message is bold with a blank row before it**, and its steps are two cells in. An
   agent's name is in `AGENT`, which no other words on the page have.
 - **Rows that stand in groups have a heading each**, in `DIM`, which the cursor passes over. In
-  `/agents` and `/jobs` those are `Running`, `Ended` and, for agents, `You can start`. An agent at work is a
+  `/agents` and `/jobs` those are `Running`, `Ended` and, for agents, `You can start` and `External Agents`. An agent at work is a
   `◆` in the paste tone (`◇` while it waits), and a command at work a green `●`, so the two never read alike.
 - **A question over the page starts on the answer that changes nothing.**
 - **A step the model is no longer sent is `DIM`**, with a `FAINT` `┊` in the two cells before

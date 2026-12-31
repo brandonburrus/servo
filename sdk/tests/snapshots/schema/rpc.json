@@ -209,6 +209,14 @@
       ],
       "type": "object"
     },
+    "AgentProgram": {
+      "description": "A program that can be an agent.",
+      "enum": [
+        "claude-code",
+        "codex"
+      ],
+      "type": "string"
+    },
     "AgentState": {
       "description": "Where an agent is in its life.",
       "oneOf": [
@@ -613,6 +621,17 @@
         "label": {
           "description": "What it is called: a name and never a sentence, since a model chose it.",
           "type": "string"
+        },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentProgram"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The other program that it is. What it asks is its own question, about something that\nServo does not run."
         }
       },
       "required": [
@@ -2465,6 +2484,17 @@
         "no_tools": {
           "type": "boolean"
         },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProgramVersion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The program that it is, in place of a session."
+        },
         "read_only": {
           "type": "boolean"
         },
@@ -4265,7 +4295,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 15,
+              "default": 16,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -8861,6 +8891,10 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "widgets": {
+          "description": "Whether it draws what the owner's widgets show. None runs for an app that does not.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -9523,6 +9557,10 @@
       },
       "type": "object"
     },
+    "ListWidgets": {
+      "description": "Ask which widgets the owner has. None is started.",
+      "type": "object"
+    },
     "ListWorkspaces": {
       "description": "List the projects that the owner has worked in.\n\nAfter this the app hears of each [`WorkspacesChanged`].",
       "type": "object"
@@ -9555,6 +9593,18 @@
       "required": [
         "about",
         "inside"
+      ],
+      "type": "object"
+    },
+    "LookAtWidget": {
+      "description": "Try a widget, and read what the owner has to know before it is on.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -11126,6 +11176,105 @@
       "required": [
         "from",
         "text"
+      ],
+      "type": "object"
+    },
+    "OwnWidget": {
+      "description": "One widget of the owner.",
+      "properties": {
+        "about": {
+          "description": "What it is for. Empty for one whose files can't be used.",
+          "type": "string"
+        },
+        "facts": {
+          "description": "What it shows, reads, reaches, and runs.",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetPlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its line stands, for one that has a line and that the owner has turned on once."
+        },
+        "problem": {
+          "description": "Why its files can't be used.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/OwnWidgetState"
+        },
+        "without_messages": {
+          "description": "Whether the owner said yes to all but their messages and what commands print.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "OwnWidgetState": {
+      "description": "Whether a widget is on, or why it is not.",
+      "oneOf": [
+        {
+          "enum": [
+            "on",
+            "off"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "Its files are not those that the owner said yes to.",
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "It never was on.",
+          "type": "string"
+        },
+        {
+          "const": "broken",
+          "description": "Its files can't be used.",
+          "type": "string"
+        }
+      ]
+    },
+    "OwnWidgets": {
+      "description": "The widgets of the owner.",
+      "properties": {
+        "unavailable": {
+          "description": "Why no widget runs on this machine, when none can.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "widgets": {
+          "description": "Those that were on once, in that order, and then the others by name.",
+          "items": {
+            "$ref": "#/$defs/OwnWidget"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "widgets"
       ],
       "type": "object"
     },
@@ -12796,6 +12945,26 @@
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "ProgramVersion": {
+      "description": "A program that is an agent, as the log records it.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/AgentProgram"
+        },
+        "on_plan": {
+          "description": "Whether a plan of the owner pays for it, by what it says of its sign-in.",
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
       ],
       "type": "object"
     },
@@ -14874,6 +15043,18 @@
       "description": "Delete everything that was downloaded for it.",
       "type": "object"
     },
+    "RemoveWidget": {
+      "description": "Delete a widget with everything that it saved.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "RenameSession": {
       "description": "Give a session a name, also while it runs.",
       "properties": {
@@ -15234,6 +15415,16 @@
         {
           "const": "agent",
           "description": "What somebody else does or decides: the name of an agent and the mark of its work,\nthe reviewer, and on a page what another level sets.",
+          "type": "string"
+        },
+        {
+          "const": "claude_code",
+          "description": "Claude Code, as an agent of Servo.",
+          "type": "string"
+        },
+        {
+          "const": "codex",
+          "description": "Codex, as an agent of Servo.",
           "type": "string"
         },
         {
@@ -16205,6 +16396,34 @@
       "required": [
         "key",
         "value"
+      ],
+      "type": "object"
+    },
+    "SetWidget": {
+      "description": "Change a widget that was on once. What is left out stays as it is.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetPlace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -17307,6 +17526,26 @@
       "description": "Identifies a turn: one user message plus every model round it causes.",
       "type": "string"
     },
+    "TurnOnWidget": {
+      "description": "Turn a widget on whose owner has seen its [`WidgetOffer`].",
+      "properties": {
+        "digest": {
+          "description": "The files that they saw. Others are refused.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "without_messages": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "digest"
+      ],
+      "type": "object"
+    },
     "TurnReason": {
       "description": "Why a turn ended.",
       "oneOf": [
@@ -17969,6 +18208,47 @@
       ],
       "type": "string"
     },
+    "WidgetOffer": {
+      "description": "What to ask the owner before a widget is on.",
+      "properties": {
+        "digest": {
+          "description": "Names its files as they are now, for [`TurnOnWidget`].",
+          "type": "string"
+        },
+        "is_changed": {
+          "description": "Whether the owner said yes to other files before, so that this is about the changes.",
+          "type": "boolean"
+        },
+        "is_private": {
+          "description": "Whether it reads messages or what commands print, which the owner can leave out.",
+          "type": "boolean"
+        },
+        "lines": {
+          "description": "What it draws and may do, or what is different.",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "description": "Its whole program, or what is different in it.",
+          "items": {
+            "$ref": "#/$defs/QuestionSection"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "digest",
+        "title",
+        "lines",
+        "sections"
+      ],
+      "type": "object"
+    },
     "WidgetPiece": {
       "description": "A part of a row.",
       "oneOf": [
@@ -18091,6 +18371,33 @@
             "kind"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "WidgetPlace": {
+      "description": "Where a widget's line stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "above_field",
+            "below_field"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "top",
+          "description": "Above the title line.",
+          "type": "string"
+        },
+        {
+          "const": "below_title",
+          "description": "Between the title line and the conversation.",
+          "type": "string"
+        },
+        {
+          "const": "bottom",
+          "description": "Below the status line.",
+          "type": "string"
         }
       ]
     },
@@ -19494,6 +19801,51 @@
       "from": "servo",
       "params": {
         "$ref": "#/$defs/VoiceWarned"
+      }
+    },
+    "widgets.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListWidgets"
+      },
+      "reply": {
+        "$ref": "#/$defs/OwnWidgets"
+      }
+    },
+    "widgets.look": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/LookAtWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/WidgetOffer"
+      }
+    },
+    "widgets.remove": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/RemoveWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "widgets.set": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SetWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "widgets.turn_on": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TurnOnWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "workspaces.branches": {

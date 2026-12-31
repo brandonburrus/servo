@@ -5,7 +5,9 @@ async fn tries(more: &str, does: &str) -> (Tried, String) {
     let world = World::new();
     let folder = widget(more, does);
     let session = &*world.session;
-    let tried = attempt(&world.hub, "w", &folder, session).await.unwrap();
+    let tried = attempt(&world.hub, "w", &folder, Place::of(session))
+        .await
+        .unwrap();
     // It leaves nothing behind.
     let left = std::fs::read_dir(world.store().whole("w").parent().unwrap());
     assert_eq!(left.unwrap().count(), 0);
@@ -84,7 +86,7 @@ async fn nothing_is_tried_without_a_sandbox() {
     let world = World::new();
     *world.host.open.lock().unwrap() = Some("the sandbox is off".to_owned());
     let folder = widget(r#","line":"top""#, "");
-    let tried = attempt(&world.hub, "w", &folder, &*world.session).await;
+    let tried = attempt(&world.hub, "w", &folder, Place::of(&*world.session)).await;
     assert_eq!(tried, Err("the sandbox is off".to_owned()));
 }
 

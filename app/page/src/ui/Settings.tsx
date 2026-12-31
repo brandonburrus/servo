@@ -17,6 +17,7 @@ import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Segments } from "./Segments";
 import { Lights } from "./Sidebar";
+import { WidgetDialogs } from "./WidgetDialogs";
 import { Workspace } from "./Workspace";
 import { useZoomKey } from "./zoom";
 import { Heading, More, Search, useLit } from "./menus";
@@ -143,7 +144,8 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
             <h2 data-tauri-drag-region style={{ margin: 0, fontSize: 18, fontWeight: 650 }}>
               {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Workspace" : browsed !== null ? calledAt(settings, browsed) : provider === null ? page.name : titleOf(settings, provider)}
             </h2>
-            {close && <button type="button" className="ib" aria-label="Close" title="Close  esc" style={{ margin: "0 -8px 0 auto" }} onClick={close}><Icon of="X" /></button>}
+            {!isSearch && page?.act && page.id === at && <button type="button" className="ch lt" style={{ marginLeft: "auto" }} onClick={page.act.run}>{page.act.name}</button>}
+            {close && <button type="button" className="ib" aria-label="Close" title="Close  esc" style={{ margin: !isSearch && page?.act ? "0 -8px 0 0" : "0 -8px 0 auto" }} onClick={close}><Icon of="X" /></button>}
           </header>
           <div ref={body} className="sets scroll">
             <PanelOf value={settings.host.panel ?? null}>
@@ -169,12 +171,14 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
               <>
                 {page.id === "look" && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
                 <Groups key={page.id} groups={page.groups} go={go} />
+                {page.foot && <p className="p2" style={{ margin: "-8px 14px 0" }}>{page.foot}</p>}
               </>
             ) : null}
             </PanelOf>
           </div>
         </div>
       </div>
+      <WidgetDialogs widgets={settings.widgets} />
       {clears && browsed !== null && profiles!.of(browsed) && (
         <ClearBrowser profiles={profiles!} of={profiles!.of(browsed)!} name={calledAt(settings, browsed)} close={() => setClears(false)} />
       )}
@@ -253,11 +257,14 @@ function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className={`lb ${row.isCode ? "cd" : ""}`}>{row.label}</span>
         {row.help && <span className="hp">{row.help}</span>}
+        {row.more && <span className="hp">{row.more.text}{row.more.warns && <span style={{ color: "var(--need)" }}>{row.more.warns}</span>}</span>}
+        {row.warn && <span className="wrn">{row.warn}</span>}
         {row.bad && <span className="hp bd" role="alert">{row.bad}</span>}
       </span>
       {row.text && <span style={{ color: row.isTextBad ? "var(--bad)" : "var(--dim)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{row.text}</span>}
       {control && <Changer control={control} label={row.label} isFixed={row.isFixed === true} />}
       {act && <button type="button" className="ch lt" aria-label={`${act.name} ${row.label}`} onClick={() => ("go" in act ? go(act.go) : act.run())}>{act.name}</button>}
+      {row.flip && <Changer control={{ is: "switch", ...row.flip }} label={row.label} isFixed={false} />}
       {row.remove && <button type="button" className="ib" aria-label={`Remove ${row.label}`} title="Remove" onClick={row.remove}><Icon of="X" /></button>}
     </div>
   );

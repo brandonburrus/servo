@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, expect } from "vitest";
 import { Desk } from "../src/model/desk";
@@ -21,6 +21,8 @@ export interface Setup {
   replies?: Reply[];
   /** The permission mode of Servo's config. In `all` nothing is asked. */
   mode?: string;
+  /** What else Servo's config says. */
+  config?: object;
   /** Files of the project, by their paths. */
   files?: Record<string, string>;
   /** Without it, the app opens as for somebody who never used it. */
@@ -35,6 +37,7 @@ export async function inApp(setup: Setup, test: (app: App) => Promise<void>) {
   let app: App | null = null;
   try {
     await world.begin(setup.replies ?? [], setup.mode ?? "all");
+    if (setup.config) writeFileSync(world.config, JSON.stringify({ ...JSON.parse(readFileSync(world.config, "utf8")), ...setup.config }));
     for (const [path, text] of Object.entries(setup.files ?? {})) {
       const file = join(world.project, path);
       mkdirSync(dirname(file), { recursive: true });
@@ -79,6 +82,7 @@ export class App {
     // A driver has one window.
     const driver = await Driver.start();
     const it = new App(this.world, shell, await driver.browser(), host, url);
+    this.others.push(it);
     this.beside.push(async () => {
       await it.close();
       driver.stop();
@@ -108,6 +112,7 @@ export class App {
     await it.box(shows === "quick" ? ".quick" : ".bmenu");
     return it;
   }
+  private readonly others: App[] = [];
   private readonly beside: (() => Promise<void>)[] = [];
   async close() {
     for (const end of this.beside) await end();
@@ -147,10 +152,11 @@ export class App {
   async kept(name: string): Promise<string> {
     return (await this.host.read(name)) ?? "";
   }
-  async keepPicture() {
-    const name = (expect.getState().currentTestName ?? "test").replace(/\W+/g, "-");
+  async keepPicture(of = "") {
+    const name = (expect.getState().currentTestName ?? "test").replace(/\W+/g, "-") + of;
     mkdirSync(PICTURES, { recursive: true });
     await this.page.picture().then((it) => writeFileSync(join(PICTURES, `${name}.png`), it), () => {});
+    for (const it of this.others) await it.keepPicture("-settings");
   }
 
   /** Ask the page until `it` gives something else than `null` or `false`. */

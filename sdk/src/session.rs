@@ -125,6 +125,9 @@ pub struct ChildSpec {
     /// spends counts toward the limits of that job too.
     #[serde(skip)]
     pub job: Option<String>,
+    /// The program that does the task, in place of a session.
+    #[serde(default)]
+    pub program: Option<crate::protocol::AgentProgram>,
     /// What the agent reads with its task and the session that starts it does not, because it
     /// has that already. It is in the log of the agent alone.
     #[serde(skip)]
@@ -226,6 +229,7 @@ impl ChildSpec {
             assignment: None,
             step: None,
             job: None,
+            program: None,
             brief: AgentBrief::default(),
         }
     }
@@ -246,6 +250,7 @@ impl ChildSpec {
         with_assignment => assignment: Option<Assignment>,
         with_step => step: Option<String>,
         with_job => job: Option<String>,
+        with_program => program: Option<crate::protocol::AgentProgram>,
         with_brief => brief: AgentBrief,
     );
 
@@ -1418,10 +1423,18 @@ pub trait SessionDriver: SessionOps {
         Ok(report.map(|report| report.totals()))
     }
 
-    /// How full the context is: [`SessionOps::context`] without what it holds, for what is
-    /// shown all the time. It answers while a turn runs.
+    /// How full the context is, and what every request begins with: [`SessionOps::context`]
+    /// without the messages, for what is shown all the time. It answers while a turn runs.
     async fn context_use(&self) -> Result<ContextUse> {
-        Ok(self.context().await?.in_use())
+        let used = self.context().await?.in_use();
+        // How full it is can be said without the prompt.
+        let Ok(prompt) = self.system_prompt().await else {
+            return Ok(used);
+        };
+        let tools = prompt.tools.iter().map(|tool| tool.tokens).sum();
+        Ok(used
+            .with_system_prompt(Some(prompt.total_tokens))
+            .with_tools(Some(tools)))
     }
 
     /// What the command that ended with the event `seq` printed, from byte `offset` on and

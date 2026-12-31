@@ -173,7 +173,8 @@ export function App({ desk, place, looks, shellAnswered }: {
         const at = document.activeElement;
         if (at?.matches(".mdin,.cm-content")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
         else document.execCommand(name);
-      } else if (!looks.zoom(name)) acts[name]?.();
+      } else if (name.startsWith("write ")) place.writes(name.slice("write ".length));
+      else if (!looks.zoom(name)) acts[name]?.();
     });
   }, [desk, place, looks]);
   useZoomKey(looks);

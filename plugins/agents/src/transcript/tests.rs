@@ -288,3 +288,19 @@ fn a_hooks_text_is_said_to_be_its_own() {
         "hook facts.py: The hook facts.py, it says:\n  [t hook facts.py begins]\n  Use staging.\n  [t hook facts.py ends]\n"
     );
 }
+
+/// Another program says of each command by itself that it began, and has some at once.
+#[test]
+fn a_result_finds_its_command_after_a_later_reply() {
+    let shown = whole(&[
+        user(1, "go"),
+        reply(2, "", &[("a", "ls")]),
+        reply(3, "", &[("b", "pwd")]),
+        finished(4, "a", "one"),
+        finished(5, "b", "two"),
+    ]);
+    assert!(
+        shown.contains("$ ls\n  exit=0 0.1s\n  one\n\n$ pwd\n  exit=0 0.1s\n  two"),
+        "{shown}"
+    );
+}

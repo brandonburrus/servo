@@ -316,6 +316,16 @@ fn an_agent_bash_call_cannot_read_or_change_config() {
     assert!(human.contains("-c <key>=<value>"), "{human}");
 }
 
+/// Its commands have none of the permissions of the session that it works for.
+#[test]
+fn an_agent_that_is_another_program_starts_no_run() {
+    let run = parse_args(&["run", "task"]).expect("a run");
+    let marked = |name: &str| (name == PROGRAM_AGENT_ENV).then(|| "codex".into());
+    let fail = Access::AgentBash.denies_env_overrides_with(&run, marked);
+    let fail = fail.expect("it is refused").to_string();
+    assert!(fail.contains("another program"), "{fail}");
+}
+
 #[test]
 fn a_failure_can_say_more_in_its_hint() {
     let fail = Fail::new("problem", "hint").hint_more("; more");

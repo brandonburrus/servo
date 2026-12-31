@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 
 # Workflows
 
-**Status**: Approved by the owner on 2026-12-25, with the format and the screens on 2026-12-28. The first two of three parts [are built](#what-is-built) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, with the format and the screens on 2026-12-28, and [built](#what-is-built) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F58`) · **Decisions**: [ADR-0098](../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [ADR-0056](../adr/0056-subagents-are-background-jobs.md)
 
 A workflow is a plan that Servo carries out: which agents work, on what, in what order, and what each

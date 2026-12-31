@@ -495,3 +495,32 @@ fn it_fits_a_small_terminal() {
         drawn(&mut app, width, height);
     }
 }
+
+/// Its model and effort are its own business, so the arrows change nothing.
+#[test]
+fn a_program_shows_how_it_runs_and_takes_no_effort() {
+    let runs = "It runs by its own settings, in your folder.";
+    let takes = TakesHandoff::new("Your own Codex, on its plan").with_runs(Some(runs.to_owned()));
+    let codex = HelpEntry::new("codex", "Your own Codex")
+        .with_handoff(takes)
+        .with_group("External Agents");
+    let from = from(Going::default());
+    let names = ModelNames::default();
+    let mut choices = Choices::new(&from, offers(), vec![codex], workflows(), &names);
+    let (to, rest) = choices.named("@codex go on").expect("it is there");
+    assert_eq!((to, rest), (To::Agent(0), "go on"));
+    assert!(choices.effort_of(to).is_none());
+
+    let written = HandoffDraft::new(MESSAGE, false);
+    let screen = Screen::new(Arc::new(Keymap::default()), from, choices, to, &written, 24);
+    let (mut app, _answer) = up(screen);
+    press(&mut app, KeyCode::Tab);
+    let shown = drawn(&mut app, 80, 24);
+    for said in ["@codex", "Your own Codex, on its plan", runs] {
+        assert!(shown.contains(said), "{said}: {shown}");
+    }
+    assert!(!shown.contains("Effort"), "{shown}");
+    let at = |words: &str| shown.find(words).expect("it is listed");
+    assert!(at("A workflow") < at("External Agents"));
+    assert!(at("External Agents") < at("@codex  "), "{shown}");
+}

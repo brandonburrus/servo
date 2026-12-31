@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::{
     CONFIG_FILE, CURSOR_MCP_FILE, Denial, Error, ExecutorContext, FileAccess, FileRule, LOCK_FILE,
     LOCK_SUFFIX, PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
-    Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, follow_links, lock_beside,
+    Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, WORKTREE_MARK, follow_links, lock_beside,
 };
 
 use super::view::{Kind, View};
@@ -291,9 +291,21 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
     view.set(&worktrees, Kind::Fixed);
     for name in names_in(&worktrees) {
         let entry = worktrees.join(name);
+        // Its files come and go, and bubblewrap starts nothing once one is gone that it is to
+        // mount. Without a place of its own it can only be read, like the folder above it.
+        if is_in_the_making(&entry) {
+            continue;
+        }
+        // The same for a worktree whose files are not the command's to write, such as one of
+        // an agent.
+        let folder = worktree_of(&entry);
+        if folder.is_none_or(|folder| view.nearest(&folder) != Some(Kind::Open)) {
+            continue;
+        }
         view.set(&entry, Kind::Open);
         for name in WORKTREE_STEERS {
             view.set(&entry.join(name), Kind::Fixed);
+            missing.push(entry.join(name));
         }
     }
     // A submodule can have a path for a name, and submodules of its own.
@@ -308,6 +320,33 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
             }
         }
     }
+}
+
+/// The folder of the linked worktree that `entry` is for.
+fn worktree_of(entry: &Path) -> Option<PathBuf> {
+    let pointer = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+    // Git can write it relative to the entry.
+    let pointer = normalized(&entry.join(pointer.trim_end_matches('\n')));
+    pointer.parent().map(Path::to_path_buf)
+}
+
+/// Whether the linked worktree of `entry` is being made or removed, by git or by Servo.
+fn is_in_the_making(entry: &Path) -> bool {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    // Git writes this one right after the lock.
+    if entry.join("gitdir").symlink_metadata().is_err() {
+        return true;
+    }
+    // A command can have put anything there, and a pipe would never answer.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(entry.join("locked"));
+    let mut said = Vec::new();
+    let is_read = file.is_ok_and(|file| file.take(64).read_to_end(&mut said).is_ok());
+    is_read && [b"initializing", WORKTREE_MARK.as_bytes()].contains(&said.trim_ascii())
 }
 
 /// Call `with` for `path`, or for each file below it, until it says to stop. Links are not

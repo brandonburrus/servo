@@ -13,6 +13,10 @@ license = "FSL-1.1-MIT"
 name = "servo-fixture"
 path = "src/bin/servo-fixture.rs"
 
+[[bin]]
+name = "program-stand-in"
+path = "src/bin/program-stand-in.rs"
+
 [dependencies]
 async-trait.workspace = true
 servo-agent.workspace = true

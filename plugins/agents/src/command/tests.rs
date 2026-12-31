@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::AgentState;
 use servo_agent_sdk::testing::FakeSession;
+use servo_agent_sdk::{AgentState, ProgramPlace};
 
 use super::*;
-use crate::testing::{self, Capture, Stage, agents, definition, event};
+use crate::testing::{self, Capture, Stage, agents, definition, event, with_programs};
 
 struct Ran {
     code: i32,
@@ -540,4 +540,28 @@ async fn a_definition_is_started_by_name() {
     let spec = session.started_agents()[0].spec().clone();
     assert_eq!(spec.instructions.as_deref(), Some("Work as reviewer."));
     assert_eq!(spec.definition.unwrap().name, "reviewer");
+}
+
+#[test]
+fn only_the_models_own_line_can_put_a_program_to_work() {
+    let model_only = |allowed, words: &[Option<&str>]| {
+        let words: Vec<Option<String>> = words.iter().map(|word| word.map(str::to_owned)).collect();
+        AgentCommand::new(Arc::new(with_programs(allowed))).model_only(&words)
+    };
+    let start = Some("start");
+    let agent = Some("--agent");
+    for (wanted, words) in [
+        (true, vec![start, agent, Some("codex"), Some("x")]),
+        (true, vec![start, Some("--agent=claude-code"), Some("x")]),
+        (true, vec![start, agent, None, Some("x")]),
+        (false, vec![start, agent, Some("reviewer"), Some("x")]),
+        (false, vec![start, Some("x")]),
+        (false, vec![start, agent]),
+        (false, vec![Some("list")]),
+        (false, vec![Some("send"), Some("1"), Some("x")]),
+    ] {
+        assert_eq!(model_only(None, &words), wanted, "{words:?}");
+    }
+    let send = [Some("send"), Some("1"), Some("x")];
+    assert!(model_only(Some(ProgramPlace::Folder), &send));
 }

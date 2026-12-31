@@ -59,6 +59,7 @@ fn main() {
             commands::fonts,
             commands::open_settings,
             commands::settings_changed,
+            commands::write_message,
             commands::show,
             commands::drawn,
             commands::notice_settings,

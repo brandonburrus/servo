@@ -94,6 +94,9 @@ test("the tabs of open files, and the list of all", async () => {
 
 test("the inspector, in each view, form and width", async () => {
   await open("scene=thought");
+  await click("[data-room]");
+  await isLevel("what fills the context", true);
+  await click(".veil");
   await click('[aria-label="Message"]');
   await page.type("/inspect");
   await wait(200);

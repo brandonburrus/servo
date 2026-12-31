@@ -113,7 +113,7 @@ export class Server extends Store {
     }
     if (mine !== this.generation) return;
     this.isLinked = true;
-    this.call("hello", { client: { name: "servo-tauri", version: "0" }, protocol: PROTOCOL }, (it) => {
+    this.call("hello", { client: { name: "servo-tauri", version: "0" }, protocol: PROTOCOL, widgets: true }, (it) => {
       if (!(it instanceof Problem)) this.greeted(it);
     });
     setTimeout(() => {

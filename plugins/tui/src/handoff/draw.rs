@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 
-use super::{At, Effort, Screen, To, workflow_name};
+use super::{At, Effort, Screen, To, plain, workflow_name};
 use crate::list;
 use crate::palette_style::PaletteStyle;
 use crate::picker;
@@ -76,7 +76,10 @@ pub(crate) fn line_above(screen: &Screen, palette: &Palette) -> Vec<Span<'static
         To::Agent(at) => {
             let agent = &choices.agents[at];
             let name = format!("@{}", agent.name);
-            spans.push(Span::styled(name, palette.style(Role::Agent)));
+            spans.push(Span::styled(
+                name,
+                palette.style(Role::of_agent(&agent.name)),
+            ));
             spans.extend(effort(&agent.effort));
             spans.push(Span::styled("  reports back here", dim));
         }
@@ -88,19 +91,22 @@ pub(crate) fn line_above(screen: &Screen, palette: &Palette) -> Vec<Span<'static
     spans
 }
 
-enum Row {
+enum Row<'a> {
     Blank,
-    Head(&'static str),
+    Head(&'a str),
     Stop(At),
 }
 
-fn rows(screen: &Screen) -> Vec<Row> {
+fn rows(screen: &Screen) -> Vec<Row<'_>> {
     let choices = &screen.choices;
     let mut rows = vec![Row::Head("A new session")];
     let stops = choices.stops();
     let mut last = None;
     for at in stops {
         let head = match at {
+            At::To(To::Agent(at)) if !choices.agents[at].group.is_empty() => {
+                Some(choices.agents[at].group.as_str())
+            }
             At::To(To::Agent(_)) => Some("An agent, which reports back here"),
             At::To(To::Workflow(_)) => Some("A workflow"),
             At::To(To::Session(_)) | At::More => None,
@@ -136,7 +142,10 @@ pub(super) fn cells_of(screen: &Screen, at: At, palette: &Palette) -> (Span<'sta
         }
         At::To(To::Agent(at)) => {
             let agent = &choices.agents[at];
-            let name = Span::styled(format!("@{}", agent.name), palette.style(Role::Agent));
+            let name = Span::styled(
+                format!("@{}", agent.name),
+                palette.style(Role::of_agent(&agent.name)),
+            );
             (name, agent.about.clone())
         }
         At::To(to @ To::Workflow(at)) => {
@@ -159,7 +168,11 @@ fn said_of(screen: &Screen, at: At) -> String {
         At::To(To::Session(_)) => {
             "You carry on in the new session. This one stays in /sessions.".to_owned()
         }
-        At::To(To::Agent(at)) => choices.agents[at].summary.clone(),
+        At::To(To::Agent(at)) => {
+            let agent = &choices.agents[at];
+            let runs = agent.takes.runs.as_deref();
+            runs.map_or_else(|| agent.summary.clone(), plain)
+        }
         At::To(To::Workflow(at)) => match &choices.workflows[at].takes.inputs[..] {
             [] => "It has no text input, so it can't take a message.".to_owned(),
             [input] => format!("The message becomes its input \"{input}\"."),
@@ -238,7 +251,7 @@ pub(crate) fn draw(
     let rows = rows(screen);
     let detailed = height >= 2 + DETAIL + DETAIL;
     let room = height - 2 - if detailed { DETAIL } else { 0 };
-    let is_on = |row: &Row| matches!(row, Row::Stop(at) if *at == list.at);
+    let is_on = |row: &Row<'_>| matches!(row, Row::Stop(at) if *at == list.at);
     let on = rows.iter().position(is_on).unwrap_or(0);
     // The heading over the first row of a group comes along with it.
     let top = match rows.get(on.saturating_sub(1)) {
@@ -256,7 +269,7 @@ pub(crate) fn draw(
         let mut selected = false;
         let left = match row {
             Row::Blank => Vec::new(),
-            Row::Head(head) => vec![Span::styled(*head, dim)],
+            Row::Head(head) => vec![Span::styled((*head).to_owned(), dim)],
             Row::Stop(at) => {
                 selected = *at == list.at;
                 list.clicks.add_row(area, lines.len(), *at);

@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv};
 
-use crate::catalog::Catalog;
+use crate::start::Agents;
 
 /// After core's command index, which sits at 100: the index says `agent` exists and
 /// this says what it can start.
@@ -14,7 +14,8 @@ const DESCRIPTION_WORDS: usize = 60;
 
 const INTRODUCTION: &str = "`agent start` takes `--agent <name>` with one of these definitions:";
 
-/// The block, or nothing when there is no definition to name.
+/// The block, or nothing when there is no definition to name. Claude Code and Codex are not
+/// in it: the model hears of them only when the user names one.
 #[derive(Debug)]
 pub(crate) struct DefinitionIndex {
     text: String,
@@ -22,8 +23,9 @@ pub(crate) struct DefinitionIndex {
 }
 
 impl DefinitionIndex {
-    pub(crate) fn new(catalog: &Catalog) -> Option<Self> {
-        let entries: Vec<PromptEntry> = catalog
+    pub(crate) fn new(agents: &Agents) -> Option<Self> {
+        let entries: Vec<PromptEntry> = agents
+            .catalog
             .definitions
             .iter()
             .map(|definition| {

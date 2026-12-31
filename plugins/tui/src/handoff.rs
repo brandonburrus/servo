@@ -107,6 +107,8 @@ struct Other {
     summary: String,
     about: String,
     takes: TakesHandoff,
+    /// The heading that it stands under, below everybody else.
+    group: String,
     /// Of an agent.
     effort: Effort,
 }
@@ -224,7 +226,10 @@ impl Choices {
             let takes = entry.handoff?;
             let model = takes.model.as_deref();
             let on = offered(&offers, model.unwrap_or(&from.model));
-            let effort = Effort::of(on, takes.effort.clone());
+            let effort = match takes.runs {
+                Some(_) => Effort::default(),
+                None => Effort::of(on, takes.effort.clone()),
+            };
             let model = model.map(|id| on.map_or(names.model(id).1, OfferedModel::called));
             let about = [Some(takes.about.as_str()), model];
             let about: Vec<&str> = about
@@ -237,6 +242,7 @@ impl Choices {
                 name: entry.name,
                 summary: plain(&entry.summary),
                 takes,
+                group: plain(&entry.group),
                 effort,
             })
         };
@@ -247,6 +253,7 @@ impl Choices {
                 name: entry.name,
                 summary: plain(&entry.summary),
                 takes,
+                group: plain(&entry.group),
                 effort: Effort::default(),
             })
         };
@@ -320,12 +327,17 @@ impl Choices {
     fn stops(&self) -> Vec<At> {
         let sessions = (0..self.models.len()).map(|at| At::To(To::Session(at)));
         let more = (self.more > 0).then_some(At::More);
-        let agents = (0..self.agents.len()).map(|at| At::To(To::Agent(at)));
+        let agents = |apart: bool| {
+            let all = self.agents.iter().enumerate();
+            let these = all.filter(move |(_, agent)| agent.group.is_empty() != apart);
+            these.map(|(at, _)| At::To(To::Agent(at)))
+        };
         let workflows = (0..self.workflows.len()).map(|at| At::To(To::Workflow(at)));
         sessions
             .chain(more)
-            .chain(agents)
+            .chain(agents(false))
             .chain(workflows)
+            .chain(agents(true))
             .collect()
     }
 

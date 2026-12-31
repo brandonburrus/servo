@@ -39,7 +39,7 @@ either, also from a pull, doesn't ask again ([ADR-0171](../adr/0171-trust-opens-
 
 - **`context_files.files` gets the new names in its default list.** A config that sets the list replaces all of it, as today. `AGENTS.override.md` is not in the list: it
   counts wherever `AGENTS.md` does.
-- **`context_files.claude_rules`** has `enabled` and `directories`, as `rule_files` has, with `.claude/rules` as its default. The key is [experimental](config.md) until the release that ships it.
+- **`context_files.claude_rules`** has `enabled` and `directories`, as `rule_files` has, with `.claude/rules` as its default.
 - **Reflection** counts these files as context files that the project uses ([reflection](reflection.md#which-context-files-the-project-uses)).
 
 ### Imports in a context file

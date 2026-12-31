@@ -1082,7 +1082,7 @@ impl PromptLayout {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 15;
+pub const EVENT_SCHEMA_VERSION: u32 = 16;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -2777,6 +2777,9 @@ pub struct ChildSpawnSpec {
     /// also when this process no longer has that run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
+    /// The program that it is, in place of a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<crate::protocol::ProgramVersion>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -2807,6 +2810,7 @@ impl ChildSpawnSpec {
             worktree: None,
             step: None,
             max_running: None,
+            program: None,
         }
     }
 

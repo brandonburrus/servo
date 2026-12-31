@@ -70,7 +70,8 @@ pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
 pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;
-use permission::{Asked, Permitted, Settled, Subject};
+use permission::Permitted;
+pub(crate) use permission::{Asked, Settled, Subject};
 pub(crate) use permission::{
     Checkpoint, Desk, Refusal, checkout_of, not_run, settle_hosted, spelled,
 };

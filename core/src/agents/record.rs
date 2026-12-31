@@ -45,6 +45,8 @@ impl Recorded {
     pub(crate) fn unmade(&self) -> bool {
         self.state == Some(AgentState::Failed)
             && self.session.is_none()
+            // A program has none, and ran when it had a turn.
+            && self.turn.is_none()
             && self.spec.worktree.is_some()
     }
 }

@@ -437,6 +437,18 @@ Opening an agent's session yourself, such as with `servo session resume`, does n
 mode is refused there. The answers you gave in the session that started it do not go
 with it.
 
+### When Claude Code or Codex asks
+
+[Claude Code and Codex](/docs/use/agents/#use-claude-code-or-codex-as-an-agent) can work as agents, and they decide by
+their own settings what they ask about. Servo passes their questions on to you, with the command or the files, and you
+answer `Allow once` or `No, and say why`. To stop such a question for good, change the settings of the program.
+
+Your `deny` entries and the commands Servo always refuses are answered with a no before you see them. That works only
+for what the program asks about. Servo does not see the rest.
+
+Starting one of the two, or sending it a message, is a command like any other. In `manual` you are asked each time,
+and in `auto` the reviewer reads the task.
+
 ## Runs with nobody to answer
 
 `servo run` cannot ask you anything, so it refuses a command that needs an answer.

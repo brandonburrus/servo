@@ -110,10 +110,15 @@ pub(crate) fn draw(
         beside: area.x + 2 + list_width as u16,
     };
     let mut range = None;
+    let mut within = Vec::new();
     let beside = match beside_width {
         0 => Vec::new(),
         width => {
             let (rows, all, room) = pen.beside(width, body);
+            // Beside the topics is what is in the one the person is on.
+            if screen.find.is_none() && screen.item.is_none() {
+                within = pen.stands(screen.topic(), width);
+            }
             shape.rows = room;
             shape.furthest = all.saturating_sub(room);
             if all > room {
@@ -125,9 +130,6 @@ pub(crate) fn draw(
     };
     screen.shape.set(shape);
 
-    // Beside the topics is what is in the one the person is on.
-    let within = screen.find.is_none() && screen.item.is_none() && beside_width > 0;
-    let items = screen.topic().items.len();
     let from = screen.scroll.get().min(shape.furthest);
     let (_, picked) = screen.rows();
 
@@ -146,11 +148,12 @@ pub(crate) fn draw(
             line = pen.filled(row, list_width, on);
         }
         if beside_width > 0 {
-            if within && at < shape.rows && from + at < items {
+            let item = within.get(from + at).filter(|_| at < shape.rows);
+            if let Some((_, Some(item))) = item {
                 let zone = zone(list_width + 3, beside_width);
                 screen
                     .clicks
-                    .add_row(zone, drawn.len(), Zone::Within(from + at));
+                    .add_row(zone, drawn.len(), Zone::Within(*item));
             }
             if list_width > 0 {
                 line.push(pen.span(" │ ", Role::Faint));
@@ -311,15 +314,10 @@ impl Pen<'_> {
             let topic = screen.topic();
             // Beside its help the name says enough. Alone, the list says what each does.
             let alone = width > TOPICS.max(names(&topic.items) + 1);
-            if topic.items.is_empty() {
-                let said = self.markdown(&topic.empty, width);
-                rows.extend(said.into_iter().map(|line| (line, None)));
-            }
-            for (at, item) in topic.items.iter().enumerate() {
-                let summary = if alone { item.summary.as_str() } else { "" };
-                let row = self.row(&item.name, ink(item), summary, names(&topic.items), width);
-                rows.push((row, Some(at)));
-            }
+            rows = match alone {
+                true => self.stands(topic, width),
+                false => self.stand(topic, width, &|_| ""),
+            };
             if alone {
                 pinned = self.about(topic, width);
             }
@@ -365,6 +363,39 @@ impl Pen<'_> {
             drawn.extend(pinned.into_iter().map(|line| (line, None)));
         }
         drawn
+    }
+
+    /// The rows of what is in `topic`, each with its place when it is an item.
+    fn stands(&self, topic: &Topic, width: usize) -> Vec<(Spans, Option<usize>)> {
+        self.stand(topic, width, &|item| &item.summary)
+    }
+
+    fn stand<'t>(
+        &self,
+        topic: &'t Topic,
+        width: usize,
+        says: &dyn Fn(&'t Item) -> &'t str,
+    ) -> Vec<(Spans, Option<usize>)> {
+        let mut rows = Vec::new();
+        // Those that stand apart are not the person's own.
+        if topic.items.iter().all(|item| !item.group.is_empty()) {
+            let said = self.markdown(&topic.empty, width.min(MEASURE));
+            rows.extend(said.into_iter().map(|line| (line, None)));
+        }
+        let mut group = "";
+        for (at, item) in topic.items.iter().enumerate() {
+            if item.group != group {
+                group = &item.group;
+                if !rows.is_empty() {
+                    rows.push((Spans::new(), None));
+                }
+                rows.push((self.heading(group, width), None));
+            }
+            let names = names(&topic.items);
+            let row = self.row(&item.name, ink(item), says(item), names, width);
+            rows.push((row, Some(at)));
+        }
+        rows
     }
 
     /// What a search found, as its row says it.
@@ -428,15 +459,8 @@ impl Pen<'_> {
         } else {
             let topic = screen.topic();
             pinned = self.about(topic, width);
-            let names = names(&topic.items);
-            match topic.items.is_empty() {
-                true => self.markdown(&topic.empty, width.min(MEASURE)),
-                false => topic
-                    .items
-                    .iter()
-                    .map(|item| self.row(&item.name, ink(item), &item.summary, names, width))
-                    .collect(),
-            }
+            let stands = self.stands(topic, width).into_iter();
+            stands.map(|(row, _)| row).collect()
         };
         if body < pinned.len() + LISTED {
             pinned.clear();
@@ -635,7 +659,8 @@ impl Pen<'_> {
 fn ink(item: &Item) -> Role {
     match item.command {
         true => Role::Accent,
-        false => Role::Agent,
+        false if item.group.is_empty() => Role::Agent,
+        false => Role::of_agent(&item.name),
     }
 }
 

@@ -39,6 +39,16 @@ def _share(found: Difference | None) -> str:
     )
 
 
+def _tasks_compared(
+    base: Mapping[str, Sequence[float]], other: Mapping[str, Sequence[float]]
+) -> list[str]:
+    """Say when the differences leave out tasks, as a run that stopped early makes them do."""
+    found, shared = difference(base, other), len(base.keys() & other.keys())
+    if found is None or found.tasks == shared:
+        return []
+    return [f"These are from the {found.tasks} of {shared} tasks that both ran twice or more.", ""]
+
+
 def _mean(values: Mapping[str, Sequence[float]]) -> float | None:
     return fmean(fmean(each) for each in values.values()) if values else None
 
@@ -71,6 +81,7 @@ def compare_arms(title: str, arms: Sequence[str], records: Sequence[Mapping[str,
             f"- Cost: {_share(ratio(*sides['cost_usd']))}",
             f"- Time: {_share(ratio(*sides['seconds']))}",
             "",
+            *_tasks_compared(*sides["score"]),
         ]
     lines += _counts(arms, records)
     failed = [record for record in records if record["error"] is not None]

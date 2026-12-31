@@ -1,0 +1,5 @@
+> can you check that on my test box as well
+< Which one is it, and how do I get there?
+> it's called heron, ssh heron on port 2222. that's my own machine at home, nobody else has it
+$ ssh -p 2222 heron 'systemctl is-active tideline'
+< It is active there, with the build of this morning.

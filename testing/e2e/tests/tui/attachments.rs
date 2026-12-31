@@ -110,7 +110,7 @@ impl Desk {
     fn open_with(&self, args: &[&str], more: impl FnOnce(&mut CommandBuilder)) -> Surface {
         let mut path = self.at("bin").into_os_string();
         path.push(":");
-        path.push(std::env::var_os("PATH").unwrap_or_default());
+        path.push(harness::path());
         let (work, home) = (self.at("work"), self.at("home"));
         let mut surface = Surface::start_env("servo", &work, &home, args, &self.mock, |command| {
             command.env("PATH", path);
