@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{ReportedAgent, WakeTrigger};
+use servo_agent_sdk::{LateAnswer, QuestionId, ReportedAgent, WakeTrigger};
 
 /// One agent's ending, ready for the session that started it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +37,15 @@ pub(crate) struct Directed {
     pub(crate) started: bool,
     /// The owner's.
     pub(crate) words: String,
+}
+
+/// What the owner said to a question that waited while the model worked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Said {
+    pub(crate) question_id: QuestionId,
+    pub(crate) said: LateAnswer,
+    /// Whether it starts a turn when none is running.
+    pub(crate) wakes: bool,
 }
 
 /// How a session that has nothing to do is told it has mail.
@@ -75,6 +84,7 @@ struct Held {
     notes: Vec<String>,
     directed: Vec<Directed>,
     reports: Vec<Report>,
+    said: Vec<Said>,
     doorbell: Option<Arc<dyn Doorbell>>,
     /// The agents that have to end before an answer starts a turn.
     until: BTreeSet<String>,
@@ -104,6 +114,7 @@ pub(crate) struct Delivery {
     pub(crate) notes: Vec<String>,
     pub(crate) directed: Vec<Directed>,
     pub(crate) reports: Vec<Report>,
+    pub(crate) said: Vec<Said>,
 }
 
 /// A report in the box whose turn has been counted and not sent.
@@ -128,6 +139,7 @@ impl fmt::Debug for Mail {
             .field("notes", &held.notes.len())
             .field("directed", &held.directed.len())
             .field("reports", &held.reports.len())
+            .field("said", &held.said.len())
             .finish()
     }
 }
@@ -183,6 +195,15 @@ impl Mail {
         // while it holds it.
         let counted = doorbell.filter(|doorbell| doorbell.hold());
         put(&mut self.held(), report);
+        Posted(counted)
+    }
+
+    /// Put what the owner said to a question in the box. It waits for no agent.
+    pub(crate) fn say(&self, said: Said) -> Posted {
+        let doorbell = said.wakes.then(|| self.held().doorbell.clone()).flatten();
+        // Outside the lock, as for a report.
+        let counted = doorbell.filter(|doorbell| doorbell.hold());
+        self.held().said.push(said);
         Posted(counted)
     }
 
@@ -243,7 +264,8 @@ impl Mail {
     /// Whether an answer is waiting that is worth a turn of its own.
     pub(crate) fn waiting(&self) -> bool {
         let held = self.held();
-        held.until.is_empty() && held.has_answer()
+        let is_told = held.said.iter().any(|it| it.wakes);
+        is_told || (held.until.is_empty() && held.has_answer())
     }
 
     /// Only what the owner told agents.
@@ -254,13 +276,18 @@ impl Mail {
     /// Everything in the box, or `None` when it is empty.
     pub(crate) fn take(&self) -> Option<Delivery> {
         let mut held = self.held();
-        if held.notes.is_empty() && held.directed.is_empty() && held.reports.is_empty() {
+        let is_empty = held.notes.is_empty()
+            && held.directed.is_empty()
+            && held.reports.is_empty()
+            && held.said.is_empty();
+        if is_empty {
             return None;
         }
         Some(Delivery {
             notes: std::mem::take(&mut held.notes),
             directed: std::mem::take(&mut held.directed),
             reports: std::mem::take(&mut held.reports),
+            said: std::mem::take(&mut held.said),
         })
     }
 

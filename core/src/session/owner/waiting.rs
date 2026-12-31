@@ -112,6 +112,7 @@ impl OwnerRequests {
             attendance,
             on_ask_detached,
         });
+        self.patience.send_replace(());
     }
 
     /// Tell the owner that `request` waits for them, and wait until `answer` has what became
@@ -125,10 +126,20 @@ impl OwnerRequests {
         answer: &mut oneshot::Receiver<Answer<T>>,
     ) -> Result<Answer<T>, RecvError> {
         let _waiting = self.waited.one();
-        let limit = self.run_says().ask_timeout;
         tokio::select! {
             biased;
             given = &mut *answer => return given,
+            () = self.patience_ends(request) => {}
+        }
+        self.refuse(request);
+        answer.await
+    }
+
+    /// Tell the owner that `request` waits for them, and wait for as long as it may.
+    pub(super) async fn patience_ends(&self, request: Waiting<'_>) {
+        let limit = self.run_says().ask_timeout;
+        tokio::select! {
+            biased;
             () = self.nobody_comes(request) => {}
             () = async {
                 match limit {
@@ -137,8 +148,6 @@ impl OwnerRequests {
                 }
             } => {}
         }
-        self.refuse(request);
-        answer.await
     }
 
     /// [`wait`](Self::wait) until `cancel`, and take the request off the desk. `None` when
@@ -242,7 +251,7 @@ impl OwnerRequests {
     }
 
     /// Take `request` off the desk and refuse it, unless it is settled already.
-    fn refuse(&self, request: Waiting<'_>) {
+    pub(super) fn refuse(&self, request: Waiting<'_>) {
         match request {
             Waiting::Approval(id) => {
                 if let Some(request) = self.approvals().remove(id) {
@@ -259,11 +268,10 @@ impl OwnerRequests {
                     request.refuse();
                 }
             }
-            Waiting::Question(id) => {
-                if let Some(request) = self.questions().remove(id) {
-                    request.refuse();
-                }
-            }
+            Waiting::Question(id) => match self.questions().remove(id) {
+                Some(request) => request.refuse(),
+                None => self.refuse_later(id),
+            },
         }
     }
 }

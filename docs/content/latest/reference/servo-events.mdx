@@ -35,18 +35,18 @@ In the field tables, `?` after a name means that the field can be absent.
 | [Approvals](#approvals) | [`approval.requested`](#approvalrequested), [`approval.resolved`](#approvalresolved) |
 | [Permissions](#permissions) | [`permission.reviewed`](#permissionreviewed), [`permission.requested`](#permissionrequested), [`permission.resolved`](#permissionresolved), [`permission.remembered`](#permissionremembered), [`permission.forgotten`](#permissionforgotten), [`permission.mode_changed`](#permissionmode_changed) |
 | [Local port grants](#local-port-grants) | [`grant.requested`](#local-port-grants), [`grant.resolved`](#local-port-grants), [`grant.forgotten`](#local-port-grants) |
-| [Owner questions](#owner-questions) | [`question.requested`](#questionrequested), [`question.resolved`](#questionresolved) |
+| [Owner questions](#owner-questions) | [`question.requested`](#questionrequested), [`question.resolved`](#questionresolved), [`question.answered`](#questionanswered) |
 | [Agents](#agents) | [`agent.queued`](#agentqueued), [`child.spawned`](#childspawned), [`agent.ended`](#agentended), [`agent.report`](#agentreport), [`agent.directed`](#agentdirected), [`agent.directions`](#agentdirections) |
 | [Context, hooks, and plugins](#context-hooks-and-plugins) | [`context.edit`](#contextedit), [`hook.context`](#hookcontext), [`hook.completed`](#hookcompleted), [`mcp.elicitation.requested`](#mcpelicitationrequested), [`mcp.elicitation.resolved`](#mcpelicitationresolved), [`plugin.event`](#pluginevent), [`plugin.error`](#pluginerror) |
 | [Notices and warnings](#notices-and-warnings) | [`session.warning`](#sessionwarning), [`session.notice`](#sessionnotice), [`session.progress`](#sessionprogress), [`session.attention`](#sessionattention) |
 
 ### Schema versions
 
-This build writes schema version `16`. `session.created` records it with the
+This build writes schema version `17`. `session.created` records it with the
 `servo_version` that wrote the log. `session.resumed` repeats it, so the `--json` stream
 of a resumed run starts with the version too.
 
-Servo reads versions 1 through 16 and upgrades older records as it reads them. It refuses
+Servo reads versions 1 through 17 and upgrades older records as it reads them. It refuses
 a newer schema with an error that names the schema and the version that wrote it, and
 tells you to upgrade Servo. An older schema it does not support counts as corrupt.
 
@@ -1072,6 +1072,10 @@ never answers it. A build that predates these events cannot open a log that hold
 | `groups?` | The heading each choice stands under, in the order of `choices`. Choices that follow each other under the same one share it. |
 | `picked?` | The choices that start selected, counted from 0. Only with `multiple`. |
 | `only_choices?` | `true` when only a choice answers it, and no text can be added. |
+| `recommended?` | The choice that the model recommends, counted from 0. |
+| `previews?` | What each choice looks like, in the order of `choices`. An empty text is none. |
+| `steps?` | The questions, when several are asked together. Each has a `title`, a `question`, and the fields above about its choices. `question` then has their titles, and `choices` is absent. |
+| `later?` | `true` when the model works on while the question waits. |
 | `agent?` | `{id, label}`: the agent that asks. The question is in the log of the session that you have open, not in the agent's. |
 
 `title`, `choices`, and what is said about them are redacted too. The title and choices are trimmed, single-line, and not blank, and
@@ -1084,21 +1088,41 @@ can add context in the owner's words. When `own_words` is set, that context can 
 
 #### `question.resolved`
 
-It has `question_id` and `outcome`, and never the answer:
+It has `question_id` and `outcome`:
 
 | `outcome` | Meaning |
 |---|---|
 | `answered` | The owner gave a valid answer. |
 | `declined` | The owner declined. |
 | `cancelled` | The turn, call, surface, resume, or fork ended first, or the owner stopped an agent's command. |
+| `withdrawn` | The model took back a question that waited. |
 
-The answer reaches the model only as the output of the command that asked, redacted as
-usual. Choices are joined by newlines. Added context follows after a blank line and
-`Additional context:`.
+The answer reaches the model as the output of the command that asked, redacted as
+usual, and is not in this event. Choices are joined by newlines. Added context follows after a
+blank line and `Additional context:`.
+
+A question with `later` has no command that waits. When it is answered or declined, `said`
+holds what the model is still to be told, with the fields of
+[`question.answered`](#questionanswered) that follow `question_id`.
+
+#### `question.answered`
+
+The model is told what came of a question with `later`. It is a message for the model, and
+never one that the owner typed.
+
+| Field | Meaning |
+|---|---|
+| `msg_id` | The message. |
+| `question_id` | The question. |
+| `content` | What the model reads. |
+| `asked` | The question, or all of several. |
+| `title?` | Its title. |
+| `answer?` | The answer, redacted. Absent when there is none. |
+| `unattended?` | `true` when nobody was there to answer. |
 
 A question has no timeout. While it waits, the deadline of its call is paused. A resume
-closes every open question as `cancelled`. A fork copies the question events and does the
-same in its copy, without touching the source.
+closes every open question as `cancelled`, except one with `later`, which is open again. A fork
+copies the question events and closes all of them in its copy, without touching the source.
 
 ## Agents and plugins
 
@@ -1356,7 +1380,7 @@ messages:
 | `user.message` | `{role:"user", content}`. A steered message reads the same, at its place in the log. |
 | `outside.message` | `{role:"outside", content, from}`, sent to the model in the `user` role. |
 | `developer.message` | `{role:"developer", content}`. A `trigger` stays on the event and adds no message. |
-| `agent.report`, `hook.context` | `{role:"report", content}`, sent to the model in the `user` role. |
+| `agent.report`, `hook.context`, `question.answered` | `{role:"report", content}`, sent to the model in the `user` role. |
 | `agent.directions` | `{role:"user", content}`. |
 | `model.response` | `{role:"assistant", blocks, reasoning_details?, reasoning_field?}`. |
 | `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content, is_error, annotations?}`. `content` is one text part with a result header and `output_inline`. A vetoed call reads the `content` of its event, such as `Not run: <reason>`, and is an error. |

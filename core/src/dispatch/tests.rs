@@ -2817,6 +2817,7 @@ fn model_host(
             owner: Arc::clone(requests),
             clocks: Arc::clone(clocks),
             ids: Ids::new(),
+            mail: None,
         },
         call_id: call.clone(),
         cancel: CancellationToken::new().into(),
@@ -2974,6 +2975,7 @@ async fn a_question_refuses_a_failed_log_before_registering() {
             owner: Arc::clone(&requests),
             clocks,
             ids: Ids::new(),
+            mail: None,
         },
         call_id: call,
         cancel: CancellationToken::new().into(),
@@ -3466,7 +3468,12 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
         )
         .expect("a dispatcher starts"),
     );
-    dispatcher.install_questions(Arc::clone(&requests), Arc::clone(&clocks), Ids::new());
+    dispatcher.install_questions(
+        Arc::clone(&requests),
+        Arc::clone(&clocks),
+        Ids::new(),
+        Mail::default(),
+    );
     let cancel = CancellationToken::new();
     let _scope = CallScope::for_model(
         &dispatcher,

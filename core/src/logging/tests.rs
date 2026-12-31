@@ -222,6 +222,8 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
                 look: servo_agent_sdk::QuestionLook::default(),
                 page: None,
                 agent: None,
+                steps: Vec::new(),
+                later: false,
             },
         );
         handle.observe(
@@ -229,6 +231,7 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
             &EventPayload::QuestionResolved {
                 question_id: servo_agent_sdk::QuestionId::from("q_1"),
                 outcome: servo_agent_sdk::QuestionOutcome::Answered,
+                said: None,
             },
         );
 

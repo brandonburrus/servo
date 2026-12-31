@@ -617,6 +617,7 @@ pub(crate) fn launch(
         calls: calls.downgrade(),
         idle: Arc::clone(&idle),
     })));
+    session.take_up_questions();
     let queue = Queue::of(&mut session, &hosted);
     session.begin_plugins_log();
     let budget = session.budget();
@@ -639,6 +640,7 @@ pub(crate) fn launch(
         agents: session.agents().clone(),
         fanout: fanout.clone(),
         run: session.run_at_work(),
+        owner: Arc::downgrade(&approvals),
     };
     // On the session's own runtime even when a child is being built from a
     // command, which runs on the invocation runtime: the driver of that child is

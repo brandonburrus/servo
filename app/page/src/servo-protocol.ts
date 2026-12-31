@@ -385,6 +385,15 @@ export type Answer =
   | AnswerAnswer
   | AnswerDecision;
 
+/** The answer of a `BlockKind::Answer`, where the model reads it. */
+export interface AnswerBlock {
+  answer: string;
+  msg_id: MsgId;
+  /** What the question is called: its title, or how it begins. */
+  name: string;
+  question_id: QuestionId;
+}
+
 /** How the answer of a `SessionAnswer` ended. */
 export type AnswerEnd =
   | "complete"
@@ -1034,6 +1043,11 @@ export interface BlockQuestion extends QuestionBlock {
   kind: "question";
 }
 
+/** What the owner answered to a question that waited while the model worked. */
+export interface BlockAnswer extends AnswerBlock {
+  kind: "answer";
+}
+
 export interface BlockPermission extends PermissionBlock {
   kind: "permission";
 }
@@ -1101,6 +1115,7 @@ export type Block = BlockCommon & (
   | BlockAgent
   | BlockHook
   | BlockQuestion
+  | BlockAnswer
   | BlockPermission
   | BlockSandbox
   | BlockGrant
@@ -1121,6 +1136,11 @@ export interface BlockPage {
   newer?: boolean;
   /** Whether there are blocks before these. */
   older?: boolean;
+  /**
+   * Blocks before these that still wait for the owner, oldest first. Only the newest page
+   * has them.
+   */
+  waiting?: Block[];
 }
 
 /** The part of a block that something is added to. */
@@ -4028,6 +4048,11 @@ export interface EventQuestionRequested {
    * turn asked it. The host says so.
    */
   is_beside?: boolean;
+  /**
+   * Whether the model works on while it waits. It then outlives its call, its turn,
+   * and the process.
+   */
+  later?: boolean;
   /** What there is to know before answering, under the question's words. */
   lines?: QuestionLine[];
   multiple?: boolean;
@@ -4043,8 +4068,19 @@ export interface EventQuestionRequested {
    * question that takes several has any.
    */
   picked?: number[];
+  /**
+   * What each choice looks like, such as code or a layout, in the order of the choices.
+   * An empty one is none. It is shown exactly as it is, but for a
+   * [fence](preview_of) around all of it.
+   */
+  previews?: string[];
   question: string;
   question_id: QuestionId;
+  /**
+   * The choice that the asker would take, counted from 0. It only sets a label: where the
+   * selection starts is `first`.
+   */
+  recommended?: number | null;
   /** Whether the warning says what was wrong with the answer before. */
   refused?: boolean;
   /**
@@ -4052,6 +4088,8 @@ export interface EventQuestionRequested {
    * surface that cannot hide it does not show the question.
    */
   secret?: boolean;
+  /** The questions that are asked together, when it is several. */
+  steps?: QuestionStep[];
   /** What the key that answers does, in a word or two, such as `Check`. */
   submit?: string | null;
   title?: string | null;
@@ -4061,10 +4099,35 @@ export interface EventQuestionRequested {
   workflow?: string | null;
 }
 
+/**
+ * What the owner said to a question that [waited](QuestionRequest::later), as the model
+ * reads it and as a person is shown it. It has no secret that Servo knows.
+ */
+export interface EventQuestionAnswered {
+  type: "question.answered";
+  /** The answer. `None` when there is none, as when the owner declined. */
+  answer?: string | null;
+  /** The words of the question, which are the model's. */
+  asked: string;
+  /** What the model reads, which names the question. */
+  content: string;
+  msg_id: MsgId;
+  question_id: QuestionId;
+  /** What the question is called. */
+  title?: string | null;
+  /** Whether nobody was there to answer, so that the owner said nothing. */
+  unattended?: boolean;
+}
+
 export interface EventQuestionResolved {
   type: "question.resolved";
   outcome: QuestionOutcome;
   question_id: QuestionId;
+  /**
+   * For one that waited while the model worked: what the model is told with its next
+   * request, in a `question.answered`. A log without that still owes it to the model.
+   */
+  said?: LateAnswer | null;
 }
 
 export interface EventSessionWarning {
@@ -4329,6 +4392,7 @@ export type Event = EventCommon & (
   | EventGrantResolved
   | EventGrantForgotten
   | EventQuestionRequested
+  | EventQuestionAnswered
   | EventQuestionResolved
   | EventSessionWarning
   | EventSessionNotice
@@ -5537,6 +5601,23 @@ export type LastEventKind =
   /** What kind of thing happened. */
   | "finished"
   | NewerWord;
+
+/**
+ * What the owner said to a question that [waited](QuestionRequest::later), as the model
+ * reads it and as a person is shown it. It has no secret that Servo knows.
+ */
+export interface LateAnswer {
+  /** The answer. `None` when there is none, as when the owner declined. */
+  answer?: string | null;
+  /** The words of the question, which are the model's. */
+  asked: string;
+  /** What the model reads, which names the question. */
+  content: string;
+  /** What the question is called. */
+  title?: string | null;
+  /** Whether nobody was there to answer, so that the owner said nothing. */
+  unattended?: boolean;
+}
 
 /** How many lines a file gained and lost. */
 export interface LineCounts {
@@ -8414,7 +8495,10 @@ export interface PullText {
   text: string;
 }
 
-/** What a `BlockKind::Question` asks the owner. What they answered is not in the log. */
+/**
+ * What a `BlockKind::Question` asks the owner. The log has what they answered only for one
+ * that waited while the model worked.
+ */
 export interface QuestionBlock {
   /** What each choice does, in the order of the choices. Empty when they say it themselves. */
   about?: string[];
@@ -8439,6 +8523,8 @@ export interface QuestionBlock {
    * turn asked it. The host says so.
    */
   is_beside?: boolean;
+  /** Whether the model works on while it waits. */
+  later?: boolean;
   /** What there is to know before answering, under the question's words. */
   lines?: QuestionLine[];
   multiple?: boolean;
@@ -8460,8 +8546,19 @@ export interface QuestionBlock {
    * question that takes several has any.
    */
   picked?: number[];
+  /**
+   * What each choice looks like, such as code or a layout, in the order of the choices.
+   * An empty one is none. It is shown exactly as it is, but for a
+   * [fence](preview_of) around all of it.
+   */
+  previews?: string[];
   question: string;
   question_id: QuestionId;
+  /**
+   * The choice that the asker would take, counted from 0. It only sets a label: where the
+   * selection starts is `first`.
+   */
+  recommended?: number | null;
   /** Whether the warning says what was wrong with the answer before. */
   refused?: boolean;
   /**
@@ -8469,6 +8566,8 @@ export interface QuestionBlock {
    * surface that cannot hide it does not show the question.
    */
   secret?: boolean;
+  /** The questions that are asked together, when it is several. */
+  steps?: QuestionStep[];
   /** What the key that answers does, in a word or two, such as `Check`. */
   submit?: string | null;
   title?: string | null;
@@ -8550,6 +8649,8 @@ export type QuestionOutcome =
   | "declined"
   /** The turn, call, or surface ended before an answer was resolved. */
   | "cancelled"
+  /** The model took back a question that waited. */
+  | "withdrawn"
   | NewerWord;
 
 /**
@@ -8594,11 +8695,22 @@ export interface QuestionReplySecret {
   secret: SecretAnswer;
 }
 
+/**
+ * What the owner says to each of the `steps` of a question, in
+ * their order. Each is an `Answered`, an
+ * `AnsweredChoices`, or nothing for one that was left out. At
+ * least one has an answer.
+ */
+export interface QuestionReplyAnsweredSteps {
+  answered_steps: (QuestionReply | null)[];
+}
+
 /** The owner's reply to a pending question. */
 export type QuestionReply =
   | QuestionReplyAnswered
   | QuestionReplyAnsweredChoices
   | QuestionReplySecret
+  | QuestionReplyAnsweredSteps
   | "declined"
   | "unavailable"
   | "cancelled";
@@ -8607,6 +8719,70 @@ export type QuestionReply =
 export interface QuestionSection {
   lines: QuestionLine[];
   title: string;
+}
+
+/** One of the questions that a `QuestionRequest` asks together. */
+export interface QuestionStep {
+  /** What each choice does, in the order of the choices. Empty when they say it themselves. */
+  about?: string[];
+  choices?: string[];
+  /** What the key that refuses does, such as `Back`. */
+  decline?: string | null;
+  /** What to say of each choice while the owner is on it, in the order of the choices. */
+  details?: string[];
+  /** The choice that is selected first, counted from 0. */
+  first?: number;
+  /**
+   * The heading that each choice stands under, in the order of the choices. Choices that
+   * follow each other under the same one share it, and an empty one is none.
+   */
+  groups?: string[];
+  /**
+   * Whether it waits on when the turn that runs beside it ends, because no call of that
+   * turn asked it. The host says so.
+   */
+  is_beside?: boolean;
+  /** What there is to know before answering, under the question's words. */
+  lines?: QuestionLine[];
+  multiple?: boolean;
+  /** Whether a free-form answer is one line. */
+  one_line?: boolean;
+  /** Whether the choices are all there is to answer, so that no field offers more. */
+  only_choices?: boolean;
+  /** Whether the owner may answer in their own words instead of with a choice. */
+  own_words?: boolean;
+  /**
+   * The choices that are picked before the owner changes anything, counted from 0. Only a
+   * question that takes several has any.
+   */
+  picked?: number[];
+  /**
+   * What each choice looks like, such as code or a layout, in the order of the choices.
+   * An empty one is none. It is shown exactly as it is, but for a
+   * [fence](preview_of) around all of it.
+   */
+  previews?: string[];
+  question: string;
+  /**
+   * The choice that the asker would take, counted from 0. It only sets a label: where the
+   * selection starts is `first`.
+   */
+  recommended?: number | null;
+  /** Whether the warning says what was wrong with the answer before. */
+  refused?: boolean;
+  /**
+   * Whether the answer is a secret, so that the field shows only how much was typed. A
+   * surface that cannot hide it does not show the question.
+   */
+  secret?: boolean;
+  /** What the key that answers does, in a word or two, such as `Check`. */
+  submit?: string | null;
+  /** What it is called among the others, on one line. */
+  title: string;
+  /** One line on what is not as usual about it, which stands out. */
+  warning?: string | null;
+  /** The workflow that the title begins with, as it is written there. */
+  workflow?: string | null;
 }
 
 /** Names one queued message, so it can be taken back. */
@@ -11541,6 +11717,11 @@ export interface ViewMoment {
   queue?: QueuedInput[];
   /** Those that wait for a person to send them. */
   unsent?: UnsentInput[];
+  /**
+   * Blocks before these that still wait for the owner, oldest first. Only the newest page
+   * has them.
+   */
+  waiting?: Block[];
   /** What there was to say of how the session started, for a client that did not see it start. */
   warnings?: Warning[];
   /**

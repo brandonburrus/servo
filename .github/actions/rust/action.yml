@@ -1,7 +1,7 @@
 name: Rust with its cache
 description: >-
   Install the toolchain of the repository and restore the compiled dependencies of a job.
-  The checkout needs `fetch-depth: 2`, for the dependencies from before the change.
+  The workflow needs `actions: read`, to look up the newest cache of the job.
 
 # Cache policy, in one place. GitHub keeps 10 GB for the repository and drops what was used
 # longest ago, so what one job saves for nothing costs another one its cache.
@@ -13,9 +13,11 @@ description: >-
 # - The key names the dependencies (`scripts/dependency-key.py`), so `main` saves only when one
 #   of them changed. The hash that `rust-cache` makes by itself is off, because it also changes
 #   with edits that leave every dependency as it was.
-# - When the dependencies changed, the cache from before the change is restored instead, so only
-#   the changed ones compile. Not on `main` for Linux: there it starts from nothing, which
-#   keeps old versions out of the new cache. A Mac is too slow for that.
+# - When there is none for the dependencies of a commit, the newest one of the job is restored
+#   instead, so only what differs compiles. It is looked up, because the commit before may
+#   have none either: `main` tests only the newest of the commits that arrive during a run.
+#   Not on `main` for Linux: there it starts from nothing, which keeps old versions out of
+#   the new cache. A Mac is too slow for that.
 # - The job `Old caches` removes what a newer cache replaced (`scripts/prune-caches.py`).
 inputs:
   name:
@@ -47,10 +49,7 @@ runs:
         WORKSPACE: ${{ inputs.workspace }}
       run: |
         now=$(python3 scripts/dependency-key.py --workspace "$WORKSPACE")
-        # Without a commit before this one, there is no older cache to start from.
-        before=$(python3 scripts/dependency-key.py --workspace "$WORKSPACE" --rev HEAD^1) || before=$now
         echo "now=$now" >> "$GITHUB_OUTPUT"
-        echo "before=$before" >> "$GITHUB_OUTPUT"
     - name: Restore the dependencies
       id: cache
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -63,14 +62,28 @@ runs:
         cache-bin: "false"
         cache-on-failure: ${{ inputs.cache-on-failure }}
         save-if: ${{ inputs.save }}
-    - name: Restore the dependencies from before the change
-      if: >-
-        steps.cache.outputs.cache-hit != 'true' && steps.key.outputs.before != steps.key.outputs.now
-        && (github.ref != 'refs/heads/main' || runner.os == 'macOS')
+    - name: Find the newest cache of the job
+      id: newest
+      if: steps.cache.outputs.cache-hit != 'true' && (github.ref != 'refs/heads/main' || runner.os == 'macOS')
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SERIES: deps-${{ inputs.name }}-
+      run: |
+        # Without an answer the job compiles everything, which is slow but right.
+        newest=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/caches" -f key="$SERIES" \
+          -f ref=refs/heads/main -f sort=created_at -f direction=desc -f per_page=1 \
+          --jq '.actions_caches[0].key // ""') || newest=
+        echo "The newest cache is: ${newest:-none}"
+        # What follows the name of the job is the name of the dependencies, 12 characters long.
+        dependencies=${newest#"$SERIES"}
+        echo "dependencies=${dependencies:0:12}" >> "$GITHUB_OUTPUT"
+    - name: Restore the newest cache of the job
+      if: steps.newest.outputs.dependencies != ''
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         prefix-key: deps
-        shared-key: ${{ inputs.name }}-${{ steps.key.outputs.before }}
+        shared-key: ${{ inputs.name }}-${{ steps.newest.outputs.dependencies }}
         add-rust-environment-hash-key: "false"
         workspaces: ${{ inputs.workspace }}
         cache-bin: "false"

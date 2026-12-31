@@ -20,6 +20,7 @@ mod opening;
 mod others;
 mod paging;
 mod previewing;
+mod questions;
 mod relay;
 mod resuming;
 mod rpc;

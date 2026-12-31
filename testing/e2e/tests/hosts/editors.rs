@@ -583,6 +583,39 @@ fn a_question_of_the_model_is_a_form_or_cannot_be_answered() {
     editor.quit();
 }
 
+/// Several questions are one form. One that waits comes with the end of the turn.
+#[test]
+fn several_questions_are_one_form_and_one_that_waits_comes_after_the_turn() {
+    let several = "ask-user -t Storage -r SQLite -c Postgres 'Which database?' \
+                   --and -t Naming 'What is the table called?'";
+    let later = "ask-user --later -c red -c blue 'Which color?'";
+    let home = Home::new();
+    let replies = vec![calls(several), calls(later), says("On."), says("Done.")];
+    let mock = Mock::start(replies);
+    let mut editor = Editor::start(&home, &mock, forms());
+    let id = editor.open(home.path());
+    let prompt = editor.send(&id, "design it");
+    let (asked, form) = editor.asks("elicitation/create");
+    let first = &form["requestedSchema"]["properties"]["choice_1"]["oneOf"][0]["title"];
+    assert_eq!(first, "SQLite (recommended)", "{form:#}");
+    let answer = json!({"choice_1": "SQLite"});
+    editor.reply(&asked, json!({"action": "accept", "content": answer}));
+    assert_eq!(editor.stopped(prompt), "end_turn");
+    let told = mock.requests()[1].to_string();
+    let answers = r"[Storage]\nSQLite\n\n[Naming]\n(not answered)";
+    assert!(told.contains(answers), "{told}");
+
+    let (asked, form) = editor.asks("elicitation/create");
+    assert_eq!(form["message"], "Which color?", "{form:#}");
+    let answer = json!({"choice": "blue"});
+    editor.reply(&asked, json!({"action": "accept", "content": answer}));
+    eventually("the answer starts a turn", || mock.received() == 4);
+    let told = mock.requests()[3].to_string();
+    assert!(told.contains("blue"), "{told}");
+    editor.call("session/close", json!({"sessionId": id}));
+    editor.quit();
+}
+
 /// A project with a config of its own, which runs a command.
 fn project(home: &Home) -> PathBuf {
     let project = home.path().join("project");

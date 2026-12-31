@@ -547,6 +547,8 @@ fn an_approval_comes_first_then_a_permission_then_an_owner_question() {
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     }));
     drawn(&mut app, 80, 24);
     type_in(&mut app, "servo");
@@ -1759,6 +1761,8 @@ fn agents_question(id: &str, agent: &str, call: &str, question: &str) -> StreamI
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
         agent: Some(AskingAgent::new(agent, "researcher")),
+        steps: Vec::new(),
+        later: false,
     })
 }
 
@@ -1837,6 +1841,7 @@ fn a_settled_question_of_an_agent_is_taken_down_while_it_waits() {
     app.apply(event(CommittedPayload::QuestionResolved {
         question_id: "q_1".into(),
         outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+        said: None,
     }));
     assert!(app.agent_asks.is_empty());
     let screen = drawn(&mut app, 80, 24);
@@ -1862,6 +1867,7 @@ fn each_question_is_kept_while_the_person_reads() {
     app.apply(event(CommittedPayload::QuestionResolved {
         question_id: QuestionId::from("q_1"),
         outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+        said: None,
     }));
     drawn(&mut app, 110, 24);
     assert_eq!(question_on_screen(&app), Some("q_2"));

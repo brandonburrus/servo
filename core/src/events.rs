@@ -893,6 +893,7 @@ fn opens_work(payload: &EventPayload) -> bool {
         EventPayload::UserMessage { steered: false, .. }
             | EventPayload::OutsideMessage { steered: false, .. }
             | EventPayload::DeveloperMessage { .. }
+            | EventPayload::QuestionAnswered { .. }
             | EventPayload::ShellStarted { .. }
     )
 }

@@ -267,7 +267,8 @@ fn an_app_opens_drives_leaves_and_ends_a_session() {
     let missing = app.refused("sessions.open", json!({"id": "01JR0000000000000000000000"}));
     assert_eq!(missing["data"]["code"], "not_found", "{missing}");
     app.bye();
-    assert!(home.nothing_runs());
+    // The process of a session lives a moment longer than its record.
+    eventually("nothing is left", || home.nothing_runs());
 }
 
 /// An app that draws only what it is told shows what the log says, and what another process
@@ -400,6 +401,61 @@ fn an_app_checks_a_glob_answers_in_words_and_tries_a_failed_turn_again() {
     app.event(&again, "turn.finished", "completed");
     let error = app.refused("session.turn.retry", within(&again, json!({})));
     assert_eq!(error["data"]["code"], "not_available", "{error}");
+    app.bye();
+    home.stop_all();
+}
+
+/// An app is given all questions of a call in one block, and answers them in one reply.
+#[test]
+fn an_app_answers_several_questions_and_one_that_waits() {
+    let several = "ask-user -t Storage -c Postgres -r SQLite 'Which database?' \
+                   --and -t Migration -c Now -c Later 'When do old rows move?' \
+                   --and -t Naming 'What is the table called?'";
+    let later = "ask-user --later -t Naming -c rows -c lines 'What is the table called?'";
+    let home = Home::new();
+    let replies = vec![calls(several), calls(later), says("On."), says("Done.")];
+    let mock = Mock::start(replies);
+    let mut app = App::start(&home, &mock);
+    let (handle, _) = app.open(json!({"new": {"cwd": home.path()}}));
+    app.ask(&handle, "view.open", json!({}));
+    app.ask(&handle, "send", json!({"text": "design it"}));
+    let block = |app: &App, kind: &str| {
+        app.next(kind, |said| {
+            let block = &said["params"]["params"];
+            let is_it = said["method"] == "session.view.block" && block["kind"] == kind;
+            is_it.then(|| block.clone())
+        })
+    };
+    let asked = block(&app, "question");
+    assert_eq!(asked["steps"][0]["title"], "Storage", "{asked}");
+    assert_eq!(asked["steps"][0]["recommended"], 1, "{asked}");
+    let id = &asked["question_id"];
+    let one = json!({"answered_choices": {"choices": ["SQLite"]}});
+    let steps = json!({"answered_steps": [one, null, {"answered": "rows"}]});
+    app.ask(
+        &handle,
+        "answer",
+        json!({"question_id": id, "reply": steps}),
+    );
+    let waits = app.next("a question that waits", |said| {
+        let block = &said["params"]["params"];
+        (block["kind"] == "question" && block["later"] == true).then(|| block.clone())
+    });
+    let told = mock.requests()[1].to_string();
+    let answers = r"[Storage]\nSQLite\n\n[Migration]\n(not answered)\n\n[Naming]\nrows";
+    assert!(told.contains(answers), "{told}");
+
+    block(&app, "turn_end");
+    let reply = json!({"answered_choices": {"choices": ["lines"]}});
+    let id = &waits["question_id"];
+    app.ask(
+        &handle,
+        "answer",
+        json!({"question_id": id, "reply": reply}),
+    );
+    block(&app, "turn_end");
+    let told = mock.requests()[3].to_string();
+    assert!(told.contains("lines"), "{told}");
     app.bye();
     home.stop_all();
 }

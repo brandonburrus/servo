@@ -16,17 +16,21 @@ use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
     GrantDecision, GrantId, OnAsk, OwnerNeed, OwnerNews, PermissionAnswer, PermissionId,
     PermissionItem, PermissionPattern, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
-    Result, RunTerms, display_safe,
+    Result, RunTerms,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::attention::Attention;
 use crate::events::Emitter;
 use crate::permissions::Allowed;
 
 pub(in crate::session) mod asking;
+mod later;
+mod takes;
 pub(super) mod waiting;
 
+pub(crate) use later::{LaterDesk, LaterLog};
+use takes::Takes;
 use waiting::Watched;
 pub(crate) use waiting::{Waited, Waiting};
 
@@ -136,6 +140,8 @@ pub(crate) struct OwnerRequests {
     questions: Mutex<HashMap<QuestionId, PendingQuestion>>,
     /// The questions whose end is not in the log yet. `None` once the session ends.
     unsettled: Mutex<Option<Vec<Weak<QuestionRecord>>>>,
+    /// The questions that wait while the model works.
+    later: Mutex<later::Held>,
     /// How the owner is told that one waits, and the ones they were told of.
     attention: OnceLock<Attention>,
     told: Mutex<HashSet<String>>,
@@ -145,18 +151,17 @@ pub(crate) struct OwnerRequests {
     nobody: AtomicBool,
     /// Says who is there, for a session whose terminals come and go.
     watched: OnceLock<Watched>,
+    /// Changes when either of the two that decide how long a question waits does: `run`, and
+    /// `watched`. A question can be there before both, when the session was resumed with it.
+    patience: watch::Sender<()>,
     /// How long questions have waited.
     waited: Arc<Waited>,
 }
 
 pub(crate) struct PendingQuestion {
     call_id: CallId,
-    choices: Vec<String>,
-    multiple: bool,
-    allow_blank: bool,
-    own_words: bool,
-    /// Whether the answer is a secret.
-    secret: bool,
+    /// The answers that fit it.
+    takes: Takes,
     answer: oneshot::Sender<Answer<QuestionReply>>,
     /// The outcome the owner resolved with, recorded before the waiter wakes so
     /// a waiter that disappears just after a resolution still records it.
@@ -198,10 +203,12 @@ impl OwnerRequests {
             grants: Mutex::default(),
             questions: Mutex::default(),
             unsettled: Mutex::new(Some(Vec::new())),
+            later: Mutex::default(),
             attention: OnceLock::new(),
             told: Mutex::default(),
             nobody: AtomicBool::new(false),
             watched: OnceLock::new(),
+            patience: watch::Sender::default(),
             waited: Arc::default(),
         }
     }
@@ -252,6 +259,7 @@ impl OwnerRequests {
             approves: terms.approve.is_some(),
             ask_timeout: terms.ask_timeout_ms.map(Duration::from_millis),
         };
+        self.patience.send_replace(());
     }
 
     fn run_says(&self) -> RunSays {
@@ -526,11 +534,7 @@ impl OwnerRequests {
         }
         let request = PendingQuestion {
             call_id,
-            choices: asked.choices.clone(),
-            multiple: asked.multiple,
-            allow_blank: asked.allow_blank,
-            own_words: asked.own_words,
-            secret: asked.look.secret,
+            takes: Takes::of(asked),
             answer,
             outcome: Arc::clone(&outcome),
         };
@@ -559,107 +563,16 @@ impl OwnerRequests {
 
     /// Reply to the question named `id`, and only that one.
     pub(crate) fn resolve_question(&self, id: &QuestionId, reply: QuestionReply) -> Result<()> {
+        if let Some(settled) = self.resolve_later(id, reply.clone()) {
+            return settled;
+        }
         let (pending, reply) = {
             let mut pending = self.questions();
             let request = pending
                 .get(id)
                 .ok_or_else(|| Error::Invalid(format!("no question {id} is pending")))?;
-            let reply = match reply {
-                QuestionReply::AnsweredChoices { choices, context } => {
-                    QuestionReply::AnsweredChoices {
-                        choices: choices
-                            .into_iter()
-                            .map(|choice| as_offered(&request.choices, choice))
-                            .collect(),
-                        context,
-                    }
-                }
-                other => other,
-            };
-            let refuses = matches!(
-                reply,
-                QuestionReply::Declined | QuestionReply::Unavailable | QuestionReply::Cancelled
-            );
-            let is_secret = matches!(reply, QuestionReply::Secret(_));
-            if !refuses && is_secret != request.secret {
-                return Err(Error::Invalid(
-                    match request.secret {
-                        true => "a question for a secret takes a secret answer",
-                        false => "only a question for a secret takes a secret answer",
-                    }
-                    .to_owned(),
-                ));
-            }
-            let outcome = match &reply {
-                QuestionReply::Secret(secret) => {
-                    if secret.expose_secret().trim().is_empty() {
-                        return Err(Error::Invalid(
-                            "a question answer cannot be blank".to_owned(),
-                        ));
-                    }
-                    QuestionOutcome::Answered
-                }
-                QuestionReply::Answered(answer) => {
-                    if !request.choices.is_empty() {
-                        return Err(Error::Invalid(
-                            "a choice question takes chosen choices".to_owned(),
-                        ));
-                    }
-                    if !request.allow_blank && answer.trim().is_empty() {
-                        return Err(Error::Invalid(
-                            "a question answer cannot be blank".to_owned(),
-                        ));
-                    }
-                    QuestionOutcome::Answered
-                }
-                QuestionReply::AnsweredChoices { choices, context } => {
-                    if request.choices.is_empty() {
-                        return Err(Error::Invalid(
-                            "a free-form question takes a free-form answer".to_owned(),
-                        ));
-                    }
-                    let in_words = choices.is_empty() && request.own_words && context.is_some();
-                    if choices.is_empty() && !in_words {
-                        return Err(Error::Invalid(
-                            "a choice answer needs at least one choice".to_owned(),
-                        ));
-                    }
-                    let mut seen = std::collections::BTreeSet::new();
-                    for choice in choices {
-                        if !request.choices.iter().any(|allowed| allowed == choice) {
-                            return Err(Error::Invalid(format!(
-                                "the answer names a choice that was not offered: {choice}"
-                            )));
-                        }
-                        if !seen.insert(choice) {
-                            return Err(Error::Invalid(
-                                "a choice answer cannot repeat a choice".to_owned(),
-                            ));
-                        }
-                    }
-                    if !request.multiple && choices.len() > 1 {
-                        return Err(Error::Invalid(
-                            "a single-select question takes exactly one choice".to_owned(),
-                        ));
-                    }
-                    if context
-                        .as_deref()
-                        .is_some_and(|context| context.trim().is_empty())
-                    {
-                        return Err(Error::Invalid(
-                            "additional context cannot be blank".to_owned(),
-                        ));
-                    }
-                    QuestionOutcome::Answered
-                }
-                QuestionReply::Declined | QuestionReply::Unavailable => QuestionOutcome::Declined,
-                QuestionReply::Cancelled => QuestionOutcome::Cancelled,
-                _ => {
-                    return Err(Error::Invalid(
-                        "the user returned an unknown reply".to_owned(),
-                    ));
-                }
-            };
+            let reply = request.takes.as_offered(reply);
+            let outcome = request.takes.check(&reply)?;
             *request
                 .outcome
                 .lock()
@@ -669,6 +582,7 @@ impl OwnerRequests {
                 .expect("the pending question was just found");
             (request, reply)
         };
+        self.owner_spoke();
         // The waiting call may have just been cancelled.
         let _ = pending.answer.send(Ok(reply));
         Ok(())
@@ -696,6 +610,7 @@ impl OwnerRequests {
     pub(crate) fn cancel_all_questions(&self) {
         let unsettled = self.unsettled().take().unwrap_or_default();
         self.questions().clear();
+        self.close_later();
         for record in unsettled.iter().filter_map(Weak::upgrade) {
             record.settle(QuestionOutcome::Cancelled);
         }
@@ -714,19 +629,6 @@ impl OwnerRequests {
     ) -> MutexGuard<'_, HashMap<ApprovalId, PendingApproval>> {
         self.approvals()
     }
-}
-
-/// The offered choice `answered` names. A surface reads the choices without their
-/// terminal and direction characters, so it answers with what it read.
-fn as_offered(offered: &[String], answered: String) -> String {
-    if offered.contains(&answered) {
-        return answered;
-    }
-    offered
-        .iter()
-        .find(|choice| display_safe(choice) == answered)
-        .cloned()
-        .unwrap_or(answered)
 }
 
 /// One pending question's lifetime.
@@ -811,6 +713,7 @@ impl QuestionRecord {
             self.emitter.commit(CommittedPayload::QuestionResolved {
                 question_id: self.question_id.clone(),
                 outcome,
+                said: None,
             });
         }
     }

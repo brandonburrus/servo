@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Questions of the model
-description: "The planned additions to ask-user: several questions in one box, a recommended choice, a preview for each choice, and a question that waits while the model goes on with its work."
+description: "What ask-user can ask besides one plain question: several questions in one box, a recommended choice, a preview for each choice, and a question that waits while the model goes on with its work."
 tags: [spec, tech, tui, desktop, sessions]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
@@ -9,11 +9,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 
 # Questions of the model
 
-**Status**: Planned. The owner chose on 2026-12-31 that several questions are shown one at a time, and the four additions. The screens still need a mock that they approve · **Owner**: @brandonburrus
+**Status**: Built. The owner chose on 2026-12-31 that several questions are shown one at a time, and approved the screens and the texts for the model in a mock the same day · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F233`) · **Decisions**: [ADR-0035](../adr/0035-owner-questions.md), [ADR-0174](../adr/0174-a-question-can-wait-while-the-model-works.md)
 
-`ask-user` asks [one question](agent-loop.md) and stops the model until it is answered. Three decisions are three interruptions, the model writes `(Recommended)` into the text of a choice, choices that are
-code or a layout can only be described, and work that doesn't depend on the answer stands still. This page has what is added. What stays is in [the agent loop](agent-loop.md) and [the look of the box](../DESIGN.md).
+One plain question of `ask-user` stops the model until it is answered, as [the agent loop](agent-loop.md) and [the look of the box](../DESIGN.md#owner-question-box) say. Alone, that makes three decisions three interruptions, has the model write `(Recommended)` into the text of a choice, leaves code or a layout
+to be described in words, and holds up work that doesn't depend on the answer. This page has what `ask-user` does about each.
 
 ## The command
 
@@ -59,13 +59,13 @@ They are one request with one ID: all are answered, declined, or withdrawn toget
 │                                        │
 │ Locks the table for about 2 seconds.   │
 ╰────────────────────────────────────────╯
- ↑↓ Move  Enter Next  ← Back  Esc Decline
+ ↑↓ Move  Enter Next  Tab Context  ←→ Back, skip  Esc Decline
 ```
 
 - **One is in view at a time**, under a row with the title of each. The box works as for a single question.
 - **`Enter` takes the answer and goes to the next.** After the last one, a summary shows every title with its answer, and `Enter` there sends them. Nothing reaches the model before.
 - **`←` and `→` go back and on**, from the choices. In a text field they move the caret, and go on from its two ends. Every answer and draft is kept.
-- **A question can be left out** with `→`. The summary says `Not answered`, and so does the output. When none is answered, the summary can only be declined.
+- **A question can be left out** with `→`. The summary says `Not answered`, and so does the output. The key that sends then says how many there are, as in `Send 2 of 3`. When none is answered, the summary can only be declined.
 - **`Esc` declines all of them**, after a second `Esc` when there is an answer already.
 - **Each question and the summary takes no key in its first moment**, as a new box does today, and a key that is held down counts once. Otherwise a held `Enter` would accept every recommended choice and send them.
 
@@ -96,7 +96,7 @@ Do it on Sunday.
 - **It is shown exactly as it is**, in fixed width. When it is one fenced block of Markdown, the fence is left out and its language colors the text, `diff` included.
 - **At most 100 lines and 8 KiB.** A longer one is refused. What doesn't fit scrolls, and long lines are cut.
 - **It is redacted, and refused with invisible or control characters in it**, line breaks and tabs aside. The check that does this today covers the question, its title, and the choices. It then covers previews, details, and every question of a call.
-- **It stands under the label `Preview`**, which is Servo's. A preview can still draw something that looks like a box of Servo's, and the label is what tells them apart. No key or button is ever part of one.
+- **It stands under the label `Preview`**, which is Servo's and says `1 to 14 of 30` when the preview doesn't fit. A preview can still draw something that looks like a box of Servo's, and the label is what tells them apart. No key or button is ever part of one.
 - **A choice without one leaves the place empty**, so that the box keeps its size.
 
 ## Asking and working on
@@ -109,8 +109,8 @@ q_7 is waiting for the user. Go on with what does not depend on it. The answer c
 
 - **When to use it** is in the help: for a decision that something later needs, while there is other work. A model that can't go on asks without `--later`.
 - **Several questions with `--and` are one that waits**, with one ID.
-- **The owner sees a line above the prompt field** with its title, or the question where it has none, and how to open it. The box never opens by itself, so it can't take a key that was meant for the prompt. The draft in the field is kept while it is open.
-- **Closing the box keeps the question waiting.** Declining is a key of its own.
+- **The owner sees a line above the prompt field** with its title, or the question where it has none, and how to open it, with `Ctrl+Y` (`prompt.answer_agent`). The oldest comes first. The box never opens by itself, so it can't take a key that was meant for the prompt. The draft in the field is kept while it is open.
+- **Closing the box keeps the question waiting**, with `Esc`. Declining is a key of its own, `Ctrl+X` (`question.refuse`).
 - **The answer arrives as a message**, before the next model request of a running turn, and after an interrupted one with the next. In an idle session it starts a turn. It names the question's ID and has its words, because much can have happened since, and is marked as an answer to a question of the model's.
 - **A refusal is told too**, with the next request. It starts no turn.
 - **At most 3 can wait**, and those that were taken back count until the owner's next message or answer, so that the model can't go on asking. The next one is refused, and says so.
@@ -137,21 +137,15 @@ the [reviewer's](auto-permissions.md#what-the-reviewer-sees) list of those, the 
   for each. A request with `steps` has their titles, joined, as its `question`, for the places that have one line.
 - **`CommandIo::ask_question`** takes such a request too, so a plugin can ask several. `--later` is for `ask-user` alone.
 - **Events, in a new schema version**, since an older Servo would refuse the new outcome and leave the answers out of the conversation: `question.requested` gets the same fields, and `later` for one that waits. `question.answered` holds the redacted answer to a `later` question and is a message for the model. For the others the answer stays the output of the command.
-  `question.resolved` ends each as today, and gets the outcome `withdrawn`.
+  `question.resolved` ends each as today, and gets the outcome `withdrawn`. For a `later` question its `said` holds what the model is still to be told, so that an answer isn't lost when Servo stops before the next request.
+- **A surface that opens late** gets the open questions that lie before its first page of [blocks](rpc.md#the-conversation-as-blocks) in `waiting`, since one can be older than that page.
 - **Recovery:** a question with `later` and no end is open again after a resume. Any other is closed as `cancelled`, as today.
-- **What becomes false elsewhere when `S1106` is built:** that the log holds no answers, in [auto permissions](auto-permissions.md), the [protocol](protocols.md), and [`servo rpc`](rpc.md); that every answer is the output of a command, in [reflection](reflection.md); and what counts as finished, in [detached sessions](detached-sessions.md).
 
 ## Security
 
 - **No answer is ever made up.** Neither a recommended choice nor silence becomes an answer.
 - **A key that the owner types as an answer** is redacted when it has a known form or Servo knows it already, before the model reads it and before `question.answered` is written. Any other secret reaches the model, [as today](web-search.md), and with `--later` the log too.
 - **A `later` question isn't an open door.** It has no call that waits, so an answer runs nothing. It only adds a message.
-
-## Open for the mock
-
-1. The key that opens a waiting question, and the one that declines it.
-2. Where the summary's `Not answered` stands out enough that nobody sends it by mistake.
-3. The place of a preview in the Mac app.
 
 ## Left out
 

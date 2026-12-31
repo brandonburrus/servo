@@ -122,7 +122,7 @@ fn help_names_the_surface_and_the_answer_is_never_permission() {
     let spec = AskUser.spec();
     assert_eq!(spec.name, "ask-user");
     assert!(spec.help.contains(
-        "ask-user [-t <title>] [-c|-s <choice> [-d <detail>]]... [-m] [--] <question>..."
+        "<question>: [-t <title>] [-m] [-c|-s|-r <choice> [-d <detail>] [-p <preview>]]... [--] <words>..."
     ));
     assert!(spec.help.contains("-t, --title"));
     assert!(spec.help.contains("-c, --choice"));

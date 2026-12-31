@@ -357,6 +357,8 @@ pub(crate) struct Watch {
     pub(crate) agents: AgentTable,
     pub(crate) fanout: Option<Arc<Fanout>>,
     pub(crate) run: RunAtWork,
+    /// Knows what waits for the owner while the model works.
+    pub(crate) owner: Weak<OwnerRequests>,
 }
 
 impl Watch {
@@ -386,8 +388,14 @@ impl Watch {
             .background
             .as_ref()
             .is_some_and(|background| !background.active_ids().is_empty());
+        // Before the turns: an answer counts the one it starts before the question is gone.
+        let is_asking = self.own.is_asking()
+            || self
+                .owner
+                .upgrade()
+                .is_some_and(|owner| owner.has_waiting());
         let busy = busy();
-        let finished = !waited_for && busy.turns == 0 && !self.own.is_asking();
+        let finished = !waited_for && busy.turns == 0 && !is_asking;
         Standing::default()
             .with_finished(finished)
             .with_empty(finished && !jobs && busy.between == 0 && !self.own.is_held())

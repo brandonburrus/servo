@@ -11,7 +11,7 @@ use tokio::io::AsyncWrite;
 use crate::CancellationToken;
 use crate::Result;
 use crate::picture::{Picture, ShownPicture};
-use crate::protocol::{Asked, CallId, QuestionRequest};
+use crate::protocol::{Asked, CallId, QuestionId, QuestionOutcome, QuestionRequest};
 use crate::session::SessionOps;
 
 /// Everything the model can be told about a command without running it.
@@ -626,6 +626,13 @@ pub trait QuestionHost: Send + Sync {
 
     /// The command waits for the answer to a question that another command asked.
     fn waits_for_answer(&self) {}
+
+    /// Take back a question that waits. Says what became of it, which is
+    /// [`QuestionOutcome::Withdrawn`] when this call withdrew it, and nothing for one that
+    /// never waited.
+    fn take_back(&self, _question: &QuestionId) -> Option<QuestionOutcome> {
+        None
+    }
 }
 
 const NO_PICTURES: &str = "no model can see a picture from this command";
@@ -785,6 +792,12 @@ impl CommandIo {
         if let Some(host) = &self.question_host {
             host.waits_for_answer();
         }
+    }
+
+    /// Take back a question that waits, as [`QuestionHost::take_back`] does.
+    #[must_use]
+    pub fn take_back(&self, question: &QuestionId) -> Option<QuestionOutcome> {
+        self.question_host.as_ref()?.take_back(question)
     }
 
     /// Standard output.
