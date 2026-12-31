@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Browser, BrowserSheets, CommandActivity, FrontendServices, Inspection, ModelNames, NoticeKind,
-    Page, PriceTable, Result, SessionHandle, SlashCommand,
+    Browser, BrowserSheets, CommandActivity, FrontendServices, Inspection, ListFilter, ModelNames,
+    NoticeKind, Page, PriceTable, Result, SessionHandle, SlashCommand,
 };
 
 mod beside;
@@ -18,7 +18,7 @@ mod words;
 
 pub(crate) use permissions::asks;
 
-use book::Book;
+use book::{Book, Handoffs};
 
 /// `/inspect`: everything the session did, and what the log holds of it.
 pub(super) struct Inspect {
@@ -86,7 +86,14 @@ impl SlashCommand for Inspect {
         // text of it.
         let prompt = session.system_prompt().await.ok();
         let names = crate::names::of(services, &*session).await;
-        let book = Book::new(inspection, &self.prices, prompt).with_names(names);
+        // The log of the earlier session does not say where its work went.
+        let mut near = ListFilter::all().with_limit(usize::MAX);
+        near.cwd = session.cwd();
+        let listed = services.sessions().list(near).await.unwrap_or_default();
+        let handoffs = Handoffs::of(&session.id(), &listed.entries);
+        let book = Book::new(inspection, &self.prices, prompt)
+            .with_names(names)
+            .with_handoffs(handoffs);
         let mut browser = book.browser();
         let id = args.trim();
         let cost = match id.split_once(' ') {

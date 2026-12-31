@@ -105,6 +105,7 @@ impl App {
                 .and_then(|screen| screen.click_open(event)),
             // A list and an ask leave the conversation in view.
             Front::Modal => match self.shown() {
+                Some(Shown::Handoff { screen, .. }) if !screen.lists() => None,
                 Some(Shown::List { .. } | Shown::Ask { .. }) => None,
                 _ => Some(self.click_modal(event)),
             },
@@ -149,7 +150,7 @@ impl App {
             Press::Row(row) if front == Front::Modal => self.click_list(row),
             Press::Row(row) if front == Front::Prompt => self.click_row(row),
             Press::Text(from, len) => {
-                let asks = matches!(self.shown(), Some(Shown::Ask { .. }));
+                let asks = self.shown().is_some_and(Shown::has_the_field);
                 if front != Front::Prompt && !asks {
                     return Clicked::Missed;
                 }

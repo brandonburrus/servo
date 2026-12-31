@@ -189,6 +189,7 @@ async fn what_is_said_next_is_followed() {
         }],
         steered: false,
         typed: None,
+        drafted: false,
         queue_id: None,
     });
     surface.sees("And the signup route").await;

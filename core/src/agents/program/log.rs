@@ -118,6 +118,7 @@ impl Log {
             keyed: Vec::new(),
             steered,
             queue_id: None,
+            drafted: false,
         });
     }
 

@@ -253,8 +253,8 @@ It reads only these records and ignores the rest, including record types a newer
   even when it would parse.
 - A fork's copied records, up to the `seq` its `session.created` names, are
   skipped, so a session's totals are the requests it sent.
-- A `model.side_request` with the purpose `review`, `title`, or `btw` adds its tokens and
-  cost and is not counted as a request.
+- A `model.side_request` with the purpose `review`, `title`, `btw`, or `handoff` adds its
+  tokens and cost and is not counted as a request.
 - Retries of one round are one request. A `model.unfinished` adds the estimated tokens and
   cost of a try that was cut off, and no request. A round that the provider refused counts as
   a request with no tokens.

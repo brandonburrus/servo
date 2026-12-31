@@ -148,6 +148,7 @@ impl Book {
                     executor,
                     servo_version,
                     forked_from,
+                    handed_off_from,
                     ..
                 } => {
                     parts.push(PagePart::field(
@@ -161,11 +162,22 @@ impl Book {
                     if forked_from.is_some() {
                         parts.push(PagePart::field("Began as", "a fork of another session"));
                     }
+                    if let Some(from) = handed_off_from {
+                        // One that was deleted has only its id left.
+                        let title = self.handoffs.from.clone();
+                        let from = title.unwrap_or_else(|| from.to_string());
+                        parts.push(PagePart::field("Handed off from", from));
+                    }
                 }
                 EventPayload::SessionRenamed { title, .. } => {
                     parts.push(PagePart::field("Name", title.as_str()));
                 }
                 _ => {}
+            }
+        }
+        if index == 0 {
+            for to in &self.handoffs.to {
+                parts.push(PagePart::field("Handed off to", to.as_str()));
             }
         }
         parts

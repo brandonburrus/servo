@@ -52,7 +52,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1055** — Ask the owner once in each project, with what Servo doesn't guard, let only the model's own line start one, and have `auto` review its task.
   - [x] **S1056** — Run `@claude-code` as an agent in a worktree of its own, with its questions answered in Servo and its answer delivered to the session.
   - [x] **S1057** — Run `@codex` the same way, and both at once.
-  - [ ] **S1058** — Show both in `/agents` and as mentions in their own colors, with the plan in place of a price, and offer them for `/handoff` (after `S1052`). (All but `/handoff` is built.)
+  - [x] **S1058** — Show both in `/agents` and as mentions in their own colors, with the plan in place of a price, and offer them for `/handoff` (after `S1052`). ([E2E](../../../testing/e2e/tests/agents_programs.rs))
 - [ ] **F224 — Widgets** (M21) (P4) ([spec](../../tech/widgets.md))
   - [x] **S1059** — Mock an entry, a line in its five places, a page, the question before one is turned on, and `/widgets`, for the owner to approve. ([Mock](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN), approved 2026-12-30)
   - [ ] **S1060** — Run a widget from `~/.servo/widgets` in the sandbox, and draw the rows it describes in the terminal within its limits.

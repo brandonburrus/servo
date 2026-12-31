@@ -419,6 +419,31 @@ fn the_terminal_names_it_and_who_pays() {
     }
 }
 
+/// `/handoff` writes the message, and a program gets it as its task.
+#[test]
+fn a_handoff_reaches_it_as_its_task() {
+    for program in [CLAUDE, CODEX] {
+        let desk = Desk::allowed("folder");
+        let mock = Mock::start(vec![
+            says("The plan has two pages."),
+            says("Build the refund page"),
+            says("Noted."),
+        ]);
+        let mut screen = desk.terminal(&mock, &[]);
+
+        screen.enter("Plan the shop");
+        screen.wait_for("The plan has two pages.");
+        screen.enter(&format!("/handoff @{program} the refund page"));
+        screen.wait_for("Build the refund page");
+        screen.wait_for(&format!("@{program}"));
+        read_it();
+        screen.press("\r");
+        screen.wait_for("Noted.");
+        assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+        assert_eq!(desk.calls().len(), 1);
+    }
+}
+
 /// The real program of whoever runs this, with their settings and on their plan. It has to be
 /// installed, signed in, and set to ask before it writes. `SERVO_REAL_ENV` names variables to
 /// hand on, separated by commas.

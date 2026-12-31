@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Claude Code and Codex as agents
 
-**Status**: The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#agents) on 2026-12-30. Built. Still open: the offer in `/handoff`, OpenAI's terms, and a trial of the real Codex on the owner's plan · **Owner**: @brandonburrus
+**Status**: The owner approved the screens of the [mock](https://claude.ai/artifact/MBMRvSo7UbddHbSbo45PC4#agents) on 2026-12-30. Built. Still open: OpenAI's terms, and a trial of the real Codex on the owner's plan · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F223`) · **Decision**: [ADR-0167](../adr/0167-an-agent-can-be-another-program.md) · **Builds on**: [Subagents](subagents.md)
 
 An owner who pays for a Claude or ChatGPT plan can use it only in the tools of that company. Here Servo hands a task to the Claude Code or Codex that they installed, as it does to any other agent, and the plan

@@ -54,6 +54,7 @@ impl Pair {
             let said = CommittedPayload::UserMessage {
                 keyed: Vec::new(),
                 typed: None,
+                drafted: false,
                 msg_id: MsgId::from(format!("msg_{turn}")),
                 content: vec![ContentPart::Text {
                     text: "é\n".repeat(size / 4),

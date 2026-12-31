@@ -35,6 +35,7 @@ fn settings(cwd: &Path, model: &str) -> SessionSettings {
         depth: 0,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         cwd: cwd.display().to_string(),
         model: model.to_owned(),

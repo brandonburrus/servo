@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::{FoundProgram, HelpEntry, HelpSection, ProgramPlace, SpendLimits};
+use servo_agent_sdk::{
+    FoundProgram, HelpEntry, HelpSection, ProgramPlace, SpendLimits, TakesHandoff,
+};
 
 use crate::definition::Definition;
 use crate::render::{program_description, usd};
@@ -66,6 +68,32 @@ fn entry(agents: &Agents, definition: &Definition) -> HelpEntry {
         .with_fact("File", place(agents, &definition.path))
         .with_text(cut(definition.instructions.as_deref().unwrap_or_default()))
         .with_insert(format!("/agents start --agent {name} "))
+        .with_handoff(takes(agents, definition))
+}
+
+/// What the "Hand off to" list says of it.
+fn takes(agents: &Agents, definition: &Definition) -> TakesHandoff {
+    let about = match (definition.read_only, definition.worktree) {
+        (true, _) => "Read only",
+        (_, true) => "In a worktree of its own",
+        _ => "",
+    };
+    let model = definition.model.as_deref();
+    let effort = definition.effort.as_ref();
+    TakesHandoff::new(about)
+        .with_model(model.map(|model| agents.placed(model).unwrap_or(model).to_owned()))
+        .with_effort(effort.map(ToString::to_string))
+}
+
+/// What the "Hand off to" list says of a program.
+fn takes_as(program: &FoundProgram) -> TakesHandoff {
+    let runs = match program.allowed {
+        Some(ProgramPlace::Worktree) => "It runs by its own settings, in a worktree of its own.",
+        Some(_) => "It runs by its own settings, in your folder.",
+        None => "It runs by its own settings. You are asked before its first use in a project.",
+    };
+    TakesHandoff::new(format!("Your own {}, on its plan", program.name.title()))
+        .with_runs(Some(runs.to_owned()))
 }
 
 fn program(program: &FoundProgram) -> HelpEntry {
@@ -82,6 +110,7 @@ fn program(program: &FoundProgram) -> HelpEntry {
             "its own settings decide, and Servo's sandbox does not cover it",
         )
         .with_insert(format!("/agents start --agent {name} "))
+        .with_handoff(takes_as(program))
 }
 
 /// The limits in words: `40 requests, $2.50`.

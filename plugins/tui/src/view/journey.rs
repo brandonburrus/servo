@@ -54,6 +54,7 @@ fn said(n: usize, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from(format!("u{n}")),
         content: vec![ContentPart::Text {
             text: text.to_owned(),

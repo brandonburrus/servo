@@ -17,6 +17,7 @@ command available in your build, including commands added by plugins.
 | `/sessions [title \| cmd]` | See the running sessions of every project and the saved ones of this one, and go to one, or use one of its [other forms](#what-sessions-can-do) (`/resume` is an alias) |
 | `/fork [turn] [--here] [--files turn\|now]` | Try another direction in a copy of this session, in a worktree of its own |
 | `/fork take [session] [--undo]` | Bring what a copy did back into your files, or put it back |
+| `/handoff [@agent \| /workflow] [what comes next]` | Start a fresh session, an agent, or a workflow with a message that this session's model writes and you edit |
 | `/rename <name>` | Give this session a name, which listings show in place of its first message |
 | `/detach` | Leave the session running and close the terminal interface |
 | `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
@@ -139,6 +140,7 @@ takes effect in the next session, because neither replaces the surface.
 
 - [`/new`](/reference/slash-commands/new/)
 - [`/fork`](/reference/slash-commands/fork/)
+- [`/handoff`](/reference/slash-commands/handoff/)
 - [`/rename`](/reference/slash-commands/rename/)
 - [`/sessions`](/reference/slash-commands/sessions/)
 - [`/detach`](/reference/slash-commands/detach/)

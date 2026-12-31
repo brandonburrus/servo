@@ -104,6 +104,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         depth: 0,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         cwd: cwd.display().to_string(),
         model: "test".to_owned(),
@@ -8265,6 +8266,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,
@@ -13519,6 +13521,46 @@ async fn the_log_says_what_of_a_message_was_typed_by_hand() {
     });
     let by_hand: Vec<_> = by_hand.collect();
     assert_eq!(by_hand, [["use pnpm"], ["see @notes.txt"]]);
+}
+
+/// The first message of a session that work was handed to is the model's draft, whatever the
+/// owner made of it. What they say after it is theirs.
+#[tokio::test]
+async fn the_first_message_after_a_handoff_is_logged_as_a_draft() {
+    let home = tempfile::tempdir().expect("a folder");
+    for typed in ["also the tests", ""] {
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            saying("one", FinishReason::STOP),
+            saying("two", FinishReason::STOP),
+        ]);
+        let mut settings = settings(home.path());
+        settings.handed_off_from = Some("sess_0".into());
+        let mut session = session_with_settings(home.path(), &keeps, settings, provider);
+        let mut first = servo_agent_sdk::Input::new("Finish it, also the tests");
+        first.typed = Some(typed.to_owned());
+        for (turn, input) in [
+            ("turn_1", first),
+            ("turn_2", servo_agent_sdk::Input::new("go on")),
+        ] {
+            let message = crate::steer::Accepted::plain(input);
+            let turn = servo_agent_sdk::TurnId::from(turn);
+            session
+                .send_accepted(turn, message, None, &CancellationToken::new())
+                .await
+                .expect("a turn");
+        }
+        let logged: Vec<_> = committed_of(&keeps, on_input)
+            .into_iter()
+            .map(|payload| match payload {
+                servo_agent_sdk::EventPayload::UserMessage { typed, drafted, .. } => {
+                    (typed, drafted)
+                }
+                other => panic!("a message: {other:?}"),
+            })
+            .collect();
+        assert_eq!(logged, [(Some(typed.to_owned()), true), (None, false)]);
+    }
 }
 
 /// Resolves any model to one with a window of 300 tokens, served by `Plays`.

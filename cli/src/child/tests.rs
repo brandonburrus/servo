@@ -351,6 +351,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
                 forked_from: None,
                 automation: None,
                 purpose: None,
+                handed_off_from: None,
                 source: None,
                 chat: false,
             });
@@ -358,6 +359,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
                 emitter.commit(CommittedPayload::UserMessage {
                     keyed: Vec::new(),
                     typed: None,
+                    drafted: false,
                     msg_id: servo_agent_sdk::MsgId::from(msg),
                     content: vec![servo_agent_sdk::ContentPart::Text {
                         text: text.to_owned(),
@@ -611,6 +613,7 @@ fn created(id: &SessionId, parent_id: Option<SessionId>, depth: u8) -> Committed
         forked_from: None,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         chat: false,
     }
@@ -874,6 +877,7 @@ fn a_fork_resumes_on_its_sources_commands_and_a_child_is_not_forked() {
     root.commit(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: "hello".to_owned(),

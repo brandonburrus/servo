@@ -40,6 +40,7 @@ mod external_command;
 mod fold;
 mod fork;
 mod grants;
+mod handoff;
 mod hash;
 mod hooks;
 pub mod host;
