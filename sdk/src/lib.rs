@@ -89,10 +89,10 @@ mod github;
 #[cfg(feature = "plugin")]
 mod given;
 mod grouping;
-#[cfg(all(unix, feature = "helpers"))]
-pub mod helpers;
 #[cfg(feature = "plugin")]
 pub mod handoff;
+#[cfg(all(unix, feature = "helpers"))]
+pub mod helpers;
 #[cfg(feature = "plugin")]
 mod home;
 #[cfg(feature = "plugin")]

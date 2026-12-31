@@ -72,7 +72,9 @@ fn at_line(editor: &str, file: &Path, line: Option<u64>) -> Vec<OsString> {
 async fn ended(editor: &str, args: &[OsString]) -> Result<Option<String>, String> {
     // The arguments are never part of the command text, and an editor with arguments of its
     // own (`code --wait`) is still one command to the shell.
-    let status = tokio::process::Command::new("sh")
+    // The editor is the person's own to name, and this is not.
+    let shell = crate::clipboard::found("sh").map_err(|missing| missing.to_string())?;
+    let status = tokio::process::Command::new(shell)
         .arg("-c")
         .arg(format!("{editor} \"$@\""))
         .arg("sh")
