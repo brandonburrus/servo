@@ -213,12 +213,11 @@ pub(crate) fn run(
     if !args.yes {
         return out.line(printed(&offer).trim_end());
     }
-    // Nobody is there to say that their changes can go.
-    let rows = offer.rows.iter().enumerate();
-    let (kept, ticked): (Vec<_>, Vec<_>) = rows
+    let rows = || offer.rows.iter().enumerate();
+    let ticked: Vec<usize> = rows()
         .filter(|(_, row)| row.state == ImportState::Ticked)
-        .partition(|(_, row)| row.warning.is_some());
-    let ticked: Vec<usize> = ticked.into_iter().map(|(at, _)| at).collect();
+        .map(|(at, _)| at)
+        .collect();
     if let Some(warning) = offer.warning(&ticked) {
         out.line(warning)?;
     }
@@ -227,10 +226,10 @@ pub(crate) fn run(
         0 => "Nothing new is ticked, so nothing was written.".to_owned(),
         _ => report.text(),
     })?;
-    for (_, row) in kept {
+    for (_, row) in rows().filter(|(_, row)| row.warning.is_some()) {
         out.line(format!(
-            "{} of {} were not brought, because you changed them in Servo. servo import shows \
-             the changes.",
+            "{} of {} changed there and were not brought, because you changed them in Servo or \
+             took them out. servo import shows what changed.",
             row.name, row.under
         ))?;
     }

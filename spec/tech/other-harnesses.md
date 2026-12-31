@@ -140,8 +140,9 @@ logins; and memories and conversations. Memories can follow once their format is
 - **An allowed command is copied only when Servo's rule is no wider.** A Servo rule also allows what follows the words, so `Bash(npm test)`, which allows that line alone, is listed as not copied.
 - **Too long is said.** `~/.servo/AGENTS.md` is cut at 3,500 tokens or 200 lines, like every context file. When the import would pass that, the screen says how much the model would not see.
 - **What Servo has wins.** A server or rule with the same name is left as it is and listed so.
-- **Again.** Copied instructions stand between two comments that name their source and the day. A second import offers only what is new or changed, and replaces the text between them. Changes that the owner made there
-  are shown first, and `--yes` leaves them. `imports.json` in Servo's home keeps the day, the texts, the servers without their keys, and what was on the list. The model can read it and not write it.
+- **Instructions are copied as they are**, with nothing of Servo's around them, because the model reads the file (the owner, 2026-12-31).
+- **Again.** A second import offers only what is new or changed. The copy from before is found by its text, and the new one takes its place. One that the owner changed or took out is
+  left alone: the row starts unticked, shows what changed in the other tool, and adds the new text at the end when it is ticked. `imports.json` in Servo's home keeps the day, the texts, the servers without their keys, and what was on the list. The model can read it and not write it.
 - **At the end** one screen lists each file that was written, so that it can be undone by hand.
 
 ### In the first setup

@@ -1,7 +1,11 @@
 //! What earlier imports brought, and the copied instructions in the person's `AGENTS.md`.
+//!
+//! Nothing in that file marks a copy: the model reads it, and it is the person's own text. A
+//! copy is found again by what it says.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -46,70 +50,36 @@ impl State {
     }
 }
 
-/// The copied instructions of a tool: where they stand in a file, and what they say.
-struct Block<'a> {
-    from: usize,
-    to: usize,
-    text: &'a str,
-}
-
-fn start(tool: Tool) -> String {
-    format!("<!-- From {} (", tool.name())
-}
-
-fn end(tool: Tool) -> String {
-    format!("<!-- End of what came from {} -->", tool.name())
-}
-
-fn find(file: &str, tool: Tool) -> Option<Block<'_>> {
-    let (start, end) = (start(tool), end(tool));
-    let mut at = 0;
-    let mut begun = None;
-    for line in file.split_inclusive('\n') {
-        let after = at + line.len();
-        match begun {
-            None if line.starts_with(&start) => begun = Some((at, after)),
-            Some((from, inside)) if line.trim_end() == end => {
-                return Some(Block {
-                    from,
-                    to: after,
-                    text: file[inside..at].trim(),
-                });
-            }
-            _ => {}
-        }
-        at = after;
+/// Where `text` stands in `file` as whole lines. It is the last such place, because a copy is
+/// added at the end.
+fn find(file: &str, text: &str) -> Option<Range<usize>> {
+    if text.is_empty() {
+        return None;
     }
-    None
+    let places = file.rmatch_indices(text).map(|(at, _)| at..at + text.len());
+    let mut whole = places.filter(|place| {
+        let (before, after) = (&file[..place.start], &file[place.end..]);
+        (before.is_empty() || before.ends_with('\n'))
+            && (after.is_empty() || after.starts_with(['\n', '\r']))
+    });
+    whole.next()
 }
 
-/// The instructions of `tool` that `file` has between the two comments.
-pub(super) fn copied(file: &str, tool: Tool) -> Option<&str> {
-    find(file, tool).map(|block| block.text)
+/// Whether `file` has all of `text` as it is.
+pub(super) fn has(file: &str, text: &str) -> bool {
+    find(file, text).is_some()
 }
 
-/// `file` with `text` as what came from `tool`: in the place of what did before, or at the
-/// end.
-pub(super) fn with_copied(
-    file: &str,
-    tool: Tool,
-    from: &[String],
-    day: &str,
-    text: &str,
-) -> String {
-    let block = format!(
-        "{}{}), imported on {day} -->\n\n{text}\n\n{}\n",
-        start(tool),
-        from.join(", "),
-        end(tool)
-    );
-    if let Some(before) = find(file, tool) {
-        return format!("{}{block}{}", &file[..before.from], &file[before.to..]);
+/// `file` with `text` as it is, in the place of `before` when that still stands there, or
+/// else at the end.
+pub(super) fn with_copied(file: &str, before: Option<&str>, text: &str) -> String {
+    if let Some(place) = before.and_then(|before| find(file, before)) {
+        return format!("{}{text}{}", &file[..place.start], &file[place.end..]);
     }
     let file = file.trim_end();
     match file.is_empty() {
-        true => block,
-        false => format!("{file}\n\n{block}"),
+        true => format!("{text}\n"),
+        false => format!("{file}\n\n{text}\n"),
     }
 }
 
@@ -165,24 +135,24 @@ mod tests {
 
     #[test]
     fn a_copy_goes_to_the_end_and_a_second_one_in_its_place() {
-        let from = ["~/.codex/AGENTS.md".to_owned()];
-        let write =
-            |file: &str, text: &str| with_copied(file, Tool::Codex, &from, "2026-12-30", text);
-        let once = write("Mine.\n\n", "Use tabs.");
-        assert_eq!(
-            once,
-            "Mine.\n\n<!-- From Codex (~/.codex/AGENTS.md), imported on 2026-12-30 -->\n\n\
-             Use tabs.\n\n<!-- End of what came from Codex -->\n"
-        );
-        assert_eq!(copied(&once, Tool::Codex), Some("Use tabs."));
-        assert_eq!(copied(&once, Tool::Pi), None);
-        let twice = write(&format!("{once}\nMore.\n"), "Use spaces.");
-        assert!(twice.starts_with("Mine.\n\n<!-- From Codex"), "{twice}");
-        assert!(twice.ends_with("from Codex -->\n\nMore.\n"), "{twice}");
-        assert!(!twice.contains("tabs"), "{twice}");
-        assert!(write("", "x").starts_with("<!-- From Codex"));
-        // Without its end nobody knows how far it goes, so nothing is replaced.
-        assert_eq!(copied("<!-- From Codex (x) -->\ntext\n", Tool::Codex), None);
+        let once = with_copied("Mine.\n\n", None, "Use tabs.");
+        assert_eq!(once, "Mine.\n\nUse tabs.\n");
+        assert_eq!(with_copied("", None, "Use tabs."), "Use tabs.\n");
+        let more = format!("{once}\nMore.\n");
+        let twice = with_copied(&more, Some("Use tabs."), "Use spaces.");
+        assert_eq!(twice, "Mine.\n\nUse spaces.\n\nMore.\n");
+        // One that no longer stands there leaves everything as it is.
+        let beside = with_copied(&twice, Some("Use tabs."), "Use both.");
+        assert_eq!(beside, format!("{twice}\nUse both.\n"));
+    }
+
+    #[test]
+    fn only_whole_lines_are_a_copy_and_the_last_ones_are_replaced() {
+        assert!(has("a\nUse tabs.\r\nb", "Use tabs."));
+        assert!(!has("Do not Use tabs.\n", "Use tabs."));
+        assert!(!has("Use tabs. Always.\n", "Use tabs."));
+        assert!(!has("a\n\nb", ""));
+        assert_eq!(with_copied("x\ny\nx\n", Some("x"), "z"), "x\ny\nz\n");
     }
 
     #[test]

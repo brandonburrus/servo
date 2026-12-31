@@ -30,6 +30,10 @@ impl SlashCommand for Import {
         CommandActivity::new("Bringing your setup")
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Shows what Claude Code, Codex, Cursor, GitHub Copilot, OpenCode and Pi have on this \
          computer, and copies what you tick. Name one of `claude`, `codex`, `cursor`, `copilot`, \

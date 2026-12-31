@@ -48,7 +48,7 @@ out and why.
 
 | What | Where |
 |---|---|
-| Instructions | The end of `~/.servo/AGENTS.md`, between two comments with the source and the day |
+| Instructions | The end of `~/.servo/AGENTS.md`, as they are |
 | MCP servers | `mcp.servers` in your config |
 | Command rules | `permissions.commands` in your config |
 | Values in a server's `env` and `headers` | The OS keychain. The config holds only their names |
@@ -84,8 +84,9 @@ that a later one softens is not copied.
 ## A second import
 
 The list then has only what is new or changed. Instructions that changed there replace the
-text between the two comments. If you edited that text, the list warns you, and `v` shows
-the changes. `--yes` never replaces text that you edited.
+copy from before. If you edited that copy or took it out, Servo leaves your text alone: the row
+starts unticked, `v` shows what changed in the other tool, and ticking it adds the new text at
+the end.
 
 ## Exit codes
 

@@ -12,7 +12,7 @@ use servo_agent_sdk::{
 use super::found::{Counted, Instructions, Left, Setup, What};
 use super::rules::Effect;
 use super::servers::{Refused, Server};
-use super::state::{State, copied, diff, with_copied};
+use super::state::{State, diff, has, with_copied};
 use super::{Tool, writing};
 use crate::manager::finished;
 
@@ -144,52 +144,44 @@ impl Listing<'_> {
         let part = Part::Instructions(tool, found.clone());
         let seen = self.was_seen(format!("{} instructions", tool.word()));
         let brought = self.present.state.texts.get(tool.word());
-        let mut details = vec![
-            "Added to the end of ~/.servo/AGENTS.md, between two comments that name the source \
-             and the day."
-                .to_owned(),
-        ];
+        let mut details = vec!["Added to the end of ~/.servo/AGENTS.md as they are.".to_owned()];
         let files = files_named(&found.text);
         if !files.is_empty() && tool == Tool::Claude {
             let which = some_of(&files);
             details.push(format!("It names {which}, which is not copied along."));
         }
-        match copied(agents, tool) {
-            Some(now) if now == found.text => self.keeps("instructions", tool.name()),
-            // Nothing changed there, so the person's changes here stand.
-            Some(_) if brought == Some(&found.text) => self.keeps("instructions", tool.name()),
-            Some(now) => {
+        // What was copied is known by what it said. One that the person changed since cannot
+        // be told from one that they took out.
+        let stands = brought.is_some_and(|brought| has(agents, brought));
+        match brought {
+            _ if has(agents, &found.text) => self.keeps("instructions", tool.name()),
+            Some(brought) if *brought != found.text => {
                 self.news += 1;
-                let (changes, count) = diff(now, &found.text);
-                // What the person changed here is not a change there.
-                let count = brought.map_or(count, |brought| diff(brought, &found.text).1);
-                let note = format!("{} changed there", plural(count, "line", "lines"));
-                let warning = (brought.map(String::as_str) != Some(now)).then(|| {
-                    "You changed the copied instructions in Servo. Bringing them again \
-                     replaces your changes."
-                        .to_owned()
+                let (changes, count) = diff(brought, &found.text);
+                let row = row(match stands {
+                    true => ImportState::Ticked,
+                    false => ImportState::Unticked,
                 });
-                let details =
-                    vec!["They take the place of what came from there before.".to_owned()];
-                let row = row(ImportState::Ticked)
-                    .with_note(note)
-                    .with_details(details)
-                    .with_warning(warning)
+                let row = match stands {
+                    true => row.with_details(vec![
+                        "They take the place of what came from there before.".to_owned(),
+                    ]),
+                    false => row.with_warning(Some(GONE.to_owned())),
+                };
+                let row = row
+                    .with_note(format!("{} changed there", plural(count, "line", "lines")))
                     .with_whole(Some(ImportWhole::Changes(changes)));
                 self.put(row, part);
             }
-            None if agents.contains(&found.text) => self.keeps("instructions", tool.name()),
-            None => {
+            _ => {
                 let state = match seen {
                     true => ImportState::Unticked,
                     false => ImportState::Ticked,
                 };
                 self.news += usize::from(!seen);
                 if seen {
-                    details.push(match brought {
-                        Some(_) => "Not ticked: you took them out of Servo.".to_owned(),
-                        None => LEFT_OUT.to_owned(),
-                    });
+                    let why = if brought.is_some() { GONE } else { LEFT_OUT };
+                    details.push(why.to_owned());
                 }
                 let row = row(state)
                     .with_note(format!("{from}, {lines}"))
@@ -478,6 +470,9 @@ impl Listing<'_> {
     }
 }
 
+/// Why instructions that were copied before are not ticked.
+const GONE: &str = "Not ticked: you changed them in Servo or took them out. Bringing them adds all \
+                    of the text again, at the end.";
 const LEFT_OUT: &str = "Not ticked: you left them out last time.";
 
 /// The files that `text` names as `@path`, which Claude Code reads along with it.
@@ -589,12 +584,12 @@ impl Offer {
 
     /// The person's `AGENTS.md` with the instructions of the rows at `picked`.
     pub(super) fn agents_with(&self, picked: &[usize]) -> Option<String> {
-        let day = self.today.to_string();
         let mut text = self.present.agents.clone().unwrap_or_default();
         let mut any = false;
         for part in picked.iter().map(|&at| &self.parts[at]) {
             if let Part::Instructions(tool, found) = part {
-                text = with_copied(&text, *tool, &found.from, &day, &found.text);
+                let before = self.present.state.texts.get(tool.word());
+                text = with_copied(&text, before.map(String::as_str), &found.text);
                 any = true;
             }
         }

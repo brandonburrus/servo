@@ -214,8 +214,7 @@ fn what_is_ticked_goes_to_the_three_places_and_nothing_else_changes() {
     );
     assert_eq!(
         home.read(".servo/AGENTS.md"),
-        "Mine.\n\n<!-- From Claude Code (~/.claude/CLAUDE.md), imported on 2026-12-30 -->\n\n\
-         Prefer small commits.\n\n<!-- End of what came from Claude Code -->\n"
+        "Mine.\n\nPrefer small commits.\n"
     );
     assert!(!home.read(".servo/imports.json").contains(KEY));
     for (file, text) in before {
@@ -337,9 +336,7 @@ fn a_second_time_is_about_what_is_new() {
     assert_eq!(changed.warning, None);
     home.bring(LATER);
     let agents = home.read(".servo/AGENTS.md");
-    assert_eq!(agents.matches("From Claude Code").count(), 1, "{agents}");
-    assert!(agents.contains("commits.\nUse tabs.\n"), "{agents}");
-    assert!(agents.contains("From Codex (~/.codex/AGENTS.md), imported on 2027-01-09"));
+    assert_eq!(agents, "Prefer small commits.\nUse tabs.\n\nBe brief.\n");
 }
 
 #[test]
@@ -369,32 +366,30 @@ fn a_server_that_changed_is_told_of_for_the_tool_it_came_from() {
 }
 
 #[test]
-fn the_persons_changes_to_what_was_copied_are_shown_before_they_go() {
+fn a_copy_that_the_person_changed_is_never_written_over() {
     let home = Home::with(&CLAUDE);
     home.bring(DAY);
     let mine = home.read(".servo/AGENTS.md").replace("small", "tiny");
     home.write(".servo/AGENTS.md", &mine);
-    // Nothing changed there, so nothing asks for the person's changes.
     assert!(ticked(&home.offer(None, LATER)).is_empty());
 
     home.write(".claude/CLAUDE.md", "Prefer large commits.\n");
     let offer = home.offer(None, LATER);
     let changed = row(&offer, "Claude Code", "Instructions");
+    assert_eq!(changed.state, ImportState::Unticked);
     let warning = changed.warning.as_deref().unwrap_or_default();
-    assert!(
-        warning.starts_with("You changed the copied instructions"),
-        "{warning}"
-    );
-    let diff = "-Prefer tiny commits.\n+Prefer large commits.\n";
+    assert!(warning.contains("you changed them in Servo"), "{warning}");
+    let diff = "-Prefer small commits.\n+Prefer large commits.\n";
     let whole = ImportWhole::Changes(diff.to_owned());
     assert_eq!(changed.whole, Some(whole));
-    writing::bring(&offer, &[]).map_err(|_| ()).unwrap();
-    assert_eq!(home.read(".servo/AGENTS.md"), mine, "nothing was ticked");
     home.bring(LATER);
-    assert!(
-        home.read(".servo/AGENTS.md")
-            .contains("Prefer large commits.")
-    );
+    assert_eq!(home.read(".servo/AGENTS.md"), mine, "nothing was ticked");
+    let at = offer.rows.iter().position(|row| row.name == "Instructions");
+    writing::bring(&offer, &[at.unwrap()])
+        .map_err(|_| ())
+        .unwrap();
+    let both = format!("{mine}\nPrefer large commits.\n");
+    assert_eq!(home.read(".servo/AGENTS.md"), both);
 }
 
 #[test]
@@ -495,7 +490,7 @@ fn instructions_the_model_would_not_see_whole_are_told_of() {
     let offer = home.offer(None, DAY);
     assert_eq!(
         offer.warning(&ticked(&offer)).as_deref(),
-        Some("~/.servo/AGENTS.md would have 44 lines, and the model sees the first 10.")
+        Some("~/.servo/AGENTS.md would have 40 lines, and the model sees the first 10.")
     );
     assert_eq!(offer.warning(&[]), None);
 }

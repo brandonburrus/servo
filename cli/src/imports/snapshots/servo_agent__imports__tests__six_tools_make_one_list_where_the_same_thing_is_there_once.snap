@@ -4,7 +4,7 @@ expression: printed(&offer)
 ---
 Claude Code
   [x] Instructions  ~/.claude/CLAUDE.md, 1 line
-        Added to the end of ~/.servo/AGENTS.md, between two comments that name the source and the day.
+        Added to the end of ~/.servo/AGENTS.md as they are.
   [x] MCP server  files  files-mcp
         Added to mcp.servers in the config.
         New sessions start with it.
@@ -22,7 +22,7 @@ Claude Code
 
 Codex
   [x] Instructions  ~/.codex/AGENTS.md, 1 line
-        Added to the end of ~/.servo/AGENTS.md, between two comments that name the source and the day.
+        Added to the end of ~/.servo/AGENTS.md as they are.
   [ ] MCP server  few  few
         Added to mcp.servers in the config.
         New sessions start with it.
@@ -38,7 +38,7 @@ Cursor
 
 GitHub Copilot
   [x] Instructions  ~/.copilot/copilot-instructions.md, 1 line
-        Added to the end of ~/.servo/AGENTS.md, between two comments that name the source and the day.
+        Added to the end of ~/.servo/AGENTS.md as they are.
 
 OpenCode
   [x] 1 MCP server  local

@@ -3,7 +3,7 @@ source: cli/src/imports/tests.rs
 expression: report.text()
 ---
 Brought 4 things
-~/.servo/AGENTS.md    6 lines added
+~/.servo/AGENTS.md    2 lines added
 ~/.servo/config.json  2 MCP servers, 1 denied command, 1 command asked about
 Keychain              1 value, for tracker
 New sessions have it. To undo it, take the lines out of these files.
