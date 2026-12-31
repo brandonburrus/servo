@@ -93,10 +93,12 @@ impl BareHooks {
         if !self.has(point) {
             return Said::Go;
         }
-        let mut payload = HookPayload::new(point);
-        payload.path = Some(removal.path.display().to_string());
-        payload.root = removal.root.map(|root| root.display().to_string());
-        payload.branch = removal.branch.map(str::to_owned);
+        let payload = HookPayload::worktree_remove(
+            removal.path,
+            removal.cwd,
+            removal.root.as_deref(),
+            removal.branch,
+        );
         // Without it a project's program does not run, and its handler says so.
         let bare = (self.confines)(removal.cwd);
         let confinement = bare.as_ref().ok().map(|bare| bare.confinement.clone());

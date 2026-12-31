@@ -3352,7 +3352,8 @@ async fn endpoint_secrets_are_redacted_from_session_output_spill_transcript_and_
     let saved = std::fs::read_to_string(outputs.join("bash-1.txt"))
         .expect("the spilled output was written");
     let events = serde_json::to_string(&keeps.events()).expect("events serialize");
-    let transcript = serde_json::to_string(&session.transcript).expect("transcript serialize");
+    let transcript =
+        serde_json::to_string(&session.transcript.snapshot()).expect("transcript serialize");
     log.flush();
     let logged =
         std::fs::read_to_string(home.join("logs").join("servo.log")).expect("the log was written");

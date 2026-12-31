@@ -35,15 +35,7 @@ impl AgentState {
     /// The word a listing, a report, and the log spell the state with.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Queued => "queued",
-            Self::Running => "running",
-            Self::Finished => "finished",
-            Self::Failed => "failed",
-            Self::Limited => "limited",
-            Self::Stopped => "stopped",
-            Self::Interrupted => "interrupted",
-        }
+        crate::protocol::wire_name(&self)
     }
 
     /// Whether the agent still has work to do.

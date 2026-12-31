@@ -19,12 +19,12 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
-    HookOutcome, HookPayload, HookPoint, ListFilter, Listing, ModelNames, OpenOptions, Opened,
-    PermissionMode, PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation,
-    PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget,
-    SessionControl, SessionHandle, SessionSource, SessionSurfaces, Sessions, SlashCommandEntry,
-    StartupAnswer, StartupStep, StatusContribution, Taken, ThemeAdmin, WorktreeAdmin,
-    WorktreeChoice, WorktreeRemoved,
+    HookOutcome, HookPayload, ListFilter, Listing, ModelNames, OpenOptions, Opened, PermissionMode,
+    PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
+    Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
+    SessionHandle, SessionSource, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer,
+    StartupStep, StatusContribution, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
+    WorktreeRemoved, WorktreeSource,
 };
 use servo_agent_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -1637,13 +1637,12 @@ impl Manager {
     where
         F: Future<Output = std::result::Result<(), Fail>>,
     {
-        let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
-        payload.source = Some("auto".to_owned());
-        payload.cwd = Some(deferred.source.display().to_string());
-        payload.root = deferred
-            .worktrees
-            .resolved_root()
-            .map(|root| root.display().to_string());
+        let root = deferred.worktrees.resolved_root();
+        let payload = HookPayload::worktree_create(
+            WorktreeSource::Session,
+            &deferred.source,
+            root.as_deref(),
+        );
         if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
             return Err(Unopened::Manager(Error::Invalid(format!(
                 "Automatic worktree placement was blocked: {reason}"

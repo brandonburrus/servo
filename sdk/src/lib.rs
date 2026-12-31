@@ -361,7 +361,7 @@ pub use hooks::{
     ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
     ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
     TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
-    UserMessagePatch, WarnFn,
+    UserMessagePatch, WarnFn, WorktreeSource,
 };
 #[cfg(feature = "plugin")]
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
