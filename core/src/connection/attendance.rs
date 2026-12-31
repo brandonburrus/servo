@@ -88,6 +88,7 @@ impl Register {
         Screen {
             of: self.clone(),
             in_view: true,
+            has_asked: false,
             on_lost: None,
             left: Left::Lost,
         }
@@ -118,6 +119,9 @@ impl Drop for Counted {
 pub(super) struct Screen {
     of: Register,
     in_view: bool,
+    /// Whether it has asked for anything. One that gave up before never showed the session, so
+    /// nothing was lost with it.
+    has_asked: bool,
     /// What it means when it is lost.
     on_lost: Option<OnLost>,
     /// Lost, unless it is said to have gone otherwise.
@@ -127,6 +131,10 @@ pub(super) struct Screen {
 impl Screen {
     pub(super) fn has_view(&self) -> bool {
         self.in_view
+    }
+
+    pub(super) fn asks(&mut self) {
+        self.has_asked = true;
     }
 
     /// Its owner looks at the session, or does not, and what its loss means is `on_lost`.
@@ -148,6 +156,11 @@ impl Screen {
         }
     }
 
+    /// Whether its going says anything of the session.
+    fn was_there(&self) -> bool {
+        self.has_asked || self.left != Left::Lost
+    }
+
     fn is_in_view(&mut self, in_view: bool) {
         if std::mem::replace(&mut self.in_view, in_view) != in_view {
             self.of.0.send_modify(|now| match in_view {
@@ -164,8 +177,10 @@ impl Drop for Screen {
         self.of.0.send_modify(|now| {
             now.surfaces -= 1;
             now.in_view -= usize::from(self.in_view);
-            now.left = Some(left);
-            now.left_at = Some(Instant::now());
+            if self.was_there() {
+                now.left = Some(left);
+                now.left_at = Some(Instant::now());
+            }
         });
     }
 }

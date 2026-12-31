@@ -45,9 +45,9 @@ own (`cli/src/host.rs`), and that is the one place that ships which opens a sock
   a socket that the caller made itself.
 - **A host that nobody needs ends itself through `Door::shut` only.** It decides inside the
   accept loop, with nobody taken in meanwhile, and a client is in `Attendance` from the
-  moment it is accepted (`arriving`), not from its `hello`. It is a surface from the first thing it asks
-  for after that, so one that gave up before is not taken for a lost terminal. To look at the count and then
-  close loses whoever connects in between. The listener goes before anything else does, so that a late client is
+  moment it is accepted (`arriving`), not from its `hello`. To look at the count and then
+  close loses whoever connects in between. A surface that ends before it asked for anything is not
+  a lost terminal (`Screen::was_there`): it gave up. The listener goes before anything else does, so that a late client is
   turned away at once instead of waiting in the backlog for an answer.
 - **A `ui.warn` right before the ending is why the session ended** (`Served::ended`,
   `Life::Ended`). A surface that lets go of the session gets it as an error then, so

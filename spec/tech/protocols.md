@@ -493,7 +493,7 @@ how the last one ended, and `standing`: whether the session is `finished`, `empt
 ([what counts as running](detached-sessions.md#what-counts-as-running)). `permissions` is the mode, the entries, the answers, and where each comes from. `agents` is the
 `load` (how many of the tree run and wait) and the `list` that [`/agents`](subagents.md) shows, read at most twice a second and
 after each call that changed an agent, and once more when the session has ended. `surfaces` counts the clients that greeted as a
-`surface` and have asked for something since. The texts in it that a person, a model, or a plugin wrote, such as an agent's task or a glob, are redacted as the
+`surface`. The texts in it that a person, a model, or a plugin wrote, such as an agent's task or a glob, are redacted as the
 events are, and so is every error that a call is refused with. Names, IDs, and paths are not, there or here.
 
 **A client that does not read.** Past 8 MiB waiting for it, the host reads no more events for that client, holds the

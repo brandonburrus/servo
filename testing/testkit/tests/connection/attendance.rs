@@ -60,7 +60,7 @@ impl Listening {
             Ok(Connected::Ready { client, .. }) => client,
             other => panic!("it is greeted: {other:?}"),
         };
-        // It counts as a surface once it asks for something.
+        // One that never asks for anything is not missed when it is gone.
         if client_kind == ClientKind::Surface {
             let asked = client.call(ReadModels::default()).await;
             drop(asked);
@@ -101,6 +101,7 @@ async fn only_a_persons_screen_is_counted_as_a_surface() {
     at.until(|now| now.surfaces == 2).await;
     surface.until(|state| state.surfaces == Some(2)).await;
 
+    surface.open().await;
     drop(script);
     drop(surface);
     let now = at.until(|now| now.surfaces == 1).await;
@@ -137,11 +138,11 @@ async fn a_surface_that_gives_up_right_after_its_greeting_was_never_there() {
     let at = Listening::start();
     let hello = Hello::new(ClientKind::Surface, "1.2.3");
     let given_up = Client::connect(&at.socket, hello).await.expect("greeted");
-    let now = at.until(|now| now.arriving == 1).await;
-    assert_eq!((now.surfaces, now.left), (0, None));
-    drop(given_up);
-    let now = at.until(|now| now.arriving == 0).await;
+    let now = at.until(|now| now.surfaces == 1).await;
     assert_eq!(now.left, None);
+    drop(given_up);
+    let now = at.until(|now| now.surfaces == 0).await;
+    assert_eq!((now.left, now.left_at), (None, None));
 }
 
 /// Whoever drops a session before it is joined takes leave of it.

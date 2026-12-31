@@ -554,12 +554,8 @@ struct Served {
 
 /// What a client is to the session.
 enum Role {
-    /// It has not said yet, or it said that it is a surface and has asked for nothing since:
-    /// one that gave up meanwhile never showed the session.
-    Arriving {
-        _counted: Counted,
-        shows: Option<Shows>,
-    },
+    /// It has not said yet.
+    Arriving { _counted: Counted },
     /// A person's screen.
     Surface {
         screen: Screen,
@@ -570,11 +566,6 @@ enum Role {
     Preview { _counted: Counted },
     /// A script, or a client that can only leave.
     Apart,
-}
-
-/// What a client has for a session that it is about to show.
-struct Shows {
-    env: Option<SurfaceEnv>,
 }
 
 impl Role {
@@ -588,6 +579,13 @@ impl Role {
     /// Whether [`Attendance::people`] has it.
     fn is_counted(&self) -> bool {
         matches!(self, Self::Arriving { .. } | Self::Surface { .. })
+    }
+
+    /// The client asks for something.
+    fn asks(&mut self) {
+        if let Self::Surface { screen, .. } = self {
+            screen.asks();
+        }
     }
 
     /// The client is gone, as `left`. What that means for the session is told by how a surface
@@ -635,10 +633,7 @@ impl Served {
             turnstile: Arc::default(),
             agents_turnstiles: agents::Turnstiles::default(),
             greeting: Greeting::Awaited,
-            role: Role::Arriving {
-                _counted: arriving,
-                shows: None,
-            },
+            role: Role::Arriving { _counted: arriving },
             draws_widgets: false,
             calls: FuturesUnordered::new(),
             due: VecDeque::new(),
@@ -1048,7 +1043,7 @@ impl Served {
             return Some(refused(id, NOT_GREETED, problem));
         }
         if self.greeting == Greeting::Given && method != Leave::METHOD {
-            self.shows();
+            self.role.asks();
         }
         // Before anything of it is done: a call that has begun cannot be given back.
         let most = match method {
@@ -1606,10 +1601,10 @@ impl Served {
             _ if greeting != Greeting::Given => self.role = Role::Apart,
             ClientKind::Surface => {
                 self.draws_widgets = hello.widgets;
-                if let Role::Arriving { shows, .. } = &mut self.role {
-                    let env = hello.env.clone();
-                    *shows = Some(Shows { env });
-                }
+                self.role = Role::Surface {
+                    screen: self.shared.register.shows_surface(),
+                    lends: self.lends(hello.env.clone()),
+                };
             }
             ClientKind::Preview => {
                 let _counted = self.shared.register.previews();
@@ -1642,18 +1637,6 @@ impl Served {
         }))
     }
 
-    /// Count a client that said it is a surface as one, now that it asks for something.
-    fn shows(&mut self) {
-        if let Role::Arriving { shows, .. } = &mut self.role
-            && let Some(Shows { env }) = shows.take()
-        {
-            self.role = Role::Surface {
-                screen: self.shared.register.shows_surface(),
-                lends: self.lends(env),
-            };
-        }
-    }
-
     fn lends(&self, env: Option<SurfaceEnv>) -> Option<Presence> {
         let (attached, env) = self.shared.attached.get().zip(env)?;
         Some(attached.attach(env))
@@ -1675,6 +1658,7 @@ impl Served {
             let env = present.env.filter(|_| !has_env);
             let lent = self.lends(env);
             if let Role::Surface { screen, lends } = &mut self.role {
+                screen.asks();
                 screen.says(present.in_view, present.on_lost);
                 *lends = lends.take().or(lent);
             }
