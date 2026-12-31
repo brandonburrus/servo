@@ -67,6 +67,7 @@ impl Log<'_> {
             agents,
             parent,
             steps: Vec::new(),
+            merged: HashSet::new(),
             head: None,
             turn: None,
             prompt: None,
@@ -87,7 +88,7 @@ impl Log<'_> {
         }
         reader.leave_hooks();
         reader.leave_cut();
-        let mut steps = reader.steps;
+        let mut steps = reader.into_steps();
         replaced(&mut steps, self.events);
         unsent_thinking(&mut steps);
         steps
@@ -214,7 +215,11 @@ struct Reader<'a> {
     log: &'a Log<'a>,
     agents: &'a mut Vec<InspectedAgent>,
     parent: Option<usize>,
+    /// Every step that was begun. A step keeps its place here while the log is read, so
+    /// that everything that names one by it stays right.
     steps: Vec<InspectedStep>,
+    /// The places of those whose events went to another one, which are no steps any more.
+    merged: HashSet<usize>,
     /// The message the steps come after now.
     head: Option<usize>,
     /// The message that opened the turn that runs.
@@ -315,17 +320,19 @@ impl Reader<'_> {
             EventPayload::DeveloperMessage { content, quiet, .. } => {
                 // What the model is told beside a message is a part of it, and the step
                 // keeps the words of whoever wrote that.
-                let beside = self.steps.last().is_some_and(|step| {
+                let beside = self.last().filter(|at| {
+                    let step = &self.steps[*at];
                     step.kind == StepKind::Message
                         && step
                             .events
                             .iter()
                             .any(|event| matches!(&event.payload, EventPayload::UserMessage { .. }))
                 });
-                if *quiet && beside {
-                    self.note(self.steps.len() - 1, &event);
-                } else {
-                    self.head(content, &event);
+                match beside.filter(|_| *quiet) {
+                    Some(step) => self.note(step, &event),
+                    None => {
+                        self.head(content, &event);
+                    }
                 }
             }
             EventPayload::AgentDirections { content, .. } => {
@@ -334,7 +341,8 @@ impl Reader<'_> {
             EventPayload::AgentReport { content, .. } => {
                 // The notice that agents ended comes right before what they said, and the two
                 // are one message to whoever reads them.
-                let notice = self.steps.last().is_some_and(|step| {
+                let notice = self.last().filter(|at| {
+                    let step = &self.steps[*at];
                     step.kind == StepKind::Message
                         && step.events.last().is_some_and(|event| {
                             matches!(
@@ -347,12 +355,11 @@ impl Reader<'_> {
                         })
                 });
                 match notice {
-                    true => {
-                        let step = self.steps.len() - 1;
+                    Some(step) => {
                         content.clone_into(&mut self.steps[step].text);
                         self.note(step, &event);
                     }
-                    false => {
+                    None => {
                         self.head(content, &event);
                     }
                 }
@@ -525,11 +532,10 @@ impl Reader<'_> {
             EventPayload::Warning { code, .. }
                 if code == TURN_FAILED
                     && self
-                        .steps
                         .last()
-                        .is_some_and(|step| step.kind == StepKind::End) =>
+                        .is_some_and(|at| self.steps[at].kind == StepKind::End) =>
             {
-                self.note(self.steps.len() - 1, &event);
+                self.note_to(self.last(), &event);
             }
             EventPayload::Notice {
                 kind: NoticeKind::Compaction,
@@ -547,7 +553,7 @@ impl Reader<'_> {
                 let known = call_id
                     .as_ref()
                     .and_then(|call| self.ids.get(&Named::Call(call.clone())).copied());
-                let mut step = match known {
+                let step = match known {
                     Some(step) => {
                         self.note(step, &event);
                         step
@@ -558,9 +564,6 @@ impl Reader<'_> {
                 for req_id in req_ids {
                     if let Some(asked) = self.ids.remove(&asked_as(req_id)) {
                         self.merge(asked, step);
-                        if asked < step {
-                            step -= 1;
-                        }
                     }
                 }
             }
@@ -667,7 +670,7 @@ impl Reader<'_> {
                 HookPoint::TurnStart | HookPoint::TurnEnd => {
                     self.note_to(self.turn.or(self.head), &event);
                 }
-                _ => self.note_to(self.steps.len().checked_sub(1), &event),
+                _ => self.note_to(self.last(), &event),
             },
             EventPayload::PluginEvent { kind, data, .. } if kind == NETWORK_DENIED => {
                 // Several commands can run at once, and the host says which one asked.
@@ -675,11 +678,11 @@ impl Reader<'_> {
                 let call = call.map(|id| Named::Call(CallId::from(id)));
                 let step = call.and_then(|call| self.ids.get(&call).copied());
                 let step = step.or(self.running);
-                self.note_to(step.or(self.steps.len().checked_sub(1)), &event);
+                self.note_to(step.or(self.last()), &event);
             }
             EventPayload::ThinkingDropped { .. } => {
                 // The try that was refused comes right before it, and is why.
-                let retry = self.steps.len().checked_sub(1).filter(|at| {
+                let retry = self.last().filter(|at| {
                     let last = self.steps[*at].events.last();
                     last.is_some_and(|last| matches!(last.payload, EventPayload::ModelRetry { .. }))
                 });
@@ -697,7 +700,7 @@ impl Reader<'_> {
             | EventPayload::RunStarted { .. }
             | EventPayload::RunResult { .. }
             | EventPayload::RunEnded { .. } => {
-                self.note_to(self.steps.len().checked_sub(1), &event);
+                self.note_to(self.last(), &event);
             }
             _ => {
                 self.open(StepKind::Event, "", &event);
@@ -743,7 +746,7 @@ impl Reader<'_> {
     /// Put the hooks that nothing was heard of after on the last step.
     fn leave_hooks(&mut self) {
         for (_, event) in std::mem::take(&mut self.hooks) {
-            self.note_to(self.steps.len().checked_sub(1), &event);
+            self.note_to(self.last(), &event);
         }
     }
 
@@ -757,7 +760,7 @@ impl Reader<'_> {
     /// Put the tries that nothing came of on the last step.
     fn leave_cut(&mut self) {
         for event in std::mem::take(&mut self.cut) {
-            self.note_to(self.steps.len().checked_sub(1), &event);
+            self.note_to(self.last(), &event);
         }
     }
 
@@ -773,26 +776,25 @@ impl Reader<'_> {
                     )
                 })
         };
-        let tries = match reason {
-            TurnReason::Error => self
-                .steps
-                .iter()
+        // The last of them first.
+        let tries: Vec<usize> = match reason {
+            TurnReason::Error => (0..self.steps.len())
                 .rev()
-                .take_while(|step| failed(step))
-                .count(),
-            _ => 0,
+                .filter(|at| !self.merged.contains(at))
+                .take_while(|at| failed(&self.steps[*at]))
+                .collect(),
+            _ => Vec::new(),
         };
-        let request = self.steps.last().and_then(|step| step.request);
-        let mut step = self.open(StepKind::End, "", event);
+        let request = self.last().and_then(|at| self.steps[at].request);
+        let step = self.open(StepKind::End, "", event);
         self.steps[step].under = opener.or(self.steps[step].under);
-        if tries > 0 {
+        if let Some(&first) = tries.last() {
             self.steps[step].request = request;
-            self.steps[step].at_ms = self.steps[step - tries].at_ms;
-            self.steps[step].clock = self.steps[step - tries].clock.clone();
+            self.steps[step].at_ms = self.steps[first].at_ms;
+            self.steps[step].clock = self.steps[first].clock.clone();
         }
-        for _ in 0..tries {
-            self.merge(step - 1, step);
-            step -= 1;
+        for at in tries {
+            self.merge(at, step);
         }
     }
 
@@ -854,33 +856,38 @@ impl Reader<'_> {
         }
     }
 
-    /// Give what the step at `from` has to the one at `to`, and take it out.
+    /// Give what the step at `from` has to the one at `to`. It keeps its place until the
+    /// list is done, so that no other step moves.
     ///
-    /// Only a message that waited, a request of a review, or a try at a request is taken
-    /// out, and what came meanwhile stays where it is.
+    /// Only a message that waited, a request of a review, or a try at a request is merged
+    /// so, and what came meanwhile stays where it is.
     fn merge(&mut self, from: usize, to: usize) {
-        let taken = self.steps.remove(from);
-        let shift = |at: usize| if at > from { at - 1 } else { at };
-        let to = shift(to);
-        for event in &taken.events {
-            self.note(to, event);
+        self.merged.insert(from);
+        for event in std::mem::take(&mut self.steps[from].events) {
+            self.note(to, &event);
         }
-        for step in &mut self.steps {
-            step.under = step.under.map(shift);
+    }
+
+    /// The last step that was not merged into another.
+    fn last(&self) -> Option<usize> {
+        (0..self.steps.len())
+            .rev()
+            .find(|at| !self.merged.contains(at))
+    }
+
+    /// The steps without those that were merged, with each named by its place among them.
+    fn into_steps(self) -> Vec<InspectedStep> {
+        let mut places = Vec::with_capacity(self.steps.len());
+        let mut kept = Vec::with_capacity(self.steps.len() - self.merged.len());
+        for (at, mut step) in self.steps.into_iter().enumerate() {
+            places.push(kept.len());
+            if !self.merged.contains(&at) {
+                // It is under one that came before it.
+                step.under = step.under.map(|under| places[under]);
+                kept.push(step);
+            }
         }
-        self.head = self.head.map(shift);
-        self.turn = self.turn.map(shift);
-        self.running = self.running.map(shift);
-        self.compacting = self.compacting.map(|(at, edited)| (shift(at), edited));
-        for at in self.ids.values_mut() {
-            *at = shift(*at);
-        }
-        if let Some((_, at)) = &mut self.prompt {
-            *at = shift(*at);
-        }
-        if let Some((_, at)) = &mut self.tools {
-            *at = shift(*at);
-        }
+        kept
     }
 
     /// One block of a reply, as the step it is.
