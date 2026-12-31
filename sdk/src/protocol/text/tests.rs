@@ -1,4 +1,4 @@
-use super::without_escapes;
+use super::{end_of, one_line, without_escapes};
 
 #[test]
 fn text_without_escapes_is_the_same_text() {

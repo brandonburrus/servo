@@ -234,7 +234,7 @@ fn a_login_is_not_used_where_the_session_can_write() {
     let program = root.join("helper");
     std::fs::write(&program, "").expect("written");
     let mut posture = ProcessExecutor::new("test", ExecutorInfo::new(true, "")).posture();
-    assert!(!is_writable(&program, &posture).is_some());
+    assert!(is_writable(&program, &posture).is_none());
     posture.workspace = Some(root.clone());
     assert!(is_writable(&program, &posture).is_some());
     let away = tempfile::tempdir().expect("a folder");

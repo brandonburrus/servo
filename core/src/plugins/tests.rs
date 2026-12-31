@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use serde_json::json;
-use servo_agent_sdk::PromptEnv;
+use servo_agent_sdk::{ContentPart, Message, PromptEnv};
 use servo_agent_sdk::{
     API_VERSION, Command, CommandActivity, CommandIo, CommandSpec, Error, Frontend, FrontendHost,
     FrontendServices, FrontendStart, Invocation, MIN_API_VERSION, PromptBlock, PromptContribution,

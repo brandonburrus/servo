@@ -25,11 +25,10 @@ use servo_agent_sdk::packages::Packages;
 use servo_agent_sdk::redaction::Scrub;
 pub(crate) use servo_agent_sdk::redaction::without_notices;
 use servo_agent_sdk::{
-    CommandSpec, ConfigScope, Contributions, Error, ErrorKind, HostContext, Manifest, Message,
-    ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor,
-    RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
-    RegisteredProvider, Registry, Result, SecretStore, SettingsLayer, SlashCommandOptions,
-    StreamRedaction, Warning,
+    CommandSpec, ConfigScope, Contributions, Error, ErrorKind, HostContext, Manifest, ModelDelta,
+    ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor, RegisteredCommand,
+    RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook, RegisteredProvider,
+    Registry, Result, SecretStore, SettingsLayer, SlashCommandOptions, StreamRedaction, Warning,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -1923,6 +1922,12 @@ impl RedactionPass {
         {
             *opaque = None;
         }
+    }
+
+    /// Redact one message in place, returning whether anything changed.
+    #[cfg(test)]
+    pub(crate) fn message(&self, message: &mut servo_agent_sdk::Message) -> bool {
+        self.over(|scrub| scrub.message(message))
     }
 
     pub(crate) fn request(&self, request: &mut ModelRequest) -> bool {
