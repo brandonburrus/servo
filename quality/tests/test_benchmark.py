@@ -153,9 +153,12 @@ build_timeout_sec = 300.0
 cpus = 1
 memory_mb = 2048
 storage_mb = 10240
+skills_dir = "/given/skills"
 """,
     "instruction.md": "Write yes to /work/note.txt",
-    "environment/Dockerfile": "FROM python:3.13\nWORKDIR /work\n",
+    "environment/Dockerfile": "FROM python:3.13\nWORKDIR /work\nCOPY given /given\n",
+    "environment/given/skills/notes/SKILL.md": "---\nname: notes\n"
+    "description: How the harbor wants its notes\n---\nWrite yes.\n",
     "tests/test.sh": "#!/bin/bash\n"
     'if [ "$(cat /work/note.txt)" = yes ]; then echo 1; else echo 0; fi'
     " > /logs/verifier/reward.txt\n",
@@ -167,7 +170,11 @@ def test_harbor_runs_both_agents_at_once(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setenv("STANDIN_KEY", "a-key-of-the-stand-in")
     write_files(tmp_path / "tasks/note", TASK)
 
+    told_of_skill = []
+
     def brain(request: dict) -> str | Bash:
+        if "tools" in request:
+            told_of_skill.append("How the harbor wants its notes" in json.dumps(request))
         return "Done." if texts(request, "tool") else Bash("echo yes > /work/note.txt")
 
     # The address of this machine on Docker's own network.
@@ -199,6 +206,7 @@ def test_harbor_runs_both_agents_at_once(tmp_path: Path, monkeypatch: pytest.Mon
     )
     model.close()
     assert stopped is None
+    assert told_of_skill == [True] * 4
     assert [(record["error"], record["score"]) for record in records] == [(None, 1), (None, 1)]
     for record in records:
         # The price of each token, so nothing is left out. Servo's title is in it too.

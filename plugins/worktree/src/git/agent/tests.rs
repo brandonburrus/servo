@@ -1843,7 +1843,7 @@ fn a_lock_that_is_a_link_is_not_read() {
     let path = world.open(&held);
     let checkout = Checkout::detect(&path).expect("a checkout");
     let outside = world.base.join("outside");
-    fs::write(&outside, MARK).expect("write");
+    fs::write(&outside, WORKTREE_MARK).expect("write");
     std::os::unix::fs::symlink(&outside, checkout.git_dir.join("locked")).expect("link");
     assert!(!is_marked(&path));
 }
