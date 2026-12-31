@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::helpers::program;
 use servo_agent_sdk::protocol::is_plain;
 use servo_agent_sdk::resolve_dir;
 use servo_agent_sdk::{
@@ -785,6 +786,15 @@ impl Shell {
         settings: ShellSettings,
         base: impl IntoIterator<Item = (String, String)>,
     ) -> Self {
+        // Before Servo runs anything itself for this session, which it must not take from
+        // where the session's commands can write.
+        let writable = executor.posture().writable_paths;
+        let own = [
+            Some(settings.workspace_root.clone()),
+            settings.temp_dir.clone(),
+        ];
+        program::keep_out(writable.into_iter().chain(own.into_iter().flatten()));
+
         // The session's own variables and the bash-tool marker go in with the
         // caller's extras rather than after the environment is built, so a strip
         // cannot take `$SESSION` away from a result that names a file through it

@@ -22,6 +22,7 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::packages::Packages;
+pub(crate) use servo_agent_sdk::redaction::without_notices;
 use servo_agent_sdk::{
     AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, ErrorKind,
     HostContext, Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin,
@@ -1709,25 +1710,6 @@ impl RedactionFamily {
             .unwrap_or_else(|e| e.into_inner())
             .extend(names.into_iter().map(Into::into));
     }
-}
-
-/// `text` without the line the pattern redactor adds to say how much it took
-/// out, which counts per string and so differs between a block and a run of
-/// blocks. Another redactor's notice stays, which only makes two results look
-/// different, and different results are treated as the unsafe case.
-pub(crate) fn without_notices(text: &str) -> String {
-    let mut parts = text.split("\n[redacted ");
-    let mut kept = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        match part.split_once(" secret(s)]") {
-            Some((count, rest)) if count.parse::<usize>().is_ok() => kept.push_str(rest),
-            _ => {
-                kept.push_str("\n[redacted ");
-                kept.push_str(part);
-            }
-        }
-    }
-    kept
 }
 
 /// A stream that also scrubs the values the session learns while it runs.
