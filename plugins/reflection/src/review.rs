@@ -255,6 +255,25 @@ impl Reflection {
                     let _ = writeln!(text, "\"{}\"", plain(&message));
                 }
             }
+            Some(Shown::Again {
+                rule,
+                file,
+                ran,
+                said,
+                ..
+            }) => {
+                let place = file.map_or("a memory".to_owned(), |file| plain(&file));
+                let _ = writeln!(
+                    text,
+                    "\nThis did not help, which {place} says already:\n{}\n\nWhat ran all the \
+                     same:\n{}\n\nWhat the user then said again:",
+                    plain(&rule),
+                    plain(&ran)
+                );
+                for message in said {
+                    let _ = writeln!(text, "\"{}\"", plain(&message));
+                }
+            }
             Some(Shown::Agreed { asked, said }) => {
                 let _ = writeln!(
                     text,
@@ -317,6 +336,24 @@ impl Reflection {
                 let said: Vec<String> = said.iter().map(|it| plain(it)).collect();
                 let said = fenced("text", &said.join("\n"));
                 let _ = write!(text, "\nYou asked for it by hand:\n\n{said}");
+            }
+            Some(Shown::Again {
+                rule,
+                file,
+                ran,
+                said,
+                ..
+            }) => {
+                let place = file.map_or("A memory".to_owned(), |file| plain(&file));
+                let said: Vec<String> = said.iter().map(|it| plain(it)).collect();
+                let _ = write!(
+                    text,
+                    "\n{place} says this already:\n\n{}\nThis ran all the same:\n\n{}\nYou \
+                     said:\n\n{}",
+                    fenced("text", &plain(&rule)),
+                    fenced("sh", &plain(&ran)),
+                    fenced("text", &said.join("\n"))
+                );
             }
             Some(Shown::Agreed { asked, said }) => {
                 let said: Vec<String> = said.iter().map(|it| plain(it)).collect();

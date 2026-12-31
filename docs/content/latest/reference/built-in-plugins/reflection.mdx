@@ -108,6 +108,7 @@ Some changes are never made:
 | Everybody in the project needs to know it | A line in the project's [instructions](/docs/customize/instructions/) |
 | You typed that a command must never run | A `deny` rule for it in [`permissions.commands`](/reference/configuration/sandbox-and-permissions/) of the project's `.servo.json` |
 | You typed that you want to be asked before a command runs | An `ask` rule there |
+| You had to say something again [that was written down already](#a-line-that-did-not-help), and a command went against it | An `ask` rule for that command |
 | You directed [work of several steps](#work-that-becomes-a-workflow) by hand | A [workflow](/reference/built-in-plugins/workflows/) in `.servo/workflows`, or a change to one that is there |
 | You asked for the [same helper](#a-helper-that-becomes-an-agent-definition) on two pieces of work | An [agent definition](/reference/built-in-plugins/agents/#definition-files), or a change to one that is there |
 | You corrected [something that an MCP server gave](#something-that-an-mcp-server-gave), such as a ticket | An update of it, through that server |
@@ -230,6 +231,22 @@ a suggestion that you didn't decide on isn't shown any more.
 The session is in [`/sessions`](/reference/slash-commands/sessions/), where you answer. When nobody does, nothing is sent.
 A change that was sent can't be taken back in Servo. With the `mcp` plugin off, no updates are suggested.
 
+### A line that did not help
+
+An accepted line is kept in view for 30 days. The request that looks for lessons then also gets the accepted lines that the
+instructions still have, and names one that you had to say again. A [memory](/reference/built-in-plugins/memory/) of the
+project counts too when the session had it in its list. Servo looks up two things in the session:
+
+- the words with which you said it again, which you typed
+- a command that the model ran against the line before that
+
+With such a command, Servo suggests an `ask` rule for the words the command starts with, such as `npm install`. You are asked
+before each one from then on, and the line stays. Without one, nothing is suggested. In both cases the accepted line moves to
+`Did not help` in `/reflect`, with what you typed.
+
+Only sessions that started after you accepted the line count, and only lines are watched. Servo doesn't say that a line
+helped, since a session without a correction doesn't prove it.
+
 ### What is taken out of the instructions
 
 Reflection also looks over the instruction files themselves. It does so after the sessions of a look, when the files
@@ -313,6 +330,7 @@ marked.
 | Agent definitions suggested from one session | 1 |
 | Updates of tickets suggested from one session | 3 |
 | Days that such an update is shown | 14 |
+| Days that an accepted line is watched | 30 |
 | Memories that wait for you in a project | 10. More follow when you have decided on some |
 | Suggestions shown at a time in a project | 5. More follow when you have decided on some |
 | Looks at the instructions of a project | One a week |

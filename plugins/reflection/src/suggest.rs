@@ -185,6 +185,12 @@ pub(crate) struct Suggestion {
     pub(crate) rank: u8,
     #[serde(default)]
     pub(crate) state: State,
+    /// When the owner accepted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decided: Option<i64>,
+    /// The last time that they had to say it again after that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) repeated: Option<Repeated>,
     /// Whether the owner heard that it waits.
     #[serde(default)]
     pub(crate) told: bool,
@@ -194,6 +200,15 @@ pub(crate) struct Suggestion {
     /// Why the owner does not want it, as a model noted it in a review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) note: Option<String>,
+}
+
+/// A time that an accepted change did not help.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Repeated {
+    /// When, in seconds since the epoch.
+    pub(crate) on: i64,
+    /// What the owner typed.
+    pub(crate) said: Vec<String>,
 }
 
 /// What a suggestion that does `does` is called in a list.
@@ -930,7 +945,7 @@ pub(crate) fn new(session: &str, at: usize, does: Does, from: &Shown) -> Suggest
         at: made,
         does,
         rank: match from {
-            Shown::Said(_) => 0,
+            Shown::Said(_) | Shown::Again { .. } => 0,
             Shown::Ran { .. } => 1,
             Shown::Reply(_)
             | Shown::Directed { .. }
@@ -938,6 +953,8 @@ pub(crate) fn new(session: &str, at: usize, does: Does, from: &Shown) -> Suggest
             | Shown::Agreed { .. } => 2,
         },
         state: State::Waits,
+        decided: None,
+        repeated: None,
         told: false,
         before: None,
         note: None,
@@ -954,6 +971,8 @@ pub(crate) fn of_files(at: usize, does: Does) -> Suggestion {
         does,
         rank: 3,
         state: State::Waits,
+        decided: None,
+        repeated: None,
         told: false,
         before: None,
         note: None,

@@ -294,6 +294,7 @@ impl Look {
             Of::Offer(_, offer, from) => {
                 let says = match (&offer.draft, offer.suggestion.kind()) {
                     (Some(Draft::Not(_)), _) => "has no place",
+                    _ if matches!(from, Some(Shown::Again { .. })) => "again",
                     (_, Change::Permissions) => "permission",
                     (_, Change::Workflows) => match &offer.suggestion.does {
                         Does::Workflow(Flow { old: Some(_), .. }) => "workflow",
@@ -593,6 +594,13 @@ impl Look {
         if matches!(from, Some(Shown::Reply(_))) && waits {
             parts.push(PagePart::note("Only the model said this. You did not."));
         }
+        if let Some(repeated) = &suggestion.repeated {
+            let heading = format!("You said it again on {}", day(repeated.on));
+            parts.push(PagePart::heading(heading));
+            for message in &repeated.said {
+                parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
+            }
+        }
         if let Some(note) = &suggestion.note {
             parts.push(PagePart::heading("Noted in a review"));
             parts.push(PagePart::text(self.says(note)));
@@ -680,6 +688,34 @@ impl Look {
                     "A model wrote the definition from what you typed, and from what the \
                       session's model told that agent.",
                 ));
+            }
+            Shown::Again {
+                rule,
+                file,
+                since,
+                on,
+                ran,
+                said,
+            } => {
+                parts.push(PagePart::heading("Why"));
+                let place = match (file, since) {
+                    (Some(file), Some(since)) => {
+                        format!("{file} has said this since {}", day(*since))
+                    }
+                    _ => "A memory says this".to_owned(),
+                };
+                let on = day(*on);
+                parts.push(PagePart::text(self.says(&format!(
+                    "{place}, and you had to say it again on {on}. A question stops it where a \
+                     line did not."
+                ))));
+                parts.push(PagePart::text(self.says(&format!("\"{rule}\""))));
+                parts.push(PagePart::heading("What ran"));
+                parts.push(PagePart::text(self.says(ran)));
+                parts.push(PagePart::heading("You said"));
+                for message in said {
+                    parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
+                }
             }
             Shown::Agreed { asked, said } => {
                 parts.push(PagePart::heading("The model asked"));
@@ -806,7 +842,7 @@ fn formatted(at: i64, format: &str, of_another_year: &str) -> String {
     .to_string()
 }
 
-fn day(at: i64) -> String {
+pub(crate) fn day(at: i64) -> String {
     formatted(at, "%b %-d", "%b %-d, %Y")
 }
 
@@ -819,6 +855,7 @@ enum Group {
     Reading,
     Decide,
     Accepted,
+    Again,
     Changed,
     Waits,
     Theirs,
@@ -828,10 +865,11 @@ enum Group {
 }
 
 impl Group {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Reading,
         Self::Decide,
         Self::Accepted,
+        Self::Again,
         Self::Changed,
         Self::Waits,
         Self::Theirs,
@@ -845,6 +883,7 @@ impl Group {
             Self::Reading => "Reading",
             Self::Decide => "To decide",
             Self::Accepted => "Accepted",
+            Self::Again => "Did not help",
             Self::Declined => "Declined",
             Self::Changed => "Memory it changed",
             Self::Waits => "Waits in /memory",
@@ -866,6 +905,7 @@ impl Of {
             Self::Files(..) => Group::Files,
             Self::Offer(_, offer, _) => match offer.suggestion.state {
                 State::Waits => Group::Decide,
+                State::Accepted if offer.suggestion.repeated.is_some() => Group::Again,
                 State::Accepted => Group::Accepted,
                 State::Declined => Group::Declined,
             },

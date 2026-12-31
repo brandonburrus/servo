@@ -54,6 +54,7 @@ impl PastSessions for Past {
                 let is_this = meta.id == this;
                 let model = ModelRef::new(meta.provider, meta.model);
                 PastSession::new(meta.id, meta.title, meta.updated_at)
+                    .with_started_at(Some(meta.created_at))
                     .with_model(Some(model))
                     .with_is_this(is_this)
                     .with_is_open(is_open)

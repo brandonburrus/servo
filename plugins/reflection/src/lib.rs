@@ -29,6 +29,7 @@ use crate::rounds::Rounds;
 use crate::settings::Settings;
 use crate::slash::ReflectSlash;
 
+mod again;
 mod by_hand;
 mod entries;
 mod files;

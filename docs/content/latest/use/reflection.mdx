@@ -151,6 +151,15 @@ together with Servo:
 The model can't accept or decline a suggestion. When you say why you don't want one, it can note the reason, and
 reflection takes that into account later. What is right in a ticket is yours to say, so change it with `e`. `/reflect review` does the same for the first suggestion in the list.
 
+## When a line does not help
+
+A model can overlook a line in the instructions. Say you accepted "Use pnpm, not npm" for `AGENTS.md`, and a week later the
+model runs `npm install` anyway, so you type it once more. Reflection notices that, and suggests `Ask before npm install`. Once
+you accept it, Servo stops at that command and asks you, whatever the model remembers.
+
+Reflection watches a line for 30 days after you accept it. One that you had to repeat is under `Did not help` in `/reflect`. It
+does the same for a memory that the session had in its list.
+
 ## Keep the instructions short
 
 Instructions grow, and nobody removes the line about a script that was deleted months ago. When the instruction files of a
@@ -222,6 +231,7 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 - Work that you direct by hand can become a workflow, and a helper that you keep describing an agent.
 - A ticket that you corrected can be updated through its MCP server, which asks you before anything is sent.
 - It also suggests what to remove from the project's instructions, at most once a week.
+- When a line that you accepted didn't help, it suggests to ask you before the command.
 - `r` on a suggestion lets you talk it over with Servo first.
 - `/reflect` also shows the memories it saved, and undoes them.
 - A memory that only the model speaks for, or that may weaken security, waits for you in `/memory`.
