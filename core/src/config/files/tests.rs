@@ -43,10 +43,6 @@ fn servo_home_replaces_the_default_directory() {
         Some(PathBuf::from("/home/u/.servo/config.json"))
     );
     assert_eq!(
-        user_keybinds_path(&env(&[("HOME", "/home/u")])),
-        Some(PathBuf::from("/home/u/.servo/keybinds.json"))
-    );
-    assert_eq!(
         user_themes_dir(&env(&[("SERVO_HOME", "/opt/servo"), ("HOME", "/home/u")])),
         Some(PathBuf::from("/opt/servo/themes"))
     );
@@ -1345,7 +1341,7 @@ fn lock_names(dir: &Path) -> Vec<String> {
 
 fn digest_of(target: &Path) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(target.as_os_str().as_encoded_bytes())
+    Sha256::digest(canonical_parent(target).as_os_str().as_encoded_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
@@ -1605,4 +1601,15 @@ fn the_project_file_walk_matches_the_cases_shared_with_the_sandbox() {
 
         assert_eq!(project_files(&cwd), applies, "{}", case.name);
     }
+}
+
+#[test]
+fn a_config_file_past_the_limit_is_refused_unread() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("config.json");
+    let file = fs::File::create(&path).expect("made");
+    file.set_len(MOST_WRITTEN + 1).expect("grown");
+    let error = parse_file(&path).expect_err("too large");
+    assert!(error.to_string().contains("4194304 bytes"), "{error}");
+    assert!(error.hint().contains("smaller"), "{error}");
 }

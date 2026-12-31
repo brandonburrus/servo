@@ -2591,21 +2591,29 @@ impl Sources {
         let root = ProjectRoot::resolve(&self.cwd).ok()?;
         let store = TrustStore::for_env(&self.env).ok()?;
         let known = KnownFiles::beside(&store);
+        let mut unused = None;
         if start == Start::FromKnown
             && let Some((walk, claim)) = known.claim(&root)
-            && let Some(held) = self.of_kept(&root, &walk)
         {
-            return Some(Arc::new(Held {
-                search: Some(PendingSearch::of(store, root, claim)),
-                ..held
-            }));
+            if let Some(held) = self.of_kept(&root, &walk) {
+                return Some(Arc::new(Held {
+                    search: Some(PendingSearch::of(store, root, claim)),
+                    ..held
+                }));
+            }
+            unused = Some(claim);
         }
         let started = Instant::now();
         let mut held = self.of_walk(root.clone(), &ProjectWalk::default());
         let is_slow = started.elapsed() >= SLOW_SEARCH;
         match &held.outcome {
             Ok(review) if review.is_settled() => {
-                if is_slow && start != Start::WithoutList {
+                if !is_slow {
+                    // No search follows that would end it.
+                    if let Some(claim) = unused {
+                        known.let_go(&claim);
+                    }
+                } else if start != Start::WithoutList {
                     held.search = Some(PendingSearch::anew(store, root, review.roots()));
                 }
             }

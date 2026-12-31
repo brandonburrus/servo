@@ -11,12 +11,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{GIT_STEERS, resolve_links, steers_git};
 
 use super::examine::Surroundings;
 use super::line::{Places, Word};
 use super::options::{Given, Grammar, all, leading};
 use super::tools::Tools;
+
+/// The most bytes read of a `.git` file, which holds one path.
+const MOST_POINTER: u64 = 64 * 1024;
 
 /// How long git has to say what its configuration is.
 const LIMIT: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 2 });
@@ -281,8 +285,9 @@ struct OwnFiles {
 impl OwnFiles {
     fn of(around: &Surroundings) -> Self {
         let checkout = resolve_links(&around.checkout);
-        let elsewhere = std::fs::read_to_string(checkout.join(".git"))
+        let elsewhere = files::read_text(&checkout.join(".git"), MOST_POINTER)
             .ok()
+            .flatten()
             .and_then(|text| {
                 let folder = text.strip_prefix("gitdir:")?.trim().to_owned();
                 Some(resolve_links(&checkout.join(folder)))

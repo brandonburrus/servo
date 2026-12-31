@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 
 use serde_json::Value;
 use servo_agent_sdk::{ConfigScope, PermissionMode, SiteRule};
@@ -14,14 +14,14 @@ use crate::shell::applied_timeout;
 use super::env::{Variable, describes_a_provider as env_provides};
 use super::extract::{self, Settings};
 use super::facts;
-use super::files::{self, FileStamp, KeyPath, Origins};
+use super::files::{self, KeyPath, Origins, Parsed};
 use super::{
     AppConfig, Backups, CHOSEN_BY_SERVO, Config, ConfigError, Endpoint, KeySource, Layers,
     ModelCatalog, ModelListings, ModelRoles, OwnerExtraBody, PermissionsConfig, Preset, Problems,
     ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, ReviewerModel, RuntimeSelection,
     SYSTEMONE_API, SandboxSetup, SessionConfig, Sources, StorageConfig, TuiConfig, UpdateConfig,
-    catalog_cache, env_model, from_override, model, overridden_keys, price_table, read_catalog,
-    read_layers, resolve_file_role, role_error,
+    catalog_cache, env_model, from_override, model, overridden_keys, price_table, read_layers,
+    resolve_file_role, role_error,
 };
 
 /// The provider `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe: that of the
@@ -267,27 +267,17 @@ pub(super) fn refuse_decision_model(
 /// The catalogues this process has parsed, by cache file. Parsing one costs more
 /// than the rest of a read, and every child session, reload and session switch
 /// reads again.
-static PARSED: Mutex<BTreeMap<PathBuf, (FileStamp, ModelCatalog)>> = Mutex::new(BTreeMap::new());
+static PARSED: Parsed<ModelCatalog> = Parsed::new();
 
-/// [`read_catalog`], parsing the file only when it changed since the last read.
+/// The catalog in the cache at `path`, parsing the file only when it changed since the last read.
 fn parsed_catalog(path: Option<&Path>) -> ModelCatalog {
-    // Stamped before it is read, so a refresh in between leaves a stamp that no
-    // longer matches.
-    let Some((path, stamp)) = path.and_then(|path| Some((path, FileStamp::of(path)?))) else {
-        return read_catalog(path);
+    let Some(path) = path else {
+        return ModelCatalog::default();
     };
-    let mut parsed = PARSED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((held, catalog)) = parsed.get(path)
-        && *held == stamp
-    {
-        return catalog.clone();
-    }
-    let catalog = read_catalog(Some(path));
     // An empty one is what a failed read gives, which must not stand for the file.
-    if catalog != ModelCatalog::default() {
-        parsed.insert(path.to_path_buf(), (stamp, catalog.clone()));
-    }
-    catalog
+    let read = |path: &Path| Some(ModelCatalog::parsed(path)).filter(|it| !it.is_blank());
+    let catalog = PARSED.get(path, read).unwrap_or_default();
+    catalog.with_attempt(path)
 }
 
 /// The configuration files as one read found them, merged and validated once.

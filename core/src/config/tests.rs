@@ -6776,6 +6776,26 @@ fn a_change_the_person_made_can_keep_the_project_trusted() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_trusted_project_opened_through_a_link_is_read_and_changed() {
+    let dir = trusted_project(&[(".servo.json", r#"{ "hello": { "servers": {} } }"#)]);
+    let elsewhere = tempfile::tempdir().expect("temp dir");
+    let link = elsewhere.path().join("work");
+    std::os::unix::fs::symlink(dir.path(), &link).expect("a link");
+    let mut sources = project_sources(&dir);
+    sources.cwd.clone_from(&link);
+
+    let mut held = sources.clone();
+    LoadedConfig::read_reviewed(&mut held).expect("the trusted project is read");
+
+    let value = set_to(json!({ "url": "https://a.test" }));
+    let mut edit = setting_edit(ConfigScope::Project, &["servers", "one"], value, None);
+    edit.file = Some(link.join(".servo.json"));
+    edit_plugin_setting(&sources, &edit.with_keep_trust(true)).expect("written");
+    assert!(is_trusted(&sources));
+}
+
 #[test]
 fn trust_is_not_renewed_for_what_the_person_did_not_change() {
     let dir = trusted_project(&[("repo/.servo.json", "{}")]);
