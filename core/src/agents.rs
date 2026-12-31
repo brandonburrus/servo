@@ -13,6 +13,7 @@
 
 mod hosted;
 mod mail;
+mod program;
 mod record;
 
 use std::collections::BTreeMap;
@@ -23,10 +24,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::connection::OutputPart;
 use servo_agent_sdk::{
-    AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, Assignment, BackgroundEntry,
-    ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream,
-    HistoryPage, HostedWork, OwnTurn, ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId,
-    TurnReason, Viewed, WatchFrom, Watched, read_only_mark,
+    AgentInfo, AgentOutcome, AgentProgram, AgentSent, AgentState, AskingAgent, Assignment,
+    BackgroundEntry, ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error,
+    Event, EventStream, HistoryPage, HostedWork, OwnTurn, ProgramInfo, ReportedAgent, Result,
+    SessionId, SpendCap, StopKind, TurnId, TurnReason, Viewed, WatchFrom, Watched, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -34,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 use hosted::Hosted;
 pub(crate) use hosted::host;
 pub(crate) use mail::{Directed, Doorbell, Mail, Report, directions};
+use program::{Known, Working};
 use record::{Owed, Recorded};
 
 use crate::actor::{OwnWork, Settled, Started, printed};
@@ -106,6 +108,8 @@ struct Table {
     /// The highest number given out, to an agent or to a process.
     highest: AtomicU64,
     mail: Mail,
+    /// Held while the owner is asked about a program.
+    asking: tokio::sync::Mutex<()>,
     /// What opens and closes these agents, known once there is one.
     host: OnceLock<Arc<dyn ChildHost>>,
 }
@@ -122,6 +126,8 @@ impl fmt::Debug for AgentTable {
 /// One agent.
 struct Agent {
     number: u64,
+    /// The session that started it.
+    home: SessionId,
     label: String,
     started_at_ms: u64,
     seat: Seat,
@@ -144,6 +150,10 @@ struct Cell {
     waiting: Vec<String>,
     /// Its session, while it works.
     open: Option<Arc<Open>>,
+    /// The program that it is, while that works.
+    program: Option<Arc<Working>>,
+    /// What that program said of itself, once anyone needed it.
+    known: Option<Known>,
     /// The agents it started itself, once anyone needed them.
     below: Option<AgentTable>,
     /// This process has had its session open. Until then `below` is only what its log
@@ -202,26 +212,7 @@ impl Open {
     /// the only one that works there when it is `shared`. `None` when there are none or its
     /// session is over.
     fn tell_uncommitted(&self, files: &[String], shared: bool) -> Option<TurnId> {
-        let count = match files.len() {
-            0 => return None,
-            1 => "1 file that is not committed".to_owned(),
-            many => format!("{many} files that are not committed"),
-        };
-        let rest = match shared {
-            true => {
-                "Commit what belongs to your work and discard what else you made, but leave what \
-                 is not yours: others work in this worktree too. Nobody commits for you, and what \
-                 you leave is there for who works in it next."
-            }
-            false => {
-                "Commit what belongs to your work and discard the rest: nobody does it for you. \
-                 What you leave stays in the worktree, and the session that started you is told."
-            }
-        };
-        let text = format!(
-            "You are about to end, and your worktree has {count}. {rest} Then give your whole \
-             answer again, because only your last message reaches the session that started you."
-        );
+        let text = uncommitted_words(files, shared)?;
         let hosting = &self.lineage.hosting;
         let turn = OwnTurn::new(WORKTREE, "files that are not committed", text)
             .with_outside(vec![("git-status".to_owned(), listed(files))]);
@@ -229,9 +220,35 @@ impl Open {
     }
 }
 
+/// What an agent is told about `files` that it has not committed, unless there are none.
+fn uncommitted_words(files: &[String], shared: bool) -> Option<String> {
+    let count = match files.len() {
+        0 => return None,
+        1 => "1 file that is not committed".to_owned(),
+        many => format!("{many} files that are not committed"),
+    };
+    let rest = match shared {
+        true => {
+            "Commit what belongs to your work and discard what else you made, but leave what is \
+             not yours: others work in this worktree too. Nobody commits for you, and what you \
+             leave is there for who works in it next."
+        }
+        false => {
+            "Commit what belongs to your work and discard the rest: nobody does it for you. What \
+             you leave stays in the worktree, and the session that started you is told."
+        }
+    };
+    Some(format!(
+        "You are about to end, and your worktree has {count}. {rest} Then give your whole answer \
+         again, because only your last message reaches the session that started you."
+    ))
+}
+
 /// What a message to an agent meets.
 enum Reached {
     Queued,
+    /// The program that it is has it.
+    Told,
     Open(Arc<Open>),
     /// Its session is closed or closing, and its ending is not written yet.
     Closing,
@@ -479,21 +496,29 @@ impl AgentTable {
 
     /// The agents a stored log names, as it leaves them. Nothing is written: this is
     /// for looking at a session that is not open.
-    fn stored(tree: &Tree, events: &[Event]) -> Self {
+    fn stored(tree: &Tree, home: &SessionId, events: &[Event]) -> Self {
         let table = Self::default();
         for recorded in record::recorded(events).into_values() {
-            table.insert(Sealed::new(Agent::stored(tree, recorded)));
+            table.insert(Sealed::new(Agent::stored(tree, home, recorded)));
         }
         table
     }
 }
 
 impl Agent {
-    fn new(number: u64, label: String, seat: Seat, task: String, spec: ChildSpawnSpec) -> Self {
+    fn new(
+        number: u64,
+        home: SessionId,
+        label: String,
+        seat: Seat,
+        task: String,
+        spec: ChildSpawnSpec,
+    ) -> Self {
         let (changed, _) = watch::channel(AgentState::Queued);
         seat.stands(AgentState::Queued);
         Self {
             number,
+            home,
             label,
             started_at_ms: now_ms(),
             seat,
@@ -506,6 +531,8 @@ impl Agent {
                 model: None,
                 waiting: Vec::new(),
                 open: None,
+                program: None,
+                known: None,
                 below: None,
                 opened: false,
                 assignment: None,
@@ -524,12 +551,13 @@ impl Agent {
         }
     }
 
-    fn stored(tree: &Tree, recorded: Recorded) -> Self {
+    fn stored(tree: &Tree, home: &SessionId, recorded: Recorded) -> Self {
         let state = recorded.state.unwrap_or(AgentState::Interrupted);
         let retired = recorded.unmade();
         let (changed, _) = watch::channel(state);
         Self {
             number: recorded.number,
+            home: home.clone(),
             label: recorded.label,
             started_at_ms: recorded.started_at_ms,
             seat: tree.seat(),
@@ -542,6 +570,8 @@ impl Agent {
                 model: None,
                 waiting: Vec::new(),
                 open: None,
+                program: None,
+                known: None,
                 below: None,
                 opened: false,
                 assignment: None,
@@ -568,7 +598,8 @@ impl Agent {
             None if lineage.hosting.depth() == 0 => self.number.to_string(),
             None => return None,
         };
-        Some(AskingAgent::new(id, name(&self.label)))
+        let program = self.cell().spec.program.as_ref().map(|it| it.name);
+        Some(AskingAgent::new(id, name(&self.label)).with_program(program))
     }
 
     fn cell(&self) -> MutexGuard<'_, Cell> {
@@ -593,7 +624,10 @@ impl Agent {
                 Reached::Queued
             }
             (AgentState::Running, Some(open)) => Reached::Open(Arc::clone(open)),
-            (AgentState::Running, None) => Reached::Closing,
+            (AgentState::Running, None) => match &cell.program {
+                Some(program) if program.told.send(message.to_owned()).is_ok() => Reached::Told,
+                _ => Reached::Closing,
+            },
             _ => Reached::Ended,
         }
     }
@@ -612,6 +646,21 @@ impl Agent {
         let mut changed = self.changed.subscribe();
         // The sender is this agent, so the channel cannot close while it waits.
         let _ = changed.wait_for(|state| !state.is_live()).await;
+    }
+
+    /// What the program that it is said of itself, when it is one.
+    async fn known(&self, host: &Arc<dyn ChildHost>) -> Option<Known> {
+        {
+            let cell = self.cell();
+            cell.spec.program.as_ref()?;
+            if let Some(known) = &cell.known {
+                return Some(known.clone());
+            }
+        }
+        // What cannot be read is tried again the next time.
+        let events = program::events(host, &self.home, self.number).await.ok()?;
+        let known = Known::of(&events);
+        Some(self.cell().known.get_or_insert(known).clone())
     }
 
     /// What it left behind, with `info` as it stands.
@@ -640,7 +689,7 @@ impl Agent {
             return AgentTable::default();
         };
         count(tree, host, &session, &events);
-        let below = AgentTable::stored(tree, &events);
+        let below = AgentTable::stored(tree, &session, &events);
         self.cell().below.get_or_insert(below).clone()
     }
 
@@ -654,7 +703,8 @@ impl Agent {
         // Its own log, and those below it, are read once if this process has not
         // seen it work: what it used is counted from there.
         self.below(host, tree).await;
-        let (info, open) = {
+        let known = self.known(host).await;
+        let (info, fanout) = {
             let cell = self.cell();
             let info = AgentInfo::new(id, self.label.clone(), cell.task.clone(), cell.state)
                 .with_reason(cell.reason.clone())
@@ -679,7 +729,12 @@ impl Agent {
                         .as_ref()
                         .map(|worktree| worktree.branch.clone()),
                 );
-            (info, cell.open.clone())
+            let program = cell.spec.program.as_ref().map(|program| {
+                let known = known.unwrap_or_default();
+                ProgramInfo::new(program.clone(), known.session)
+                    .with_tokens(known.input, known.output)
+            });
+            (info.with_program(program), cell.fanout())
         };
         if let Some(session) = &info.session_id {
             // One that cannot be read leaves the figures low, which is all a listing
@@ -687,7 +742,16 @@ impl Agent {
             let _ = count_unread(tree, session).await;
         }
         let used = used_by(tree, info.session_id.as_ref());
-        with_use(info, used).with_activity(open.and_then(|open| open.fanout.activity()))
+        with_use(info, used).with_activity(fanout.and_then(|fanout| fanout.activity()))
+    }
+}
+
+impl Cell {
+    /// What shows the work, while there is any.
+    fn fanout(&self) -> Option<Arc<Fanout>> {
+        let session = self.open.as_ref().map(|open| &open.fanout);
+        let program = self.program.as_ref().map(|program| &program.fanout);
+        session.or(program).cloned()
     }
 }
 
@@ -741,23 +805,34 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
         tree: place.tree.clone(),
         ..Place::default()
     };
+    let program = match spec.program {
+        Some(name) => {
+            let mut worktree = spec.worktree;
+            let request = lineage.request(&lent, &spec, depth, in_tree.clone());
+            let program = program::admit(lineage, &request, name, &mut worktree).await?;
+            spec.worktree = worktree;
+            Some(program)
+        }
+        None => None,
+    };
     let setup = lineage
         .host
         .prepare_agent(&lineage.request(&lent, &spec, depth, in_tree))
         .await?;
 
     let number = number_for(lineage).await?;
+    let unnamed = spec.program.map_or(DEFAULT_LABEL, AgentProgram::as_str);
     let label = spec.label.clone().unwrap_or_else(|| {
-        spec.definition.as_ref().map_or_else(
-            || DEFAULT_LABEL.to_owned(),
-            |definition| definition.name.clone(),
-        )
+        spec.definition
+            .as_ref()
+            .map_or_else(|| unnamed.to_owned(), |definition| definition.name.clone())
     });
     let label = lent.redaction.redact_text(&label);
     let mut recorded = spec_json(&spec, None, &lent.redaction);
     recorded.worktree = setup.worktree.clone();
     recorded.unenforced = setup.unenforced;
     recorded.max_running = max_running;
+    recorded.program = program;
     lineage.emitter.commit(CommittedPayload::AgentQueued {
         id: number.to_string(),
         label: label.clone(),
@@ -772,6 +847,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     let _ = place.agents.0.host.set(Arc::clone(&lineage.host));
     let agent = Sealed::new(Agent::new(
         number,
+        hosting.id().clone(),
         label,
         place.tree.seat(),
         spec.task.clone(),
@@ -895,6 +971,11 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
                     .await
                     .unwrap_or_default()
             }
+            None if stored.spec.program.is_some() && (cut_off || !stored.owed.is_empty()) => {
+                program::events(&lineage.host, lineage.hosting.id(), number)
+                    .await
+                    .unwrap_or_default()
+            }
             _ => Vec::new(),
         };
         if cut_off {
@@ -920,7 +1001,7 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
             }
         }
         let owed = std::mem::take(&mut stored.owed);
-        let agent = Sealed::new(Agent::stored(&place.tree, stored));
+        let agent = Sealed::new(Agent::stored(&place.tree, lineage.hosting.id(), stored));
         place.agents.insert(agent.clone());
         if owed.is_empty() {
             continue;
@@ -1006,6 +1087,15 @@ async fn work(lineage: &Lineage, agent: &Sealed<Agent>) -> Ending {
         biased;
         () = stop.cancelled() => return stopped(agent),
         () = agent.seat.take(Turnstile::Starting) => {}
+    }
+    let is_program = agent.cell().spec.program.is_some();
+    if is_program {
+        let ending = program::work(lineage, agent, &stop).await;
+        if lineage.children.is_stopping() && ending.state == AgentState::Failed {
+            agent.ask_to_stop(Stop::Exiting);
+            return stopped(agent);
+        }
+        return ending;
     }
     let open = match open(lineage, agent).await {
         Ok(open) => open,
@@ -1331,6 +1421,7 @@ async fn finish(lineage: &Lineage, agent: &Sealed<Agent>, ending: Ending) {
     let (spec, session, stopped, assignment) = {
         let mut cell = agent.cell();
         cell.open = None;
+        cell.program = None;
         (
             cell.spec.clone(),
             cell.session.clone(),
@@ -1577,6 +1668,12 @@ pub(crate) async fn find(lineage: &Lineage, id: &str) -> Option<AgentHandle> {
     None
 }
 
+/// `events` of an agent that is not at work, to read as those of one that is.
+fn unwatched(events: Vec<Event>) -> Arc<Fanout> {
+    let nobody = || Arc::new(DiscardEvents);
+    Fanout::new(nobody(), nobody(), 1, events)
+}
+
 /// One agent, as `by` can reach it.
 pub(crate) struct AgentHandle {
     /// The session that started it, when that one is open.
@@ -1593,8 +1690,8 @@ pub(crate) struct AgentHandle {
 }
 
 impl AgentHandle {
-    fn open(&self) -> Result<Arc<Open>> {
-        self.agent.cell().open.clone().ok_or_else(|| {
+    fn fanout(&self) -> Result<Arc<Fanout>> {
+        self.agent.cell().fanout().ok_or_else(|| {
             Error::Invalid(format!(
                 "agent {} is not at work: it can be watched once it is listed as running",
                 self.id
@@ -1653,6 +1750,12 @@ impl AgentHandle {
             let cell = agent.cell();
             (cell.spec.clone(), cell.session.clone())
         };
+        let mut had_task = session.is_some();
+        if spec.program.is_some() {
+            spec.program = Some(program::admit_again(parent, agent).await?);
+            let known = agent.known(&self.host).await;
+            had_task = known.is_some_and(|known| known.session.is_some());
+        }
         if let Some(session) = &session {
             count_limited(&self.tree, session).await.map_err(|error| {
                 Error::Invalid(format!(
@@ -1679,7 +1782,7 @@ impl AgentHandle {
             std::mem::replace(&mut cell.state, AgentState::Queued)
         };
         // One that never got a session still has its first task to do.
-        let task = if session.is_some() {
+        let task = if had_task {
             message.to_owned()
         } else {
             format!("{}\n\n{message}", agent.cell().task)
@@ -1741,6 +1844,10 @@ impl ChildHandle for AgentHandle {
                     self.heard(asked);
                     break AgentSent::Queued;
                 }
+                Reached::Told => {
+                    self.heard(asked);
+                    break AgentSent::Delivered;
+                }
                 Reached::Open(open) if open.started.tell(message, Vec::new()).await? => {
                     self.heard(asked);
                     break AgentSent::Delivered;
@@ -1789,45 +1896,54 @@ impl ChildHandle for AgentHandle {
     }
 
     async fn events(&self) -> Result<Vec<Event>> {
-        let (open, session) = {
+        if let Ok(fanout) = self.fanout() {
+            return Ok(fanout.committed());
+        }
+        let (session, is_program) = {
             let cell = self.agent.cell();
-            (cell.open.clone(), cell.session.clone())
+            (cell.session.clone(), cell.spec.program.is_some())
         };
-        match (open, session) {
-            (Some(open), _) => Ok(open.fanout.committed()),
-            (None, Some(session)) => stored_events(&self.host, &session).await,
-            (None, None) => Ok(Vec::new()),
+        match session {
+            Some(session) => stored_events(&self.host, &session).await,
+            None if is_program => {
+                program::events(&self.host, &self.agent.home, self.agent.number).await
+            }
+            None => Ok(Vec::new()),
         }
     }
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        Ok(self.open()?.fanout.subscribe(since))
+        Ok(self.fanout()?.subscribe(since))
     }
 
     async fn watch(&self, from: WatchFrom) -> Result<Watched> {
-        self.open()?.fanout.watch(from)
+        self.fanout()?.watch(from)
     }
 
     async fn history(&self, before: u64, limit: usize) -> Result<HistoryPage> {
-        if let Ok(open) = self.open() {
-            return Ok(open.fanout.history(before, limit));
+        if let Ok(fanout) = self.fanout() {
+            return Ok(fanout.history(before, limit));
         }
-        let stored = self.events().await?;
-        let nobody = || Arc::new(DiscardEvents);
-        Ok(Fanout::new(nobody(), nobody(), 1, stored).history(before, limit))
+        Ok(unwatched(self.events().await?).history(before, limit))
     }
 
     async fn view(&self, limit: usize) -> Result<Viewed> {
-        let (open, session) = {
+        let (fanout, session, is_program) = {
             let cell = self.agent.cell();
-            (cell.open.clone(), cell.session.clone())
+            let is_program = cell.spec.program.is_some();
+            (cell.fanout(), cell.session.clone(), is_program)
+        };
+        let stored = match (&fanout, is_program) {
+            (None, true) => Some(self.events().await?).filter(|events| !events.is_empty()),
+            _ => None,
         };
         let host = Arc::clone(&self.host);
         let id = self.id.clone();
-        let read = move || match (open, session) {
-            (Some(open), _) => Ok(open.fanout.view(limit)),
-            (None, Some(session)) => Ok(host.conversation(&session)?.viewed(limit)),
-            (None, None) => Err(Error::Invalid(format!(
+        let read = move || match (fanout, stored, session) {
+            (Some(fanout), ..) => Ok(fanout.view(limit)),
+            (None, Some(stored), _) => Ok(unwatched(stored).view(limit)),
+            (None, None, Some(session)) => Ok(host.conversation(&session)?.viewed(limit)),
+            (None, None, None) => Err(Error::Invalid(format!(
                 "agent {id} has not started: its conversation can be read once it is listed as \
                  running"
             ))),

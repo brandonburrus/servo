@@ -80,3 +80,12 @@ fn long_instructions_are_cut_at_a_line() {
     assert!(kept.len() < TEXT_MAX + 64);
     assert!(kept.ends_with("ééééééé\n\nThe rest is in the file."));
 }
+
+#[test]
+fn a_program_says_that_the_user_is_asked_first() {
+    let section = section(&crate::testing::with_programs(None)).unwrap();
+    let codex = section.entries.last().unwrap();
+    assert_eq!(codex.name, "codex");
+    assert_eq!(codex.insert, "/agents start --agent codex ");
+    assert!(codex.facts[0].1.contains("asked"), "{codex:?}");
+}

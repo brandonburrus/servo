@@ -100,8 +100,8 @@ pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use changes::ChangeSources;
 pub use child::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, ChildSession, Children, CurrentSession,
-    Hosting, LinePlace, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext,
-    TopSession, commands_from, granted_from, taken,
+    Hosting, LinePlace, ModelSelector, OpenedAgent, Place, ProgramFound, ProgramOpen,
+    ReasoningSelector, SharedContext, TopSession, commands_from, granted_from, taken,
 };
 pub use clock::rfc3339_millis;
 pub use config::{
@@ -146,6 +146,7 @@ pub use exec::{LocalExecutor, Offline};
 pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use fork::ForkRefusal;
+pub use grants::ProgramGrants;
 pub use hash::sha256_hex;
 pub use hooks::{
     DEFAULT_HOOK_TIMEOUT, HandlerFault, HandlersRun, HookChain, HookFaults, Verdict, run_handlers,

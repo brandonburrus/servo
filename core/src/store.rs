@@ -63,6 +63,7 @@ pub(crate) use servo_agent_sdk::{
     DELETED_DIR, ENDED_FILE, SEEN_FILE, TURN_LOCK_FILE, UNSAVED_FILE,
 };
 
+mod beside;
 mod blobs;
 mod catalog;
 mod chats;
@@ -80,6 +81,7 @@ mod sidecars;
 mod standing;
 mod unsaved;
 
+pub(crate) use beside::BesideLog;
 pub(crate) use blobs::read_blob_in;
 use blobs::{blob_matches, blob_name, blob_path_in};
 pub use chats::{NewChat, chats_folder, copy_files, is_chat, is_in_chats};

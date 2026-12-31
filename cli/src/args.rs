@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use lexopt::prelude::*;
 use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride, check_outside_name, chosen_title};
+use servo_agent_plugin_agents::MARKER as PROGRAM_AGENT_ENV;
 use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_plugin_workflows::Ask;
@@ -239,9 +240,12 @@ pub(crate) enum Access {
 }
 
 impl Access {
-    /// Read the marker the bash tool set, if any.
+    /// Read the marker the bash tool set, if any, or that of an agent that is another program,
+    /// whose commands are a model's too.
     pub(crate) fn from_env() -> Self {
-        Self::from_marker(std::env::var_os(BASH_ENV).as_deref())
+        let marker = std::env::var_os(BASH_ENV);
+        let marker = marker.or_else(|| std::env::var_os(PROGRAM_AGENT_ENV));
+        Self::from_marker(marker.as_deref())
     }
 
     /// The environment answer, kept separate so tests do not mutate the process.
@@ -310,6 +314,13 @@ impl Access {
     ) -> Option<Fail> {
         if self != Self::AgentBash || !matches!(command, Command::Run(_)) {
             return None;
+        }
+        if get(PROGRAM_AGENT_ENV).is_some() {
+            // It would have none of the rules of the session that the agent works for.
+            return Some(Fail::new(
+                "servo run is not available to an agent of Servo that is another program",
+                "do the work without it",
+            ));
         }
         const DENIED: [&str; 8] = [
             "SERVO_BASE_URL",

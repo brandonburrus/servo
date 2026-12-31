@@ -2,10 +2,12 @@
 //! and how they, a definition, and the settings become one setup.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_agent_sdk::{
-    AgentDefinition, AgentLoad, ChildHandle, ChildSpec, CommandFilter, Error, PluginConfig,
-    ReasoningEffort, Result, SessionOps, SpendLimits, StepAgent,
+    AgentDefinition, AgentLoad, AgentProgram, ChildHandle, ChildSpec, CommandFilter, Error,
+    FoundProgram, FoundPrograms, PluginConfig, ReasoningEffort, Result, SessionOps, SpendLimits,
+    StepAgent,
 };
 
 use crate::catalog::{Catalog, discover, in_folder};
@@ -113,17 +115,50 @@ fn label(name: String) -> Result<String, String> {
 
 /// What a session can start agents from: its settings, and the definitions found
 /// when its plugins were loaded.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct Agents {
     pub(crate) settings: Settings,
     pub(crate) catalog: Catalog,
+    /// The other programs that can be agents here. A definition of the same name stands
+    /// before one.
+    pub(crate) programs: Vec<FoundProgram>,
+    /// Whether this session has started one of those.
+    pub(crate) started_program: AtomicBool,
 }
 
 impl Agents {
     pub(crate) fn load(config: &PluginConfig) -> Result<Self> {
         let settings = Settings::read(config)?;
         let catalog = discover(&settings.dirs);
-        Ok(Self { settings, catalog })
+        let found = config.host().extension::<FoundPrograms>();
+        let found = found.map(|found| found.0.as_slice()).unwrap_or_default();
+        let programs = found.iter().filter(|it| {
+            settings.program(it.name, it.path.clone()).is_ok()
+                && catalog.find(it.name.as_str()).is_none()
+        });
+        Ok(Self {
+            programs: programs.cloned().collect(),
+            settings,
+            catalog,
+            started_program: AtomicBool::new(false),
+        })
+    }
+
+    /// The program called `name`, when it can be an agent here.
+    pub(crate) fn program(&self, name: &str) -> Option<&FoundProgram> {
+        self.programs.iter().find(|it| it.name.as_str() == name)
+    }
+
+    /// Whether an agent can be started by `name`.
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.catalog.find(name).is_some() || self.program(name).is_some()
+    }
+
+    /// Whether this session can have an agent that is another program: the owner let one work
+    /// in this project before, or has just done so.
+    pub(crate) fn may_have_program(&self) -> bool {
+        self.programs.iter().any(|it| it.allowed.is_some())
+            || self.started_program.load(Ordering::Relaxed)
     }
 
     /// The setup the definition `name` gives a session, with no task. `model` is used
@@ -154,6 +189,18 @@ impl Agents {
     }
 
     fn unknown(&self, name: &str) -> String {
+        if let Some(program) = AgentProgram::named(name) {
+            // Why it is not one of those that can start.
+            let found = self.settings.program(program, None);
+            return match found {
+                Err(error) if self.program(name).is_none() => error.message().to_owned(),
+                _ => format!(
+                    "{} is another program, so it can only be an agent that a session starts with \
+                     agent start",
+                    program.title()
+                ),
+            };
+        }
         if let Some(ignored) = self.catalog.ignored(name) {
             return format!(
                 "{} is not an agent definition: {}",
@@ -166,6 +213,7 @@ impl Agents {
             .definitions
             .iter()
             .map(|definition| definition.name.as_str())
+            .chain(self.programs.iter().map(|it| it.name.as_str()))
             .collect();
         if known.is_empty() {
             format!("no agent definition is called {name}, and there are no others")
@@ -217,6 +265,21 @@ impl Agents {
                 session.depth(),
                 settings.max_depth
             )));
+        }
+        let program = options.agent.as_deref().and_then(|name| self.program(name));
+        if let Some(program) = program {
+            // What these ask for that a program cannot do is core's to refuse.
+            let mut spec = ChildSpec::new(task).with_program(Some(program.name));
+            spec.label = options.name;
+            spec.model = options.model;
+            spec.effort = options.effort;
+            spec.fork = options.fork;
+            spec.worktree = options.worktree;
+            spec.read_only = options.read_only;
+            spec.limits = options.limits;
+            spec.max_depth = settings.max_depth;
+            spec.max_running = Some(settings.max_running);
+            return Ok(spec);
         }
         let mut spec = match &options.agent {
             Some(name) => self.defined(name, options.model)?,
@@ -316,7 +379,27 @@ impl Agents {
         task: String,
     ) -> Result<Arc<dyn ChildHandle>> {
         let spec = self.spec(session, options, task)?;
-        session.start_child(spec).await
+        let is_program = spec.program.is_some();
+        let agent = session.start_child(spec).await?;
+        if is_program {
+            self.started_program.store(true, Ordering::Relaxed);
+        }
+        Ok(agent)
+    }
+
+    /// What `agent` was started with, for whoever started it.
+    pub(crate) async fn start_notes(&self, agent: &dyn ChildHandle) -> Vec<String> {
+        let mut notes = agent.start_notes();
+        let limits = self.settings.limits;
+        if limits != SpendLimits::default()
+            && let Some(program) = agent.info().await.program
+        {
+            notes.push(format!(
+                "agents.limits does not hold {}, whose limits are its own",
+                program.program.name.title()
+            ));
+        }
+        notes
     }
 
     /// What one more agent adds, once there are more than `agents.caution_at`. An

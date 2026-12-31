@@ -364,7 +364,9 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         }
     }
     let packages = installed_packages(sources, &host);
+    let programs = crate::program::found(sources.env.get("PATH"), &host);
     host.with_extension(packages)
+        .with_extension(programs)
         .with_extension(sources.given_servers.clone())
         .with_extension(sources.browser.clone())
 }

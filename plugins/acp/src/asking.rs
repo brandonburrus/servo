@@ -136,12 +136,18 @@ pub(crate) fn permission(asked: &PermissionBlock) -> Choosing {
         }
     }
     choices.push(no());
+    let begins = asked.items.iter().find_map(|item| match &item.cause {
+        PermissionCause::Start { question, .. } => Some(plain(question)),
+        _ => None,
+    });
     Choosing {
-        title: match asked.rerun {
-            true => "Run this command again?",
-            false => "Run this command?",
-        }
-        .to_owned(),
+        title: begins.unwrap_or_else(|| {
+            let title = match asked.rerun {
+                true => "Run this command again?",
+                false => "Run this command?",
+            };
+            title.to_owned()
+        }),
         text: text.join("\n\n"),
         choices,
     }
@@ -247,6 +253,10 @@ fn because(cause: &PermissionCause) -> String {
                 plain(reason)
             )
         }
+        PermissionCause::Start { about, .. } => match about.first() {
+            Some(first) => plain(first),
+            None => "you are asked each time".to_owned(),
+        },
         _ => "asked by a permission rule".to_owned(),
     }
 }

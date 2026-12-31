@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::assignment::Assignment;
-use crate::protocol::{AgentState, Event, SessionId, SpendLimits};
+use crate::protocol::{AgentState, Event, ProgramInfo, SessionId, SpendLimits};
 use crate::session::{EventStream, HistoryPage, Viewed, WatchFrom, Watched};
 use crate::{ReasoningEffort, Result};
 
@@ -105,6 +105,9 @@ pub struct AgentInfo {
     /// The branch its worktree is on, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The program that it is, in place of a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<ProgramInfo>,
 }
 
 impl AgentInfo {
@@ -137,6 +140,7 @@ impl AgentInfo {
             read_only: false,
             enforced: true,
             branch: None,
+            program: None,
         }
     }
 
@@ -157,6 +161,7 @@ impl AgentInfo {
         with_read_only => read_only: bool,
         with_enforced => enforced: bool,
         with_branch => branch: Option<String>,
+        with_program => program: Option<ProgramInfo>,
     );
 }
 

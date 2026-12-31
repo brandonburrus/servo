@@ -368,13 +368,16 @@ impl Drop for Hosts {
 /// binary of this one, so it lives under `target/<profile>/examples`.
 pub const MCP_FIXTURE: &str = "mcp_fixture";
 
+/// What stands in for Claude Code and Codex.
+pub const STAND_IN: &str = "program-stand-in";
+
 /// The binary under test.
 ///
 /// Cargo points `CARGO_BIN_EXE_*` only at a crate's own binaries, so the shared
 /// `cargo nextest run` (which builds the workspace) is what puts this here.
 /// `SERVO_BIN` overrides the plain binary, `SERVO_FIXTURE_BIN` the fixture
-/// build, and `SERVO_MCP_FIXTURE_BIN` the MCP fixture server. All three are for
-/// a run that only built one package.
+/// build, `SERVO_MCP_FIXTURE_BIN` the MCP fixture server, and `SERVO_STAND_IN_BIN` what
+/// stands in for the programs. All four are for a run that only built one package.
 pub fn binary(name: &str) -> PathBuf {
     let (override_var, directory, build) = match name {
         "servo" => (
@@ -386,6 +389,11 @@ pub fn binary(name: &str) -> PathBuf {
             "SERVO_MCP_FIXTURE_BIN",
             "debug/examples",
             "cargo build -p servo-agent-plugin-mcp --example mcp_fixture",
+        ),
+        STAND_IN => (
+            "SERVO_STAND_IN_BIN",
+            "debug",
+            "cargo build -p servo-agent-e2e --bin program-stand-in",
         ),
         _ => (
             "SERVO_FIXTURE_BIN",

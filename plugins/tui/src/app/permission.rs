@@ -188,7 +188,17 @@ impl Ask {
             .and_then(|agent| agent.dir.as_deref())
             .map(|dir| shorten(Path::new(dir)));
         self.agent = agent;
+        if self.is_of_a_program() {
+            // It is the program's own question, which takes nothing that lasts.
+            self.answers = vec![PermissionDecision::Once, PermissionDecision::Deny];
+        }
         self
+    }
+
+    /// Whether another program asks, about something that Servo does not run.
+    pub(crate) fn is_of_a_program(&self) -> bool {
+        let agent = self.agent.as_ref();
+        agent.is_some_and(|agent| agent.program.is_some())
     }
 
     /// The same question, about a line that runs in `shell`.
@@ -391,6 +401,12 @@ impl Ask {
                     Some(PermissionAnswer::Always(patterns))
                 }
                 PermissionDecision::Always => self.settle_on(Stage::Allowing, workspace),
+                // Its answer says that it takes a reason.
+                _ if self.is_of_a_program() && self.reason.text().trim().is_empty() => {
+                    self.stage = Stage::Reasoning;
+                    self.standing = Standing::default();
+                    None
+                }
                 _ => Some(self.refusal()),
             },
         }

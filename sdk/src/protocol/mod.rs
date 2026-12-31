@@ -34,6 +34,7 @@ mod named;
 mod permission;
 mod pick;
 mod plugin_host;
+mod program;
 mod prompt;
 mod question;
 mod queue;
@@ -101,6 +102,7 @@ pub use plugin_host::{
     METHOD_UI_PICK, METHOD_UI_SUBMIT, METHOD_UI_WARN, PickParams, PickResult, SessionContextParams,
     SubmitParams, WarnParams,
 };
+pub use program::{AgentProgram, ProgramInfo, ProgramVersion};
 pub use prompt::PromptEnv;
 pub use question::{
     Asked, QuestionId, QuestionLine, QuestionLook, QuestionOutcome, QuestionPage, QuestionRecord,

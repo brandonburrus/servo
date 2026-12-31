@@ -125,6 +125,9 @@ pub struct ChildSpec {
     /// spends counts toward the limits of that job too.
     #[serde(skip)]
     pub job: Option<String>,
+    /// The program that does the task, in place of a session.
+    #[serde(default)]
+    pub program: Option<crate::protocol::AgentProgram>,
 }
 
 /// A worktree that a plugin asked for.
@@ -201,6 +204,7 @@ impl ChildSpec {
             assignment: None,
             step: None,
             job: None,
+            program: None,
         }
     }
 
@@ -220,6 +224,7 @@ impl ChildSpec {
         with_assignment => assignment: Option<Assignment>,
         with_step => step: Option<String>,
         with_job => job: Option<String>,
+        with_program => program: Option<crate::protocol::AgentProgram>,
     );
 
     /// Run the child on a system prompt of its own.

@@ -39,6 +39,7 @@ mod packages;
 mod permissions_cmd;
 mod plan;
 mod plugins;
+mod program;
 mod projects;
 mod provider_cmd;
 mod providers;
@@ -179,6 +180,9 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         return as_command(&name, &argv);
     }
     let raw_args: Vec<std::ffi::OsString> = args.collect();
+    if raw_args.first().is_some_and(|first| first == program::SIDE) {
+        return program::join(raw_args.get(1).cloned());
+    }
     let access = Access::from_env();
     // Refuse a denied verb path from the raw command line, before parsing can
     // answer with help or usage that names hidden sub-commands.

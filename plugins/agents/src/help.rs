@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::{HelpEntry, HelpSection, SpendLimits};
+use servo_agent_sdk::{FoundProgram, HelpEntry, HelpSection, ProgramPlace, SpendLimits};
 
 use crate::definition::Definition;
-use crate::render::usd;
+use crate::render::{program_description, usd};
 use crate::start::Agents;
 
 /// The most of the instructions that is shown, in bytes. A file can be a megabyte, and
@@ -24,6 +24,7 @@ pub(crate) fn section(agents: &Agents) -> Option<HelpSection> {
     }
     let definitions = agents.catalog.definitions.iter();
     let entries = definitions.map(|definition| entry(agents, definition));
+    let entries = entries.chain(agents.programs.iter().map(program));
     Some(
         HelpSection::new("Agents", ABOUT)
             .with_empty(EMPTY)
@@ -64,6 +65,22 @@ fn entry(agents: &Agents, definition: &Definition) -> HelpEntry {
     entry
         .with_fact("File", place(agents, &definition.path))
         .with_text(cut(definition.instructions.as_deref().unwrap_or_default()))
+        .with_insert(format!("/agents start --agent {name} "))
+}
+
+fn program(program: &FoundProgram) -> HelpEntry {
+    let name = program.name.as_str();
+    let place = match program.allowed {
+        Some(ProgramPlace::Worktree) => "works in a worktree of its own",
+        Some(_) => "works in your folder",
+        None => "you are asked before its first use in a project",
+    };
+    HelpEntry::new(name, program_description(program.name))
+        .with_fact("Access", place)
+        .with_fact(
+            "Commands",
+            "its own settings decide, and Servo's sandbox does not cover it",
+        )
         .with_insert(format!("/agents start --agent {name} "))
 }
 

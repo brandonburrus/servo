@@ -3,10 +3,7 @@ use crate::definition::Definition;
 use crate::testing::definition;
 
 fn index(definitions: Vec<Definition>) -> Option<DefinitionIndex> {
-    DefinitionIndex::new(&Catalog {
-        definitions,
-        ..Catalog::default()
-    })
+    DefinitionIndex::new(&crate::testing::agents(serde_json::json!({}), definitions))
 }
 
 fn env() -> PromptEnv {
@@ -54,4 +51,25 @@ fn a_description_is_cut_after_sixty_words() {
     assert_eq!(brief(&words(60)), words(60));
     assert_eq!(brief(&words(61)), format!("{}...", words(60)));
     assert_eq!(brief("one"), "one");
+}
+
+/// The user names the others, or the model does not hear of them.
+#[tokio::test]
+async fn a_program_is_listed_only_where_the_user_let_it_work() {
+    use crate::testing::with_programs;
+    let text = async |allowed| {
+        let index = DefinitionIndex::new(&with_programs(allowed)).unwrap();
+        index.render(&env()).await.unwrap().text
+    };
+    let unasked = text(None).await;
+    assert!(unasked.contains("- reviewer:"), "{unasked}");
+    assert!(!unasked.contains("codex"), "{unasked}");
+    let folder = text(Some(ProgramPlace::Folder)).await;
+    assert!(
+        folder.contains("- codex: Codex, another coding agent"),
+        "{folder}"
+    );
+    assert!(!folder.contains("worktree"), "{folder}");
+    let worktree = text(Some(ProgramPlace::Worktree)).await;
+    assert!(worktree.contains("in a worktree of its own"), "{worktree}");
 }
