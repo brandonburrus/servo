@@ -8,16 +8,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
-    AllowedBy, CommittedPayload, NetworkMode, NetworkPolicy, PermissionCause, ReqId, Result,
-    Review, ReviewAnswer, ReviewContext, ReviewPlace, ReviewRequest, ReviewResult, SandboxPosture,
-    SessionId,
+    AllowedBy, CommittedPayload, NetworkMode, NetworkPolicy, OwnerRefusal, PermissionCause, ReqId,
+    Result, Review, ReviewAnswer, ReviewContext, ReviewPlace, ReviewRequest, ReviewResult,
+    SandboxPosture, SessionId,
 };
 use tokio_util::sync::CancellationToken;
 
 use super::permission::{Asked, Gate, Refusal, item_as_text};
 use crate::decision::Asking;
 use crate::metering::Meter;
-use crate::permissions::{Before, Flag, Surroundings, ToReview};
+use crate::permissions::{Before, Flag, Surroundings, ToReview, Tried, remembered_as};
 use crate::review::Reviewing;
 use crate::review::seen::{Seen, branch, read_scripts};
 use crate::tree::Tree;
@@ -106,6 +106,14 @@ impl Gate {
         let raw = line;
         let line = self.desk.redaction.redact_text(line);
         let withheld = takes_more_than_a_word(raw, &line);
+        // The events about it have it as it was written, and are not to wait for a reader.
+        let written = self.desk.redaction.redact_text(asked.line);
+        let bare = line.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            remembered_as(&written);
+            remembered_as(&bare)
+        });
+        let kinds = read.await.map(|read| read.kinds).unwrap_or_default();
         let who = {
             let mut who = self.permissions.history().who(&self.reviews.session);
             // A job's lines belong to no reply.
@@ -211,7 +219,6 @@ impl Gate {
         if self.desk.emitter.failure().is_some() {
             return Reviewed::Cancelled;
         }
-        let (_, kinds) = crate::permissions::remembered_as(&line);
         let flag = Flag {
             who,
             line,
@@ -412,6 +419,15 @@ impl Gate {
                 history.refused(),
             )
         };
+        let (earlier, refused) = tokio::task::spawn_blocking(move || {
+            let earlier = earlier.iter().map(Tried::read).collect();
+            let refused = refused.into_iter().map(|refused| {
+                OwnerRefusal::new(remembered_as(&refused.line).shown(), refused.reason)
+            });
+            (earlier, refused.collect())
+        })
+        .await
+        .map_err(|_| "what came before it could not be read")?;
         Seen {
             line: line.to_owned(),
             parts: asked.examined.items.iter().map(item_as_text).collect(),

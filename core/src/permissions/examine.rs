@@ -1,10 +1,10 @@
 //! Holding every part of a line against a policy.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use servo_agent_sdk::{
     Allowance, AllowedBy, Command, CommandGlob, PermissionAccess, PermissionCause, PermissionItem,
@@ -273,16 +273,65 @@ pub(crate) fn examine_command(argv: &[String], policy: &Policy, around: &Surroun
     decide(&read_command(argv, around), policy, around)
 }
 
-/// `line` as reviews are remembered by: without its comments, with what would be
-/// suggested for each command on it.
-pub(crate) fn remembered_as(line: &str) -> (String, Vec<String>) {
+/// A line as reviews remember it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Recalled {
+    /// The line without its comments, which is what tells it from another.
+    pub(crate) line: String,
+    /// What would be suggested for each command on it.
+    pub(crate) kinds: Vec<String>,
+    /// Nobody can say where all of its comments are.
+    is_unreadable: bool,
+}
+
+impl Recalled {
+    /// The line as a reviewer may see it. Of one that could not be read, everything goes that
+    /// could be a comment, because a comment can argue for a line.
+    pub(crate) fn shown(&self) -> String {
+        if !self.is_unreadable {
+            return self.line.clone();
+        }
+        let before = |line: &str| {
+            let mut last = ' ';
+            let end = line.char_indices().find(|&(_, letter)| {
+                let starts = letter == '#' && (last.is_whitespace() || ";&|()".contains(last));
+                last = letter;
+                starts
+            });
+            line[..end.map_or(line.len(), |(at, _)| at)]
+                .trim_end()
+                .to_owned()
+        };
+        let lines: Vec<String> = self.line.lines().map(before).collect();
+        lines.join("\n").trim().to_owned()
+    }
+}
+
+/// The lines that were read last. Most events about a line come right after it was looked at,
+/// and are taken in while they are written, where nothing should wait for a reader.
+static LAST_READ: Mutex<VecDeque<(String, Recalled)>> = Mutex::new(VecDeque::new());
+const MOST_LAST_READ: usize = 64;
+
+/// `line` as reviews are remembered by. It may block for as long as reading the line does.
+pub(crate) fn remembered_as(line: &str) -> Recalled {
+    let known = || LAST_READ.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, read)) = known().iter().find(|(read, _)| read == line) {
+        return read.clone();
+    }
     let reading = read_line(line, &Surroundings::default());
-    let kinds = reading
-        .commands
-        .iter()
-        .filter_map(|command| suggested(command.name(), &command.argv()))
-        .collect();
-    (reading.without_comments(line), kinds)
+    let kinds = reading.commands.iter();
+    let kinds = kinds.filter_map(|command| suggested(command.name(), &command.argv()));
+    let read = Recalled {
+        line: reading.without_comments(line),
+        kinds: kinds.collect(),
+        is_unreadable: reading.unreadable.is_some(),
+    };
+    let mut known = known();
+    if known.len() == MOST_LAST_READ {
+        known.pop_front();
+    }
+    known.push_back((line.to_owned(), read.clone()));
+    read
 }
 
 fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined {
