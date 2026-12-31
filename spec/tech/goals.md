@@ -155,7 +155,7 @@ already or is over is opened as it was left.
 
 ## Records
 
-The goal is in `goal.json` in the plugin's folder of the session, with the last 200 turns. A file that can't be read is renamed to a `.broken` name beside it, and the owner is told. Where it can't be renamed, no
+The goal is in `goal.json` in the plugin's folder of the session, with the last 200 turns. It is written only when it changed, so a session without a goal waits for no drive. A file that can't be read is renamed to a `.broken` name beside it, and the owner is told. Where it can't be renamed, no
 goal is written over it. The log has the lines of the conversation as [`session.notice`](protocols.md), each with a kind of its own, such as `goal_set` or `goal_not_met`. The
 model does not read them. How the goal stands is in the log too, as [`command.stands`](protocols.md) with each change, so that the message that set it can say so.
 
