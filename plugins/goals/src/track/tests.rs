@@ -653,6 +653,21 @@ async fn a_turn_is_called_what_the_model_said_last() {
 }
 
 #[tokio::test]
+async fn the_goal_is_written_down_only_when_it_changed() {
+    let world = World::new();
+    let file = goal_file(&world);
+    world.track().update(|_| ());
+    assert!(!file.exists(), "there never was a goal");
+
+    let track = world.set(wish("x")).await;
+    std::fs::remove_file(&file).expect("it was written");
+    track.update(|_| ());
+    assert!(!file.exists(), "it is as it was");
+    track.update(|state| state.goal = None);
+    assert!(read(&file).expect("read").expect("kept").goal.is_none());
+}
+
+#[tokio::test]
 async fn changes_at_the_same_time_keep_the_last_one() {
     let world = World::new();
     let track = world.set(wish("x")).await;

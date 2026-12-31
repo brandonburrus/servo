@@ -75,6 +75,16 @@ struct Kept {
     goal: Option<Goal>,
 }
 
+/// The file that the goal is written to.
+struct Keeping {
+    /// It is still there and could not be read.
+    stuck: bool,
+    /// What it says, when that is known. No file says as much as one without a goal. A write
+    /// waits for the drive, so one that changes nothing is left out: most sessions never have a
+    /// goal.
+    says: Option<Vec<u8>>,
+}
+
 /// What does not depend on the session.
 #[derive(Default)]
 pub(crate) struct Hub {
@@ -142,9 +152,8 @@ pub(crate) struct Track {
     pub(crate) ctx: SessionCtx,
     state: Mutex<State>,
     changed: watch::Sender<u64>,
-    /// Held while the goal is written down, so that the last change is what stays. `true` while
-    /// a file that could not be read is still where the goal is written.
-    keeping: Mutex<bool>,
+    /// Held while the goal is written down, so that the last change is what stays.
+    keeping: Mutex<Keeping>,
     /// Held while a claim is looked at, which takes a while.
     pub(crate) judging: tokio::sync::Mutex<()>,
 }
@@ -168,6 +177,10 @@ impl Track {
         let (kept, stuck) = match ctx.plugin_dir() {
             Some(home) => read_or_move(&ctx, &home.join(FILE)),
             None => (None, false),
+        };
+        let says = match (&kept, stuck) {
+            (None, false) => serde_json::to_vec(&Kept { goal: None }).ok(),
+            _ => None,
         };
         let mut state = State {
             goal: kept.and_then(|kept| kept.goal),
@@ -197,7 +210,7 @@ impl Track {
             ctx,
             state: Mutex::new(state),
             changed: watch::Sender::new(0),
-            keeping: Mutex::new(stuck),
+            keeping: Mutex::new(Keeping { stuck, says }),
             judging: tokio::sync::Mutex::default(),
         }
     }
@@ -246,15 +259,23 @@ impl Track {
         let Some(home) = self.ctx.plugin_dir() else {
             return Ok(());
         };
-        let mut stuck = lock(&self.keeping);
+        let mut keeping = lock(&self.keeping);
         let goal = self.state().goal.clone();
+        let kept = serde_json::to_vec(&Kept { goal })?;
+        if keeping.says.as_ref() == Some(&kept) {
+            return Ok(());
+        }
         files::private_dir(&home)?;
         let file = home.join(FILE);
-        if *stuck {
+        if keeping.stuck {
             files::set_aside(&file)?;
-            *stuck = false;
+            keeping.stuck = false;
         }
-        files::replace(&file, &serde_json::to_vec(&Kept { goal })?)
+        // Until it is written, nobody knows what the file says.
+        keeping.says = None;
+        files::replace(&file, &kept)?;
+        keeping.says = Some(kept);
+        Ok(())
     }
 
     pub(crate) fn say(&self, note: GoalNote, says: &str) {
