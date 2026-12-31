@@ -1387,6 +1387,7 @@ impl Manager {
             unsaved,
             purpose,
             read_only,
+            handed_off_from,
             mut open,
             ..
         } = opts;
@@ -1394,6 +1395,7 @@ impl Manager {
         let mut first = first;
         first.purpose = purpose.or(first.purpose);
         first.read_only_if_held |= read_only;
+        first.handed_off_from = handed_off_from.or(first.handed_off_from);
         first.source = first.source.or(*self.sessions_source());
         if first.agent.is_some() {
             let dir = asked.clone().or_else(|| self.surface_dir());
@@ -2135,6 +2137,22 @@ impl SessionSurfaces for Manager {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         installed.jobs.clone()
+    }
+
+    fn widgets(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_sdk::Widgets>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        installed.widgets.clone()
     }
 
     fn dictations(

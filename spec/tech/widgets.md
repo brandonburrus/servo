@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Widgets
-description: "The planned widgets: small programs that an owner asks Servo to make, which add an entry, a line, a page, or a command to the interface, and run in the sandbox without a say in permissions."
+description: "Widgets: small programs that an owner asks Servo to make, which add an entry, a line, a page, or a command to the interface, and run in the sandbox without a say in permissions."
 tags: [spec, tech, plugins, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Widgets
 
-**Status**: Planned, nothing built. The owner approved the direction, the name, and the [screens](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN) on 2026-12-30 · **Owner**: @brandonburrus
+**Status**: Built in the terminal (`servo-agent-plugin-widgets`). The Mac app and the web interface (`S1063`) are planned. [Screens](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F224`) · **Builds on**: [External plugin protocol](protocols.md#external-plugin-protocol), [Title line and status line](title-and-status-rows.md)
 
 People want a small thing of their own on the screen: what the week has cost, whether the checks of a pull request passed, which files the last turn touched. A widget is a small program that adds one, and Servo can write it for them.
@@ -21,10 +21,10 @@ show instead of drawing it.
 
 | It can | It can't |
 |---|---|
-| Show an **entry** beside the title or status line's own, a **line** in one of [five places](#where-a-line-stands), or a **page** that a command opens | Change or cover what Servo draws, a permission question least of all |
+| Show an **entry** beside the model on the status line, a **line** in one of [five places](#where-a-line-stands), or a **page** that a command opens | Change or cover what Servo draws, a permission question least of all |
 | Add a slash command that answers without the model | Run a command as the model or the owner |
 | Put text in the message field, for the owner to send. It counts as pasted, so a `!`, `/`, or `@` in it does nothing | Send a message, or change what the model reads |
-| Follow the session: turns, the name and exit code of each command, files changed, tokens, and cost | Answer or see a permission question |
+| Follow the session: turns, the name and exit code of each command, files changed, tokens, and cost. Read the project's files. Each is a word in `reads` | Answer or see a permission question |
 | Read the messages of the session and what its commands printed, when the owner said yes to that by itself | Read a secret, the environment, another session, or a file that git ignores or a `read` rule denies |
 | Know this branch's pull request and its checks, and what sessions cost in total. Servo reads both itself | Get the owner's GitHub sign-in, or a list of the other sessions |
 | Reach the sites it names, when the owner said yes to them | Reach any other site |
@@ -33,14 +33,19 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 
 ## How it works
 
-- **It is a folder**, `~/.servo/widgets/<name>/`, with a `widget.json` that says what it shows, what it wants to know, which sites it reaches, and which program to start. The program can be in any language that is on the machine.
+- **It is a folder**, `~/.servo/widgets/<name>/`, with a `widget.json` that says what it shows, what it wants to know, which sites it reaches, and which program to start. The program can be in any language that is on the machine. `widget guide`
+  ([`words.rs`](../../plugins/widgets/src/words.rs)) prints the whole format, and is the reference for it.
 - **It speaks JSON-RPC over its input and output**, with the part of the [external plugin protocol](protocols.md#external-plugin-protocol) that it needs: `initialize`, `slash.run`, and `shutdown`, and in addition an event for what happens in the
   session and a call to show something. The rest of that protocol (`F53`) stays parked.
-- **It describes rows.** A row has pieces of text with a [role for a color](title-and-status-rows.md#templates), a list, a bar, or a button that calls it back. Servo draws them, so one widget looks right in the terminal, in both themes, and later in the
-  Mac app and the web interface. Escape codes are dropped.
-- **It runs in the sandbox** with the narrow reads of `ReadScope::Only`: the system, what runs the program, its own files, and the project. It writes only to a state folder that is apart from its files, and has no network but its sites. Where Servo has no sandbox, widgets don't start.
-- **One process for each session that is open on a screen**, started after the first frame, so it never holds up the start. None runs in `servo run`, in agents, or in a session that nobody looks at.
-- **Limits.** 8 widgets, 1 line each and 5 on the screen, 4 rows in a line, and 4 redraws a second. One that uses more than 256 MB is stopped, which needs a measurement that Servo doesn't have yet. One that doesn't answer for 2 seconds keeps its last rows, and one that fails 3 times is off until `/reload`, with one warning.
+- **It describes rows.** A row has pieces of text with a [role for a color](title-and-status-rows.md#templates), bars, marks that turn, and buttons that fill in the message field or call it back. The surface draws them (`ShownWidget` in the
+  [session protocol](protocols.md)). Escape codes are dropped.
+- **It runs in the sandbox** with the narrow reads of `ReadScope::Only`: the system and its programs, its own files, and the project when `reads` has `project`. What git ignores and what a `read` rule denies is closed, and is looked at again after each turn
+  and every 10 seconds. A project with more than 1000 closed places isn't given at all. It writes only its state folder, and has no network but its sites. Where Servo has no sandbox, or it is off, widgets don't start.
+- **The files that run are a copy.** After a yes, Servo keeps what the owner agreed to in `~/.servo/widget-state`, which no command can read or write, and starts that. Its state folder and the list of what is on are there too.
+- **One process for each session that is open on a screen that draws widgets** (`Hello.widgets`), started after the first frame, so it never holds up the start. None runs in `servo run`, in agents, for the Mac app, or in a session that nobody looks at.
+- **Limits.** 8 widgets, 1 line each and 5 on the screen, 4 rows in a line, and 4 redraws a second. One whose processes use more than 256 MB, measured every 5 seconds, is stopped. One that doesn't answer for 2 seconds keeps its last rows, and one that
+  fails 3 times is off until `/reload`, with one warning.
+- **Costs** come from the logs of all sessions. A day starts at midnight UTC, and a week on Monday.
 
 ## Where a line stands
 
@@ -54,7 +59,8 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 
 - **The widget suggests a place, and the owner decides.** `/widgets` moves a line, and Servo keeps that place when the widget changes.
 - **Lines in the same place** stand in the order in which they were turned on.
-- **Lines give way before the conversation does.** In a low terminal they go once fewer than 5 rows of it would be left.
+- **Lines give way before the conversation does.** In a low terminal, and while a long message is typed, those turned on last go once fewer than 5 rows of it would be left. An entry goes before anything else on the status line.
+- **They are quiet while Servo asks something.** Lines and entries lose their colors and their buttons until the question is gone.
 
 ## Making one
 
@@ -66,7 +72,8 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 - **`/widgets new` gives the session's model the task**, and tells it about [its command](#when-the-model-has-the-command). `/widget` is the same command. The model writes it in the project or the session's temporary folder, because commands can't write in
   `~/.servo`. It tries it with `widget check <folder>`, a command of Servo's that starts the program in the same sandbox as later, feeds it a recorded session, and prints what it would draw.
 - **The model can't turn one on.** `widget add <folder>` copies the files to `~/.servo/widgets`, and Servo asks the owner, and shows a preview, what the widget wants to know, the sites it reaches, and the program it starts.
-- **The answer holds for those files.** When one of them changes, the widget is off until the owner has seen the question again, as for a [package](agent-plugins.md#approval).
+- **The question can be answered without the messages.** A widget that wants to read messages or output can be turned on without them.
+- **The answer holds for those files.** When one of them changes, the widget is off until the owner has seen the question again with what is different, as for a [package](agent-plugins.md#approval). `/widgets` says so, and nothing interrupts them.
 - **In the Mac app** the title is part of the window, so the two upper places both stand under it, in their order. A page is a tab in the side panel, and the list is a page in Settings.
 - **Only the owner's own folder counts.** A project can't bring widgets.
 
@@ -79,18 +86,16 @@ A session gets it in two cases:
 - **The user runs `/widgets new`.**
 
 Servo then says so in a note after the user's message, once for each conversation and again after a compaction dropped it (`UserMessagePatch::with_reminder`). The system prompt stays as it is, so the prompt cache does too. The user often means a widget of
-their own project, so the note says that first. Proposed text, for the owner to approve before it is merged:
+their own project, so the note says that first.
 
-> The user's message has the word "widget". They may well mean something else, such as a widget in their own project, so go by the rest of the message. If they mean a widget for Servo: that is a small program that adds an entry, a line, a page, or a slash command to Servo's own interface. Run `widget guide` with the `bash` tool to learn how to make one.
-
-After `/widgets new` there is no doubt, so the note leaves out the first two sentences. `widget guide` prints the format and the other two commands, so that text costs nothing until the model asks for it. It isn't written yet, and the owner sees it before it is merged too.
+After `/widgets new` there is no doubt, so the note leaves out the first two sentences. `widget guide` prints the format and the other two commands, so that text costs nothing until the model asks for it. A check runs without the sites, so a widget that shows nothing there is told off only when it names none.
 Where widgets can't run, which is `servo run`, agents, and a system without the sandbox they need, a session never gets the command.
 
 ## Risks
 
-- **What it reads can leave** through a site it was allowed. Every widget can read the project, so the question for one with a site always says both: "Reads this project and your messages, and reaches api.example.com".
+- **What it reads can leave** through a site it was allowed. The question for one that reads something and names a site says both in one sentence.
 - **What it shows can lie.** A line says whose it is, in the same place each time, and can't look like a question of Servo's.
-- **The model writes the program**, perhaps after reading something hostile. The sandbox and the question are the guard, and neither depends on the model.
+- **The model writes the program**, perhaps after reading something hostile. The sandbox and the question are the guard, and neither depends on the model. On the page with the whole program, the yes can be taken only after its end was on the screen.
 
 ## Open
 

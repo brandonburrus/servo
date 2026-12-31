@@ -46,10 +46,10 @@ use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CommandDoc, CommandLevel, Completions, ConfigAdmin, Dictation, Error, FilledInputs,
     FrontendHost, FrontendServices, ImportAdmin, ImportReport, InputForm, ListFilter, ModelOffers,
-    ModelPick, NoticeKind, NotifyMethod, OpenPage, OwnerNotice, Page, PickItem, PluginAdmin,
-    PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl, SessionHandle,
-    SessionId, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry, StartupStep,
-    StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
+    ModelPick, NoticeKind, NotifyMethod, OpenPage, Opened, OwnerNotice, Page, PickItem,
+    PluginAdmin, PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl,
+    SessionHandle, SessionId, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry,
+    StartupStep, StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -73,6 +73,7 @@ use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
 use crate::whole::{DRAWING, Whole};
 
+mod handoff;
 mod page;
 
 /// The terminal a surface draws on.
@@ -301,6 +302,14 @@ impl Board {
     }
 }
 
+/// What a command has for the prompt.
+pub(crate) enum Filled {
+    /// As if the person had typed it.
+    Written(String),
+    /// As if they had pasted it.
+    Pasted(String),
+}
+
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
     board: Board,
@@ -315,7 +324,9 @@ pub(crate) struct Shared {
     /// Set by a command that asked for a recording, until it has returned.
     dictate: AtomicBool,
     /// What a command has for the prompt, held until it has returned.
-    fill: Mutex<Option<String>>,
+    fill: Mutex<Option<Filled>>,
+    /// The first message of the session that a handoff opened, held until that is shown.
+    handed: Mutex<Option<servo_agent_sdk::Input>>,
     /// The command level the surface was started on, kept so a replacement app
     /// shows what the first one was told to show.
     level: Mutex<CommandLevel>,
@@ -374,6 +385,7 @@ impl Shared {
             dictations: Mutex::new(Vec::new()),
             dictate: AtomicBool::new(false),
             fill: Mutex::default(),
+            handed: Mutex::default(),
             level: Mutex::new(level),
             host,
             drafts: Drafts::default(),
@@ -681,8 +693,23 @@ impl Shared {
         self.dictate.swap(false, Ordering::AcqRel)
     }
 
+    /// Keep `what` for the prompt until the command has returned.
+    fn fills(&self, what: Filled) -> Result<()> {
+        if !self.app().beneath_modal(|app| app.input.is_empty()) {
+            return Err(Error::Invalid(
+                "something is in the prompt already".to_owned(),
+            ));
+        }
+        seen::done();
+        *self
+            .fill
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(what);
+        Ok(())
+    }
+
     /// What the command that has returned had for the prompt.
-    pub(crate) fn take_fill(&self) -> Option<String> {
+    pub(crate) fn take_fill(&self) -> Option<Filled> {
         self.fill
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -1040,6 +1067,7 @@ impl Shared {
                 opts.worktree = new.worktree;
                 opts.purpose = new.purpose;
                 opts.read_only = new.read_only;
+                opts.handed_off_from = new.handed_off_from;
                 sessions.create(opts).await?
             }
             _ => {
@@ -1049,6 +1077,12 @@ impl Shared {
             }
         };
         drop(opening);
+        Ok(self.shows_next(opened).await)
+    }
+
+    /// Keep the session that was `opened` for the loop to show, and say what there is to say
+    /// about opening it.
+    async fn shows_next(&self, opened: Opened) -> Switched {
         for warning in &opened.warnings {
             self.warn(warning);
         }
@@ -1068,7 +1102,7 @@ impl Shared {
             self.discard(unshown).await;
         }
         seen::done();
-        Ok(switched)
+        switched
     }
 
     /// Where the stored session `id` works, when its project may have to be asked about: one
@@ -1664,17 +1698,11 @@ impl FrontendServices for Shared {
     }
 
     fn fill_prompt(&self, text: &str) -> Result<()> {
-        if !self.app().beneath_modal(|app| app.input.is_empty()) {
-            return Err(Error::Invalid(
-                "something is in the prompt already".to_owned(),
-            ));
-        }
-        seen::done();
-        *self
-            .fill
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(text.to_owned());
-        Ok(())
+        self.fills(Filled::Written(text.to_owned()))
+    }
+
+    fn paste_prompt(&self, text: &str) -> Result<()> {
+        self.fills(Filled::Pasted(text.to_owned()))
     }
 
     /// Float a box for `reply` and return at once.

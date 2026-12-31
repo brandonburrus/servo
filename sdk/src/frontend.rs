@@ -93,6 +93,9 @@ pub struct NewSession {
     /// Elsewhere it is a session like any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// The session whose `/handoff` wrote its first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_from: Option<SessionId>,
 }
 
 impl NewSession {
@@ -1896,8 +1899,10 @@ pub trait SlashCommandSource: Send + Sync + 'static {
     /// The commands there are now, in the order a list shows them.
     ///
     /// Each name is a spelling as other commands have, a colon, and up to 128 letters,
-    /// digits, and any of `_`, `-`, `.` and `/`, such as `github:review_pull_request`. One
-    /// that is not, or that is there twice, is left out.
+    /// digits, and any of `_`, `-`, `.` and `/`, such as `github:review_pull_request`. A
+    /// command that [yields](SlashCommandOptions::yielding) can have a plain name as well, and
+    /// is left out while another command has it. One that is neither, or that is there twice,
+    /// is left out.
     ///
     /// Asked several times a second, so it only hands out what it holds, and an entry that
     /// did not change is the same [`Arc`] each time: that is how a surface sees that it has
@@ -1990,6 +1995,45 @@ pub struct HelpEntry {
     /// What choosing it writes in the prompt, for the person to finish and send.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub insert: String,
+    /// How it takes a message that `/handoff` wrote, when it is something that does work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<TakesHandoff>,
+}
+
+/// How an agent or a workflow takes a message that `/handoff` wrote.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TakesHandoff {
+    /// What tells it from the others, in a few words: `4 steps, asks for branch`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    /// The model it asks when that is not the session's, as `provider/model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The effort it asks for when that is not the model's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// For a workflow, the inputs of which the message can fill one. With none, it takes no
+    /// message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+}
+
+impl TakesHandoff {
+    #[must_use]
+    pub fn new(about: impl Into<String>) -> Self {
+        Self {
+            about: about.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_model => model: Option<String>,
+        with_effort => effort: Option<String>,
+        with_inputs => inputs: Vec<String>,
+    );
 }
 
 impl HelpEntry {
@@ -2001,6 +2045,7 @@ impl HelpEntry {
             facts: Vec::new(),
             text: String::new(),
             insert: String::new(),
+            handoff: None,
         }
     }
 
@@ -2021,6 +2066,13 @@ impl HelpEntry {
     #[must_use]
     pub fn with_insert(mut self, insert: impl Into<String>) -> Self {
         self.insert = insert.into();
+        self
+    }
+
+    /// How it takes a message that `/handoff` wrote.
+    #[must_use]
+    pub fn with_handoff(mut self, takes: TakesHandoff) -> Self {
+        self.handoff = Some(takes);
         self
     }
 }
@@ -2315,6 +2367,16 @@ pub trait FrontendServices: Send + Sync {
     /// It is as if they had typed it, so a name in it is read when they send it. Refused
     /// when something is in the field already, and by default, for a surface that has none.
     fn fill_prompt(&self, text: &str) -> Result<()> {
+        let _ = text;
+        Err(crate::Error::Invalid(
+            "this surface has no prompt to fill".to_owned(),
+        ))
+    }
+
+    /// Put `text` in the field as [`fill_prompt`](Self::fill_prompt) does, but as if the person
+    /// had pasted it: a `!`, a `/`, or an `@` in it is only a character. For words that
+    /// neither the person nor Servo wrote.
+    fn paste_prompt(&self, text: &str) -> Result<()> {
         let _ = text;
         Err(crate::Error::Invalid(
             "this surface has no prompt to fill".to_owned(),

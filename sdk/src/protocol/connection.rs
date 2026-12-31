@@ -42,8 +42,8 @@ use crate::protocol::Excerpt;
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
     ForkTake, NoticeKind, OutsideText, PermissionId, PermissionMode, PickParams, PickResult,
-    QuestionId, QuestionReply, QueueId, RunTerms, RunningWorkflow, SessionId, StoppedBy,
-    SubmitParams, TurnId, TurnReason, WarnParams, id_type,
+    QuestionId, QuestionReply, QueueId, RunTerms, RunningWorkflow, SessionId, ShownWidget,
+    StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, WidgetAnswer, id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -217,6 +217,8 @@ methods! {
         ReadSpending => "spending" -> Spent,
         ReadSpendingTotals => "spending.totals" -> SpentTotals,
         ReadModels => "session.models" -> ModelOffers,
+        WriteHandoff => "session.handoff" -> HandoffDraft,
+        StopHandoff => "session.handoff.stop" -> EmptyResult,
         ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus,
         StartAutoMerge => "auto_merge.start" -> AutoMergeStarted,
         OpenOwnPull => "auto_merge.open" -> EmptyResult,
@@ -227,6 +229,7 @@ methods! {
         ReadJobs => "jobs.list" -> JobList,
         ReadJobLog => "jobs.log" -> JobLog,
         StopJob => "jobs.stop" -> EmptyResult,
+        PressWidget => "widget.press" -> WidgetAnswer,
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
         Present => "present" -> EmptyResult,
@@ -382,6 +385,9 @@ pub struct Hello {
     /// as it is the last one that connected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<SurfaceEnv>,
+    /// Whether it draws what widgets show. They run only for a surface that does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub widgets: bool,
 }
 
 impl Hello {
@@ -393,12 +399,14 @@ impl Hello {
             version: version.into(),
             client,
             env: None,
+            widgets: false,
         }
     }
 
     with_fields!(
         with_protocol => protocol: u32,
         with_env => env: Option<SurfaceEnv>,
+        with_widgets => widgets: bool,
     );
 }
 
@@ -1771,6 +1779,27 @@ impl OutputPart {
 /// The most bytes of a file that [`ReadBlob`] answers with.
 pub const BLOB_PART_MOST: usize = 2 * 1024 * 1024;
 
+/// Tell a widget that its button was pressed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PressWidget {
+    /// The name of the widget.
+    pub widget: String,
+    /// The id of the button, as the widget gave it.
+    pub id: String,
+}
+
+impl PressWidget {
+    #[must_use]
+    pub fn new(widget: impl Into<String>, id: impl Into<String>) -> Self {
+        Self {
+            widget: widget.into(),
+            id: id.into(),
+        }
+    }
+}
+
 /// Read a file that was sent with a message, as
 /// [`SessionDriver::read_blob`](crate::SessionDriver::read_blob) does, a part of at most
 /// 2 MiB at a time.
@@ -1842,6 +1871,91 @@ impl ReadModels {
     #[must_use]
     pub fn new(refresh: bool) -> Self {
         Self { refresh }
+    }
+}
+
+/// Have the session's model write the message that hands its work to somebody who knows
+/// nothing of it, as [`SessionDriver::handoff`](crate::SessionDriver::handoff) does.
+///
+/// Nothing is started or sent: the owner reads the text and edits it first. What they send
+/// then begins a session that is [started](crate::NewSession::handed_off_from) from this one,
+/// with [`SendInput::typed`] holding `next`, so that a text a model wrote never counts as
+/// something the owner asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WriteHandoff {
+    /// What comes next, as the owner typed it. Empty for whatever is left to do.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next: String,
+    #[serde(default)]
+    pub to: HandoffTo,
+}
+
+impl WriteHandoff {
+    #[must_use]
+    pub fn new(next: impl Into<String>, to: HandoffTo) -> Self {
+        Self {
+            next: next.into(),
+            to,
+        }
+    }
+}
+
+/// Who gets the work, which the model that writes the message is told.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum HandoffTo {
+    #[default]
+    NewSession,
+    Agent {
+        name: String,
+        /// What its definition says of it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
+    },
+    Workflow {
+        name: String,
+        /// What its file says of it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
+    },
+}
+
+/// A handoff as the model wrote it, for the owner to edit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct HandoffDraft {
+    pub text: String,
+    /// Whether the model was cut off at its output limit, so that the end is missing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
+}
+
+impl HandoffDraft {
+    #[must_use]
+    pub fn new(text: impl Into<String>, cut_off: bool) -> Self {
+        Self {
+            text: text.into(),
+            cut_off,
+        }
+    }
+}
+
+/// Stop what this client asked for with [`WriteHandoff`], which is then answered with an
+/// error. One that is over is left as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct StopHandoff {}
+
+impl StopHandoff {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {}
     }
 }
 
@@ -2023,6 +2137,9 @@ pub struct State {
     pub commands: Option<Vec<SlashState>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<PromptState>,
+    /// What the owner's widgets show, in the order in which they were turned on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widgets: Option<Vec<ShownWidget>>,
     /// How many clients are a person's screen, this one included if it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surfaces: Option<usize>,
@@ -2041,6 +2158,7 @@ impl State {
         with_display => display: Option<Presentation>,
         with_commands => commands: Option<Vec<SlashState>>,
         with_prompt => prompt: Option<PromptState>,
+        with_widgets => widgets: Option<Vec<ShownWidget>>,
         with_surfaces => surfaces: Option<usize>,
     );
 
@@ -2062,6 +2180,7 @@ impl State {
         take(&mut self.display, change.display);
         take(&mut self.commands, change.commands);
         take(&mut self.prompt, change.prompt);
+        take(&mut self.widgets, change.widgets);
         take(&mut self.surfaces, change.surfaces);
     }
 
@@ -2085,6 +2204,7 @@ impl State {
             display: changed(&self.display, &told.display),
             commands: changed(&self.commands, &told.commands),
             prompt: changed(&self.prompt, &told.prompt),
+            widgets: changed(&self.widgets, &told.widgets),
             surfaces: changed(&self.surfaces, &told.surfaces),
         };
         (change != Self::default()).then_some(change)
@@ -2428,13 +2548,21 @@ impl Progress {
 #[non_exhaustive]
 pub struct FillPrompt {
     pub text: String,
+    /// Whether it counts as pasted, so that a `!`, a `/`, or an `@` in it is only a character.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pasted: bool,
 }
 
 impl FillPrompt {
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into() }
+        Self {
+            text: text.into(),
+            pasted: false,
+        }
     }
+
+    with_fields!(with_pasted => pasted: bool);
 }
 
 /// Show something apart from the conversation until the person closes it.

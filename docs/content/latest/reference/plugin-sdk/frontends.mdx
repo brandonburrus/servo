@@ -155,6 +155,7 @@ written to the shell.
 | `progress` | Show what the command is busy with now, as a `NoticeKind` and `message`. A `notice` of the same kind, or a `warn`, takes its place and says how it went. The TUI rewrites the one line; the default shows nothing. |
 | `done` | Say that the command did what was asked of it, when nothing else shows that it did. A command calls it once the work is done, or was done already, and never when it refused. The TUI then sends the lines [held behind the command](/reference/built-in-plugins/tui/#lines-that-wait); the default does nothing. |
 | `fill_prompt` | Put text in the field the person types in once the command returns, with the cursor at its end. The default refuses, and so does a field that has something in it. |
+| `paste_prompt` | The same as `fill_prompt`, but the text counts as pasted, so a `!`, `/`, or `@` in it does nothing by itself. The default refuses. |
 | `submit` | Send text to the model as the next turn once the command returns. The default refuses. |
 | `submit_as` | The same, and the conversation shows the `line` you give in place of the command's own. The default calls `submit`. |
 | `aside` | Show what a `BoxFuture<Result<String>>` resolves to apart from the conversation, until the person closes it. Nothing is added to the transcript or the log. See [An answer beside the conversation](#an-answer-beside-the-conversation). |
@@ -331,6 +332,10 @@ plugin lists agent definitions this way. The default is `None`, which adds nothi
 Return a `HelpSection` with a name, a sentence or two about the entries, and one `HelpEntry` for each: a name, a
 summary, labeled facts, Markdown text, and the `insert` text that choosing the entry writes in the prompt.
 `with_empty` sets what is shown when there are no entries.
+
+`with_handoff` on an entry puts it in the list of who can get a
+[`/handoff`](/reference/slash-commands/handoff/). Its `TakesHandoff` says what tells the entry from the others,
+and the model, the effort, or the inputs it has. The terminal reads it from the `agents` and `workflows` plugins.
 
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,

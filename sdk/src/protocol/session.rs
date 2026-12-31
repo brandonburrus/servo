@@ -70,6 +70,9 @@ pub struct SessionMeta {
     /// Whether it is a chat, which belongs to no project. One that was moved is none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chat: bool,
+    /// The session whose `/handoff` wrote the first message of this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_from: Option<SessionId>,
 }
 
 impl SessionMeta {
@@ -106,12 +109,19 @@ impl SessionMeta {
             servo_version,
             source: None,
             chat: false,
+            handed_off_from: None,
         }
     }
 
     #[must_use]
     pub fn as_chat(mut self, chat: bool) -> Self {
         self.chat = chat;
+        self
+    }
+
+    #[must_use]
+    pub fn with_handed_off_from(mut self, from: Option<SessionId>) -> Self {
+        self.handed_off_from = from;
         self
     }
 

@@ -131,9 +131,10 @@ impl Log {
                     msg_id,
                     content,
                     typed,
+                    drafted,
                     ..
                 } => {
-                    let typed = typed.filter(|typed| !typed.trim().is_empty());
+                    let typed = typed.filter(|typed| !drafted && !typed.trim().is_empty());
                     let text = typed.map_or_else(|| words(&content), |typed| cut(&typed));
                     log.messages.push(SpendingMessage::new(msg_id, text));
                 }

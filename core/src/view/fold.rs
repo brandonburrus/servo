@@ -504,11 +504,13 @@ impl Fold {
                 msg_id,
                 content,
                 typed,
+                drafted,
                 keyed: _,
                 steered,
                 queue_id,
             } => {
-                let (message, files, skills) = said_by_owner(content, typed.as_deref());
+                let (message, files, skills) =
+                    said_by_owner(content, typed.as_deref().filter(|_| !drafted));
                 let mut user = UserBlock::default();
                 user.msg_id = Some(msg_id.clone());
                 user.files = files;
@@ -807,7 +809,7 @@ impl Fold {
                 asked.own_words = *own_words;
                 asked.look = look.clone();
                 asked.look.warning = look.warning.as_deref().map(safe);
-                for text in asked.look.choice_texts_mut() {
+                for text in asked.look.texts_mut() {
                     *text = safe(text);
                 }
                 // As it is written: a surface has to show what would mislead the owner.

@@ -96,6 +96,11 @@ impl FrontendServices for Person {
         Ok(())
     }
 
+    fn paste_prompt(&self, text: &str) -> Result<()> {
+        self.sees(format!("paste: {text}"));
+        Ok(())
+    }
+
     async fn aside(&self, title: &str, reply: BoxFuture<'static, Result<String>>) -> Result<()> {
         self.sees(format!("aside: {title}"));
         self.asides.lock().unwrap().push(reply);
@@ -463,6 +468,11 @@ async fn a_line_that_a_command_begins_is_in_the_field_it_was_typed_in() {
     };
     let (saw, ended) = alike(&Host::doing(begins(false)), &[]).await;
     assert_eq!(saw, ["fill: @docs:guide://money "]);
+    ended.expect("it does");
+
+    let pastes = Doing::new(|services, _| Box::pin(async move { services.paste_prompt("!ls") }));
+    let (saw, ended) = alike(&Host::doing(pastes), &[]).await;
+    assert_eq!(saw, ["paste: !ls"]);
     ended.expect("it does");
 
     let host = Host::doing(begins(true));

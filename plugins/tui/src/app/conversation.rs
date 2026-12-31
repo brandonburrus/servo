@@ -1055,6 +1055,7 @@ impl Conversation {
             EventPayload::UserMessage {
                 msg_id,
                 typed,
+                drafted,
                 steered,
                 queue_id,
                 ..
@@ -1062,6 +1063,8 @@ impl Conversation {
                 self.heard.push(msg_id);
                 let listed = queue_id.is_some();
                 self.queue.heard(queue_id, steered);
+                // The whole message of a handoff was theirs to read and send.
+                let typed = typed.filter(|_| !drafted);
                 self.user_message(change, typed.as_deref(), steered, listed)
             }
             EventPayload::OutsideMessage {

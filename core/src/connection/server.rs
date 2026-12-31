@@ -13,6 +13,7 @@ use futures::future::BoxFuture;
 use futures::stream::{BoxStream, Fuse, FuturesUnordered};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
+use servo_agent_sdk::Widgets;
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, Attach, AttachmentId, Call,
     CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data,
@@ -22,10 +23,10 @@ use servo_agent_sdk::protocol::connection::{
     ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
     ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
     SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome, Spent,
-    SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken,
-    UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome,
+    SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest,
+    TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome, WriteHandoff,
 };
-use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
+use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart, PressWidget};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
 use servo_agent_sdk::{
     Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, ContinueAutoMerge, Delivery,
@@ -40,6 +41,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{OwnedMutexGuard, Semaphore, mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet, unconstrained};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use super::agents::{self, About, AgentView, Followed, Listed};
 use super::attendance::{Attendance, Counted, Door, Left, Register, Screen, Shut};
@@ -514,6 +516,8 @@ struct Served {
     arriving: Option<Counted>,
     /// Held by a client that is a person's screen.
     screen: Option<Screen>,
+    /// Whether that screen draws what widgets show.
+    draws_widgets: bool,
     /// What it means when the connection ends without a word.
     on_lost: Option<OnLost>,
     /// Held by a client that only looks.
@@ -537,6 +541,8 @@ struct Served {
     told: State,
     told_commands: Told,
     slash: Option<Slash>,
+    /// Stops the handoff that this client asked for last.
+    writing: CancellationToken,
     /// The session that what this client sends next was typed in, if not this one.
     typed_in: Option<SessionId>,
     giver: Arc<Giver>,
@@ -583,6 +589,7 @@ impl Served {
             greeting: Greeting::Awaited,
             arriving: Some(arriving),
             screen: None,
+            draws_widgets: false,
             on_lost: None,
             preview: None,
             lends: None,
@@ -596,6 +603,7 @@ impl Served {
             told: State::default(),
             told_commands: Told::default(),
             slash: None,
+            writing: CancellationToken::new(),
             typed_in: None,
             giver: Arc::default(),
             browser: Arc::default(),
@@ -832,9 +840,12 @@ impl Served {
         let state = (self.greeting == Greeting::Given && !follow).then(|| {
             let shared = &self.shared;
             shared.surfaces.catch_up(&shared.frontend, &shared.session);
-            let mut state = shared
-                .surfaces
-                .read(&*self.shared.session, &mut self.told_commands);
+            let screen = self.screen.as_ref();
+            let looks = self.draws_widgets && screen.is_some_and(Screen::has_view);
+            let mut state =
+                shared
+                    .surfaces
+                    .read(&self.shared.session, &mut self.told_commands, looks);
             if let Some(activity) = &mut state.activity {
                 activity.phase = match activity.phase {
                     _ if over => Phase::Ended,
@@ -1361,7 +1372,30 @@ impl Served {
             ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
                 session.models(asked.refresh).await
             }),
+            WriteHandoff::METHOD => {
+                self.writing = CancellationToken::new();
+                let stopped = self.writing.clone();
+                self.run(id, params, |asked: WriteHandoff| async move {
+                    let written = session.handoff(&asked.next, &asked.to);
+                    let written = stopped.run_until_cancelled_owned(written).await;
+                    written.unwrap_or_else(|| {
+                        Err(Error::Invalid("the handoff was stopped".to_owned()))
+                    })
+                })
+            }
+            StopHandoff::METHOD => Some(answered::<StopHandoff>(
+                id,
+                parsed::<StopHandoff>(params).map(|_| {
+                    self.writing.cancel();
+                    EmptyResult::new()
+                }),
+            )),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
+            PressWidget::METHOD => self.run(id, params, |asked: PressWidget| async move {
+                let widgets = widgets(&shared)
+                    .ok_or_else(|| Error::Other("this session has no widgets".to_owned()))?;
+                widgets.press(session, &asked.widget, &asked.id).await
+            }),
             ReadAutoMerge::METHOD => {
                 let merges = merges(&self.shared);
                 let answer = parsed::<ReadAutoMerge>(params).map(|asked| (merges, asked));
@@ -1540,6 +1574,7 @@ impl Served {
         };
         if greeting == Greeting::Given && hello.client == ClientKind::Surface {
             self.screen = Some(self.shared.register.shows_surface());
+            self.draws_widgets = hello.widgets;
             self.lends = (self.shared.attached.get().zip(hello.env.clone()))
                 .map(|(attached, env)| attached.attach(env));
         }
@@ -1990,6 +2025,11 @@ fn merges(shared: &Shared) -> std::result::Result<Arc<dyn AutoMerge>, RpcError> 
             "turn the auto_merge plugin on in the config",
         )
     })
+}
+
+/// What runs the owner's widgets in the session.
+fn widgets(shared: &Shared) -> Option<Arc<dyn Widgets>> {
+    shared.frontend.surfaces()?.widgets(&shared.session)
 }
 
 /// What knows the session's background jobs.

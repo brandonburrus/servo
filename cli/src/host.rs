@@ -134,7 +134,7 @@ pub(crate) fn hosted(manager: &Arc<Manager>, own: Own) -> Result<Option<Arc<Host
     if !in_use() {
         return Ok(None);
     }
-    let hosted = Hosted::new(Arc::clone(manager), hosts()?, own);
+    let hosted = Hosted::new(Arc::clone(manager), hosts()?.with_widgets(), own);
     Ok(Some(Arc::new(hosted)))
 }
 
@@ -359,6 +359,7 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Begin
             run: run.map(|run| run.terms.clone()),
             purpose: start.purpose,
             read_only_if_held: start.read_only_if_held,
+            handed_off_from: start.handed_off_from,
             automation: by.map(|by| by.automation.clone()),
             source,
             last_answer: by.and_then(|by| by.last_answer.clone()),

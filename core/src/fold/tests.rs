@@ -72,6 +72,7 @@ fn created() -> CommittedPayload {
         forked_from: None,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         chat: false,
     }
@@ -125,6 +126,7 @@ fn user(msg_id: &str, text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from(msg_id),
         content: vec![ContentPart::Text {
             text: text.to_owned(),

@@ -680,6 +680,8 @@ pub(crate) struct First {
     /// Whether it only reads where something can hold it to that, and is as any other
     /// elsewhere.
     pub(crate) read_only_if_held: bool,
+    /// The session whose handoff its first message is.
+    pub(crate) handed_off_from: Option<SessionId>,
     /// Where it is started. The sessions after it in this process are from there too.
     pub(crate) source: Option<SessionSource>,
     /// What the run before it of that automation answered.
@@ -831,6 +833,7 @@ pub(crate) struct Installed {
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
     pub(crate) auto_merge: Option<Arc<dyn servo_agent_sdk::AutoMerge>>,
     pub(crate) jobs: Option<Arc<dyn servo_agent_sdk::SessionJobs>>,
+    pub(crate) widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
 }
 
 impl Installed {
@@ -850,6 +853,7 @@ impl Installed {
             dictations: crate::plugins::dictations(&prepared.plugins),
             auto_merge: prepared.plugins.contributions().auto_merge(),
             jobs: prepared.plugins.contributions().jobs(),
+            widgets: prepared.plugins.contributions().widgets(),
         }
     }
 
@@ -860,10 +864,14 @@ impl Installed {
         // A command of an Agent Plugin and a prompt of a server can be spelled alike.
         let registered = commands.iter().map(|command| command.name().to_owned());
         let mut named: BTreeSet<String> = registered.collect();
+        let aliases = commands.iter().flat_map(|command| command.aliases());
+        named.extend(aliases.map(|alias| (*alias).to_owned()));
         for source in &self.slash_sources {
             commands.extend(source.commands().into_iter().filter(|command| {
-                CommandSpec::is_valid_sourced_spelling(command.name())
-                    && named.insert(command.name().to_owned())
+                let name = command.name();
+                let is_plain = command.yields() && CommandSpec::is_valid_spelling(name);
+                (is_plain || CommandSpec::is_valid_sourced_spelling(name))
+                    && named.insert(name.to_owned())
             }));
         }
         commands
@@ -1045,6 +1053,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         automation,
         purpose,
         read_only_if_held,
+        handed_off_from,
         source,
         last_answer,
         item,
@@ -1264,6 +1273,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         depth: 0,
         automation,
         purpose,
+        handed_off_from,
         source,
         approval: Some(approval),
         parent_redaction: None,

@@ -69,6 +69,19 @@ impl Going {
         })
     }
 
+    /// What is said of a session that hands its work to another, which can't see what it still
+    /// has going.
+    pub(crate) fn stays(self) -> Option<String> {
+        let counted = self.counted()?;
+        let all = self.turns + self.commands + self.agents + self.jobs + self.workflows;
+        let run = if all == 1 { "runs" } else { "run" };
+        let counted = match counted.rsplit_once(", ") {
+            Some((rest, last)) => format!("{rest} and {last}"),
+            None => counted,
+        };
+        Some(format!("{counted} still {run} in that session."))
+    }
+
     /// Each kind of work and how much there is of it, or none when there is nothing.
     fn counted(self) -> Option<String> {
         let counted: Vec<String> = [

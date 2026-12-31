@@ -11,7 +11,7 @@ use crossterm::event::{
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, WorkflowNews};
+use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, ShownWidget, WorkflowNews};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, BrowserCell, CallId, ContentPart,
     Escalation, Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, Machine,
@@ -1101,6 +1101,8 @@ pub(crate) enum Action {
     Queue(editing::Ask),
     /// Copy something from the conversation, or an answer that is not in it.
     Copy(Copying),
+    /// Tell a widget that its button was pressed.
+    PressWidget { widget: String, id: String },
 }
 
 /// The refusals an approval box names, at most.
@@ -1742,6 +1744,8 @@ pub(crate) struct App {
     pub(crate) keymap: Arc<Keymap>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
+    /// What the owner's widgets show.
+    pub(crate) widgets: Vec<ShownWidget>,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
     /// What the command on the line offers for its arguments.
@@ -1955,6 +1959,7 @@ impl App {
             held: Vec::new(),
             keymap: Arc::new(Keymap::default()),
             commands: CommandLevel::default(),
+            widgets: Vec::new(),
             candidates: Vec::new(),
             offered: Offered::default(),
             files: Files::default(),
@@ -2459,6 +2464,7 @@ impl App {
         if self.adornment_ticks.is_multiple_of(WEDGE) {
             changed |= self.spin_page();
         }
+        changed |= self.spins_widgets();
         changed |= self.moves_logo() && self.adornment_ticks.is_multiple_of(crate::logo::EVERY);
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
@@ -3268,6 +3274,19 @@ impl App {
         let input = servo_agent_sdk::Input::new(draft.words())
             .with_expand(expand)
             .with_keyed(draft.keyed_words())
+            .with_attachments(draft.attachments());
+        (input, mentions)
+    }
+
+    /// What the session that a handoff opens is sent first, for the message as the person left
+    /// it. A skill that it names stays a word: nothing has loaded it there.
+    pub(crate) fn wire_handoff(&self, draft: &Draft) -> (servo_agent_sdk::Input, Vec<Mention>) {
+        let words = draft.words();
+        let mut expand = self.names(draft);
+        expand.retain(|name| !words[name.clone()].starts_with('/'));
+        let mentions = mention::mentions(draft, &expand);
+        let input = servo_agent_sdk::Input::new(words)
+            .with_expand(expand)
             .with_attachments(draft.attachments());
         (input, mentions)
     }
@@ -5249,6 +5268,7 @@ mod queue;
 pub(crate) mod recall;
 mod reviewing;
 pub(crate) mod vim;
+mod widgets;
 
 use vim::Field;
 

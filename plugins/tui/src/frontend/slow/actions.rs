@@ -39,6 +39,7 @@ const _: fn(&Action) -> fn() = |action| match action {
     Action::Agents(_) => stopping_an_agent_does_not_hold_the_surface,
     Action::Queue(_) => a_message_that_waits_does_not_hold_the_surface,
     Action::Copy(_) => a_copy_does_not_hold_the_surface,
+    Action::PressWidget { .. } => a_button_does_not_hold_the_surface,
     Action::ShowSessions => the_list_of_sessions_does_not_hold_the_surface,
     Action::Sessions(_) => what_is_asked_of_a_session_does_not_hold_the_surface,
 };
@@ -354,4 +355,14 @@ async fn what_is_asked_of_a_session_does_not_hold_the_surface() {
     desk.gates.let_go(Call::Open);
     desk.until("the session", |desk| desk.shared.app().sessions.is_none())
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_button_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Widget).await;
+    desk.stays_up_during(Call::Widget).await;
+
+    desk.gates.let_go(Call::Widget);
+    desk.lands_once("staging: Asked again").await;
+    assert_eq!(desk.host.did(), ["press again of staging"]);
 }

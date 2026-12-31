@@ -206,6 +206,8 @@ pub mod protocol;
 #[cfg(feature = "plugin")]
 mod warning;
 #[cfg(feature = "plugin")]
+mod widgets;
+#[cfg(feature = "plugin")]
 mod workflow;
 
 #[cfg(feature = "plugin")]
@@ -214,6 +216,8 @@ pub use futures::stream::BoxStream;
 pub use tokio_util::sync::CancellationToken;
 #[cfg(feature = "plugin")]
 pub use warning::Warning;
+#[cfg(feature = "plugin")]
+pub use widgets::{WidgetChild, WidgetCosts, WidgetHost, WidgetRun, Widgets};
 
 #[cfg(feature = "plugin")]
 pub use github::{
@@ -319,8 +323,8 @@ pub use frontend::{
     HelpSection, HelpTopic, ImportFrom, KeyNames, Logo, Machine, NewSession, Page, PageContent,
     PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, PromptLights, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
-    TranscriptVerbosity,
+    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, TakesHandoff,
+    ThinkingVerbosity, TranscriptVerbosity,
 };
 #[cfg(feature = "plugin")]
 pub use given::GivenServers;
@@ -423,9 +427,9 @@ pub use paths::{
     SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_RUN_DIR, SESSION_STATE_DIRS,
     SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_USAGE_FILE, SESSIONS_DIR, SHARED_CONFIG_FILE,
     SSH_DIR, SSH_READABLE, STORAGE_FILE, THEMES_DIR, TRUST_FILE, TRUST_FILES_FILE, TURN_LOCK_FILE,
-    UNSAVED_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE, WORKSPACES_FILE, WORKTREES_DIR,
-    attachment_read_denied, default_read_deny, follow_links, lock_beside, network_denials_path,
-    resolve_links, resolve_read_deny,
+    UNSAVED_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE, WIDGET_STATE_DIR, WIDGETS_DIR,
+    WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
+    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
@@ -499,12 +503,12 @@ pub use secrets::{
 #[cfg(feature = "plugin")]
 pub use session::{
     Activity, AgentBrief, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec,
-    ConfigApplied, Delivery, EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo,
-    Moment, OwnTurn, PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd,
-    SessionDriver, SessionHandle, SessionOps, SessionRef, SharedWorktree, Spawned, StayOpen,
-    StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome,
-    ViewItem, ViewPages, ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, WorktreeLeft,
-    counts_as_request,
+    ConfigApplied, Delivery, EventStream, HANDOFF_PURPOSE, HistoryPage, InspectedMessage,
+    Inspection, ModelInfo, Moment, OwnTurn, PromptReport, PromptSize, ReasoningInfo, ReloadReport,
+    ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef, SharedWorktree, Spawned,
+    StayOpen, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TITLE_PURPOSE,
+    TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed, WatchFrom, Watched, WorkOrigin,
+    WorktreeLeft, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};

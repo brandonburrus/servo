@@ -72,6 +72,7 @@ fn asked(text: &str) -> StreamItem {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(text.to_owned()),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
@@ -600,6 +601,7 @@ fn steering_does_not_scroll_the_transcript() {
                 let read = CommittedPayload::UserMessage {
                     keyed: Vec::new(),
                     typed: None,
+                    drafted: false,
                     msg_id: MsgId::from("steered".to_owned()),
                     content: vec![ContentPart::Text {
                         text: draft.to_owned(),

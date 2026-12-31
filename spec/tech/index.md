@@ -37,7 +37,7 @@ the topic that owns the contract you are changing.
 * [Starting and resuming sessions](starting-sessions.md) - Start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, and further options such as --read-only, --fork, --trust, and --simple.
 * [Sessions screen](sessions-screen.md) - The /sessions screen: every running session and this project's saved ones in one place, switching without stopping anything, a preview that sends and answers, and starting one in the background.
 * [Session library](session-library.md) - The ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree.
-* [Handoff](handoff.md) - The planned /handoff: how a long session hands its work to a fresh one, with a starting message that the owner edits before it is sent.
+* [Handoff](handoff.md) - How a long session hands its work to a fresh one, an agent, or a workflow, with a starting message that the owner edits before it is sent.
 * [Storage and memory limits](storage.md) - The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the bounds on a running process.
 * [Named shells](named-shells.md) - The shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
 * [Detached sessions](detached-sessions.md) - The split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share.
@@ -47,7 +47,7 @@ the topic that owns the contract you are changing.
 * [Agent mentions](agent-mentions.md) - The `@agent` mention in the prompt field: what counts as one, and what the main session, which does the delegating, is told.
 * [Critic](critic.md) - `/critic`, a read-only agent on a model from another company that looks for problems in a plan or a change when the owner asks.
 * [Claude Code and Codex as agents](program-agents.md) - The planned @claude-code and @codex: how a session hands a task to the owner's own Claude Code or Codex, what Servo can and can't guard there, and how the answer comes back.
-* [Widgets](widgets.md) - The planned widgets: small programs that an owner asks Servo to make, which add an entry, a line, a page, or a command to the interface, and run in the sandbox without a say in permissions.
+* [Widgets](widgets.md) - Small programs that an owner asks Servo to make, which add an entry, a line, a page, or a command to the interface, and run in the sandbox without a say in permissions.
 * [Terminal attachments](terminal-attachments.md) - The ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.
 * [Vim-style editing](vim-editing.md) - The modal editing of the prompt field: the modes, the commands, what Esc does in each mode, and how the mode is shown.
 * [Title line and status line](title-and-status-rows.md) - The tui.components keys: the templates and owner programs of the terminal's first and last row, and who may configure them.

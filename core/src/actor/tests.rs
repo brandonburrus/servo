@@ -428,6 +428,7 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
             depth: 0,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             cwd: cwd.display().to_string(),
             model: "test".to_owned(),
@@ -931,6 +932,7 @@ async fn a_frontend_inspects_the_session_while_a_turn_runs() {
         servo_agent_sdk::CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from("msg_1"),
             content: vec![ContentPart::Text {
                 text: "go".to_owned(),
@@ -1770,6 +1772,7 @@ mod through_a_driver {
             depth: 0,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             cwd: cwd.display().to_string(),
             model: "test".to_owned(),

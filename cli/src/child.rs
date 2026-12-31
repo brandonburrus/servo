@@ -361,6 +361,7 @@ impl ChildSessions {
             depth: request.depth,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             approval: Some(self.unattended()),
             parent_redaction: Some(request.parent_redaction.clone()),

@@ -9,13 +9,15 @@ use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
 use servo_agent_sdk::{
     CommittedPayload, Escalation, FrontendHost, FrontendStart, GrantRequest, Result,
-    SessionControl, SessionLibrary, SessionSurfaces, Sessions,
+    SessionControl, SessionLibrary, SessionSurfaces, Sessions, ShownWidget, WidgetPiece,
+    WidgetPlace, WidgetPress,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::command::commands;
 use super::host::{Call, Gates, SlowConfig, SlowHost, SlowSession};
+use crate::app::clicking::tests::{left, place};
 use crate::app::permission::tests::{command, manual, settle};
 use crate::frontend::{Capabilities, TICK, show};
 use crate::history::History;
@@ -267,6 +269,22 @@ impl Desk {
                 desk.shared.app().read_the_box();
                 desk.press(KeyCode::Enter);
             }
+            Call::Widget => {
+                let button = WidgetPiece::Button {
+                    label: "Look again".to_owned(),
+                    does: WidgetPress::Press {
+                        id: "again".to_owned(),
+                    },
+                };
+                let shown = ShownWidget::new("staging", WidgetPlace::Top);
+                let shown = shown.with_line(vec![vec![button]]);
+                *desk.session().widgets.lock().expect("not poisoned") = vec![shown];
+                desk.shows("Look again").await;
+                let screen = desk.screen();
+                let rows: Vec<String> = screen.lines().map(str::to_owned).collect();
+                let (column, row) = place(&rows, "Look again");
+                let _ = desk.typed.send(Ok(Input::Mouse(left(column, row))));
+            }
             Call::Command => desk.sends("/work"),
             Call::Completions => desk.writes("/work it is "),
             Call::Files => desk.writes("read @"),
@@ -277,6 +295,7 @@ impl Desk {
             }
             Call::Library | Call::StopSession => panic!("a test opens the list by itself"),
             Call::Reach => panic!("the test itself cuts the connection"),
+            Call::Handoff => desk.sends("/handoff"),
             Call::News => panic!("the clock makes this call, and nothing that is typed"),
             // Whoever leaves with nothing on screen going asks the session itself.
             Call::Outcome => desk.chord(KeyModifiers::CONTROL, KeyCode::Char('c')),

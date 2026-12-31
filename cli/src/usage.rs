@@ -17,7 +17,7 @@ use servo_agent_plugin_budgeting::usage::{
 use servo_agent_sdk::kept::{self, KeptUsage};
 use servo_agent_sdk::{
     KEPT_FILE, PriceTable, Result as Answer, SessionId, Skipped, USAGE_DIR, Usage, UsageNews,
-    UsageReport, UsageRow, Warning, grouped, joined, resume,
+    UsageReport, UsageRow, Warning, WidgetCosts, grouped, joined, resume,
 };
 
 use crate::app::sources_for;
@@ -391,6 +391,56 @@ pub(crate) fn stream(
             told(&read).with_unplaced(gathered.gone),
         )));
     }
+}
+
+/// What the sessions of `store` cost by `now`: today, since Monday, and this month, by days in
+/// UTC as everywhere in these reports.
+pub(crate) fn costs(
+    store: &SessionStore,
+    prices: &PriceTable,
+    now: jiff::Timestamp,
+) -> Result<WidgetCosts, Fail> {
+    let day = |at| jiff::tz::Offset::UTC.to_datetime(at).date();
+    let today = day(now);
+    let monday = today
+        .saturating_sub(jiff::Span::new().days(i64::from(today.weekday().to_monday_zero_offset())));
+    let first = today.first_of_month();
+    let from = monday.min(first);
+    let gathered = gather(store, None, None, None)?;
+    // Nothing of what was written last before then counts.
+    let is_new = |source: &SessionSource| {
+        let changed = std::fs::metadata(&source.log).and_then(|meta| meta.modified());
+        let changed = changed
+            .ok()
+            .and_then(|at| jiff::Timestamp::try_from(at).ok());
+        changed.is_none_or(|at| day(at) >= from)
+    };
+    let sources = match gathered.scope {
+        Scope::All(sources)
+        | Scope::Here {
+            sessions: sources, ..
+        } => sources,
+        Scope::Session(source) => vec![source],
+    };
+    let query = Query {
+        scope: Scope::All(sources.into_iter().filter(is_new).collect()),
+        deleted: gathered.deleted,
+        since: Day::parse(&from.to_string()),
+        cache_visible: true,
+    };
+    let outcome = report(&query, prices);
+    remember_usage(store, &outcome.from_log);
+    let since = |day: jiff::civil::Date| {
+        let day = day.to_string();
+        let rows = outcome
+            .report
+            .rows()
+            .iter()
+            .filter(|row| row.day() >= day.as_str());
+        rows.map(|row| row.figures().cost_usd())
+            .sum::<Option<f64>>()
+    };
+    Ok(WidgetCosts::new(since(today), since(monday), since(first)))
 }
 
 /// What the stored session `id` and everything below it cost, in trillionths of a dollar.

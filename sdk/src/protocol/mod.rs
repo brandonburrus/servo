@@ -48,6 +48,7 @@ mod tool_pictures;
 pub(crate) mod transcript;
 #[cfg(feature = "plugin")]
 pub mod view;
+mod widget;
 mod workflow;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
@@ -125,6 +126,10 @@ pub use transcript::{
     Change, FOLDER_MOVED_NOTE, MESSAGE_IDS_HASH_SEED, Transcript, TranscriptEntry, hash_message_id,
     message_ids_hash, neutralised, result_header, safe_string, shell_message_text,
     tool_result_text,
+};
+pub use widget::{
+    ShownWidget, WIDGET_PIECES_MOST, WIDGET_ROWS_MOST, WIDGET_TEXT_MOST, WidgetAnswer, WidgetColor,
+    WidgetPiece, WidgetPlace, WidgetPress, WidgetRow,
 };
 pub use workflow::{
     RunningWorkflow, WORKFLOW_STARTED, WorkflowAt, WorkflowGiven, WorkflowInk, WorkflowNews,

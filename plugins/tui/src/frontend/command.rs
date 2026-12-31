@@ -35,7 +35,7 @@ use crate::leaving::Parting;
 use crate::mention::Mention;
 use crate::opening::see_out;
 use crate::seen::{self, Seen};
-use crate::surface::Shared;
+use crate::surface::{Filled, Shared};
 
 /// The commands that have the session read its config again.
 const READ_THE_CONFIG: [&str; 3] = ["reload", "config", "plugin"];
@@ -329,6 +329,10 @@ impl Attended<'_> {
         }
         // A command can want back what a session put away holds until it is closed: its log,
         // or the worktree it works in.
+        let handoff = (name == commands::HANDOFF).then(|| {
+            let keyed = self.shared.app().keyed(&line);
+            (line.clone(), keyed)
+        });
         let closed = (!commands::leaves(&line)).then(|| self.monitor.calls.all_closed());
         let cancellable = command.cancellable();
         let (stop, stopped) = oneshot::channel();
@@ -346,7 +350,13 @@ impl Attended<'_> {
             shared.take_warned();
             let running = seen::watch(seen::acting_on(
                 Arc::clone(&session),
-                caught(&name, command.run(&args, &*shared, session)),
+                caught(&name, async {
+                    match &handoff {
+                        // Its screen is the surface's own, as that of the keybindings is.
+                        Some((line, keyed)) => shared.hand_off(line, keyed, &session).await,
+                        None => command.run(&args, &*shared, session).await,
+                    }
+                }),
             ));
             let ran = match cancellable {
                 true => race(running, unless_opening(&shared, stopped)).await,
@@ -561,6 +571,7 @@ impl Attended<'_> {
                     self.shared.take_submitted_line();
                     self.shared.take_dictate();
                     self.shared.take_fill();
+                    self.shared.take_handed();
                 }
                 if failed {
                     // The command's own, to go with the lines to the session it opened.
@@ -586,8 +597,13 @@ impl Attended<'_> {
         if self.shared.take_dictate() {
             self.dictate(false);
         }
-        if let Some(text) = self.shared.take_fill() {
-            self.shared.app().fill(&text);
+        match self.shared.take_fill() {
+            Some(Filled::Written(text)) => self.shared.app().fill(&text),
+            Some(Filled::Pasted(text)) => {
+                let mut app = self.shared.app();
+                app.beneath_modal(|app| app.pastes_words(&text));
+            }
+            None => {}
         }
         // What the command asked to send goes to the session that is shown after it, the way
         // a typed line would.
@@ -597,6 +613,8 @@ impl Attended<'_> {
             self.shared.app().waiting.sends_a_turn();
             Outgoing::Turns { turns, line }
         });
+        let handed = self.shared.take_handed().filter(|_| opened.is_some());
+        let outgoing = outgoing.or_else(|| handed.map(Outgoing::Prompt));
         if let Some(next) = opened {
             return self.open(next, None, outgoing);
         }
