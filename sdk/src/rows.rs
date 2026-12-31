@@ -347,7 +347,7 @@ fn value(inside: &str) -> Result<RowPart, RowTemplateError> {
     let Some(value) = RowValue::named(name) else {
         let near = RowValue::ALL
             .iter()
-            .map(|value| (distance(name, value.name()), value.name()))
+            .map(|value| (letters_apart(name, value.name()), value.name()))
             .min()
             .filter(|(far, _)| *far <= 3);
         let hint = match near {
@@ -385,8 +385,9 @@ fn value(inside: &str) -> Result<RowPart, RowTemplateError> {
     Ok(RowPart::Value(value, role))
 }
 
-/// How many letters apart two names are.
-fn distance(a: &str, b: &str) -> usize {
+/// How many letters apart two names are, for "did you mean".
+#[must_use]
+pub fn letters_apart(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, one) in a.chars().enumerate() {
