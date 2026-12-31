@@ -491,7 +491,7 @@ fn a_host_of_another_protocol_is_named_with_its_version() {
             let start = saved(&root);
             let held = hold(&root);
             // An older one and a newer one.
-            for protocol in [0, 8] {
+            for protocol in [0, servo_agent_sdk::protocol::connection::PROTOCOL + 1] {
                 let (file, listener) = posing(&root, std::process::id());
                 let host = std::thread::spawn(move || {
                     let (mut stream, _) = listener.accept().expect("somebody connects");

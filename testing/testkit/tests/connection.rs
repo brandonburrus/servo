@@ -2094,7 +2094,7 @@ async fn a_client_is_told_when_its_host_speaks_another_protocol() {
         let welcome = serde_json::json!({
             "jsonrpc": "2.0", "id": hello["id"],
             "result": {
-                "protocol": 8, "version": "0.1.0", "session_id": "old",
+                "protocol": servo_agent_sdk::protocol::connection::PROTOCOL + 1, "version": "0.1.0", "session_id": "old",
                 "running": {"turn": true, "queued": 1, "jobs": 2},
             },
         });
