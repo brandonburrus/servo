@@ -1,6 +1,6 @@
 //! What the entries, the mode, and the owner's answers make of a line.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -347,6 +347,28 @@ fn a_servo_command_does_not_speak_for_where_its_output_goes() {
         let examined = examine(line, &manual(&[]), &hosting());
         assert_eq!(examined.items.len(), 1, "{line}");
         assert_eq!(!examined.unsettled.is_empty(), speaks, "{line}");
+    }
+}
+
+/// Two commands of the same words are one question, which stays when one of them cannot
+/// speak for itself.
+#[test]
+fn a_servo_command_does_not_speak_for_another_of_the_same_words() {
+    for (line, speaks) in [
+        ("job logs; job logs", true),
+        ("job logs; job logs > a", false),
+        ("job logs > a; job logs", false),
+        ("job logs; job logs; job logs >> a", false),
+        ("job logs; job logs x > a", true),
+    ] {
+        let examined = examine(line, &manual(&[]), &hosting());
+        let words: HashSet<_> = examined.items.iter().map(|item| &item.words).collect();
+        assert_eq!(words.len(), examined.items.len(), "{line}");
+        let settled = examined
+            .unsettled
+            .iter()
+            .any(|unsettled| unsettled.item == 0);
+        assert_eq!(settled, speaks, "{line}");
     }
 }
 

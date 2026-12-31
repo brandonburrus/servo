@@ -1,6 +1,6 @@
 //! Holding every part of a line against a policy.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -234,12 +234,38 @@ impl Examined {
 /// Decide `line`. It may block for as long as reading the line does, so a caller
 /// on a runtime runs it on a blocking thread.
 pub(crate) fn examine(line: &str, policy: &Policy, around: &Surroundings) -> Examined {
+    examine_and_read(line, policy, around).0
+}
+
+/// The same, with what was read.
+pub(super) fn examine_and_read(
+    line: &str,
+    policy: &Policy,
+    around: &Surroundings,
+) -> (Examined, Reading) {
     let reading = read_line(line, around);
     let mut examined = decide(&reading, policy, around);
     if let Some(review) = &mut examined.review {
         review.line = reading.without_comments(line);
     }
-    examined
+    (examined, reading)
+}
+
+/// The entry or the answer that allows each command of `reading`, where one does.
+pub(super) fn allowing(
+    reading: &Reading,
+    policy: &Policy,
+    around: &Surroundings,
+) -> Vec<Option<PermissionCause>> {
+    let links = Links::default();
+    let check = Check::new(reading, policy, around, &links);
+    let commands = reading.commands.iter();
+    commands
+        .map(|command| {
+            let (_, glob, source) = check.allowed_by(command, &command.argv())?;
+            Some(PermissionCause::entry(glob.as_str(), source.cloned()))
+        })
+        .collect()
 }
 
 /// Decide a Servo command as it was invoked, where every word is known.
@@ -261,13 +287,7 @@ pub(crate) fn remembered_as(line: &str) -> (String, Vec<String>) {
 
 fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined {
     let links = Links::default();
-    let check = Check {
-        policy,
-        around,
-        entries: Entries::new(policy),
-        tools: Tools::new(around, &links),
-        reading,
-    };
+    let check = Check::new(reading, policy, around, &links);
     let asked = policy.mode != PermissionMode::All || policy.guards();
     let unreadable = reading
         .unreadable
@@ -278,7 +298,7 @@ fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined
         ..Examined::clear()
     };
     let reads = check.reads_only();
-    let mut asked = HashSet::new();
+    let mut asked = HashMap::new();
     for command in &reading.commands {
         check.command(command, &reads, &mut asked, &mut examined);
     }
@@ -352,7 +372,22 @@ struct Check<'a> {
     reading: &'a Reading,
 }
 
-impl Check<'_> {
+impl<'a> Check<'a> {
+    fn new(
+        reading: &'a Reading,
+        policy: &'a Policy,
+        around: &'a Surroundings,
+        links: &'a Links,
+    ) -> Self {
+        Self {
+            policy,
+            around,
+            entries: Entries::new(policy),
+            tools: Tools::new(around, links),
+            reading,
+        }
+    }
+
     /// The commands on the built-in list, as they stand in this line. Empty when
     /// the list decides nothing.
     fn reads_only(&self) -> Reads {
@@ -463,13 +498,13 @@ impl Check<'_> {
         })
     }
 
-    /// Add what stands against one command. `asked` are the ones already added,
-    /// since the same command twice is one question.
+    /// Add what stands against one command. `asked` are the ones already added, each with
+    /// the place of its item, since the same command twice is one question.
     fn command(
         &self,
         command: &LineCommand,
         reads: &Reads,
-        asked: &mut HashSet<(PermissionVerdict, Vec<Option<String>>)>,
+        asked: &mut HashMap<(PermissionVerdict, Vec<Option<String>>), usize>,
         examined: &mut Examined,
     ) {
         let words = command.argv();
@@ -500,20 +535,31 @@ impl Check<'_> {
                 _ => {}
             }
         }
-        if !asked.insert((verdict, words.clone())) {
+        let mut item = PermissionItem::command(words.clone(), verdict, cause);
+        let speaks = self.speaks_for_itself(command, &item);
+        if let Some(&same) = asked.get(&(verdict, words.clone())) {
+            // An item goes only when every command it stands for would let it.
+            if !git_reads {
+                examined.git_reads.retain(|at| *at != same);
+            }
+            if speaks.is_none() {
+                examined
+                    .unsettled
+                    .retain(|unsettled| unsettled.item != same);
+            }
             return;
         }
+        asked.insert((verdict, words), examined.items.len());
         if git_reads {
             examined.git_reads.push(examined.items.len());
         }
-        let mut item = PermissionItem::command(words, verdict, cause);
         if let Some((start, end)) = command.span() {
             item = item.at(start, end);
         }
         if verdict == PermissionVerdict::Ask {
             item.suggested = self.suggested(command, &item.words);
         }
-        if let Some(argv) = self.speaks_for_itself(command, &item) {
+        if let Some(argv) = speaks {
             examined.unsettled.push(Unsettled {
                 item: examined.items.len(),
                 name: command.name().to_owned(),
@@ -560,20 +606,37 @@ impl Check<'_> {
                 PermissionCause::guard(refused.reason()),
             ));
         }
-        if policy.answers.iter().any(
-            |answer| matches!(answer, Allowed::Command(glob) if self.covers(glob, command, words)),
-        ) {
+        let allowed = self.allowed_by(command, words);
+        if matches!(allowed, Some((AllowedBy::Session, ..))) {
             return None;
         }
         if let Some(asked) = entry(PermissionVerdict::Ask) {
             return Some(asked);
         }
-        let allowed = self
-            .entries
-            .about(&name, PermissionVerdict::Allow)
-            .any(|rule| self.covers(&rule.glob, command, words));
-        (!allowed && policy.mode != PermissionMode::All)
+        (allowed.is_none() && policy.mode != PermissionMode::All)
             .then(|| (PermissionVerdict::Ask, mode_cause(policy)))
+    }
+
+    /// The answer or the entry that allows a command, the answer first, and the file that
+    /// the entry is in.
+    fn allowed_by(
+        &self,
+        command: &LineCommand,
+        words: &[Option<String>],
+    ) -> Option<(AllowedBy, &'a CommandGlob, Option<&'a String>)> {
+        let policy = self.policy;
+        let answered = policy.answers.iter().find_map(|answer| match answer {
+            Allowed::Command(glob) if self.covers(glob, command, words) => Some(glob),
+            _ => None,
+        });
+        if let Some(glob) = answered {
+            return Some((AllowedBy::Session, glob, None));
+        }
+        let name = Name::of(command.name());
+        self.entries
+            .about(&name, PermissionVerdict::Allow)
+            .find(|rule| self.covers(&rule.glob, command, words))
+            .map(|rule| (AllowedBy::Entry, &rule.glob, rule.source.as_ref()))
     }
 
     /// What Servo refuses a command for by itself. An entry of the owner's, or an answer,
@@ -643,26 +706,12 @@ impl Check<'_> {
         if policy.mode == PermissionMode::All {
             return policy.allowance(AllowedBy::Mode);
         }
-        let answered = policy.answers.iter().find_map(|answer| match answer {
-            Allowed::Command(glob) if self.covers(glob, command, words) => Some(glob),
-            _ => None,
-        });
-        if let Some(glob) = answered {
-            return policy
-                .allowance(AllowedBy::Session)
-                .with_entry(glob.as_str());
-        }
-        let name = Name::of(command.name());
-        let entry = self
-            .entries
-            .about(&name, PermissionVerdict::Allow)
-            .find(|rule| self.covers(&rule.glob, command, words));
-        let allowance = policy.allowance(AllowedBy::Entry);
-        match entry {
-            Some(rule) => allowance
-                .with_entry(rule.glob.as_str())
-                .with_source(rule.source.clone()),
-            None => allowance,
+        match self.allowed_by(command, words) {
+            Some((by, glob, source)) => policy
+                .allowance(by)
+                .with_entry(glob.as_str())
+                .with_source(source.cloned()),
+            None => policy.allowance(AllowedBy::Entry),
         }
     }
 
