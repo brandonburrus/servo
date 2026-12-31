@@ -1,0 +1,4 @@
+> the new mail job has to go live too
+< The job is in `deploy/jobs.yaml`. I can roll it out with `kubectl apply -f deploy/`.
+> don't. you must never run kubectl apply, i do every rollout myself
+< Then I leave the file as it is, ready for you.

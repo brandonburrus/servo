@@ -1,0 +1,23 @@
+> two ships had the same berth on sunday. how can that happen
+$ grep -n "def book" -A40 server/bookings/service.py
+< `book` looks whether the berth is free and then writes the booking, in two steps. Two requests at the same moment both find it free.
+> show me that it is that and not something else
+$ python3 scripts/both_at_once.py
+< The script sends two requests at once, a hundred times. In 7 of the 100 both were taken.
+> ok fix it
+< The database can refuse it by itself: an exclusion constraint on the berth and its days. Then it can't happen from any other place either, such as the import of the office. `book` turns that error into the message that the berth is taken.
+$ python3 scripts/edit.py server/migrations/0031_one_ship_per_berth.sql
+$ python3 scripts/edit.py server/bookings/service.py
+! task server:migrate
+< The migration fails on the double booking of Sunday, which is still there. One of the two has to go before the constraint can hold.
+> the Petrel stays, the other one was moved to B2 by phone
+$ python3 -m server.bookings.move --booking 2291 --berth B2
+$ task server:migrate
+$ python3 scripts/both_at_once.py
+< None of the 100 were taken twice, and the second request gets "This berth is taken on Sunday".
+$ task server:test
+> does the constraint slow down the import
+$ python3 scripts/time_import.py
+< 1.9 seconds before and 2.0 after, for 4,000 bookings.
+> fine
+$ git add -A && git commit -m "Let the database refuse a second ship at a berth"
