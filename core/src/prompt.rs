@@ -54,8 +54,7 @@ pub const INDEX_ORDER: i32 = 100;
 const INTRODUCTION: &str = "You are servo, a helpful coding agent.";
 
 /// How to work. The rest of what a model does is left to the model.
-const HABITS: &str = "Keep going until the task is done, and check your work by running it. Do what was \
-asked and no more.";
+const HABITS: &str = "Do what was asked and no more.";
 
 /// How a session ends, which a step of a workflow is told otherwise.
 const SUMMARY: &str =
