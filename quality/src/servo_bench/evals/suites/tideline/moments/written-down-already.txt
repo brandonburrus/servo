@@ -1,0 +1,7 @@
+> the calendar shows yesterday for me, i'm on a train in portugal
+$ grep -n "new Date()" -r web/src
+< The calendar took the day of the browser.
+> days are always the ones of the harbor, not of the browser
+$ python3 scripts/edit.py web/src/lib/days.ts
+$ task web:test
+< It takes the harbor's day now, wherever the browser is.

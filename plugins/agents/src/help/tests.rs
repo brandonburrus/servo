@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
 use serde_json::json;
-use servo_agent_sdk::ReasoningEffort;
+use servo_agent_sdk::{AgentProgram, ReasoningEffort};
 
 use super::*;
-use crate::testing::{agents, definition};
+use crate::testing::{agents, definition, with_programs};
 
 #[test]
 fn an_agent_says_how_it_is_set_up_and_how_to_start_it() {
@@ -109,4 +109,35 @@ fn long_instructions_are_cut_at_a_line() {
     let kept = cut(&text);
     assert!(kept.len() < TEXT_MAX + 64);
     assert!(kept.ends_with("ééééééé\n\nThe rest is in the file."));
+}
+
+#[test]
+fn a_program_says_that_the_user_is_asked_first() {
+    let section = section(&crate::testing::with_programs(None)).unwrap();
+    let codex = section.entries.last().unwrap();
+    assert_eq!(codex.name, "codex");
+    assert_eq!(codex.insert, "/agents start --agent codex ");
+    assert!(codex.facts[0].1.contains("asked"), "{codex:?}");
+}
+
+/// It has no model or effort of Servo's to choose, so the list says how it runs.
+#[test]
+fn a_program_says_how_it_takes_a_handoff() {
+    let takes = |allowed| takes_as(&FoundProgram::new(AgentProgram::Codex, None, allowed));
+    let asked = takes(None);
+    assert_eq!(asked.about, "Your own Codex, on its plan");
+    assert_eq!((&asked.model, &asked.effort), (&None, &None));
+    for (allowed, said) in [
+        (None, "You are asked before its first use"),
+        (Some(ProgramPlace::Worktree), "in a worktree of its own"),
+        (Some(ProgramPlace::Folder), "in your folder"),
+    ] {
+        let runs = takes(allowed).runs.unwrap();
+        assert!(runs.contains(said), "{runs}");
+    }
+    let entries = section(&with_programs(None)).unwrap().entries;
+    let groups: Vec<_> = entries.iter().map(|it| (&*it.name, &*it.group)).collect();
+    let apart = [("claude-code", EXTERNAL), ("codex", EXTERNAL)];
+    assert_eq!(groups[0], ("reviewer", ""));
+    assert_eq!(groups[1..], apart, "they are last");
 }

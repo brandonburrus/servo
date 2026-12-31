@@ -231,6 +231,25 @@ fn no_topic_is_listed_twice() {
 }
 
 #[test]
+fn memory_has_a_topic_of_its_own() {
+    let mut all = docs();
+    all.push(doc("reflect", HelpTopic::Memory, "What it learned"));
+    all.push(doc("memory", HelpTopic::Memory, "What it remembers"));
+    let seen = Seen::of(all, 130, 40);
+    let topic = seen
+        .screen
+        .topics
+        .iter()
+        .find(|topic| topic.name == "Memory");
+    let items = topic
+        .expect("the topic")
+        .items
+        .iter()
+        .map(|item| &*item.name);
+    assert_eq!(items.collect::<Vec<_>>(), ["/memory", "/reflect"]);
+}
+
+#[test]
 fn enter_goes_into_a_topic_and_then_writes_the_command() {
     let mut seen = Seen::wide();
     seen.go(&[DOWN, DOWN, ENTER]);
@@ -517,4 +536,45 @@ fn a_click_selects_a_topic_then_opens_it() {
     clicks(&mut seen, "/sessions");
     let path = seen.path();
     assert!(path.ends_with("› /sessions"), "{path}");
+}
+
+/// Another program stands under a heading of its own, which no key or click lands on.
+#[test]
+fn a_group_is_below_the_others_of_its_topic() {
+    let with = |own: Vec<HelpEntry>| {
+        let codex = HelpEntry::new("codex", "Your own Codex").with_group("External Agents");
+        let entries = own.into_iter().chain([codex]).collect();
+        let section = HelpSection::new("Agents", "What they are.")
+            .with_empty("Make one first.")
+            .with_entries(entries);
+        let doc = doc("agents", HelpTopic::Background, "List the agents");
+        Seen::of(vec![doc.with_section(Some(section))], 130, 30)
+    };
+    let row = |seen: &Seen, words: &str| {
+        let rows = seen.rows();
+        let at = rows.iter().position(|row| row.contains(words));
+        at.unwrap_or_else(|| panic!("{words}: {}", seen.text()))
+    };
+    let mut seen = with(vec![HelpEntry::new("reviewer", "Reviews a diff")]);
+    let click = |seen: &mut Seen, words: &str| {
+        let (x, y) = crate::app::clicking::tests::place(&seen.rows(), words);
+        let clicked = seen.screen.click(x, y);
+        seen.draw();
+        clicked
+    };
+    click(&mut seen, "Agents");
+    let heading = row(&seen, "External Agents ─");
+    assert!(row(&seen, "Reviews a diff") < heading);
+    assert_eq!(row(&seen, "Your own Codex"), heading + 1);
+    let (x, y) = crate::app::clicking::tests::place(&seen.rows(), "codex");
+    let shown = &seen.terminal.backend().buffer()[(x, y)];
+    assert_eq!(Some(shown.fg), palette().style(Role::Codex).fg);
+    click(&mut seen, "Your own Codex");
+    assert_eq!(seen.path(), "Help › Agents › codex");
+    // Inside the topic it is the same list.
+    assert!(row(&seen, "External Agents") > row(&seen, "reviewer"));
+
+    let mut seen = with(Vec::new());
+    click(&mut seen, "Agents");
+    assert!(row(&seen, "Make one first.") < row(&seen, "External Agents ─"));
 }

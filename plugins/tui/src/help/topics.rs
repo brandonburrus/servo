@@ -5,7 +5,7 @@ use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{CommandDoc, HelpEntry, HelpTopic};
 
 /// The topics in the order they are listed, with what each one is about.
-const TOPICS: [(HelpTopic, &str, &str); 7] = [
+const TOPICS: [(HelpTopic, &str, &str); 8] = [
     (
         HelpTopic::Sessions,
         "Sessions",
@@ -36,6 +36,12 @@ const TOPICS: [(HelpTopic, &str, &str); 7] = [
          a command that keeps running in the background.",
     ),
     (
+        HelpTopic::Memory,
+        "Memory",
+        "Servo remembers what is worth knowing in later sessions, and can learn from the ones \
+         that are over. See what it keeps, and change it.",
+    ),
+    (
         HelpTopic::Permissions,
         "Permissions",
         "Permissions decide which commands run without asking you. The sandbox limits what a \
@@ -57,7 +63,7 @@ const NO_SKILLS: &str = "You have none yet. A skill is a folder with a `SKILL.md
      `~/.agents/skills/`, or in `.agents/skills/` for one project.";
 
 /// The commands in the order their topics list them. One that is not here follows them.
-const ORDER: [&str; 35] = [
+const ORDER: [&str; 37] = [
     "new",
     "sessions",
     "fork",
@@ -80,6 +86,8 @@ const ORDER: [&str; 35] = [
     "worktree",
     "agents",
     "jobs",
+    "memory",
+    "reflect",
     "permissions",
     "sandbox",
     "config",
@@ -166,6 +174,8 @@ pub(super) struct Item {
     pub(super) subcommands: Vec<Item>,
     /// What choosing it writes in the prompt.
     pub(super) insert: String,
+    /// The heading that it stands under, below the items without one.
+    pub(super) group: String,
     /// Whether it is a command rather than something that a command starts.
     pub(super) command: bool,
 }
@@ -353,6 +363,7 @@ fn set_up(entry: &HelpEntry, clean: &dyn Fn(&str) -> String) -> Item {
             .map(|(label, says)| (line(label, clean), line(says, clean)))
             .collect(),
         text: clean(&entry.text),
+        group: line(&entry.group, clean),
         // It is typed for the person, so it is never what is hidden from them, and a line
         // break in it would be a line they did not write.
         insert: servo_agent_sdk::display_safe(&entry.insert).replace(['\n', '\t'], " "),

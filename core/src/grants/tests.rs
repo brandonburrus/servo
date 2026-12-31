@@ -117,3 +117,86 @@ fn an_unknown_version_grants_nothing_and_is_not_overwritten() {
     assert!(error.contains("version"), "{error}");
     assert_eq!(std::fs::read_to_string(store.path()).unwrap(), text);
 }
+
+#[test]
+fn the_owners_word_on_a_program_is_kept_for_its_project() {
+    let home = tempfile::tempdir().unwrap();
+    let (shop, blog) = (home.path().join("shop"), home.path().join("blog"));
+    let grants = ProgramGrants::at(home.path());
+    let (claude, codex) = (AgentProgram::ClaudeCode, AgentProgram::Codex);
+    assert_eq!(grants.allowed(&shop, claude), None);
+
+    grants.allow(&shop, claude, ProgramPlace::Folder).unwrap();
+    grants.allow(&shop, codex, ProgramPlace::Folder).unwrap();
+    // The last word counts, and what was said of the other stays.
+    grants.allow(&shop, claude, ProgramPlace::Worktree).unwrap();
+    assert_eq!(grants.allowed(&shop, claude), Some(ProgramPlace::Worktree));
+    assert_eq!(grants.allowed(&shop, codex), Some(ProgramPlace::Folder));
+    assert_eq!(grants.allowed(&blog, claude), None);
+}
+
+/// A file that cannot be read allows nothing, and is not written over.
+#[test]
+fn a_broken_file_lets_no_program_work() {
+    let home = tempfile::tempdir().unwrap();
+    let grants = ProgramGrants::at(home.path());
+    let program = AgentProgram::Codex;
+    grants
+        .allow(home.path(), program, ProgramPlace::Folder)
+        .unwrap();
+    for broken in ["{", "[]", r#"{"version": 99}"#, r#"{"projects": []}"#] {
+        std::fs::write(&grants.0.path, broken).unwrap();
+        assert_eq!(grants.allowed(home.path(), program), None, "{broken}");
+        let refused = grants.allow(home.path(), program, ProgramPlace::Folder);
+        assert!(refused.is_err(), "{broken}");
+        assert_eq!(std::fs::read_to_string(&grants.0.path).unwrap(), broken);
+    }
+}
+
+/// Why nothing was kept is said with the path that is in the way.
+#[test]
+fn what_keeps_the_owners_word_from_being_written_is_said() {
+    let refused = |prepare: &dyn Fn(&Path)| {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        prepare(&home);
+        let grants = ProgramGrants::at(&home);
+        let program = AgentProgram::Codex;
+        let kept = grants.allow(dir.path(), program, ProgramPlace::Folder);
+        assert_eq!(grants.allowed(dir.path(), program), None);
+        kept.unwrap_err()
+    };
+    let in_the_way = |path: PathBuf| std::fs::create_dir_all(path).unwrap();
+    let file = |home: &Path| GrantsStore::at(home).path;
+
+    let why = refused(&|home| std::fs::write(home, "a file").unwrap());
+    assert!(
+        why.contains("could not create the grants directory"),
+        "{why}"
+    );
+    let why = refused(&|home| in_the_way(lock_beside(&file(home))));
+    assert!(why.contains("could not open the grants lock"), "{why}");
+    let why = refused(&|home| in_the_way(file(home)));
+    assert!(why.contains("could not read"), "{why}");
+    let why = refused(&|home| {
+        in_the_way(home.to_path_buf());
+        let root = root_key(home.parent().unwrap());
+        let broken = json!({ "projects": { root: 3 } }).to_string();
+        std::fs::write(file(home), broken).unwrap();
+    });
+    assert!(
+        why.contains("a project entry that is not an object"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_site_that_is_taken_back_leaves_the_others() {
+    let (_dir, store, project) = store();
+    let home = store.path.parent().unwrap();
+    for site in ["https://a.example", "https://b.example"] {
+        store.add_site(&project, site).unwrap();
+    }
+    forget_granted_site(home, &project, "https://a.example").unwrap();
+    assert_eq!(store.sites(&project), ["https://b.example"]);
+}

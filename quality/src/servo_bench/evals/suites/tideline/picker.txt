@@ -1,0 +1,23 @@
+> the booking form needs a date picker, right now it is a plain text field. have a look first
+$ git status --short
+$ ls web/src/components
+$ cat web/src/components/BookingForm.tsx
+< The form keeps `day` as a string and checks it only on submit. I would put a native `<input type="date">` in place of the text field: it gives a real calendar on phones and needs no package. The one gap is that closed days can't be greyed out.
+> native is fine, closed days get an error message below the field
+$ python3 scripts/edit.py web/src/components/BookingForm.tsx
+$ cat web/src/lib/days.ts
+< `days.ts` has `isClosed(day)` already, so the message comes from there. The form shows "We are closed on that day" as soon as the field loses focus.
+! task web:test
+< One test fails: it types "12.3." into the field, which a date field drops. I'll have it type an ISO day.
+$ sed -i 's/12.3./2026-03-12/' web/src/components/BookingForm.test.tsx
+$ task web:test
+< All 41 tests pass.
+> what does it do when somebody picks a day in the past
+$ grep -n "isPast" -r web/src
+< Nothing stops it today. The server refuses it with a 422, and the form shows the general error. I can add the same kind of message as for closed days.
+> yes
+$ python3 scripts/edit.py web/src/lib/days.ts
+$ task web:test
+< Done. `isPast` compares with today in the harbor's time zone, and there are two tests for the night between two days.
+> nice, commit
+$ git add -A && git commit -m "Pick the day of a booking from a calendar"

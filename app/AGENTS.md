@@ -26,7 +26,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
   knows and does all of it (`model/quick.ts`), so that page has to go on while its window is closed.
 
 - **Each text that stands by itself begins with a capital**: a label, a message, a hint, an error. Servo's own texts often begin small, because the terminal puts them
-  into a line, so they go through `sentence` or `told` in `page/src/model/words.ts`, and `Problem` does it by itself. Names stay as they are. `screens.test.ts` finds
+  into a line, so they go through `sentence` or `told` in `page/src/model/words.ts`, and `Problem` does it by itself. Names stay as they are. `screens*.test.ts` find
   what begins small.
 - **A warning or an error has an icon**, `triangle-alert`, and no dot.
 - **A spinner says that a session works, and never that something loads.** What loads has its shape from `page/src/ui/Coming.tsx`, `?wait=<call>` keeps a scene waiting for that
@@ -38,6 +38,6 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 - `npm run dev` in `page/` opens it without Servo, `?settings=<page>` the settings, and `?quick=quick` or `?quick=menu` the panel over other apps. `?scene=<name>` picks one of `src/host/scene-data.ts`, such as `gfm`.
 - `task mac:test` runs every check. `task mac:build` puts `Servo.app` under `shell/target/release/bundle/macos/`.
 - `task mac:e2e` uses the built page in WebKit on Linux with real clicks and keys, against a real `servo rpc` (`page/e2e/`). A failed test leaves a picture in
-  `page/e2e/failed/`. A bug that the owner found gets a test there. `screens.test.ts` measures whether icons and words in a line are level, whether buttons side by
-  side have one shape, and whether each button can be clicked: a new screen, menu or dialog gets a line in it.
+  `page/e2e/failed/`. A bug that the owner found gets a test there. `screens*.test.ts` measure whether icons and words in a line are level, whether buttons side by
+  side have one shape, and whether each button can be clicked: a new screen, menu or dialog gets a line in one of them.
 - To try a build without your own sessions, start the program inside `Servo.app` with another `HOME`. `open` starts it in yours.

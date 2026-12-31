@@ -17,12 +17,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use async_trait::async_trait;
 use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
 use servo_agent_sdk::{
-    AgentBrief, AgentInfo, AgentLoad, Assignment, AutomationRun, BackgroundProcesses, ChildHandle,
-    ChildSpec, CommandFilter, EndReason, Error, EventStream, Executor, HostedJob, HostedWork,
-    JobPost, LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn, PastSessions, PluginLine,
-    QuestionReply, QuestionRequest, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps,
-    SessionRef, SharedWorktree, Spawned, StartRequest, StayOpen, SummarizerReply,
-    SummarizerRequest, TurnOutcome, Warning, WorkOrigin, WorktreeLeft,
+    AgentBrief, AgentInfo, AgentLoad, AgentProgram, Assignment, AutomationRun, BackgroundProcesses,
+    ChildHandle, ChildSpec, CommandFilter, EndReason, Error, EventStream, Executor, HostedJob,
+    HostedWork, JobPost, LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn, PastSessions,
+    PluginLine, ProgramLaunch, ProgramPlace, ProgramVersion, QuestionReply, QuestionRequest,
+    ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef, SharedWorktree,
+    Spawned, StartRequest, StayOpen, SummarizerReply, SummarizerRequest, TurnOutcome, Warning,
+    WorkOrigin, WorktreeLeft,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -267,6 +268,39 @@ pub trait ChildHost: Send + Sync {
         Err(Error::Invalid("this host makes no worktrees".to_owned()))
     }
 
+    /// Look for the program that `request` wants as an agent, and say why it cannot be one
+    /// there.
+    async fn find_program(&self, _request: &ChildRequest<'_>) -> Result<ProgramFound> {
+        Err(Error::Invalid(
+            "this host starts no other programs".to_owned(),
+        ))
+    }
+
+    /// Keep the owner's word that `program` may work at `place`, for the project of the
+    /// session that works in `cwd`.
+    async fn allow_program(
+        &self,
+        _cwd: &Path,
+        _program: AgentProgram,
+        _place: ProgramPlace,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Get ready to start the program that an agent is.
+    async fn open_program(self: Arc<Self>, _open: ProgramOpen<'_>) -> Result<ProgramLaunch> {
+        Err(Error::Invalid(
+            "this host starts no other programs".to_owned(),
+        ))
+    }
+
+    /// The file that has what agent `number` of `session` did, when that is a program.
+    fn program_log(&self, session: &SessionId, _number: u64) -> Result<PathBuf> {
+        Err(Error::Other(format!(
+            "what the agents of {session} did cannot be read"
+        )))
+    }
+
     /// The events a session has in the store.
     fn stored(&self, _session: &SessionId) -> Result<Vec<Event>> {
         Ok(Vec::new())
@@ -283,6 +317,27 @@ pub trait ChildHost: Send + Sync {
             "the saved output of {session} cannot be read"
         )))
     }
+}
+
+/// A program that can be an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramFound {
+    pub version: ProgramVersion,
+    /// The owner's earlier answer for the project.
+    pub allowed: Option<ProgramPlace>,
+    /// Whether it can have a worktree there.
+    pub in_git: bool,
+}
+
+/// What a program is started with.
+#[derive(Debug)]
+pub struct ProgramOpen<'a> {
+    pub child: ChildRequest<'a>,
+    pub recorded: &'a ChildSpawnSpec,
+    /// What the program calls the conversation that goes on.
+    pub session: Option<&'a str>,
+    /// Where a socket can be, for something that the program starts.
+    pub side: PathBuf,
 }
 
 /// A child's driver, and the token that cuts short the turn it is running.
@@ -1131,7 +1186,18 @@ impl Hosting {
         }
     }
 
-    fn is_offline(&self) -> bool {
+    /// The directory the session runs in.
+    pub(crate) fn cwd_path(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// What a line of a plugin runs with and where, unless the session is over.
+    pub(crate) fn lines(&self) -> Result<(Arc<LineHost>, Surroundings)> {
+        self.context.lines()
+    }
+
+    /// Whether the run at work must have no network.
+    pub(crate) fn is_offline(&self) -> bool {
         self.place.offline.load(Ordering::SeqCst)
     }
 
@@ -2588,6 +2654,7 @@ pub(crate) fn spec_from(recorded: &ChildSpawnSpec, task: String) -> ChildSpec {
         .with_allow_unenforced_read_only(recorded.unenforced)
         .with_limits(recorded.limits)
         .with_step(recorded.step.clone());
+    spec.program = recorded.program.as_ref().map(|program| program.name);
     spec.system_prompt.clone_from(&recorded.system_prompt);
     spec.model.clone_from(&recorded.model);
     spec.model_role = recorded.model_role.unwrap_or_default();

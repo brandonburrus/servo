@@ -1,0 +1,25 @@
+> the office wants the bookings of a month as csv, with ship, berth, days and what they paid
+$ cat server/bookings/routes.py
+$ cat server/bookings/model.py
+< There is `GET /bookings?month=`, which gives JSON. I'd add `GET /bookings.csv?month=` beside it with the same query. Amounts are kept in cents. Shall the file have euros with a comma or a point?
+> comma
+< Then the columns need a semicolon between them, or a table program splits the amounts.
+> right
+$ python3 scripts/edit.py server/bookings/routes.py
+$ python3 scripts/edit.py server/tests/test_export.py
+! task server:test
+< The ship "Söderhamn" comes out wrong, since I wrote the file without a mark for its encoding. It needs a BOM.
+$ python3 scripts/edit.py server/bookings/routes.py
+$ task server:test
+$ curl -s "localhost:8000/bookings.csv?month=2026-02"
+< 57 rows, and the sum of the last column is the same as on the page for February.
+> can the button go next to the month on the bookings page
+$ python3 scripts/edit.py web/src/pages/Bookings.tsx
+$ task web:test
+< It is there, to the right of the month. While the file is made the button says "Exporting".
+> the button is taller than the select next to it
+$ grep -n "button" web/src/styles/forms.css
+< The select has a height of 36 pixels and the button takes its own from the padding. Both have 36 now.
+$ python3 scripts/edit.py web/src/styles/forms.css
+> good
+$ git add -A && git commit -m "Export the bookings of a month"

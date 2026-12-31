@@ -639,7 +639,12 @@ async fn the_owners_own_critic_wins_and_a_projects_does_not() {
         .with_project(project.path().to_path_buf(), true);
     let settings = Settings::read(&config(json!({}), host)).unwrap();
     let catalog = discover(&settings.dirs);
-    let agents = Agents { settings, catalog };
+    let agents = Agents {
+        settings,
+        catalog,
+        programs: Vec::new(),
+        started_program: AtomicBool::new(false),
+    };
     assert_eq!(
         agents.catalog.find(CRITIC).unwrap().instructions.as_deref(),
         Some("Their way.")
