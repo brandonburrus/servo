@@ -464,7 +464,7 @@ conversation, `servo run`, and `servo session send`.
 | `caution_at` | `4` | Starting an agent prints a line about the added context and cost when it brings the agents running or queued to more than this many. |
 | `max_running` | `8` | How many agents of one session's tree work at once. The rest wait in order. One that waits for its own agents takes no place. |
 | `limits` | none | `requests`, `tokens`, and `cost` for every agent that has none of its own. |
-| `models` | none | Full model names for the short names in definitions. |
+| `models` | none | Full model names for the short names in definitions. User config only. |
 | `allow_unenforced_read_only` | `false` | Whether a read-only agent may start where nothing enforces it. User config only. |
 | `critic_model` | none | The `provider/model` that [`/critic`](/reference/slash-commands/critic/#choose-its-model) uses. The first `/critic` asks and sets it. User config only. |
 | `programs` | none | `path`, `disabled`, and `env` for [`claude-code` and `codex`](#claude-code-and-codex). User config only. |
