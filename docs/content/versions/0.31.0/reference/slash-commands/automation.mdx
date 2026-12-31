@@ -1,0 +1,39 @@
+---
+title: /automation
+description: "See the tasks that Servo starts by itself, open their runs, and turn one on or off."
+order: 39
+---
+
+`/automation` opens your [automations](/docs/use/automations/), the tasks that Servo starts at set
+times or when something new turns up. It comes from the [automations plugin](/reference/built-in-plugins/automations/) and takes no
+arguments.
+
+The list shows for each when it runs next or what it waits for, how its last run ended, and what it cost today. The numbers
+stay up to date while it is open.
+
+| Key | Action |
+|---|---|
+| `Up` / `Down` or `k` / `j` | Move between automations. |
+| `Enter` | Open one: its state, last check, limits, last runs, task, and script. On a run, open its session. |
+| `Ctrl+K` | Choose what to do: run it now, turn it on or off, or delete it. |
+| `/` | Search. |
+| `Esc` | Go back, or close the screen. |
+
+Turning one on shows the whole automation first, or what is different since you approved it. `No` is
+selected, and you can answer yes once you have read to the end. Deleting one asks first, and the
+sessions of its runs stay.
+
+A branch whose checks still failed after [three tries](/reference/built-in-plugins/automations/#when-a-fix-fails-too) shows as `Gave up`
+in the list and on the page of its automation.
+
+Running one when a limit of the day is reached says which limit and asks whether to run it anyway. When a
+run cannot start, a box says why until you close it.
+
+To make an automation, ask for it in the conversation, or run
+[`servo automation add`](/reference/commands/automation/#servo-automation-add-name) in a shell.
+
+## Related
+
+- [Automations guide](/docs/use/automations/)
+- [`servo automation`](/reference/commands/automation/)
+- [Slash Commands](/reference/slash-commands/)
