@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::base64;
 use crate::browsers::{Browser, Browsers};
 use crate::code::Codes;
+use crate::passkey::Used;
 use crate::signed::{Does, Signed};
 
 /// How long what a browser says at the door can be.
@@ -53,20 +54,33 @@ pub enum Answer {
         /// Whether it gave this one before and was away since.
         away: bool,
     },
+    /// Its key is good, and its owner has to use the passkey. It is not in yet.
+    Passkey {
+        browser: String,
+        /// Which one.
+        passkey: String,
+        /// What to have it sign.
+        challenge: String,
+        /// How many passwords can be tried in its place, when there is one. Without it a code
+        /// from the terminal does, and takes the passkey away.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        left: Option<u32>,
+    },
     Refused(Refused),
 }
 
-/// What a browser says to [`Answer::Password`].
+/// What a browser says to [`Answer::Password`] and [`Answer::Passkey`].
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Gives {
-    password: String,
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Gives {
+    Password(String),
+    Passkey(Used),
+    Code(String),
 }
 
 impl Gives {
-    pub(crate) fn read(said: &str) -> Option<String> {
-        let gives = (said.len() <= SAID_MOST).then(|| serde_json::from_str::<Self>(said).ok());
-        gives.flatten().map(|it| it.password)
+    pub(crate) fn read(said: &str) -> Option<Self> {
+        (said.len() <= SAID_MOST).then(|| serde_json::from_str(said).ok())?
     }
 }
 
@@ -77,6 +91,8 @@ pub enum Refused {
     Code,
     /// The browser is not known, or not at this address, or did not sign.
     Browser,
+    /// That was not its passkey.
+    Passkey,
     /// It gave too many wrong passwords, and is forgotten.
     Password,
     /// What it said could not be read.
@@ -137,6 +153,7 @@ impl Door {
         browsers: &Browsers,
         codes: &Codes,
         now: (Instant, SystemTime),
+        is_here: impl Fn(&str) -> bool,
     ) -> Result<Known, Refused> {
         if said.len() > SAID_MOST {
             return Err(Refused::Unreadable);
@@ -182,9 +199,12 @@ impl Door {
                 if known.address != self.address || !signed(Does::Connect).is_by(&key, &signature) {
                     return Err(Refused::Browser);
                 }
-                // One that has to give the password was not there before it did, or it would
+                // One that has to give more was not there before it did, or it would
                 // only have to come twice.
-                if browsers.asks(&known.id, now.1).is_some() {
+                if browsers
+                    .asks(&known.id, now.1, is_here(&known.id))
+                    .is_some()
+                {
                     return Ok(Known {
                         browser: known,
                         is_new: false,
