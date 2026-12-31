@@ -45,7 +45,7 @@ describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
     const it = desk.newConversation(await desk.add(world.project));
     desk.shows(it);
     it.run("plan", "Greet people");
-    await until("the plan opens by itself", () => it.isReviewing && !!it.review && !!it.plan?.tasks);
+    await until("the plan opens by itself", () => it.isReviewing && !!it.review);
     return { desk, it };
   };
   const PLANS: Reply[] = [{ run: [WRITE] }, { text: "Read it, please." }];
@@ -54,7 +54,7 @@ describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
     World.with([...PLANS, { run: ["plan done 1"] }, { run: ["plan done 2"] }, { text: "It greets." }], "all", async (world) => {
       const { it } = await begun(world);
       const { review } = it;
-      expect([review!.tabs.map((tab) => tab.name), tasksIn(it.plan!.tasks!).map((one) => one.words)]).toEqual([["Plan", "Tasks", "notes.md"], ["Write the greeting", "Translate it"]]);
+      expect([review!.tabs.map((tab) => tab.name), review!.tabs[1]!.parts.flatMap((part) => (part.type === "tasks" ? tasksIn(part.tasks) : [])).map((one) => one.words)]).toEqual([["Plan", "Tasks", "notes.md"], ["Write the greeting", "Translate it"]]);
       expect(it.asks).toEqual([]);
       review!.write("Say it politely");
       it.settlesPlan(null);
