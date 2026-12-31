@@ -4294,9 +4294,7 @@ fn every_path_of_a_command_is_found_from_the_folder_of_the_caller() {
     let here = std::env::current_dir().expect("a working directory");
     let resolved = |line: &[&str]| {
         let line = line.iter().map(std::ffi::OsString::from);
-        let mut command = parse_invocation(line)
-            .expect("parses")
-            .command;
+        let mut command = parse_invocation(line).expect("parses").command;
         super::paths_from_here(&mut command).expect("resolves");
         format!("{command:?}")
     };
@@ -4309,4 +4307,35 @@ fn every_path_of_a_command_is_found_from_the_folder_of_the_caller() {
         assert!(resolved(line).contains(&found), "{line:?}");
     }
     assert!(!resolved(&["plugin", "add", "owner/repo"]).contains(&here.display().to_string()));
+}
+
+/// What a bash call is refused, its help does not offer.
+#[test]
+fn the_agents_page_of_run_names_no_option_that_it_is_refused() {
+    let page = help(HelpTopic::Run, Access::AgentBash);
+    for flag in [
+        "--worktree",
+        "--fork",
+        "--detach",
+        "--workflow",
+        "--input",
+        "--simple",
+        "--trust",
+        "--allow",
+    ] {
+        assert!(!page.contains(flag), "{flag}");
+    }
+}
+
+#[test]
+fn an_address_at_the_end_of_a_problem_is_not_taken_for_its_hint() {
+    let fail = Fail::read(
+        "error sending request for url (https://host/v1)",
+        "check the key",
+    );
+    assert_eq!(
+        fail.problem(),
+        "error sending request for url (https://host/v1)"
+    );
+    assert_eq!(fail.hint(), "check the key");
 }

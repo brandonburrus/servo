@@ -1294,22 +1294,14 @@ pub(crate) fn read_text(given: Task, what: &str, piped: bool) -> Result<String, 
             if !piped || stdin.is_terminal() {
                 return Ok(text);
             }
-            return Ok(match read_piped(stdin, STILL_READING)? {
+            return Ok(match read_piped(stdin, LARGEST_INPUT, STILL_READING)? {
                 Some(input) => with_piped(&text, &input),
                 None => text,
             });
         }
         Task::Stdin => {
-            let mut text = String::new();
-            std::io::stdin()
-                .read_to_string(&mut text)
-                .map_err(|error| {
-                    Fail::new(
-                        format!("stdin could not be read: {error}"),
-                        format!("pass the {what} as an argument instead"),
-                    )
-                })?;
-            text
+            let stdin = std::io::stdin();
+            read_piped(stdin, LARGEST_TASK, STILL_READING)?.ok_or_else(|| empty(what))?
         }
     };
     if text.trim().is_empty() {
@@ -1328,12 +1320,15 @@ fn empty(what: &str) -> Fail {
 /// The most that can be piped in beside a task.
 const LARGEST_INPUT: usize = 1024 * 1024;
 
+/// The most that a task read from stdin can be.
+const LARGEST_TASK: usize = 4 * LARGEST_INPUT;
+
 /// How long the pipe is read before the person is told what is waited for.
 const STILL_READING: Duration = Duration::from_secs(2);
 
 /// All of `input`, or `None` when there is nothing in it. It is read until whoever writes
 /// to it closes it, which is said once after `patience`.
-fn read_piped(input: impl Read, patience: Duration) -> Result<Option<String>, Fail> {
+fn read_piped(input: impl Read, most: usize, patience: Duration) -> Result<Option<String>, Fail> {
     const HINT: &str = "write it to a file and name the file in the task, or attach an image, \
                         a PDF, or audio with --attach";
     let (done, waits) = std::sync::mpsc::channel::<()>();
@@ -1347,7 +1342,7 @@ fn read_piped(input: impl Read, patience: Duration) -> Result<Option<String>, Fa
         }
     });
     let mut bytes = Vec::new();
-    let read = input.take(LARGEST_INPUT as u64 + 1).read_to_end(&mut bytes);
+    let read = input.take(most as u64 + 1).read_to_end(&mut bytes);
     drop(done);
     read.map_err(|error| {
         Fail::new(
@@ -1355,8 +1350,12 @@ fn read_piped(input: impl Read, patience: Duration) -> Result<Option<String>, Fa
             "pass </dev/null when nothing is piped in",
         )
     })?;
-    if bytes.len() > LARGEST_INPUT {
-        return Err(Fail::new("the piped input is over 1 MiB", HINT));
+    if bytes.len() > most {
+        let most = most / LARGEST_INPUT;
+        return Err(Fail::new(
+            format!("the piped input is over {most} MiB"),
+            HINT,
+        ));
     }
     let text = String::from_utf8(bytes)
         .ok()

@@ -240,18 +240,9 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
     match command {
         Command::Help(topic) => printed(|out| out.text(help_page(topic, access))),
         Command::Version => printed(|out| out.line(version::line())),
-        Command::Docs(docs_args) => match docs::run(docs_args) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Completions(args) => match completions::run(args) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Rpc => match rpc::run(overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Docs(docs_args) => ended(docs::run(docs_args)),
+        Command::Completions(args) => ended(completions::run(args)),
+        Command::Rpc => ended(rpc::run(overrides)),
         Command::Acp { setup: true } => surface(
             "tui",
             args::TerminalArgs::for_setup(),
@@ -262,18 +253,9 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             verbs::BARE.needs,
             overrides,
         ),
-        Command::Acp { setup: false } => match rpc::run_acp(overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::App => match mac_app::run() {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Web(args) => match web::run(args, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Acp { setup: false } => ended(rpc::run_acp(overrides)),
+        Command::App => ended(mac_app::run()),
+        Command::Web(args) => ended(web::run(args, &overrides)),
         // A list that nobody can answer is for the options, which say what is meant.
         Command::Import(args) if !args.dry_run && !args.yes => {
             if !lists_on_screen() {
@@ -291,14 +273,8 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(()) => ExitCode::SUCCESS,
             Err(fail) => usage(fail),
         },
-        Command::Update(args) => match update::run(&args, needs) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Uninstall(args) => match uninstall::run(&args) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Update(args) => ended(update::run(&args, needs)),
+        Command::Uninstall(args) => ended(uninstall::run(&args)),
         Command::Run(run_args) => {
             overrides.extend(run_args.model.as_deref().map(ConfigOverride::model_flag));
             run_task(*run_args, needs, access, verb, overrides)
@@ -307,16 +283,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             inspect_prompt(json, needs, &overrides)
         }
         Command::Session(SessionArgs::Inspect(InspectArgs::Request { session, seq })) => {
-            match inspect::request(&session, seq) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(inspect::request(&session, seq))
         }
         Command::Session(SessionArgs::Inspect(InspectArgs::Response { session, seq, json })) => {
-            match inspect::response(&session, seq, json) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(inspect::response(&session, seq, json))
         }
         Command::Tui(terminal) => surface(
             "tui",
@@ -329,72 +299,31 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             overrides,
         ),
         Command::Session(SessionArgs::Fork(opts)) => {
-            match sessions::fork(&opts, &Given::from(overrides)) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(sessions::fork(&opts, &Given::from(overrides)))
         }
         Command::Session(SessionArgs::Take { id, how }) => {
-            match forks::take::run(&id, how, &Given::from(overrides)) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(forks::take::run(&id, how, &Given::from(overrides)))
         }
-        Command::Session(SessionArgs::Move { id, dir }) => match sessions::moving::run(&id, &dir) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Session(SessionArgs::Move { id, dir }) => ended(sessions::moving::run(&id, &dir)),
         Command::Session(SessionArgs::Stop { ids, all }) => {
-            match sessions::stopping::run(&ids, all) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(sessions::stopping::run(&ids, all))
         }
         Command::Session(SessionArgs::Send(args)) => {
-            match sessions::sending::run(args, verb, overrides) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(sessions::sending::run(args, verb, overrides))
         }
         Command::Session(SessionArgs::Wait(args)) => {
-            match sessions::waiting::run(&args, &overrides) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(sessions::waiting::run(&args, &overrides))
         }
-        Command::Session(SessionArgs::Search(args)) => match sessions::searching::run(&args) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Session(SessionArgs::Keep { id, off }) => match storage::keep(&id, !off) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Session(SessionArgs::Export(export)) => match sessions::exporting::run(&export) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Session(SessionArgs::Search(args)) => ended(sessions::searching::run(&args)),
+        Command::Session(SessionArgs::Keep { id, off }) => ended(storage::keep(&id, !off)),
+        Command::Session(SessionArgs::Export(export)) => ended(sessions::exporting::run(&export)),
         Command::Session(SessionArgs::Archive { ids, archived }) => {
-            match sessions::archiving::run(&ids, archived) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(sessions::archiving::run(&ids, archived))
         }
-        Command::Session(SessionArgs::Rm { ids, yes }) => {
-            match sessions::removing::run(&ids, yes) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
-        }
-        Command::Session(SessionArgs::Rename { id, name }) => match sessions::rename(&id, &name) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Session(SessionArgs::Rm { ids, yes }) => ended(sessions::removing::run(&ids, yes)),
+        Command::Session(SessionArgs::Rename { id, name }) => ended(sessions::rename(&id, &name)),
         Command::Session(SessionArgs::RenameCurrent { name }) => {
-            match sessions::rename_current(&name) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(sessions::rename_current(&name))
         }
         Command::Session(SessionArgs::Resume(terminal)) => surface(
             "tui",
@@ -406,60 +335,30 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             needs,
             overrides,
         ),
-        Command::Secret(secret_args) => match secrets::run(secret_args, verb, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Trust(trust_args) => match trust::run(trust_args) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Secret(secret_args) => ended(secrets::run(secret_args, verb, &overrides)),
+        Command::Trust(trust_args) => ended(trust::run(trust_args)),
         Command::Automation(automation_args) => {
-            match automation::run(automation_args, verb, &overrides) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(automation::run(automation_args, verb, &overrides))
         }
         Command::Worktree(worktree_args) => {
-            match worktree_cmd::run(worktree_args, verb, &overrides) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(worktree_cmd::run(worktree_args, verb, &overrides))
         }
         Command::Permissions(permissions_args) => {
-            match permissions_cmd::run(permissions_args, verb, &overrides) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(permissions_cmd::run(permissions_args, verb, &overrides))
         }
         Command::Provider(provider_args) => {
-            match provider_cmd::run(provider_args, verb, &overrides) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(provider_cmd::run(provider_args, verb, &overrides))
         }
         Command::Sandbox(SandboxArgs::Status { json }) => {
-            match sandbox::status(json, verb, &overrides) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(sandbox::status(json, verb, &overrides))
         }
         Command::VoiceRm => match voice_cmd::rm() {
             Ok(said) => printed(|out| out.line(said)),
             Err(fail) => usage(fail),
         },
-        Command::Doctor(mode) => match doctor::run(mode, verb, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Skill(skill_args) => match skills::run(skill_args, access, verb, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Workflow(args) => match workflow_cmd::run(&args, verb, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Doctor(mode) => ended(doctor::run(mode, verb, &overrides)),
+        Command::Skill(skill_args) => ended(skills::run(skill_args, access, verb, &overrides)),
+        Command::Workflow(args) => ended(workflow_cmd::run(&args, verb, &overrides)),
         Command::Memory(memory_args) => match memory_cmd::run(memory_args, verb, &overrides) {
             Ok(()) => ExitCode::SUCCESS,
             Err(fail) => usage(fail),
@@ -468,50 +367,20 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(()) => ExitCode::SUCCESS,
             Err(fail) => usage(fail),
         },
-        Command::Usage(usage_args) => match usage::run(usage_args, verb, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Storage(storage_args) => match storage::run(storage_args, verb, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Mcp(mcp_args) => match mcp::run(mcp_args, verb, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json, verb, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Usage(usage_args) => ended(usage::run(usage_args, verb, &overrides)),
+        Command::Storage(storage_args) => ended(storage::run(storage_args, verb, &overrides)),
+        Command::Mcp(mcp_args) => ended(mcp::run(mcp_args, verb, &overrides)),
+        Command::Plugin(PluginArgs::Ls { json }) => ended(plugins::ls(json, verb, &overrides)),
         Command::Plugin(PluginArgs::Enable { name, json }) => {
-            match plugins::set(&name, true, json) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(plugins::set(&name, true, json))
         }
         Command::Plugin(PluginArgs::Disable { name, json }) => {
-            match plugins::set(&name, false, json) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(plugins::set(&name, false, json))
         }
-        Command::Plugin(PluginArgs::Add(asked)) => match packages::add(&asked) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Plugin(PluginArgs::Update(asked)) => match packages::update::run(&asked) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Plugin(PluginArgs::Rm { name, yes }) => match packages::rm(&name, yes) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Config(config_args) => match config::run(config_args, needs, &overrides) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        Command::Plugin(PluginArgs::Add(asked)) => ended(packages::add(&asked)),
+        Command::Plugin(PluginArgs::Update(asked)) => ended(packages::update::run(&asked)),
+        Command::Plugin(PluginArgs::Rm { name, yes }) => ended(packages::rm(&name, yes)),
+        Command::Config(config_args) => ended(config::run(config_args, needs, &overrides)),
         // Settled above, before anything was refused.
         Command::Session(SessionArgs::Browse) => ExitCode::SUCCESS,
         Command::Session(SessionArgs::Ls {
@@ -519,10 +388,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             json,
             limit,
             ..
-        }) => match sessions::ls_unreadable(json, limit) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        }) => ended(sessions::ls_unreadable(json, limit)),
         Command::Session(SessionArgs::LsThere {
             machine,
             running,
@@ -533,10 +399,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             let listed = driving_runtime().and_then(|runtime| {
                 runtime.block_on(far::list(&machine, running, archived, json, limit))
             });
-            match listed {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            }
+            ended(listed)
         }
         Command::Session(SessionArgs::Ls {
             all,
@@ -545,10 +408,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             unreadable: false,
             json,
             limit,
-        }) => match sessions::ls(all, running, archived, json, limit, access) {
-            Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
+        }) => ended(sessions::ls(all, running, archived, json, limit, access)),
     }
 }
 
@@ -577,7 +437,7 @@ fn run_task(
     // Whatever still held the session goes with the tasks of the runtime.
     see_out(FINISHING, || drop(runtime));
     if let Some(copy) = &left.fork {
-        sessions::drop_fork(copy, &forked_with);
+        drop_fork(copy, &forked_with);
     }
     if let Some((top, given)) = left.unsaved {
         // Deleting can wait for git. The next start finishes one that is cut short.
@@ -590,10 +450,15 @@ fn run_task(
     if let Some(daily) = daily {
         daily.say(quiet);
     }
-    match ran {
-        Ok(code) => ExitCode::from(code),
-        Err(fail) => usage(fail),
-    }
+    ended(ran)
+}
+
+/// Delete the copy that a `--fork` made and nothing opened. git can take long, and by now
+/// nobody else listens for a signal.
+fn drop_fork(copy: &SessionId, given: &Given) {
+    see_out("removing the copy of the session", || {
+        sessions::drop_fork(copy, given);
+    });
 }
 
 /// The settings of this run alone: what `-c` says, and then each option that stands for
@@ -945,7 +810,7 @@ fn surface(
                 manager::settle_leftovers(target);
             }
             if let Some(copy) = &copy {
-                sessions::drop_fork(copy, &given);
+                drop_fork(copy, &given);
             }
             return usage(fail);
         }
@@ -992,7 +857,7 @@ fn surface(
     let ran = attend(runtime, &manager, frontend.as_ref(), own, start);
     daily.say(false);
     if let Some(copy) = copy.filter(|_| !manager.has_opened()) {
-        sessions::drop_fork(&copy, &given);
+        drop_fork(&copy, &given);
     }
     match ran {
         Ok(code) => ExitCode::from(code),
@@ -1214,6 +1079,11 @@ fn frontend_host(
         .with_browser(manager.given().browser.clone())
         .with_providers(Arc::new(providers::admin::Admin::of(manager)))
         .with_imports(Arc::new(imports::Admin::new(manager.given().clone())))
+}
+
+/// What a command that ran to its end came to.
+fn ended(result: Result<u8, Fail>) -> ExitCode {
+    result.map_or_else(usage, ExitCode::from)
 }
 
 /// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.

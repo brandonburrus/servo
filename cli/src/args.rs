@@ -1461,9 +1461,12 @@ impl Fail {
             depth == 0
         });
         match opens {
+            // A hint is a sentence. A last bracket with one word in it is the problem's own,
+            // such as the address a request went to.
             Some((at, _))
                 if text.ends_with(')')
                     && text[..at].ends_with(' ')
+                    && text[at..].contains(' ')
                     && !text[at..].starts_with("(os error ") =>
             {
                 Self::new(&text[..at - 1], &text[at + 1..text.len() - 1])
@@ -4658,12 +4661,30 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
                         "List, add, or remove MCP servers, or log in to one",
                         "List MCP servers and their tools",
                     ),
-                HelpTopic::Run => without_options(&text, &RUN_FOR_A_PERSON),
+                HelpTopic::Run => without_workflow(&without_options(&text, &RUN_FOR_A_PERSON)),
                 HelpTopic::Session | HelpTopic::SessionLs => without_options(&text, &["--on"]),
                 _ => text,
             }
         }
     }
+}
+
+/// `servo run --help` without the usage line and the sentence about `--workflow`, which are
+/// no option rows.
+fn without_workflow(page: &str) -> String {
+    page.replace(
+        "       servo run --workflow <name> [--input <name=value>]... [options]\n",
+        "",
+    )
+    .replace(
+        "Run one task or one workflow headlessly",
+        "Run one task headlessly",
+    )
+    .replace(
+        " With --workflow it is also 1 when the\nworkflow did not finish, whatever the answer \
+         says, and 4 when a limit held it up.",
+        "",
+    )
 }
 
 /// A help page with command-list rows this caller may not invoke, or read
@@ -4746,8 +4767,10 @@ const ROOT_FOR_A_PERSON: [&str; 18] = [
 ];
 
 /// The options of `servo run` that only a person can use.
-const RUN_FOR_A_PERSON: [&str; 9] = [
+const RUN_FOR_A_PERSON: [&str; 11] = [
     "--cwd",
+    "--workflow",
+    "--input",
     "--worktree",
     "--no-worktree",
     "--base",
