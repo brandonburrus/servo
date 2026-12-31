@@ -28,6 +28,7 @@ mod event;
 mod grant;
 mod harness_notes;
 mod hook;
+mod limits;
 mod log;
 mod memories;
 mod message;
@@ -81,6 +82,7 @@ pub use event::{
 };
 pub use grant::{GrantDecision, GrantId, GrantRequest};
 pub use hook::{HookPoint, ModelRef, SessionView, hook_words, is_opening_text};
+pub use limits::SessionLimits;
 #[cfg(feature = "plugin")]
 pub(crate) use log::open_regular;
 pub use log::{LogReadError, visit_committed};

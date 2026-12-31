@@ -266,6 +266,10 @@ pub(crate) struct Moment {
 }
 
 impl Moment {
+    pub(crate) fn at(self) -> Instant {
+        self.at
+    }
+
     pub(crate) fn now() -> Self {
         Self {
             at: Instant::now(),

@@ -500,8 +500,19 @@ impl Session {
             self.place
                 .tree
                 .limit_run(&self.settings.session_id, SpendCap::default());
-            self.place.offline.store(false, Ordering::SeqCst);
+            self.settle_network();
         }
+    }
+
+    /// Have the commands reach the network again, unless a run or another session that wrote
+    /// still keeps them from it.
+    pub(crate) fn settle_network(&self) {
+        let by_run = match &self.run {
+            Some(run) => run.held.terms.offline,
+            None => self.run_limits && self.place.offline.load(Ordering::SeqCst),
+        };
+        let held = self.permissions.is_held_offline();
+        self.place.offline.store(by_run || held, Ordering::SeqCst);
     }
 
     /// Why the last reply is not a whole answer. Its text can still be valid JSON, as `12`

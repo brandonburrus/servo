@@ -17,8 +17,8 @@ use crate::protocol::{
     ModelRef, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
     PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
     QuestionStep, QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer,
-    ReviewContext, ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage,
-    Withdrawal, display_safe, id_type,
+    ReviewContext, ReviewResult, RunTerms, ServedBy, SessionLimits, SessionSource, ToolCall,
+    UnsentInput, Usage, Withdrawal, display_safe, id_type,
 };
 use crate::protocol::{Excerpt, OutsideText};
 
@@ -1483,6 +1483,8 @@ macro_rules! event_payload {
                 | Self::SessionMoved { .. }
                 | Self::SessionAsked { .. }
                 | Self::SessionQuestioned { .. }
+                | Self::SessionHeld { .. }
+                | Self::SessionReleased { .. }
                 | Self::Notice { .. }
                 | Self::PermissionReviewed { .. }
                 | Self::Transient(_)
@@ -1867,6 +1869,13 @@ event_payload! {
     SessionQuestioned("session.questioned") {
         to: SessionId,
     },
+    /// The session `from` wrote to this one, which is held to its limits too from here on.
+    SessionHeld("session.held") {
+        from: SessionId,
+        limits: SessionLimits,
+    },
+    /// The owner wrote, so no other session's limits hold any more.
+    SessionReleased("session.released") {},
     /// The owner gave a stored, closed session another folder. Its folder is the
     /// `to` of the last one, else that of `session.created`, which is never
     /// rewritten. A move is not activity: a listing does not date a session by it.

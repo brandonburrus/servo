@@ -2759,6 +2759,9 @@ impl Session {
         }
         self.follow_history(&permissions, true);
         permissions.restore(self.remembered.clone());
+        if permissions.is_held_offline() {
+            self.place.offline.store(true, Ordering::SeqCst);
+        }
         let workspace = &self.shell.settings().workspace_root;
         permissions.work_in(permission::checkout_of(workspace, workspace));
         self.permissions = permissions;
@@ -4441,6 +4444,13 @@ impl Session {
             && self.depth() == 0
         {
             self.place.tree.attention().owner_spoke(sent);
+        }
+        if self.depth() == 0
+            && self
+                .permissions
+                .release_from_senders(sent.map(crate::attention::Moment::at))
+        {
+            self.settle_network();
         }
         if let Some(background) = self.shell.background() {
             background.heard_owner();

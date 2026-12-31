@@ -164,6 +164,7 @@ impl History {
             payload,
             EventPayload::RunStarted { .. }
                 | EventPayload::RunEnded { .. }
+                | EventPayload::SessionHeld { .. }
                 | EventPayload::UserMessage { .. }
                 | EventPayload::ModelResponse { .. }
                 | EventPayload::ToolStarted { .. }
@@ -281,6 +282,14 @@ impl History {
             }
             EventPayload::RunEnded { .. } if self.top.as_ref() == Some(session) => {
                 self.run_ends();
+            }
+            // Another session writes here from now on, so what the owner asked for before
+            // excuses nothing.
+            EventPayload::SessionHeld { .. } if self.top.as_ref() == Some(session) => {
+                self.said.clear();
+                if let Some(run) = &mut self.run {
+                    run.before.clear();
+                }
             }
             EventPayload::ModelResponse { blocks, .. } => {
                 let own = self.own(session);
