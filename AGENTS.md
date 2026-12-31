@@ -56,6 +56,7 @@ Load the skill before the work, not after it goes wrong.
 
 | Before you | Load |
 |---|---|
+| Open a pull request with code in it, or call a change ready | `review-change` |
 | Run checks, push, or debug a failing or flaky check | `verify-change` |
 | Merge `main` into a branch, or open a PR | `sync-main` |
 | Edit `spec/`, the roadmap, or an ADR | `edit-spec` |
