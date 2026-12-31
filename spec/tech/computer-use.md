@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Computer use
 
-**Status**: Proposed. The owner chose on 2026-12-30 what it is for first, that only `/computer-use` turns it on, that `Esc` twice stops it, that pictures are small unless the model asks for more, and that the spec comes before a prototype. Nothing is built and no screen is approved. A [prototype](#what-the-prototype-showed) answered some of the [open questions](#what-a-prototype-has-to-show), and the others can still change the design · **Owner**: @brandonburrus
+**Status**: Proposed. The owner chose on 2026-12-30 what it is for first, that only `/computer-use` turns it on, that `Esc` twice stops it, that pictures are small unless the model asks for more, and that the spec comes before a prototype. Nothing is built. The owner approved the screens in the mock on 2026-12-31. A [prototype](#what-the-prototype-showed) answered some of the [open questions](#what-a-prototype-has-to-show), and the others can still change the design · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F225`) · **Decision**: [ADR-0169](../adr/0169-the-model-uses-the-apps-that-a-session-builds.md) (proposed) · **Builds on**: [Browser canvas](browser.md), [Executors](executors.md), [Permissions](permissions.md)
 
 The model changes a Mac app and cannot see what came of it. With this it starts the app that it built, reads its window, clicks through it, and
@@ -41,7 +41,9 @@ sees the mistake. It does for apps what [`browser`](browser.md) does for pages.
   when Servo may not listen at all.
 - **While an app is in use** the Mac app says which one, that `Esc` twice stops it, and has a button for the same.
 - **The window itself is marked** while Servo uses it, so that the owner sees at a glance which one it is, also when several apps are open. The mark follows the window, is not in the
-  model's pictures, lets clicks through, and goes when the turn ends. How it looks is settled in the mock.
+  model's pictures, lets clicks through, and goes when the turn ends.
+- **The mark is a light on the window's edge**, the one that moves around the [message field](mac-app.md) while Servo works, and stands still when macOS is set to reduce motion. A bar below the window says what Servo just did,
+  that `Esc` twice stops it, and has `Take over`. While the owner has the app, the edge is amber and the bar has `Give back`.
 
 ## The command
 
