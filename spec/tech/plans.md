@@ -328,7 +328,7 @@ It sends the [notification](visibility.md) `Needs you: a plan to approve`, and t
 
 The owner asked for it on the whole screen, because a plan can be long.
 
-- **The tasks come first** in the plan, under its title and before its text. They also have a tab, so they are one key away in a long plan.
+- **The tasks come first** in the plan, under its title and before its text, with a dim line between the two. They also have a tab, so they are one key away in a long plan.
 - **They are drawn as in GitHub Copilot**, as the owner asked. A line joins a task to the one after it, and a bent line joins it to the tasks below it. A frame holds those that go in `any order`. Numbers aren't shown. The lines are characters in the terminal, where an open task keeps the mark `○`, and in the Mac app it is a dashed ring.
 - **Its parts are tabs**: the plan, its tasks, and each file that it links to. `Tab` goes to the next one, and a link in the plan opens the tab of its file. Each part keeps its place.
 - **All of it has the [regular Markdown look](../DESIGN.md)**, the linked Markdown files and the words of the tasks too.
