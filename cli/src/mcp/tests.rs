@@ -225,6 +225,7 @@ const REMOTE: &str = r#"{ "type": "http", "url": "https://mcp.example.com/mcp" }
 impl Workspace {
     fn new(user_config: &str) -> Self {
         let dir = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir_all(dir.path().join("servo-home")).expect("mkdir");
         let write = |path: &str, text: &str| {
             let path = dir.path().join(path);
             std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");

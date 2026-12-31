@@ -10810,6 +10810,38 @@ where
     }
 }
 
+struct ToldWhatFor(Arc<Mutex<Vec<super::Registering>>>, std::path::PathBuf);
+
+impl super::SessionRefresher for ToldWhatFor {
+    fn refresh(
+        &self,
+        _: &SessionSettings,
+        registering: super::Registering,
+    ) -> super::Result<super::SessionRefresh> {
+        self.0.lock().expect("lock").push(registering);
+        Ok(refresh(&self.1, reload_prompt("before")))
+    }
+}
+
+#[tokio::test]
+async fn a_changed_config_is_told_apart_from_a_reload_that_was_asked_for() {
+    let cwd = tempfile::tempdir().expect("tempdir");
+    let (mut session, _) = knowing_a_key(cwd.path(), "before");
+    let told = Arc::new(Mutex::new(Vec::new()));
+    session.set_refresher(Arc::new(ToldWhatFor(
+        Arc::clone(&told),
+        cwd.path().to_path_buf(),
+    )));
+
+    session.reload().await.expect("reloads");
+    session.apply_config().await.expect("applies");
+
+    assert_eq!(
+        *told.lock().expect("lock"),
+        [super::Registering::Anew, super::Registering::Changed]
+    );
+}
+
 fn reload_prompt(text: &str) -> crate::prompt::Prompt {
     futures::FutureExt::now_or_never(crate::prompt::render(
         &PromptEnv::new("linux", "x86_64", "."),
