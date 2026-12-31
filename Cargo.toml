@@ -109,7 +109,7 @@ agent-client-protocol-schema = "=1.26.1"
 # GitHub's client of the Copilot CLI. Without its default features it starts no
 # program and links no OpenSSL. Pinned exactly: it is a preview, and the protocol
 # version it speaks is the CLI version Servo asks for.
-copilot-sdk = { version = "=2.0.17-preview.12", default-features = false }
+copilot-sdk = { version = "=2.0.17-preview.13", default-features = false }
 # Keychain storage for the secrets plugin. `keyring-core` is the trait layer;
 # each platform links only its native store, and Linux uses the pure-Rust
 # Secret Service client so the binary needs no libdbus. zbus's own runtime
