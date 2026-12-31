@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::{CallId, id_type};
+use crate::protocol::{AskingAgent, CallId, CommittedPayload, id_type};
 use crate::{Error, Result};
 
 id_type! {
@@ -31,11 +31,7 @@ pub enum QuestionOutcome {
 impl QuestionOutcome {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Answered => "answered",
-            Self::Declined => "declined",
-            Self::Cancelled => "cancelled",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -379,6 +375,40 @@ impl QuestionRequest {
             own_words: false,
             look: QuestionLook::default(),
             page: None,
+        }
+    }
+
+    /// The record of this question once `call_id` asks it as `question_id`, for `agent` when
+    /// it comes from one below the session.
+    #[must_use]
+    pub fn requested(
+        self,
+        question_id: QuestionId,
+        call_id: CallId,
+        agent: Option<AskingAgent>,
+    ) -> CommittedPayload {
+        let Self {
+            question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            own_words,
+            look,
+            page,
+        } = self;
+        CommittedPayload::QuestionRequested {
+            question_id,
+            call_id,
+            question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            own_words,
+            look,
+            page,
+            agent,
         }
     }
 

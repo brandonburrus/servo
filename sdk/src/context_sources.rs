@@ -2,12 +2,10 @@
 //! them.
 //!
 //! The `context_files` plugin knows them, because it loads them, and contributes a
-//! [`ContextSources`]. The others reach it through [`ContextSourcesHandle`], which is empty
+//! [`ContextSources`]. The others reach it through [`ServiceHandle`](crate::ServiceHandle), which is empty
 //! when that plugin is off. The contract is `spec/tech/reflection.md`.
 
-use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
 
 /// One way that a project tells agents how to work, such as its `AGENTS.md` files.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,64 +115,4 @@ pub trait ContextSources: Send + Sync + 'static {
     ) -> Result<Vec<ContextDraft>, NoDraft>;
 }
 
-/// Where a plugin finds the [`ContextSources`] once every plugin has registered.
-#[derive(Clone, Default)]
-pub struct ContextSourcesHandle(Arc<OnceLock<Option<Arc<dyn ContextSources>>>>);
-
-impl ContextSourcesHandle {
-    /// A handle that already has `sources` behind it.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn of(sources: Arc<dyn ContextSources>) -> Self {
-        let handle = Self::default();
-        handle.provide(Some(sources));
-        handle
-    }
-
-    /// The sources, or `None` when no plugin loads context files.
-    #[must_use]
-    pub fn sources(&self) -> Option<Arc<dyn ContextSources>> {
-        self.0.get().cloned().flatten()
-    }
-
-    /// Fill it. The host does this once, when every plugin has registered.
-    #[cfg(any(feature = "host", test))]
-    pub fn provide(&self, sources: Option<Arc<dyn ContextSources>>) {
-        let _ = self.0.set(sources);
-    }
-}
-
-/// Two handles are the same when they were cloned from one.
-impl PartialEq for ContextSourcesHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for ContextSourcesHandle {}
-
-impl fmt::Debug for ContextSourcesHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContextSourcesHandle")
-            .field("provided", &self.sources().is_some())
-            .finish()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_handle_is_empty_until_the_host_fills_it() {
-        let handle = ContextSourcesHandle::default();
-        assert!(handle.sources().is_none());
-        assert_eq!(
-            format!("{handle:?}"),
-            "ContextSourcesHandle { provided: false }"
-        );
-        handle.provide(None);
-        assert_eq!(handle, handle.clone());
-        assert_ne!(handle, ContextSourcesHandle::default());
-    }
-}
+crate::service::services!(dyn ContextSources => "a finder of context files");

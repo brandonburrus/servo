@@ -161,6 +161,11 @@ impl Command for JobCommand {
         true
     }
 
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let request = match parse_command(&invocation.argv) {
             Ok(request) => request,

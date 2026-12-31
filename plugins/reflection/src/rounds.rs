@@ -158,7 +158,7 @@ impl Reflection {
     /// Read the sessions whose turn it is. Says what kept it from reading one, as the owner
     /// would like to know it.
     pub(crate) async fn round(&self, session: &dyn SessionOps) -> Option<String> {
-        let store = self.memories.store()?;
+        let store = self.memories.get()?;
         // Whoever has it reads the same sessions.
         let _held = self.kept.lock().ok()??;
         self.kept.look(&self.project).ok()?;

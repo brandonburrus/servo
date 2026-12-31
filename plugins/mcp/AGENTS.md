@@ -88,7 +88,7 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   neutral directory or use project scope.
 - **`roots` is advisory.** When a project root is known, `Handler` advertises
   the roots capability and answers `roots/list` with a `file://` URI for that
-  root. rmcp 3.16 roots helpers are deprecated by SEP-2577 and server-to-client
+  root. rmcp 3.17 roots helpers are deprecated by SEP-2577 and server-to-client
   requests are not supported on `2026-07-28+`; keep roots logic in
   `client.rs` and test it directly rather than relying on live fixture calls.
 - **No TLS feature of rmcp is enabled.** HTTP and OAuth run on the workspace `reqwest`

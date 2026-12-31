@@ -24,9 +24,9 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload};
 use servo_agent_sdk::{
-    AgentWorktree, ChildSpawnSpec, ChildSpec, Command, CommandEffect, CommandFilter, CommandIo,
-    CommandSpec, Error, Event, EventPayload, Invocation, PromptLayout, RegisteredCommand,
-    Result as PluginResult, SessionId, Warning,
+    AgentWorkspace, AgentWorktree, ChildSpawnSpec, ChildSpec, Command, CommandEffect,
+    CommandFilter, CommandIo, CommandSpec, Error, Event, EventPayload, Invocation, PromptLayout,
+    RegisteredCommand, Result as PluginResult, SessionId, Warning,
 };
 use tokio::io::AsyncWriteExt as _;
 
@@ -301,6 +301,11 @@ impl Command for Withheld {
         CommandEffect::Session
     }
 
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, _invocation: Invocation, mut io: CommandIo) -> PluginResult<i32> {
         let line = format!("{}: {}\n", self.spec.name, self.why);
         io.stderr()
@@ -335,7 +340,7 @@ impl ChildSessions {
         // on without what trust allows, where a person's own run would stop to say so.
         let policy = match self.policy {
             ProjectConfigPolicy::RequireTrust
-                if request.spec.worktree || request.spec.shared_worktree.is_some() =>
+                if request.spec.workspace != AgentWorkspace::Given =>
             {
                 ProjectConfigPolicy::SkipUntrusted
             }
@@ -354,19 +359,6 @@ impl ChildSessions {
             return Err(Fail::new(
                 format!("the directory {} does not exist", dir.display()),
                 "start the agent somewhere that does",
-            ));
-        }
-        if spec.fork && (spec.model.is_some() || spec.effort.is_some() || spec.definition.is_some())
-        {
-            return Err(Fail::new(
-                "a copy of this conversation keeps its model, effort and instructions",
-                "drop --fork, or drop --agent, --model and --effort",
-            ));
-        }
-        if spec.worktree && spec.read_only {
-            return Err(Fail::new(
-                "an agent with a worktree of its own writes to it, so it cannot be read-only",
-                "drop --worktree or --read-only",
             ));
         }
         if spec.program.is_some() {
@@ -389,7 +381,9 @@ impl ChildSessions {
         if spec.read_only {
             setup.unenforced = check_read_only(&prepared, spec.allow_unenforced_read_only)?;
         }
-        setup.worktree.clone_from(&spec.shared_worktree);
+        if let AgentWorkspace::Shared(worktree) = &spec.workspace {
+            setup.worktree = Some(worktree.clone());
+        }
         // Last, because it leaves something behind.
         self.with_worktree(request, &dir, setup).await
     }
@@ -402,7 +396,7 @@ impl ChildSessions {
         mut setup: AgentSetup,
     ) -> Result<AgentSetup, Fail> {
         let spec = request.spec;
-        if spec.worktree {
+        if spec.workspace == AgentWorkspace::Own {
             let label = spec
                 .label
                 .as_ref()

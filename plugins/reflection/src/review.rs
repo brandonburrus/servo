@@ -719,15 +719,15 @@ impl Call {
             ));
         }
         let text = std::str::from_utf8(&self.stdin).map_err(|_| misused("it has to be text"))?;
-        let sources = self.reflection.workflows.sources();
+        let sources = self.reflection.workflows.get();
         let does = match kind {
             Change::Workflows => rewritten(&now.does, text, sources.as_deref())?,
             Change::Agents => {
-                let sources = self.reflection.agents.sources();
+                let sources = self.reflection.agents.get();
                 redefined(&now.does, text, sources.as_deref())?
             }
             Change::Skills => {
-                let sources = self.reflection.skills.sources();
+                let sources = self.reflection.skills.get();
                 reskilled(&now.does, text, sources.as_deref())?
             }
             _ => revised(&now.does, kind, text)?,
@@ -853,6 +853,11 @@ impl Command for ReflectCommand {
 
     fn has_model_only(&self) -> bool {
         true
+    }
+
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {

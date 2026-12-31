@@ -39,16 +39,7 @@ impl WorkflowState {
     /// The word a listing and the log spell the state with.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Preparing => "preparing",
-            Self::Running => "running",
-            Self::Blocked => "blocked",
-            Self::Interrupted => "interrupted",
-            Self::Limited => "limited",
-            Self::Finished => "finished",
-            Self::Failed => "failed",
-            Self::Stopped => "stopped",
-        }
+        crate::protocol::wire_name(&self)
     }
 
     /// Whether it goes on by itself.
@@ -624,6 +615,7 @@ fn capital(text: &str) -> String {
     format!("{}{}", first.unwrap_or_default(), chars.as_str())
 }
 
+#[cfg(feature = "plugin")]
 /// `text` with a capital at its start, unless that is something to be typed as it is, such as
 /// the name of a setting.
 fn sentence(text: &str) -> String {

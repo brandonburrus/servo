@@ -7,12 +7,13 @@
 //! host that never links one sees content unchanged.
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::Serialize;
 
 use crate::Result;
+use crate::service::ServiceHandle;
 
 /// A secret value.
 ///
@@ -42,30 +43,126 @@ impl fmt::Debug for SecretValue {
     }
 }
 
-/// A plugin's way to the build's secret store after it has registered.
+/// The prefix that every account of the keychain carries, and that a name may have.
+pub const SECRET_PREFIX: &str = "servo-agent/";
+
+/// The most bytes in the name of a secret.
+const LONGEST_NAME: usize = 200;
+
+/// The name of a stored secret, as every part of Servo compares it: without the
+/// [`SECRET_PREFIX`] that a person may write before it.
 ///
-/// A plugin registers before the secrets plugin may have, and reads a value only
-/// later, when a command runs or a connection opens. The handle is filled once the
-/// whole set is registered, so [`store`](Self::store) is empty only when no enabled
-/// plugin contributed a store. A reload builds a fresh set and a fresh handle.
-#[derive(Clone, Default)]
-pub struct SecretsHandle {
-    cell: Arc<OnceLock<Option<Arc<dyn SecretStore>>>>,
+/// Whoever takes a name from a config, a command or a file makes one of these first, so that a
+/// check of the name and the lookup in the store speak of the same secret.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SecretName(String);
+
+/// Whose a secret is, by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SecretOwner {
+    /// `mcp/`: what a login to an MCP server left. Only the MCP plugin reads and writes it.
+    McpLogin,
+    /// `github/`: the GitHub sign-in. Only the GitHub plugin reads and writes it.
+    GitHub,
+    /// `provider/`: the key of a model provider, which the owner stores.
+    Provider,
+    /// Anything else, which the owner stores for a use of their own.
+    Other,
 }
 
-impl SecretsHandle {
-    /// A handle with nothing behind it yet.
-    #[cfg(any(feature = "host", test))]
+impl SecretName {
+    /// The name that `written` stands for: 1 to 200 letters, digits, `.`, `_`, `-` and `/`,
+    /// after one optional [`SECRET_PREFIX`]. `None` for anything else, a second prefix
+    /// included.
+    #[must_use]
+    pub fn parse(written: &str) -> Option<Self> {
+        let name = written.strip_prefix(SECRET_PREFIX).unwrap_or(written);
+        let fits = (1..=LONGEST_NAME).contains(&name.len())
+            && !name.starts_with(SECRET_PREFIX)
+            && !name.starts_with('/')
+            && !name.ends_with('/')
+            && !name.contains("//")
+            && name
+                .bytes()
+                .all(|at| at.is_ascii_alphanumeric() || b"._-/".contains(&at));
+        fits.then(|| Self(name.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn owner(&self) -> SecretOwner {
+        match self.0.split_once('/') {
+            Some(("mcp", _)) => SecretOwner::McpLogin,
+            Some(("github", _)) => SecretOwner::GitHub,
+            Some(("provider", _)) => SecretOwner::Provider,
+            _ => SecretOwner::Other,
+        }
+    }
+
+    /// Whether only the plugin that made it may use it, so that no config can name it and
+    /// `servo secret set` does not store it.
+    #[must_use]
+    pub fn is_reserved(&self) -> bool {
+        matches!(self.owner(), SecretOwner::McpLogin | SecretOwner::GitHub)
+    }
+
+    /// The account of the keychain.
+    #[must_use]
+    pub fn account(&self) -> String {
+        format!("{SECRET_PREFIX}{}", self.0)
+    }
+}
+
+impl fmt::Display for SecretName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A plugin's way to the build's secret store after it has registered. It reads: no plugin can
+/// put another store behind it.
+pub type SecretsHandle = ServiceHandle<dyn SecretStore>;
+
+crate::service::services!(
+    dyn SecretStore => "a secret store",
+    dyn Redactor => "a redactor",
+);
+
+/// A [`ServiceSlot`](crate::ServiceSlot) for the store alone, where no set of plugins fills one.
+#[cfg(any(feature = "host", test))]
+#[derive(Clone, Debug, Default)]
+pub struct SecretsSlot(crate::service::ServiceSlot);
+
+#[cfg(any(feature = "host", test))]
+impl SecretsSlot {
+    /// One with nothing in it yet.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The store behind the handle, or `None` when the build has none or the set is
-    /// still registering.
+    /// What reads it.
+    #[must_use]
+    pub fn handle(&self) -> SecretsHandle {
+        self.0.handle()
+    }
+
+    /// Fill it. A second call is ignored.
+    pub fn provide(&self, store: Option<Arc<dyn SecretStore>>) {
+        self.0.fill_with(store);
+    }
+}
+
+impl SecretsHandle {
+    /// The store, as [`get`](Self::get) gives it.
     #[must_use]
     pub fn store(&self) -> Option<Arc<dyn SecretStore>> {
-        self.cell.get().and_then(Clone::clone)
+        self.get()
     }
 
     /// Whether the store behind the handle is currently blocked waiting for the
@@ -73,65 +170,6 @@ impl SecretsHandle {
     #[must_use]
     pub fn waiting_for_user(&self) -> bool {
         self.store().is_some_and(|store| store.waiting_for_user())
-    }
-}
-
-/// The host's writable end of a [`SecretsHandle`].
-///
-/// Only the host holds this; a plugin is given the read-only handle from
-/// [`handle`](Self::handle), so one plugin cannot replace the build's secret
-/// store behind another's back. A reload builds a fresh slot and handle.
-#[derive(Clone, Default)]
-#[cfg(any(feature = "host", test))]
-pub struct SecretsSlot {
-    cell: Arc<OnceLock<Option<Arc<dyn SecretStore>>>>,
-}
-
-#[cfg(any(feature = "host", test))]
-impl fmt::Debug for SecretsSlot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SecretsSlot")
-            .field("provided", &self.cell.get().is_some())
-            .finish()
-    }
-}
-
-#[cfg(any(feature = "host", test))]
-impl SecretsSlot {
-    /// A slot with nothing behind it yet.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// The read-only handle to give the registry and, through it, plugins.
-    #[must_use]
-    pub fn handle(&self) -> SecretsHandle {
-        SecretsHandle {
-            cell: Arc::clone(&self.cell),
-        }
-    }
-
-    /// Fill the store. The host calls this once, after every plugin registered;
-    /// a second call is ignored.
-    pub fn provide(&self, store: Option<Arc<dyn SecretStore>>) {
-        let _ = self.cell.set(store);
-    }
-}
-
-impl PartialEq for SecretsHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.cell, &other.cell)
-    }
-}
-
-impl Eq for SecretsHandle {}
-
-impl fmt::Debug for SecretsHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SecretsHandle")
-            .field("store", &self.store().map(|store| store.id().to_owned()))
-            .finish()
     }
 }
 

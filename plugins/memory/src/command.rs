@@ -408,6 +408,11 @@ impl Command for MemoryCommand {
         true
     }
 
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let outcome = match arguments::read(&invocation.argv) {
             Err(problem) => Err(Refusal {
