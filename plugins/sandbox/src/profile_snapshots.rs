@@ -277,6 +277,22 @@ fn the_profile_of_a_read_only_checkout_matches_its_snapshot() {
 }
 
 #[test]
+fn the_profile_of_a_held_checkout_matches_its_snapshot() {
+    let tree = Tree::new();
+    tree.link_worktree("home/.servo/worktrees/main/wt");
+    tree.write("home/.servo/worktrees/main/wt/target/file", "built");
+    let work = tree.root.join("home/.servo/worktrees/main/wt");
+    let context = tree
+        .context("home/.servo/worktrees/main/wt", NetworkPolicy::default())
+        .with_read_only(true)
+        .with_read_only_except(Some(vec![work.join("target"), work.join("gone")]));
+
+    let profile = render(&context, None, None, None);
+
+    insta::assert_snapshot!("held_checkout", tree.portable(&profile));
+}
+
+#[test]
 fn the_profile_of_a_read_only_linked_worktree_matches_its_snapshot() {
     let tree = Tree::new();
     tree.link_worktree("home/.servo/worktrees/main/wt");

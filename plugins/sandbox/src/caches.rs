@@ -57,7 +57,7 @@ impl Caches {
     /// Those of a session. The folder is only of use while its network is open.
     pub(crate) fn new(context: &ExecutorContext, servo_home: Option<&Path>) -> Self {
         let fills = context.policy.mode == NetworkMode::Open
-            && !context.read_only
+            && (!context.read_only || context.read_only_except.is_some())
             && context.reads == ReadScope::Open;
         let home = context.home.as_deref();
         Self {

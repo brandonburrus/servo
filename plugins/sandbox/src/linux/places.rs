@@ -45,9 +45,9 @@ const LOCK: &str = "locked";
 const LASTING: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub(super) struct Places {
-    workspace: PathBuf,
-    /// Whether commands write in the workspace, and so in what is below it.
-    writes: bool,
+    /// The folders of the project that commands write in: the workspace, or of a read-only one
+    /// those that are left open.
+    writes: Vec<PathBuf>,
     checkout: PathBuf,
     home: Option<PathBuf>,
     rules: Vec<FileRule>,
@@ -63,7 +63,7 @@ fn project_files() -> impl Iterator<Item = &'static str> {
     PROJECT_FILES.into_iter().chain([CURSOR_MCP_FILE])
 }
 
-/// What is below a workspace.
+/// What is below the folders that commands write in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Below {
     git: Vec<PathBuf>,
@@ -88,8 +88,10 @@ impl Places {
         rules.retain(|rule| rule.verdict != PermissionVerdict::Allow);
         let places = Self {
             checkout: checkout_of(&workspace).unwrap_or_else(|| workspace.clone()),
-            workspace,
-            writes: !context.read_only,
+            writes: match context.read_only {
+                false => vec![workspace],
+                true => layout.opened.clone(),
+            },
             home: context.home.clone(),
             rules,
             lock_folders: home
@@ -125,7 +127,7 @@ impl Places {
             view.set(lock, Kind::Closed);
         }
         let mut missing = Vec::new();
-        if self.writes {
+        if !self.writes.is_empty() {
             let below = self.below();
             for git in &below.git {
                 hold_git(view, git, &mut missing);
@@ -135,8 +137,9 @@ impl Places {
             }
             let denied = layout.write_denied.iter();
             missing.extend(denied.filter(|path| !path.exists()).cloned());
-            let root = self.workspace.clone();
-            missing.extend(project_files().map(|name| root.join(name)));
+            for root in &self.writes {
+                missing.extend(project_files().map(|name| root.join(name)));
+            }
             missing.retain(|path| {
                 path.symlink_metadata().is_err() && view.nearest(path) == Some(Kind::Open)
             });
@@ -231,16 +234,20 @@ impl Places {
         {
             return below.clone();
         }
-        let found = Below::of(&self.workspace);
+        let found = Below::of_all(&self.writes);
         *below = Some((Instant::now(), found.clone()));
         found
     }
 }
 
 impl Below {
-    fn of(workspace: &Path) -> Self {
+    fn of(folder: &Path) -> Self {
+        Self::of_all(&[folder.to_path_buf()])
+    }
+
+    fn of_all(folders: &[PathBuf]) -> Self {
         let mut found = Self::default();
-        let mut folders = VecDeque::from([workspace.to_path_buf()]);
+        let mut folders = VecDeque::from(folders.to_vec());
         let mut looked = 0;
         while let Some(folder) = folders.pop_front() {
             if MADE_UP.iter().any(|made_up| folder == Path::new(made_up)) {

@@ -92,7 +92,9 @@ impl Home {
         ] {
             home.write(path, text);
         }
-        std::fs::create_dir_all(home.at(".servo/sessions/s/tmp")).expect("scratch");
+        for own in ["tmp", "scratch"] {
+            std::fs::create_dir_all(home.at(".servo/sessions/s").join(own)).expect("a folder");
+        }
         git(&home.work(), &["init", "-q"]);
         git(&home.work(), &["add", "file"]);
         git(&home.work(), &["commit", "-qm", "first"]);
@@ -510,6 +512,52 @@ async fn a_read_only_session_writes_temporary_files_and_nothing_else() {
         .spec("echo x > file")
         .with_grant(Some(Grant::Unsandboxed));
     assert!(!run(&executor, lifted).await.0);
+}
+
+#[tokio::test]
+async fn a_held_project_leaves_only_the_folders_open_that_it_names() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    home.write("work/target/debug/old", "built");
+    home.write("work/target/.servo.json", "{}");
+    home.write("work/build/file", "ordinary");
+    home.write("work/.env", "KEY=1");
+    std::os::unix::fs::symlink(home.at("other"), home.at("work/away")).expect("a link");
+    let opened = ["target", "away", "gone", ".", "../other"].map(|name| home.work().join(name));
+    let context = home.context().with_read_only(true);
+    let executor = created(&context.with_read_only_except(Some(opened.to_vec())));
+    let refused = [
+        "echo x > file",
+        "echo x > new",
+        "echo x > .env",
+        "echo x > build/file",
+        "echo x > away/file",
+        "mkdir gone",
+        "ln file target/link && echo x > target/link",
+        "mv target elsewhere",
+        "rm -rf target",
+        "rmdir target",
+        "mv file target/file",
+        "echo x > target/.servo.json",
+        "git commit --allow-empty -m x",
+        "git stash",
+    ];
+    assert_each(&home, &executor, false, &refused).await;
+    assert_eq!(
+        std::fs::read_to_string(home.at("work/file")).expect("the file"),
+        "ordinary"
+    );
+    let allowed = [
+        "echo x > target/new && mkdir -p target/a/b && mv target/new target/a/b",
+        "echo x > $HOME/.servo/sessions/s/scratch/note",
+        "git status && cat target/a/b/new",
+    ];
+    assert_each(&home, &executor, true, &allowed).await;
+    let opened = executor.posture().writable_paths;
+    assert!(opened.contains(&home.at("work/target")), "{opened:?}");
+    assert!(!opened.contains(&home.work()), "{opened:?}");
 }
 
 #[tokio::test]

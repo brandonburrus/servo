@@ -240,12 +240,14 @@ impl Profile {
                 let mut filter = format!("(subpath {})", quote(text));
                 // An exception in the deny itself, not a later allow, which would
                 // also lift every other rule about what the worktree holds.
-                let held = self.layout.own_folder.as_ref();
-                if let Some(worktree) = held.filter(|worktree| worktree.starts_with(path))
-                    && let Some(worktree) = worktree.to_str()
-                {
-                    let worktree = quote(worktree);
-                    filter = format!("(require-all {filter} (require-not (subpath {worktree})))");
+                let held = self.layout.own_folder.iter().chain(&self.layout.opened);
+                let held: String = held
+                    .filter(|folder| folder.starts_with(path))
+                    .filter_map(|folder| folder.to_str())
+                    .map(|folder| format!(" (require-not (subpath {}))", quote(folder)))
+                    .collect();
+                if !held.is_empty() {
+                    filter = format!("(require-all {filter}{held})");
                 }
                 // A hard link would be a name of the same file that no rule here matches.
                 out.push_str(&format!("(deny file-write* file-link {filter} {tagged})\n"));

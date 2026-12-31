@@ -36,6 +36,8 @@ pub(crate) struct Layout {
     pub(crate) redirected: Option<PathBuf>,
     /// The workspace, when a deny in `write_denied` that holds it must stop short of it.
     pub(crate) own_folder: Option<PathBuf>,
+    /// The folders of a read-only project that can be written all the same.
+    pub(crate) opened: Vec<PathBuf>,
     pub(crate) write_denied: Vec<PathBuf>,
     pub(crate) write_denied_entries: Vec<PathBuf>,
     pub(crate) write_denied_patterns: Vec<String>,
@@ -395,6 +397,39 @@ fn project_roots(workspace: &Path) -> Vec<PathBuf> {
     roots
 }
 
+/// The folders of a read-only project that `context` leaves open, without those that a command
+/// of an ordinary session could not write, or could reach something `closed` from.
+fn opened(
+    context: &ExecutorContext,
+    workspace: &Path,
+    servo_home: Option<&Path>,
+    closed: [&Vec<PathBuf>; 4],
+) -> Vec<PathBuf> {
+    let asked = context.read_only_except.iter().flatten();
+    // The Servo home is closed as a whole, but for the folder of a session that works in it.
+    let is_open = servo_home.is_none_or(|home| {
+        !workspace.starts_with(normalized(home)) || own_folder(workspace, home).is_some()
+    });
+    asked
+        .filter(|_| context.read_only && is_open)
+        .filter(|path| {
+            *path != workspace
+                && path.starts_with(workspace)
+                && path.is_dir()
+                // With no link on the way to it.
+                && normalized(path) == **path
+        })
+        .filter(|path| {
+            let mut closed = closed.into_iter().flatten();
+            !closed.any(|closed| {
+                closed.starts_with(path)
+                    || path.starts_with(closed) && !workspace.starts_with(closed)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// `path` and every folder above it, none of which may be renamed or removed: a
 /// rule names a path, so moving what holds it would take it out from under the
 /// rule. A grant can make any of those folders writable.
@@ -559,6 +594,15 @@ impl Layout {
             }
             push_entry_with_ancestors(&mut write_denied_entries, &path);
         }
+        let opened = opened(
+            context,
+            &workspace,
+            servo_home.as_deref(),
+            [&protected, &readable, &read_deny, &write_denied],
+        );
+        for path in &opened {
+            push_entry_with_ancestors(&mut write_denied_entries, path);
+        }
         // Denied and not only left out of the writable paths: these denies come after
         // any grant, and a grant is never offered inside one.
         for path in project {
@@ -641,6 +685,7 @@ impl Layout {
         }
         writable.extend(scratch.iter().cloned());
         writable.extend(history.iter().cloned());
+        writable.extend(opened.iter().cloned());
         let caches = Caches::new(context, servo_home.as_deref());
         writable.extend(caches.own.clone());
         writable.dedup();
@@ -673,6 +718,7 @@ impl Layout {
             plugin_caches,
             redirected,
             own_folder,
+            opened,
             write_denied,
             write_denied_entries,
             write_denied_patterns,
