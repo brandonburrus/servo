@@ -159,6 +159,8 @@ Add `.ask()` to a tool that does something you want confirmed, and decide in
 `on_permission`. Without that handler, every such call is refused.
 
 ```rust
+use servo_agent_sdk::agent::{Decision, Tool};
+
 let agent = agent
     .tool(Tool::new("cancel-order", "Cancel an order.", cancel).ask())
     .on_permission(|asked| async move {
@@ -204,6 +206,8 @@ Most containers do not let Servo's sandbox run. If your program has a container 
 the container can hold the shell instead:
 
 ```rust
+use servo_agent_sdk::agent::Shell;
+
 let agent = agent.shell(Shell::scratch().unsandboxed());
 ```
 
@@ -225,6 +229,8 @@ Each of these is off until you add it with `.with(...)`:
 | `ContextFiles::new()` | The `AGENTS.md` of the workspace |
 
 ```rust
+use servo_agent_sdk::agent::{Memory, Subagent, Subagents, Web};
+
 let agent = agent
     .home("./agent-data")
     .with(Web::new().allow_hosts(["docs.example.com"]))
@@ -272,6 +278,8 @@ told to the model but not checked, because some providers refuse them.
 To show progress, use `start`, and read what happens until the answer is there:
 
 ```rust
+use servo_agent_sdk::agent::Event;
+
 let mut run = session.start("Where is order A-1001?").await?;
 while let Some(event) = run.next().await {
     match event {
@@ -294,6 +302,10 @@ Everybody who writes to your agent spends your money. One message ends after 50 
 the model, counting those of its subagents. Set your own limits:
 
 ```rust
+use std::time::Duration;
+
+use servo_agent_sdk::agent::Limits;
+
 let agent = agent.limits(
     Limits::new()
         .requests(20)
@@ -312,6 +324,9 @@ memory, hooks, and sessions stay out of it. Settings that you want it to have, s
 address of a provider of your own, go in with `.setting("providers.local.base_url", url)`.
 
 ## If it does not work
+
+Print an error with `{error}` to read the messages below. A `main` that returns the error shows
+it in the form for programmers instead, such as `NoServo(...)`.
 
 - `servo could not be started`: `servo` is not on the `PATH` of your program. Install it, or name
   it with `.servo(path)`.
