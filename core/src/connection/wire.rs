@@ -12,15 +12,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
-use servo_agent_sdk::protocol::connection::{
-    Call, INVALID_REQUEST, LINE_LIMIT, PIECE_SIZE, Piece, Tell,
-};
+pub use servo_agent_sdk::framing::FrameError as WireError;
+use servo_agent_sdk::framing::{Frames, piece_of};
+use servo_agent_sdk::protocol::connection::{Call, INVALID_REQUEST, PIECE_SIZE, Piece, Tell};
 use servo_agent_sdk::{Error, Notification, Request, Response, RpcError, VERSION};
-use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::Notify;
-
-/// How much is read at once.
-const READ_SIZE: usize = 64 * 1024;
 
 /// One message from the other side.
 #[derive(Debug)]
@@ -46,62 +43,15 @@ pub enum Incoming {
     Malformed { id: Option<u64>, message: String },
 }
 
-/// How many messages can be arriving in pieces at once: more than either side has waiting.
-const OPEN_MOST: usize = 1024;
-
-/// Why nothing more can be read. Each one ends the connection.
-#[derive(Debug)]
-pub enum WireError {
-    Io(io::Error),
-    LineTooLong,
-    MessageTooLong,
-    NotJson(String),
-}
-
-impl fmt::Display for WireError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io(error) => write!(f, "the connection failed: {error}"),
-            Self::LineTooLong => write!(f, "a line is over the {LINE_LIMIT} byte limit"),
-            Self::MessageTooLong => f.write_str("the messages sent in pieces are over the limit"),
-            Self::NotJson(error) => write!(f, "a line is not JSON: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for WireError {}
-
 /// Reads the messages of one connection.
-pub struct Reader<R> {
-    inner: BufReader<R>,
-    /// The line being read, which outlives a [`next`](Self::next) dropped part way.
-    line: Vec<u8>,
-    /// What has come of each message sent in pieces, by the sender's number for it.
-    pieces: BTreeMap<u64, String>,
-    /// The bytes in `pieces`.
-    held: usize,
-    message_limit: usize,
-}
-
-impl<R> fmt::Debug for Reader<R> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Reader")
-            .field("held", &self.held)
-            .finish_non_exhaustive()
-    }
-}
+#[derive(Debug)]
+pub struct Reader<R>(Frames<R>);
 
 impl<R: AsyncRead + Unpin> Reader<R> {
     /// Read from `inner`, keeping at most `message_limit` bytes of messages that
     /// are still arriving in pieces.
     pub fn new(inner: R, message_limit: usize) -> Self {
-        Self {
-            inner: BufReader::with_capacity(READ_SIZE, inner),
-            line: Vec::new(),
-            pieces: BTreeMap::new(),
-            held: 0,
-            message_limit,
-        }
+        Self(Frames::new(inner, message_limit))
     }
 
     /// The next message, or `None` once the other side has ended between two.
@@ -109,19 +59,12 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// Dropping it before it is done loses nothing, so it can be one branch of a
     /// `select!`.
     pub async fn next(&mut self) -> Result<Option<Incoming>, WireError> {
-        while self.read_line().await? {
-            let line = std::str::from_utf8(&self.line)
-                .map_err(|error| WireError::NotJson(error.to_string()))?;
-            let message = match line.trim_ascii() {
-                "" => None,
-                line => Some(parse(line)?),
-            };
-            self.line.clear();
-            let message = match message {
-                Some(Incoming::Tell { method, params }) if method == Piece::METHOD => {
+        while let Some(line) = self.0.next_line().await? {
+            let message = match parse(line)? {
+                Incoming::Tell { method, params } if method == Piece::METHOD => {
                     self.join(&params)?
                 }
-                message => message,
+                message => Some(message),
             };
             if message.is_some() {
                 return Ok(message);
@@ -135,53 +78,15 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         let Some(piece) = decode::<Piece>(params) else {
             return Ok(Some(malformed(None, "a piece could not be read")));
         };
-        self.held += piece.data.len();
-        if self.held > self.message_limit {
-            return Err(WireError::MessageTooLong);
-        }
-        let mut message = self.pieces.remove(&piece.id).unwrap_or_default();
-        // Each takes room even while there is nothing in it.
-        if self.pieces.len() >= OPEN_MOST {
-            return Err(WireError::MessageTooLong);
-        }
-        message.push_str(&piece.data);
-        if !piece.last {
-            self.pieces.insert(piece.id, message);
+        let Some(message) = self.0.join(piece)? else {
             return Ok(None);
-        }
-        self.held -= message.len();
+        };
         Ok(Some(match parse(&message)? {
             Incoming::Tell { method, .. } if method == Piece::METHOD => {
                 malformed(None, "a message in pieces is not itself a piece")
             }
             message => message,
         }))
-    }
-
-    /// Read up to the end of a line into `self.line`. `false` is the end of input.
-    async fn read_line(&mut self) -> Result<bool, WireError> {
-        loop {
-            let read = self.inner.fill_buf().await.map_err(WireError::Io)?;
-            if read.is_empty() {
-                if self.line.is_empty() && self.pieces.is_empty() {
-                    return Ok(false);
-                }
-                return Err(WireError::Io(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "it ended in the middle of a message",
-                )));
-            }
-            let newline = read.iter().position(|byte| *byte == b'\n');
-            let taken = newline.unwrap_or(read.len());
-            if self.line.len() + taken > LINE_LIMIT {
-                return Err(WireError::LineTooLong);
-            }
-            self.line.extend_from_slice(&read[..taken]);
-            self.inner.consume(newline.map_or(taken, |at| at + 1));
-            if newline.is_some() {
-                return Ok(true);
-            }
-        }
     }
 }
 
@@ -347,12 +252,10 @@ impl Queue {
             self.waiting -= message.json.len();
             return Some(Line::Message(message.json));
         }
-        let rest = &message.json[message.sent..];
-        let data = &rest[..rest.floor_char_boundary(PIECE_SIZE)];
-        let piece = Piece::new(message.number, data, data.len() == rest.len());
-        self.waiting -= data.len();
+        let piece = piece_of(message.number, &message.json, message.sent);
+        self.waiting -= piece.data.len();
         if !piece.last {
-            message.sent += data.len();
+            message.sent += piece.data.len();
             lane.push_front(message);
         }
         Some(Line::Piece(piece))

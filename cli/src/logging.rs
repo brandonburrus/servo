@@ -33,31 +33,21 @@ enum LogState {
     #[default]
     Unconfigured,
     Ready(LocalLog),
-    Failed(FailedLog),
-}
-
-#[derive(Default)]
-struct FailedLog {
     /// Kept so its pending warning can still be claimed by a visible session or
     /// printed once at shutdown.
-    log: Option<LocalLog>,
+    FailedSink(LocalLog),
     /// A missing home has no `LocalLog` to carry the warning, so the cell keeps
     /// it until a caller says it reached a visible surface or the process ends.
-    pending_missing_home: bool,
+    NoHome {
+        warned: bool,
+    },
 }
 
 fn take_pending_warning(state: &mut LogState) -> Option<&'static str> {
     match state {
-        LogState::Ready(log) => log.take_shutdown_warning(),
-        LogState::Failed(failed) => {
-            if let Some(log) = &failed.log {
-                log.take_shutdown_warning()
-            } else if failed.pending_missing_home {
-                failed.pending_missing_home = false;
-                Some(LOGGING_WARNING_MESSAGE)
-            } else {
-                None
-            }
+        LogState::Ready(log) | LogState::FailedSink(log) => log.take_shutdown_warning(),
+        LogState::NoHome { warned } => {
+            (!std::mem::replace(warned, true)).then_some(LOGGING_WARNING_MESSAGE)
         }
         LogState::Unconfigured => None,
     }
@@ -126,27 +116,15 @@ impl LoggingCell {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         match &*state {
-            LogState::Ready(log) => return (policy(log), None),
-            LogState::Failed(failed) => {
-                if let Some(log) = &failed.log {
-                    return (policy(log), None);
-                }
-                return if failed.pending_missing_home {
-                    (
-                        None,
-                        Some(Warning::new(LOGGING_WARNING_MESSAGE, LOGGING_WARNING_HINT)),
-                    )
-                } else {
-                    (None, None)
-                };
+            LogState::Ready(log) | LogState::FailedSink(log) => return (policy(log), None),
+            LogState::NoHome { warned } => {
+                let warning = || Warning::new(LOGGING_WARNING_MESSAGE, LOGGING_WARNING_HINT);
+                return (None, (!warned).then(warning));
             }
             LogState::Unconfigured => {}
         }
         let Some(home) = home else {
-            *state = LogState::Failed(FailedLog {
-                log: None,
-                pending_missing_home: true,
-            });
+            *state = LogState::NoHome { warned: false };
             return (
                 None,
                 Some(Warning::new(LOGGING_WARNING_MESSAGE, LOGGING_WARNING_HINT)),
@@ -158,10 +136,7 @@ impl LoggingCell {
             (policy(&log), None)
         } else {
             let handle = policy(&log);
-            *state = LogState::Failed(FailedLog {
-                log: Some(log),
-                pending_missing_home: false,
-            });
+            *state = LogState::FailedSink(log);
             (handle, None)
         }
     }
@@ -187,8 +162,8 @@ impl LoggingCell {
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let LogState::Failed(failed) = &mut *state {
-            failed.pending_missing_home = false;
+        if let LogState::NoHome { warned } = &mut *state {
+            *warned = true;
         }
     }
 

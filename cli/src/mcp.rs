@@ -27,6 +27,7 @@ use servo_agent_sdk::{ConfigScope, SecretsHandle, joined};
 
 use crate::app;
 use crate::args::{Fail, McpArgs};
+use crate::out::unwritten as write_error;
 use crate::out::{self, Out};
 use crate::sandbox::{Bare, SandboxPaths};
 use crate::table::{Gives, column};
@@ -570,13 +571,6 @@ fn pretty(value: &Value) -> Result<String, Fail> {
                 "this is a bug in servo",
             )
         })
-}
-
-fn write_error(error: io::Error) -> Fail {
-    Fail::new(
-        format!("the output could not be written: {error}"),
-        "redirect stdout to a file or pipe",
-    )
 }
 
 fn fail(error: &McpError) -> Fail {

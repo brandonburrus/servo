@@ -11,7 +11,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use servo_agent_core::sha256_hex;
-use servo_agent_sdk::helpers::files;
+use servo_agent_sdk::helpers::{files, program};
 use servo_agent_sdk::{LOGS_DIR, SERVO_HOME_DIR};
 
 use super::runner;
@@ -100,7 +100,7 @@ impl Service {
 
     /// The one of the Servo home `home`.
     pub(crate) fn of(home: &Path) -> Result<Self, Fail> {
-        let env = std::env::vars().collect();
+        let env = app::process_env();
         let Some(user_home) = app::user_home(&env) else {
             return Err(Fail::new(
                 "your home folder is not known",
@@ -330,7 +330,12 @@ impl Service {
     }
 
     fn control(&self, args: &[&str]) -> io::Result<Output> {
-        let mut command = Command::new(&self.control);
+        // A full path is itself. A name is looked for where no command can write.
+        let control = match self.control.to_str() {
+            Some(name) if !name.contains('/') => program::find(name, Path::new("/"))?,
+            _ => self.control.clone(),
+        };
+        let mut command = Command::new(control);
         command.args(args).current_dir("/").stdin(Stdio::null());
         command.output()
     }

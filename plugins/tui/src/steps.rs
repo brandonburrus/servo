@@ -52,7 +52,11 @@ impl App {
             return false;
         }
         let from = before.into_iter().chain(after).min().unwrap_or(end);
-        let start = group_start_at(self.blocks.all(), self.transcript, from.saturating_sub(1));
+        let blocks = self.blocks.all();
+        let start = match blocks.number_before(from) {
+            Some(before) => group_start_at(blocks, self.transcript, before),
+            None => from,
+        };
         self.mark(start);
         true
     }
@@ -65,7 +69,7 @@ impl App {
             && self.status.busy()
             && self.follow
             && !self.asks();
-        let last = self.blocks.end().checked_sub(1).filter(|_| holds)?;
+        let last = self.blocks.all().last_number().filter(|_| holds)?;
         if !self.blocks.get(last).is_some_and(groupable) {
             return None;
         }

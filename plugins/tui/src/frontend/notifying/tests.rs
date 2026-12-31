@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use crossterm::event::Event as Input;
 use servo_agent_sdk::{
-    AttentionKind, Event, Notifications, NotifyMethod, SessionHandle, TransientPayload,
+    AttentionKind, Event, Notifications, NotifyMethod, OwnerNotices, SessionHandle,
+    TransientPayload,
 };
 
 use super::super::tests::{Taking, attended};
@@ -69,7 +70,29 @@ async fn what_comes_close_together_waits_until_the_person_is_back() {
     in_front(&attended, true);
     attended.tick();
     let later = Instant::now() + OwnerNotices::APART * 2;
-    assert_eq!(attended.telling.notices.due(later), None);
+    assert_eq!(attended.shown.notices.due(later), None);
+}
+
+/// A session that takes the place of another was told nothing yet, and has nothing to tell.
+#[tokio::test]
+async fn the_next_session_is_told_that_nobody_looks_at_it() {
+    let (first, next) = (Taking::named("first"), Taking::named("next"));
+    let mut session: Arc<dyn SessionHandle> = Arc::clone(&first) as _;
+    let mut attended = attended(&mut session, Signals::none());
+    in_front(&attended, false);
+    attended.take_in(asks());
+    attended.take_in(says(AttentionKind::Error, "Stopped: error", None));
+    attended.tick();
+    let told = |session: &Taking| session.in_view.lock().expect("not poisoned").clone();
+    assert_eq!(told(&first), [false]);
+
+    let app = crate::app::App::new("a/model".to_owned(), crate::history::History::at(None));
+    let says_nothing = Box::pin(futures::stream::pending());
+    attended.shows(Arc::clone(&next) as _, app, says_nothing);
+    attended.tick();
+    assert_eq!(told(&next), [false]);
+    let later = Instant::now() + OwnerNotices::APART * 2;
+    assert_eq!(attended.shown.notices.due(later), None);
 }
 
 #[tokio::test]

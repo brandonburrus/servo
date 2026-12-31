@@ -248,10 +248,6 @@ impl Sessions for Hosted {
         self.manager.fork_untake(session).await
     }
 
-    fn models(&self) -> Vec<String> {
-        self.manager.models()
-    }
-
     async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         let remote = self.open.remote(&session)?;
         // Its host ends that one by itself, and would end what it goes on as.

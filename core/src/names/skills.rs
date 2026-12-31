@@ -226,10 +226,6 @@ impl Sessions for NoSessions {
         cannot("list the sessions")
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn fork(&self, _: ForkOpts) -> Result<Forked> {
         cannot("copy a session")
     }

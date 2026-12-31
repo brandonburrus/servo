@@ -132,6 +132,8 @@ pub use executor::*;
 #[cfg(feature = "plugin")]
 mod extensions;
 #[cfg(feature = "plugin")]
+pub mod framing;
+#[cfg(feature = "plugin")]
 mod frontend;
 #[cfg(feature = "plugin")]
 pub use frontend::*;
@@ -145,6 +147,8 @@ mod given;
 pub use given::*;
 mod grouping;
 pub use grouping::*;
+#[cfg(feature = "plugin")]
+pub mod handoff;
 #[cfg(all(unix, feature = "helpers"))]
 pub mod helpers;
 #[cfg(feature = "plugin")]

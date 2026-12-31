@@ -632,3 +632,58 @@ fn a_line_that_was_given_up_is_undecided_only_while_its_turn_may_end() {
         [("mine".to_owned(), TurnReason::Interrupted)]
     );
 }
+
+/// A session need not list a steered line, and then only the turn after says what became of it.
+#[test]
+fn a_steered_line_that_was_never_listed_is_decided_when_the_next_turn_begins() {
+    let says = "use tabs";
+    for ends_first in [false, true] {
+        let mut here = Queue::default();
+        here.begun(&turn("t1"));
+        let ticket = here.steered(line(says));
+        let steered = Delivery::Steered(turn("t1"));
+        if ends_first {
+            here.over(&turn("t1"), TurnReason::Completed);
+            here.answered(ticket, &steered, false);
+        } else {
+            here.answered(ticket, &steered, true);
+            here.over(&turn("t1"), TurnReason::Completed);
+        }
+        assert_eq!(here.queued(), [says], "it is next");
+        assert!(here.is_undecided(None), "nobody has read it");
+        assert!(!here.is_undecided(Some(&turn("t0"))), "no answer is out");
+
+        here.heard(None, false);
+        here.begun(&turn("t2"));
+        assert!(here.queued().is_empty(), "that turn reads it");
+        assert!(!here.is_undecided(Some(&turn("t2"))));
+        assert!(!here.is_undecided(None));
+        here.over(&turn("t2"), TurnReason::Completed);
+        assert_eq!(unread(&mut here), []);
+    }
+}
+
+/// One that is listed for a turn of its own after all is shown once, and at rest nothing is
+/// owed for one that is not.
+#[test]
+fn a_steered_line_that_was_put_back_is_listed_or_given_up() {
+    let put_back = || {
+        let mut here = Queue::default();
+        here.begun(&turn("t1"));
+        let ticket = here.steered(line("use tabs"));
+        here.answered(ticket, &Delivery::Steered(turn("t1")), true);
+        here.over(&turn("t1"), TurnReason::Interrupted);
+        here
+    };
+    let mut here = put_back();
+    here.listed(vec![waits("queue_1", "t2", "use tabs")]);
+    assert_eq!(here.queued(), ["use tabs"]);
+    here.heard(Some(QueueId::new("queue_1")), false);
+    here.begun(&turn("t2"));
+    here.listed(Vec::new());
+    assert!(here.queued().is_empty() && !here.is_undecided(None));
+
+    let mut here = put_back();
+    here.give_up();
+    assert!(here.queued().is_empty() && !here.is_undecided(None));
+}

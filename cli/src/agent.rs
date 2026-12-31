@@ -12,7 +12,7 @@ mod worktree;
 pub(crate) use worktree::{Ground, deleting, release};
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -32,10 +32,9 @@ use tokio::io::AsyncWriteExt as _;
 
 use crate::app;
 use crate::args::Fail;
-use crate::assemble::held::RunApproval;
 use crate::blocking::block_on;
-use crate::child::{ChildSessions, commit_startup_warnings, resolved};
-use crate::plan::{PlanInput, Role, Scope, SessionPlan, Socket};
+use crate::child::{Below, ChildSessions, commit_startup_warnings, new_session};
+use crate::plan::{Role, Scope, SessionPlan};
 use crate::sessions;
 use crate::worktree::UNCOPIED;
 
@@ -317,15 +316,6 @@ impl Command for Withheld {
 }
 
 impl ChildSessions {
-    /// The directory an agent works in when it has no worktree of its own, and is
-    /// started from when it has.
-    pub(crate) fn agent_dir(&self, request: &ChildRequest<'_>) -> PathBuf {
-        resolved(&request.spec.cwd.clone().map_or_else(
-            || request.parent_cwd.to_path_buf(),
-            |cwd| request.parent_cwd.join(cwd),
-        ))
-    }
-
     /// What `sandbox` is for every session of this run.
     fn run_sandbox(&self) -> SandboxConfig {
         self.sandbox
@@ -354,7 +344,7 @@ impl ChildSessions {
     /// Refuse what can be refused about an agent before it is queued.
     pub(crate) async fn check_agent(&self, request: &ChildRequest<'_>) -> Result<AgentSetup, Fail> {
         let spec = request.spec;
-        let dir = self.agent_dir(request);
+        let dir = self.folder(request);
         if !dir.is_dir() {
             return Err(Fail::new(
                 format!("the directory {} does not exist", dir.display()),
@@ -418,6 +408,7 @@ impl ChildSessions {
         open: &AgentOpen<'_>,
         prepared: &app::Prepared,
         cwd: &str,
+        copy: &OnceLock<SessionId>,
     ) -> Result<Stored, Fail> {
         let request = &open.child;
         let store = self.store.clone();
@@ -425,18 +416,14 @@ impl ChildSessions {
             Some(session) => session.clone(),
             None if open.recorded.fork => {
                 let (parent, depth) = (request.parent.clone(), request.depth);
-                blocking(move || store.fork_below(&parent, depth).map_err(sessions::fail))
-                    .await?
-                    .id
+                let made =
+                    blocking(move || store.fork_below(&parent, depth).map_err(sessions::fail));
+                let made = made.await?.id;
+                copy.get_or_init(|| made.clone());
+                made
             }
             None => {
-                let new = servo_agent_core::NewSession {
-                    cwd: cwd.to_owned(),
-                    model: prepared.config.model.id.clone(),
-                    provider: prepared.config.model.provider.clone(),
-                    api: prepared.config.endpoint.api.clone(),
-                    servo_version: crate::version::VERSION.to_owned(),
-                };
+                let new = new_session(prepared, cwd.to_owned());
                 let made = store
                     .create_child(&request.parent, request.depth, new)
                     .map_err(sessions::fail)?;
@@ -444,6 +431,8 @@ impl ChildSessions {
                     open: Arc::new(made),
                     log: StoredLog::default(),
                     findings: None,
+                    rewrite: false,
+                    recovery: Vec::new(),
                 });
             }
         };
@@ -452,21 +441,23 @@ impl ChildSessions {
             // The commands it left running are settled before anything it said is
             // read, as they are for a session a person resumes.
             let locked = lock(&store, &copied)?;
-            let (left_behind, _, unsettled, _) = crate::run::reconcile(&locked);
+            let (left, recovery) = crate::run::reconcile(&locked);
             let mut open = locked
                 .into_session()
                 .and_then(OpenSession::scan)
                 .map_err(sessions::fail)?;
-            open.forget_reaped();
             let log = open.take_log();
             Ok(Stored {
                 open: Arc::new(open),
                 log,
                 findings: Some(ResumeFindings {
-                    left_behind,
-                    unsettled,
+                    left_behind: left.left_behind,
+                    unsettled: left.unsettled,
                     descendants: Vec::new(),
+                    background: left.background,
                 }),
+                rewrite: left.rewrite,
+                recovery,
             })
         })
         .await
@@ -484,12 +475,12 @@ impl ChildSessions {
             Some(worktree) => {
                 let opened = self.open_worktree(worktree).await?;
                 uncopied = opened.problems;
-                let parent = self.agent_dir(request);
+                let parent = self.folder(request);
                 let source = Path::new(&worktree.source);
                 let dir = worktree::same_folder(&parent, source, &opened.path)?;
                 (dir, opened.made)
             }
-            None => (self.agent_dir(request), false),
+            None => (self.folder(request), false),
         };
         if !dir.is_dir() {
             return Err(Fail::new(
@@ -503,6 +494,29 @@ impl ChildSessions {
     pub(crate) async fn open_agent_inner(
         self: Arc<Self>,
         open: AgentOpen<'_>,
+    ) -> Result<OpenedAgent, Fail> {
+        let copy = OnceLock::new();
+        let opened = Arc::clone(&self).open_or_copy(open, &copy).await;
+        if opened.is_err()
+            && let Some(copy) = copy.into_inner()
+        {
+            // Nobody has its id, so nobody could ever open it.
+            let store = self.store.clone();
+            let _ = blocking(move || {
+                let locked = lock(&store, &copy)?;
+                store.remove(locked).map_err(sessions::fail)
+            })
+            .await;
+        }
+        opened
+    }
+
+    /// Open the session of an agent, and say in `copy` which one was made for it from what its
+    /// parent said.
+    async fn open_or_copy(
+        self: Arc<Self>,
+        open: AgentOpen<'_>,
+        copy: &OnceLock<SessionId>,
     ) -> Result<OpenedAgent, Fail> {
         let request = &open.child;
         let recorded = open.recorded;
@@ -534,7 +548,9 @@ impl ChildSessions {
             open: stored,
             log,
             findings,
-        } = self.agent_session(&open, &prepared, &cwd).await?;
+            rewrite,
+            recovery,
+        } = self.agent_session(&open, &prepared, &cwd, copy).await?;
         let id = stored.meta().id;
         prepared.redaction.inherit_from(request.parent_redaction);
 
@@ -550,6 +566,7 @@ impl ChildSessions {
         let uncopied = uncopied.iter();
         let uncopied = uncopied.map(|problem| Warning::new(problem, UNCOPIED));
         warnings.extend(uncopied.map(|warning| ("session", warning)));
+        warnings.extend(recovery.into_iter().map(|warning| ("session", warning)));
 
         let prompt = if recorded.fork {
             AgentPrompt {
@@ -581,43 +598,23 @@ impl ChildSessions {
             },
         };
         let host: Arc<dyn ChildHost> = self.clone();
-        let plan = SessionPlan::build(PlanInput {
-            open: Arc::clone(&stored),
-            prepared: &prepared,
-            workspace: cwd,
-            role: Role::Child {
-                base: request.spec.system_prompt.clone(),
-                scope,
-                no_tools: request.spec.no_tools,
-                agent: Some(prompt),
+        let plan = SessionPlan::build(self.plan_input(
+            request,
+            &prepared,
+            Below {
+                open: Arc::clone(&stored),
+                workspace: cwd,
+                role: Role::Child {
+                    base: request.spec.system_prompt.clone(),
+                    scope,
+                    no_tools: request.spec.no_tools,
+                    agent: Some(prompt),
+                },
+                effort: request.spec.effort.clone(),
+                emitter: emitter.clone(),
+                host,
             },
-            params: self.params.clone(),
-            effort: request.spec.effort.clone(),
-            parent_id: Some(request.parent.clone()),
-            depth: request.depth,
-            automation: None,
-            purpose: None,
-            handed_off_from: None,
-            source: None,
-            approval: Some(self.unattended()),
-            parent_redaction: Some(request.parent_redaction.clone()),
-            asks: false,
-            approve: RunApproval::default(),
-            socket: Socket::StartOn(self.children.runtime()),
-            emitter: emitter.clone(),
-            host,
-            children: self.children.clone(),
-            policy: self.policy,
-            headless: Arc::clone(&self.headless),
-            permissions: crate::plan::SharedPermissions {
-                held: Arc::clone(&self.permissions),
-                own: false,
-                above: None,
-                hooks: self.hooks.clone(),
-            },
-            sandbox: Arc::clone(&self.sandbox),
-            place: request.place.clone(),
-        })?;
+        ))?;
         let redaction = plan.redaction.clone();
         warnings.extend(
             plan.warnings
@@ -637,6 +634,10 @@ impl ChildSessions {
         let session = match findings {
             Some(findings) => {
                 let session = plan.resume(&log, findings);
+                // Only now does its log say what became of what it left running.
+                if rewrite && session.log_failure().is_none() {
+                    stored.forget_reaped();
+                }
                 fanout.restore_history_of(log.events, session.entries());
                 session
             }
@@ -723,6 +724,10 @@ struct Stored {
     log: StoredLog,
     /// What was found of it, when it had said something before.
     findings: Option<ResumeFindings>,
+    /// Whether the file that remembers what it left running goes once the log says it.
+    rewrite: bool,
+    /// What could not be done about what it left running.
+    recovery: Vec<Warning>,
 }
 
 /// How long a session that this process just closed may take to let go of its log: the

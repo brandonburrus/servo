@@ -174,10 +174,12 @@ pub(crate) fn printable_lines(text: &str) -> String {
     spell(text, |ch| ch != '\n' && (ch.is_control() || is_bidi(ch)))
 }
 
-/// The same escape for bidirectional controls alone, for text whose tabs and
-/// line breaks are its layout.
-pub(crate) fn printable_bidi(text: &str) -> String {
-    spell(text, is_bidi)
+/// The same escape, except that tabs and line breaks survive, for text whose layout they
+/// are.
+pub(crate) fn printable_layout(text: &str) -> String {
+    spell(text, |ch| {
+        ch != '\n' && ch != '\t' && (ch.is_control() || is_bidi(ch))
+    })
 }
 
 /// JSON with its bidirectional controls, DEL, and C1 controls written as `\uXXXX`.

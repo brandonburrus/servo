@@ -844,6 +844,8 @@ fn a_simple_start_keeps_the_rules_the_provider_and_what_is_needed() {
         );
     }
     assert!(!off_when_simple(&["worktree"]).contains(&"worktree".to_owned()));
+    // The default permission mode is `auto`, which needs it.
+    assert!(kept.contains(&"reviewer"), "commands are still reviewed");
 }
 
 #[test]

@@ -197,6 +197,31 @@ fn takes_are_reversed_from_the_last_one_on() {
     });
 }
 
+/// The files are what the log says, whichever way the changes went.
+#[test]
+fn a_take_that_cannot_be_written_down_leaves_the_files_as_they_were() {
+    taking(
+        "a_take_that_cannot_be_written_down_leaves_the_files_as_they_were",
+        |world| {
+            let id = SessionId::from(world.fork.as_str());
+            let given = Given::default();
+            let write = |_| Err(Fail::new("the fork did not answer", "try again"));
+            let log = || Log::running(&world.store, &id, &write).expect("no turn runs");
+            let fork = || Fork::stored(&world.store, &id, &given).expect("a fork");
+            world.write("new", "n\n");
+            fork().take(log(), None).expect_err("not written down");
+            assert!(!world.has("new"));
+            world.take().expect("taken");
+            assert!(world.has("new"));
+            let refused = fork().untake(log()).expect_err("not written down");
+            assert_eq!(refused.problem(), "the fork did not answer");
+            assert!(world.has("new"), "the log still has the take");
+            world.untake().expect("put back");
+            assert!(!world.has("new"));
+        },
+    );
+}
+
 /// What a fork took from its own fork is not something that was taken from it.
 #[test]
 fn a_fork_of_a_fork_starts_with_nothing_taken() {

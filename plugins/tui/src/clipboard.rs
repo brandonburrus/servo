@@ -6,14 +6,16 @@
 //! screen, which is the only way through `ssh`, and says nothing back: a terminal
 //! that does not allow it ignores it, so the surface can only report that it asked.
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use servo_agent_sdk::helpers::program::{self, Missing};
 use servo_agent_sdk::{Error, Event, EventPayload, Message, SessionHandle, WatchFrom, Watched};
 use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
 
 use crate::app::{LONG_PAGE, PAGE};
 
@@ -90,25 +92,24 @@ pub(crate) enum Copied {
     Terminal,
 }
 
-/// Whether `name` is an executable file in a directory of the path.
+/// Whether there is a program `name` that no command of a session can have put there.
 pub(crate) fn on_path(name: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| executable(&dir.join(name)))
+    found(name).is_ok()
 }
 
-fn executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata()
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
+/// Where the program `name` is, or why there is none to run.
+pub(crate) fn found(name: &str) -> Result<PathBuf, Missing> {
+    program::find(name, &work())
+}
+
+/// A command that runs the program `name`, which finds others where this one was found.
+pub(crate) fn command(name: &str) -> Result<Command, Missing> {
+    program::command(name, &work()).map(Command::from)
+}
+
+/// The folder whose programs are not taken.
+fn work() -> PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"))
 }
 
 /// Copy `text`, by the way [`route`] chooses, and say what was done.
@@ -120,7 +121,8 @@ pub(crate) async fn copy(text: &str) -> Result<Copied, String> {
     let route = route(&Surroundings::read(&on_path));
     match route {
         Route::Tool { program, args } => {
-            pipe(program, args, text, TOOL_PATIENCE).await?;
+            let tool = command(program).map_err(|missing| missing.to_string())?;
+            pipe(program, tool, args, text, TOOL_PATIENCE).await?;
             Ok(Copied::Tool(program))
         }
         Route::Terminal => {
@@ -136,19 +138,28 @@ pub(crate) async fn copy(text: &str) -> Result<Copied, String> {
 /// when there is none, or this is the far end of an `ssh` session.
 pub async fn copy_with_a_tool(text: &str) -> bool {
     match route(&Surroundings::read(&on_path)) {
-        Route::Tool { program, args } => pipe(program, args, text, TOOL_PATIENCE).await.is_ok(),
+        Route::Tool { program, args } => match command(program) {
+            Ok(tool) => pipe(program, tool, args, text, TOOL_PATIENCE).await.is_ok(),
+            Err(_) => false,
+        },
         Route::Terminal => false,
     }
 }
 
-/// Pipe `text` to `program` and wait up to `patience` for it to finish.
+/// Pipe `text` to `tool`, which runs `program`, and wait up to `patience` for it to finish.
 ///
 /// What the tool printed on its error output is not kept while it runs, and is read
 /// for a line of explanation only when it failed: one that forks to keep serving the
 /// selection leaves a child holding a pipe, and waiting on it would wait for as long
 /// as that child lives.
-async fn pipe(program: &str, args: &[&str], text: &str, patience: Duration) -> Result<(), String> {
-    let mut child = tokio::process::Command::new(program)
+async fn pipe(
+    program: &str,
+    mut tool: Command,
+    args: &[&str],
+    text: &str,
+    patience: Duration,
+) -> Result<(), String> {
+    let mut child = tool
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

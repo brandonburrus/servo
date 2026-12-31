@@ -262,10 +262,6 @@ impl Sessions for NoManager {
         Ok(servo_agent_sdk::Listing::default())
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }

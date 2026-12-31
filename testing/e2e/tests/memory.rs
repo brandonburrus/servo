@@ -104,6 +104,36 @@ fn what_was_saved_is_said_and_can_be_undone() {
     terminal.wait_for("The load balancer drops 443.");
 }
 
+/// The editor that a page opens gets every key from the first on, as it does from the prompt.
+#[test]
+fn the_editor_of_a_note_reads_what_is_typed() {
+    let work = workspace(&json!({}));
+    let mock = Mock::start(vec![runs(SAVES), says("noted")]);
+    let typed = work.home.join("typed");
+    let mut command = work.command(&mock);
+    let editor = format!("head -n 1 > '{}'; :", typed.display());
+    command.env("EDITOR", editor);
+    let mut terminal = Workspace::terminal_of(&command);
+    terminal.enter("remember the port");
+    terminal.wait_for("Saved 1 memory: Staging is on port 8443");
+    terminal.enter("/memory");
+    terminal.wait_for("The load balancer drops 443.");
+    terminal.press("e");
+    // The shell makes the file as it starts the editor.
+    let give_up = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !typed.exists() {
+        assert!(std::time::Instant::now() < give_up, "no editor was opened");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // A key at a time, as somebody types.
+    for key in ["i", "n", "s", "\r"] {
+        terminal.press(key);
+    }
+    terminal.wait_for("staging-port is as it was");
+    let typed = std::fs::read_to_string(typed).expect("what the editor read");
+    assert_eq!(typed, "ins\n");
+}
+
 /// With `approve`, what the model saves is in no session until the owner agrees.
 #[test]
 fn a_change_waits_for_the_owner() {

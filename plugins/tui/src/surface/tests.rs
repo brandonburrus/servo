@@ -439,10 +439,6 @@ impl Sessions for NoSessions {
         Ok(servo_agent_sdk::Listing::default())
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(
         &self,
         _session: Arc<dyn SessionHandle>,

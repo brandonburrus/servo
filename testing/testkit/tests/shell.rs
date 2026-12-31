@@ -638,6 +638,7 @@ async fn a_command_the_process_died_in_is_closed_at_the_resume_and_numbering_goe
             left_behind: reconciled.reaped,
             unsettled: !reconciled.failed.is_empty(),
             descendants: Vec::new(),
+            background: None,
         },
     );
     let rig = Rig::drive(resumed, wired, Arc::clone(&sink), provider, dir);

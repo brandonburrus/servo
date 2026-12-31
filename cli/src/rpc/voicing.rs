@@ -81,6 +81,22 @@ impl Voicing {
             let _ = recording.send(how);
         }
     }
+
+    /// End a recording and a download, for an app that is gone.
+    pub(super) fn end_all(&self) {
+        self.end(End::Cancel);
+        self.stop_installing();
+    }
+
+    fn stop_installing(&self) {
+        let installing = self.now().installing.as_mut().map(|it| {
+            let (spent, _) = oneshot::channel();
+            std::mem::replace(&mut it.stop, spent)
+        });
+        if let Some(stop) = installing {
+            let _ = stop.send(());
+        }
+    }
 }
 
 fn unavailable(problem: &str, hint: &str) -> RpcError {
@@ -259,7 +275,8 @@ pub(super) async fn remove(app: Arc<App>, _: RemoveVoice) -> Result<EmptyResult>
 pub(super) async fn start(app: Arc<App>, _: StartVoice) -> Result<EmptyResult> {
     let listening = Arc::clone(&app);
     let (recording, ended) = beside(move || listening.listen()).await?;
-    tokio::spawn(async move { app.hear(recording, ended).await });
+    let hearing = Arc::clone(&app);
+    app.go_on_with(async move { hearing.hear(recording, ended).await });
     Ok(EmptyResult::new())
 }
 
@@ -272,12 +289,6 @@ pub(super) async fn stop(app: Arc<App>, _: StopVoice) -> Result<EmptyResult> {
 pub(super) async fn cancel(app: Arc<App>, _: CancelVoice) -> Result<EmptyResult> {
     app.voicing.check()?;
     app.voicing.end(End::Cancel);
-    let installing = app.voicing.now().installing.as_mut().map(|it| {
-        let (spent, _) = oneshot::channel();
-        std::mem::replace(&mut it.stop, spent)
-    });
-    if let Some(stop) = installing {
-        let _ = stop.send(());
-    }
+    app.voicing.stop_installing();
     Ok(EmptyResult::new())
 }

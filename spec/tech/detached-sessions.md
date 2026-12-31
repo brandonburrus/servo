@@ -309,7 +309,8 @@ It blocks until the session is [finished](#what-counts-as-running), prints the a
 **What it came to is read from the log**, so `wait` also works after the host has ended, and starts none.
 A host that ended early leaves something undone in the log: a turn, a message that waited, or an agent
 whose answer was not read. `wait` then says so and exits `1`, also when it was connected as the host
-crashed. A stop is no crash: it interrupts the turn, and `wait` exits `3`. A session that was opened
+crashed. A stop is no crash: it interrupts the turn, and `wait` exits `3`, also when it ended an
+agent whose answer nobody has read. A session that was opened
 again has settled what was left before, so only what came after counts. An armed wake is not in the
 log: when a host crashed with nothing else left to do, a later `wait` takes the session for finished.
 For a detached run, `wait` takes the end that the run records itself, and one with no such end was cut

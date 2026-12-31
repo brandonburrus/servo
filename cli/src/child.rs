@@ -8,7 +8,6 @@
 //! Nothing a child renders reaches this process's terminal: the plugin reads the
 //! child's last reply, and the full account of what it did is in its own log.
 
-use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,13 +16,13 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
     AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, DiscardEvents, Emitter,
-    LOGGING_WARNING_CODE, LinePlace, Lineage, NewSession, OpenedAgent, Permissions, PluginSet,
-    ProgramFound, ProgramOpen, ProjectConfigPolicy, RedactionBoundary, Session, SessionStore,
-    StoredConversation, commands_from, granted_from,
+    LOGGING_WARNING_CODE, LinePlace, Lineage, NewSession, OpenSession, OpenedAgent, Permissions,
+    PluginSet, ProgramFound, ProgramOpen, ProjectConfigPolicy, RedactionBoundary, Session,
+    SessionStore, StoredConversation, commands_from, granted_from,
 };
 use servo_agent_sdk::{
     AgentProgram, AgentWorktree, ApprovalReport, ChildSpawnSpec, ProgramLaunch, ProgramPlace,
-    SharedWorktree, SpendLimits, WorktreeLeft,
+    ReasoningEffort, SharedWorktree, SpendLimits, WorktreeLeft,
 };
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
 use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
@@ -33,7 +32,7 @@ use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::assemble::held::RunApproval;
 use crate::logging::LoggingCell;
-use crate::plan::RunHooks;
+use crate::plan::{PlanInput, Role, RunHooks, Scope, SessionPlan, SharedPermissions, Socket};
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
 use crate::version::VERSION as SERVO_VERSION;
@@ -72,9 +71,6 @@ pub(crate) struct ChildSessions {
     pub(crate) sandbox: RunSandbox,
     /// The run's hook handlers, which its agents keep likewise.
     pub(crate) hooks: RunHooks,
-    /// The branches of agents whose worktree could not be made, which stay for the
-    /// changes they hold.
-    pub(crate) unmade: Mutex<BTreeSet<String>>,
     /// What decides the parent's commands decides its children's, answers and
     /// later changes included.
     pub(crate) permissions: Arc<Permissions>,
@@ -84,41 +80,6 @@ pub(crate) struct ChildSessions {
 /// config so that children started afterwards follow it.
 pub(crate) type HeadlessPolicy = Arc<Mutex<ApprovalReport>>;
 
-impl ChildSessions {
-    /// The factory every session in this process builds its children with.
-    // Each argument is one thing the whole process shares; a bundle struct would
-    // only rename them at the one call site.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
-        store: SessionStore,
-        children: Children,
-        params: Map<String, Value>,
-        telemetry: TelemetryCell,
-        logging: LoggingCell,
-        policy: ProjectConfigPolicy,
-        overrides: Given,
-        headless: HeadlessPolicy,
-        permissions: Arc<Permissions>,
-        sandbox: RunSandbox,
-        hooks: RunHooks,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            store,
-            children,
-            params,
-            telemetry,
-            logging,
-            policy,
-            overrides,
-            headless,
-            permissions,
-            sandbox,
-            hooks,
-            unmade: Mutex::default(),
-        })
-    }
-}
-
 #[async_trait]
 impl ChildHost for ChildSessions {
     async fn build(self: Arc<Self>, request: ChildRequest<'_>) -> PluginResult<Session> {
@@ -127,7 +88,7 @@ impl ChildHost for ChildSessions {
         let host = self.clone();
         self.build_inner(request, host)
             .await
-            .map_err(|fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
     }
 
     async fn prepare_agent(&self, request: &ChildRequest<'_>) -> PluginResult<AgentSetup> {
@@ -143,9 +104,7 @@ impl ChildHost for ChildSessions {
     }
 
     async fn open_agent(self: Arc<Self>, open: AgentOpen<'_>) -> PluginResult<OpenedAgent> {
-        self.open_agent_inner(open)
-            .await
-            .map_err(|fail| Error::Other(fail.message()))
+        self.open_agent_inner(open).await.map_err(Fail::into_error)
     }
 
     async fn can_continue(&self, session: &SessionId, spec: &ChildSpawnSpec) -> PluginResult<()> {
@@ -202,7 +161,7 @@ impl ChildHost for ChildSessions {
     ) -> PluginResult<LinePlace> {
         self.place_in(worktree, cwd, session_dir)
             .await
-            .map_err(|fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
     }
 
     async fn find_program(&self, request: &ChildRequest<'_>) -> PluginResult<ProgramFound> {
@@ -219,13 +178,11 @@ impl ChildHost for ChildSessions {
     ) -> PluginResult<()> {
         self.keep_allowed(cwd, program, place)
             .await
-            .map_err(|fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
     }
 
     async fn open_program(self: Arc<Self>, open: ProgramOpen<'_>) -> PluginResult<ProgramLaunch> {
-        self.launch(open)
-            .await
-            .map_err(|fail| Error::Other(fail.message()))
+        self.launch(open).await.map_err(Fail::into_error)
     }
 
     fn program_log(&self, session: &SessionId, number: u64) -> PluginResult<PathBuf> {
@@ -314,6 +271,65 @@ impl ChildSessions {
         approval
     }
 
+    /// The folder `request` is for: the one it names, from the folder of its parent on, or that
+    /// one itself.
+    pub(crate) fn folder(&self, request: &ChildRequest<'_>) -> PathBuf {
+        resolved(&request.spec.cwd.clone().map_or_else(
+            || request.parent_cwd.to_path_buf(),
+            |cwd| request.parent_cwd.join(cwd),
+        ))
+    }
+
+    /// What the session `below` another one is built from: all but what `below` says comes
+    /// from the run and from the session that starts it.
+    pub(crate) fn plan_input<'a>(
+        &self,
+        request: &ChildRequest<'_>,
+        prepared: &'a app::Prepared,
+        below: Below,
+    ) -> PlanInput<'a> {
+        let Below {
+            open,
+            workspace,
+            role,
+            effort,
+            emitter,
+            host,
+        } = below;
+        PlanInput {
+            open,
+            prepared,
+            workspace,
+            role,
+            params: self.params.clone(),
+            effort,
+            parent_id: Some(request.parent.clone()),
+            depth: request.depth,
+            automation: None,
+            purpose: None,
+            handed_off_from: None,
+            source: None,
+            approval: Some(self.unattended()),
+            parent_redaction: Some(request.parent_redaction.clone()),
+            asks: false,
+            approve: RunApproval::default(),
+            socket: Socket::StartOn(self.children.runtime()),
+            emitter,
+            host,
+            children: self.children.clone(),
+            policy: self.policy,
+            headless: Arc::clone(&self.headless),
+            permissions: SharedPermissions {
+                held: Arc::clone(&self.permissions),
+                own: false,
+                above: None,
+                hooks: self.hooks.clone(),
+            },
+            sandbox: Arc::clone(&self.sandbox),
+            place: request.place.clone(),
+        }
+    }
+
     async fn build_inner(
         &self,
         request: ChildRequest<'_>,
@@ -325,10 +341,7 @@ impl ChildSessions {
         // `..` is resolved before the config is read, so `../../elsewhere` is the
         // directory it names and not a path that happens to still start inside the
         // parent's workspace.
-        let dir = resolved(&spec.cwd.clone().map_or_else(
-            || request.parent_cwd.to_path_buf(),
-            |cwd| request.parent_cwd.join(cwd),
-        ));
+        let dir = self.folder(&request);
         // The directory is written into the child's own session and read back as
         // text by its shell, by its log and by any grandchild. A path that is not
         // text is refused here rather than replaced with one that names nothing.
@@ -351,13 +364,7 @@ impl ChildSessions {
                 .create_child(
                     &request.parent,
                     request.depth,
-                    NewSession {
-                        cwd: cwd.clone(),
-                        model: prepared.config.model.id.clone(),
-                        provider: prepared.config.model.provider.clone(),
-                        api: prepared.config.endpoint.api.clone(),
-                        servo_version: SERVO_VERSION.to_owned(),
-                    },
+                    new_session(&prepared, cwd.clone()),
                 )
                 .map_err(sessions::fail)?,
         );
@@ -374,46 +381,26 @@ impl ChildSessions {
         let logging_acknowledged = warnings
             .iter()
             .any(|(code, _)| *code == LOGGING_WARNING_CODE);
-        let plan = crate::plan::SessionPlan::build(crate::plan::PlanInput {
-            open: Arc::clone(&open),
-            prepared: &prepared,
-            workspace: cwd,
-            role: crate::plan::Role::Child {
-                base: spec.system_prompt.clone(),
-                scope: crate::plan::Scope::Spawned {
-                    filter: spec.commands.clone(),
-                    parent: request.parent_commands.to_vec(),
+        let plan = SessionPlan::build(self.plan_input(
+            &request,
+            &prepared,
+            Below {
+                open: Arc::clone(&open),
+                workspace: cwd,
+                role: Role::Child {
+                    base: spec.system_prompt.clone(),
+                    scope: Scope::Spawned {
+                        filter: spec.commands.clone(),
+                        parent: request.parent_commands.to_vec(),
+                    },
+                    no_tools: spec.no_tools,
+                    agent: None,
                 },
-                no_tools: spec.no_tools,
-                agent: None,
+                effort: None,
+                emitter: emitter.clone(),
+                host,
             },
-            params: self.params.clone(),
-            effort: None,
-            parent_id: Some(request.parent.clone()),
-            depth: request.depth,
-            automation: None,
-            purpose: None,
-            handed_off_from: None,
-            source: None,
-            approval: Some(self.unattended()),
-            parent_redaction: Some(request.parent_redaction.clone()),
-            asks: false,
-            approve: RunApproval::default(),
-            socket: crate::plan::Socket::StartOn(self.children.runtime()),
-            emitter: emitter.clone(),
-            host,
-            children: self.children.clone(),
-            policy: self.policy,
-            headless: Arc::clone(&self.headless),
-            permissions: crate::plan::SharedPermissions {
-                held: Arc::clone(&self.permissions),
-                own: false,
-                above: None,
-                hooks: self.hooks.clone(),
-            },
-            sandbox: Arc::clone(&self.sandbox),
-            place: request.place.clone(),
-        })?;
+        ))?;
         let redaction = plan.redaction.clone();
         for warning in &plan.warnings {
             warnings.push(("session", warning.clone()));
@@ -424,6 +411,28 @@ impl ChildSessions {
             self.logging.acknowledge_warning();
         }
         Ok(session)
+    }
+}
+
+/// What one session that another starts has of its own.
+pub(crate) struct Below {
+    pub(crate) open: Arc<OpenSession>,
+    pub(crate) workspace: String,
+    pub(crate) role: Role,
+    pub(crate) effort: Option<ReasoningEffort>,
+    pub(crate) emitter: Emitter,
+    pub(crate) host: Arc<dyn ChildHost>,
+}
+
+/// A session that is new and works in `cwd`, as `prepared` has it begin.
+pub(crate) fn new_session(prepared: &app::Prepared, cwd: String) -> NewSession {
+    let config = &prepared.config;
+    NewSession {
+        cwd,
+        model: config.model.id.clone(),
+        provider: config.model.provider.clone(),
+        api: config.endpoint.api.clone(),
+        servo_version: SERVO_VERSION.to_owned(),
     }
 }
 

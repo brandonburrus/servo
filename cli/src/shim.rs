@@ -11,7 +11,7 @@
 //!
 //! Protocol: `spec/tech/protocols.md#dispatcher-protocol`.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
@@ -392,26 +392,7 @@ impl Client {
 /// allowlist grants, so sending everything here lets an allowlisted command
 /// see the caller's value without trusting the shim to decide what is visible.
 fn session_env() -> std::collections::BTreeMap<String, String> {
-    from_env(std::env::vars_os())
-}
-
-/// The entries of `vars` the host may pass to an invoked command.
-///
-/// The whole environment is forwarded; the session filters it against the
-/// command's allowlist and the `SERVO_*` names, so a caller cannot see a value
-/// the command is not granted. Decoded lossily rather than with
-/// `std::env::vars`, which panics on a value that is not UTF-8: the environment
-/// here is the user's shell's, and a name or value is no more UTF-8 than any
-/// other.
-fn from_env(
-    vars: impl IntoIterator<Item = (OsString, OsString)>,
-) -> std::collections::BTreeMap<String, String> {
-    vars.into_iter()
-        .filter_map(|(key, value)| {
-            let key = key.into_string().ok()?;
-            Some((key, value.to_string_lossy().into_owned()))
-        })
-        .collect()
+    crate::app::process_env()
 }
 
 /// Serializes the invocation into the single newline-terminated request line,

@@ -461,19 +461,6 @@ fn without_the_models_there_is_the_one_of_the_session() {
 }
 
 #[test]
-fn the_lines_that_start_something_hold_the_message_whole() {
-    let message = "Say \"hi\" in C:\\x\nand --stop";
-    assert_eq!(
-        start_workflow("port", "from", message),
-        "start port from=\"Say \\\"hi\\\" in C:\\\\x\nand --stop\""
-    );
-    assert_eq!(
-        start_agent("reviewer", Some("low"), message),
-        format!("/agents start --agent reviewer --effort low -- {message}")
-    );
-}
-
-#[test]
 #[allow(clippy::single_range_in_vec_init)] // One range of what was typed is meant.
 fn what_was_typed_is_counted_in_the_words() {
     let line = "/handoff @reviewer build it now";

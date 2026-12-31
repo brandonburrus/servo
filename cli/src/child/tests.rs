@@ -302,6 +302,85 @@ fn an_agent_held_open_elsewhere_is_not_continued() {
     );
 }
 
+/// The log of a parent that was sent `prompt` as its system prompt and is at work.
+fn under_way(factory: &Factory, prompt: &[u8]) {
+    let parent = factory.parent.meta().id;
+    let blob = factory.parent.write_blob(prompt).expect("a blob");
+    let emitter = Emitter::new(factory.parent.sink(Arc::new(DiscardEvents)));
+    let CommittedPayload::SessionCreated {
+        schema_version,
+        cwd,
+        model,
+        provider,
+        api,
+        executor,
+        servo_version,
+        plugins,
+        ..
+    } = created(&parent, None, 0)
+    else {
+        panic!("a created record");
+    };
+    let sha = blob.as_str().trim_start_matches("sha256:").to_owned();
+    emitter.commit(CommittedPayload::SessionCreated {
+        system_prompt_layout: None,
+        schema_version,
+        session_id: parent.clone(),
+        parent_id: None,
+        depth: 0,
+        cwd,
+        model,
+        provider,
+        api,
+        executor,
+        servo_version,
+        plugins,
+        system_prompt_sha256: Sha256Hex::new(sha),
+        system_prompt_blob: blob,
+        reasoning_effort: None,
+        forked_from: None,
+        automation: None,
+        purpose: None,
+        handed_off_from: None,
+        source: None,
+        chat: false,
+    });
+    for (msg, text) in [("msg_1", "the plan is to split"), ("msg_2", "go on then")] {
+        emitter.commit(CommittedPayload::UserMessage {
+            keyed: Vec::new(),
+            typed: None,
+            drafted: false,
+            msg_id: servo_agent_sdk::MsgId::from(msg),
+            content: vec![servo_agent_sdk::ContentPart::Text {
+                text: text.to_owned(),
+            }],
+            steered: false,
+            queue_id: None,
+        });
+    }
+}
+
+/// Nobody is told the ID of a copy that could not be opened, so nobody could ever remove it.
+#[test]
+fn a_copy_that_cannot_be_opened_leaves_no_session() {
+    crate::tests::in_throwaway_home(
+        "child::tests::a_copy_that_cannot_be_opened_leaves_no_session",
+        &[("CHILD_TEST_KEY", "k")],
+        |root| {
+            let factory = Factory::new(root);
+            under_way(&factory, b"no \xff text");
+            let mut recorded = ChildSpawnSpec::new("take the first half");
+            recorded.fork = true;
+
+            let refused = factory.open_agent(&recorded, None, &[]).err();
+
+            let refused = refused.expect("its prompt cannot be read").to_string();
+            assert!(refused.contains("not UTF-8"), "{refused}");
+            assert_eq!(factory.children_stored(), []);
+        },
+    );
+}
+
 /// The parent is in the middle of the turn that starts the copy, so its log ends in a
 /// call with no result.
 #[test]
@@ -312,62 +391,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
         |root| {
             let factory = Factory::new(root);
             let parent = factory.parent.meta().id;
-            let blob = factory
-                .parent
-                .write_blob(b"the parent's own prompt")
-                .expect("a blob");
-            let emitter = Emitter::new(factory.parent.sink(Arc::new(DiscardEvents)));
-            let CommittedPayload::SessionCreated {
-                schema_version,
-                cwd,
-                model,
-                provider,
-                api,
-                executor,
-                servo_version,
-                plugins,
-                ..
-            } = created(&parent, None, 0)
-            else {
-                panic!("a created record");
-            };
-            let sha = blob.as_str().trim_start_matches("sha256:").to_owned();
-            emitter.commit(CommittedPayload::SessionCreated {
-                system_prompt_layout: None,
-                schema_version,
-                session_id: parent.clone(),
-                parent_id: None,
-                depth: 0,
-                cwd,
-                model,
-                provider,
-                api,
-                executor,
-                servo_version,
-                plugins,
-                system_prompt_sha256: Sha256Hex::new(sha),
-                system_prompt_blob: blob,
-                reasoning_effort: None,
-                forked_from: None,
-                automation: None,
-                purpose: None,
-                handed_off_from: None,
-                source: None,
-                chat: false,
-            });
-            for (msg, text) in [("msg_1", "the plan is to split"), ("msg_2", "go on then")] {
-                emitter.commit(CommittedPayload::UserMessage {
-                    keyed: Vec::new(),
-                    typed: None,
-                    drafted: false,
-                    msg_id: servo_agent_sdk::MsgId::from(msg),
-                    content: vec![servo_agent_sdk::ContentPart::Text {
-                        text: text.to_owned(),
-                    }],
-                    steered: false,
-                    queue_id: None,
-                });
-            }
+            under_way(&factory, b"the parent's own prompt");
             let mut recorded = ChildSpawnSpec::new("take the first half");
             recorded.fork = true;
 
@@ -1149,25 +1173,25 @@ impl Factory {
                 .create(new_session(project.to_str().expect("utf8")))
                 .expect("parent"),
         );
-        let host = ChildSessions::new(
-            store.clone(),
-            Children::new(),
-            Map::new(),
-            TelemetryCell::default(),
-            LoggingCell::default(),
-            ProjectConfigPolicy::default(),
-            Given::default(),
-            Arc::new(Mutex::new(
+        let host = Arc::new(ChildSessions {
+            store: store.clone(),
+            children: Children::new(),
+            params: Map::new(),
+            telemetry: TelemetryCell::default(),
+            logging: LoggingCell::default(),
+            policy: ProjectConfigPolicy::default(),
+            overrides: Given::default(),
+            headless: Arc::new(Mutex::new(
                 ApprovalReport::new(servo_agent_sdk::protocol::ApprovalPolicy::Never)
                     .with_asks(true),
             )),
-            Arc::default(),
-            Arc::new(Mutex::new(servo_agent_core::SandboxConfig {
+            permissions: Arc::default(),
+            sandbox: Arc::new(Mutex::new(servo_agent_core::SandboxConfig {
                 mode: "none".to_owned(),
                 ..servo_agent_core::SandboxConfig::default()
             })),
-            Default::default(),
-        );
+            hooks: Default::default(),
+        });
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
