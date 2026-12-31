@@ -281,7 +281,7 @@ impl Session {
             waited,
         };
         self.approvals.hold_to(&run.terms);
-        self.permissions.hold_run(&run.terms);
+        self.permissions.hold_run(&run.terms, begins);
         self.place.set_automation(run.terms.automation.clone());
         self.place
             .offline

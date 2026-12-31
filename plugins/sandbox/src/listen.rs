@@ -2,9 +2,10 @@
 //! others could reach.
 
 use std::net::IpAddr;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
+use servo_agent_sdk::helpers::program::{self, End, Limits};
 use servo_agent_sdk::{Error, Listener, Result};
 
 /// How long lsof has to answer before the monitor treats the check as failed.
@@ -16,48 +17,26 @@ pub fn listening(ports: &[u16]) -> Result<Vec<Listener>> {
     if ports.is_empty() {
         return Ok(Vec::new());
     }
-    let program = if std::path::Path::new("/usr/sbin/lsof").exists() {
-        "/usr/sbin/lsof"
-    } else {
-        "lsof"
-    };
-    let mut command = Command::new(program);
+    let failed = |error: std::io::Error| Error::Process(format!("could not run lsof: {error}"));
+    // It works on no project, and is still never taken from where a session's commands write.
+    let mut command = program::command("lsof", Path::new("/")).map_err(|no| failed(no.into()))?;
     // Without its warnings, so that what is left on stderr is why a lookup failed.
     command.args(["-w", "-nP", "-sTCP:LISTEN"]);
     for port in ports {
         command.arg(format!("-iTCP:{port}"));
     }
     command.args(["-Fpcn"]);
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| Error::Process(format!("could not run {program}: {error}")))?;
-    let stdout = child.stdout.take().map(read_all);
-    let stderr = child.stderr.take().map(read_all);
-    let deadline = Instant::now() + LSOF_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(Error::Process(format!("{program} timed out")));
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(Error::Process(format!("{program} failed: {error}")));
-            }
-        }
+    let ran = program::run(command, b"", Limits::new(LSOF_TIMEOUT)).map_err(failed)?;
+    let status = match ran.end {
+        End::Exited(status) => status,
+        End::OutOfTime => return Err(Error::Process("lsof timed out".to_owned())),
+        _ => return Err(Error::Process("lsof printed too much".to_owned())),
     };
-    let (stdout, stderr) = (joined(stdout)?, joined(stderr)?);
-    read_result(program, status.code(), &stdout, &stderr, ports)
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr),
+    );
+    read_result(status.code(), &stdout, &stderr, ports)
 }
 
 /// Every listener on `ports`, as the kernel lists them. It names no program, and many Linux
@@ -105,30 +84,11 @@ fn in_table(table: &str, wanted: &[u16]) -> Vec<Listener> {
     table.lines().skip(1).filter_map(one).collect()
 }
 
-/// Read all of `pipe` on a thread of its own, so that a full pipe never holds lsof up.
-fn read_all(mut pipe: impl std::io::Read + Send + 'static) -> Reader {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        pipe.read_to_end(&mut bytes)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    })
-}
-
-type Reader = std::thread::JoinHandle<std::io::Result<String>>;
-
-fn joined(reader: Option<Reader>) -> Result<String> {
-    reader
-        .and_then(|reader| reader.join().ok())
-        .ok_or_else(|| Error::Process("the output of lsof could not be read".to_owned()))?
-        .map_err(|error| Error::Process(format!("the output of lsof could not be read: {error}")))
-}
-
 /// What lsof's answer says about `ports`.
 ///
 /// It exits 1 when any one of the ports has no listener, whatever it printed about the
 /// others, and also when it failed. Only a failure says something on stderr.
 fn read_result(
-    program: &str,
     code: Option<i32>,
     stdout: &str,
     stderr: &str,
@@ -140,7 +100,7 @@ fn read_result(
         return Ok(found);
     }
     let why = stderr.lines().next().unwrap_or("it gave no reason");
-    Err(Error::Process(format!("{program} failed: {why}")))
+    Err(Error::Process(format!("lsof failed: {why}")))
 }
 
 fn parse(text: &str, wanted: &[u16]) -> Vec<Listener> {
@@ -219,6 +179,44 @@ mod tests {
         assert_eq!(listening(&[quiet]).expect("looked up"), Vec::new());
     }
 
+    #[test]
+    fn lsof_is_never_taken_from_where_commands_write() {
+        const RAN: &str = "SERVO_TEST_LSOF_RAN";
+        if let Some(ran) = std::env::var_os(RAN) {
+            let folder = Path::new(&ran).parent().expect("folder").join("bin");
+            servo_agent_sdk::helpers::program::keep_out([folder]);
+            // Whether this computer has an lsof of its own is not asked here.
+            let _ = listening(&[1]);
+            return;
+        }
+        let temp = tempfile::tempdir().expect("temp");
+        let (bin, ran) = (temp.path().join("bin"), temp.path().join("ran"));
+        std::fs::create_dir(&bin).expect("bin");
+        let script = format!("#!/bin/sh\n: > '{}'\n", ran.display());
+        std::fs::write(bin.join("lsof"), script).expect("script");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(bin.join("lsof"), mode).expect("mode");
+        let path = std::env::var_os("PATH").expect("PATH");
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
+            .expect("path");
+        // A process of its own, since a test cannot change the `PATH` of this one.
+        let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args([
+                "--exact",
+                "listen::tests::lsof_is_never_taken_from_where_commands_write",
+            ])
+            .env(RAN, &ran)
+            .env("PATH", path)
+            .output()
+            .expect("runs");
+        let said = String::from_utf8_lossy(&again.stdout);
+        assert!(!ran.exists(), "that lsof ran: {said}");
+        assert!(
+            again.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_kernel_lists_who_listens_and_where() {
@@ -242,7 +240,7 @@ mod tests {
 
     #[test]
     fn a_failed_lookup_is_never_a_clean_port() {
-        let read = |code, stdout, stderr| read_result("lsof", code, stdout, stderr, &[3000, 3001]);
+        let read = |code, stdout, stderr| read_result(code, stdout, stderr, &[3000, 3001]);
         assert_eq!(read(Some(1), "", "").expect("nothing listens"), Vec::new());
         assert!(read(Some(1), "", "lsof: can't get PID byte count").is_err());
         assert!(read(Some(1), "p1\ncnode\nn127.0.0.1:3000\n", "lsof: failed").is_err());

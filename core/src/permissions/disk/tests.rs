@@ -41,6 +41,7 @@ fn a_pattern_goes_down_through_folders() {
     let found = |pattern: &str| {
         let mut found: Vec<String> = Disk::new()
             .matches(pattern, root)
+            .found
             .iter()
             .map(|path| {
                 path.strip_prefix(root)
@@ -76,5 +77,8 @@ fn looking_stops_when_there_is_too_much() {
     assert_eq!(disk.holds(&temp.path().join("4"), &|_| true), Found::No);
     disk.left.set(2);
     assert_eq!(disk.holds(temp.path(), &|_| false), Found::Unsure);
-    assert_eq!(disk.names(temp.path()), Vec::<String>::new());
+    assert_eq!(disk.names(temp.path()), None);
+    let matches = disk.matches("*", temp.path());
+    assert_eq!(matches.found, Vec::<PathBuf>::new());
+    assert_eq!(matches.unread, [temp.path()]);
 }

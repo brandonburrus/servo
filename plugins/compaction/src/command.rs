@@ -1,6 +1,7 @@
 //! `/compact`: summarize older context on request, and turn doing it automatically
 //! on or off.
 
+use servo_agent_sdk::CHANGED_NOTHING;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -97,7 +98,7 @@ impl Compact {
                 return;
             }
             Err(reason) => Warning::new(
-                format!("compaction failed and changed nothing: {reason}"),
+                format!("compaction failed and {CHANGED_NOTHING}{reason}"),
                 "check the summarizer or pre_compaction hook named in the reason, then retry \
                  /compact",
             ),

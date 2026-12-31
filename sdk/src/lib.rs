@@ -67,6 +67,8 @@ mod closed_files;
 #[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
+mod confined;
+#[cfg(feature = "plugin")]
 mod context;
 #[cfg(feature = "plugin")]
 mod context_sources;
@@ -307,9 +309,12 @@ pub use command::{
     Invocation, PictureHost, QuestionHost, SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
+pub use confined::{Finished, Keep, RunLimits};
+#[cfg(feature = "plugin")]
 pub use context::{
-    ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
-    IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
+    CHANGED_NOTHING, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
+    IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, SUMMARY_PREFIX, Summary, pinned_ids,
+    removed_ids, summaries,
 };
 #[cfg(feature = "plugin")]
 pub use context_sources::{ContextDraft, ContextSources, ContextStrategy, NoDraft, ProjectContext};
@@ -358,7 +363,7 @@ pub use hooks::{
     ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
     ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
     TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
-    UserMessagePatch, WarnFn,
+    UserMessagePatch, WarnFn, WorktreeSource,
 };
 #[cfg(feature = "plugin")]
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
@@ -390,8 +395,8 @@ pub use manager::{
     ConfigAdmin, ConfigDraft, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked,
     ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, Reconnected,
     ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions, StartupAnswer,
-    StartupQuestion, StartupStep, StricterRule, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
-    WorktreeRemoved,
+    StartupQuestion, StartupStep, StricterRule, Taken, ThemeAdmin, TurnHold, WorktreeAdmin,
+    WorktreeChoice, WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{
@@ -450,20 +455,21 @@ pub use paths::{
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
-    CommandGlob, FileAccess, FileRule, GlobCheck, LocalPortGrants, NAMES_IGNORE_CASE, PathGlob,
-    PathMatcher, PathPlaces, PermissionAnswer, PermissionCheck, PermissionCheckPart,
-    PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry, ProjectMode,
-    ReviewedLine, ReviewerReport, SiteGrants, SiteRule, folded_name,
+    ASKED_FOR, CHOSEN_BY_PERMISSIONS, CHOSEN_BY_SERVO, CommandGlob, FileAccess, FileRule,
+    GlobCheck, LocalPortGrants, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
+    PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport, SiteGrants, SiteRule,
+    folded_name,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
-    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
+    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, OnUsed,
+    Plugin, PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredExecutor,
     RegisteredExternalCommand, RegisteredFrontend, RegisteredNameSource, RegisteredOpeningText,
     RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredReviewer,
     RegisteredSlashCommand, RegisteredSlashCommandSource, RegisteredStatus, RegisteredUndoCheck,
-    Registry, SettingsLayer,
+    Registering, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{
@@ -508,7 +514,7 @@ pub use rows::{
 pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, HostPort,
     MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy, ReadScope,
-    SandboxPosture, TextRedactor, canonical_ip, check_listen, default_env_allow, env_allowed,
+    SandboxPosture, TextRedactor, canonical_ip, check_listen, GIT_STEERS, NETWORK_DENIED, NOT_ON_ALLOWLIST, steers_git, default_env_allow, env_allowed,
     web_ports,
 };
 #[cfg(feature = "schema")]
@@ -538,8 +544,8 @@ pub use skill_sources::{KnownSkill, SkillDraft, SkillSources};
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
 #[cfg(feature = "plugin")]
 pub use spend::{
-    COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,
-    format_count, format_usd,
+    COST_UNITS_PER_USD, LimitReached, LimitSource, Spend, SpendCap, SpendKind, SpendLimit,
+    Spending, format_count, format_usd,
 };
 #[cfg(feature = "plugin")]
 pub use spending::{

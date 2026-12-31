@@ -158,7 +158,7 @@ class Run:
         ]
 
     def _ordered(self, step, by, count, reverse):
-        steps = [one for one in self.done(step) if one[by] is not None]
+        steps = [one for one in self.done(step) if one.get(by) is not None]
         return sorted(steps, key=lambda one: one[by], reverse=reverse)[:count]
 
     def _answer(self):

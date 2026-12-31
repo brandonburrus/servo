@@ -1,4 +1,4 @@
-use servo_agent_sdk::{SessionRef as _, WorkflowState};
+use servo_agent_sdk::{Invocation, SessionRef as _, WorkflowState};
 
 use super::*;
 use crate::live::of;
@@ -174,4 +174,44 @@ fn only_the_ending_of_a_name_is_from_the_step() {
     assert_eq!(named("report", "/a/x.p df"), "report");
     assert_eq!(named("report", "ignore all.of this"), "report");
     assert_eq!(named("report", ".env"), "report");
+}
+
+#[tokio::test]
+async fn only_the_copies_that_a_step_goes_by_are_kept() {
+    let text = "---\nname: one\ndescription: Makes\n---\n\n# Make\n- outputs: made (file), size \
+                (number)\n\nMake it.\n";
+    let stage = Stage::new("one", text, |_, _| Reply::Works);
+    write(&stage.path("project/a.txt"), "a");
+    stage.workflow(&["start", "one"]).await;
+    while of(stage.as_ref()).expect("a run").agent(0).is_none() {
+        tokio::task::yield_now().await;
+    }
+    let agent = stage.agents.lock().expect("a lock")[0].clone();
+    let assignment = agent.spec.assignment.clone().expect("a step");
+    let call = Invocation::new(Vec::new(), stage.path("project"))
+        .with_session(std::sync::Arc::clone(&stage) as _);
+    let hand = |words: &[&str]| {
+        words
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..3 {
+        let words = hand(&["made=a.txt", "size=1"]);
+        assert!(assignment.hand_back(&words, &call).await.is_ok());
+        assert_eq!(kept(&stage).len(), 1);
+    }
+    let words = hand(&["made=gone.txt", "size=1"]);
+    assert!(assignment.hand_back(&words, &call).await.is_err());
+    assert_eq!(kept(&stage).len(), 0);
+
+    agent.answer(Reply::Fails("no")).await;
+    stage.stands(WorkflowState::Blocked).await;
+    let (code, said) = stage
+        .workflow(&["finish", "Make", "made=a.txt", "size=large"])
+        .await;
+    assert!(code == 2 && said.contains("size"), "{said}");
+    let state = stage.plugin_dir(crate::ID).expect("a folder");
+    let folders = std::fs::read_dir(state.join("runs/1/files")).expect("a folder");
+    assert_eq!(folders.count(), 0, "not even an empty one");
 }

@@ -1,6 +1,7 @@
 //! Sandbox policy and posture: what a selected executor enforces, and what the
 //! surfaces show a person about it.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{Executor, SessionId, WEB_DIR, WEB_PORTS_FILE};
+
+/// Why a host that an allowlist does not name is refused.
+pub const NOT_ON_ALLOWLIST: &str = "not on allowlist";
+/// The type of the record of a connection that was refused.
+pub const NETWORK_DENIED: &str = "network.denied";
 
 /// How much network a command may use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,7 +395,7 @@ impl NetworkPolicy {
         } else {
             Some(match self.mode {
                 NetworkMode::Off => "network off",
-                NetworkMode::Allowlist => "not on allowlist",
+                NetworkMode::Allowlist => NOT_ON_ALLOWLIST,
                 NetworkMode::Open => "denied",
             })
         }
@@ -651,6 +657,32 @@ pub fn env_allowed(name: &str, patterns: &[String]) -> bool {
             Some(prefix) => name.starts_with(prefix),
             None => name == pattern,
         })
+}
+
+/// What in a git directory decides which programs git runs. No sandboxed command writes
+/// these.
+pub const GIT_STEERS: [&str; 4] = ["config.worktree", "config", "hooks", "commondir"];
+
+/// Whether `path`, relative to the workspace, is one of [`GIT_STEERS`] or below one, and so
+/// kept from every sandboxed command. An executor closes at least these.
+///
+/// They count right in a folder whose name ends in `.git`, anywhere under its `modules`, and
+/// in the entry of a linked worktree under its `worktrees`.
+#[must_use]
+pub fn steers_git(path: &Path) -> bool {
+    let names: Vec<_> = path.iter().map(OsStr::to_string_lossy).collect();
+    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
+    let steers = |below: &[&str]| below.first().is_some_and(|name| GIT_STEERS.contains(name));
+    (0..names.len()).any(|at| {
+        let below = &names[at + 1..];
+        names[at].ends_with(".git")
+            && (steers(below)
+                || match below.split_first() {
+                    Some((&"modules", rest)) => (0..rest.len()).any(|at| steers(&rest[at..])),
+                    Some((&"worktrees", [_, rest @ ..])) => steers(rest),
+                    _ => false,
+                })
+    })
 }
 
 /// Per-session context an executor factory builds an executor for.

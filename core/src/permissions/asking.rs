@@ -29,7 +29,7 @@ impl Permissions {
         cancel: &CancellationToken,
     ) -> Result<Answered> {
         let invalid = |problem: &str| Error::Invalid(problem.to_owned());
-        let desk = self.state().desk.clone();
+        let desk = self.look().desk.clone();
         let desk = desk.ok_or_else(|| {
             invalid(match request {
                 GrantRequest::Listen { .. } => {
@@ -82,7 +82,7 @@ impl Permissions {
             return Ok(Answered::Nobody);
         };
 
-        let (decision, warning) = self.keep(&request, decision);
+        let (decision, warning) = self.keep(&request, decision).await;
         resolve(decision, ApprovalBy::User);
         if let Some(warning) = warning {
             desk.emitter.commit(CommittedPayload::Warning {
@@ -105,31 +105,21 @@ impl Permissions {
 
     /// Keep an answer, and say for how long it could be kept. A project's that cannot be saved
     /// holds for the session, with a warning.
-    fn keep(
+    async fn keep(
         &self,
         request: &GrantRequest,
         decision: GrantDecision,
     ) -> (GrantDecision, Option<Warning>) {
-        if !request.choices().contains(&decision) {
-            // Nothing is kept of what is asked each time.
-            return (GrantDecision::Once, None);
-        }
-        let mut state = self.state();
+        let is_offered = request.choices().contains(&decision);
         match decision {
-            GrantDecision::Session => state.granted.add(request),
-            GrantDecision::Project => {
-                let saved = match state.grants.as_ref().zip(state.project.as_deref()) {
-                    None => Err("project grants are unavailable".to_owned()),
-                    Some((grants, root)) => match request {
-                        GrantRequest::Listen { ports, .. } => ports
-                            .iter()
-                            .try_for_each(|port| grants.add_listen(root, *port)),
-                        GrantRequest::Site { site, .. } => grants.add_site(root, site),
-                        _ => Ok(()),
-                    },
-                };
-                if let Err(problem) = saved {
-                    state.granted.add(request);
+            GrantDecision::Session if is_offered => {
+                self.change().chose.granted.add(request);
+                (decision, None)
+            }
+            GrantDecision::Project if is_offered => match self.save(request).await {
+                Ok(()) => (decision, None),
+                Err(problem) => {
+                    self.change().chose.granted.add(request);
                     let what = match request {
                         GrantRequest::Listen { .. } => "port",
                         _ => "site",
@@ -138,11 +128,33 @@ impl Permissions {
                         format!("the {what} grant could not be saved for this project: {problem}"),
                         "the grant holds for this session only; fix the grants file and try again",
                     );
-                    return (GrantDecision::Session, Some(warning));
+                    (GrantDecision::Session, Some(warning))
                 }
+            },
+            // Nothing is kept of what is asked each time.
+            GrantDecision::Once | GrantDecision::Session | GrantDecision::Project => {
+                (GrantDecision::Once, None)
             }
-            _ => {}
+            // `Deny`, and what a later version may add, which this one does not know.
+            _ => (GrantDecision::Deny, None),
         }
-        (decision, None)
+    }
+
+    /// Save a grant for the project, which can wait for another Servo that saves one.
+    async fn save(&self, request: &GrantRequest) -> std::result::Result<(), String> {
+        let Some((grants, root)) = self.project_grants() else {
+            return Err("project grants are unavailable".to_owned());
+        };
+        let request = request.clone();
+        let saving = tokio::task::spawn_blocking(move || match &request {
+            GrantRequest::Listen { ports, .. } => ports
+                .iter()
+                .try_for_each(|port| grants.add_listen(&root, *port)),
+            GrantRequest::Site { site, .. } => grants.add_site(&root, site),
+            _ => Ok(()),
+        });
+        saving
+            .await
+            .unwrap_or_else(|error| Err(format!("saving it broke down: {error}")))
     }
 }

@@ -44,7 +44,7 @@ impl Plugin for Copilot {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
-        registry.provider(Arc::new(CopilotFactory::default()));
+        registry.provider(Arc::new(CopilotFactory::shared()));
         Ok(())
     }
 

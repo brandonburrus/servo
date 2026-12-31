@@ -35,9 +35,9 @@ pub(super) fn open(
     let look = RunLook {
         palette: Palette::for_terminal(tui.theme.clone()),
         commands,
-        thinking: tui.thinking_verbosity,
+        thinking: tui.shown.thinking,
         quiet,
-        max_width: tui.max_width,
+        max_width: tui.shown.max_width,
     };
     Some(Screen::new(look, RunStreams::new(work, answer)))
 }

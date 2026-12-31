@@ -459,24 +459,24 @@ async fn drop_pin_and_unpin_commit_one_edit_naming_every_id() {
     for (verb, expected) in [
         (
             "drop",
-            ContextEdit::drop_messages(vec!["msg_2".into(), "msg_4".into()]),
+            ContextEdit::drop_messages(vec!["msg_6".into(), "msg_4".into()]),
         ),
         (
             "pin",
-            ContextEdit::pin(vec!["msg_2".into(), "msg_4".into()]),
+            ContextEdit::pin(vec!["msg_6".into(), "msg_4".into()]),
         ),
         (
             "unpin",
-            ContextEdit::unpin(vec!["msg_2".into(), "msg_4".into()]),
+            ContextEdit::unpin(vec!["msg_6".into(), "msg_4".into()]),
         ),
     ] {
         let session = Holds::new(info());
-        let ran = run(&[verb, "msg_2", "msg_4"], Some(session.clone())).await;
+        let ran = run(&[verb, "msg_6", "msg_4"], Some(session.clone())).await;
 
         assert_eq!(ran.code, 0, "{verb}: {}", ran.err);
         assert_eq!(session.made(), [expected], "{verb}");
         assert!(
-            ran.out.contains("msg_2") && ran.out.contains("msg_4"),
+            ran.out.contains("msg_6") && ran.out.contains("msg_4"),
             "{}",
             ran.out
         );
@@ -625,6 +625,22 @@ async fn dropping_or_summarizing_a_pinned_message_is_refused_before_it_is_commit
         );
         assert_eq!(session.made(), [], "{argv:?}: nothing is half-applied");
     }
+}
+
+/// What is sent has to open with a message of the user's, and a drop is for good.
+#[tokio::test]
+async fn the_message_that_opens_the_conversation_is_not_dropped() {
+    let session = Holds::new(info());
+    let ran = run(&["drop", "msg_4", "msg_2"], Some(session.clone())).await;
+    assert_eq!(ran.code, 1);
+    assert!(ran.err.contains("context summarize msg_2"), "{}", ran.err);
+    assert_eq!(session.made(), []);
+    let ran = run(
+        &["summarize", "msg_2", "--text", "x"],
+        Some(session.clone()),
+    )
+    .await;
+    assert_eq!(ran.code, 0, "{}", ran.err);
 }
 
 #[tokio::test]

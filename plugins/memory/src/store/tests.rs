@@ -465,7 +465,7 @@ fn a_mark_is_no_change_and_the_owner_has_the_last_word() {
     save(&store, &key, "No releases until January");
     let file = store.folder(Scope::Project).unwrap().join("freeze.md");
     let long_ago = SystemTime::now() - std::time::Duration::from_secs(1_000_000);
-    let opened = File::options().write(true).open(&file).unwrap();
+    let opened = fs::File::options().write(true).open(&file).unwrap();
     opened.set_modified(long_ago).unwrap();
     let is = || store.find("freeze", None).unwrap().unwrap();
     let before = is().changed;

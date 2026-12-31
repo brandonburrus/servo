@@ -386,7 +386,7 @@ first.
 
 - **For "session" and "always"** Servo suggests a glob and the owner can edit it before
   accepting. The suggestion is the command and its subcommand, such as `cargo test`, or the
-  command alone when it has none. While it is edited, the box shows whether it still covers
+  command alone when it has none. Options before the subcommand are kept, as in `git -C app push`. While it is edited, the box shows whether it still covers
   the command. A file question suggests the path.
 - **"Always" is left out** when an `ask` entry raised the question, because that entry would
   still win, and when the question is about a file.
@@ -476,7 +476,7 @@ Nothing is run and no model is asked.
 - `--approve` is unchanged. It answers sandbox reruns and nothing here.
 
 **A nested `servo run` gets no more than its parent.** One started from a `bash` call takes
-the calling session's mode, rules, and answers from its dispatcher. It adds only what narrows: its
+the calling session's mode, rules, and answers from its dispatcher, as they are when it starts. It adds only what narrows: its
 own `ask` and `deny` entries, and a project's or a flag's stricter mode. A looser `--permissions`
 is refused, and `servo config` is refused from any `bash` call. It may resume another session,
 which then runs under the caller's permissions: the answers in that session's own log are left out,

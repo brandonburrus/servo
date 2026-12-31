@@ -65,7 +65,12 @@ impl UserMessageHook for Own {
         if input.from.is_some() {
             return Ok(UserMessageAnswer::unchanged());
         }
-        let Some(told) = self.0.track(ctx).heard(&input.input).await else {
+        let Some(told) = self
+            .0
+            .track(ctx)
+            .heard(&input.input, input.typed.as_deref())
+            .await
+        else {
             return Ok(UserMessageAnswer::unchanged());
         };
         let patch = UserMessagePatch::new(input.input);

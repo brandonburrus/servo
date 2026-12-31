@@ -244,6 +244,35 @@ fn headers_with_bad_secret_names_are_refused() {
     );
 }
 
+#[test]
+fn a_secret_name_is_read_as_the_store_reads_it() {
+    let naming = |secret: &str, host: HostContext| {
+        let settings = serde_json::json!({"handlers": [{
+            "event": "session_start", "type": "http", "url": "https://example.invalid",
+            "headers": {"Authorization": {"secret": secret}}
+        }]});
+        registered(settings, host).map(drop)
+    };
+    naming("servo-agent/servo-agent/x", HostContext::new()).expect_err("two prefixes");
+    let longest = format!("servo-agent/{}", "a".repeat(200));
+    naming(&longest, HostContext::new()).expect("the prefix does not count");
+    let layer = SettingsLayer::new(
+        ConfigScope::Project,
+        "/repo/.servo.json",
+        object(serde_json::json!({"handlers": [{
+            "event": "session_start", "type": "http", "url": "https://example.invalid",
+            "headers": {"Authorization": {"secret": "servo-agent/hooks-token"}}
+        }]})),
+    );
+    let mut registry = Registry::new(PLUGIN_ID);
+    let config = PluginConfig::new(Map::new())
+        .with_extension(vec![layer])
+        .with_host(HostContext::new().with_project("/repo", true));
+    futures::FutureExt::now_or_never(plugin().register(&mut registry, &config))
+        .expect("registration waits on nothing")
+        .expect("a project's own secret, with the prefix");
+}
+
 fn hook_for(event: &str, script: &str) -> Arc<dyn ConfiguredHook> {
     let contributions = registered(
         serde_json::json!({"handlers": [{

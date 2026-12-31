@@ -330,7 +330,7 @@ fn the_front_matter_has_rules() {
             "name: x\ndescription: x\ninputs:\n  a (text): b\n  a (number): b",
             "is there twice",
         ),
-        ("name: x\ndescription: a: b", "needs quotes"),
+        ("name: x\ndescription: a\nsetup: a: b", "needs quotes"),
     ] {
         let problems = parse(&format!("---\n{front}\n---\n# A\nLook.\n")).expect_err(front);
         assert!(problems[0].text.contains(why), "{front}: {problems:?}");

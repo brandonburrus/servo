@@ -329,6 +329,11 @@ impl Command for SkillCommand {
         CommandEffect::Session
     }
 
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let argv: Vec<&str> = invocation.argv.iter().map(String::as_str).collect();
         let usage = match self.form {

@@ -257,7 +257,8 @@ model needs the command because the sandbox hides session files from it.
 - **The caution** is one line in the output of `agent start`, stating how many are running
   and that each adds its own context and cost. It does not tell the model what to do.
 - **A trusted project may only lower** `max_depth`, `caution_at`, `max_running`, and
-  `limits`. `allow_unenforced_read_only`, `critic_model`, and `global_dirs` are user-only. An agent can start
+  `limits`. `allow_unenforced_read_only`, `critic_model`, `models`, and `global_dirs` are user-only.
+  A short model name in a project's definition is looked up in the owner's `models`. An agent can start
   none deeper than its own start allowed, whatever the config of its directory says.
 
 ## Budgets

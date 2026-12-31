@@ -180,7 +180,8 @@ the command exits 2 with a hint to run
 A project's servers run in the
 [sandbox](/reference/built-in-plugins/mcp/#containment), once you approve them.
 
-A project entry is not approved by writing it. The command prints where the entry went
+A project entry cannot have a `${NAME}` variable, because Servo fills those only in your own config
+and in `.mcp.json`. It is not approved by writing it. The command prints where the entry went
 and that the server starts with the next session, or after `/reload` in a running one,
 once you run `servo mcp approve <name>` in the project.
 
@@ -251,7 +252,7 @@ server that is already in the state you ask for is left alone, with exit code `0
 Approves one project MCP server for its exact current definition. The approval is stored
 in the project trust store as the SHA-256 of the path-anchored definition, so changing
 the command, arguments, environment, working directory, URL, insecure flag, headers,
-OAuth settings, or description invalidates it and the server must be approved again.
+OAuth settings, call timeout, or description invalidates it and the server must be approved again.
 
 Approval covers one server, not every server in the project, and it is consulted only
 while the project is trusted for its current content. It prints the definition you approved, and

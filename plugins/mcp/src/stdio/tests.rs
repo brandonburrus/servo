@@ -13,28 +13,19 @@ fn the_tail_keeps_only_the_last_lines_oldest_first() {
 }
 
 #[test]
-fn an_empty_tail_adds_nothing_to_a_failure() {
-    assert_eq!(with_tail("boom".into(), &StderrTail::default()), "boom");
-}
-
-#[test]
-fn a_tail_is_appended_to_the_failure_it_explains() {
-    let tail = StderrTail::default();
-    tail.push("bad token".into());
-    assert_eq!(
-        with_tail("boom".into(), &tail),
-        "boom; it wrote:\nbad token"
-    );
-}
-
-#[test]
 fn spawn_problems_name_the_program_and_the_cause() {
     let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
-    assert_eq!(spawn_problem("x", &missing), "x was not found on PATH");
+    assert_eq!(
+        spawn_problem("x", Path::new("/"), &missing),
+        "x was not found on PATH"
+    );
     let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-    assert_eq!(spawn_problem("x", &denied), "x is not executable");
+    assert_eq!(
+        spawn_problem("x", Path::new("/"), &denied),
+        "x is not executable"
+    );
     let other = std::io::Error::other("odd");
-    assert!(spawn_problem("x", &other).contains("odd"));
+    assert!(spawn_problem("x", Path::new("/"), &other).contains("odd"));
 }
 
 #[tokio::test]
@@ -133,9 +124,10 @@ async fn a_huge_unterminated_line_from_a_program_is_kept_bounded_in_the_tail() {
     .await
     .expect_err("fails");
     match error {
-        StartError::Permanent(detail) => {
-            assert!(detail.ends_with(TRUNCATED), "{}", detail.len());
-            assert!(detail.len() < MAX_LINE_BYTES * 2, "{}", detail.len());
+        StartError::Program(failed) => {
+            let wrote = failed.wrote.expect("it wrote something");
+            assert!(wrote.ends_with(TRUNCATED), "{}", wrote.len());
+            assert!(wrote.len() < MAX_LINE_BYTES * 2, "{}", wrote.len());
         }
         other => panic!("expected a permanent failure, got {other:?}"),
     }
@@ -162,7 +154,24 @@ async fn a_program_that_exits_at_once_fails_with_what_it_wrote_to_stderr() {
     .await
     .expect_err("fails");
     match error {
-        StartError::Permanent(detail) => assert!(detail.contains("no token set"), "{detail}"),
+        StartError::Program(failed) => {
+            assert_eq!(failed.wrote.as_deref(), Some("no token set"));
+            assert!(failed.ended, "{failed:?}");
+        }
         other => panic!("expected a permanent failure, got {other:?}"),
     }
+}
+
+#[test]
+fn a_missing_folder_is_not_reported_as_a_missing_program() {
+    let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+    let gone = Path::new("/no/such/folder");
+    assert_eq!(
+        spawn_problem("serve", gone, &missing),
+        "there is no folder /no/such/folder to start it in"
+    );
+    assert_eq!(
+        spawn_problem("serve", Path::new("/"), &missing),
+        "serve was not found on PATH"
+    );
 }

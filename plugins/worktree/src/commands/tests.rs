@@ -1,7 +1,8 @@
 use async_trait::async_trait;
+use servo_agent_sdk::HookPoint;
 use servo_agent_sdk::{
-    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, SessionControl, SessionDriver, SessionOps,
-    SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,
+    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, HookOutcome, SessionControl,
+    SessionDriver, SessionOps, SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,
 };
 use servo_agent_sdk::{
     Page, PageAct, PageContent, Sheet, SwitchTo, Switched, TurnReason, TurnRecord,
@@ -141,6 +142,8 @@ pub(super) struct Manager {
     /// The same for sessions of runs that are not saved.
     unsaved: Vec<(String, PathBuf)>,
     held: HashMap<String, u32>,
+    /// The sessions that run a turn.
+    at_work: Vec<String>,
     /// What the sessions with one are called.
     titles: HashMap<String, String>,
     pub(super) removed: Mutex<Vec<PathBuf>>,
@@ -162,6 +165,7 @@ impl Manager {
             sessions: Vec::new(),
             unsaved: Vec::new(),
             held: HashMap::new(),
+            at_work: Vec::new(),
             titles: HashMap::new(),
             removed: Mutex::new(Vec::new()),
             forced: Mutex::new(Vec::new()),
@@ -180,6 +184,11 @@ impl Manager {
     pub(super) fn holding(mut self, id: &str, cwd: &Path, pid: u32) -> Self {
         self.sessions.push((id.to_owned(), cwd.to_path_buf()));
         self.held.insert(id.to_owned(), pid);
+        self
+    }
+
+    fn at_work(mut self, id: &str) -> Self {
+        self.at_work.push(id.to_owned());
         self
     }
 
@@ -269,6 +278,11 @@ impl Sessions for Manager {
 
 #[async_trait]
 impl SessionControl for Manager {
+    async fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnHold>> {
+        let idle = !self.at_work.iter().any(|at_work| at_work == id.as_str());
+        Ok(idle.then(|| Box::new(()) as TurnHold))
+    }
+
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {
         Ok(self.held.get(id.as_str()).copied())
     }
@@ -1452,6 +1466,27 @@ async fn branch_refuses_while_a_turn_runs() {
         .await
         .unwrap();
     assert!(said.text().contains("A turn is running"), "{}", said.text());
+    assert_eq!(git::branch_at(&repo).as_deref(), Some("main"));
+}
+
+#[tokio::test]
+async fn branch_refuses_while_another_session_works_in_the_checkout() {
+    let (_temp, repo, root) = tree();
+    let manager = Manager::new(&root)
+        .holding("other", &repo, 7)
+        .called("other", "Rate limiter")
+        .at_work("other");
+    let said = Said::new(manager);
+    BranchCommand::default()
+        .run("feature", &said, Session::at("me", &repo))
+        .await
+        .unwrap();
+    assert!(
+        said.text()
+            .contains("“Rate limiter” is at work in this checkout"),
+        "{}",
+        said.text()
+    );
     assert_eq!(git::branch_at(&repo).as_deref(), Some("main"));
 }
 

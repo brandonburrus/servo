@@ -31,11 +31,7 @@ pub enum QuestionOutcome {
 impl QuestionOutcome {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Answered => "answered",
-            Self::Declined => "declined",
-            Self::Cancelled => "cancelled",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 

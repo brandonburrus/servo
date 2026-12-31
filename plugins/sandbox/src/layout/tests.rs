@@ -120,3 +120,38 @@ fn a_projects_roots_are_its_checkout_and_what_it_shares_with_the_others() {
         );
     }
 }
+
+#[test]
+fn what_the_permission_check_counts_as_closed_is_closed() {
+    let patterns = super::git_write_patterns(Path::new("/work"));
+    let patterns = regex::RegexSet::new(patterns).expect("patterns");
+    let folders = [
+        "",
+        ".git",
+        ".git/sub",
+        "a/.git",
+        "a/x.git",
+        "a/x.git/sub",
+        ".git/modules",
+        ".git/modules/a/b",
+        ".git/worktrees",
+        ".git/worktrees/one",
+        ".git/worktrees/one/sub",
+    ];
+    let mut closed = 0;
+    for folder in folders {
+        for name in servo_agent_sdk::GIT_STEERS.into_iter().chain(["HEAD"]) {
+            for path in [
+                Path::new(folder).join(name),
+                Path::new(folder).join(name).join("a"),
+            ] {
+                if servo_agent_sdk::steers_git(&path) {
+                    closed += 1;
+                    let path = Path::new("/work").join(path);
+                    assert!(patterns.is_match(path.to_str().expect("text")), "{path:?}");
+                }
+            }
+        }
+    }
+    assert_eq!(closed, 6 * 4 * 2);
+}

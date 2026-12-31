@@ -83,7 +83,7 @@ pub(crate) fn report(
 pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition], width: usize, ink: &Ink) -> String {
     let rule = ink.paint(Role::Faint, &"─".repeat(width));
     let mut out = format!("{rule}\n");
-    for (id, piece) in pieces(prompt.text(), prompt.sections()) {
+    for (id, piece) in PromptSection::pieces(prompt.text(), prompt.sections()) {
         let piece = printable_bidi(piece);
         match id {
             Some(id) => named(&mut out, &piece, &format!("[{id}]"), width, ink),
@@ -134,31 +134,6 @@ pub(crate) fn width() -> usize {
         .then(crate::doctor::terminal_size)
         .flatten();
     size.map_or(WIDTH, |(columns, _)| usize::from(columns))
-}
-
-/// `text` cut before each of `sections`, each piece with the id of its section:
-/// one under the other they are the lines of `text` again. Sections that do not
-/// each begin a line of it, in order, name nothing. The terminal surface has its
-/// own copy, because it depends on the SDK alone.
-fn pieces<'a>(text: &'a str, sections: &'a [PromptSection]) -> Vec<(Option<&'a str>, &'a str)> {
-    let whole = vec![(None, text)];
-    let mut pieces = Vec::with_capacity(sections.len() + 1);
-    let (mut from, mut id) = (0, None);
-    for section in sections {
-        if section.start > from || id.is_some() {
-            let before = text.get(from..section.start);
-            let Some(before) = before.and_then(|piece| piece.strip_suffix('\n')) else {
-                return whole;
-            };
-            pieces.push((id, before));
-        }
-        (from, id) = (section.start, Some(section.id.as_str()));
-    }
-    let Some(rest) = text.get(from..) else {
-        return whole;
-    };
-    pieces.push((id, rest));
-    pieces
 }
 
 /// Write `piece` with `name` at the right of its first line, or on a line of its

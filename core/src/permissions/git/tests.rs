@@ -59,3 +59,25 @@ fn the_hardened_environment_numbers_each_setting() {
     assert_eq!(value("GIT_CONFIG_VALUE_1"), Some("/dev/null"));
     assert_eq!(value("GIT_OPTIONAL_LOCKS"), Some("0"));
 }
+
+#[test]
+fn only_what_the_sandbox_closes_counts_as_the_own_configuration() {
+    let own = OwnFiles {
+        checkout: PathBuf::from("/work"),
+        elsewhere: Some(PathBuf::from("/main/.git/worktrees/one")),
+    };
+    for file in [
+        "/work/.git/config",
+        "/work/.git/modules/a/config",
+        "/main/.git/worktrees/one/config.worktree",
+    ] {
+        assert!(own.holds(Path::new(file)), "{file}");
+    }
+    for file in [
+        "/work/tools/x.git/sub/config",
+        "/work/config",
+        "/main/.git/worktrees/one/sub/config",
+    ] {
+        assert!(!own.holds(Path::new(file)), "{file}");
+    }
+}

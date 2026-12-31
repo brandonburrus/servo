@@ -104,41 +104,14 @@ pub(crate) async fn with_secrets<T: Send + 'static>(
 /// Have the session run by the config as it is now. The servers whose entries did not change
 /// go on running. Answers with what the session has now, or `None` while a turn that runs has
 /// to end first.
-pub(crate) async fn apply(
-    setup: &Setup,
-    hub: &Hub,
-    session: &dyn SessionHandle,
-) -> Result<Option<Arc<Setup>>> {
-    hub.keep_running(true);
-    match session.apply_config().await {
-        Ok(ConfigApplied::Now(_)) => {
-            let latest = hub.latest();
-            if let Some(latest) = &latest {
-                retire(setup, latest);
-            }
-            Ok(latest)
-        }
-        Ok(_) => Ok(None),
-        Err(error) => {
-            hub.keep_running(false);
-            Err(error)
-        }
-    }
+pub(crate) async fn apply(hub: &Hub, session: &dyn SessionHandle) -> Result<Option<Arc<Setup>>> {
+    Ok(match session.apply_config().await? {
+        ConfigApplied::Now(_) => hub.used(),
+        _ => None,
+    })
 }
 
-/// Stop the servers of `before` that `after` does not have, without waiting for them.
-pub(crate) fn retire(before: &Setup, after: &Arc<Setup>) {
-    let before = Arc::clone(&before.connections);
-    let after = Arc::clone(&after.connections);
-    tokio::spawn(async move { before.retire(&after).await });
-}
-
-/// A failure as one message. The plugin words its hints for the command line, where the fix
-/// is a `servo mcp` command; here the same fix is the `/mcp` form of it.
+/// A failure as one message, for somebody in a session.
 pub(crate) fn spoken(error: McpError) -> Error {
-    let hint = match error.hint().contains("servo mcp approve") {
-        true => "open /mcp to review it".to_owned(),
-        false => error.hint().replace("servo mcp ", "/mcp "),
-    };
-    Error::Invalid(format!("{} ({hint})", error.problem()))
+    Error::Invalid(format!("{} ({})", error.problem(), error.session_hint()))
 }

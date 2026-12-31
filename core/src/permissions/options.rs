@@ -28,10 +28,49 @@ impl Grammar {
     };
 }
 
+/// Whether one of the words before a `--` is an option, by its letter or its long name with
+/// its dashes. This is for finding what a command could do, and not for allowing it: it
+/// takes the letter anywhere in a word, and a long name that is cut short.
+pub(super) fn mentions(words: &[Word], letter: char, long: &str) -> bool {
+    words
+        .iter()
+        .filter_map(Word::known)
+        .take_while(|word| *word != "--")
+        .any(|word| {
+            if word.starts_with("--") {
+                is_long(word, long)
+            } else {
+                word.starts_with('-') && word.contains(letter)
+            }
+        })
+}
+
+/// Whether `word` is the option `long`, both with their dashes. Most tools take a long name
+/// that is cut short, and a value after `=`.
+pub(super) fn is_long(word: &str, long: &str) -> bool {
+    let name = word.split_once('=').map_or(word, |(name, _)| name);
+    name.len() > 2 && long.starts_with(name)
+}
+
 /// An option that was given, without its dashes.
 pub(super) struct Given {
     pub(super) name: String,
     pub(super) value: Option<Word>,
+    /// The value is a word of its own.
+    pub(super) apart: bool,
+}
+
+impl Given {
+    /// Whether the value could be an option itself, to a program that takes no word of its
+    /// own there. A negative number is none.
+    pub(super) fn value_reads_as_option(&self) -> bool {
+        let Some(value) = self.value.as_ref().filter(|_| self.apart) else {
+            return false;
+        };
+        value.lead().strip_prefix('-').is_some_and(|rest| {
+            value.known().is_none() || !rest.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    }
 }
 
 pub(super) struct Scanned<'a> {
@@ -161,6 +200,7 @@ fn next(
         options.push(Given {
             name: name.to_owned(),
             value,
+            apart: taken > 1,
         });
         return Ok(Step::Options(taken));
     }
@@ -168,26 +208,30 @@ fn next(
     for (index, letter) in letters.char_indices() {
         let rest = &letters[index + letter.len_utf8()..];
         let attached = (!rest.is_empty()).then(|| Word::new(Text::Known(rest.to_owned()), word.at));
-        let mut give = |value| {
+        let mut give = |value, apart| {
             options.push(Given {
                 name: letter.to_string(),
                 value,
+                apart,
             });
         };
         if grammar.flags.contains(letter) {
-            give(None);
+            give(None, false);
         } else if grammar.valued.contains(letter) {
-            let taken = if attached.is_some() { 1 } else { 2 };
-            give(Some(attached.map_or_else(separate, Ok)?));
-            return Ok(Step::Options(taken));
+            let apart = attached.is_none();
+            give(Some(attached.map_or_else(separate, Ok)?), apart);
+            return Ok(Step::Options(if apart { 2 } else { 1 }));
         } else if grammar.attached.contains(letter) {
-            give(attached);
+            give(attached, false);
             return Ok(Step::Options(1));
         } else if grammar.digits
             && index == 0
             && letters.bytes().all(|digit| digit.is_ascii_digit())
         {
-            give(Some(Word::new(Text::Known(letters.to_owned()), word.at)));
+            give(
+                Some(Word::new(Text::Known(letters.to_owned()), word.at)),
+                false,
+            );
             return Ok(Step::Options(1));
         } else {
             return Err(at);

@@ -20,8 +20,8 @@ getrandom.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk = { workspace = true, features = ["files"] }
-tokio = { workspace = true, features = ["io-util", "rt", "time"] }
+servo-agent-sdk = { workspace = true, features = ["files", "helpers"] }
+tokio = { workspace = true, features = ["io-util", "rt", "sync", "time"] }
 
 [dev-dependencies]
 futures.workspace = true

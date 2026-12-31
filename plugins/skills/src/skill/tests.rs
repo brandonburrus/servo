@@ -147,7 +147,7 @@ fn a_quoted_description_with_an_apostrophe_survives_the_retry() {
 
 #[test]
 fn yaml_that_stays_broken_is_refused_with_the_parsers_first_line() {
-    let problem = refused(&skill("name: demo\ndescription: [unclosed", "b"));
+    let problem = refused(&skill("name: demo\ndescription: d\nx: [unclosed", "b"));
     assert!(
         problem.starts_with("the frontmatter is not valid YAML"),
         "{problem}"
@@ -335,7 +335,7 @@ fn a_value_that_is_not_true_or_false_refuses_the_skill() {
 #[test]
 fn a_field_that_must_be_text_refuses_a_list_or_a_mapping() {
     assert_eq!(
-        refused(&skill("name: demo\ndescription: [a, b]", "b")),
+        refused(&skill("name: demo\ndescription:\n  - a", "b")),
         "description must be text"
     );
     assert_eq!(
@@ -362,8 +362,19 @@ fn one_line_collapses_every_run_of_whitespace() {
     assert_eq!(one_line("a  b\n c\t\td "), "a b c d");
 }
 
+/// What an approval of a package lists as a skill also loads.
 #[test]
-fn requote_leaves_a_clean_frontmatter_alone() {
-    assert_eq!(requote("name: demo\ndescription: plain text"), None);
-    assert_eq!(requote("name: demo\ndescription: \"a: b\""), None);
+fn a_description_may_begin_with_what_yaml_reads_as_something_else() {
+    for description in [
+        "[beta] Formats it",
+        "*new* Formats it",
+        "@me: Formats it",
+        "{a} b",
+    ] {
+        let text = skill(&format!("description: {description}"), "Body");
+        let got = parse_packaged("demo", &text).expect("a skill");
+        assert_eq!(got.description, description);
+        let text = skill(&format!("name: demo\ndescription: {description}"), "Body");
+        assert_eq!(parsed(&text).description, description);
+    }
 }

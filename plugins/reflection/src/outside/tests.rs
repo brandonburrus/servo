@@ -7,6 +7,7 @@ use crate::kept::now;
 use crate::settings::Change;
 use crate::slash::ReflectSlash;
 use crate::suggest::{Does, State};
+use crate::testing::at_once;
 use crate::testing::{
     Does as Do, HOUR, Screen, World, drawn, jira, lines, ran, replied, settings, typed,
 };
@@ -48,9 +49,11 @@ fn right() -> Value {
 
 async fn read(world: &World, past: &PastSession) -> String {
     let (reflection, session) = (&world.reflection, world.session.as_ref());
-    let done = reflection.read(world.notes.as_ref(), session, past).await;
+    let done = reflection
+        .read(Some(world.notes.as_ref()), session, past)
+        .await;
     assert_eq!(done, Ok(true));
-    let passes = reflection.kept.about(&past.id).passes;
+    let passes = reflection.kept.about(&past.id).unwrap().passes;
     passes.last().expect("a pass").dropped.join("\n")
 }
 
@@ -216,17 +219,21 @@ async fn a_corrected_ticket_is_suggested_and_a_session_of_its_own_changes_it() {
     }
     assert!(!went.contains("the ticket is wrong"), "{went}");
     assert!(screen.told()[0].starts_with("A session in the background"));
-    let there = world.reflection.kept.suggestions("/work/shop");
+    let there = world.reflection.kept.suggestions("/work/shop").unwrap();
     assert_eq!(there[0].state, State::Accepted);
 
     // One that cannot be started leaves it where it is.
     let kept = &world.reflection.kept;
     kept.change_suggestions("/work/shop", |there| there[0].state = State::Waits)
+        .await
         .unwrap();
     screen = Screen::doing([Do::Act("accept", row), Do::Back]);
     slash.run("", &screen, world.handle()).await.unwrap();
     assert!(screen.told()[0].starts_with("Nothing was accepted"));
-    assert_eq!(kept.suggestions("/work/shop")[0].state, State::Waits);
+    assert_eq!(
+        kept.suggestions("/work/shop").unwrap()[0].state,
+        State::Waits
+    );
 }
 
 #[tokio::test]
@@ -320,9 +327,8 @@ async fn an_item_has_one_suggestion_for_two_weeks() {
     assert_eq!(fixed(), "The limit is 600 requests.");
 
     let kept = &world.reflection.kept;
-    let change = |change: &dyn Fn(&mut crate::suggest::Suggestion)| {
-        kept.change_suggestions("/work/shop", |there| change(&mut there[0]))
-            .unwrap();
+    let change = |change: &(dyn Fn(&mut crate::suggest::Suggestion) + Sync)| {
+        at_once(kept.change_suggestions("/work/shop", |there| change(&mut there[0]))).unwrap();
     };
     change(&|one| one.state = State::Declined);
     let declined = next("ses_d", &other).await;

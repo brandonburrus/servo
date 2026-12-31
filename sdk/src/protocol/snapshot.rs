@@ -5,9 +5,11 @@
 //! live here rather than in the core because a hook receives them across the
 //! plugin boundary, and plugins may depend only on this crate.
 
+use crate::protocol::transcript::{safe, safe_string};
 use crate::protocol::{
-    ApprovalRecord, CallId, ContextOp, Event, EventPayload, Message, MsgId, QuestionRecord,
-    ReapOutcome, ReasoningEffort, SessionId, Sha256Hex, TurnId, TurnReason,
+    ApprovalRecord, ContextOp, Escalation, EventPayload, Message, MsgId, NetworkGrant,
+    QuestionRecord, ReapOutcome, ReasoningEffort, SessionId, Sha256Hex, TurnId, TurnReason,
+    display_safe,
 };
 
 /// What `session.created` said about the session.
@@ -180,6 +182,146 @@ impl SessionSnapshot {
         }
     }
 
+    /// Add what a payload says about the session's history, which is everything here besides
+    /// the session and its messages. Returns whether it says anything.
+    ///
+    /// A live session and every reader of a log go through this, so a context policy sees in
+    /// a replay what it saw before.
+    pub fn record(&mut self, payload: &EventPayload) -> bool {
+        if !is_history(payload.event_type()) {
+            return false;
+        }
+        match payload {
+            EventPayload::TurnStarted { turn_id } => {
+                self.turns.push(TurnRecord::new(turn_id.clone(), None));
+                true
+            }
+            EventPayload::TurnFinished {
+                turn_id, reason, ..
+            } => {
+                if let Some(turn) = self
+                    .turns
+                    .iter_mut()
+                    .rev()
+                    .find(|turn| turn.turn_id == *turn_id)
+                {
+                    turn.reason = Some(*reason);
+                }
+                true
+            }
+            EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+                session_id,
+            } => {
+                self.reaped.push(ReapedRecord::new(
+                    *pid,
+                    *outcome,
+                    reason.clone().map(safe_string),
+                    session_id
+                        .as_ref()
+                        .map(|id| display_safe(id.as_str()).into_owned().into()),
+                ));
+                true
+            }
+            EventPayload::Warning { message, .. } => {
+                self.warnings.push(safe_string(message.clone()));
+                true
+            }
+            EventPayload::ContextEdit { edit } => {
+                self.edits.push(ContextEdit::new(
+                    edit.op,
+                    edit.msg_ids.clone(),
+                    edit.text.clone().map(safe_string),
+                ));
+                true
+            }
+            EventPayload::ApprovalRequested {
+                approval_id,
+                call_id,
+                detail,
+                ..
+            } => {
+                self.approvals.push(ApprovalRecord::new(
+                    approval_id.clone(),
+                    call_id.clone(),
+                    safe_escalation(detail.clone()),
+                    None,
+                ));
+                true
+            }
+            EventPayload::ApprovalResolved {
+                approval_id,
+                decision,
+                by,
+            } => {
+                if let Some(record) = self
+                    .approvals
+                    .iter_mut()
+                    .rev()
+                    .find(|record| record.approval_id == *approval_id)
+                {
+                    record.resolution = Some((*decision, *by));
+                }
+                true
+            }
+            EventPayload::QuestionRequested {
+                question_id,
+                call_id,
+                question,
+                title,
+                choices,
+                multiple,
+                ..
+            } => {
+                self.questions.push(QuestionRecord::new(
+                    question_id.clone(),
+                    call_id.clone(),
+                    safe_string(question.clone()),
+                    title.clone().map(safe_string),
+                    choices.iter().cloned().map(safe_string).collect(),
+                    *multiple,
+                    None,
+                ));
+                true
+            }
+            EventPayload::QuestionResolved {
+                question_id,
+                outcome,
+            } => {
+                if let Some(record) = self
+                    .questions
+                    .iter_mut()
+                    .rev()
+                    .find(|record| record.question_id == *question_id)
+                {
+                    record.outcome = Some(*outcome);
+                }
+                true
+            }
+            EventPayload::ModelError {
+                error_kind: kind,
+                message,
+                ..
+            } => {
+                self.model_errors
+                    .push(format!("{}: {}", kind.as_str(), display_safe(message)));
+                true
+            }
+            EventPayload::ModelRetry {
+                error_kind: kind,
+                attempt,
+                ..
+            } => {
+                self.retries
+                    .push(format!("{} after attempt {attempt}", kind.as_str()));
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The text of the last assistant message, if the session has one.
     #[must_use]
     pub fn last_assistant_text(&self) -> Option<String> {
@@ -193,24 +335,43 @@ impl SessionSnapshot {
     }
 }
 
-/// The calls the log has a result for.
-///
-/// A `model.response` is committed before the calls it announced run, so this is
-/// read from the whole log first: a reply cut short keeps only the calls the log
-/// can pair with a result, which is what the live transcript carries forward.
-///
-/// A `tool.vetoed` counts. A refused call was answered with its denial, and a
-/// reply cut short keeps it for the same reason it keeps a result.
+/// The types of the events that [`SessionSnapshot::record`] takes something from.
+const HISTORY: [&str; 11] = [
+    "turn.started",
+    "turn.finished",
+    "command.reaped",
+    "session.warning",
+    "model.error",
+    "model.retry",
+    "context.edit",
+    "approval.requested",
+    "approval.resolved",
+    "question.requested",
+    "question.resolved",
+];
+
+/// Whether [`SessionSnapshot::record`] takes something from an event of this type.
 #[must_use]
-pub fn answered_calls<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<CallId> {
-    events
-        .into_iter()
-        .filter_map(|event| match &event.payload {
-            EventPayload::ToolFinished { call_id, .. } => Some(call_id.clone()),
-            EventPayload::ToolVetoed { call_id, .. } => Some(call_id.clone()),
-            _ => None,
-        })
-        .collect()
+pub fn is_history(event_type: &str) -> bool {
+    HISTORY.contains(&event_type)
+}
+
+fn safe_escalation(mut detail: Escalation) -> Escalation {
+    for denial in &mut detail.denials {
+        safe(&mut denial.operation);
+        safe(&mut denial.target);
+    }
+    if let Some(grant) = &mut detail.grant {
+        for path in &mut grant.write {
+            safe(path);
+        }
+        if let Some(NetworkGrant::Hosts(hosts)) = &mut grant.network {
+            for host in hosts {
+                safe(host);
+            }
+        }
+    }
+    detail
 }
 
 #[cfg(test)]

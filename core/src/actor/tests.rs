@@ -2553,6 +2553,7 @@ mod through_a_driver {
         fn refresh(
             &self,
             _: &SessionSettings,
+            _: servo_agent_sdk::Registering,
         ) -> servo_agent_sdk::Result<crate::session::SessionRefresh> {
             self.refreshes.fetch_add(1, Ordering::SeqCst);
             Err(servo_agent_sdk::Error::Invalid("no such plugin".to_owned()))

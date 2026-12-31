@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::helpers::front_matter;
 use servo_agent_sdk::{PermissionMode, ReasoningEffort, SessionId};
 
 use crate::check::Check;
@@ -339,20 +340,9 @@ fn text_of(front: &mut Map<String, Value>, key: &str) -> Result<Option<String>, 
 
 /// The text between the opening `---` line and the next one, and what follows.
 fn split(text: &str) -> Result<(&str, &str), String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.split_inclusive('\n');
-    let opening = lines.next().unwrap_or_default();
-    if opening.trim_end() != "---" {
-        return Err("the file must begin with a --- line, then the settings".to_owned());
-    }
-    let mut offset = opening.len();
-    for line in lines {
-        if line.trim_end() == "---" {
-            return Ok((&text[opening.len()..offset], &text[offset + line.len()..]));
-        }
-        offset += line.len();
-    }
-    Err("the settings must end with a --- line".to_owned())
+    let whole = front_matter::split(text).map_err(|_| "the settings must end with a --- line")?;
+    let whole = whole.ok_or("the file must begin with a --- line, then the settings")?;
+    Ok((whole.yaml, whole.body))
 }
 
 fn settings(yaml: &str) -> Result<Map<String, Value>, String> {

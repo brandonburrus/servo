@@ -286,7 +286,7 @@ impl Tones {
 impl App {
     /// Move the lights of the prompt on. Says whether that changes what is drawn.
     pub(crate) fn lights_go(&mut self) -> bool {
-        if self.look.lights == PromptLights::None || self.palette.ground().is_none() {
+        if self.look.prompt_lights == PromptLights::None || self.palette.ground().is_none() {
             return false;
         }
         let now = Instant::now();

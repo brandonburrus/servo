@@ -150,6 +150,17 @@ fn a_long_log_opens_at_its_end_and_says_how_to_read_the_rest() {
     assert!(opened.ends_with("so later output was not kept."));
 }
 
+/// A log with hardly a newline in it is not read whole for the lines at its end.
+#[test]
+fn a_log_of_one_long_line_is_bounded_in_bytes() {
+    let size = usize::try_from(OPEN_BYTES).unwrap() * 2;
+    let (job, _temp) = logging(&"x".repeat(size));
+    let opened = read(&log(&job, &redact));
+    assert!(opened.len() < size * 3 / 4, "{}", opened.len());
+    assert!(opened.contains("This is only the end of the log."));
+    assert!(read(&details(&job, NOW, &redact)).len() < 64 * 1024);
+}
+
 #[test]
 fn a_short_log_is_all_there() {
     let (job, _temp) = logging("one\n\ntwo\n");

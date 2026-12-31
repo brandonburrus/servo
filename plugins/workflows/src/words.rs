@@ -1,5 +1,7 @@
 //! Small readings of text that every part of the format shares.
 
+use servo_agent_sdk::letters_apart;
+
 /// The longest heading, and the longest fixed choice is shorter still.
 pub(crate) const HEADING_MAX: usize = 60;
 
@@ -47,26 +49,10 @@ pub(crate) fn nearest<'a>(word: &str, known: impl IntoIterator<Item = &'a str>) 
     let word = word.to_lowercase();
     known
         .into_iter()
-        .map(|name| (distance(&word, &name.to_lowercase()), name))
+        .map(|name| (letters_apart(&word, &name.to_lowercase()), name))
         .min_by_key(|(far, _)| *far)
         .filter(|(far, name)| *far <= (name.chars().count() / 3).max(1))
         .map(|(_, name)| name)
-}
-
-/// How many letters have to change for `a` to become `b`.
-fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, from) in a.chars().enumerate() {
-        let mut corner = row[0];
-        row[0] = i + 1;
-        for (j, to) in b.iter().enumerate() {
-            let changed = corner + usize::from(from != *to);
-            corner = row[j + 1];
-            row[j + 1] = changed.min(corner + 1).min(row[j] + 1);
-        }
-    }
-    row[b.len()]
 }
 
 #[cfg(test)]

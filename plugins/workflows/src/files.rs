@@ -132,6 +132,19 @@ pub(crate) async fn take(
     Ok(())
 }
 
+/// Remove the copies that [`take`] made for the run in `run` and whose paths are among
+/// `values`, which nothing goes by any more.
+pub(crate) fn discard<'a>(run: &Path, values: impl IntoIterator<Item = &'a str>) {
+    let files = run.join(FILES);
+    for value in values {
+        let folder = Path::new(value).parent();
+        // Each hand-over has a folder of its own.
+        if let Some(folder) = folder.filter(|folder| folder.parent() == Some(&files)) {
+            let _ = fs::remove_dir_all(folder);
+        }
+    }
+}
+
 async fn copied(
     field: &Field,
     path: &str,
