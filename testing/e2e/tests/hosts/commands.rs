@@ -168,8 +168,12 @@ fn what_an_agent_asks_is_answered_in_one_of_two_terminals() {
     drop(other);
     // The last terminal is the one that ends the session.
     eventually("the other terminal is gone", || home.host().surfaces == 1);
+    // It hears of that by the next time its host looks. Until then it leaves the session to
+    // the other one.
+    std::thread::sleep(Duration::from_millis(300));
     one.type_at("/quit\r");
     assert_eq!(one.wait_for_exit(), 0, "{}", one.last_words());
+    eventually("the host ended", || home.hosts().is_empty());
 }
 
 /// The plugins of the terminal's own process would draw the same with nothing to draw it
