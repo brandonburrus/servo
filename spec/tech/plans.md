@@ -257,7 +257,7 @@ A list goes stale because nothing brings the model back to it. Servo does, with 
 The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), which the owner has not approved. In the terminal:
 
 - **Over the prompt field**, before the goal: `Plan: Planning`, `Plan: Needs you`, then `Plan: 2 of 4`.
-- **When plan mode starts**, a line with the model's reason and what is held, or `not enforced`.
+- **When plan mode starts**, a calm line: `Servo will show you a plan before it changes anything`, or the model's reason when it started by itself. It says what Servo does, not what is forbidden, as the owner asked. Without a sandbox, a second line says that nothing enforces it.
 - **When a plan is proposed**, its text in the conversation as Markdown, with its pictures and files, and a box below it with the tasks and the three answers. `Esc` closes the box and the plan waits, with a line above the field. The box doesn't open over a draft, and [a click only marks an answer](surfaces.md#mouse).
 - **For each task that ends**, one line. Reminders are not shown.
 - **`/plan`** opens a page with the tasks, their reasons, and the text of the plan.
