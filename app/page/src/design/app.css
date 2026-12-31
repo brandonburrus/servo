@@ -18,7 +18,7 @@
 .sv{--win:calc(26px/var(--zoom));--corner:calc(var(--win) - 8px);--inner:max(4px,calc(var(--corner) - 8px))}
 
 /* What the canvas leaves open. Both are read by the page, so they change in one place. */
-:root{--row:30px;--think:16px;--think-line:26px}
+:root{--row:28px;--think:16px;--think-line:26px}
 .wsh,.wfo,.wsn{height:var(--row)}
 html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-behavior:none}
 .sv{position:relative;height:100vh;overflow:hidden;color:var(--ink);font-family:var(--ui);font-size:13px;-webkit-font-smoothing:antialiased;cursor:default;user-select:none;-webkit-user-select:none}
@@ -26,7 +26,7 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .win>.base{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important}
 .solid>.win>.base{--ba:1}
 /* Behind it is the gray of macOS, so the thinner the ground is, the more color it has: together they keep one tint. */
-.sv:not(.solid)>.win>.base{--tint:calc(1 + 2.1*(1/var(--ba) - 1));--base:rgb(calc(22 + var(--tint)) calc(22 - var(--tint)) calc(22 + 6*var(--tint)) / var(--ba))}
+.sv:not(.solid)>.win>.base{--tint:calc(1 + 2.1*(1/var(--ba) - 1));--base:rgb(calc(21 - var(--tint)) 22 calc(22 + 3*var(--tint)) / var(--ba))}
 .sv.light:not(.solid)>.win>.base{--of:min(var(--ba) + .06,.5 + var(--ba)/2);--tint:calc(1 + .96*(1/var(--of) - 1));--base:rgb(255 calc(255 - 5*var(--tint)) calc(255 - 17*var(--tint)) / var(--of))}
 .col>*,.ask,.notice{user-select:text;-webkit-user-select:text}
 .col button,.ask button{user-select:none;-webkit-user-select:none}
@@ -161,8 +161,8 @@ span.tx.why:hover{background:none}
 .fldb input,.sv input.bare{flex:1;min-width:0;height:26px;padding:0;background:none;border:0;outline:none;color:var(--ink);font:inherit}
 .br:disabled{opacity:.7}.row.nd:disabled{cursor:default}
 /* The paperclip of a file stands before its marks, so none of them moves when it comes. Only a long name gets shorter. */
-.ndw{position:relative;--clp:4px}.ndw.uns{--clp:18px}.ndw.mk{--clp:24px}.ndw.mk.uns{--clp:38px}.ndw:hover>.nd:not(.on,:disabled){background:var(--hov)}
-.clp{position:absolute;top:2.5px;right:var(--clp);width:22px;height:22px;border-radius:7px;color:var(--dim);opacity:0}.clp svg{width:13px;height:13px}.clp:hover{color:var(--ink)}
+.ndw{position:relative;--clp:3px}.ndw.uns{--clp:18px}.ndw.mk{--clp:24px}.ndw.mk.uns{--clp:38px}.ndw:hover>.nd:not(.on,:disabled){background:var(--hov)}
+.clp{position:absolute;top:3px;right:var(--clp);width:21px;height:21px;border-radius:7px;color:var(--dim);opacity:0}.clp svg{width:13px;height:13px}.clp:hover{color:var(--ink)}
 .ndw:hover>.clp,.ndw>.nd:focus-visible+.clp,.clp:focus-visible{opacity:1}.beside .ndw:has(>.clp):is(:hover,:has(>:focus-visible)) .nn{margin-right:20px}
 /* Over the lines there is room, and counts stand before the letter. */
 .above .ndw.mk{--clp:24px}.above .nm2{padding-left:20px}
@@ -192,8 +192,8 @@ span.tx.why:hover{background:none}
 .mfind input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:13px}
 .mfind+.opts{max-height:min(60vh,476px,calc(var(--room) - 38px))}.opt.more1{color:var(--dim)}
 /* One row of a menu is lit, by the mouse or by the keys. Models stand in from the logo of their provider. */
-.lit1 .opt:hover{background:none}.lit1 .opt.hov{background:var(--fill)}.lit1 .opt.in{padding-left:32px!important}.opt.more1 svg{width:15px;flex:none}
-.lit1 h3.mh{display:flex;align-items:center;gap:8px;margin:0;padding:8px 9px 5px;font-size:11px;line-height:16px}.lit1 .mh svg{color:var(--ink)}
+.lit1 .opt:hover{background:none}.lit1 .opt.hov{background:var(--fill)}.lit1 .opt.in{padding-left:33px!important}.opt.more1 svg{width:15px;flex:none}
+.lit1 h3.mh{display:flex;align-items:center;gap:8px;margin:0;padding:8px 10px 5px;font-size:11px;line-height:16px}.lit1 .mh svg{color:var(--ink)}
 /* Numbers and the slider */
 .numb{display:flex;align-items:center;gap:6px}.numb label{display:flex;align-items:center;gap:3px;height:28px;width:112px;padding:0 10px;box-sizing:border-box;border-radius:8px;cursor:text}
 .numb label:focus-within{box-shadow:0 0 0 2px var(--accent)}.numb .wrong,.numb .wrong:focus-within{box-shadow:0 0 0 2px var(--bad)}.numb i{font-style:normal;color:var(--dim)}
@@ -221,7 +221,7 @@ span.tx.why:hover{background:none}
 /* How many agents work, over the message field */
 .agents{position:absolute;right:24px;top:-36px;display:flex!important;align-items:center;gap:7px;height:28px;padding:0 12px 0 11px!important;border-radius:14px;font-size:12.5px!important;line-height:18px!important;color:var(--dim)!important;visibility:hidden;opacity:0;transition:opacity calc(var(--t)*120ms) linear,visibility 0s calc(var(--t)*120ms)}.agents[data-on=true]{visibility:visible;opacity:1;transition-delay:0s}.agents b{color:var(--ink);font-weight:600}.dock:has(.lst.open) .agents{visibility:hidden;opacity:0}
 /* `.crumb` says how it is laid out, which would keep the project's name in a narrow conversation, where the title needs the room. */
-@container (max-width:560px){header .br .cut,header .br svg:last-child{display:none!important}header:not(:has(>.narrow)) .crumb.hide-s,header:not(:has(>.narrow)) .hide-s{display:none!important}}
+@container (max-width:560px){header .grp .cut{display:none}header:not(:has(>.narrow)) .crumb.hide-s,header:not(:has(>.narrow)) .hide-s{display:none!important}}
 @container (max-width:520px){.crumb.hide-s{display:none!important}}@media (max-width:760px){.crumb.hide-s{display:none!important}}
 /* In dark what is chosen, and a button that is not the one to press next, are gray, as in the settings. */
 .sv{--fill:rgba(255,255,255,.12);--hov:rgba(255,255,255,.06);--thumb:rgba(255,255,255,.22)}
@@ -231,8 +231,6 @@ span.tx.why:hover{background:none}
 header .glass:is(.cap,.br){background:var(--msg);box-shadow:none}header button.br:is(:hover,.on,[aria-expanded=true]){background:var(--fill)}
 /* The time takes its room from a session's name only while it shows. */
 .rw .tm{display:none}.rw .tm.on,.rw:hover .tm,.rw .row:focus-visible .tm{display:block}
-/* In the sidebar icons start at 10 and names at 35, also while a name is typed. */
-.wfo{padding-left:10px!important}.wsh .renm{margin-left:-3px}
 /* What is on a card keeps to one edge at each side. */
 .ask .rule{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 10px;align-items:center;padding:0}.ask .rule label{display:contents}.ask .rule p{grid-column:2;padding:0}.ask .ports{padding:0}
 /* A box in a list is in the middle of its line. */
@@ -260,17 +258,29 @@ svg[aria-hidden]{rotate:0deg}
 .tbad{display:flex;align-items:center;gap:9px;flex:none;margin:8px 0 0;font:13px/20px var(--ui);color:var(--ink)}
 .tmt .renm{width:120px;height:22px!important;margin:0}
 /* The sidebar is one plain color, with the edge of the side panel. It is as solid as the window. */
-.sv{--side:#2b2932;--ask:rgba(234,176,83,.075)}.sv.light{--side:#fefbf1;--ask:rgba(210,116,0,.075)}
+.sv{--side:#282a2e;--ask:rgba(234,176,83,.075)}.sv.light{--side:#fefbf1;--ask:rgba(210,116,0,.075)}
 .side1{background:color-mix(in srgb,var(--side) calc(var(--ba,1)*100%),transparent);box-shadow:inset 0 0 0 1px var(--hair)}.solid .side1{background:var(--side)}
-.tabs .sg.on>span:first-child{color:var(--accent)}
+/* The side panel is a touch lighter than the window in dark, and the code in it is not. */
+.sv:not(.light) .panel .pane{background:color-mix(in srgb,#1f2225 calc(var(--ba,1)*100%),transparent)}.sv.solid:not(.light) .panel .pane{background:#1f2225}
 /* A session that waits, with its question. Its name covers the card, so that a click anywhere opens it, and the buttons lie over that. */
-.needs{box-sizing:border-box;padding:10px 10px 10px 35px;border-radius:12px;background:var(--ask);font-size:13px;line-height:18px}.needs:hover,.needs.on{background:linear-gradient(var(--hov),var(--hov)),var(--ask)}
-.needs .wh{position:absolute;left:10px;top:10px;width:16px;height:18px;display:flex;align-items:center}
-.needs .nm{display:block;width:100%;color:var(--ink);text-align:left}.needs .nm::after{content:"";position:absolute;inset:0;border-radius:inherit}
-.sv .needs .nm:focus-visible{outline:none}.needs .nm:focus-visible::after{border-radius:12px;outline:2px solid var(--accent);outline-offset:-1px}
-.needs .nmf{position:relative;display:flex;height:18px;margin:0 -6px 0 -7px}.needs .nmf .renm{margin-top:-4px}
-.needs .wr{display:block;font-size:12px;line-height:16px;color:var(--dim)}
-.needs p{margin:1px 0 0;color:var(--need);font-weight:600;text-wrap:pretty;overflow-wrap:anywhere}.needs p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.needs .as{position:relative;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;min-height:28px;margin-top:9px;pointer-events:none}.needs .as>*{pointer-events:auto}
-.needs .ch.go,.needs .ch.go:active{background:var(--btn)!important;box-shadow:none}.needs .ch.go:hover{background:var(--btnh)!important}
-.needs .ch{height:28px;padding:0 13px!important;font-size:12.5px!important;white-space:nowrap}.needs .ch:not(.go){background:color-mix(in srgb,var(--ink) 11%,transparent)!important}.needs .ch:not(.go):hover{background:color-mix(in srgb,var(--ink) 18%,transparent)!important}
+.needs{box-sizing:border-box;padding:9px 12px 12px;border-radius:10px;background:color-mix(in srgb,var(--need) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--need) 48%,transparent);font-size:13px;line-height:18px}.needs:hover,.needs.on{background:color-mix(in srgb,var(--need) 11%,transparent)}
+.needs .wh{position:absolute;left:12px;top:9px;height:18px;display:flex;align-items:center;color:var(--need)}
+.needs .nm{display:block;width:100%;box-sizing:border-box;padding-left:23px;font-weight:600;color:var(--ink);text-align:left}.needs .nm::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.sv .needs .nm:focus-visible{outline:none}.needs .nm:focus-visible::after{border-radius:10px;outline:2px solid var(--accent);outline-offset:-1px}
+.needs .nmf{position:relative;display:flex;height:18px;margin:0 -8px 0 16px}.needs .nmf .renm{margin-top:-4px}
+.needs .wr{display:block;margin:1px 0 0 23px;font-size:12px;line-height:16px;color:var(--dim)}
+.needs p{margin:3px 0 0;color:var(--ink);text-wrap:pretty;overflow-wrap:anywhere}.needs p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.needs .as{position:relative;display:flex;flex-wrap:wrap;gap:6px;min-height:28px;margin-top:10px;pointer-events:none}.needs .as>*{pointer-events:auto}
+.needs .ch{color:var(--ink)!important;flex:1 1 auto;height:28px;padding:0 8px!important;border-radius:8px;font-size:12.5px!important;white-space:nowrap;text-align:center;background:color-mix(in srgb,var(--ink) 11%,transparent)!important}.needs .ch:hover{background:color-mix(in srgb,var(--ink) 18%,transparent)!important}
+/* The sidebar's sections: what waits, what is pinned, and the projects. The names of all rows start at one line. */
+.nnew{width:28px;height:28px}.nfind{display:flex!important;align-items:center;gap:9px;flex:none;height:32px;padding:0 11px 0 9px!important;border-radius:16px;background:var(--msg)!important;color:var(--dim)!important;font-size:13px!important}.nfind:hover{background:var(--fill)!important}
+.side1 .scroll{font-size:13px;line-height:18px}
+.sech{position:absolute;top:0;left:8px;margin:0;height:26px;display:flex;align-items:center;gap:8px;font-size:12px;line-height:18px;font-weight:600;color:var(--dim)}.sic,.sfo,.sfo .a{display:flex!important;align-items:center;justify-content:center}.sic{width:16px}.sfo{color:inherit!important}.sech .hgo svg{opacity:0}.sech .hgo:hover svg,.sech .hgo:focus-visible svg{opacity:1}
+.wsh{border-radius:8px}.wfo{padding:0 4px 0 8px!important}.wsn{padding-top:1px!important;padding-right:7px!important}.wnote{flex:none;margin-left:auto;font-size:12px;font-weight:400;color:var(--dim)}.wsh:is(:hover,:focus-within) .wnote{visibility:hidden}.wsh .renm{margin-left:-3px;font-weight:400!important}
+.wsh .acts .ib{width:22px;height:22px;border-radius:8px}.wsh .acts{position:absolute;right:3px;top:3px;gap:2px;padding:0}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:78px!important}
+.side1 .row[aria-current=true] .ttl{font-weight:600}
+/* Jobs, branch and what else there is, in one group over the conversation. */
+.grp{padding:2px;flex:none}.grp .ib{width:32px;height:26px;border-radius:13px}.sv .grp .njob{width:auto;padding:0 9px!important;gap:6px;font-size:13px}.grp .njob .cut{max-width:200px}.grp .ib[aria-expanded=true]{background:var(--fill)}
+/* The button of the file list stands where the list does. */
+.lh.trR{flex-direction:row-reverse}.lh.trE>[aria-label="File tree"]{order:1}
+.grp .still:hover{background:none}.grp:not(:has(>*)){display:none}

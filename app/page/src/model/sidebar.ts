@@ -64,8 +64,6 @@ export interface Group {
   more: number;
   /** How many of its sessions are not here, because they wait for the owner. */
   waiting: number;
-  /** How many are not here, because they are pinned. */
-  pinned: number;
   /** Nothing in it is what the owner looks for. */
   isOff: boolean;
 }
@@ -164,7 +162,7 @@ export function listsOf(
       root, name: known?.name ?? nameOf(root), icon: known?.icon ?? null,
       color: known?.color ?? null, isMissing: known?.missing ?? false,
       ...(view.group === "workspace" ? cut(rest, root, SHOWN) : { items: [], more: 0 }),
-      waiting: all.length - calm.length, pinned: pins.length, isOff: isFiltered(view) && !rest.length,
+      waiting: all.length - calm.length, isOff: isFiltered(view) && !rest.length,
     };
     return { group, used: all.reduce((latest, it) => Math.max(latest, it.used), -Infinity) };
   });

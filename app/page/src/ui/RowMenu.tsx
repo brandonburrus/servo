@@ -36,30 +36,28 @@ export function useMenuKeys<Box extends HTMLElement>(isOpen: boolean) {
   return { ref: own, onKeyDown, tabIndex: -1 };
 }
 
-/** What can be done with a session, over its row in the sidebar or on the page with all of them. */
-export function RowMenu({ desk, place, item, x, y, at, close }: {
-  desk: Desk; place: Place; item: Item; x: number; y: number; at: "sidebar" | "all"; close: () => void;
+/** What can be done with a session, for the menu that is around it. */
+export function SessionItems({ desk, place, item, close, rename, isHere = false }: {
+  desk: Desk; place: Place; item: Item; close: () => void; rename: () => void;
+  /** Whether it is the session in view, which has its pull request and its inspector beside this. */
+  isHere?: boolean;
 }) {
   const { manage } = desk;
   const { id } = item;
-  const keys = useMenuKeys<HTMLDivElement>(true);
   const canGo = manage.canGo(item);
   const act = (name: string, icon: keyof typeof icons, does: () => void) => (
     <MenuItem name={name} icon={icon} pick={() => { close(); does(); }} />
   );
   return (
-    <div
-      {...keys} className="glass pop tl2 on" role="menu" aria-label={item.name}
-      style={{ position: "absolute", left: x, top: `max(8px,min(${y}px,calc(100% - 310px)))`, width: 206, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
-    >
+    <>
       {act(item.isPinned ? "Unpin" : "Pin", item.isPinned ? "pin-off" : "pin", () => void manage.pin(id))}
-      {act("Rename", "pencil", () => manage.rename(id, at))}
-      {act("Inspect", "list-tree", () => place.inspectSession(id))}
+      {act("Rename", "pencil", rename)}
+      {!(isHere && place.inspector) && act("Inspect", "list-tree", () => place.inspectSession(id))}
       {!canGo && act("Stop", "circle-stop", () => manage.stop([id]))}
       {item.state === "finished" && act("Mark as read", "check-check", () => manage.read(id))}
       {act("Copy session ID", "copy", () => manage.copyId(id))}
       {act("Export…", "share", () => manage.export([id]))}
-      {item.pull && act(`Open pull request ${item.pull.number}`, "git-pull-request", () => desk.host.openLink(item.pull!.url))}
+      {!isHere && item.pull && act(`Open pull request ${item.pull.number}`, "git-pull-request", () => desk.host.openLink(item.pull!.url))}
       {canGo && (
         <>
           <div className="sepl" />
@@ -67,6 +65,21 @@ export function RowMenu({ desk, place, item, x, y, at, close }: {
           {act("Delete…", "trash", () => manage.delete([id]))}
         </>
       )}
+    </>
+  );
+}
+
+/** What can be done with a session, over its row in the sidebar or on the page with all of them. */
+export function RowMenu({ desk, place, item, x, y, at, close }: {
+  desk: Desk; place: Place; item: Item; x: number; y: number; at: "sidebar" | "all"; close: () => void;
+}) {
+  const keys = useMenuKeys<HTMLDivElement>(true);
+  return (
+    <div
+      {...keys} className="glass pop tl2 on" role="menu" aria-label={item.name}
+      style={{ position: "absolute", left: x, top: `max(8px,min(${y}px,calc(100% - 310px)))`, width: 206, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+    >
+      <SessionItems {...{ desk, place, item, close }} rename={() => desk.manage.rename(item.id, at)} />
     </div>
   );
 }

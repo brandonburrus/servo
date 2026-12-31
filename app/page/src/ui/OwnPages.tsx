@@ -4,6 +4,7 @@ import { colored } from "../model/colors";
 import { spelled } from "../model/seen";
 import type { Problem } from "../model/server";
 import { told } from "../model/words";
+import { GAP } from "./below";
 import { Icon, Line, Ui } from "./icons";
 import type { MenuItem } from "./RowMenu";
 import { useMenuKeys } from "./RowMenu";
@@ -68,12 +69,12 @@ export function More({ children }: { children: (close: () => void) => ReactNode 
   const keys = useMenuKeys<HTMLSpanElement>(isOpen);
   const close = () => setOpen(false);
   return (
-    <span style={{ position: "relative" }}>
+    <span style={{ position: "relative", display: "flex" }}>
       <button type="button" className="ib" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}><Icon of="MORE" /></button>
       {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed" }} onClick={close} />}
       <span
         {...keys} className={`glass pop tr ${isOpen ? "on" : ""}`} role="menu" aria-label="More" inert={!isOpen}
-        style={{ position: "absolute", top: 36, right: 0, width: 214, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 6, outline: "none" }}
+        style={{ position: "absolute", top: `calc(100% + ${GAP}px)`, right: 0, width: 214, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 6, outline: "none" }}
       >
         {children(close)}
       </span>

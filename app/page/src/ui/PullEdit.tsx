@@ -6,8 +6,10 @@ import { type Person, type PullMark, type Pulls, isPending, lookOf } from "../mo
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
+import { useBelow } from "./below";
 import { Bar, ComingRows, ComingText } from "./Coming";
 import { Dialog } from "./Dialog";
+import type icons from "../design/ui.json";
 import { Icon, Ui } from "./icons";
 import { Grow } from "./Parts";
 import { Face, Said, Stands, nameOf } from "./PullParts";
@@ -41,8 +43,9 @@ const Why = ({ of: problem }: { of: Problem | null }) => problem && (
 );
 
 /** A small window under its button, for one part of the pull request. */
-function Pop({ name, close, className = "", style, children }: { name: string; close: () => void; className?: string; style?: React.CSSProperties; children: ReactNode }) {
+function Pop({ name, close, className = "", style, under, children }: { under?: ((menu: HTMLElement) => Element | null) | undefined; name: string; close: () => void; className?: string; style?: React.CSSProperties; children: ReactNode }) {
   const own = useRef<HTMLDivElement>(null);
+  useBelow(!!under, () => own.current && under?.(own.current), own);
   useEffect(() => (own.current!.querySelector("input") ?? own.current!).focus({ preventScroll: true }), []);
   return (
     <>
@@ -74,7 +77,7 @@ function Several({ name, find, rows, had, act, save, close }: {
   const [more, less] = [on.filter((it) => !had.includes(it)), had.filter((it) => !on.includes(it))];
   const found = all?.filter((it) => it.id.toLowerCase().includes(typed.trim().toLowerCase())) ?? [];
   return (
-    <Pop name={name} close={close} className="tl2 pwho">
+    <Pop name={name} close={close} className="tr pwho" style={{ top: 0, left: 0 }} under={(menu) => menu.closest("section")!.querySelector(".ped")}>
       <label className="well fldb"><Icon of="FINDT" /><input type="text" aria-label={find} placeholder={find} spellCheck={false} value={typed} onChange={(event) => setTyped(event.target.value)} /></label>
       <div className="scroll" style={{ maxHeight: 236, overflowY: "auto" }}>
         {found.map((it) => {
@@ -341,42 +344,25 @@ function Chosen({ at, number, isDraft }: { at: Conversation; number: number; isD
 
 const Wheel = () => <Icon of="SPIN" />;
 
-/**
- * At the top right of the page: creates the session's pull request, and sets Auto-Merge once there is one.
- * `show` makes it the small one in the conversation's header, which opens the page of what is there.
- */
-export function PullButton({ at, pull, show }: { at: Conversation; pull: PullMark | null; show?: (number: number) => void }) {
+const nameFor = (isDraft: boolean) => (isDraft ? "Create draft PR" : "Create PR");
+const iconFor = (isDraft: boolean) => (isDraft ? "git-pull-request-draft" : "git-pull-request-create");
+
+/** At the top right of the page: creates the session's pull request, and sets Auto-Merge once there is one. */
+export function PullButton({ at, pull }: { at: Conversation; pull: PullMark | null }) {
   const it = useStore(at.merging);
   const [isOpen, setOpen] = useState(false);
-  const ready = useDoing();
-  if (at.isNew || at.inside || (pull ? !show && !at.merge : !at.branch)) return null;
-  const number = pull?.number ?? 0;
-  const isOn = it.isOn(number);
-  const isDraft = pull ? pull.state === "draft" : it.isDraft;
-  if (!pull && it.isMaking) {
-    const says = "Creating the pull request";
-    return show ? <span className="glass cap pbi" role="status" aria-label={says} title={says}><span className="ib"><Wheel /></span></span> : <span className="pbn glass pbw" role="status"><Wheel />Creating PR</span>;
-  }
-  const close = () => setOpen(false);
+  if (at.isNew || at.inside || (pull ? !at.merge : !at.branch)) return null;
+  const isOn = it.isOn(pull?.number ?? 0);
+  if (!pull && it.isMaking) return <span className="pbn glass pbw" role="status"><Wheel />Creating PR</span>;
+  // Without work of its own there is nothing to open one for.
+  if (!pull && !it.hasWork) return null;
   const toggle = () => {
     if (!isOpen) void at.readMerge();
     setOpen(!isOpen);
   };
-  const make = () => {
-    close();
-    void it.make();
-  };
-  const name = isDraft ? "Create draft PR" : "Create PR";
   return (
     <span className="pbh">
-      {show ? (
-        <span className="glass cap pbi">
-          <button type="button" className="ib" aria-label={pull ? `Show pull request ${number}` : name} title={pull ? `Pull request #${number}, ${lookOf(pull.state).name.toLowerCase()}` : `${name}${isOn ? " with Auto-Merge" : ""}`} onClick={() => (pull ? show(number) : make())}>
-            <Ui of={pull ? lookOf(pull.state).icon : isDraft ? "git-pull-request-draft" : "git-pull-request-create"} size={16} />
-          </button>
-          <button type="button" className="ib pba" aria-label="Pull request options" title="Options" aria-expanded={isOpen} onClick={toggle}><Icon of="DOWN" /></button>
-        </span>
-      ) : pull ? (
+      {pull ? (
         <span className="pbn glass">
           <button type="button" aria-expanded={isOpen} title={isOn ? "Auto-Merge is on" : "Auto-Merge is off"} onClick={toggle}>
             <Ui of="auto-merge" size={14} color={isOn ? "var(--ok)" : "var(--dim)"} />Auto-Merge<Icon of="DOWN" />
@@ -384,53 +370,69 @@ export function PullButton({ at, pull, show }: { at: Conversation; pull: PullMar
         </span>
       ) : (
         <span className="pbn go">
-          <button type="button" onClick={make}><Ui of={isOn ? "auto-merge" : isDraft ? "git-pull-request-draft" : "git-pull-request-create"} size={14} />{name}</button>
+          <button type="button" onClick={() => { setOpen(false); void it.make(); }}><Ui of={isOn ? "auto-merge" : iconFor(it.isDraft)} size={14} />{nameFor(it.isDraft)}</button>
           <button type="button" aria-label="How to create it" title="How to create it" aria-expanded={isOpen} onClick={toggle}><Icon of="DOWN" /></button>
         </span>
       )}
-      {isOpen && (
-        <Pop name={pull ? "Auto-Merge" : "Create a pull request"} close={close} className="tr pbp" style={{ top: "calc(100% + 6px)", right: 0, width: 332 }}>
-          <div className="scroll pbs">
-            {pull ? (
-              isDraft && (
-                <>
-                  <button type="button" className="opt" disabled={ready.isBusy} onClick={() => void ready.run(() => at.repository.change(number, { ready: true }))}><Ui of="eye" size={15} color="var(--dim)" />Mark as ready for review</button>
-                  <Why of={ready.problem} />
-                </>
-              )
-            ) : (
-              <div className="amr amh">
-                <Ui of="git-pull-request-draft" size={16} color="var(--dim)" />
-                <span style={{ flex: 1, minWidth: 0 }}><b>Draft first</b><span className="ds">Nobody is asked to review it yet</span></span>
-                <Switch name="Draft first" isOn={isDraft} flip={() => it.put((one) => (one.isDraft = !isDraft))} />
-              </div>
-            )}
-            {(!pull || isDraft) && <div className="sepl" />}
-            {pull && !at.merge ? <div className="amr amh"><Bar w={180} /></div> : <Merge at={at} number={number} isDraft={isDraft} {...(isOn && pull ? { says: spelled(at.mergeOf(number)?.on?.paused ?? at.mergeOf(number)?.says ?? "") } : {})} />}
-          </div>
-          {!pull && (
-            <div className="pwf pbf">
-              <span className="sm2" style={{ flex: 1 }}>Servo commits, pushes, and writes the title and text.</span>
-              <button type="button" className="ch go" onClick={make}>{name}</button>
-            </div>
-          )}
-        </Pop>
-      )}
+      {isOpen && <PullOptions at={at} pull={pull} close={() => setOpen(false)} style={{ top: "calc(100% + 6px)", right: 0 }} />}
     </span>
   );
 }
 
-/** In the conversation's header: creates the session's pull request, and shows it once there is one. */
-export function PullIconButton({ at }: { at: Conversation }) {
+/** How the pull request is created, or what Auto-Merge does with it. */
+export function PullOptions({ at, pull, close, style, under }: { at: Conversation; pull: PullMark | null; close: () => void; style?: React.CSSProperties; under?: () => Element | null }) {
+  const it = useStore(at.merging);
+  const ready = useDoing();
+  const number = pull?.number ?? 0;
+  const isOn = it.isOn(number);
+  const isDraft = pull ? pull.state === "draft" : it.isDraft;
+  return (
+    <Pop name={pull ? "Auto-Merge" : "Create a pull request"} close={close} className="tr pbp" under={under} style={{ width: 332, ...(under ? { top: 0, left: 0 } : style) }}>
+      <div className="scroll pbs">
+        {pull ? (
+          isDraft && (
+            <>
+              <button type="button" className="opt" disabled={ready.isBusy} onClick={() => void ready.run(() => at.repository.change(number, { ready: true }))}><Ui of="eye" size={15} color="var(--dim)" />Mark as ready for review</button>
+              <Why of={ready.problem} />
+            </>
+          )
+        ) : (
+          <div className="amr amh">
+            <Ui of="git-pull-request-draft" size={16} color="var(--dim)" />
+            <span style={{ flex: 1, minWidth: 0 }}><b>Draft first</b><span className="ds">Nobody is asked to review it yet</span></span>
+            <Switch name="Draft first" isOn={isDraft} flip={() => it.put((one) => (one.isDraft = !isDraft))} />
+          </div>
+        )}
+        {(!pull || isDraft) && <div className="sepl" />}
+        {pull && !at.merge ? <div className="amr amh"><Bar w={180} /></div> : <Merge at={at} number={number} isDraft={isDraft} {...(isOn && pull ? { says: spelled(at.mergeOf(number)?.on?.paused ?? at.mergeOf(number)?.says ?? "") } : {})} />}
+      </div>
+      {!pull && (
+        <>
+        <div className="sepl" />
+        <div className="pwf pbf">
+          <span className="sm2" style={{ flex: 1 }}>Servo commits, pushes, and writes the title and text.</span>
+          <button type="button" className="ch go" onClick={() => { close(); void it.make(); }}>{nameFor(isDraft)}</button>
+        </div>
+        </>
+      )}
+    </Pop>
+  );
+}
+
+/** What the menu above the conversation has for the session's pull request: how to create it, or to show the one that is there. */
+export function usePullHere(at: Conversation): { pull: PullMark | null; isMaking: boolean; name: string; icon: keyof typeof icons; go: () => void } | null {
   useStore(at);
   useStore(at.repository);
-  if (!at.repository.isShown) return null;
-  const own = at.pull;
-  const show = (number: number) => {
-    at.pulls.show(number);
-    at.showPanel(true, "Pull requests");
-  };
-  return <PullButton at={at} pull={own && isPending(own.state) ? own : null} show={show} />;
+  const it = useStore(at.merging);
+  const pull = at.pull && isPending(at.pull.state) ? at.pull : null;
+  if (!at.repository.isShown || at.isNew || at.inside || (!pull && !(at.branch && (it.hasWork || it.isMaking)))) return null;
+  return pull ? {
+    pull, isMaking: false, name: `Show pull request #${pull.number}`, icon: lookOf(pull.state).icon,
+    go: () => {
+      at.pulls.show(pull.number);
+      at.showPanel(true, "Pull requests");
+    },
+  } : { pull, isMaking: it.isMaking, name: nameFor(it.isDraft), icon: iconFor(it.isDraft), go: () => void it.make() };
 }
 
 /** Auto-Merge in the box about the merge, with the same options as at the top of the page. */

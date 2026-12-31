@@ -34,7 +34,7 @@ impl Servo {
     }
 
     fn hear(&self, door: Door, said: &str) -> Result<Browser, Refused> {
-        let known = door.hear(said, &self.browsers, &self.codes, self.now)?;
+        let known = door.hear(said, &self.browsers, &self.codes, self.now, |_| false)?;
         assert_eq!(known.is_new, said.contains("sign-in"));
         Ok(known.browser)
     }

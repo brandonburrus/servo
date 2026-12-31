@@ -169,6 +169,8 @@ export class Place extends Store {
     else this.new(now.root);
   }
   new(root: string) {
+    // One that was begun before can have had the side panel open, which nobody asked for now.
+    if (!this.conversation?.isPanelOpen) this.desk.newConversation(root).shutPanel();
     this.go({ root });
   }
 

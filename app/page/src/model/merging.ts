@@ -40,6 +40,22 @@ export class Merging extends Store {
   private before = new Set<number>();
   /** The one that was made here, until the project's pull requests say so too. */
   made: PullMark | null = null;
+  /** Whether there is something that a pull request could be made of. Nothing until that was looked up. */
+  get hasWork(): boolean | null {
+    return this.work?.pull === this.pullNow ? this.work.has : null;
+  }
+  /** What was found, and which pull request the branch had then: once that is merged, the answer is another. */
+  private work: { has: boolean; pull: string } | null = null;
+  private get pullNow() {
+    const it = this.at.pullHere;
+    return it ? `${it.number} ${it.state}` : "";
+  }
+  /** Another branch was checked out. */
+  forgetsWork() {
+    this.work = null;
+  }
+  private seeking: Promise<void> | null = null;
+  private seeksAgain = false;
   private saves: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly at: Conversation, private readonly around: Around) {
@@ -85,6 +101,40 @@ export class Merging extends Store {
     this.at.repository.readBranches(true, true);
     this.at.repository.readOpen(true);
     this.around.shows(it.number);
+  }
+
+  /**
+   * Look whether the branch has anything that its base lacks, committed or not. What a merged pull request brought is
+   * there already, so after one only what is not committed counts.
+   */
+  seeksWork(): Promise<void> {
+    this.seeksAgain = !!this.seeking;
+    this.seeking ??= (async () => {
+      do {
+        this.seeksAgain = false;
+        const [was, pull] = [this.hasWork, this.pullNow];
+        const has = await this.findsWork();
+        // Opening the session can say which branch it is on.
+        if (pull !== this.pullNow) this.seeksAgain = true;
+        if (has === null || this.seeksAgain) continue;
+        this.work = { has, pull };
+        if (has !== was) this.changed();
+      } while (this.seeksAgain);
+      this.seeking = null;
+    })();
+    return this.seeking;
+  }
+  private async findsWork(): Promise<boolean | null> {
+    const { asks } = this.around;
+    try {
+      const { views } = await asks.ask("changes.views", {});
+      const kinds = this.at.pullHere?.state === "merged" ? ["uncommitted"] : ["branch", "uncommitted"];
+      const view = kinds.map((kind) => views.find((it) => it.kind === kind)).find((it) => it);
+      return !!view && (await asks.ask("changes", { view })).files.length > 0;
+    } catch {
+      // It stays as it was known, and is looked up again with the next change.
+      return null;
+    }
   }
 
   /** Have Servo commit, push, and create the pull request. */
