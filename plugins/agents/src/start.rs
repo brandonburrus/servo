@@ -217,12 +217,12 @@ impl Agents {
                 ignored.problem
             );
         }
+        // The model reads this, and hears of a program only from the user.
         let known: Vec<&str> = self
             .catalog
             .definitions
             .iter()
             .map(|definition| definition.name.as_str())
-            .chain(self.programs.iter().map(|it| it.name.as_str()))
             .collect();
         if known.is_empty() {
             format!("no agent definition is called {name}, and there are no others")

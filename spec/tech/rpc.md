@@ -270,7 +270,7 @@ It starts no host.
 
 | Method | Params | Answer |
 |---|---|---|
-| `inspect.open` | `id` | `inspect`, a handle, with the `views`, the `rows` with the time and cost of each, and the totals, in the form of a page of type `browser` |
+| `inspect.open` | `id` | `inspect`, a handle, with the `views`, the `rows` with the time and cost of each, and the totals, in the form of a page of type `browser`. The `id` of a command's row ends in `:` and its `call_id` |
 | `inspect.read` | `inspect`, `row`, `sheet` (`details`, `records`, `request`, `request_body`, `review`, or `review_body`) | `parts`, as from `page.detail` |
 | `inspect.find` | `inspect`, `text` | `rows` |
 | `inspect.close` | `inspect` | `{}` |

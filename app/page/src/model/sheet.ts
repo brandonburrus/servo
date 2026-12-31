@@ -62,6 +62,33 @@ export function detailsOf(parts: Servo.PagePart[]): Details {
   return { facts, sections, gone };
 }
 
+const FIGURES = ["Took", "Cost", "Before", "After", "Context after", "Added", "Model", "Tokens in", "From cache", "Tokens out"];
+
+/** The figures of a step in the order of the app, with one thing in each. Those of anything else are as they came. */
+export function figuresOf(facts: Servo.PagePartField[], step: { took: string; cost: string; isCompaction: boolean; isTold: boolean }): Servo.PagePartField[] {
+  if (!step.isCompaction && !facts.some((it) => it.name === "Started")) return facts;
+  const all = new Map<string, Servo.PagePartField>();
+  const put = (name: string, value: string) => value && all.set(name, { type: "field", name, value, tone: "prose" });
+  put("Took", step.took || (step.isTold && !facts.some((it) => it.name === "Ran for") ? "Not run" : ""));
+  put("Cost", step.cost);
+  for (const it of facts) {
+    const [first, rest] = it.value.split(/, (.*)/s) as [string, string?];
+    if (it.name === "Started") continue; // It stands beside the title.
+    if (it.name === "Model" && rest?.startsWith("answered in ")) {
+      put("Model", first);
+      if (rest !== `answered in ${step.took}`) put("Answered in", rest.slice(12));
+    } else if (it.name === "Tokens in" && rest) {
+      put("Tokens in", first);
+      put("From cache", rest.replace(/ from cache$/, ""));
+    } else if (it.name === "Ran for" && first === step.took) {
+      const most = /^of (\S+) allowed$/.exec(rest ?? "")?.[1];
+      if (most) put("Time limit", most);
+    } else all.set(it.name, it);
+  }
+  const placeOf = (name: string) => (FIGURES.indexOf(name) + FIGURES.length + 1) % (FIGURES.length + 1);
+  return [...all.values()].sort((a, b) => placeOf(a.name) - placeOf(b.name));
+}
+
 /** One thing that went to a model, on a line that opens. */
 export interface Sent {
   role: string;

@@ -110,6 +110,8 @@ impl ContextInfo {
                 .last_input_tokens
                 .filter(|_| self.edits.len() <= self.measured_edits),
             window: self.limit,
+            system_prompt: None,
+            tools: None,
         }
     }
 }
@@ -126,12 +128,20 @@ pub struct ContextUse {
     /// The model's context window in tokens, when anything states it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<u64>,
+    /// The estimated tokens of the system prompt, which every request has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<u64>,
+    /// The estimated tokens of the tool definitions, which every request has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<u64>,
 }
 
 impl ContextUse {
     with_fields!(
         with_used => used: Option<u64>,
         with_window => window: Option<u64>,
+        with_system_prompt => system_prompt: Option<u64>,
+        with_tools => tools: Option<u64>,
     );
 }
 

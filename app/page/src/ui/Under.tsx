@@ -1,11 +1,12 @@
 import type * as Servo from "servo-protocol";
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { choicesOf, linesOf, wantsSearch } from "../model/listing";
 import type { Place } from "../model/place";
 import { isShell } from "../model/typed";
 import { MODES, cost, effortName } from "../model/words";
+import { tokens } from "../model/usage";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
 import { Heading, More, Search, useLit } from "./menus";
@@ -59,6 +60,8 @@ export function Under({ at, desk, place, offers, load }: {
   at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; load: () => void;
 }) {
   const [open, setOpen] = useState<Kind | null>(null);
+  /** Whether the menu of the context is open. */
+  const [isFull, setFull] = useState(false);
   // It keeps what it showed while it closes.
   const [last, setLast] = useState<Kind>("Model");
   const [spot, setSpot] = useState<{ isBelow: boolean; style: CSSProperties }>({ isBelow: false, style: { bottom: 0 } });
@@ -249,6 +252,7 @@ export function Under({ at, desk, place, offers, load }: {
         </div>
         {seen?.model && <ModelCard model={seen.model} isSwitch={!at.isNew && !seen.isOn} isBelow={spot.isBelow} />}
       </div>
+      {part !== null && !at.isNew && <Room at={at} desk={desk} place={place} part={part} isOpen={isFull} bar={bar} close={() => setFull(false)} />}
       {isShell(at.draft) && <div className="under bangn" style={{ height: 28, padding: "5px 4px 0 14px" }}>Runs in this session's folder. Servo gets the output too</div>}
       <div ref={bar} className="under" style={{ display: "flex", alignItems: "center", gap: 1, padding: "5px 4px 0 8px", height: 28, ...(isShell(at.draft) ? { display: "none" } : {}) }}>
         {/* An agent keeps the model and the effort that it was started with. */}
@@ -270,16 +274,55 @@ export function Under({ at, desk, place, offers, load }: {
               <span className="tx" title="What this session cost" style={{ fontVariantNumeric: "tabular-nums" }}>{cost(at.spending.cost)}</span>
             )}
             {part !== null && (
-              <span className="tx" title={`The context is ${part}% full`}>
+              <button type="button" className="tx" aria-label={`Context ${part}% full. Show what is in it`} title={`The context is ${part}% full`} aria-expanded={isFull} data-room onClick={() => setFull(!isFull)}>
                 <svg aria-hidden width="20" height="20" viewBox="0 0 20 20" fill="none" strokeWidth="3" style={{ transform: "rotate(-90deg)" }}>
                   <circle cx="10" cy="10" r="7.6" style={{ stroke: "var(--fill2)" }} />
                   <circle cx="10" cy="10" r="7.6" pathLength="100" strokeDasharray={`${part} 100`} strokeLinecap="round" className="ring" style={{ stroke: heat(part) }} />
                 </svg>
                 <span style={{ color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>{part}%</span>
-              </span>
+              </button>
             )}
           </>
         )}
+      </div>
+    </>
+  );
+}
+
+/** What fills the context, with the way to each step and to more room. */
+function Room({ at, desk, place, part, isOpen, bar, close }: {
+  at: Conversation; desk: Desk; place: Place; part: number; isOpen: boolean; bar: RefObject<HTMLDivElement | null>; close: () => void;
+}) {
+  const own = useRef<HTMLDivElement>(null);
+  const [spot, setSpot] = useState<CSSProperties>({ bottom: 32, right: 0 });
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const place = () => {
+      const button = bar.current?.querySelector("[data-room]")?.getBoundingClientRect();
+      const col = own.current!.offsetParent!.getBoundingClientRect();
+      if (button) setSpot({ bottom: col.bottom - button.top + AWAY, right: col.right - button.right });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [isOpen]);
+  useEffect(() => {
+    if (isOpen) own.current!.focus({ preventScroll: true });
+  }, [isOpen]);
+  const { used, window: all, system_prompt: prompt, tools } = at.context!;
+  // The provider counts all of it at once. What each request begins with is known by its size, and the rest is what was said and done.
+  const parts = prompt == null || tools == null ? [] : [["System prompt", prompt], ["Tools", tools], ["Conversation", Math.max(0, used! - prompt - tools)]] as const;
+  return (
+    <>
+      {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={close} />}
+      <div ref={own} className={`glass pop brt rmp ${isOpen ? "on" : ""}`} role="group" aria-label="Context" inert={!isOpen} tabIndex={-1} style={{ position: "absolute", ...spot }}>
+        <div><h3 className="ph">Context {part}% full</h3><span className="sm2">{tokens(used!)} of {tokens(all!)} tokens</span></div>
+        <div className="meter"><span style={{ width: `${part}%`, background: heat(part) }} /></div>
+        {parts.length > 0 && <dl>{parts.map(([name, count]) => <div key={name}><dt>{name}</dt><dd>{tokens(count)}</dd></div>)}</dl>}
+        <div>
+          <button type="button" className="ch" style={{ flex: 1, textAlign: "center" }} onClick={() => { close(); place.inspect(); }}>Open inspector</button>
+          <button type="button" className="ch" onClick={() => { close(); desk.runs(at, "compact", ""); place.toField(); }}>Compact</button>
+        </div>
       </div>
     </>
   );

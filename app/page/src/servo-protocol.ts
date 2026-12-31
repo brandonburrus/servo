@@ -2142,6 +2142,10 @@ export type ContextOp =
 
 /** How full a session's context is. */
 export interface ContextUse {
+  /** The estimated tokens of the system prompt, which every request has. */
+  system_prompt?: number | null;
+  /** The estimated tokens of the tool definitions, which every request has. */
+  tools?: number | null;
   /**
    * The input tokens of the last request, when they are known and nothing was edited
    * since.

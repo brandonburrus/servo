@@ -3521,6 +3521,24 @@
     "ContextUse": {
       "description": "How full a session's context is.",
       "properties": {
+        "system_prompt": {
+          "description": "The estimated tokens of the system prompt, which every request has.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tools": {
+          "description": "The estimated tokens of the tool definitions, which every request has.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "used": {
           "description": "The input tokens of the last request, when they are known and nothing was edited\nsince.",
           "format": "uint64",

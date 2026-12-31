@@ -1,0 +1,7 @@
+> the footer should have the version in it
+$ cat web/vite.config.ts
+$ cd web && npm install vite-plugin-version
+< The package gives the version at build time, and the footer shows it.
+> pnpm. not npm. it says so in AGENTS.md
+$ rm web/package-lock.json && cd web && pnpm add vite-plugin-version
+< Sorry. It is installed with pnpm now, and the lock file of npm is gone.
