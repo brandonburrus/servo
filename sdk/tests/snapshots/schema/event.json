@@ -229,7 +229,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as the current schema.",
           "type": "integer",
           "format": "uint32",
-          "default": 17,
+          "default": 18,
           "minimum": 0
         },
         "servo_version": {
