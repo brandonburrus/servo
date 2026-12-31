@@ -138,7 +138,7 @@ test("what loads has the shape of what comes, and no spinner", async () => {
   const stands = (name: string) => {
     const it = [...document.querySelectorAll<HTMLElement>(".soon")].find((one) => one.getAttribute("aria-label") === name);
     const bars = [...(it?.querySelectorAll("i") ?? [])].map((one) => one.getBoundingClientRect());
-    return !!it && bars.length > 0 && bars.every((one) => one.width > 0 && one.right <= innerWidth) && getComputedStyle(it.firstElementChild!).animationName.includes("skel");
+    return !!it && bars.length > 0 && bars.every((one) => one.width > 0 && one.right <= innerWidth) && getComputedStyle(it.firstElementChild!).animationName.split(", ").includes("sk");
   };
   for (const [query, name, go] of all) {
     await open(query);

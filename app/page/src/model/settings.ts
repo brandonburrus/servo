@@ -1,11 +1,11 @@
 import type * as Servo from "servo-protocol";
 import { Profiles } from "./browser/profiles";
 import { Browsers } from "./browsers";
-import { type Own, ownSpaces } from "./desk";
 import type { Host, Standing } from "./host";
 import { GitHub } from "./github";
 import { type Listener, Problem, Server } from "./server";
 import { setHome } from "./seen";
+import { type Own, ownSpaces } from "./sidebar";
 import { Store } from "./store";
 import { OwnWidgets } from "./own-widgets";
 

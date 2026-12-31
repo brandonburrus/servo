@@ -2,7 +2,8 @@ import { type CSSProperties, type KeyboardEvent, createContext, useContext, useE
 import { type Looks, SETTINGS_SOLID, rootOf } from "../model/look";
 import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, BROWSER_OF, PAGES, numberIn, type PageId, type Row, browserOf, found, pagesOf } from "../model/pages";
 import { linesOf, wantsSearch } from "../model/listing";
-import { KEY_HINT, type PanelHost } from "../model/quick";
+import type { PanelHost } from "../model/quick";
+import { KEY_HINT } from "../model/shortcut";
 import type { Settings } from "../model/settings";
 import { spelled } from "../model/seen";
 import { nameOf } from "../model/sidebar";
@@ -10,14 +11,14 @@ import { useStore } from "../model/store";
 import { Bar, Coming } from "./Coming";
 import { KeyRecorder, useRecorder } from "./KeyRecorder";
 import { useDrawn } from "./drawn";
-import { useLight } from "./App";
+import { useLight } from "./light";
 import { ClearBrowser } from "./ClearBrowser";
 import { GitHubPage } from "./GitHub";
 import { GAP, edgesOf } from "./below";
 import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Segments } from "./Segments";
-import { Lights } from "./Sidebar";
+import { Lights } from "./Lights";
 import { WidgetDialogs } from "./WidgetDialogs";
 import { Workspace } from "./Workspace";
 import { useZoomKey } from "./zoom";
@@ -81,8 +82,8 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
   const page = root === null ? pages.find((it) => it.id === (provider !== null ? "providers" : browsed !== null ? "browser" : at)) ?? pages[0]! : null;
   const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
-  // The tests know this wait by its length (0.4 s): change e2e/shell.ts with it.
-  useDrawn((isPainted) => settings.host.drawn(isPainted), settings.isRead || !!problem, 400);
+  // The window opens at once, with the shape of the page until Servo has said what is set.
+  useDrawn((isPainted) => settings.host.drawn(isPainted), true, 0);
   // How the app looks is known before anything is drawn.
   const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");
 
@@ -156,7 +157,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
                 <button type="button" className="tx" onClick={() => void (server.state.is === "failed" ? server.start() : settings.read())}>Try again</button>
               </div>
             )}
-            {isWaiting ? <Skeleton /> : isSearch ? (
+            {isWaiting ? <Skeleton isFirst /> : isSearch ? (
               <>
                 {hasTheme && <Themes at={look.theme} set={(theme) => looks.set({ theme })} />}
                 <Groups groups={found(pages, text)} go={go} {...(hasTheme ? {} : { none: "No setting matches." })} />
@@ -192,10 +193,10 @@ const BROWSED_AGAIN = 10_000;
 
 const calledAt = (settings: Settings, root: string) => settings.spaces.find((it) => it.root === root)?.name ?? spelled(nameOf(root));
 
-/** The shape of a page until Servo has said what is set. It only comes when that takes a moment. */
-function Skeleton() {
+/** The shape of a page until Servo has said what is set. It only comes when that takes a moment, but the window opens with it. */
+function Skeleton({ isFirst = false }: { isFirst?: boolean }) {
   return (
-    <Coming label="Loading" className="skel">
+    <Coming label="Loading" className={isFirst ? "skel first" : "skel"}>
       {[[150], [190, 130], [120, 170, 140]].map((rows, n) => (
         <section key={n}>
           <h3><Bar w={84} /></h3>

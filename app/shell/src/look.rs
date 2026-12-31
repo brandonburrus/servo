@@ -425,6 +425,8 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     if let Err(error) = look.show(&window) {
         eprintln!("The settings have no glass: {error}");
     }
+    // Their page has something to show as soon as it can draw, so it need not ask for its window first.
+    open(&window)?;
     open_anyway(&window);
     Ok(())
 }

@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Desk } from "../src/model/desk";
 import { Place } from "../src/model/place";
-import { type Asked, type PanelHost, Quick, type Refusal, type Target, type Told, WAITS, drawnKey, keyOf, knownOf, whyNot } from "../src/model/quick";
+import { type Asked, type PanelHost, Quick, type Refusal, type Target, type Told, WAITS, knownOf } from "../src/model/quick";
+import { drawnKey, keyOf, whyNot } from "../src/model/shortcut";
 import { type NodeHost, type Reply, SERVO, World, linesOf, until } from "./world";
 
 const pressed = (code: string, ...held: ("ctrlKey" | "altKey" | "shiftKey" | "metaKey")[]) =>

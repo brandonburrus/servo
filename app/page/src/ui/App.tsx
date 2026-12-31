@@ -10,6 +10,7 @@ import { useStore } from "../model/store";
 import { titleOf } from "../model/automations";
 import { flowTitle } from "../model/flows";
 import { useDrawn } from "./drawn";
+import { useLight } from "./light";
 import { TopGroup } from "./TopGroup";
 import { TreeSide } from "./Tree";
 import { lastInView } from "./FindInTalk";
@@ -31,20 +32,14 @@ import { Panel } from "./Panel";
 import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
-import { Lights, Sidebar } from "./Sidebar";
+import { Lights } from "./Lights";
+import { Sidebar } from "./Sidebar";
 import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
 import { UndoDialog } from "./UndoDialog";
 import { FlowIcon } from "./OwnPages";
 import { StartForm, Workflows } from "./Workflows";
-
-const light = matchMedia("(prefers-color-scheme:light)");
-export const useLight = () =>
-  useSyncExternalStore((heard) => {
-    light.addEventListener("change", heard);
-    return () => light.removeEventListener("change", heard);
-  }, () => light.matches);
 
 /** What the app opens with again. */
 const LAST = "session";

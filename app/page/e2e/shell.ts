@@ -30,11 +30,11 @@ function policy(): string {
  * browser, so it can use nothing from here. What goes wrong in the page is kept for the test to read.
  */
 function inPage() {
-  // A window opens before its content is there once it has waited 0.7 s, or 0.4 s for the settings. How far a busy machine is by
+  // A window opens before its content is there once it has waited 0.7 s. How far a busy machine is by
   // then says nothing, so that wait has no end here: a window opens because its content is in it, or not at all.
   const { setTimeout } = window;
   window.setTimeout = ((then: () => void, after?: number, ...all: []) =>
-    "opened" in window || (after !== 700 && after !== 400) ? setTimeout(then, after, ...all) : 0) as typeof setTimeout;
+    "opened" in window || after !== 700 ? setTimeout(then, after, ...all) : 0) as typeof setTimeout;
   const calls = new Map<number, (it: unknown) => void>();
   let last = 0;
   const problems: string[] = [];

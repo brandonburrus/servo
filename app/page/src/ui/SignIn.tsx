@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { type Looks, rootOf } from "../model/look";
 import { useStore } from "../model/store";
-import { useLight } from "./App";
+import { useLight } from "./light";
 
 /** What a browser shows that Servo doesn't know. `enter` answers why the code did not let it in. */
 export function SignIn({ looks, first, enter }: { looks: Looks; first: string | null; enter: (code: string) => Promise<string | null> }) {

@@ -237,3 +237,26 @@ export function heldAs(next: Lists, shown: Lists): Lists {
     })),
   };
 }
+
+/**
+ * What the owner set up in the app: the workspaces that they opened here, and the sessions that were
+ * started or continued here.
+ */
+export interface Own {
+  roots: string[];
+  sessions: string[];
+  /** The projects whose sessions are folded away, and `PROJECTS` when all projects are. */
+  closed: string[];
+  /** How the sidebar is grouped, ordered, and filtered. */
+  view?: Partial<View>;
+  /** The folder that the last new project went into. */
+  projects?: string;
+}
+
+export const ownLists = (own: Own, row: Servo.SessionRow, showsTerminal: boolean) =>
+  own.roots.includes(rootOf(row)) &&
+  (showsTerminal || own.sessions.includes(row.id) || row.source === "automation");
+
+/** The workspaces, with what Servo knows of them. */
+export const ownSpaces = (own: Pick<Own, "roots">, known: Servo.Workspace[]): Servo.Workspace[] =>
+  own.roots.map((root) => known.find((it) => it.root === root) ?? { name: nameOf(root), root });

@@ -1,10 +1,11 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Host } from "../model/host";
 import { type Looks, rootOf } from "../model/look";
-import { type Known, type PanelHost, type QuickRow, type Refusal, type Shows, type Target, type Told, WAITS, drawnKey } from "../model/quick";
+import { type Known, type PanelHost, type QuickRow, type Refusal, type Shows, type Target, type Told, WAITS } from "../model/quick";
+import { drawnKey } from "../model/shortcut";
 import { useStore } from "../model/store";
 import { ago, opener, sentence } from "../model/words";
-import { useLight } from "./App";
+import { useLight } from "./light";
 import { afterPaint } from "./drawn";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { AskForKey } from "./KeyRecorder";

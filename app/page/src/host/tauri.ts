@@ -4,7 +4,8 @@ import type { Given } from "../model/attach";
 import type { Chromium, Told } from "../model/browser/views";
 import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
-import type { KeyRefusal, PanelHost, Shows } from "../model/quick";
+import type { PanelHost, Shows } from "../model/quick";
+import type { KeyRefusal } from "../model/shortcut";
 import { Problem, within } from "../model/server";
 import type { Heard, Pty, Shells } from "../model/terminals";
 

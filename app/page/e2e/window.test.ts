@@ -18,7 +18,16 @@ test("a window opens with what is in it", () =>
     await app.again();
     const again = await opened(app);
     for (const part of ["The title", "Hello."]) expect(again).toContain(part);
-    expect(await opened(await app.settings())).toMatch(/General[^]*Models/);
+    // The settings don't wait for Servo, nor read what only the main window draws.
+    const settings = await app.settings();
+    const first = await opened(settings);
+    expect(first).toMatch(/General[^]*Models/);
+    expect(first).not.toContain("When Servo opens");
+    await settings.box(".lb", "When Servo opens");
+    const scripts = await settings.page.run(() =>
+      (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).filter((it) => it.name.endsWith(".js")).reduce((sum, it) => sum + it.decodedBodySize, 0));
+    expect(scripts).toBeGreaterThan(0);
+    expect(scripts).toBeLessThan(800_000);
   }));
 
 for (const panel of [false, true]) {
