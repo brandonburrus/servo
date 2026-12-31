@@ -37,7 +37,7 @@ const USAGE: &str = "usage: workflow list
 
 const STEP_USAGE: &str = "usage: workflow finish <name>=<value>...";
 
-const GUIDE: &str = include_str!("guide.md");
+pub(crate) const GUIDE: &str = include_str!("guide.md");
 
 fn help() -> String {
     format!(

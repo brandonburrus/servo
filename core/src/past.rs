@@ -1,7 +1,7 @@
 //! The sessions of a project in short, for a plugin that learns from them.
 //!
 //! It reads the logs and changes nothing. What commands, servers, and pages returned is not in
-//! the short form, nor what an agent answered or the model thought. See
+//! the short form, nor what an agent answered or the model thought. What an agent was told is. See
 //! `spec/tech/reflection.md`.
 
 use std::collections::HashMap;
@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use brush_parser::{Token, TokenizerOptions, uncached_tokenize_str};
 use servo_agent_sdk::{
     ApprovalBy, AssistantBlock, CallId, ContentPart, Error, EventPayload, ExecOutcome, Logged,
-    ModelRef, PastCommand, PastPart, PastSession, PastSessions, PastText, PastWhat, PastWords,
-    PermissionDecision, PermissionId, Result, SessionId, visit_committed,
+    ModelRef, PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat,
+    PastWords, PermissionDecision, PermissionId, Result, SessionId, visit_committed,
 };
 
 use crate::keyed;
@@ -93,8 +93,9 @@ fn read(
         read: PastText::default(),
         running: HashMap::new(),
         asked: HashMap::new(),
+        agents: HashMap::new(),
     };
-    let read = visit_committed(&path, |_, line| {
+    let visited = visit_committed(&path, |_, line| {
         if let Logged::Known(event) = Logged::parse_line(line)? {
             let seq = event.seq().unwrap_or(reader.read.until);
             reader.read.until = seq;
@@ -102,8 +103,35 @@ fn read(
         }
         Ok::<_, serde_json::Error>(())
     });
-    read.map_err(|error| StoreError::of_log(&path, error, |damage| damage.to_string()))?;
-    Ok(reader.read)
+    visited.map_err(|error| StoreError::of_log(&path, error, |damage| damage.to_string()))?;
+    let Reader {
+        mut read, agents, ..
+    } = reader;
+    for (at, child) in agents.into_values() {
+        if let (Some(child), Some(part)) = (child, read.parts.get_mut(at))
+            && let PastWhat::Agent(task) = &mut part.what
+        {
+            task.requests = requests(store, &child);
+        }
+    }
+    Ok(read)
+}
+
+/// How many requests the session `id` made. 0 when its log is gone.
+fn requests(store: &SessionStore, id: &SessionId) -> u64 {
+    let Ok(folder) = store.dir(id) else {
+        return 0;
+    };
+    let mut count = 0;
+    let _ = visit_committed(&folder.join(EVENTS_FILE), |_, line| {
+        if let Logged::Known(event) = Logged::parse_line(line)?
+            && matches!(event.payload, EventPayload::ModelResponse { .. })
+        {
+            count += 1;
+        }
+        Ok::<_, serde_json::Error>(())
+    });
+    count
 }
 
 struct Reader<'a> {
@@ -113,6 +141,8 @@ struct Reader<'a> {
     running: HashMap<CallId, String>,
     /// The lines that wait for a yes or a no.
     asked: HashMap<PermissionId, String>,
+    /// The part of the last task of each agent, and its session once that is known.
+    agents: HashMap<String, (usize, Option<SessionId>)>,
 }
 
 impl Reader<'_> {
@@ -174,6 +204,22 @@ impl Reader<'_> {
                     return;
                 };
                 PastWhat::Command(command.with_by_owner(true))
+            }
+            // A step of a workflow was told by the workflow.
+            EventPayload::AgentQueued { id, spec, .. } if spec.step.is_none() => {
+                self.agents.insert(id, (self.read.parts.len(), None));
+                let definition = spec.definition.map(|definition| definition.name);
+                let task = PastTask::new(self.redactions.sanitize(&spec.task));
+                PastWhat::Agent(
+                    task.with_definition(definition)
+                        .with_read_only(spec.read_only),
+                )
+            }
+            EventPayload::AgentEnded { id, child_id, .. } => {
+                if let Some((_, child)) = self.agents.get_mut(&id) {
+                    *child = child_id;
+                }
+                return;
             }
             // One of an agent is about its work and not about this session's.
             EventPayload::PermissionRequested {

@@ -39,6 +39,7 @@ fn agents(world: &World) -> String {
 
 fn maker(world: &World, screen: &Screen) -> Maker {
     Maker {
+        root: world.reflection.root.clone(),
         project: world.reflection.project(),
         config: Some(screen.set.clone()),
         session: world.handle(),

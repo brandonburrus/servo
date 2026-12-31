@@ -39,6 +39,7 @@ use crate::spend::SpendCap;
 use crate::spending::SpendingSource;
 use crate::status::StatusContribution;
 use crate::warning::Warning;
+use crate::workflow_sources::{WorkflowSources, WorkflowSourcesHandle};
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -157,6 +158,7 @@ pub struct HostContext {
     github: Option<GitHubHandle>,
     memories: Option<MemoryHandle>,
     context_sources: Option<ContextSourcesHandle>,
+    workflow_sources: Option<WorkflowSourcesHandle>,
     extensions: Extensions,
 }
 
@@ -344,6 +346,14 @@ impl HostContext {
         self
     }
 
+    /// Give the plugins the project's workflows, for one that suggests one.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_workflow_sources(mut self, sources: WorkflowSourcesHandle) -> Self {
+        self.workflow_sources = Some(sources);
+        self
+    }
+
     /// The host build description.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -442,6 +452,14 @@ impl HostContext {
     #[must_use]
     pub fn context_sources(&self) -> ContextSourcesHandle {
         self.context_sources.clone().unwrap_or_default()
+    }
+
+    /// Where the project's workflows are found.
+    ///
+    /// Empty when no enabled plugin runs them or the set is still registering.
+    #[must_use]
+    pub fn workflow_sources(&self) -> WorkflowSourcesHandle {
+        self.workflow_sources.clone().unwrap_or_default()
     }
 
     /// Approvals recorded for the current project content.
@@ -1094,6 +1112,18 @@ impl Registry {
         ));
     }
 
+    /// Let other plugins find the project's workflows and check the text of one.
+    ///
+    /// They reach it through [`HostContext::workflow_sources`]. The first one that a plugin
+    /// registered is used.
+    pub fn workflow_sources(&mut self, sources: Arc<dyn WorkflowSources>) {
+        self.contributions.workflow_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            sources,
+        ));
+    }
+
     /// Install a source of what changed in the session's files.
     ///
     /// Each [`ChangeView`](crate::ChangeView) is given by the first source that has it.
@@ -1177,6 +1207,7 @@ pub struct Contributions {
     github_readers: Vec<Registered<dyn GitHubReader>>,
     memory_stores: Vec<Registered<dyn MemoryStore>>,
     context_sources: Vec<Registered<dyn ContextSources>>,
+    workflow_sources: Vec<Registered<dyn WorkflowSources>>,
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
@@ -1215,6 +1246,7 @@ impl Contributions {
             github_readers,
             memory_stores,
             context_sources,
+            workflow_sources,
             change_sources,
             spending_sources,
             external_commands,
@@ -1248,6 +1280,7 @@ impl Contributions {
         self.github_readers.extend(github_readers);
         self.memory_stores.extend(memory_stores);
         self.context_sources.extend(context_sources);
+        self.workflow_sources.extend(workflow_sources);
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
@@ -1386,6 +1419,12 @@ impl Contributions {
     #[must_use]
     pub fn context_sources(&self) -> Option<Arc<dyn ContextSources>> {
         self.context_sources.first().map(Registered::item_arc)
+    }
+
+    /// What knows the project's workflows: the first that a plugin registered.
+    #[must_use]
+    pub fn workflow_sources(&self) -> Option<Arc<dyn WorkflowSources>> {
+        self.workflow_sources.first().map(Registered::item_arc)
     }
 
     /// Every source of what changed in the files, in the order the plugins registered

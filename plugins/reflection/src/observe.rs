@@ -5,8 +5,9 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_sdk::{KeptMemory, Memories, PastWhat, SessionMemory};
+use servo_agent_sdk::{KeptMemory, KnownWorkflow, Memories, PastWhat, SessionMemory};
 
+use crate::by_hand::{self, Noted};
 use crate::text::{self, Text};
 use crate::weaken::masked;
 
@@ -61,7 +62,8 @@ pub(crate) const INSTRUCTIONS: &str = "You read one session of a coding agent ag
      \"costly\": {\"n\": 12, \"text\": \"...\"} or null}], \"used\": [{\"name\": \"its-name\", \
      \"n\": 12, \"text\": \"...\" or null}]}. `quotes` is empty for `commands`.";
 
-pub(crate) fn schema() -> Value {
+/// The schema of the answer, with room for plans when they are looked for.
+pub(crate) fn schema(plans: bool) -> Value {
     let number = json!({ "type": ["integer", "null"] });
     let name = json!({ "type": ["string", "null"] });
     let quote = json!({
@@ -70,7 +72,7 @@ pub(crate) fn schema() -> Value {
         "required": ["n", "text"],
         "properties": { "n": { "type": "integer" }, "text": { "type": "string" } }
     });
-    json!({
+    let mut schema = json!({
         "type": "object",
         "additionalProperties": false,
         "required": ["lessons", "used"],
@@ -93,11 +95,22 @@ pub(crate) fn schema() -> Value {
                 "costly": { "anyOf": [quote, { "type": "null" }] }
             }
         } } }
-    })
+    });
+    if plans {
+        schema["properties"]["by_hand"] = by_hand::seen_schema();
+        schema["required"] = json!(["lessons", "used", "by_hand"]);
+    }
+    schema
 }
 
-/// What the call reads.
-pub(crate) fn input(text: &Text, memories: &Memories, start: &[SessionMemory]) -> String {
+/// What the call reads, with the plans that came up once and the workflows that there are when
+/// those are looked for.
+pub(crate) fn input(
+    text: &Text,
+    memories: &Memories,
+    start: &[SessionMemory],
+    plans: Option<(&[Noted], &[KnownWorkflow])>,
+) -> String {
     let notes: Vec<Value> = worth_naming(text, memories, start)
         .into_iter()
         .map(|(note, started)| {
@@ -114,13 +127,21 @@ pub(crate) fn input(text: &Text, memories: &Memories, start: &[SessionMemory]) -
             json!({ "name": change.name, "says": says, "waits_for_the_user": true })
         }))
         .collect();
-    json!({
+    let mut input = json!({
         "memories": notes,
         "declined": crate::declined(memories),
         "parts_left_out": text.left_out,
         "session": text.json(),
-    })
-    .to_string()
+    });
+    if let Some((noted, workflows)) = plans {
+        let noted = noted.iter();
+        let noted = noted.map(|one| json!({ "id": one.id, "what": one.what }));
+        input["seen_before"] = noted.collect();
+        let known = workflows.iter();
+        let known = known.map(|one| json!({ "name": one.name, "description": one.description }));
+        input["workflows"] = known.collect();
+    }
+    input.to_string()
 }
 
 /// How `note` was at the start of the session.
