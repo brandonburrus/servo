@@ -190,3 +190,44 @@ async fn a_host_is_known_by_its_login() {
         "{asked}"
     );
 }
+
+#[tokio::test]
+async fn gh_is_never_taken_from_where_commands_write() {
+    const RAN: &str = "SERVO_TEST_GH_RAN";
+    let repository = Repository {
+        host: "github.com".to_owned(),
+        owner: "acme".to_owned(),
+        name: "api".to_owned(),
+    };
+    if let Some(ran) = std::env::var_os(RAN) {
+        let project = Path::new(&ran).parent().expect("a folder").join("project");
+        // Whether this computer has a gh of its own is not asked here.
+        let gh = Gh { program: None };
+        let limit = Duration::from_secs(5);
+        let _ = gh.get(&project, &repository, "pulls", limit).await;
+        return;
+    }
+    let temp = tempfile::tempdir().expect("temp");
+    let (bin, ran) = (temp.path().join("project/bin"), temp.path().join("ran"));
+    std::fs::create_dir_all(&bin).expect("bin");
+    let script = format!("#!/bin/sh\n: > '{}'\n", ran.display());
+    std::fs::write(bin.join("gh"), script).expect("script");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(bin.join("gh"), mode).expect("mode");
+    // A process of its own, since a test cannot change the `PATH` of this one.
+    let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+        .args([
+            "--exact",
+            "gh::tests::gh_is_never_taken_from_where_commands_write",
+        ])
+        .env(RAN, &ran)
+        .env("PATH", &bin)
+        .output()
+        .expect("runs");
+    let said = String::from_utf8_lossy(&again.stdout);
+    assert!(!ran.exists(), "that gh ran: {said}");
+    assert!(
+        again.status.success() && said.contains("1 passed"),
+        "{said}"
+    );
+}
