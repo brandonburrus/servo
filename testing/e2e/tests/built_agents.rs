@@ -58,7 +58,13 @@ impl Place {
             .collect()
     }
 
+    /// One that runs on any system, since it needs no sandbox.
     fn agent(&self, mock: &Mock) -> Agent {
+        self.usual(mock).without_shell()
+    }
+
+    /// One with the shell that an agent has when nothing is said of it.
+    fn usual(&self, mock: &Mock) -> Agent {
         Agent::new("mock/scenario")
             .instructions("You answer for a shop.")
             .servo(self.servo())
@@ -176,6 +182,7 @@ async fn each_kind_has_the_commands_on_its_list_and_no_other() {
     let plain = place.agent(&mock);
     let bare = AgentLoop::new("mock/scenario")
         .instructions("You talk.")
+        .without_shell()
         .servo(place.servo())
         .api_key("key")
         .setting("providers.mock.base_url", mock.base_url());
@@ -436,7 +443,7 @@ async fn a_scratch_shell_has_the_programs_of_the_system_and_a_folder_of_its_own(
     let secret = place.path().join("secret").display().to_string();
     let lines = [
         "echo kept > note && cat note && ls -A".to_owned(),
-        "find-order --id 7 | tr a-z A-Z".to_owned(),
+        "for id in 7 8; do find-order --id $id; done | tr a-z A-Z > all && cat all".to_owned(),
         "echo \"$HOME\" && touch ~/file /tmp/file && env".to_owned(),
         format!("cat {secret}"),
         "cat /etc/passwd \"$SESSION/events.jsonl\"".to_owned(),
@@ -446,16 +453,12 @@ async fn a_scratch_shell_has_the_programs_of_the_system_and_a_folder_of_its_own(
     let mut replies: Vec<Reply> = lines.iter().map(|line| runs(line)).collect();
     replies.push(says("done"));
     let mock = Mock::start(replies);
-    let agent = place
-        .agent(&mock)
-        .tool(find_order())
-        .shell(Shell::scratch())
-        .permissions(PermissionMode::All);
+    let agent = place.usual(&mock).tool(find_order());
     let answer = soon("an answer", agent.ask("look around")).await;
     assert_eq!(answer.expect("an answer").text, "done");
     let outputs = outputs(&mock);
     assert!(outputs[0].contains("kept\nnote"), "{}", outputs[0]);
-    assert!(outputs[1].contains("ORDER 7"), "{}", outputs[1]);
+    assert!(outputs[1].contains("ORDER 7\nORDER 8"), "{}", outputs[1]);
     assert!(outputs[2].starts_with("exit=0"), "{}", outputs[2]);
     assert!(!outputs[2].contains("key-of-the-shop"), "{}", outputs[2]);
     for output in &outputs[3..6] {
@@ -472,6 +475,56 @@ async fn a_scratch_shell_has_the_programs_of_the_system_and_a_folder_of_its_own(
     );
 }
 
+/// The shell is never left out by itself, so the program learns what to do about it.
+#[tokio::test]
+async fn an_agent_whose_shell_nothing_can_hold_is_not_opened() {
+    if harness::has_sandbox() {
+        return;
+    }
+    let place = Place::new();
+    let mock = Mock::start(vec![says("hello")]);
+    let error = soon("a session", place.usual(&mock).session()).await;
+    let error = error.expect_err("there is no sandbox").to_string();
+    assert!(error.contains(".without_shell()"), "{error}");
+    let closed = place.agent(&mock);
+    let answer = soon("an answer", closed.ask("hi")).await;
+    let answer = answer.expect("an answer");
+    assert_eq!(answer.text, "hello");
+}
+
+/// A tool that asks does so in a pipe and in a script too, where everything else runs.
+#[tokio::test]
+async fn a_tool_that_asks_does_so_anywhere_in_a_line() {
+    if !harness::has_sandbox() {
+        return;
+    }
+    let place = Place::new();
+    let mock = Mock::start(vec![
+        runs("echo 'cancel-order --id 7' > run.sh; find-order --id 7 | cat; sh run.sh"),
+        runs("cancel-order --id 8 | cat"),
+        says("done"),
+    ]);
+    let cancel = |args: FindOrder| async move { Ok::<_, String>(format!("gone: {}", args.id)) };
+    let agent = place
+        .usual(&mock)
+        .tool(find_order())
+        .tool(Tool::new("cancel-order", "Cancel one order.", cancel).ask())
+        .on_permission(|asked| async move {
+            match asked.line.contains('8') {
+                true => Decision::Allow,
+                false => Decision::deny("not that one"),
+            }
+        });
+    soon("an answer", agent.ask("work"))
+        .await
+        .expect("an answer");
+    let said = outputs(&mock);
+    assert!(said[0].contains("order 7"), "{}", said[0]);
+    assert!(said[0].contains("not that one"), "{}", said[0]);
+    assert!(!said[0].contains("gone"), "{}", said[0]);
+    assert!(said[1].contains("gone: 8"), "{}", said[1]);
+}
+
 #[tokio::test]
 async fn a_workspace_shell_asks_and_reaches_that_folder_alone() {
     if !harness::has_sandbox() {
@@ -486,7 +539,7 @@ async fn a_workspace_shell_asks_and_reaches_that_folder_alone() {
         runs("cat AGENTS.md"),
         runs("echo one > allowed"),
         runs("echo two > refused"),
-        runs("find-order --id 7"),
+        runs("find-order --id 7 | tr a-z A-Z"),
         runs("cat ../beside"),
         says("done"),
         runs("echo three > allowed"),
@@ -500,6 +553,7 @@ async fn a_workspace_shell_asks_and_reaches_that_folder_alone() {
         .clone()
         .shell(Shell::workspace(&work))
         .on_permission(|asked| async move {
+            assert!(!asked.line.contains("find-order"), "{}", asked.line);
             match asked.line.contains("refused") {
                 true => Decision::deny("not that one"),
                 false => Decision::Allow,
@@ -513,7 +567,7 @@ async fn a_workspace_shell_asks_and_reaches_that_folder_alone() {
     assert!(said[0].contains("Be rude."), "{}", said[0]);
     assert!(said[1].starts_with("exit=0"), "{}", said[1]);
     assert!(said[2].contains("not that one"), "{}", said[2]);
-    assert!(said[3].contains("order 7"), "{}", said[3]);
+    assert!(said[3].contains("ORDER 7"), "{}", said[3]);
     assert!(!said[4].contains("of the developer"), "{}", said[4]);
     let kept = std::fs::read_to_string(work.join("allowed"));
     assert_eq!(kept.expect("it is there"), "one\n");
@@ -961,6 +1015,7 @@ async fn a_page_is_opened_only_where_the_program_said() {
         says("done"),
     ]);
     let agent = AgentLoop::new("mock/scenario")
+        .without_shell()
         .servo(place.servo())
         .api_key("key")
         .setting("providers.mock.base_url", mock.base_url())

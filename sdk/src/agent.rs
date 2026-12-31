@@ -31,8 +31,9 @@
 //! # }
 //! ```
 //!
-//! With nothing else set, the model can run the commands of its agent and nothing else: there is
-//! no shell, no file, and no network. A [`Shell`] opens as much as you name.
+//! The tools are commands in a real shell, so the model can pipe one into another. Servo's sandbox
+//! holds that shell: with nothing else set it has an empty folder, no other file of anybody's, and
+//! no network. A [`Shell`] opens as much as you name.
 //!
 //! All of this needs a Tokio runtime with its time and I/O drivers on.
 
@@ -147,8 +148,7 @@ macro_rules! agent {
                 self
             }
 
-            /// Give the model a real shell. Without this, `bash` runs the commands of the agent
-            /// and nothing else.
+            /// The shell that the model has. Without this it is [`Shell::scratch`].
             #[must_use]
             pub fn shell(mut self, shell: Shell) -> Self {
                 self.0.shell = Some(shell);
@@ -156,12 +156,26 @@ macro_rules! agent {
                 self
             }
 
-            /// Which lines of the shell run at once. Without this it is
-            /// [`PermissionMode::Manual`], which asks
-            /// [`on_permission`](Self::on_permission) about each line that does more than read.
+            /// Give the model no shell. `bash` then runs one of the commands of the agent at a
+            /// time and nothing else, so there is no pipe and no file.
             ///
-            /// The agent's own commands run in every mode, but for a [`Tool`] that
-            /// [asks](Tool::ask).
+            /// It needs no sandbox, so it also runs where that cannot, such as in most
+            /// containers.
+            #[must_use]
+            pub fn without_shell(mut self) -> Self {
+                self.0.shell = None;
+                self.0.running = Arc::default();
+                self
+            }
+
+            /// Which lines of the shell run at once. Without this it is
+            /// [`PermissionMode::All`] in a sandboxed [`Shell::scratch`], where there is nothing
+            /// to protect, and [`PermissionMode::Manual`] in any other. That one asks
+            /// [`on_permission`](Self::on_permission) about each program that does more than
+            /// read.
+            ///
+            /// The agent's own commands run in every mode, also in a pipe or a script, but for a
+            /// [`Tool`] that [asks](Tool::ask).
             #[must_use]
             pub fn permissions(self, mode: PermissionMode) -> Self {
                 self.setting("permissions.mode", mode.as_str())
@@ -329,7 +343,7 @@ agent! {
     /// An agent that has only what you give it. [`Agent`] is the same with a few commands of
     /// Servo.
     ///
-    /// Without any tool the model can talk and run nothing.
+    /// Without any tool the model has the programs of the system and nothing of yours.
     AgentLoop, is_loop: true
 }
 
@@ -367,7 +381,7 @@ impl Parts {
             built_in: Vec::new(),
             skills: Vec::new(),
             settings: Map::new(),
-            shell: None,
+            shell: Some(Shell::scratch()),
             key: Key::Usual,
             limits: Limits::default(),
             handlers: Handlers::default(),

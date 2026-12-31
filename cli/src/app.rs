@@ -1138,7 +1138,12 @@ impl Prepared {
             None => context,
         };
         let mode = &self.config.sandbox.mode;
-        let first = create_executor(&self.plugins, mode, &context)?;
+        let first = create_executor(&self.plugins, mode, &context);
+        // The program that described the agent has no sandbox.mode to set.
+        let first = first.map_err(|fail| match &self.overrides.agent {
+            Some(_) => fail.hinting(crate::described::shell::WITHOUT_SANDBOX),
+            None => fail,
+        })?;
         let (Some(in_force), Some(registered)) = (held.in_force, self.plugins.executor(mode))
         else {
             return Ok(Arc::new(Offline::new(first, held.offline)));

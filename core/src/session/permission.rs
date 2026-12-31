@@ -278,11 +278,12 @@ impl Gate {
 
     async fn examined(
         &self,
-        around: Surroundings,
+        mut around: Surroundings,
         cancel: &CancellationToken,
         may_model_only: bool,
         look: impl FnOnce(&Policy, &Surroundings) -> Examined + Send + 'static,
     ) -> Option<Examined> {
+        around.offered = self.reach != Reach::Any;
         let policy = self.permissions.policy();
         let may_run_unread = !policy.in_use() && !may_model_only;
         let read_only = policy.allowance(AllowedBy::ReadOnly);

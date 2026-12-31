@@ -19,9 +19,22 @@ fn an_agent_has_a_little_and_a_loop_has_nothing() {
         (plain.model.as_str(), plain.instructions.as_str()),
         ("mock/one", "You help.")
     );
-    assert_eq!(plain.commands, [READ]);
+    // A shell has programs to read a file with.
+    let is_scratch = |agent: &DescribedAgent| {
+        let shell = agent.shell.as_ref().expect("a shell");
+        shell.workspace.is_none()
+            && !shell.unsandboxed
+            && !agent.settings.contains_key("permissions.mode")
+    };
+    assert_eq!(plain.commands, [""; 0]);
+    assert!(is_scratch(&plain));
+    let closed = told(&agent().without_shell());
+    assert_eq!(closed.commands, [READ]);
+    assert!(closed.shell.is_none());
     let bare = AgentLoop::new("mock/one").api_key("secret");
-    assert_eq!(bare.0.described().expect("described").commands, [""; 0]);
+    assert!(is_scratch(&bare.0.described().expect("described")));
+    let bare = bare.without_shell().0.described().expect("described");
+    assert_eq!(bare.commands, [""; 0]);
 
     let full = agent()
         .skills("/skills")
@@ -29,7 +42,6 @@ fn an_agent_has_a_little_and_a_loop_has_nothing() {
         .shell(Shell::scratch())
         .permissions(PermissionMode::All);
     let full = told(&full);
-    // A shell has programs to read a file with.
     assert_eq!(full.commands, [SKILL, ASK_USER]);
     assert_eq!(full.skills, [PathBuf::from("/skills")]);
     assert_eq!(full.settings["permissions.mode"], json!("all"));
@@ -38,7 +50,7 @@ fn an_agent_has_a_little_and_a_loop_has_nothing() {
 
 #[test]
 fn each_built_in_is_described() {
-    let lone = AgentLoop::new("mock/one").api_key("secret");
+    let lone = AgentLoop::new("mock/one").api_key("secret").without_shell();
     let bare = lone.clone();
     let limits = Limits::new().requests(3);
     let full = lone

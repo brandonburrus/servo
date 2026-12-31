@@ -1,6 +1,6 @@
 ---
 title: Agents in Code
-description: "Build an agent into your own Rust program, with your instructions, your functions as its commands, and as much of a shell as you decide."
+description: "Build an agent into your own Rust program, with your instructions, your functions as commands in its shell, and as much of your computer as you decide."
 order: 47
 ---
 
@@ -91,9 +91,15 @@ let hours = Tool::new(
 let agent = agent.tool(hours);
 ```
 
-The model now runs `opening-hours --day monday`. It reads text as you return it, and any
-other value as JSON. It reads the text of an error too, so put nothing in there that the
-user may not see.
+The model now runs `opening-hours --day monday`. It is a command like any other in the
+model's shell, so it also works in a pipe, a loop, or a script:
+
+```sh
+for day in saturday sunday; do opening-hours --day $day; done | grep -v closed
+```
+
+The model reads text as you return it, and any other value as JSON. It reads the text of an
+error too, so put nothing in there that the user may not see.
 
 For several commands on one subject, use `Tool::group("orders", "Look up and change
 orders.")` and add each with `.subtool(...)`. The model then writes `orders cancel --id
@@ -166,23 +172,28 @@ let agent = agent
 
 ## Decide what else it can reach
 
-With nothing set, the model can run your tools and a few commands of Servo that you turn
-on. It has no shell, no files, and no network. A pipe or any other program is refused.
-
-If the agent needs to run programs, open a shell:
+The model has a real shell, which [Servo's sandbox](/docs/use/sandbox/) holds. With nothing
+set, that shell has the programs of the system, your tools, and an empty folder. Name more
+if the agent needs it, or turn the shell off:
 
 | You write | The model can run | It reaches |
 |---|---|---|
-| Nothing | Only the agent's commands | No files, no network |
-| `.shell(Shell::scratch())` | The programs of the system | An empty folder that is deleted with the session |
-| `.shell(Shell::workspace("./data"))` | The programs of the system | That folder. Add `.read_only()` to keep it from writing there |
+| Nothing, or `.shell(Shell::scratch())` | Your tools and the programs of the system | An empty folder that is deleted with the session |
+| `.shell(Shell::workspace("./data"))` | The same | That folder too. Add `.read_only()` to keep it from writing there |
+| `.without_shell()` | Only your tools, one call at a time | No files |
 
-`.allow_hosts(["example.com"])` on a shell opens the network to those hosts.
+None of them has a network. `.allow_hosts(["example.com"])` on a shell opens it to those
+hosts. Your tools run in your program, so they reach whatever it does.
 
-- A shell needs [Servo's sandbox](/docs/use/sandbox/). On Linux that is bubblewrap. Where it
-  cannot run, the session does not open.
-- A command in the shell that does more than read goes to `on_permission`. To let them all
-  run, use `.permissions(PermissionMode::All)`.
+- On Linux the sandbox is bubblewrap, which most containers do not allow. Where it cannot run,
+  the session does not open, and the error says why. Use `.without_shell()` there.
+- In the empty folder every program runs without a question. In a workspace, one that does
+  more than read goes to `on_permission`. To let them all run, use
+  `.permissions(PermissionMode::All)`.
+- Your tools never need a yes, unless you add `.ask()`. Then each call asks, also one in a pipe
+  or a script.
+- If strangers write to your agent, they can have it run any program of the system in that
+  empty folder. If it only needs your tools, turn the shell off.
 - Git has no history to show in a workspace that is a linked worktree, since that is stored
   outside the folder.
 - A tool cannot have the name of a word that the shell answers itself, such as `test` or `time`.
@@ -197,7 +208,7 @@ Each of these is off until you add it with `.with(...)`:
 |---|---|
 | `Memory::for_user(id)` | Notes that last from one session of this user to the next. `Memory::shared()` has one set for everybody, which any user can write to |
 | `Subagents::new().define(...)` | Agents that you define, which it can hand tasks to |
-| `Jobs::new()` | Programs that keep running while it goes on. It needs a shell |
+| `Jobs::new()` | Programs that keep running while it goes on. Not without a shell |
 | `Web::new()` | `fetch` for public web pages, and `search` once you name a service |
 | `Mcp::http(name, url)`, `Mcp::program(name, command, args)` | The tools of an MCP server |
 | `ContextFiles::new()` | The `AGENTS.md` of the workspace |
@@ -227,7 +238,7 @@ let for_customer = agent.clone().with(Memory::for_user(customer_id));
 
 `Agent` also takes `.skills("./skills")` for [skills](/docs/customize/skills/), and
 `.on_question(...)`, which lets the model ask the user something. `AgentLoop` is the same type
-without these two: the model has only what you add.
+without these two: beside its shell, the model has only what you add.
 
 ## Get an answer your code can use
 
@@ -297,8 +308,10 @@ address of a provider of your own, go in with `.setting("providers.local.base_ur
   to be the same up to the last number, such as 0.34.0 and 0.34.2.
 - `the agent has no key for ...`: set the variable that the message names, or use `.api_key(key)`.
 - `the run was stopped: ...`: a limit ended the run. The rest of the message says which.
-- The model keeps trying pipes or programs: say in the instructions which commands it has, or
-  give it a shell.
+- `the linux sandbox executor is unavailable: ...`: install bubblewrap as the message says, or
+  use `.without_shell()`.
+- The model keeps trying pipes or programs without a shell: say in the instructions which
+  commands it has.
 
 ## License
 
@@ -313,7 +326,8 @@ The `servo` program is under the
 - Your functions are its commands. They run in your program, so check in them what the
   user may do.
 - The user comes from `session_with(...)`, never from an argument.
-- Without a `Shell`, the model runs only the agent's own commands.
+- Your functions are commands in a sandboxed shell with an empty folder. `Shell::workspace`
+  opens a folder of yours, and `without_shell` leaves only your functions.
 - 50 requests for each message is the default limit.
 
 ## Next

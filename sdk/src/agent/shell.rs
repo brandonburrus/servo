@@ -10,9 +10,10 @@ use crate::protocol::rpc::DescribedShell;
 /// Servo's sandbox holds it to the folder that you name here and one for temporary files. A
 /// session cannot be opened on a system where that sandbox does not run.
 ///
-/// The model needs a yes for a line that is more than one of the agent's own commands and does
-/// more than read. Give the agent an [`on_permission`](super::Agent::on_permission) handler, or
-/// let everything run with [`permissions`](super::Agent::permissions).
+/// Everything runs in a [`scratch`](Self::scratch) shell. In any other the model needs a yes for a
+/// program that does more than read: give the agent an
+/// [`on_permission`](super::Agent::on_permission) handler, or let everything run with
+/// [`permissions`](super::Agent::permissions).
 #[derive(Clone, Debug)]
 pub struct Shell {
     /// The folder as it was named, which has to be there once a session is opened.

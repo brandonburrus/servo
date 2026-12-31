@@ -35,6 +35,10 @@ fn sandbox() -> Option<&'static str> {
     }
 }
 
+/// What a program can do whose agent has a shell that no sandbox can hold.
+pub(crate) const WITHOUT_SANDBOX: &str = "make the sandbox run, or build the agent with .without_shell(). If something else holds this \
+     program, give the agent a shell that is .unsandboxed()";
+
 /// Whether `shell` can be opened.
 pub(super) fn check(shell: &DescribedShell) -> Result<(), Fail> {
     if let Some(folder) = &shell.workspace
@@ -57,8 +61,7 @@ pub(super) fn check(shell: &DescribedShell) -> Result<(), Fail> {
         Some(_) => Ok(()),
         None => Err(Fail::new(
             "this system has no sandbox for the shell of the agent",
-            "give the agent no shell, or open one without a sandbox if something else holds \
-             this program",
+            WITHOUT_SANDBOX,
         )),
     }
 }

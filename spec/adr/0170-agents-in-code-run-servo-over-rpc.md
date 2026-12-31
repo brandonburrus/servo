@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-30
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0177](0177-an-agent-in-code-has-a-shell.md)
 **Builds on**: [ADR-0001](0001-single-bash-tool-progressive-disclosure.md) · [ADR-0010](0010-publishable-crates.md) · [ADR-0082](0082-native-mac-app-over-servo-rpc.md)
 
 ## Context

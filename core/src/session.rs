@@ -5829,6 +5829,7 @@ impl Session {
         let mut writable = posture.writable_paths;
         writable.extend(settings.temp_dir.clone());
         Surroundings {
+            offered: false,
             checkout: permission::checkout_of(&dir, &settings.workspace_root),
             workspace: permission::checkout_of(&settings.workspace_root, &settings.workspace_root),
             owners: self.permissions.checkout().map(Path::to_path_buf),

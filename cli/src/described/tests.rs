@@ -110,6 +110,26 @@ fn a_setting_of_the_program_changes_nothing_that_holds_the_agent() {
     assert_eq!(setting(&agent, "permissions.mode"), Some(json!("all")));
 }
 
+/// Where a sandbox holds the shell to a folder of the session, there is nothing to ask about.
+#[test]
+fn only_a_scratch_shell_runs_everything_at_once() {
+    let mode = |shell: Option<DescribedShell>| {
+        let agent = agent().with_shell(shell);
+        setting(&agent, "permissions.mode").expect("it is set")
+    };
+    let scratch = DescribedShell::new();
+    let workspace = scratch.clone().with_workspace(Some("/work".into()));
+    assert_eq!(mode(Some(scratch)), "all");
+    assert_eq!(mode(Some(workspace)), "manual");
+    assert_eq!(mode(Some(shell())), "manual");
+    assert_eq!(mode(None), "manual");
+    let told = json!({"permissions.mode": "manual"});
+    let agent = agent()
+        .with_shell(Some(DescribedShell::new()))
+        .with_settings(serde_json::from_value(told).expect("an object"));
+    assert_eq!(setting(&agent, "permissions.mode"), Some(json!("manual")));
+}
+
 #[test]
 fn a_key_is_looked_up_where_no_process_has_it() {
     let agent = agent().with_key(Some(SecretKey::new("secret")));
@@ -128,6 +148,10 @@ fn what_cannot_be_built_says_why() {
     let below = |name: &str| DescribedSubagent::new(name, "Reads.", "You read.");
     for (agent, wanted) in [
         (DescribedAgent::new("", ""), "has no model"),
+        (
+            DescribedAgent::new("nobody/some-model", ""),
+            "does not know the provider nobody",
+        ),
         (
             agent().with_commands(vec!["workflow".to_owned()]),
             "cannot have the command workflow",

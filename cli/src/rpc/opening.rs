@@ -366,6 +366,10 @@ impl App {
             }
             Asked::New { cwd, .. } => cwd.clone(),
         };
+        // What the owner set up has no part in the agent of a program.
+        if start.given.agent.is_some() {
+            return Err(refusal(error));
+        }
         match Admin::in_folder(dir, &self.projects).needs_setup().await {
             Ok(true) => Ok(Err(Need::Provider)),
             _ => Err(refusal(error)),

@@ -233,6 +233,47 @@ fn a_name_is_servos_own_command_only_where_nothing_changes_what_it_runs() {
     }
 }
 
+/// The commands of a program's agent need no yes wherever a line has them, and the rest of the
+/// line does as before.
+#[test]
+fn an_offered_command_runs_in_any_line_that_is_certain_to_be_of_it() {
+    let only = std::sync::Arc::new(ModelOnly) as std::sync::Arc<dyn servo_agent_sdk::Command>;
+    let look = |offered, line: &str| {
+        let around = Surroundings {
+            offered,
+            hosted: std::sync::Arc::new([("only".to_owned(), only.clone())].into()),
+            ..around()
+        };
+        let policy = Policy {
+            mode: PermissionMode::Manual,
+            commands: vec![entry("only drop *", PermissionVerdict::Deny)],
+            read_only_commands: true,
+            ..Policy::default()
+        };
+        examine(line, &policy, &around).verdict()
+    };
+    for line in [
+        "only list",
+        "only list | only sort",
+        "only list && only port $X",
+        "for id in 1 2; do only show --id $id; done",
+    ] {
+        assert_eq!(look(true, line), PermissionVerdict::Allow, "{line}");
+        assert_eq!(look(false, line), PermissionVerdict::Ask, "{line}");
+    }
+    for line in [
+        "only list > note",
+        "only list | python3 -c 'x'",
+        "PATH=./x:$PATH only list",
+        // Nothing says that a variable is not one that changes what runs.
+        "X=$(only list); only show --id \"$X\"",
+    ] {
+        assert_eq!(look(true, line), PermissionVerdict::Ask, "{line}");
+    }
+    let dropped = look(true, "only list | only drop all");
+    assert_eq!(dropped, PermissionVerdict::Deny);
+}
+
 /// What a command on a line reads, only as far as the line writes it out.
 #[test]
 fn a_model_only_place_has_the_input_that_the_line_writes_out() {

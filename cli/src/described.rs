@@ -17,7 +17,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::protocol::connection::GivenServer;
 use servo_agent_sdk::protocol::rpc::{
-    DescribedAgent, DescribedSearch, DescribedTool, DescribedWeb,
+    DescribedAgent, DescribedSearch, DescribedShell, DescribedTool, DescribedWeb,
 };
 use servo_agent_sdk::{CommandSpec, GivenAgent, Plugin};
 
@@ -99,14 +99,20 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
         key: key.iter().map(|part| (*part).to_owned()).collect(),
         value,
     };
+    // Whoever answers for the owner is a program, so nothing is let through without it, but for
+    // what a sandbox holds to a folder that nobody else has.
+    let is_scratch = |shell: &DescribedShell| shell.workspace.is_none() && !shell.unsandboxed;
+    let mode = match agent.shell.as_ref().is_some_and(is_scratch) {
+        true => "all",
+        false => "manual",
+    };
     let mut settings = vec![
         set(&["model", "default"], json!(agent.model)),
         // A program starts it and shows nobody a list of sessions.
         set(&["session", "auto_title"], json!(false)),
         set(&["session", "output_instructions"], json!("")),
         set(&["update", "check"], json!(false)),
-        // Whoever answers for the owner is a program, so nothing is let through without it.
-        set(&["permissions", "mode"], json!("manual")),
+        set(&["permissions", "mode"], json!(mode)),
     ];
     if !agent.skills.is_empty() {
         settings.push(set(&[SKILLS, "global_dirs"], json!(agent.skills)));
@@ -182,6 +188,18 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
                 "set {} for the program, or give the agent the key in code",
                 known.key_env.first().unwrap_or(&KEY)
             ),
+        ));
+    }
+    if let Some(name) = provider
+        && Preset::named(name).is_none()
+        && !agent
+            .settings
+            .keys()
+            .any(|key| key.starts_with(&format!("providers.{name}.")))
+    {
+        return Err(Fail::new(
+            format!("Servo does not know the provider {name}"),
+            format!("give the agent the setting providers.{name}.base_url"),
         ));
     }
     for name in &agent.commands {
