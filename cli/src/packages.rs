@@ -22,6 +22,7 @@ use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::packages::PackageProgram;
 
 use crate::args::{AddPackage, Fail};
+use crate::out::unwritten;
 use crate::table::{Gives, printable, printable_json};
 use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{app, plugins, sessions, style, table};
@@ -87,13 +88,6 @@ fn refuse(refusal: &Fail) -> Result<u8, Fail> {
     Ok(1)
 }
 
-fn unwritten(error: io::Error) -> Fail {
-    Fail::new(
-        format!("the output could not be written: {error}"),
-        "redirect stdout to a file or pipe",
-    )
-}
-
 /// Ask a question that only `y` or `yes` agrees to.
 fn agrees(ask: &mut dyn FnMut(&str) -> io::Result<String>, question: &str) -> Result<bool, Fail> {
     let question = style::stdout(format_args!("{question} [y/N] ")).to_string();
@@ -121,7 +115,7 @@ fn asking(command: impl FnOnce(Option<Ask<'_>>) -> Result<u8, Fail>) -> Result<u
 /// `servo plugin add <source> [<name>]`.
 pub(crate) fn add(asked: &AddPackage) -> Result<u8, Fail> {
     let context = Context::load()?;
-    asking(|ask| add_in(&context, asked, ask, &mut io::stdout()))
+    asking(|ask| add_in(&context, asked, ask, &mut crate::out::Out::stdout()))
 }
 
 fn add_in(
@@ -567,7 +561,7 @@ fn names<'a>(
 /// `servo plugin rm <name>`.
 pub(crate) fn rm(name: &str, yes: bool) -> Result<u8, Fail> {
     let context = Context::load()?;
-    asking(|ask| rm_in(&context, name, yes, ask, &mut io::stdout()))
+    asking(|ask| rm_in(&context, name, yes, ask, &mut crate::out::Out::stdout()))
 }
 
 fn rm_in(
@@ -652,7 +646,13 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<Option<u8>, F
         return Ok(None);
     }
     let context = Context::load()?;
-    set_in(&context, name, enabled, json, &mut io::stdout())
+    set_in(
+        &context,
+        name,
+        enabled,
+        json,
+        &mut crate::out::Out::stdout(),
+    )
 }
 
 fn set_in(

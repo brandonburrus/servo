@@ -150,7 +150,7 @@ pub(crate) fn run(
         }
         StorageArgs::Trim(args) => {
             let mut on_terminal = |question: &str| {
-                let mut out = io::stdout().lock();
+                let mut out = crate::out::Out::stdout();
                 write!(out, "{question}")?;
                 out.flush()?;
                 let mut answer = String::new();

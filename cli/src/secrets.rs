@@ -20,6 +20,7 @@ use servo_agent_sdk::{
 };
 
 use crate::args::{Fail, SecretArgs};
+use crate::out::{Out, unwritten as write_error};
 use crate::shim;
 use crate::style;
 use crate::verbs::Verb;
@@ -33,7 +34,7 @@ pub(crate) fn run(args: SecretArgs, verb: &Verb, overrides: &[ConfigOverride]) -
     let (_, plugins) = crate::app::load(verb, &sources)?;
     let store = store_of(&plugins)?;
     let _waits = Waits::say(crate::plugins::statuses(&plugins));
-    let mut stdout = io::stdout().lock();
+    let mut stdout = Out::stdout();
     match args {
         SecretArgs::Ls { json } => ls(store.as_ref(), json, &mut stdout),
         SecretArgs::Set { name } => set(store.as_ref(), &name, read_value, &mut stdout),
@@ -231,13 +232,6 @@ fn rm(store: &dyn SecretStore, name: &str, out: &mut dyn Write) -> Result<u8, Fa
     writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
     out.flush().map_err(write_error)?;
     Ok(0)
-}
-
-fn write_error(error: io::Error) -> Fail {
-    Fail::new(
-        format!("the output could not be written: {error}"),
-        "redirect stdout to a file or pipe",
-    )
 }
 
 /// Read a value from stdin to keep under `name`, unseen on a terminal.
