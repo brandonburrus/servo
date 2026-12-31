@@ -190,6 +190,9 @@ pub struct QuestionLook {
     /// The choice that is selected first, counted from 0.
     #[serde(default, skip_serializing_if = "is_first")]
     pub first: usize,
+    /// What there is to know before answering, under the question's words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<QuestionLine>,
     /// The workflow that the title begins with, as it is written there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
@@ -237,15 +240,8 @@ impl QuestionPage {
     /// Every text on it, for what has to change each of them.
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
         let sections = self.sections.iter_mut().flat_map(|section| {
-            let lines = section.lines.iter_mut().flat_map(|line| match line {
-                QuestionLine::Field { name, value, .. } => [Some(name), Some(value)],
-                QuestionLine::Text { text, .. }
-                | QuestionLine::Note { text }
-                | QuestionLine::Added { text }
-                | QuestionLine::Removed { text } => [Some(text), None],
-                QuestionLine::Unknown => [None, None],
-            });
-            std::iter::once(&mut section.title).chain(lines.flatten())
+            let lines = section.lines.iter_mut().flat_map(QuestionLine::texts_mut);
+            std::iter::once(&mut section.title).chain(lines)
         });
         self.path
             .iter_mut()
@@ -296,6 +292,13 @@ pub enum QuestionLine {
     },
     /// Words of Servo's own about the rest.
     Note { text: String },
+    /// A row like those of widgets.
+    Row {
+        row: crate::protocol::WidgetRow,
+        /// The widget that would show it, when it is a line of one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        widget: Option<String>,
+    },
     /// A line that a change adds.
     Added { text: String },
     /// A line that a change takes away.
@@ -306,6 +309,23 @@ pub enum QuestionLine {
 }
 
 impl QuestionLine {
+    /// Every text in it, for what has to change each of them.
+    pub fn texts_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Self::Field { name, value, .. } => vec![name, value],
+            Self::Text { text, .. }
+            | Self::Note { text }
+            | Self::Added { text }
+            | Self::Removed { text } => vec![text],
+            // The name comes from a folder that Servo has checked.
+            Self::Row { row, .. } => row
+                .iter_mut()
+                .flat_map(crate::protocol::WidgetPiece::texts_mut)
+                .collect(),
+            Self::Unknown => Vec::new(),
+        }
+    }
+
     /// Text exactly as it is.
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
@@ -392,6 +412,13 @@ impl QuestionRequest {
         (self.choices, self.look.about) = choices.into_iter().unzip();
         self.look.first = first.min(self.choices.len().saturating_sub(1));
         self.with_only_choices()
+    }
+
+    /// Say what there is to know before answering, under the question's words.
+    #[must_use]
+    pub fn with_lines(mut self, lines: Vec<QuestionLine>) -> Self {
+        self.look.lines = lines;
+        self
     }
 
     /// Ask about `workflow`, by the name that a person reads, which becomes the title.

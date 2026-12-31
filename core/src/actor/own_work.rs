@@ -10,8 +10,8 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    CallId, ContentPart, Error, OwnTurn, OwnerNews, QuestionReply, QuestionRequest, Result,
-    StayOpen, TurnId, WakeTrigger,
+    CallId, ContentPart, Error, OwnTurn, OwnerNews, QuestionLine, QuestionReply, QuestionRequest,
+    Result, StayOpen, TurnId, WakeTrigger,
 };
 use tokio::sync::mpsc;
 
@@ -160,6 +160,9 @@ impl OwnWork {
         question.title = question.title.map(|title| redaction.redact_text(&title));
         let look = &mut question.look;
         look.warning = look.warning.take().map(|said| redaction.redact_text(&said));
+        for text in look.lines.iter_mut().flat_map(QuestionLine::texts_mut) {
+            *text = redaction.redact_text(text);
+        }
         let _asking = StayOpen::counted(&self.asking);
         // It belongs to no call, and its record has to name one.
         question.look.is_beside = true;

@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
-use servo_agent_sdk::protocol::AssistantBlock;
+use servo_agent_sdk::protocol::connection::PressWidget;
 use servo_agent_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckGlob, CheckPermissions, ClientKind, Complete,
     Data, DeliveryKind, DropQueued, History, Interrupt, Leave, Moved, Open, OutputPart, Phase,
@@ -23,6 +23,7 @@ use servo_agent_sdk::protocol::connection::{
     ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RetryTurn,
     RunShell, SendInput, SendUnsent, Set, SetBudget, Settled, State, SteerInput, Stop, TakeQueued,
 };
+use servo_agent_sdk::protocol::{AssistantBlock, ShownWidget, WidgetAnswer};
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
@@ -1090,6 +1091,15 @@ impl SessionDriver for RemoteSession {
     async fn read_output(&self, seq: u64, offset: u64, limit: Option<usize>) -> Result<OutputPart> {
         self.call(ReadOutput::new(seq, offset).with_limit(limit))
             .await
+    }
+
+    fn widgets(&self) -> Vec<ShownWidget> {
+        let seen = self.seen.borrow();
+        seen.state.widgets.clone().unwrap_or_default()
+    }
+
+    async fn press_widget(&self, widget: &str, id: &str) -> Result<WidgetAnswer> {
+        self.call(PressWidget::new(widget, id)).await
     }
 
     async fn read_blob(&self, blob: &BlobRef) -> Result<Vec<u8>> {

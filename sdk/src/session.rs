@@ -1388,6 +1388,19 @@ pub trait SessionDriver: SessionOps {
         ))
     }
 
+    /// What the owner's widgets show in this session now. Only a handle that a surface draws
+    /// from knows.
+    fn widgets(&self) -> Vec<crate::ShownWidget> {
+        Vec::new()
+    }
+
+    /// Tell `widget` that its button `id` was pressed.
+    async fn press_widget(&self, _widget: &str, _id: &str) -> Result<crate::WidgetAnswer> {
+        Err(crate::Error::Other(
+            "this session handle has no widgets".to_owned(),
+        ))
+    }
+
     /// How the file at index `file` of `set` differs, as it was when the set was made, with
     /// up to `around` unchanged lines before and after each change.
     async fn file_changes(&self, _set: &ChangeSet, _file: usize, _around: u32) -> Result<FileDiff> {

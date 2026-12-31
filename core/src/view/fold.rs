@@ -14,11 +14,11 @@ use servo_agent_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
     EventPayload, ExecOutcome, FinishReason, GrantId, InvocationId, MemoryCounts, ModelNames,
     MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId, PermissionMode, QuestionId,
-    QuestionOutcome, ReapOutcome, ReportedAgent, ReqId, ReviewResult, StoppedBy, ToolCall,
-    ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, agent_answers,
-    display_safe, ended_caption, format_usd, hook_caption, hook_words, is_memory_alone,
-    is_opening_text, is_skill_name, memory_sentence, memory_touches, model_error_hint,
-    outside_words, skill_turns, split_mentions, wake_caption,
+    QuestionLine, QuestionOutcome, ReapOutcome, ReportedAgent, ReqId, ReviewResult, StoppedBy,
+    ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
+    agent_answers, display_safe, ended_caption, format_usd, hook_caption, hook_words,
+    is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
+    model_error_hint, outside_words, skill_turns, split_mentions, wake_caption,
 };
 
 use super::{Entry, output};
@@ -793,6 +793,14 @@ impl Fold {
                 asked.look = look.clone();
                 asked.look.warning = look.warning.as_deref().map(safe);
                 asked.look.about = look.about.iter().map(|about| safe(about)).collect();
+                for text in asked
+                    .look
+                    .lines
+                    .iter_mut()
+                    .flat_map(QuestionLine::texts_mut)
+                {
+                    *text = safe(text);
+                }
                 // As it is written: a surface has to show what would mislead the owner.
                 asked.page = page.as_deref().cloned();
                 asked.agent.clone_from(agent);
