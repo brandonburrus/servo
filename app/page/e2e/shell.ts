@@ -11,8 +11,8 @@ import type { NodeHost } from "../test/world";
 const PAGE = new URL("../dist/", import.meta.url).pathname;
 const SCENES = new URL("../dist-scenes/", import.meta.url).pathname;
 const CONFIG = new URL("../../shell/tauri.conf.json", import.meta.url);
-/** What the shell gives with each script of the page, for the workers. */
-const OF_SCRIPTS = new URL("../../shell/script-policy.txt", import.meta.url);
+/** The policy that the shell gives with each script of the page, for its workers. */
+const ofScripts = () => readFileSync(new URL("../../shell/script-policy.txt", import.meta.url), "utf8").trim();
 const TERMINALS = new URL("../../shell/target/debug/terminals-for-tests", import.meta.url).pathname;
 const TYPES: Record<string, string> = {
   ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".ttf": "font/ttf",
@@ -85,7 +85,7 @@ function give(folder: string, path: string, response: ServerResponse) {
   const file = join(folder, normalize(path));
   if (!existsSync(file) || !statSync(file).isFile()) return void response.writeHead(404).end();
   response.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream");
-  response.setHeader("Content-Security-Policy", readFileSync(OF_SCRIPTS, "utf8").trim());
+  response.setHeader("Content-Security-Policy", ofScripts());
   createReadStream(file).pipe(response);
 }
 
@@ -216,6 +216,12 @@ export class Shell {
       if (pathname === "/shell.js") {
         response.setHeader("Content-Type", "text/javascript");
         response.end(`(${inPage})();`);
+        return;
+      }
+      if (pathname === "/worker.js") {
+        // Loads what it is told, and says whether it came. It has the policy of each script of the app.
+        response.writeHead(200, { "Content-Type": "text/javascript", "Content-Security-Policy": ofScripts() });
+        response.end('onmessage = ({ data }) => import(data).then(() => postMessage("loaded"), () => postMessage("refused"));');
         return;
       }
       if (pathname === "/") {
