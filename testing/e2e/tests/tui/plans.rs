@@ -83,7 +83,7 @@ fn a_plan_holds_the_project_until_it_is_approved_with_notes() {
     let mut surface = desk.open(&[]);
     surface.type_at("/plan greet people\r");
     surface.wait_for("Plan mode: Creating a plan with tasks for you to review");
-    surface.wait_for("It says hello to everybody.");
+    surface.wait_for("Type while you read");
     surface.wait_for("Translate it");
     // It can wait, and what was written for it is kept.
     surface.settle(Duration::from_millis(700));
@@ -137,7 +137,7 @@ fn a_plan_that_waits_is_there_after_a_resume_and_gone_with_the_plugin() {
     ]);
     let mut surface = desk.open(&[]);
     surface.type_at("/plan greet people\r");
-    surface.wait_for("It says hello to everybody.");
+    surface.wait_for("Type while you read");
     surface.settle(Duration::from_millis(700));
     surface.type_at("\x1b");
     surface.wait_for("A plan waits for your answer");
@@ -164,6 +164,35 @@ fn a_plan_that_waits_is_there_after_a_resume_and_gone_with_the_plugin() {
     surface.type_at("do it\r");
     surface.wait_for("It is done.");
     assert_eq!(desk.read("README"), "free\n");
+    desk.leave(surface);
+}
+
+/// The new session has the plan, its files, and its tasks, and the first one doesn't work on it.
+#[test]
+fn a_plan_is_handed_off_to_a_new_session() {
+    let desk = Desk::new(vec![
+        runs(PROPOSE),
+        says("Read it, please."),
+        runs("cat \"$SESSION/plan/1/plan.md\"; plan done 1 2"),
+        says("It greets."),
+    ]);
+    let mut surface = desk.open(&[]);
+    surface.type_at("/plan greet people\r");
+    surface.wait_for("Type while you read");
+    surface.settle(Duration::from_millis(700));
+    surface.type_at("\r");
+    surface.wait_for("Approve and hand off");
+    surface.settle(Duration::from_millis(700));
+    surface.mark("\x1b[B", "Approve and hand off");
+    surface.type_at("\r");
+    surface.wait_for("Plan completed");
+    surface.wait_for("It greets.");
+    let requests = desk.mock.requests();
+    let handed = requests[2].to_string();
+    assert!(handed.contains("handed it to you"), "{handed}");
+    assert!(!handed.contains("greet people"), "nothing else came along");
+    let (_, read) = last_message(&requests[3]);
+    assert!(read.contains("It says hello to everybody."), "{read}");
     desk.leave(surface);
 }
 

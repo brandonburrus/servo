@@ -885,7 +885,8 @@ pub trait PromptAdornment: Send + Sync {
 }
 
 /// Something that waits for the owner until they open it, as a [`PromptAdornment`] says.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Waiting {
     /// What waits, such as `A plan waits for your answer`.

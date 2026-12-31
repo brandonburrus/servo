@@ -104,6 +104,17 @@
             "$ref": "#/$defs/PromptAdornmentSpan"
           },
           "type": "array"
+        },
+        "waits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Waiting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What waits for the owner until they open it."
         }
       },
       "required": [
@@ -19948,6 +19959,29 @@
         "id",
         "part",
         "add"
+      ],
+      "type": "object"
+    },
+    "Waiting": {
+      "description": "Something that waits for the owner until they open it, as a [`PromptAdornment`] says.",
+      "properties": {
+        "opens": {
+          "description": "The line that opens it, such as `/plan`.",
+          "type": "string"
+        },
+        "says": {
+          "description": "What waits, such as `A plan waits for your answer`.",
+          "type": "string"
+        },
+        "verb": {
+          "description": "What the key that opens it does, in a word.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "says",
+        "verb",
+        "opens"
       ],
       "type": "object"
     },

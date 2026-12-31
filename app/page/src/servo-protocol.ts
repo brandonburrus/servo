@@ -136,6 +136,8 @@ export interface Adornment {
   order: number;
   slot: PromptAdornmentSlot;
   spans: PromptAdornmentSpan[];
+  /** What waits for the owner until they open it. */
+  waits?: Waiting | null;
 }
 
 /** The answer of a `BlockKind::Agent`. */
@@ -12033,6 +12035,16 @@ export interface VoiceText {
  */
 export interface VoiceWarned {
   warning: Warning;
+}
+
+/** Something that waits for the owner until they open it, as a `PromptAdornment` says. */
+export interface Waiting {
+  /** The line that opens it, such as `/plan`. */
+  opens: string;
+  /** What waits, such as `A plan waits for your answer`. */
+  says: string;
+  /** What the key that opens it does, in a word. */
+  verb: string;
 }
 
 /**

@@ -767,6 +767,7 @@ fn slash_commands_that_print_work_and_those_with_a_screen_are_not_offered() {
         "critic",
         "effort",
         "goal",
+        "plan",
         "reload",
         "rename",
         "update",

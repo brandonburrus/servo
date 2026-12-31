@@ -947,6 +947,14 @@ fn an_adornment_is_sent_as_it_was_drawn() {
             "spans": [{"text": "2 jobs", "role": "dim"}],
         }]}),
     );
+    shaped(
+        &Adornment::new("plan", PromptAdornmentSlot::AboveRight, 1, Vec::new())
+            .with_waits(Some(crate::Waiting::new("A plan waits", "Review", "/plan"))),
+        json!({
+            "id": "plan", "slot": "above-right", "order": 1, "spans": [],
+            "waits": {"says": "A plan waits", "verb": "Review", "opens": "/plan"},
+        }),
+    );
 }
 
 #[test]

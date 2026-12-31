@@ -31,7 +31,7 @@ use crate::diagram::Diagram;
 use crate::error::ErrorEnvelope;
 use crate::frontend::{
     CommandActivity, CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot,
-    PromptAdornmentSpan, SwitchTo, Switched,
+    PromptAdornmentSpan, SwitchTo, Switched, Waiting,
 };
 use crate::inputs::{FilledInputs, InputForm};
 use crate::jobs::{JobList, JobLog, ReadJobLog, ReadJobs, StopJob};
@@ -2854,6 +2854,9 @@ pub struct Adornment {
     pub slot: PromptAdornmentSlot,
     pub order: i32,
     pub spans: Vec<PromptAdornmentSpan>,
+    /// What waits for the owner until they open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<Waiting>,
 }
 
 impl Adornment {
@@ -2869,8 +2872,11 @@ impl Adornment {
             slot,
             order,
             spans,
+            waits: None,
         }
     }
+
+    with_fields!(with_waits => waits: Option<Waiting>);
 }
 
 /// Show text in the conversation, for the slash command that is running.
