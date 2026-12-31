@@ -90,6 +90,11 @@ impl Command for BrowserCommand {
         true
     }
 
+    /// The browser is a program outside the sandbox.
+    fn has_network(&self) -> bool {
+        true
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let done = match self.run(invocation).await {
             Ok(done) => done,

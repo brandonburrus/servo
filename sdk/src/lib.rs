@@ -67,6 +67,8 @@ mod closed_files;
 #[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
+mod confined;
+#[cfg(feature = "plugin")]
 mod context;
 #[cfg(feature = "plugin")]
 mod context_sources;
@@ -305,6 +307,8 @@ pub use command::{
     Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandPreview, CommandSpec,
     Invocation, PictureHost, QuestionHost, SubcommandSpec, TimeoutPaused,
 };
+#[cfg(feature = "plugin")]
+pub use confined::{Finished, Keep, RunLimits};
 #[cfg(feature = "plugin")]
 pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
