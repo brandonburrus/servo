@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, Error, FrontendServices, HookPayload, HookPoint,
-    HostContext, ListFilter, NoticeKind, PickItem, Result, SessionControl, SessionHandle, Sessions,
+    CommandDoc, Completion, Error, FrontendServices, HookPayload, HookPoint, HostContext,
+    ListFilter, NoticeKind, PickItem, Result, SessionControl, SessionHandle, Sessions,
     SlashCommand, WorktreeRemoved,
 };
 

@@ -609,7 +609,8 @@ impl Snapshot {
 ///
 /// The files could not be copied. The fork then knows of none.
 pub fn hand_on(from: &Path, to: &Path, turns: &[impl AsRef<str>]) -> std::io::Result<()> {
-    let mut record = Record::read(from).map_err(|refusal| std::io::Error::other(refusal.problem))?;
+    let mut record =
+        Record::read(from).map_err(|refusal| std::io::Error::other(refusal.problem))?;
     record
         .turns
         .retain(|known| turns.iter().any(|turn| turn.as_ref() == known.id));

@@ -588,10 +588,14 @@ fn run_git_with(
 ) -> Result<Result<(Vec<u8>, bool), String>, Refusal> {
     let settings = with.settings.iter().map(String::as_str);
     let all: Vec<&str> = settings.chain(args.iter().copied()).collect();
-    let mut command = HostGit::at(dir).command(all).map_err(|missing| {
-        Refusal::hinted(missing.to_string(), missing.hint())
-    })?;
-    if !with.env.iter().any(|(name, _)| *name == "GIT_NO_LAZY_FETCH") {
+    let mut command = HostGit::at(dir)
+        .command(all)
+        .map_err(|missing| Refusal::hinted(missing.to_string(), missing.hint()))?;
+    if !with
+        .env
+        .iter()
+        .any(|(name, _)| *name == "GIT_NO_LAZY_FETCH")
+    {
         // Nothing the repository names connects, so git may fetch what it lacks.
         command.env_remove("GIT_NO_LAZY_FETCH");
         match std::env::var_os("GIT_ALLOW_PROTOCOL") {
@@ -1018,12 +1022,7 @@ pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> 
     } else {
         "--untracked-files=no"
     };
-    let args = [
-        "status",
-        "--porcelain=v1",
-        untracked,
-        SUBMODULES,
-    ];
+    let args = ["status", "--porcelain=v1", untracked, SUBMODULES];
     Ok(git_guarded(dir, &args, &Guard::of(&[dir])?)?
         .lines()
         .filter(|line| !line.trim().is_empty())

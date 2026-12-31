@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, SessionControl, SessionDriver, SessionOps,
-    SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,
+    ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, HookOutcome, SessionControl,
+    SessionDriver, SessionOps, SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,
 };
 use servo_agent_sdk::{
     Page, PageAct, PageContent, Sheet, SwitchTo, Switched, TurnReason, TurnRecord,
