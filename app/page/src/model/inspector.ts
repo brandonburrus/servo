@@ -171,8 +171,9 @@ export class Inspector extends Store {
 
   /** How many steps ended since the session was read. */
   get fresh(): number {
-    const { newest } = this;
-    if (!this.browser || !this.of.isLoaded || newest === null) return 0;
+    if (!this.browser || !this.of.isLoaded) return 0;
+    // A session that was opened for this may be read before its conversation is there.
+    const newest = (this.newest ??= newestOf(this.of)!);
     return this.of.transcript.loaded.filter((it) => it.order > newest && isStep(it.block)).length;
   }
 

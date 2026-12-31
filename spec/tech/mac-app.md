@@ -160,7 +160,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   choices, such as draft and open. The same menu closes or opens every group, and marks everything as read. These choices
   belong to the app, not to Servo.
 - **`Show` in that menu adds to every row**: the repository and the branch, on a second line, and the time. It also has `Archived`, which adds those.
-- **A context menu** on a session pins, renames, stops, exports, marks as seen, archives, and
+- **A context menu** on a session pins, renames, inspects, stops, exports, marks as seen, archives, and
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).
 - **Workspaces stand as close as other rows**, with 4 points more after one whose sessions are open.
@@ -170,6 +170,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 
 What the context menu does:
 
+- **`Inspect` opens the [inspector](#the-inspector) of that session**, whichever is in view. Back leads to what was.
 - **`Archive` hides a session at once**, with a line at the bottom of the sidebar that can undo it for 6 seconds. The
   menu's `Show` has `Archived`, which lists them dimmed, and [using one brings it back](session-library.md#archiving). A
   session that runs has no `Archive` and no `Delete…`.
@@ -808,7 +809,7 @@ many run. Those that ended stay in the list. The end of the output is shown, and
 ## The inspector
 
 It is [`/inspect`](surfaces.md) as a view of the window, in the place of the conversation and the
-panel, and reads only. `/inspect`, `View > Inspector`, `⌥⌘I`, and `Open inspector` at the [context](#the-window) open it, and `Done` or `Esc` leads back to the conversation, which is where it was. It opens at the newest step, and from the conversation of an agent at that agent's steps. It shows as much as the terminal's:
+panel, and reads only. `/inspect`, `View > Inspector`, `⌥⌘I`, `Open inspector` at the [context](#the-window), and `Inspect` in the menu of a session open it, and `Done` or `Esc` leads back to the conversation, which is where it was. It opens at the newest step, and from the conversation of an agent at that agent's steps. It shows as much as the terminal's:
 
 - **The steps**, at the left, with the time and cost of each, and the same views: `Everything`,
   `Commands`, `Problems`, `Permissions`, and `Cost and time`, each with how many it has. A field finds text in all of them, also in what a step printed. The

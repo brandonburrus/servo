@@ -122,6 +122,36 @@ test("the context ring says what fills it, and opens the inspector", () =>
     await app.box(".ifc dt", "Added");
   }));
 
+test("the menu of a session inspects it, whichever is in view, and Back leads to what was", () =>
+  inApp({ replies: REPLIES, size: [1400, 860] }, async (app) => {
+    await app.send("Look around");
+    await app.says("Completed in");
+    const inspects = async () => {
+      await app.box("nav [data-id]");
+      await app.page.run(() => {
+        const it = document.querySelector("nav [data-id]")!;
+        const { left, top } = it.getBoundingClientRect();
+        it.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left + 40, clientY: top + 10 }));
+      });
+      await app.click('[role="menu"] button', "Inspect");
+      await app.box(".ilist .stp.on");
+      await expect.poll(() => title(app)).toBe("It is done.");
+      expect(await focused(app)).toContain("ilist");
+    };
+    // The one that is in view.
+    await inspects();
+    await app.click("header button", "Done");
+    await app.gone(".ilist");
+    // Another one is in view, and this window never opened the session.
+    await app.again();
+    app.shell.menu("new");
+    await app.gone(".ilist");
+    await inspects();
+    await app.click('header button[aria-label="Back"]');
+    await app.gone(".ilist");
+    expect(await app.talk()).not.toContain("It is done.");
+  }));
+
 test("what changed a file leads to its step, also once other steps came after it", () =>
   inApp({ replies: [{ run: ["echo one > made.txt"] }, { text: "Made." }, { run: ["true"] }, { text: "Nothing more." }], size: [1500, 860] }, async (app) => {
     execFileSync("git", ["init", "-q"], { cwd: app.world.project });
