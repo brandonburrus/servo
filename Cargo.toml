@@ -294,7 +294,7 @@ tokio-util = { version = "0.7", default-features = false }
 # compiled-in roots and ring), so no aws-lc or system certificate store enters the
 # build. `auth` still compiles rmcp's own `reqwest` 0.13 without TLS; nothing calls
 # it. Pinned exactly: the protocol moves with each release.
-rmcp = { version = "=3.17.0", default-features = false, features = [
+rmcp = { version = "=3.17.1", default-features = false, features = [
   "client",
   "transport-child-process",
   "transport-streamable-http-client",
