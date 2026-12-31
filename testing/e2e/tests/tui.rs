@@ -7685,22 +7685,27 @@ fn a_long_wait_after_leaving_says_what_it_is_for_and_ends_at_a_second_signal() {
 fn leaving_while_the_session_opens_says_so_and_ends_at_a_second_signal() {
     for stop in ["\u{3}", "-TERM", ""] {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
-        // Instructions that take until the test says so to open.
-        let instructions = scratch.path().join("AGENTS.md");
+        // A system prompt that takes until the test says so.
+        let pipe = scratch.path().join("prompt");
         let made = std::process::Command::new("mkfifo")
-            .arg(&instructions)
+            .arg(&pipe)
             .status()
             .expect("mkfifo runs");
         assert!(made.success());
         let mock = Mock::start(Vec::new());
-        let mut surface = Surface::start(scratch.path(), &mock);
+        let home = scratch.path();
+        let mut surface = Surface::start_env("servo-fixture", home, home, &[], &mock, |command| {
+            command.env("FIXTURE_PROMPT_WAITS_FOR", &pipe);
+        });
         surface.wait_for("Starting a new session");
         leave_with_work_under_way(&mut surface);
         surface.wait_for("servo is still closing the session you left");
         surface.wait_for("press Ctrl+C to stop waiting");
         if stop.is_empty() {
             // Who opens a pipe waits for its other end, and that is all it waits for here.
-            let other_end = std::fs::OpenOptions::new().write(true).open(&instructions);
+            let other_end = std::fs::OpenOptions::new().write(true).open(&pipe);
+            // Gone before the wait ends, so nothing waits for it again.
+            std::fs::remove_file(&pipe).expect("the pipe");
             drop(other_end.expect("it is being read"));
             assert_eq!(surface.wait_for_exit(), 0);
         } else {
