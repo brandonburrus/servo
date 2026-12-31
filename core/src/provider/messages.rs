@@ -5,20 +5,15 @@
 //! back as it came, the prompt is cached only where a request marks it, and an
 //! output limit is required.
 
-use std::fmt;
-
-use async_trait::async_trait;
-use futures::stream::BoxStream;
-use reqwest::header::HeaderMap;
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
-    EndpointSecrets, Error, ModelDelta, ModelRequest, Provider, Result, WireRequest,
-};
-use tokio_util::sync::CancellationToken;
+use servo_agent_sdk::{Error, ModelRequest, Result};
 
-use crate::config::{Endpoint, MESSAGES_API};
+use crate::config::{CacheMode, MESSAGES_API};
+use crate::provider::api::{Api, list_as, send_as, under};
 use crate::provider::chat_completions::validate_knobs;
-use crate::provider::http::{self, Timeouts, build_headers};
+use crate::provider::list::Publisher;
+use crate::provider::{FrozenEncoders, ThinkingRule, key_header};
 
 pub(super) mod decode;
 pub(crate) mod encoder;
@@ -26,70 +21,52 @@ pub(crate) mod encoder;
 /// The version of the API this build was written against.
 pub(super) const API_VERSION: &str = "2026-10-21";
 
-/// The headers this provider sets on every request. `anthropic-beta` is not one of
-/// them, so a config can turn a beta on.
-pub(super) const OWN_HEADERS: &[&str] =
-    &["accept", "anthropic-version", "content-type", "x-api-key"];
-pub(super) const OWN_HEADERS_HINT: &str =
-    "servo sends x-api-key, anthropic-version, content-type, and accept";
+pub(super) const API: Api = Api {
+    name: MESSAGES_API,
+    type_name: "Messages",
+    default_url: "https://api.anthropic.com/v1",
+    url: |base_url, _, _| under(base_url, "/messages"),
+    auth,
+    own_headers: (
+        // `anthropic-beta` is not one of them, so a config can turn a beta on.
+        &["accept", "anthropic-version", "content-type", "x-api-key"],
+        "servo sends x-api-key, anthropic-version, content-type, and accept",
+    ),
+    refuse_settings: refuse_removed_params,
+    refuse_forced_call,
+    refuse_unsendable,
+    encode: encoder::encode_body,
+    encoders: FrozenEncoders {
+        current: encoder::ENCODER_VERSION,
+        supported: encoder::SUPPORTED_ENCODER_VERSIONS,
+        encode_at: encoder::encode_body_at,
+    },
+    send: send_as::<decode::Decoder>,
+    report: std::convert::identity,
+    publisher: Publisher::Anthropic,
+    list: list_as::<decode::Decoder>,
+    // Anthropic caches only where a request asks it to.
+    cache_mode: CacheMode::Markers,
+    takes_cache_markers: true,
+    takes_cache_key: false,
+    requires_output_limit: true,
+    has_google_response_format: false,
+    thinking: Some(ThinkingRule::Conversation),
+    signs_text: true,
+};
 
-pub(crate) struct Messages {
-    base_url: String,
-    model: String,
-    api_key: String,
-    extra_body: Map<String, Value>,
-    headers: HeaderMap,
-    secrets: EndpointSecrets,
-    client: reqwest::Client,
-}
-
-impl fmt::Debug for Messages {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Messages")
-            .field("base_url", &servo_agent_sdk::redacted_url(&self.base_url))
-            .field("model", &self.model)
-            // Values can be credentials, so only the names are printed.
-            .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
-            .field("headers", &self.headers.keys().collect::<Vec<_>>())
-            .finish_non_exhaustive()
+/// The key, where this API reads it, and the version of the API.
+fn auth(base_url: &str, configured: &HeaderMap, key: &str) -> Result<HeaderMap> {
+    let mut headers = key_header("x-api-key", key)?;
+    headers.insert("anthropic-version", HeaderValue::from_static(API_VERSION));
+    // OpenRouter documents only the place every other API of the endpoint takes it in,
+    // for this API too.
+    let openrouter =
+        reqwest::Url::parse(base_url).is_ok_and(|url| url.host_str() == Some("openrouter.ai"));
+    if openrouter && !configured.contains_key("authorization") {
+        headers.extend(crate::provider::bearer(key)?);
     }
-}
-
-impl Messages {
-    pub(crate) fn with_key(
-        endpoint: &Endpoint,
-        model: impl Into<String>,
-        api_key: impl Into<String>,
-    ) -> Result<Self> {
-        refuse_removed_params(&endpoint.extra_body)?;
-        let api_key = api_key.into();
-        Ok(Self {
-            base_url: endpoint.base_url.clone(),
-            model: model.into(),
-            headers: build_headers(&endpoint.headers)?,
-            secrets: EndpointSecrets::derive(
-                Some(&endpoint.base_url),
-                Some(&api_key),
-                servo_agent_sdk::secret_header_values(&endpoint.headers),
-                &endpoint.extra_body,
-            ),
-            api_key,
-            extra_body: endpoint.extra_body.clone(),
-            client: crate::provider::shared_http_client(&endpoint.base_url).map_err(|error| {
-                Error::Other(format!("could not build the http client: {error}"))
-            })?,
-        })
-    }
-}
-
-impl Messages {
-    /// Whether the key also goes where every other API of the endpoint takes it.
-    /// OpenRouter documents only that place, for this API too.
-    fn wants_bearer(&self) -> bool {
-        let openrouter = reqwest::Url::parse(&self.base_url)
-            .is_ok_and(|url| url.host_str() == Some("openrouter.ai"));
-        openrouter && !self.headers.contains_key("authorization")
-    }
+    Ok(headers)
 }
 
 /// Refuse the parameters this API does not have, or no longer has. It answers each
@@ -162,9 +139,12 @@ fn rejects_forced_calls(model: &str) -> bool {
     (major, version.next().unwrap_or(0)) >= first
 }
 
-/// The refusals for a request about to be sent. The encoder does not make them, so
-/// a record of what an older build sent can always be encoded again.
-fn refuse_unsendable(params: &Map<String, Value>) -> Result<()> {
+fn refuse_unsendable(
+    model: &str,
+    extra_body: &Map<String, Value>,
+    req: &ModelRequest,
+) -> Result<()> {
+    let params = &req.params;
     refuse_removed_params(params)?;
     validate_knobs(params, &Map::new())?;
     if params
@@ -178,48 +158,11 @@ fn refuse_unsendable(params: &Map<String, Value>) -> Result<()> {
                 .to_owned(),
         ));
     }
+    // The encoder sends no choice of the request's when there is no tool.
+    if !req.tools.is_empty() {
+        refuse_forced_call(model, params, extra_body)?;
+    }
     Ok(())
-}
-
-#[async_trait]
-impl Provider for Messages {
-    fn id(&self) -> &str {
-        MESSAGES_API
-    }
-
-    fn encoder_version(&self) -> u32 {
-        encoder::ENCODER_VERSION
-    }
-
-    fn encode(&self, req: &ModelRequest) -> Result<WireRequest> {
-        refuse_unsendable(&req.params)?;
-        // The encoder sends no choice of the request's when there is no tool.
-        if !req.tools.is_empty() {
-            refuse_forced_call(&self.model, &req.params, &self.extra_body)?;
-        }
-        encoder::encode_body(&self.model, &self.extra_body, req)
-    }
-
-    async fn send(
-        &self,
-        wire: WireRequest,
-        cancel: CancellationToken,
-    ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
-        let url = http::endpoint_url(&self.base_url, "/messages");
-        let request = self
-            .client
-            .post(&url)
-            .headers(self.headers.clone())
-            .header("anthropic-version", API_VERSION)
-            .header("x-api-key", &self.api_key);
-        let request = if self.wants_bearer() {
-            request.headers(crate::provider::bearer(&self.api_key)?)
-        } else {
-            request
-        };
-        let timeouts = Timeouts::default();
-        http::send::<decode::Decoder>(request, &url, wire, cancel, &self.secrets, timeouts).await
-    }
 }
 
 #[cfg(test)]

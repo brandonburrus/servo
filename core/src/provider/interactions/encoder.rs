@@ -1,6 +1,6 @@
-//! Frozen Interactions encoders, one per historical wire version, under the same
-//! rule as the Chat Completions ones: a released version is never edited, and new
-//! bytes mean a new module and a new [`ENCODER_VERSION`].
+//! Frozen Interactions encoders, one per historical wire version, under the same rule
+//! as the Chat Completions ones: a released version's bytes and refusals never
+//! change, and new bytes mean a new module and a new [`ENCODER_VERSION`].
 
 mod v1;
 mod v2;

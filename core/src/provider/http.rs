@@ -15,6 +15,8 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+use super::classify::with_no_credit;
+
 /// How one API's replies are read.
 pub(super) trait Decoder: Default + Send + 'static {
     /// The longest one event may be.
@@ -63,6 +65,7 @@ fn with_kind(
     mut error: Error,
     named: impl Fn(Option<&str>, Option<&str>) -> Option<&'static str>,
 ) -> Error {
+    with_no_credit(&mut error);
     if error.is_quota() || error.is_context_length() {
         return error;
     }

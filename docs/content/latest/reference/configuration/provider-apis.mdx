@@ -415,7 +415,7 @@ retried:
 - **A wait the remaining attempts cannot cover**, which is more than 5 minutes on the
   first failure. A subscription that has used up its monthly allowance is the usual case.
   The turn ends at once and the error names the wait.
-- **Spent credit**, when a 402 or 429 response reports `insufficient_quota`. Waiting does
+- **Spent credit**, when a response is a 402, or a 429 that reports `insufficient_quota`. Waiting does
   not restore credit, so it is recorded as a quota failure.
 
 | Servo waits for | At most |

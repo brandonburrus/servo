@@ -7,6 +7,7 @@ use servo_agent_sdk::{
     ProviderOpaque, ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
 };
 
+use crate::provider::classify::InReply;
 use crate::provider::http::{self, label};
 
 #[derive(Deserialize)]
@@ -151,21 +152,22 @@ impl WireError {
             (code, "") => format!("the endpoint reported an error: {}", label(code)),
             (_, message) => format!("the endpoint reported an error: {message}"),
         };
-        match (self.status(), self.code()) {
-            (Some(status), code) => ProviderError::Status {
-                status,
-                message,
-                retry_after_ms: None,
-                code: Some(known_code(code)),
-                error_type: None,
-                param: None,
-            },
-            // The model wrote the call wrong, so asking again can go better.
-            (None, "malformed_function_call" | "malformed_tool_call" | "unexpected_tool_call") => {
-                ProviderError::Stream(message)
-            }
-            (None, _) => ProviderError::Decode(message),
+        // The model wrote the call wrong, so asking again can go better.
+        if matches!(
+            self.code(),
+            "malformed_function_call" | "malformed_tool_call" | "unexpected_tool_call"
+        ) {
+            return ProviderError::Stream(message);
         }
+        InReply {
+            message,
+            status: self.status(),
+            unnamed: self.code().is_empty(),
+            code: Some(known_code(self.code())),
+            error_type: None,
+            param: None,
+        }
+        .error()
     }
 }
 
@@ -299,14 +301,7 @@ impl http::Decoder for Decoder {
                 self.ending = Some(refused(error));
                 return Ok(true);
             }
-            Event::Error { error } => {
-                let unnamed = error.code().is_empty();
-                return Err(match error.in_stream() {
-                    // It said nothing about itself, so it is a stream that broke.
-                    ProviderError::Decode(message) if unnamed => ProviderError::Stream(message),
-                    error => error,
-                });
-            }
+            Event::Error { error } => return Err(error.in_stream()),
             Event::Other => {}
         }
         Ok(false)
@@ -327,14 +322,20 @@ impl http::Decoder for Decoder {
             }
             ("completed", _) => FinishReason::STOP.to_owned(),
             ("requires_action", _) => FinishReason::TOOL_CALLS.to_owned(),
-            (status, Some(error)) => match error.in_stream() {
-                // Google does not say whether it names a limit it stopped at, so
-                // a code nothing is known about leaves the answer cut off.
-                ProviderError::Decode(_) if status == "incomplete" => {
-                    FinishReason::LENGTH.to_owned()
+            (status, Some(error)) => {
+                // Google does not say whether it names a limit it stopped at, so a
+                // code nothing is known about, or none, leaves the answer cut off.
+                let unnamed = error.code().is_empty();
+                match error.in_stream() {
+                    ProviderError::Decode(_) if status == "incomplete" => {
+                        FinishReason::LENGTH.to_owned()
+                    }
+                    ProviderError::Stream(_) if status == "incomplete" && unnamed => {
+                        FinishReason::LENGTH.to_owned()
+                    }
+                    error => return Err(error),
                 }
-                error => return Err(error),
-            },
+            }
             ("incomplete" | "requires_continuation", None) => FinishReason::LENGTH.to_owned(),
             ("" | "cancelled" | "failed", None) => return Err(WireError::default().in_stream()),
             (other, None) => label(other),

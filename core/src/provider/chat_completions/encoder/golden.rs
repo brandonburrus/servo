@@ -24,9 +24,11 @@ fn an_unknown_encoder_version_is_unsupported() {
         false,
         Media::default(),
     );
-    let unknown = super::ENCODER_VERSION + 1;
-    assert!(matches!(
-        encode_body_at(unknown, "m", &Map::new(), &request),
-        Err(EncodeError::UnsupportedVersion(version)) if version == unknown
-    ));
+    // Versions 1, 2, and 5 were in no release, so no log names them.
+    for unknown in [1, 2, 5, super::ENCODER_VERSION + 1] {
+        assert!(matches!(
+            encode_body_at(unknown, "m", &Map::new(), &request),
+            Err(EncodeError::UnsupportedVersion(version)) if version == unknown
+        ));
+    }
 }
