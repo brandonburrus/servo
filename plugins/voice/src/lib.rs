@@ -68,8 +68,9 @@ pub async fn listen(servo_home: &Path) -> std::io::Result<()> {
 ///
 /// # Errors
 ///
-/// Something could not be deleted, or a download runs, which is
-/// [`WouldBlock`](std::io::ErrorKind::WouldBlock).
+/// Something could not be deleted, a download runs, which is
+/// [`WouldBlock`](std::io::ErrorKind::WouldBlock), or a helper has the files in use, which is
+/// [`ResourceBusy`](std::io::ErrorKind::ResourceBusy).
 pub fn remove(servo_home: &Path) -> std::io::Result<u64> {
     download::Store::new(models_dir(servo_home)).remove()
 }
