@@ -175,43 +175,7 @@ impl Invocation {
             return Ok(());
         }
         crate::servo_paths::fix()?;
-        let absolute = |path: &mut PathBuf| {
-            *path = std::path::absolute(&path).map_err(|error| {
-                Fail::new(
-                    format!("{} could not be resolved: {error}", path.display()),
-                    "run servo from a directory that exists",
-                )
-            })?;
-            Ok::<_, Fail>(())
-        };
-        match &mut self.command {
-            Command::Run(args) => {
-                for path in args.files() {
-                    absolute(path)?;
-                }
-            }
-            Command::Tui(args) => {
-                for path in &mut args.attach {
-                    absolute(path)?;
-                }
-            }
-            Command::Session(SessionArgs::Send(args)) => {
-                for path in &mut args.attach {
-                    absolute(path)?;
-                }
-            }
-            Command::Session(SessionArgs::Move { dir, .. }) => absolute(dir)?,
-            Command::Trust(TrustArgs::Revoke { path: Some(path) }) => absolute(path)?,
-            // A worktree is named or pointed at. Only a checkout's folder is a path.
-            Command::Worktree(WorktreeArgs::Rm { name, .. })
-                if Path::new(name.as_str()).join(".git").is_file() =>
-            {
-                let mut path = PathBuf::from(name.as_str());
-                absolute(&mut path)?;
-                *name = path.display().to_string();
-            }
-            _ => {}
-        }
+        paths_from_here(&mut self.command)?;
         std::env::set_current_dir(&cwd).map_err(|error| {
             let why = match error.kind() {
                 std::io::ErrorKind::NotFound => "does not exist".to_owned(),
@@ -224,6 +188,74 @@ impl Invocation {
             )
         })
     }
+}
+
+/// Make each path among the arguments of `command` absolute, from the folder that this
+/// process is in.
+fn paths_from_here(command: &mut Command) -> Result<(), Fail> {
+    let absolute = |path: &mut PathBuf| {
+        *path = std::path::absolute(&path).map_err(|error| {
+            Fail::new(
+                format!("{} could not be resolved: {error}", path.display()),
+                "run servo from a directory that exists",
+            )
+        })?;
+        Ok::<_, Fail>(())
+    };
+    match command {
+        Command::Run(args) => {
+            for path in args.files() {
+                absolute(path)?;
+            }
+        }
+        Command::Tui(args) => {
+            for path in &mut args.attach {
+                absolute(path)?;
+            }
+        }
+        Command::Session(SessionArgs::Send(args)) => {
+            for path in &mut args.attach {
+                absolute(path)?;
+            }
+        }
+        Command::Session(SessionArgs::Move { dir, .. }) => absolute(dir)?,
+        Command::Session(SessionArgs::Export(ExportArgs { out: Some(out), .. })) => {
+            absolute(out)?;
+        }
+        // What is written as a folder, and not as a repository or a name.
+        Command::Plugin(PluginArgs::Add(add)) if is_written_as_path(&add.source) => {
+            absolute_text(&mut add.source, &absolute)?;
+        }
+        Command::Workflow(WorkflowArgs {
+            ask: Ask::Check(name),
+            ..
+        }) if name.contains('/') || name == "." => absolute_text(name, &absolute)?,
+        Command::Trust(TrustArgs::Revoke { path: Some(path) }) => absolute(path)?,
+        // A worktree is named or pointed at. Only a checkout's folder is a path.
+        Command::Worktree(WorktreeArgs::Rm { name, .. })
+            if Path::new(name.as_str()).join(".git").is_file() =>
+        {
+            absolute_text(name, &absolute)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Whether the source of an Agent Plugin names a folder from where the caller is. Core
+/// reads any other as a repository, and `~/` and `/` do not depend on the folder.
+fn is_written_as_path(source: &str) -> bool {
+    matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")
+}
+
+fn absolute_text(
+    text: &mut String,
+    absolute: &impl Fn(&mut PathBuf) -> Result<(), Fail>,
+) -> Result<(), Fail> {
+    let mut path = PathBuf::from(text.as_str());
+    absolute(&mut path)?;
+    *text = path.display().to_string();
+    Ok(())
 }
 
 /// Who is invoking this process, as far as the command line can tell.

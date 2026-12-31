@@ -4288,3 +4288,25 @@ fn on_says_what_it_cannot_do() {
     assert!(invoke(&["--on", "mini", "run", "x"]).is_err());
     assert!(invoke(&["--on", "mini", "session", "ls"]).is_err());
 }
+
+#[test]
+fn every_path_of_a_command_is_found_from_the_folder_of_the_caller() {
+    let here = std::env::current_dir().expect("a working directory");
+    let resolved = |line: &[&str]| {
+        let line = line.iter().map(std::ffi::OsString::from);
+        let mut command = parse_invocation(line)
+            .expect("parses")
+            .command;
+        super::paths_from_here(&mut command).expect("resolves");
+        format!("{command:?}")
+    };
+    for line in [
+        &["session", "export", "01ABC", "--out", "notes.md"][..],
+        &["plugin", "add", "./notes.md"],
+        &["workflow", "check", "./notes.md"],
+    ] {
+        let found = here.join("notes.md").display().to_string();
+        assert!(resolved(line).contains(&found), "{line:?}");
+    }
+    assert!(!resolved(&["plugin", "add", "owner/repo"]).contains(&here.display().to_string()));
+}

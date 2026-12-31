@@ -270,8 +270,10 @@ pub(crate) async fn run(
     }
     relay.install(sink.clone());
 
-    let cancel = CancellationToken::new();
-    watch_interrupt(cancel.clone());
+    // Only a signal stops the writing of the answer. The time limit cancels the run alone.
+    let signalled = CancellationToken::new();
+    let cancel = signalled.child_token();
+    watch_interrupt(signalled.clone());
 
     // A background job armed with `wake` can wake this headless run into a
     // developer turn too, and so can an agent's answer. The run takes both listeners
@@ -362,7 +364,7 @@ pub(crate) async fn run(
                 // Progress goes to stderr, and may still be on its way there.
                 sink.settle();
                 let write = move || write_answer(&mut std::io::stdout().lock(), &reply.text);
-                match unless_cancelled(write, &cancel).await {
+                match unless_cancelled(write, &signalled).await {
                     Some(written) => {
                         finished.code = delivered(written.map_err(|error| error.to_string()));
                         Some(result)
@@ -413,6 +415,10 @@ pub(crate) async fn run(
     let (stopping, log_failure) = manager.end(&session, finished.reason, result).await;
     if answered {
         finished.code = delivered(sink.delivered());
+    } else if finished.code == 0
+        && let Some(why) = sink.unwritten()
+    {
+        finished.code = delivered(Err(why));
     }
     // After the answer and the teardown, so the fetch never holds up a turn.
     manager.settle_refreshes().await;
