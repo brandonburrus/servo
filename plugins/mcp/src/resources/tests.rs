@@ -32,5 +32,5 @@ fn data_that_is_not_text_is_only_named() {
         "\n\n<resource server=\"docs\" uri=\"guide://logo\" title=\"logo\" type=\"image/png\" \
          size=\"8 bytes\"/>"
     );
-    assert_eq!(text(&contents), "[image/png, 8 bytes, not read]");
+    assert_eq!(text(&contents, &[]), "[image/png, 8 bytes, not read]");
 }

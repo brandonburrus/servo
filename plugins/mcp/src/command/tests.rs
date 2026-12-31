@@ -56,7 +56,7 @@ fn command(fake: &Arc<Fake>) -> McpCommand {
 }
 
 async fn run(command: &McpCommand, words: &[&str]) -> Outcome {
-    command.run(&argv(words), None, None).await
+    command.run(&argv(words), None, None).await.printed(&[])
 }
 
 fn invocation(words: &[&str]) -> Invocation {
@@ -307,7 +307,8 @@ async fn json_dash_reads_the_object_from_stdin() {
             Some(br#"{"text":"from stdin"}"#),
             None,
         )
-        .await;
+        .await
+        .printed(&[]);
 
     assert_eq!(outcome, Outcome::ok("from stdin\n".to_owned()));
 }
@@ -459,7 +460,7 @@ async fn a_binary_block_is_printed_as_one_json_line_with_its_payload_elided() {
         serde_json::json!({
             "type": "image",
             "mimeType": "image/png",
-            "data": "<8 bytes elided>"
+            "data": "<67 bytes elided>"
         })
     );
     assert_eq!(outcome.stdout.lines().count(), 1);
@@ -1026,7 +1027,10 @@ async fn run_read_only(command: &McpCommand, words: &[&str]) -> Outcome {
         command: "mcp-fixture".to_owned(),
         session: None,
     };
-    command.run(&argv(words), None, Some(&hold)).await
+    command
+        .run(&argv(words), None, Some(&hold))
+        .await
+        .printed(&[])
 }
 
 #[tokio::test]
@@ -1403,7 +1407,7 @@ async fn resources_are_listed_with_the_address_that_reads_them() {
     let read = run(&command, &["--read", "guide://money"]).await;
     assert_eq!(read.stdout, "# Money\n\nRound once, on the total.\n");
     let logo = run(&command, &["--read", "guide://logo"]).await;
-    assert_eq!(logo.stdout, "[image/png, 8 bytes, not read]\n");
+    assert_eq!(logo.stdout, "[image/png, 67 bytes, not read]\n");
     let missing = run(&command, &["--read", "guide://none"]).await;
     assert_eq!(missing.exit_code, 1);
     assert!(missing.stderr.contains("there is no resource guide://none"));

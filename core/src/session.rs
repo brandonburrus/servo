@@ -77,7 +77,7 @@ pub(crate) use permission::JobPasses;
 use permission::Permitted;
 pub(crate) use permission::{Asked, Settled, Subject};
 pub(crate) use permission::{
-    Checkpoint, Desk, Refusal, checkout_of, not_run, settle_hosted, spelled,
+    Checkpoint, Desk, Refusal, checkout_of, file_access, not_run, settle_hosted, spelled,
 };
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
@@ -131,6 +131,7 @@ use crate::steer::{Accepted, Next, Steering};
 use crate::store::{TurnLock, is_chat};
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
+use crate::view_image;
 use servo_agent_sdk::AttachmentKind;
 
 /// The version of the `events.jsonl` shape this core writes.
@@ -1180,6 +1181,8 @@ pub struct Session {
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// How many entries of the transcript were looked through for the name of a picture file.
+    pictures_seen: usize,
     /// What decides how long the provider's cache is asked to keep the next request.
     last_request: Mutex<LastRequest>,
     /// How many context edits the request behind `last_usage` carried.
@@ -1352,6 +1355,7 @@ impl Session {
             change_sources: ChangeSources::default(),
             spending_sources: SpendingSources::default(),
             last_usage: None,
+            pictures_seen: 0,
             last_request: Mutex::default(),
             measured_edits: 0,
             rejected_for_length: false,
@@ -2754,6 +2758,14 @@ impl Session {
             around: self.surroundings(None, None),
             clocks: Arc::clone(&self.call_clocks),
             offline: Arc::clone(&self.place.offline),
+            confinement: {
+                let (executor, env) = self.shell.confinement();
+                crate::dispatch::Confinement {
+                    executor,
+                    env,
+                    guard_dir: self.shell.settings().guard_dir.clone(),
+                }
+            },
         };
         dispatcher.install_checkpoint(checkpoint);
         if let Some(background) = self.shell.background() {
@@ -3884,6 +3896,35 @@ impl Session {
         }
     }
 
+    /// Tell the model how it looks at a picture file, once one is named in what came since
+    /// this was last asked.
+    fn tell_of_pictures(&mut self) {
+        // A copy asks with what the session it was cut from knows.
+        let is_hosted = self.settings.dispatcher.as_ref();
+        let is_hosted = is_hosted.is_some_and(|it| it.hosted().contains_key(view_image::SPEC_NAME));
+        if self.beside.is_some() || !is_hosted || !self.settings.reasoning.accepts(Part::Image) {
+            return;
+        }
+        let entries = self.transcript.entries();
+        let from = std::mem::replace(&mut self.pictures_seen, entries.len());
+        let names = |entry: &TranscriptEntry| view_image::names_picture(&entry.message);
+        // After a resume it looks at everything, and what was compacted away names nothing.
+        let is_named = entries.iter().skip(from).any(|entry| names(entry)) && {
+            let removed = self.removed();
+            // An output goes with the message that has its call.
+            let mut is_gone = false;
+            entries.iter().enumerate().any(|(at, entry)| {
+                if let Some(id) = &entry.id {
+                    is_gone = removed.contains(id);
+                }
+                at >= from && !is_gone && names(entry)
+            })
+        };
+        if is_named && !self.reads(view_image::is_known) {
+            self.tell_once(view_image::NOTE.to_owned(), true);
+        }
+    }
+
     /// Whether the next request has a message that `is` the one looked for.
     fn reads(&self, is: impl Fn(&Message) -> bool) -> bool {
         let found = |entry: &&Arc<TranscriptEntry>| is(&entry.message);
@@ -4505,17 +4546,18 @@ impl Session {
 
     /// Store what a call's commands handed over, and say which parts its result holds. When
     /// one cannot be kept, all of them are left out, and the user is told: the command itself
-    /// is done.
-    async fn keep_pictures(&self, pictures: Vec<Attachment>) -> Vec<ContentPart> {
+    /// is done. The note tells the model, whose command said that the pictures are shown.
+    async fn keep_pictures(&self, pictures: Vec<Attachment>) -> (Vec<ContentPart>, Option<String>) {
         match self.prepare_attachments(pictures).await {
-            Ok(parts) => parts,
+            Ok(parts) => (parts, None),
             Err(error) => {
                 self.emitter.commit(CommittedPayload::Warning {
                     code: ATTACHMENTS_WARNING.to_owned(),
                     message: self.scrubbed(format!("a command's pictures were left out: {error}")),
                     hint: Some("fix what it names, then ask for the pictures again".to_owned()),
                 });
-                Vec::new()
+                let note = format!("[Servo: no picture of this call is shown: {error}]");
+                (Vec::new(), Some(note))
             }
         }
     }
@@ -4956,6 +4998,7 @@ impl Session {
             // that the owner sent.
             self.take_in_commands();
             self.settle_prompt(true);
+            self.tell_of_pictures();
             self.prompt_sent();
             let first = std::mem::take(&mut opening);
             let reply = match self.ask_model(&turn_id, cancel, first).await {
@@ -5695,11 +5738,14 @@ impl Session {
             Ok(mut outcome) => {
                 let after = outcome.state.take();
                 let shell = self.leave_shell(args.shell.as_deref(), state, after);
+                let (kept, unkept) = self.keep_pictures(pictures).await;
+                let notes: Vec<_> = note.into_iter().chain(unkept).collect();
+                let note = (!notes.is_empty()).then(|| notes.join("\n"));
                 let mut payload = self
                     .ran((&call_id, &args), outcome, shell, note.as_deref(), cancel)
                     .await;
                 if let CommittedPayload::ToolFinished { parts, .. } = &mut payload {
-                    *parts = self.keep_pictures(pictures).await;
+                    *parts = kept;
                 }
                 payload
             }

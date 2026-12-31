@@ -57,8 +57,14 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler};
 use serde_json::{Map, Value, json};
 
-/// The first eight bytes of every PNG file: enough of an image for a binary block.
-pub(crate) const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+/// A PNG file of one pixel.
+pub(crate) const PIXEL: [u8; 67] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x3a, 0x7e, 0x9b,
+    0x55, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x01, 0x48, 0xaf, 0xa4, 0x71, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+];
 
 /// What `die` does: a process exits, an in-process server hangs up its end.
 pub(crate) type Die = Arc<dyn Fn() + Send + Sync>;
@@ -379,7 +385,7 @@ impl ServerHandler for Fixture {
             "guide://money" => ResourceContents::text("# Money\n\nRound once, on the total.", &uri),
             "guide://logo" => {
                 use base64::Engine as _;
-                let data = base64::engine::general_purpose::STANDARD.encode(PNG_SIGNATURE);
+                let data = base64::engine::general_purpose::STANDARD.encode(PIXEL);
                 ResourceContents::blob(data, &uri).with_mime_type("image/png")
             }
             _ => match uri.strip_prefix("api://") {
@@ -431,7 +437,7 @@ impl ServerHandler for Fixture {
             }
             "image" => {
                 use base64::Engine as _;
-                let data = base64::engine::general_purpose::STANDARD.encode(PNG_SIGNATURE);
+                let data = base64::engine::general_purpose::STANDARD.encode(PIXEL);
                 Ok(CallToolResult::success(vec![ContentBlock::image(data, "image/png")]).into())
             }
             "env" => {

@@ -417,7 +417,7 @@ async fn results_other_than_text_print_as_the_spec_says() {
 
     assert_eq!(structured.stdout, "{\n  \"answer\": 42\n}\n");
     let block: Value = serde_json::from_str(image.stdout.trim_end()).expect("one JSON line");
-    assert_eq!(block["data"], "<8 bytes elided>");
+    assert_eq!(block["data"], "<67 bytes elided>");
     assert_eq!(block["mimeType"], "image/png");
     assert_eq!((failure.code, failure.stdout.as_str()), (1, ""));
     assert_eq!(failure.stderr, "the fixture failed on purpose\n");
