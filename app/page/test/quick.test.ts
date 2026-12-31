@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Desk } from "../src/model/desk";
@@ -156,6 +156,11 @@ describe.skipIf(!SERVO)("the quick window", { timeout: 30_000 }, () => {
       const { to, asksFor } = (await brings(panel, { folder: other }))!;
       expect([to!.name, asksFor, panel.opened]).toEqual(["other", undefined, 1]);
       expect(knownOf(desk).fresh.length).toBe(before);
+      writeFileSync(join(other, ".mcp.json"), JSON.stringify({ mcpServers: { one: { command: "true" } } }));
+      expect(await panel.send("Make it", to!)).toMatchObject({ goes: true });
+      panel.asks({ is: "drops" });
+      expect(knownOf(desk).fresh.length).toBe(before);
+      rmSync(join(other, ".mcp.json"));
       expect(await panel.send("Make it", to!)).toBeNull();
       expect(knownOf(desk).fresh.map((it) => it.root)).toContain(to!.root);
       await until("it is there", () => desk.items().some((it) => it.root === to!.root));

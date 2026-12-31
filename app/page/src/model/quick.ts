@@ -75,7 +75,7 @@ export type Told = { is: "known"; known: Known } | { is: "offers"; offer: Offer 
 /** What the shell does for the menu bar and the panel. */
 export interface PanelHost {
   /** Say something to the page of the other window. */
-  tell(said: Asked | Told | Forgets | Forgot): void;
+  tell(said: Asked | Told | Forgets | Forgot): void | Promise<void>;
   told(heard: (said: unknown) => void): void;
   /** What the item in the menu bar shows. */
   bar(needs: number, isWorking: boolean): void;
@@ -110,6 +110,8 @@ export class Quick {
   /** What was brought, for a panel whose page was not there yet. */
   private offer: Offer | null = null;
   private hasAsked = false;
+  /** Counts what was brought, since only the last of it counts. */
+  private brought = 0;
 
   constructor(private readonly desk: Desk, private readonly place: Place, private readonly panel: PanelHost) {}
 
@@ -126,6 +128,7 @@ export class Quick {
     const { desk, panel } = this;
     const it = await panel.brought().catch(() => null);
     if (!it) return;
+    const n = (this.brought += 1);
     await desk.loaded();
     // The first start asks for a folder, and this one is the answer.
     if (desk.first && "folder" in it) {
@@ -134,8 +137,10 @@ export class Quick {
     }
     try {
       const offer = "text" in it ? { quote: it.text } : await this.offerOf(it.folder);
+      if (n !== this.brought) return;
       if (!this.hasAsked) this.offer = offer;
-      panel.tell({ is: "offers", offer });
+      // It is there before the window opens.
+      await panel.tell({ is: "offers", offer });
       panel.open();
     } catch (error) {
       desk.manage.fails(error);
@@ -169,9 +174,9 @@ export class Quick {
     const { desk, place } = this;
     switch (it.is) {
       case "asks":
-        this.panel.tell({ is: "known", known: knownOf(desk) });
+        void this.panel.tell({ is: "known", known: knownOf(desk) });
         this.hasAsked = true;
-        if (this.offer) this.panel.tell({ is: "offers", offer: this.offer });
+        if (this.offer) void this.panel.tell({ is: "offers", offer: this.offer });
         this.offer = null;
         return;
       case "send": return void this.sends(it);
@@ -179,8 +184,10 @@ export class Quick {
       case "open": {
         const held = this.held?.n === it.n ? this.held?.it : null;
         this.held = null;
-        if (held) place.shows(held);
-        else if (it.session && desk.item(it.session)) place.open(it.session);
+        if (held) {
+          void this.joins(held.root);
+          place.shows(held);
+        } else if (it.session && desk.item(it.session)) place.open(it.session);
         return desk.host.show();
       }
       case "quits":
@@ -190,6 +197,12 @@ export class Quick {
         place.newHere();
         return desk.host.show();
     }
+  }
+
+  /** A folder that was brought is the app's from now on. */
+  private async joins(root: string) {
+    const { desk } = this;
+    if (!desk.lists.groups.some((it) => it.root === root)) await desk.add(root).catch((error: unknown) => desk.manage.fails(error));
   }
 
   private drops() {
@@ -213,7 +226,6 @@ export class Quick {
     if (desk.first) return { text: "Servo isn’t set up yet. Your text stays here.", act: "Set it up" };
     if (isShell(text) || COMMAND.test(text)) return { text: "Commands run in the window of a session.", act: "Open Servo" };
     if (to.session && desk.item(to.session)?.state === "needsYou") return WAITS;
-    if (!to.session && !desk.lists.groups.some((it) => it.root === to.root)) await desk.add(to.root);
     const it = to.session ? desk.conversation(to.session) : Conversation.begun(to.root, to.root, null, desk);
     if (!it) return { text: "This session is not there any more.", act: "Open Servo" };
     if (it.stage.is === "needs") return WAITS;
@@ -228,6 +240,7 @@ export class Quick {
         act: kind === "provider" ? "Set it up" : "Look at it", goes: true,
       };
     }
+    if (!to.session) await this.joins(to.root);
     if (opens) {
       place.shows(it);
       desk.host.show();

@@ -86,6 +86,15 @@ test("a folder and text of other apps open the quick window with them", () =>
     panel.shell.emit("opens", "quick");
     await panel.box(".quick");
     await panel.gone(".qtq");
+    // What is brought while a message is on its way stays when that has gone.
+    panel.shell.holds = true;
+    await panel.page.type("Slow one");
+    await panel.page.press("Enter");
+    app.shell.brings({ text: { text: "The next thing", from: "Mail" } });
+    await shows("Text from Mail");
+    panel.shell.lets();
+    await panel.until("the field is free", () => document.querySelector<HTMLTextAreaElement>(".quick textarea")!.value === "");
+    await shows("Text from Mail");
   }));
 
 test("a shortcut is recorded in the quick window, and one of macOS is refused", () =>

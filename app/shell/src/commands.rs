@@ -221,7 +221,9 @@ fn path_of(url: &str) -> Option<String> {
 /// The owner began to drag the file at `path`, which other apps then get.
 #[tauri::command]
 pub async fn drag(window: WebviewWindow, path: String) -> Answer<()> {
-    if !Path::new(&path).is_absolute() || !Path::new(&path).is_file() {
+    // A link can lead out of the project, and a command of Servo's could have made it.
+    let is_file = fs::symlink_metadata(&path).is_ok_and(|it| it.is_file());
+    if !Path::new(&path).is_absolute() || !is_file {
         return Err("There is no such file".into());
     }
     let label = window.label().to_owned();

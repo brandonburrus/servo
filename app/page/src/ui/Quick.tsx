@@ -120,6 +120,8 @@ function QuickWindow({ ref, isShown, opened, said, known, offer, setOffer, panel
   const isNew = !!offer?.asksFor && to === offer.to;
   /** The one that it opened with last. */
   const last = useRef<Offer | null>(null);
+  /** The one that went with the last message, and where that went. */
+  const sent = useRef<{ offer: Offer | null; to: Target } | null>(null);
 
   useLayoutEffect(() => {
     if (!isShown) return;
@@ -144,9 +146,17 @@ function QuickWindow({ ref, isShown, opened, said, known, offer, setOffer, panel
   said.current = (it) => {
     if (it.is === "known" || it.is === "offers" || it.n !== count.current) return;
     setSending(false);
-    if (it.is === "refused") return setWhy(it.why);
+    const went = sent.current?.offer ?? null;
+    if (it.is === "refused") {
+      // What it was about comes back with it, also when something else was brought meanwhile.
+      last.current = went;
+      setOffer(went);
+      setPicked(sent.current!.to);
+      return setWhy(it.why);
+    }
     setText("");
     setPicked(null);
+    if (offer !== went) return;
     setOffer(null);
     close();
   };
@@ -159,6 +169,7 @@ function QuickWindow({ ref, isShown, opened, said, known, offer, setOffer, panel
     setWhy(null);
     setListed(false);
     setSending(true);
+    sent.current = { offer, to };
     panel.tell({ is: "send", n: (count.current += 1), text: text.trim(), to, opens, ...(quote ? { quote } : {}) });
   };
   const pick = (it: Target) => {

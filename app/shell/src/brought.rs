@@ -3,7 +3,7 @@
 
 use crate::{commands::files_on, look};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSPasteboard, NSWorkspace};
+use objc2_app_kit::{NSPasteboard, NSRunningApplication, NSWorkspace};
 use objc2_foundation::NSString;
 use serde::Serialize;
 use std::sync::{Mutex, PoisonError};
@@ -64,9 +64,10 @@ fn text_on(pasteboard: &NSPasteboard) -> Option<Brought> {
     if text.trim().is_empty() {
         return None;
     }
-    // The app stays in front, since the panel comes over it.
+    // The app stays in front, since the panel comes over it. While Servo starts it can be Servo itself.
     let from = NSWorkspace::sharedWorkspace()
         .frontmostApplication()
+        .filter(|it| *it != NSRunningApplication::currentApplication())
         .and_then(|it| it.localizedName())
         .map(|it| it.to_string());
     Some(Brought::Text { text, from })

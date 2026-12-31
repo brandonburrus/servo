@@ -272,6 +272,13 @@ export class Shell {
     this.emit("brought", null);
   }
   private brought: Brought | null = null;
+  /** Keep what this window says to the main one until `lets`. */
+  holds = false;
+  private readonly held: unknown[] = [];
+  lets() {
+    this.holds = false;
+    for (const said of this.held.splice(0)) this.windows[0]!.emit("told", said);
+  }
 
   private prefers(change: object) {
     this.look = Object.fromEntries(Object.entries({ ...this.look, ...change }).filter(([, it]) => it !== null)) as unknown as Look;
@@ -356,6 +363,7 @@ export class Shell {
       case "prefer": return this.prefers(args.change);
       case "fonts": return { text: ["Helvetica"], code: ["Menlo"] };
       case "pass_on": {
+        if (this.holds) return void this.held.push(args.said);
         const [main, ...others] = this.windows;
         for (const it of this === main ? others : [main!]) it.emit("told", args.said);
         return;

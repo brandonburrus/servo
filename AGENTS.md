@@ -48,7 +48,7 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
   crate list or count
   ([ADR-0042](spec/adr/0042-published-set-from-manifests.md)).
 - `unsafe_code` is forbidden workspace-wide. The one exception is `app/shell/object`, which is never published
-  ([ADR-0157](spec/adr/0157-the-mac-app-has-one-crate-with-unsafe-code.md)).
+  ([ADR-0157](spec/adr/0157-the-mac-app-has-one-crate-with-unsafe-code.md), [ADR-0178](spec/adr/0178-the-crate-with-unsafe-code-holds-what-macos-calls.md)).
 
 ## Skills
 

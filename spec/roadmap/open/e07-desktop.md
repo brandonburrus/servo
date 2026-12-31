@@ -44,7 +44,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F158 — Mac integrations** (M14) (P3) (after `F66`, `F67`) ([spec](../../tech/mac-app.md#the-release-after-the-first))
   - [ ] **S727** — Show sessions in macOS widgets.
   - [ ] **S728** — Offer actions to Shortcuts and Siri, and session titles to Spotlight.
-  - [ ] **S729** — Start a session from Finder, and take text, links, and pictures from other apps.
+  - [x] **S729** — Start a session from the Finder or with text that is selected in any app, and drag files out of `Changes` ([how it works](../../tech/mac-app.md#from-other-apps), [ADR-0178](../../adr/0178-the-crate-with-unsafe-code-holds-what-macos-calls.md)).
+  - [ ] **S1120** — Take text, links, and pictures from the Share menu of other apps.
 - [ ] **F160 — Linux app** (M18) (P3) (after `F71`, `F163`, `F165`, `F76`) ([ADR-0088](../../adr/0088-the-linux-app-is-electron-and-needs-no-server.md), [spec](../../tech/linux-app.md))
   - [ ] **S730** — Run the web interface's page in an Electron window that starts `servo rpc` by itself, with no port and no sign-in.
   - [ ] **S752** — Notify through the desktop, where a permission can be refused and a session opened.

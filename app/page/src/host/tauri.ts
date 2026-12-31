@@ -180,7 +180,7 @@ export class TauriHost implements Host {
     this.driving = this.driving.then(() => invoke(name, given)).catch(() => {});
   }
   readonly panel: PanelHost = {
-    tell: (said) => void invoke("pass_on", { said }),
+    tell: (said) => invoke<void>("pass_on", { said }).catch(() => {}),
     told: (heard) => void getCurrentWebviewWindow().listen("told", (it) => heard(it.payload)),
     bar: (needs, isWorking) => void invoke("menu_bar", { needs, isWorking }),
     opens: async (heard) => void (await getCurrentWebviewWindow().listen<Shows | null>("opens", (it) => heard(it.payload))),
