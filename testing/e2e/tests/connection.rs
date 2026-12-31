@@ -447,6 +447,17 @@ async fn every_slash_command_of_the_build_ends_over_the_connection() {
                         Some(HostSaid::Switch(_, answering)) => {
                             answering.refuse(&Error::Other("not here".to_owned()));
                         }
+                        // A question of its own waits for its answer in the log.
+                        Some(HostSaid::Event(StreamItem::Event { event, .. })) => {
+                            if let EventPayload::QuestionRequested { question_id, .. } = &event.payload {
+                                let no = Answer::Question {
+                                    question_id: question_id.clone(),
+                                    reply: QuestionReply::Declined,
+                                };
+                                let client = surface.client.clone();
+                                tokio::spawn(async move { client.call(no).await });
+                            }
+                        }
                         // What it shows is not looked at, and dropping what it asks backs
                         // out of it.
                         Some(_) => {}
