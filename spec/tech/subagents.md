@@ -142,7 +142,9 @@ failure.
 | `interrupted` | Servo exited while it ran | |
 
 An agent whose parent is an agent that has ended cannot be continued: nobody would read its
-answer. `agent send` is refused and says to continue the parent first.
+answer. `agent send` is refused and says to continue the parent first. A parent that is
+closing counts as ended: whether it still goes on is decided in the same step that queues the
+agent.
 
 `finished` is decided under the same lock that `agent send` and a result's arrival take. An
 agent whose last child just ended therefore reads that result before it can finish, and a

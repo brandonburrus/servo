@@ -32,7 +32,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 pub(super) use log::Known;
 use log::Log;
 
-use super::{Agent, Ending, listed, stopped, uncommitted_words};
+use super::{Agent, Ending, Work, listed, stopped, uncommitted_words};
 use crate::child::{ChildRequest, Lineage, Place, ProgramFound, ProgramOpen};
 use crate::events::Fanout;
 use crate::exec::LocalExecutor;
@@ -413,17 +413,14 @@ impl<'a> Run<'a> {
         let (tell, told) = mpsc::unbounded_channel();
         let first = {
             let mut cell = agent.cell();
-            cell.program = Some(Arc::new(Working {
+            let working = Arc::new(Working {
                 fanout: Arc::clone(&log.fanout),
                 told: tell,
-            }));
-            cell.state = AgentState::Running;
+            });
             let mut words = vec![task];
-            words.append(&mut cell.waiting);
+            words.append(&mut agent.runs(&mut cell, Work::Program(working)));
             words.join("\n\n")
         };
-        agent.seat.stands(AgentState::Running);
-        agent.changed.send_replace(AgentState::Running);
         log.told(&first);
         let before = match session {
             None => about,
@@ -603,7 +600,7 @@ impl<'a> Run<'a> {
     fn is_quiet(&mut self) -> bool {
         let mut cell = self.agent.cell();
         if self.told.is_empty() {
-            cell.program = None;
+            cell.life.close(false);
             return true;
         }
         false
@@ -663,7 +660,7 @@ impl<'a> Run<'a> {
 
     /// Have it end, and see that nothing it started goes on.
     async fn close(mut self, ending: Ending) -> Ending {
-        self.agent.cell().program = None;
+        self.agent.cell().life.close(false);
         for question in self.questions.values() {
             question.cancel();
         }

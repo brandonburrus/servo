@@ -1106,6 +1106,28 @@ async fn a_stop_that_comes_after_the_answer_does_not_swallow_it() {
     assert!(top.report().contains("said the finding"));
 }
 
+/// The lineage it was found through still stands, but what it works for takes nothing in.
+#[tokio::test]
+async fn an_agent_of_one_that_is_closing_is_not_continued_alone() {
+    let top = Top::new().await;
+    top.world.lingers.store(true, Ordering::SeqCst);
+    // The inner one closes first, and is let go at once.
+    top.world.open("closing");
+    top.start("start 1: small").await;
+    eventually(|| {
+        let asked = top.world.was_asked();
+        (asked.iter().filter(|it| *it == "closing").count() == 2).then_some(())
+    })
+    .await;
+    let found = top.model.agent("1.1").await.expect("a lookup");
+    let inner = found.expect("1.1");
+    let refused = inner.send("more").await.expect_err("refused").to_string();
+    assert!(refused.contains("continue that one first"), "{refused}");
+    assert_eq!(inner.info().await.state, AgentState::Finished);
+    top.world.open("closing");
+    top.told(1).await;
+}
+
 #[tokio::test]
 async fn a_message_to_one_that_is_being_stopped_is_read_afterwards() {
     let top = Top::new().await;
