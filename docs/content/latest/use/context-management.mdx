@@ -65,6 +65,22 @@ To make that the default, set the strategy in your config:
 }
 ```
 
+## Hand the next step to a fresh session
+
+When the next piece of work needs only the outcome of this one, start over instead of
+summarizing. Say what comes next:
+
+<Prompt>
+  /handoff build the refund page for support
+</Prompt>
+
+The model writes a message with the goal, what is done, what was decided, and the files that
+matter. It waits in your prompt, so read it, fix what is wrong, and press `Enter`. The new session
+starts with that message and an empty context, and the old one stays in `/sessions`.
+
+[`/handoff`](/reference/slash-commands/handoff/) can also give the message to an agent or a
+workflow, or start the new session on another model.
+
 ## Compact automatically
 
 Run `/compact auto` to turn automatic compaction on for the current project, or
@@ -214,6 +230,7 @@ window, and automatic compaction still needs a known window.
 - `/compact` summarizes the older work and keeps your messages, the model's
   answers, the last turn, and pinned messages.
 - `/compact full` folds everything before the last turn into one summary.
+- `/handoff` starts a fresh session with a message that you edit first.
 - `/compact auto` turns on compaction at the threshold, 90 percent by default. It
   needs a known token count and context window.
 - Dropping, summarizing, and pinning messages change the model's view only.

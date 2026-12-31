@@ -99,6 +99,7 @@ branch switched since the session ran shows the new branch, and a session in a
 | `parent_id` | Present for a session a plugin spawned. |
 | `depth` | Spawn depth: `0` for a session a person started. |
 | `forked_from` | Present for a fork: the `session_id` it was copied from, the `turn` it ends on (counted from 1), the `seq` of the last record it copied, and `workspace`, which says [where it works](/reference/session-files/#forks). |
+| `handed_off_from` | Present for a session that [`/handoff`](/reference/slash-commands/handoff/) started: the ID of the one that wrote its first message. |
 | `status` | The state in the session's index: `active`, `idle`, `interrupted`, or `error`. `running` says whether it is running now. |
 | `running` | Present while the session runs in a process of its own; see below. |
 | `archived` | `true` for an archived session, which only `--archived` lists. Absent otherwise. |

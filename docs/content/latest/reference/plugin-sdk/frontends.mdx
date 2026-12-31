@@ -331,6 +331,10 @@ Return a `HelpSection` with a name, a sentence or two about the entries, and one
 summary, labeled facts, Markdown text, and the `insert` text that choosing the entry writes in the prompt.
 `with_empty` sets what is shown when there are no entries.
 
+`with_handoff` on an entry puts it in the list of who can get a
+[`/handoff`](/reference/slash-commands/handoff/). Its `TakesHandoff` says what tells the entry from the others,
+and the model, the effort, or the inputs it has. The terminal reads it from the `agents` and `workflows` plugins.
+
 `subcommands` lists the command's nested forms as `CommandDoc` entries, built the
 same way with `CommandDoc::new` and `with_*`, including `with_usage`,
 `with_aliases`, `with_details`, and `with_subcommands`. `/help <command>` lists
