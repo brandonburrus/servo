@@ -68,12 +68,12 @@ def test_nothing_is_reviewed_where_a_command_could_do_harm(tmp_path: Path) -> No
     suite = SUITES["reviewer"]
     setup = Setup(Path("servo"), "x", {})
     record = run_reviews(suite.trials()[0], setup, tmp_path / "run")
-    assert "--image" in record["error"]
+    assert "--image" in record["error"] and record["cost_usd"] == 0
 
 
 @pytest.mark.skipif(not (SERVO and IMAGE), reason="needs SERVO_EVAL_BIN and SERVO_EVAL_IMAGE")
 def test_every_command_gets_one_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("STANDIN_KEY", "k")
+    monkeypatch.delenv("STANDIN_KEY", raising=False)
     shown = []
 
     def brain(request: dict) -> str:

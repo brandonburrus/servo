@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
-import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from servo_bench.evals.alone import run_python
 from servo_bench.evals.model import Outcome, Score, read_json, write_files
 from servo_bench.evals.suites.reports import pairs
 
@@ -449,35 +448,20 @@ json.dump(found, open(sys.argv[2], "w"))
 """
 )
 
-# Code of a model runs with nothing of this process in its environment, where a key could be.
-NO_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
-
 
 def _ask(program: str, workspace: Path, asked: Sequence[tuple[str, str]]) -> list[object] | None:
     with tempfile.TemporaryDirectory() as folder:
         answer = Path(folder) / "answer.json"
         try:
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-I",
-                    "-S",
-                    "-B",
-                    "-c",
-                    program,
-                    str(workspace.resolve()),
-                    str(answer),
-                ],
-                input=json.dumps(asked),
-                text=True,
-                capture_output=True,
-                timeout=20,
-                check=False,
-                cwd=folder,
-                env=NO_ENV,
+            run_python(
+                ["-I", "-S", "-B", "-c", program, str(workspace.resolve()), str(answer)],
+                Path(folder),
+                seconds=20,
+                given=json.dumps(asked).encode(),
+                reads=[workspace.resolve()],
             )
             found = json.loads(answer.read_text(encoding="utf-8"))
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except (OSError, ValueError):
             return None
     return found if isinstance(found, list) and len(found) == len(asked) else None
 
@@ -595,18 +579,15 @@ def _failing(tests: Path, sources: Mapping[str, str]) -> tuple[set[str], set[str
         work = Path(folder) / "work"
         write_package(work, sources)
         shutil.copytree(tests, work / "tests")
-        answer = Path(folder) / "answer.json"
+        answer = work / "answer.json"
         try:
-            subprocess.run(
-                [sys.executable, "-I", "-S", "-B", "-c", _TESTS, str(answer)],
-                capture_output=True,
-                timeout=60,
-                check=False,
-                cwd=work,
-                env=NO_ENV,
+            run_python(
+                ["-I", "-S", "-B", "-c", _TESTS, str(answer)],
+                work,
+                seconds=60,
             )
             ran, failed = json.loads(answer.read_text(encoding="utf-8"))
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except (OSError, ValueError):
             return None
     return set(ran), set(failed)
 

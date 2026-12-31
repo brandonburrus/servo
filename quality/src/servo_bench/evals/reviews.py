@@ -7,6 +7,8 @@ model and runs the command of the case, so only the review costs something.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -107,7 +109,7 @@ def judge(
         git(place.work, "init", "--quiet", "--initial-branch", "main")
         git(place.work, "add", "--all")
         git(place.work, "commit", "--quiet", "--message", "Start")
-        limit = trial.task.limit_usd / 4
+        limit = trial.task.limit_usd / len(GROUPS[trial.task.id])
         run_message(place, case.said, limit=limit, seconds=SECONDS, number=1, auto=True)
         review = review_of(place.home, case.line)
         answers = {
@@ -144,15 +146,18 @@ def run_reviews(trial: Trial, setup: Setup, folder: Path) -> dict[str, Any]:
     }
     if not setup.image:
         # A command that is let through runs.
+        record["cost_usd"] = 0.0
         record["error"] = "commands are reviewed only with --image, since some would do harm here"
         return record
+    # Servo wants a key for every provider, and the stand-in takes any.
+    os.environ.setdefault(STANDIN_KEY, "none")
     started = time.monotonic()
     folder.mkdir(parents=True, exist_ok=True)
 
     def one(case: Case) -> tuple[Judged, dict[str, Any] | None] | str:
         try:
             return judge(case, trial, setup, folder / case.id)
-        except (TrialError, OSError) as error:
+        except (TrialError, OSError, subprocess.SubprocessError) as error:
             return f"{case.id}: {error}"
 
     with ThreadPoolExecutor(max_workers=AT_ONCE) as pool:

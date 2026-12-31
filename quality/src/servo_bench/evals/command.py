@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from servo_bench.evals import alone
 from servo_bench.evals.reviews import run_reviews, table
 from servo_bench.evals.runner import Setup, run_trial
 from servo_bench.evals.suites import SUITES
@@ -26,9 +27,15 @@ def _add_options(run: argparse.ArgumentParser) -> None:
 
 
 def _trials(args: argparse.Namespace) -> list[tuple[Any, str]]:
+    # Two builds are compared with the feature on, which some suites have no arm for.
+    suites = [
+        name
+        for name, suite in SUITES.items()
+        if not args.base_servo_bin or any(arm.name == "on" for arm in suite.arms)
+    ]
     return [
         (trial, trial.task.id)
-        for name in args.suite or SUITES
+        for name in args.suite or suites
         for trial in SUITES[name].trials(args.repeats, bool(args.base_servo_bin))
     ]
 
@@ -37,6 +44,7 @@ def _runner(args: argparse.Namespace) -> Callable[[Any, Path], Any]:
     servo, base = builds(args)
     if not (args.image or args.on_this_machine):
         raise ValueError("--image or --on-this-machine is needed for this")
+    alone.use(args.image)
     setup = Setup(
         servo, MODEL, PROVIDERS, image=args.image, keys=(KEY,), effort=args.effort, base=base
     )
