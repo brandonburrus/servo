@@ -663,7 +663,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 ### A question of the model
 
 - **The card has the question as its first line**, the title that the model gave it if there is one, and a button for each choice, one under
-  the other and in the model's order. A click answers. No choice is marked as the right one, since the model marks none.
+  the other and in the model's order. A click answers. No choice is marked as the right one, since the model marks none. [Several questions, a recommended choice, and previews](questions.md) are planned.
 - **When several can be chosen**, each has a check mark, and `Answer` sends them. It cannot be pressed without one.
 - **The field answers too.** It says `Or answer in your own words`, or `Answer` when the question has no choices, and what is sent there is
   the answer, [also without a choice](rpc.md#what-the-session-connection-gains). An ordinary message can wait until then: nothing else goes on in the turn.

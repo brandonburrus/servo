@@ -1191,6 +1191,8 @@ directly above it shows a spinner and dim `Waiting for your answer` in place of
 the turn's ordinary status, unless an OS keychain wait takes the row with
 `Waiting for you to unlock the keychain`.
 
+[Several questions in one box, a recommended choice, previews, and a question that waits](tech/questions.md) are planned.
+
 - **The question shares the box with its answer or choices.** The question is
   drawn in the prose tone after terminal instructions are stripped and is wrapped
   to the inner width; later lines are cut with `…` when the box cannot show them
