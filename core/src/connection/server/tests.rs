@@ -294,3 +294,48 @@ async fn what_the_loss_of_a_client_means_is_what_it_said() {
         assert_eq!((register.now().surfaces, register.now().in_view), (0, 0));
     }
 }
+
+#[tokio::test]
+async fn a_file_that_is_paged_through_is_read_once() {
+    let file: Vec<u8> = (0..BLOB_PART_MOST * 2 + 1).map(|at| at as u8).collect();
+    let paging = Paging::default();
+    let reads = std::cell::Cell::new(0);
+    let blob = BlobRef::new("sha256:file");
+    let mut offset = 0;
+    let mut paged = Vec::new();
+    loop {
+        let read = async {
+            reads.set(reads.get() + 1);
+            Ok(file.clone())
+        };
+        let part = paging.part(&blob, offset, read).await.expect("read");
+        paged.extend(STANDARD.decode(&part.data_b64).expect("base64"));
+        match part.next {
+            Some(next) => offset = next,
+            None => break,
+        }
+    }
+    assert_eq!(paged, file);
+    assert_eq!(reads.get(), 1);
+    assert!(
+        paging.lock().is_none(),
+        "nothing is held after the last part"
+    );
+}
+
+/// A first part is always read anew, and a later one only for the file that is held.
+#[tokio::test]
+async fn what_is_held_answers_only_for_the_rest_of_its_own_file() {
+    let paging = Paging::default();
+    let long = vec![1; BLOB_PART_MOST + 1];
+    let held = BlobRef::new("sha256:held");
+    let other = BlobRef::new("sha256:other");
+    paging
+        .part(&held, 0, async { Ok(long) })
+        .await
+        .expect("read");
+    for (blob, offset) in [(&held, 0), (&other, 1)] {
+        let gone = async { Err(Error::Other("gone".to_owned())) };
+        assert!(paging.part(blob, offset, gone).await.is_err());
+    }
+}
