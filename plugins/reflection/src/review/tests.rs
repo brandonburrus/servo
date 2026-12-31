@@ -168,11 +168,13 @@ async fn what_a_new_suggestion_could_not_say_is_refused() {
     let project = &world.reflection.project;
     let kept = &world.reflection.kept;
     kept.change_suggestions(project, |there| there[1].state = State::Declined)
+        .await
         .unwrap();
     refuses(&["revise", line], "ask before git push", 1, "declined that").await;
     refuses(&["note", rule, "why"], "", 1, "decided on it already").await;
     assert_eq!(world.reflection.suggestions()[0].before, None);
     kept.change_suggestions(project, |there| there[0].state = State::Accepted)
+        .await
         .unwrap();
     assert!(
         runs(&world, &["show"], "")
@@ -187,13 +189,14 @@ async fn what_a_new_suggestion_could_not_say_is_refused() {
 async fn a_workflow_is_rewritten_whole_and_runs_nothing_new() {
     const TEXT: &str = "---\nname: tidy-up\ndescription: Tidy\n---\n\n# Tidy\n- run: npm test\n";
     let (world, ids) = world();
-    let sources = world.reflection.workflows.sources().unwrap();
+    let sources = world.reflection.workflows.get().unwrap();
     let flow = by_hand::checked(sources.as_ref(), TEXT, None).unwrap();
     let of_line = ids[0].clone();
     world
         .reflection
         .kept
         .change_suggestions("/work/shop", |there| there[1].does = Does::Workflow(flow))
+        .await
         .unwrap();
     let mut settings = world.reflection.settings.clone();
     settings.changes = Change::ALL.to_vec();
@@ -204,7 +207,9 @@ async fn a_workflow_is_rewritten_whole_and_runs_nothing_new() {
     assert!(shown.contains("a new workflow for the project"), "{shown}");
     assert!(shown.contains(".servo/workflows/tidy-up/WORKFLOW.md\n+ ---\n+ name"));
 
-    let longer = format!("{TEXT}# Report");
+    // It keeps the limit that new ones get, whatever the text says.
+    let endless = TEXT.replace("---\n\n#", "limits:\n  requests: 90000\n---\n\n#");
+    let longer = format!("{endless}# Report");
     let (code, said) = runs(&world, &["revise", id], &longer).await;
     assert_eq!(code, 0, "{said}");
     assert!(
@@ -216,9 +221,11 @@ async fn a_workflow_is_rewritten_whole_and_runs_nothing_new() {
         shown.contains("it said: tidy-up, with the steps Tidy\n"),
         "{shown}"
     );
+    assert!(shown.contains("limits: { requests: 20 }"), "{shown}");
+    assert!(!shown.contains("90000"), "{shown}");
     for (text, why) in [
         ("", "has to hold the new text"),
-        ("no steps", "it has no steps"),
+        ("no steps", "it does not start with front matter"),
         (
             &*format!("{TEXT}- run: rm -r out"),
             "a command that the suggestion does not have",
@@ -237,7 +244,7 @@ async fn a_workflow_is_rewritten_whole_and_runs_nothing_new() {
 #[tokio::test]
 async fn an_agent_definition_is_rewritten_and_gets_no_more_rights() {
     let (mut world, ids) = world();
-    let sources = world.reflection.agents.sources().unwrap();
+    let sources = world.reflection.agents.get().unwrap();
     let root = world.reflection.root.clone().unwrap();
     let text = "---\nname: races\ndescription: Looks for races\nread_only: true\n---\nLook.\n";
     let new = root.join(".servo/agents/races.md");
@@ -254,6 +261,7 @@ async fn an_agent_definition_is_rewritten_and_gets_no_more_rights() {
         there[0].does = Does::Agent(new);
         there[1].does = Does::Agent(change);
     })
+    .await
     .unwrap();
     let mut settings = world.reflection.settings.clone();
     settings.changes = Change::ALL.to_vec();
@@ -312,7 +320,7 @@ async fn an_agent_definition_is_rewritten_and_gets_no_more_rights() {
 #[tokio::test]
 async fn a_skill_is_rewritten_and_keeps_its_other_fields() {
     let (mut world, ids) = world();
-    let sources = world.reflection.skills.sources().unwrap();
+    let sources = world.reflection.skills.get().unwrap();
     let root = world.reflection.root.clone().unwrap();
     let text = "---\nname: add-field\ndescription: Adds a field\n---\nRun it.\n";
     let new = root.join(".servo/skills/add-field/SKILL.md");
@@ -328,6 +336,7 @@ async fn a_skill_is_rewritten_and_keeps_its_other_fields() {
         there[0].does = Does::Skill(new);
         there[1].does = Does::Skill(change.unwrap());
     })
+    .await
     .unwrap();
     let mut settings = world.reflection.settings.clone();
     settings.changes = Change::ALL.to_vec();
@@ -393,8 +402,10 @@ async fn a_change_at_the_same_time_wins() {
         .reflection
         .kept
         .change_suggestions(project, edits)
+        .await
         .unwrap();
-    let refusal = call.change(&seen, |_, _| Ok(())).unwrap_err();
+    let changed = tokio::task::spawn_blocking(move || call.change(&seen, |_, _| Ok(())));
+    let refusal = changed.await.unwrap().unwrap_err();
     assert!(refusal.text.contains("at the same time"));
 }
 
@@ -422,7 +433,10 @@ async fn the_model_is_told_once_which_one_is_in_front_of_the_user() {
     let mut outside = says();
     outside.from = Some("an issue".to_owned());
     assert!(hears(outside).await.is_none());
+    // A message that is refused after the hook has told nothing.
+    assert!(hears(says()).await.is_some());
     let patch = hears(says()).await.unwrap();
+    patch.was_told();
     assert_eq!(
         (patch.input.as_str(), patch.quiet),
         ("is it so everywhere?", true)
@@ -439,7 +453,11 @@ async fn the_model_is_told_once_which_one_is_in_front_of_the_user() {
 #[tokio::test]
 async fn a_review_is_not_read_afterwards() {
     let (world, _) = world();
-    let review = world.reflection.kept.suggestions(&world.reflection.project);
+    let review = world
+        .reflection
+        .kept
+        .suggestions(&world.reflection.project)
+        .unwrap();
     assert_eq!(review.len(), 2);
     {
         let mut list = world.session.past.list.lock().unwrap();
@@ -469,6 +487,7 @@ async fn the_command_of_a_hook_is_the_users_to_say() {
             command: "task fmt".to_owned(),
         };
     })
+    .await
     .unwrap();
     let waiting = world.reflection.waiting();
     let hook = waiting
@@ -503,6 +522,7 @@ async fn what_is_right_outside_is_the_users_to_say() {
     kept.change_suggestions("/work/shop", |there| {
         there[0].does = Does::Correct(fix.clone());
     })
+    .await
     .unwrap();
     let waiting = world.reflection.waiting();
     let ours = waiting

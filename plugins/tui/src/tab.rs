@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::OwnerNotice;
 
 use crate::app::App;
-use crate::notify::Known;
+use crate::notify::{Between, Known};
 
 /// How often a bar that goes on is sent again: Ghostty takes one away that has not been heard
 /// of for 15 seconds.
@@ -97,7 +97,9 @@ impl Takes {
             Known::Kitty | Known::Ghostty => true,
             Known::ITerm => at_least(&version, [3, 6, 6]),
             Known::WezTerm => false,
-            Known::Other => !read("WT_SESSION").is_empty() && read("TMUX").is_empty(),
+            Known::Other => {
+                !read("WT_SESSION").is_empty() && Between::of(&read) != Some(Between::Tmux)
+            }
         };
         Self {
             // The Linux console prints what it does not know.

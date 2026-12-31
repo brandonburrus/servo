@@ -184,6 +184,18 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     decision = { decision: "once" };
   };
 
+  it("has no tab any more once Chromium closed it by itself", async () => {
+    await run("open", own());
+    await run("open", "--new", other());
+    const [first, second] = played.opened;
+    played.heard({ closed: { tab: second!.tab } });
+    expect(browser.leaves.map((it) => it.view)).toEqual([first!.tab]);
+    expect((await run("read")).stdout).toContain("Server 0");
+    // What the app closed itself is told too, and nobody waits for it.
+    played.heard({ closed: { tab: second!.tab } });
+    expect(browser.leaves).toHaveLength(1);
+  });
+
   it("downloads what a page gives once the owner allows it, and says where it is", async () => {
     await run("open", own());
     allows();
@@ -373,6 +385,27 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     expect((await run("read")).stderr).toContain("the owner has the browser");
     browser.giveAllBack();
     expect((await run("read")).exit).toBe(0);
+  });
+
+  it("goes where the owner's click leads, and lets no more through for it", async () => {
+    await run("open", own());
+    const leaf = browser.shown!;
+    const wants = (by_click: boolean) => played.heard({ wants: { tab: leaf.view!, address: `http://${other()}/`, by_click } });
+    played.heard({ touched: { tab: leaf.view! } });
+    wants(false);
+    expect(browser.leaves).toHaveLength(1);
+    wants(true);
+    await until(() => browser.shown!.address === `http://${other()}/`);
+    expect(browser.leaves).toHaveLength(2);
+
+    browser.pick(leaf);
+    played.heard({ touched: { tab: leaf.view! } });
+    await leaf.tab!.cdp.send("Runtime.evaluate", { expression: "document.querySelector('a').click()" });
+    await until(() => leaf.address === `http://${other()}/next`);
+    expect(admitted.flatMap((it) => it.allow)).toEqual([]);
+    // What they type is what they chose.
+    await browser.goes(`${other()}/typed`);
+    expect(admitted.at(-1)!.allow).toEqual([other()]);
   });
 
   it("hands over, and is told when it gets it back", async () => {

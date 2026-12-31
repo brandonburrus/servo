@@ -9,8 +9,12 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::config::Endpoint;
 use crate::config::KeySource;
 use crate::provider::MessagesFactory;
+use crate::provider::api::HttpProvider;
+use servo_agent_sdk::{ModelDelta, ModelRequest, Provider as _, Result, WireRequest};
+use tokio_util::sync::CancellationToken;
 
 fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
     Endpoint {
@@ -22,9 +26,8 @@ fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
     }
 }
 
-fn subject(base_url: &str) -> Messages {
-    Messages::with_key(&endpoint(base_url, json!({})), "claude-opus-5-6", "sk-test")
-        .expect("builds")
+fn subject(base_url: &str) -> HttpProvider {
+    provider(&endpoint(base_url, json!({})), "claude-opus-5-6", "sk-test").expect("builds")
 }
 
 fn request(params: Value) -> ModelRequest {
@@ -67,7 +70,7 @@ async fn serve_once(
     (format!("http://{address}/v1"), handle)
 }
 
-async fn send(provider: &Messages) -> Result<Vec<Result<ModelDelta>>> {
+async fn send(provider: &HttpProvider) -> Result<Vec<Result<ModelDelta>>> {
     let wire = provider.encode(&request(json!({}))).expect("encodes");
     let stream = provider.send(wire, CancellationToken::new()).await?;
     Ok(stream.collect().await)
@@ -150,8 +153,8 @@ fn a_parameter_the_api_does_not_have_is_refused_wherever_it_is_set() {
             .encode(&request(json!({key: 1})))
             .expect_err("refused");
         assert!(error.to_string().contains(key), "{error}");
-        let error = Messages::with_key(&endpoint("http://h", json!({key: 1})), "m", "k")
-            .expect_err("refused");
+        let error =
+            provider(&endpoint("http://h", json!({key: 1})), "m", "k").expect_err("refused");
         assert!(error.to_string().contains(key), "{error}");
         subject("http://127.0.0.1:1")
             .encode(&request(json!({key: null})))
@@ -180,7 +183,7 @@ fn a_setting_the_api_cannot_honor_is_refused() {
 fn encode_with_tool(model: &str, params: Value, extra_body: Value) -> Result<WireRequest> {
     let mut request = request(params);
     request.tools = servo_agent_sdk::ToolDefinition::bash();
-    Messages::with_key(&endpoint("http://h", extra_body), model, "k")
+    provider(&endpoint("http://h", extra_body), model, "k")
         .expect("builds")
         .encode(&request)
 }
@@ -259,7 +262,7 @@ fn a_tool_choice_that_forces_nothing_is_sent_to_every_model() {
     let forced = json!({"tool_choice": {"type": "any"}});
     encode_with_tool(model, json!({"tool_choice": "auto"}), forced).expect("encodes");
     // Without a tool the setting is not sent, so there is nothing to refuse.
-    Messages::with_key(&endpoint("http://h", json!({})), model, "k")
+    provider(&endpoint("http://h", json!({})), model, "k")
         .expect("builds")
         .encode(&request(json!({"tool_choice": "required"})))
         .expect("encodes");
@@ -274,7 +277,7 @@ fn printing_the_provider_shows_no_credential() {
     endpoint
         .headers
         .insert("x-team".to_owned(), "team-token".to_owned());
-    let provider = Messages::with_key(&endpoint, "m", "sk-test").expect("builds");
+    let provider = provider(&endpoint, "m", "sk-test").expect("builds");
     let printed = format!("{provider:?}");
     for secret in ["sk-test", "hunter2", "private", "team-token"] {
         assert!(!printed.contains(secret), "{printed}");
@@ -401,4 +404,15 @@ async fn an_error_page_is_logged_by_its_status() {
         let error = send(&subject(&base_url)).await.expect_err("refused");
         assert_eq!(crate::retry::error_kind(&error).as_str(), kind, "{status}");
     }
+}
+
+fn provider(endpoint: &Endpoint, model: &str, key: &str) -> Result<HttpProvider> {
+    HttpProvider::new(
+        &API,
+        &endpoint.base_url,
+        &endpoint.extra_body,
+        &endpoint.headers,
+        model,
+        key,
+    )
 }

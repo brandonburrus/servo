@@ -363,11 +363,10 @@ fn looking_for_the_stored_sessions_to_fork_leaves_the_thread_free() {
 
             assert_eq!(
                 forked.err(),
-                Some(Error::Other(
-                    "there is no home directory to keep sessions in (set SERVO_HOME to a \
-                     directory servo may write to)"
-                        .to_owned()
-                ))
+                Some(Error::Hinted {
+                    problem: "there is no home directory to keep sessions in".to_owned(),
+                    hint: "set SERVO_HOME to a directory servo may write to".to_owned(),
+                })
             );
         },
     );
@@ -948,7 +947,15 @@ fn a_refusal_keeps_its_words_and_its_kind() {
             SettingChange::Remove,
             ConfigScope::User,
         );
-        let other = |text: &str| Some(Error::Other(text.to_owned()));
+        // A failure of the CLI crosses with its hint apart from its problem.
+        let other = |text: &str| {
+            let told = text.strip_suffix(')').expect("a hint");
+            let (problem, hint) = told.split_once(" (").expect("a hint");
+            Some(Error::Hinted {
+                problem: problem.to_owned(),
+                hint: hint.to_owned(),
+            })
+        };
         let file = config.display();
 
         assert_eq!(

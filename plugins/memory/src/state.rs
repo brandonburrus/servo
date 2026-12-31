@@ -194,18 +194,19 @@ impl Sessions {
         }
     }
 
-    /// Whether a reminder is due, which is then taken as given.
+    /// Whether a reminder is due.
     pub(crate) fn reminds(&self, session: &dyn SessionOps) -> bool {
-        let due = self.with(session, |state| {
+        self.with(session, |state| {
             state.kept.requests >= EVERY && state.kept.reminded < MOST
+        })
+    }
+
+    /// The model was given the reminder.
+    pub(crate) fn reminded(&self, session: &dyn SessionOps) {
+        self.keep(session, |kept| {
+            kept.requests = 0;
+            kept.reminded += 1;
         });
-        if due {
-            self.keep(session, |kept| {
-                kept.requests = 0;
-                kept.reminded += 1;
-            });
-        }
-        due
     }
 
     /// Note what the call `call` did, for its result in the log.

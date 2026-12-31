@@ -2,7 +2,7 @@ use serde_json::json;
 use servo_agent_sdk::protocol::Message;
 
 use super::*;
-use crate::tests::asks;
+use crate::tests::{Standin, asks};
 
 fn endpoint() -> ProviderEndpoint {
     ProviderEndpoint::new(API).with_base_url(Some(GITHUB.to_owned()))
@@ -54,4 +54,13 @@ fn settings_that_would_do_nothing_are_refused() {
     );
     let keyed = endpoint().with_api_key(Some("github_pat_x".to_owned()));
     assert_eq!(token(&keyed), Ok(Some("github_pat_x".to_owned())));
+}
+
+#[tokio::test]
+async fn a_program_that_hangs_is_let_go_of() {
+    let standin = Standin::new().await;
+    let mut running = Some(Arc::clone(&standin.runtime));
+    assert!(usable(&mut running).is_some());
+    standin.runtime.gave_no_answer();
+    assert!(usable(&mut running).is_none() && running.is_none());
 }

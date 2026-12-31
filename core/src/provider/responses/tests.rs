@@ -7,8 +7,13 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::config::Endpoint;
 use crate::config::KeySource;
 use crate::provider::ResponsesFactory;
+use crate::provider::api::HttpProvider;
+use crate::provider::http;
+use servo_agent_sdk::{ModelDelta, ModelRequest, Provider as _, Result};
+use tokio_util::sync::CancellationToken;
 
 fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
     Endpoint {
@@ -20,8 +25,8 @@ fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
     }
 }
 
-fn subject(base_url: &str) -> Responses {
-    Responses::with_key(&endpoint(base_url, json!({})), "gpt-test", "sk-test").expect("builds")
+fn subject(base_url: &str) -> HttpProvider {
+    provider(&endpoint(base_url, json!({})), "gpt-test", "sk-test").expect("builds")
 }
 
 fn request(params: Value) -> ModelRequest {
@@ -62,7 +67,7 @@ async fn serve_once(
     (format!("http://{address}/v1"), handle)
 }
 
-async fn send(provider: &Responses) -> Result<Vec<Result<ModelDelta>>> {
+async fn send(provider: &HttpProvider) -> Result<Vec<Result<ModelDelta>>> {
     let wire = provider.encode(&request(json!({}))).expect("encodes");
     let stream = provider.send(wire, CancellationToken::new()).await?;
     Ok(stream.collect().await)
@@ -226,8 +231,8 @@ fn what_would_store_the_conversation_or_be_discarded_is_refused_wherever_it_is_s
             .encode(&request(json!({key: value})))
             .expect_err("refused");
         assert!(error.to_string().contains(key), "{error}");
-        let error = Responses::with_key(&endpoint("http://h", json!({key: value})), "m", "k")
-            .expect_err("refused");
+        let error =
+            provider(&endpoint("http://h", json!({key: value})), "m", "k").expect_err("refused");
         assert!(error.to_string().contains(key), "{error}");
         subject
             .encode(&request(json!({key: null})))
@@ -263,7 +268,7 @@ fn printing_the_provider_shows_no_credential() {
     endpoint
         .headers
         .insert("x-team".to_owned(), "team-token".to_owned());
-    let provider = Responses::with_key(&endpoint, "m", "sk-test").expect("builds");
+    let provider = provider(&endpoint, "m", "sk-test").expect("builds");
     let printed = format!("{provider:?}");
     for secret in ["sk-test", "hunter2", "private", "team-token"] {
         assert!(!printed.contains(secret), "{printed}");
@@ -330,4 +335,15 @@ async fn a_key_the_api_does_not_know_is_logged_as_one() {
     let (base_url, _server) = serve_once("401 Unauthorized", "application/json", body).await;
     let error = send(&subject(&base_url)).await.expect_err("refused");
     assert_eq!(crate::retry::error_kind(&error).as_str(), "invalid_key");
+}
+
+fn provider(endpoint: &Endpoint, model: &str, key: &str) -> Result<HttpProvider> {
+    HttpProvider::new(
+        &API,
+        &endpoint.base_url,
+        &endpoint.extra_body,
+        &endpoint.headers,
+        model,
+        key,
+    )
 }

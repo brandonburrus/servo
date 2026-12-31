@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use serde_json::json;
 use servo_agent_core::{ProjectContent, TrustStore};
 use servo_agent_plugin_mcp::{AddRequest, RowStatus};
-use servo_agent_sdk::{ConfigScope, SecretStore, SecretValue, host::SecretsSlot};
+use servo_agent_sdk::{ConfigScope, SecretStore, SecretValue};
 
 use super::*;
 use crate::verbs::Verb;
@@ -225,6 +225,7 @@ const REMOTE: &str = r#"{ "type": "http", "url": "https://mcp.example.com/mcp" }
 impl Workspace {
     fn new(user_config: &str) -> Self {
         let dir = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir_all(dir.path().join("servo-home")).expect("mkdir");
         let write = |path: &str, text: &str| {
             let path = dir.path().join(path);
             std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
@@ -788,10 +789,7 @@ fn secrets_holding(held: &[&str]) -> (SecretsHandle, std::sync::Arc<dyn SecretSt
     for name in held {
         store.set(name, &SecretValue::new("{}")).expect("stored");
     }
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    slot.provide(Some(store.clone()));
-    (handle, store)
+    (SecretsHandle::of(store.clone()), store)
 }
 
 #[test]

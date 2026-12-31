@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
+use crate::cells;
 use crate::diagram::{Part, Piece};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
@@ -17,7 +18,6 @@ use ratatui::text::Span;
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{Diagram, DiagramBox, PageAct, PageAction, PageKey};
-use unicode_width::UnicodeWidthChar;
 
 use crate::browser::{key_name, spell_action};
 use crate::keymap::{By, Context, Keymap};
@@ -540,16 +540,16 @@ impl Flow {
 
 /// Add `text`, a cell for each column that it takes.
 fn put(text: &str, role: Role, drawn: &mut Vec<Drawn>) {
-    for letter in text.chars() {
-        match letter.width() {
+    for cluster in cells::clusters(text) {
+        match cells::width(cluster) {
             // It joins the letter before it.
-            None | Some(0) => {
+            0 => {
                 if let Some(last) = drawn.last_mut() {
-                    last.0.push(letter);
+                    last.0.push_str(cluster);
                 }
             }
-            Some(wide) => {
-                drawn.push((letter.to_string(), role, false));
+            wide => {
+                drawn.push((cluster.to_owned(), role, false));
                 for _ in 1..wide {
                     drawn.push((String::new(), role, false));
                 }

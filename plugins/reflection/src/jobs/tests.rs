@@ -46,9 +46,11 @@ fn wrote(same_as: Option<&str>, name: &str, says: &str) -> Value {
 
 async fn read(world: &World, past: &PastSession) -> String {
     let (reflection, session) = (&world.reflection, world.session.as_ref());
-    let done = reflection.read(world.notes.as_ref(), session, past).await;
+    let done = reflection
+        .read(Some(world.notes.as_ref()), session, past)
+        .await;
     assert_eq!(done, Ok(true));
-    let passes = reflection.kept.about(&past.id).passes;
+    let passes = reflection.kept.about(&past.id).unwrap().passes;
     passes.last().expect("a pass").dropped.join("\n")
 }
 
@@ -114,7 +116,7 @@ async fn the_second_time_it_becomes_a_skill_that_the_owner_accepts() {
     world.says(&seen(&json!([[3, 5, 6]]), None));
     let why = read(&world, &first).await;
     assert!(why.contains("came up only once"), "{why}");
-    let noted = world.reflection.kept.noted("/work/shop");
+    let noted = world.reflection.kept.noted("/work/shop").unwrap();
     assert!(noted[0].came == Came::Job && noted[0].messages == [3, 5, 6]);
 
     let second = world.had("ses_2", 5 * HOUR, did_at(4));
@@ -182,7 +184,7 @@ async fn other_steps_under_the_same_name_do_not_count() {
     let past = world.had("ses_1", 5 * HOUR, parts);
     world.says(&seen(&json!([[3, 5, 6], [11, 12, 13]]), None));
     assert!(read(&world, &past).await.contains("only once"));
-    let noted = world.reflection.kept.noted("/work/shop");
+    let noted = world.reflection.kept.noted("/work/shop").unwrap();
     assert_eq!(noted[0].messages, [11, 12, 13], "the last one waits");
 }
 
@@ -241,9 +243,28 @@ async fn one_that_is_there_is_changed_or_left_alone() {
 
     let kept = &world.reflection.kept;
     kept.change_suggestions("/work/shop", |there| there[0].state = State::Declined)
+        .await
         .unwrap();
     let again = next(10, &[better]).await;
     assert!(again.contains("declined it"), "{again}");
     let asked = world.asked();
     assert!(asked[asked.len() - 2].input.contains("A skill release: "));
+}
+
+#[tokio::test]
+async fn every_job_of_a_session_is_taken_up() {
+    let world = world();
+    let parts = [did_at(1), did_at(11), did_at(21)].concat();
+    let past = world.had("ses_1", 5 * HOUR, parts);
+    let ran = |at: u64| vec![at + 2, at + 4, at + 5];
+    let one = |what: &str, times: Value| json!({ "what": what, "times": times, "before": null });
+    world.says(&json!({ "lessons": [], "used": [], "jobs": [
+        one("Something else", json!([ran(1)])),
+        one("Add a field to a wire type", json!([ran(11), ran(21)])),
+    ] }));
+    world.says(&wrote(None, "wire-field", "Adds a field"));
+    assert!(read(&world, &past).await.contains("only once so far"));
+    assert_eq!(skill(&world.reflection.suggestions()[0]).name, "wire-field");
+    let noted = world.reflection.kept.noted("/work/shop").unwrap();
+    assert_eq!((noted.len(), &*noted[0].messages), (1, &ran(1)[..]));
 }

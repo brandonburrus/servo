@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use proptest::prelude::*;
+use servo_agent_sdk::framing::{OPEN_MOST, READ_SIZE};
 use servo_agent_sdk::protocol::connection::{
     ClientKind, Hello, INVALID_REQUEST, Interrupt, LINE_LIMIT, Leave, PIECE_SIZE, Piece, RunSlash,
 };
@@ -107,7 +108,7 @@ async fn a_call_is_read_back_with_its_parameters() {
 #[tokio::test]
 async fn a_notification_is_read_back_with_its_parameters() {
     let sent = Hello::new(ClientKind::Script, "1.2.3");
-    let line = r#"{"jsonrpc":"2.0","method":"hi","params":{"protocol":4,"version":"1.2.3","client":"script"}}"#;
+    let line = r#"{"jsonrpc":"2.0","method":"hi","params":{"protocol":5,"version":"1.2.3","client":"script"}}"#;
 
     let Incoming::Tell { method, params } = read_one(line).await else {
         panic!("a notification");
@@ -302,7 +303,7 @@ async fn a_line_may_be_as_long_as_the_limit_and_no_longer() {
     let mut over = line_of(LINE_LIMIT + 1);
     over.push(b'\n');
     let read = read_all(&over).await;
-    assert!(matches!(read, Err(WireError::LineTooLong)));
+    assert!(matches!(read, Err(WireError::LineTooLong(LINE_LIMIT))));
 }
 
 #[tokio::test]
@@ -312,7 +313,10 @@ async fn a_line_that_never_ends_is_given_up_on_at_the_limit() {
 
     let read = Reader::new(&mut endless, ROOMY).next().await;
 
-    assert!(matches!(read, Err(WireError::LineTooLong)), "{read:?}");
+    assert!(
+        matches!(read, Err(WireError::LineTooLong(LINE_LIMIT))),
+        "{read:?}"
+    );
     let taken = offered - endless.limit();
     assert!(
         taken <= (LINE_LIMIT + READ_SIZE) as u64,
@@ -386,7 +390,7 @@ async fn a_connection_that_breaks_says_how() {
 fn each_end_of_a_connection_says_what_happened() {
     for (error, said) in [
         (WireError::Io(io::ErrorKind::TimedOut.into()), "timed out"),
-        (WireError::LineTooLong, "1048576 byte limit"),
+        (WireError::LineTooLong(LINE_LIMIT), "1048576 byte limit"),
         (WireError::MessageTooLong, "in pieces"),
         (
             WireError::NotJson("expected value".to_owned()),

@@ -111,7 +111,7 @@ impl Session {
     }
 
     fn worked(&self) -> Vec<String> {
-        worked_on(&self.ctx.plugin_dir().expect("a folder"))
+        worked_on(&self.ctx.plugin_dir().expect("a folder")).expect("read")
     }
 }
 

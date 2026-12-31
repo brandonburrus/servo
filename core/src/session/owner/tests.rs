@@ -8,7 +8,7 @@ use servo_agent_sdk::{
 };
 use tokio::sync::oneshot;
 
-use super::{Answer, Given, Nobody, OwnerRequests};
+use super::{Answer, Given, Nobody, OwnerRequests, Waiting};
 use crate::events::DiscardEvents;
 use crate::events::{Emitter, EventSink};
 
@@ -621,7 +621,7 @@ fn a_permission_question_that_is_settled_takes_no_answer() {
     drop(answer);
 
     let (id, _answer) = asked(&requests, true);
-    requests.forget_permission(&id);
+    requests.forget(Waiting::Permission(&id));
     assert!(once(&id).is_err(), "it was closed");
 
     let (id, answer) = asked(&requests, true);

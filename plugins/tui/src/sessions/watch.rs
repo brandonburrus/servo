@@ -10,8 +10,8 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
-    ConfigAdmin, Deleted, Deletion, Error, ExportRequest, FrontendServices, NewSession, Result,
-    RunningSession, SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary,
+    ConfigAdmin, Deleted, Deletion, Error, ExportRequest, FrontendServices, Machine, NewSession,
+    Result, RunningSession, SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary,
     SessionMeta, SessionQuery, Warning, resume,
 };
 
@@ -101,6 +101,8 @@ pub(crate) struct Heard {
     pub(crate) changed: bool,
     /// What was refused, when the screen that would say it is gone.
     pub(crate) refused: Option<String>,
+    /// What was done, such as where a session was written to, when it is gone.
+    pub(crate) said: Option<String>,
     /// A session that was started to be opened.
     pub(crate) open: Option<Chosen>,
 }
@@ -120,6 +122,8 @@ pub(crate) struct Watch {
     seeking: Option<Seeking>,
     /// The session in the preview.
     looking: Looking,
+    /// The machine that the screen's sessions are on, for what is said once it is closed.
+    machine: Option<Arc<Machine>>,
 }
 
 /// A search of the host. Dropping it ends it.
@@ -309,23 +313,12 @@ impl Watch {
         news: News,
     ) -> Heard {
         let Some(screen) = screen else {
-            let refused = match news {
-                News::Told(Told::Stopped {
-                    title,
-                    stopped: Err(error),
-                }) => Some(format!(
-                    "{title} could not be stopped: {}",
-                    super::why(&error)
-                )),
-                News::Told(Told::Deleted {
-                    title,
-                    deleted: Err(error),
-                    ..
-                }) => Some(format!("{title} was not deleted: {}", super::why(&error))),
-                News::Told(Told::Renamed(Err(error))) => Some(format!(
-                    "The session was not renamed: {}",
-                    super::why(&error)
-                )),
+            let machine = self.machine.as_deref();
+            let (said, refused) = match news {
+                News::Told(Told::Renamed(Err(error))) => {
+                    let why = super::why(&error);
+                    (None, Some(format!("The session was not renamed: {why}")))
+                }
                 News::Told(Told::Sent {
                     id,
                     title,
@@ -333,27 +326,38 @@ impl Watch {
                     sent: Err(error),
                 }) => {
                     drafts.give_back(&id, draft);
-                    Some(format!(
-                        "{title} did not take your message: {}",
-                        super::why(&error)
-                    ))
+                    let why = super::why(&error);
+                    (
+                        None,
+                        Some(format!("{title} did not take your message: {why}")),
+                    )
                 }
-                News::Told(Told::Answered { title, came }) => {
-                    came.problem().map(|problem| format!("{title}: {problem}"))
-                }
-                News::Told(Told::Started(starting, Err(error))) => {
+                News::Told(Told::Started(starting, started)) => {
                     let title = starting.title();
-                    drafts.give_back_new(starting.draft);
-                    Some(format!("{title} did not start: {}", super::why(&error)))
+                    match started {
+                        Ok(_) => (Some(format!("Started {title}")), None),
+                        Err(error) => {
+                            drafts.give_back_new(starting.draft);
+                            let why = super::why(&error);
+                            (None, Some(format!("{title} did not start: {why}")))
+                        }
+                    }
                 }
-                _ => None,
+                News::Told(told) => match told.says(machine) {
+                    Some((said, true)) => (None, Some(said)),
+                    Some((said, false)) => (Some(said), None),
+                    None => (None, None),
+                },
+                _ => (None, None),
             };
             return Heard {
-                changed: refused.is_some(),
+                changed: said.is_some() || refused.is_some(),
+                said,
                 refused,
                 open: None,
             };
         };
+        self.machine = screen.look.machine().cloned();
         let mut open = None;
         let changed = match news {
             News::Running(running) => {
@@ -416,6 +420,7 @@ impl Watch {
         Heard {
             changed,
             refused: None,
+            said: None,
             open,
         }
     }

@@ -153,6 +153,11 @@ impl Command for ExternalCommand {
         true
     }
 
+    /// The sandbox holds the program to the session's own network.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let mut child = self
             .start(

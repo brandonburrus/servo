@@ -6,11 +6,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    AgentSourcesHandle, ContextSourcesHandle, HookSourcesHandle, KnownServer, KnownWorkflow,
-    McpSourcesHandle, Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem,
-    MemoryStore, ModelRef, NoDraft, OwnChoice, OwnModel, OwnRequest, PastPart, PastSession,
-    PastSessions, PastWhat, ReplyEnd, SessionCtx, SessionId, SessionMemory, SessionOps,
-    SkillSourcesHandle, WorkflowSources, WorkflowSourcesHandle,
+    AgentSources, ContextSources, HookSources, KnownServer, KnownWorkflow, McpSources, Memories,
+    MemoryEdit, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelRef, NoDraft, OwnChoice,
+    OwnModel, OwnRequest, PastPart, PastSession, PastSessions, PastWhat, ReplyEnd, ServiceHandle,
+    SessionCtx, SessionId, SessionMemory, SessionOps, SkillSources, WorkflowSources,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -69,9 +68,12 @@ pub(crate) const FILES: &str = "files";
 
 /// How often a workflow is written, when the first one does not work.
 const TRIES: u64 = 2;
+/// The most plans of one kind that a pass takes from a session.
+const MOST_PLANS: usize = 5;
 const ONCE: &str = "you directed it by hand only once so far";
 const DID_ONCE: &str = "such a job came up only once so far";
 const HELPED_ONCE: &str = "you asked for such an agent only once so far";
+const LATER: &str = "another one from the same session came first";
 
 /// The pass that runs in this process.
 #[derive(Clone, Debug)]
@@ -162,15 +164,15 @@ pub(crate) struct Reflection {
     /// What the project is known as, whichever of its folders is open.
     pub(crate) project: String,
     pub(crate) settings: Settings,
-    pub(crate) memories: MemoryHandle,
+    pub(crate) memories: ServiceHandle<dyn MemoryStore>,
     /// The top of the checkout that is open.
     pub(crate) root: Option<PathBuf>,
-    pub(crate) context: ContextSourcesHandle,
-    pub(crate) workflows: WorkflowSourcesHandle,
-    pub(crate) agents: AgentSourcesHandle,
-    pub(crate) skills: SkillSourcesHandle,
-    pub(crate) hooks: HookSourcesHandle,
-    pub(crate) servers: McpSourcesHandle,
+    pub(crate) context: ServiceHandle<dyn ContextSources>,
+    pub(crate) workflows: ServiceHandle<dyn WorkflowSources>,
+    pub(crate) agents: ServiceHandle<dyn AgentSources>,
+    pub(crate) skills: ServiceHandle<dyn SkillSources>,
+    pub(crate) hooks: ServiceHandle<dyn HookSources>,
+    pub(crate) servers: ServiceHandle<dyn McpSources>,
     pub(crate) hub: Arc<Hub>,
 }
 
@@ -201,6 +203,16 @@ impl fmt::Display for NotRead {
             Self::Failed(why) => out.write_str(why),
         }
     }
+}
+
+/// Whether nothing can have been paid for a request that ended with `error`: it did not leave,
+/// or came back refused. One that was cut off may still have been answered.
+fn was_not_billed(error: &servo_agent_sdk::Error) -> bool {
+    use servo_agent_sdk::Error;
+    matches!(
+        error,
+        Error::Connect(_) | Error::Status { .. } | Error::Invalid(_) | Error::Secret { .. }
+    )
 }
 
 fn failed(error: impl fmt::Display) -> NotRead {
@@ -234,6 +246,13 @@ fn room(model: &dyn OwnModel) -> u64 {
         Some(window) => (window * 7 / 10).saturating_sub(ANSWER).min(SESSION),
         None => SESSION_UNKNOWN,
     }
+}
+
+/// The session that a pass reads, with the others.
+struct Reads<'a> {
+    sessions: &'a dyn PastSessions,
+    past: &'a PastSession,
+    text: &'a Text,
 }
 
 /// What a pass looks for besides lessons.
@@ -413,7 +432,7 @@ impl Reflection {
 
     /// The project's context files, when lines in them may be suggested.
     pub(crate) fn project(&self) -> Option<Project> {
-        let sources = self.context.sources();
+        let sources = self.context.get();
         let sources = sources.filter(|_| self.may(Change::ContextFiles))?;
         let root = self.root.clone()?;
         Some(Project { root, sources })
@@ -423,18 +442,19 @@ impl Reflection {
         Asks {
             everybody: self.project().is_some(),
             stops: self.may(Change::Permissions),
-            hooks: self.may(Change::Hooks) && self.hooks.sources().is_some(),
+            hooks: self.may(Change::Hooks) && self.hooks.get().is_some(),
         }
     }
 
-    /// The suggestions that there are, of the kinds that are on.
+    /// The suggestions that there are, of the kinds that are on. There are none to show while
+    /// they cannot be read.
     pub(crate) fn suggestions(&self) -> Vec<Suggestion> {
-        let mut there = self.kept.suggestions(&self.project);
-        let has_flows = self.workflows.sources().is_some();
-        let has_agents = self.agents.sources().is_some();
-        let has_skills = self.skills.sources().is_some();
-        let has_hooks = self.hooks.sources().is_some();
-        let has_servers = self.servers.sources().is_some();
+        let mut there = self.kept.suggestions(&self.project).unwrap_or_default();
+        let has_flows = self.workflows.get().is_some();
+        let has_agents = self.agents.get().is_some();
+        let has_skills = self.skills.get().is_some();
+        let has_hooks = self.hooks.get().is_some();
+        let has_servers = self.servers.get().is_some();
         there.retain(|one| {
             let kind = one.kind();
             self.may(kind)
@@ -450,7 +470,7 @@ impl Reflection {
 
     /// What is needed to suggest a workflow, when that may be done.
     async fn flows(&self) -> Result<Option<Flows>, NotRead> {
-        let sources = self.workflows.sources();
+        let sources = self.workflows.get();
         let sources = sources.filter(|_| self.may(Change::Workflows) && self.root.is_some());
         let Some(sources) = sources else {
             return Ok(None);
@@ -464,7 +484,7 @@ impl Reflection {
 
     /// What is needed to suggest an agent definition, when that may be done.
     async fn defines(&self) -> Result<Option<Defines>, NotRead> {
-        let sources = self.agents.sources().filter(|_| self.may(Change::Agents));
+        let sources = self.agents.get().filter(|_| self.may(Change::Agents));
         let (Some(sources), Some(root)) = (sources, self.root.clone()) else {
             return Ok(None);
         };
@@ -481,7 +501,7 @@ impl Reflection {
 
     /// What is needed to suggest a skill, when that may be done.
     async fn skills(&self) -> Result<Option<Skills>, NotRead> {
-        let sources = self.skills.sources().filter(|_| self.may(Change::Skills));
+        let sources = self.skills.get().filter(|_| self.may(Change::Skills));
         let (Some(sources), Some(root)) = (sources, self.root.clone()) else {
             return Ok(None);
         };
@@ -498,7 +518,7 @@ impl Reflection {
 
     /// The MCP servers, when something that one gave may be corrected.
     async fn servers(&self) -> Result<Option<Vec<KnownServer>>, NotRead> {
-        let sources = self.servers.sources().filter(|_| self.may(Change::Outside));
+        let sources = self.servers.get().filter(|_| self.may(Change::Outside));
         let Some(sources) = sources else {
             return Ok(None);
         };
@@ -517,7 +537,7 @@ impl Reflection {
         let started = started.and_then(|at| at.parse::<jiff::Timestamp>().ok());
         let mut rules = Vec::new();
         if let (Some(project), Some(started)) = (self.project(), started) {
-            let there = self.kept.suggestions(&self.project);
+            let there = self.kept.suggestions(&self.project).map_err(failed)?;
             let find = move || again::accepted(&project, &there, started.as_second());
             let found = tokio::task::spawn_blocking(find).await;
             rules = found.map_err(failed)?;
@@ -533,7 +553,7 @@ impl Reflection {
     async fn noted(&self) -> Result<Vec<Noted>, NotRead> {
         let (kept, project) = (self.kept.clone(), self.project.clone());
         let read = tokio::task::spawn_blocking(move || kept.noted(&project));
-        read.await.map_err(failed)
+        read.await.map_err(failed)?.map_err(failed)
     }
 
     /// Settle what each of `outcomes` becomes: a rule, a hook, a memory, or a line in the context
@@ -541,7 +561,7 @@ impl Reflection {
     fn sort(&self, session: &SessionId, outcomes: Vec<Outcome>) -> (Sorted, Vec<Outcome>) {
         let (mut sorted, mut lines) = (Sorted::default(), Vec::new());
         let has_files = self.project().is_some();
-        let hooks = self.hooks.sources().map(|sources| sources.find());
+        let hooks = self.hooks.get().map(|sources| sources.find());
         let hooks = hooks.unwrap_or_default();
         for outcome in outcomes {
             let rule = suggest::rule_of(&outcome);
@@ -612,15 +632,20 @@ impl Reflection {
     }
 
     /// What of `plan` counts: each time that it was directed, the one in `text` last, and the
-    /// day of each. `None` when it came up once only, which is then noted.
+    /// day of each. Else why it has to wait, and then it is noted: it came up once only, or it
+    /// does not have its turn, because one of each kind is written in a pass.
     async fn times(
         &self,
-        sessions: &dyn PastSessions,
-        past: &PastSession,
-        text: &Text,
+        reads: &Reads<'_>,
         plan: &Plan,
+        has_turn: bool,
         noted: &mut Vec<Noted>,
-    ) -> Result<Option<Vec<(Time, i64)>>, NotRead> {
+    ) -> Result<Result<Vec<(Time, i64)>, &'static str>, NotRead> {
+        let Reads {
+            sessions,
+            past,
+            text,
+        } = *reads;
         let same = plan.before.as_ref();
         let same = same.and_then(|id| {
             let is_it = |one: &Noted| one.id == *id && one.came == plan.came;
@@ -661,14 +686,18 @@ impl Reflection {
             times.push(last);
         }
         let is_enough = plan.has_rounds || times.len() > 1;
-        if !is_enough && let Some(messages) = plan.times.last() {
-            let kind = match plan.came {
-                Came::Directed => "",
-                Came::Helper => "-helper",
-                Came::Job => "-job",
-            };
+        let (kind, once) = match plan.came {
+            Came::Directed => ("", ONCE),
+            Came::Helper => ("-helper", HELPED_ONCE),
+            Came::Job => ("-job", DID_ONCE),
+        };
+        let has_to_wait = !(is_enough && has_turn);
+        if has_to_wait && let Some(messages) = plan.times.last() {
+            let id = format!("{}-{}{kind}", past.id, messages[0]);
+            // The same time, noted by an earlier pass.
+            noted.retain(|one| one.id != id);
             noted.push(Noted {
-                id: format!("{}-{}{kind}", past.id, messages[0]),
+                id,
                 what: plan.what.clone(),
                 session: past.id.to_string(),
                 messages: messages.clone(),
@@ -678,11 +707,15 @@ impl Reflection {
         }
         let kept = self.kept.note(&self.project, noted.clone());
         kept.map_err(|error| failed(format!("the notebook could not be written: {error}")))?;
-        Ok(is_enough.then_some(times))
+        Ok(match has_to_wait {
+            false => Ok(times),
+            true if is_enough => Err(LATER),
+            true => Err(once),
+        })
     }
 
     /// Keep `suggested`, but for what is there already or was declined.
-    fn keep_suggested(
+    async fn keep_suggested(
         &self,
         suggested: Vec<(Suggestion, Offered)>,
         dropped: &mut Vec<&'static str>,
@@ -700,6 +733,7 @@ impl Reflection {
             }
             offered
         });
+        let kept = kept.await;
         kept.map_err(|error| failed(format!("a suggestion could not be written down: {error}")))
     }
 
@@ -718,15 +752,15 @@ impl Reflection {
         session.own_model(&choice).map_err(failed)
     }
 
-    /// Read `past` and make what it teaches into changes to memories. Says whether a model was
-    /// asked. Who calls this holds the lock.
+    /// Read `past` and make what it teaches into suggestions, and into changes to the memories in
+    /// `store`, when there is one. Says whether a model was asked. Who calls this holds the lock.
     pub(crate) async fn read(
         &self,
-        store: &dyn MemoryStore,
+        store: Option<&dyn MemoryStore>,
         session: &dyn SessionOps,
         past: &PastSession,
     ) -> Result<bool, NotRead> {
-        let mut about = self.kept.about(&past.id);
+        let mut about = self.kept.about(&past.id).map_err(failed)?;
         if about.seen != past.updated_at {
             (about.seen, about.tries) = (past.updated_at.clone(), 0);
         }
@@ -755,14 +789,15 @@ impl Reflection {
 
     async fn pass(
         &self,
-        store: &dyn MemoryStore,
+        store: Option<&dyn MemoryStore>,
         session: &dyn SessionOps,
         past: &PastSession,
         about: &About,
     ) -> Result<(Pass, u64), NotRead> {
+        // Without the memory plugin there is no store, and the rest works.
+        let writes = store.filter(|_| self.may(Change::Memory));
         // One for each session, however often it is read.
-        let may_mark =
-            self.may(Change::Memory) && about.passes.iter().all(|pass| pass.marked.is_none());
+        let may_mark = writes.is_some() && about.passes.iter().all(|pass| pass.marked.is_none());
         let model = self.model(session, past)?;
         let model = model.as_ref();
         let sessions = session.past_sessions().map_err(failed)?;
@@ -796,20 +831,27 @@ impl Reflection {
         if !text.is_worth_it() {
             return Err(NotRead::Nothing);
         }
-        let memories = store.read().await.map_err(failed)?;
-        let memories = suggest::with_known(&memories, &self.kept.suggestions(&self.project));
+        let memories = match store {
+            Some(store) => store.read().await.map_err(failed)?,
+            None => Memories::default(),
+        };
+        let there = self.kept.suggestions(&self.project).map_err(failed)?;
+        let memories = suggest::with_known(&memories, &there);
         let mut asks = self.asks();
         let ran = match asks.hooks {
             true => always::candidates(&text),
             false => Vec::new(),
         };
         asks.hooks = !ran.is_empty();
-        let start = store.at_start(&past.id).await.map_err(failed)?;
+        let start = match store {
+            Some(store) => store.at_start(&past.id).await.map_err(failed)?,
+            None => Vec::new(),
+        };
         looks.rules = self.rules(past, &memories, &start).await?;
         let first = observing(&text, &memories, &start, &noted, &looks);
         let most = most(model, &first, asks, &looks);
         let most = most.ok_or_else(|| NotRead::NoPrice(named(&model.model())))?;
-        if most > self.left() {
+        if most > self.left()? {
             return Err(NotRead::Limit);
         }
 
@@ -866,7 +908,7 @@ impl Reflection {
             costly,
             ..
         } = needed;
-        if !needs.is_empty() && self.may(Change::Memory) {
+        if let Some(store) = writes.filter(|_| !needs.is_empty()) {
             store.needed(&past.id, needs).await.map_err(failed)?;
         }
         shows.doing("checks and words them");
@@ -912,14 +954,22 @@ impl Reflection {
                 }
             }
         }
+        let reads = Reads {
+            sessions: sessions.as_ref(),
+            past,
+            text: &text,
+        };
         if let Some(flows) = &looks.flows {
-            // The others come up again when they matter.
-            for plan in by_hand::check(&said, &text).iter().take(1) {
-                let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, plan, &mut noted);
-                let Some(times) = times.await? else {
-                    sorted.dropped.push(ONCE);
-                    continue;
+            let (mut tries, mut is_written) = (0, false);
+            for plan in by_hand::check(&said, &text).into_iter().take(MOST_PLANS) {
+                let has_turn = !is_written && tries < TRIES;
+                let times = self.times(&reads, &plan, has_turn, &mut noted);
+                let times = match times.await? {
+                    Ok(times) => times,
+                    Err(why) => {
+                        sorted.dropped.push(why);
+                        continue;
+                    }
                 };
                 let (times, days): (Vec<Time>, Vec<i64>) = times.into_iter().unzip();
                 let evidence = by_hand::Evidence {
@@ -930,7 +980,6 @@ impl Reflection {
                 };
                 let sources = flows.sources.as_ref();
                 let mut wrong: Option<(String, String)> = None;
-                let mut tries = 0;
                 let flow = loop {
                     let was = wrong.as_ref().map(|(text, why)| (&**text, &**why));
                     let said = ask(flowing(sources, evidence.input(was))).await?;
@@ -944,6 +993,7 @@ impl Reflection {
                         Written::Wrong { text, why } => wrong = Some((text, why)),
                     }
                 };
+                is_written = flow.is_ok();
                 match (flow, times.last()) {
                     (Ok(flow), Some(last)) => {
                         let from = Shown::Directed {
@@ -960,12 +1010,16 @@ impl Reflection {
             }
         }
         if let Some(defines) = &looks.defines {
-            for plan in helpers::check(&said, &text).iter().take(1) {
-                let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, plan, &mut noted);
-                let Some(times) = times.await? else {
-                    sorted.dropped.push(HELPED_ONCE);
-                    continue;
+            let (mut tries, mut is_written) = (0, false);
+            for plan in helpers::check(&said, &text).into_iter().take(MOST_PLANS) {
+                let has_turn = !is_written && tries < TRIES;
+                let times = self.times(&reads, &plan, has_turn, &mut noted);
+                let times = match times.await? {
+                    Ok(times) => times,
+                    Err(why) => {
+                        sorted.dropped.push(why);
+                        continue;
+                    }
                 };
                 let (times, days): (Vec<Time>, Vec<i64>) = times.into_iter().unzip();
                 let evidence = helpers::Evidence {
@@ -977,7 +1031,6 @@ impl Reflection {
                     declined: crate::declined(&memories),
                 };
                 let mut wrong: Option<(String, String)> = None;
-                let mut tries = 0;
                 let helper = loop {
                     let was = wrong.as_ref().map(|(text, why)| (&**text, &**why));
                     let said = ask(defining(evidence.input(was))).await?;
@@ -991,6 +1044,7 @@ impl Reflection {
                         helpers::Written::Wrong(why) => wrong = Some((said, why)),
                     }
                 };
+                is_written = helper.is_ok();
                 match (helper, times.last()) {
                     (Ok(helper), Some(last)) => {
                         let from = Shown::Asked {
@@ -1006,12 +1060,16 @@ impl Reflection {
             }
         }
         if let Some(skills) = &looks.skills {
-            for plan in jobs::check(&said, &text).iter().take(1) {
-                let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, plan, &mut noted);
-                let Some(times) = times.await? else {
-                    sorted.dropped.push(DID_ONCE);
-                    continue;
+            let (mut tries, mut is_written) = (0, false);
+            for plan in jobs::check(&said, &text).into_iter().take(MOST_PLANS) {
+                let has_turn = !is_written && tries < TRIES;
+                let times = self.times(&reads, &plan, has_turn, &mut noted);
+                let times = match times.await? {
+                    Ok(times) => times,
+                    Err(why) => {
+                        sorted.dropped.push(why);
+                        continue;
+                    }
                 };
                 let (times, days): (Vec<Time>, Vec<i64>) = times.into_iter().unzip();
                 let evidence = jobs::Evidence {
@@ -1021,7 +1079,6 @@ impl Reflection {
                     declined: crate::declined(&memories),
                 };
                 let mut wrong: Option<(String, String)> = None;
-                let mut tries = 0;
                 let skill = loop {
                     let was = wrong.as_ref().map(|(text, why)| (&**text, &**why));
                     let said = ask(skilling(evidence.input(was))).await?;
@@ -1035,6 +1092,7 @@ impl Reflection {
                         jobs::Written::Wrong(why) => wrong = Some((said, why)),
                     }
                 };
+                is_written = skill.is_ok();
                 match (skill, times.last()) {
                     (Ok(skill), Some(last)) => {
                         let from = Shown::Job {
@@ -1055,7 +1113,7 @@ impl Reflection {
             dropped: more,
         } = sorted;
         dropped.extend(more);
-        let offered = self.keep_suggested(suggested, &mut dropped)?;
+        let offered = self.keep_suggested(suggested, &mut dropped).await?;
         if again.iter().any(|one| one.rule.file.is_some()) {
             let kept = self.kept.change_suggestions(&self.project, |there| {
                 for one in &again {
@@ -1065,6 +1123,7 @@ impl Reflection {
                     }
                 }
             });
+            let kept = kept.await;
             kept.map_err(|error| failed(format!("a suggestion could not be kept: {error}")))?;
         }
 
@@ -1074,10 +1133,13 @@ impl Reflection {
                 outcomes.push(outcome);
                 continue;
             }
-            if !self.may(Change::Memory) {
-                dropped.push("memories are not among what it may change");
+            let Some(store) = writes else {
+                dropped.push(match self.may(Change::Memory) {
+                    true => "memory is off",
+                    false => "memories are not among what it may change",
+                });
                 continue;
-            }
+            };
             match edit(store, &past.id, &outcome).await {
                 Ok(did) => {
                     outcome.did = did;
@@ -1096,7 +1158,9 @@ impl Reflection {
         let made = made.filter(|it| !it.removed).map(|it| it.name.clone());
         let mut marked = None;
         for name in costly.into_iter().chain(made) {
-            if may_mark && marked.is_none() && store.mark(&name).await == Ok(true) {
+            if let Some(store) = writes.filter(|_| may_mark && marked.is_none())
+                && store.mark(&name).await == Ok(true)
+            {
                 marked = Some(name);
             }
         }
@@ -1122,7 +1186,7 @@ impl Reflection {
         let Some(project) = self.project() else {
             return Ok(false);
         };
-        let last = self.kept.looked_over(&self.project);
+        let last = self.kept.looked_over(&self.project).map_err(failed)?;
         let now = now();
         // A clock that was set back must not keep it waiting.
         if (0..WEEK).contains(&(now - last.at)) {
@@ -1178,6 +1242,7 @@ impl Reflection {
             offered
         });
         let offered = offered
+            .await
             .map_err(|error| failed(format!("a suggestion could not be written down: {error}")))?;
         self.keep_looked(Looked {
             read: now,
@@ -1199,9 +1264,10 @@ impl Reflection {
     }
 
     /// What today's limit has left.
-    fn left(&self) -> u64 {
+    fn left(&self) -> Result<u64, NotRead> {
         let limit = self.settings.day_micros;
-        limit.saturating_sub(self.kept.spent())
+        let spent = self.kept.spent().map_err(failed)?;
+        Ok(limit.saturating_sub(spent))
     }
 
     /// Ask `model`, within what is left for today. Gives the answer and what it cost.
@@ -1213,12 +1279,21 @@ impl Reflection {
         let unkept = |error| failed(format!("what it costs could not be written down: {error}"));
         let most = model.most(&request);
         let most = most.ok_or_else(|| NotRead::NoPrice(named(&model.model())))?;
-        if most > self.left() {
+        if most > self.left()? {
             return Err(NotRead::Limit);
         }
         // Taken before it is sent, so that one that is cut off counts too.
         self.kept.spend(most, 0).map_err(unkept)?;
-        let reply = model.ask(request).await.map_err(failed)?;
+        let reply = match model.ask(request).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                // An outage must not use up the day.
+                if was_not_billed(&error) {
+                    self.kept.spend(0, most).map_err(unkept)?;
+                }
+                return Err(failed(error));
+            }
+        };
         if let Some(cost) = reply.cost_micros {
             self.kept.spend(cost, most).map_err(unkept)?;
         }
@@ -1232,7 +1307,9 @@ impl Reflection {
     /// Who calls this holds the lock.
     pub(crate) async fn make_room(&self, store: &dyn MemoryStore, sessions: &[PastSession]) {
         for session in sessions {
-            let mut about = self.kept.about(&session.id);
+            let Ok(mut about) = self.kept.about(&session.id) else {
+                continue;
+            };
             let left = about.passes.iter_mut().flat_map(|pass| &mut pass.outcomes);
             let mut changed = false;
             let mut is_full = false;

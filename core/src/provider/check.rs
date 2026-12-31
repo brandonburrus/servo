@@ -113,7 +113,7 @@ pub(super) async fn ask_for_models(
         // The built-in APIs have named the address and cut the endpoint's own
         // links already, and doing that again would cut the address too.
         .map_err(|error| http::clean_error(error, |text| secrets.scrub(text)))?
-        .map(|models| list::kept(models, &secrets));
+        .map(|models| list::kept(models, &EndpointSecrets::of_sign_in(keyed)));
     Ok(ModelListing::new(models, SystemTime::now()))
 }
 

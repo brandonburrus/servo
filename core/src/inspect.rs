@@ -7,6 +7,7 @@
 //! are read from the log on disk, verbatim, because a record re-serialized from what was
 //! parsed is not guaranteed to be the record that was written.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
@@ -14,10 +15,11 @@ use std::sync::Arc;
 use servo_agent_sdk::{
     ApprovalId, AssistantBlock, CallId, EVENTS_FILE, Event, EventPayload, InspectedAgent,
     InspectedMessage, Inspection, InvocationId, MsgId, PermissionId, SessionId, StoredRecord,
+    Transcript,
 };
 
 use crate::events::Fanout;
-use crate::fold::{fold, sized};
+use crate::fold::sized;
 use crate::prompt::estimate_tokens;
 use crate::store::{SessionStore, StoreError, raw_records};
 
@@ -31,7 +33,7 @@ mod steps;
 /// and says why once, on the inspection, rather than failing the view of messages it can
 /// still show.
 pub(crate) async fn inspect_fanout(fanout: &Fanout) -> Inspection {
-    let events = Arc::new(fanout.committed());
+    let events = shared(fanout.committed());
     let path = fanout.log().map(Path::to_path_buf);
     // A log can be long, there can be one for each agent, and the reads are blocking, so it
     // is not done on the task that answers a surface that is drawing.
@@ -52,15 +54,21 @@ pub(crate) fn inspect_stored(
     id: &SessionId,
 ) -> Result<Inspection, StoreError> {
     let log = store.dir(id)?.join(EVENTS_FILE);
-    let events = Arc::new(store.committed(id)?);
+    let events = shared(store.committed(id)?);
     if events.is_empty() {
         return Err(StoreError::NotFound(id.clone()));
     }
     Ok(inspect_log(&events, Some(&log)))
 }
 
+/// `events` as the one list that everything read from them shares, so that a log is held
+/// once however many steps show it.
+fn shared(events: Vec<Event>) -> Arc<[Arc<Event>]> {
+    events.into_iter().map(Arc::new).collect()
+}
+
 /// `events` taken apart, with the lines of the log at `path`.
-fn inspect_log(events: &Arc<Vec<Event>>, path: Option<&Path>) -> Inspection {
+fn inspect_log(events: &Arc<[Arc<Event>]>, path: Option<&Path>) -> Inspection {
     let mut inspection = inspect(events);
     if events.is_empty() {
         return inspection;
@@ -121,7 +129,7 @@ fn read_agent(
 ) {
     let read = store
         .dir(session)
-        .and_then(|dir| Ok((dir, Arc::new(store.committed(session)?))));
+        .and_then(|dir| Ok((dir, shared(store.committed(session)?))));
     let (dir, events) = match read {
         Ok(read) => read,
         Err(error) => {
@@ -147,8 +155,8 @@ fn read_agent(
 }
 
 /// The line of each of `events` in the log at `path`, and what is wrong with it.
-fn lines_of(path: &Path, events: &[Event]) -> (steps::Lines, Option<String>) {
-    let wanted = events.iter().filter_map(Event::seq).collect();
+fn lines_of(path: &Path, events: &[Arc<Event>]) -> (steps::Lines, Option<String>) {
+    let wanted = events.iter().filter_map(|event| event.seq()).collect();
     match raw_records(path, &wanted) {
         Ok(raw) => (raw.lines, damage(&raw.damaged)),
         Err(error) => (steps::Lines::new(), Some(error.to_string())),
@@ -186,11 +194,11 @@ fn damage(damaged: &[usize]) -> Option<String> {
 ///
 /// What is listed is what the transcript holds: a message the fold dropped is not here,
 /// and the records of its calls are not attributed to anyone.
-pub(crate) fn inspect(events: &[Event]) -> Inspection {
+pub(crate) fn inspect<E: Borrow<Event>>(events: &[E]) -> Inspection {
     let held = sizes(events);
 
     let mut ledger = Ledger::default();
-    for event in events {
+    for event in events.iter().map(Borrow::borrow) {
         let Some(seq) = event.seq() else {
             continue;
         };
@@ -298,13 +306,13 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
 }
 
 /// What each message the transcript holds adds to a request: its role, and how many bytes.
-fn sizes(events: &[Event]) -> HashMap<MsgId, (&'static str, usize)> {
-    let snapshot = fold(events.iter().cloned());
+fn sizes<E: Borrow<Event>>(events: &[E]) -> HashMap<MsgId, (&'static str, usize)> {
+    let snapshot = Transcript::from_events_ref(events.iter().map(Borrow::borrow)).into_snapshot();
     // The endpoint that was last asked says how much of the reasoning is sent back.
     let (api, echo) = events
         .iter()
         .rev()
-        .find_map(|event| match &event.payload {
+        .find_map(|event| match &event.borrow().payload {
             EventPayload::ModelRequest { api, dialect, .. } => {
                 Some((api.as_str(), dialect.reasoning_echo))
             }

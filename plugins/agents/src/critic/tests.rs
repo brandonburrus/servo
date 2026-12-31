@@ -405,7 +405,9 @@ async fn it_starts_read_only_with_what_was_asked_answered_and_changed() {
     assert_eq!(spec.model.as_deref(), Some("openai/sol"));
     assert_eq!(spec.instructions.as_deref(), Some(INSTRUCTIONS));
     assert_eq!(spec.limits.requests, Some(20));
-    assert!(spec.read_only && !spec.worktree && !spec.fork);
+    assert!(
+        spec.read_only && spec.workspace == servo_agent_sdk::AgentWorkspace::Given && !spec.fork
+    );
     assert_eq!(
         spec.commands,
         CommandFilter::Except(vec!["agent".to_owned()])

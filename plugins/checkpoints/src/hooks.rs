@@ -70,6 +70,19 @@ enum Slot {
     On(Arc<Shadow>, Settings),
 }
 
+/// What the shadow's newest state holds, seen from the calls.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Held {
+    /// What the last call left. A difference since then is not a call's.
+    #[default]
+    LastCall,
+    /// How things stood before the latest call, so what differs after it is that call's.
+    BeforeCall,
+    /// Less than that: a snapshot could not be taken, so what differs has more than one
+    /// source.
+    Missed,
+}
+
 /// What the hooks of one session keep between calls.
 #[derive(Default)]
 struct State {
@@ -81,24 +94,31 @@ struct State {
     /// Whether a turn runs. The message that opens one comes before its start, and a
     /// message steered into it comes after.
     running: bool,
-    /// The owner has spoken since the last call ran.
-    spoke: bool,
+    /// How many messages the owner has sent, and how many of them the snapshot before a
+    /// call has taken note of.
+    messages: u64,
+    noted: u64,
     /// The label each call in flight is to be recorded under, by call id.
     calls: BTreeMap<String, String>,
     /// Keeping the files as they are at an end of the turn, or after a call. The next
     /// command waits for it, and the next request does not.
-    keeping: Option<tokio::task::JoinHandle<()>>,
-    /// The snapshot before the latest call was taken, so the shadow holds how things
-    /// stood then.
-    current: bool,
+    /// The sender goes when that is done, so whoever waits may stop waiting.
+    keeping: Option<watch::Receiver<()>>,
+    /// What the shadow's newest state holds.
+    held: Held,
     /// Whether a failure has been reported: one warning a session is enough.
     reported: bool,
-    /// Whether the last call was not recorded, because there was no room.
-    stopped: bool,
     /// Whether it was said that there is none.
     said_stopped: bool,
     /// Whether it was said that a file is too large.
     said_too_large: bool,
+}
+
+impl State {
+    /// Whether the owner has spoken since the last call ran.
+    fn spoke(&self) -> bool {
+        self.messages > self.noted
+    }
 }
 
 /// Run blocking work off the turn's thread. `None` when the work panicked, which a
@@ -236,13 +256,14 @@ impl Shared {
         }
     }
 
-    /// Take one snapshot, when there is room for it, and remember what it means for the
-    /// next. Whether it was taken.
+    /// Take one snapshot, when there is room for it, which then holds `held`. Whether it was
+    /// taken. `take` is told whether an earlier one was missed.
     async fn snapshot(
         &self,
         ctx: &SessionCtx,
         what: &str,
         spoke: bool,
+        held: Held,
         take: impl FnOnce(&Shadow, bool) -> std::result::Result<Taken, Refusal> + Send + 'static,
     ) -> bool {
         let Some(shadow) = self.shadow(ctx).await else {
@@ -250,12 +271,16 @@ impl Shared {
         };
         if let Some(why) = self.no_room(ctx, &shadow, spoke).await {
             self.say_stopped(ctx, &why);
+            ctx.with_state(|state: &mut State| state.held = Held::Missed);
             return false;
         }
-        let missed = ctx.with_state(|state: &mut State| std::mem::take(&mut state.stopped));
+        let missed = ctx.with_state(|state: &mut State| state.held == Held::Missed);
         let taken = self
             .work(ctx, shadow, what, move |shadow| take(shadow, missed))
             .await;
+        ctx.with_state(|state: &mut State| {
+            state.held = if taken.is_some() { held } else { Held::Missed };
+        });
         let Some(Taken { too_large, .. }) = taken else {
             return false;
         };
@@ -272,7 +297,7 @@ impl Shared {
         what: &str,
         job: impl FnOnce(&Shadow, bool) -> std::result::Result<Vec<String>, Refusal> + Send + 'static,
     ) {
-        let spoke = ctx.with_state(|state: &mut State| state.spoke);
+        let spoke = ctx.with_state(|state: &mut State| state.spoke());
         // A turn may run no command, so the first one that does says that there is none.
         let room = self.no_room(ctx, &shadow, spoke).await.is_none();
         let too_large = self
@@ -281,12 +306,10 @@ impl Shared {
         self.say_too_large(ctx, &too_large.unwrap_or_default());
     }
 
-    /// Say, once, that nothing is recorded, and remember it for the next snapshot.
+    /// Say, once, that nothing is recorded.
     fn say_stopped(&self, ctx: &SessionCtx, why: &str) {
-        let first = ctx.with_state(|state: &mut State| {
-            state.stopped = true;
-            !std::mem::replace(&mut state.said_stopped, true)
-        });
+        let first =
+            ctx.with_state(|state: &mut State| !std::mem::replace(&mut state.said_stopped, true));
         if first {
             ctx.warn(
                 &format!(
@@ -350,7 +373,7 @@ pub(crate) struct Undoable;
 impl UndoCheck for Undoable {
     async fn can_undo(&self, paths: &[PathBuf], ctx: &SessionCtx) -> bool {
         let shadow = ctx.with_state(|state: &mut State| match &state.shadow {
-            Slot::On(shadow, _) if state.current => Some(Arc::clone(shadow)),
+            Slot::On(shadow, _) if state.held == Held::BeforeCall => Some(Arc::clone(shadow)),
             _ => None,
         });
         let Some(shadow) = shadow else {
@@ -409,22 +432,27 @@ pub(crate) async fn ended(dir: &Path) {
 /// Wait until the files are kept as they were when the turn started, or the last call ended.
 /// A command would change them under it.
 pub(crate) async fn started(ctx: &SessionCtx) {
-    let keeping = ctx.with_state(|state: &mut State| state.keeping.take());
-    if let Some(keeping) = keeping {
-        let _ = keeping.await;
+    done(ctx.with_state(|state: &mut State| state.keeping.clone())).await;
+}
+
+/// Wait until the work that `keeping` stands for is done.
+async fn done(keeping: Option<watch::Receiver<()>>) {
+    if let Some(mut keeping) = keeping {
+        while keeping.changed().await.is_ok() {}
     }
 }
 
-/// Do `work` once what is being kept already is, without holding up the turn.
+/// Do `work` once what is being kept already is, without holding up the turn. It is
+/// finished also when the hook that began it is not.
 fn keep(ctx: &SessionCtx, work: impl Future<Output = ()> + Send + 'static) {
     ctx.with_state(|state: &mut State| {
-        let before = state.keeping.take();
-        state.keeping = Some(tokio::spawn(async move {
-            if let Some(before) = before {
-                let _ = before.await;
-            }
+        let (doing, keeping) = watch::channel(());
+        let before = state.keeping.replace(keeping);
+        tokio::spawn(async move {
+            done(before).await;
             work.await;
-        }));
+            drop(doing);
+        });
     });
 }
 
@@ -524,7 +552,7 @@ impl UserMessageHook for Prompt {
     async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {
         let text = input.input;
         ctx.with_state(|state: &mut State| {
-            state.spoke = true;
+            state.messages += 1;
             // Only the message that opened the turn: a line steered in after it is
             // not what the turn was asked.
             if state.running {
@@ -541,11 +569,12 @@ impl UserMessageHook for Prompt {
         if input.from.is_none()
             && ctx.session().is_some()
             && let Some(dir) = ctx.plugin_dir()
-            && let Some(note) = Notes::shared().take(&dir)
+            && let Some((note, count)) = Notes::shared().left(&dir)
         {
-            return Ok(UserMessageAnswer::Continue {
-                patch: Some(UserMessagePatch::new(text).with_note(Some(note))),
-            });
+            let patch = UserMessagePatch::new(text)
+                .with_note(Some(note))
+                .when_told(move || Notes::shared().forget(&dir, count));
+            return Ok(UserMessageAnswer::Continue { patch: Some(patch) });
         }
         Ok(UserMessageAnswer::unchanged())
     }
@@ -574,41 +603,47 @@ impl ToolBeforeHook for Before {
         let label = label_of(&call.args, ctx);
         let id = call.call_id.as_str().to_owned();
         ctx.with_state(|state: &mut State| {
-            state.current = false;
+            if state.held == Held::BeforeCall {
+                state.held = Held::LastCall;
+            }
             state.calls.insert(id, label);
         });
+        let (shared, own) = (Arc::clone(&self.0), ctx.clone());
+        // The call waits for it. One that is stopped meanwhile leaves the snapshot to be
+        // finished, and the next one waits for that.
+        keep(ctx, async move {
+            let (prompt, messages, spoke) = own.with_state(|state: &mut State| {
+                (state.prompt.clone(), state.messages, state.spoke())
+            });
+            // The first snapshot of a session is its baseline, and a later one is a
+            // row only when something moved the tree since the last call.
+            let taken = shared
+                .snapshot(
+                    &own,
+                    "looking for changes since the last call",
+                    spoke,
+                    Held::BeforeCall,
+                    move |shadow, missed| {
+                        // What was missed may be the run's own, so it is kept with the run.
+                        if spoke && missed {
+                            shadow.mark_message()?;
+                        }
+                        let taken =
+                            shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())?;
+                        // After it, so what the owner had changed themselves is not
+                        // part of what taking the run back would undo.
+                        if spoke && !missed {
+                            shadow.mark_message()?;
+                        }
+                        Ok(taken)
+                    },
+                )
+                .await;
+            if taken {
+                own.with_state(|state: &mut State| state.noted = messages);
+            }
+        });
         started(ctx).await;
-        let (prompt, spoke) = ctx.with_state(|state: &mut State| {
-            (state.prompt.clone(), std::mem::take(&mut state.spoke))
-        });
-        // The first snapshot of a session is its baseline, and a later one is a
-        // row only when something moved the tree since the last call.
-        let done = self
-            .0
-            .snapshot(
-                ctx,
-                "looking for changes since the last call",
-                spoke,
-                move |shadow, missed| {
-                    // What was missed may be the run's own, so it is kept with the run.
-                    if spoke && missed {
-                        shadow.mark_message()?;
-                    }
-                    let taken =
-                        shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())?;
-                    // After it, so what the owner had changed themselves is not
-                    // part of what taking the run back would undo.
-                    if spoke && !missed {
-                        shadow.mark_message()?;
-                    }
-                    Ok(taken)
-                },
-            )
-            .await;
-        ctx.with_state(|state: &mut State| {
-            state.current = done;
-            state.spoke |= !done && spoke;
-        });
         Ok(ToolBeforeAnswer::unchanged())
     }
 }
@@ -625,8 +660,9 @@ impl ToolAfterHook for After {
     async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
         let output = input.output;
         let id = output.call_id.as_str().to_owned();
-        let (label, prompt, spoke) = ctx.with_state(|state: &mut State| {
-            (state.calls.remove(&id), state.prompt.clone(), state.spoke)
+        let (label, prompt, spoke, held) = ctx.with_state(|state: &mut State| {
+            let label = state.calls.remove(&id);
+            (label, state.prompt.clone(), state.spoke(), state.held)
         });
         let label = label.unwrap_or_else(|| "bash call".to_owned());
         let (shared, own) = (Arc::clone(&self.0), ctx.clone());
@@ -638,13 +674,14 @@ impl ToolAfterHook for After {
                     &own,
                     "recording a call's changes",
                     spoke,
-                    move |shadow, missed| {
-                        // Without the snapshot before the call, not all of it is the call's.
-                        match missed {
-                            true => {
-                                shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())
-                            }
-                            false => shadow.take(Kind::Call, &label, Some(&id), prompt.as_deref()),
+                    Held::LastCall,
+                    // Without the snapshot before the call, not all of it is the call's.
+                    move |shadow, _| match held {
+                        Held::BeforeCall => {
+                            shadow.take(Kind::Call, &label, Some(&id), prompt.as_deref())
+                        }
+                        Held::LastCall | Held::Missed => {
+                            shadow.take(Kind::Outside, OUTSIDE_LABEL, None, prompt.as_deref())
                         }
                     },
                 )

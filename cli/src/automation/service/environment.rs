@@ -9,11 +9,13 @@ use std::io::{Read as _, Write as _};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-/// How long the profile of a shell may take.
-const PATIENCE: Duration = Duration::from_secs(10);
+/// How long the profile of a shell may take, and how long when it is asked once more. All of
+/// them are slow while the owner logs in.
+pub(super) const PATIENCE: Duration = Duration::from_secs(10);
+pub(super) const MORE: Duration = Duration::from_secs(30);
 
 /// What stands before and after the variables. A profile can print things of its own.
 const EDGE: &[u8] = b"\0servo-environment\0";
@@ -58,14 +60,15 @@ pub(super) fn shell() -> PathBuf {
     shell.unwrap_or_else(|| "/bin/sh".into())
 }
 
-/// What `shell` exports once it has read its profile, or nothing when it does not say. It is
-/// asked by having it run `servo`, which prints it.
-pub(super) fn of_shell(shell: &Path, servo: &Path) -> Option<Environment> {
-    asked(shell, servo, PATIENCE)
-}
-
-fn asked(shell: &Path, servo: &Path, patience: Duration) -> Option<Environment> {
-    let servo = servo.to_str().filter(|path| !path.contains(['\'', '\\']))?;
+/// What `shell` exports once it has read its profile, or why it does not say within
+/// `patience`. It is asked by having it run `servo`, which prints it.
+pub(super) fn of_shell(
+    shell: &Path,
+    servo: &Path,
+    patience: Duration,
+) -> Result<Environment, String> {
+    let named = servo.to_str().filter(|path| !path.contains(['\'', '\\']));
+    let servo = named.ok_or_else(|| format!("{} has a quote in its path", servo.display()))?;
     // Every shell reads single quotes in the same way.
     let command = format!("'{servo}' automation serve");
     let mut child = Command::new(shell)
@@ -75,15 +78,16 @@ fn asked(shell: &Path, servo: &Path, patience: Duration) -> Option<Environment> 
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
+        .map_err(|error| format!("{} could not be started: {error}", shell.display()))?;
     let found = read(&mut child, patience);
     let _ = child.kill();
     let _ = child.wait();
     found
 }
 
-fn read(child: &mut Child, patience: Duration) -> Option<Environment> {
-    let mut out = child.stdout.take()?;
+fn read(child: &mut Child, patience: Duration) -> Result<Environment, String> {
+    let nothing = || "the shell ended without saying it".to_owned();
+    let mut out = child.stdout.take().ok_or_else(nothing)?;
     let (told, said) = mpsc::channel();
     // It is left behind when something the profile started keeps the pipe open.
     std::thread::spawn(move || {
@@ -98,9 +102,14 @@ fn read(child: &mut Child, patience: Duration) -> Option<Environment> {
     let mut all = Vec::new();
     loop {
         let left = give_up.saturating_duration_since(Instant::now());
-        all.extend(said.recv_timeout(left).ok()?);
+        all.extend(said.recv_timeout(left).map_err(|error| match error {
+            RecvTimeoutError::Timeout => {
+                format!("the shell took longer than {} seconds", patience.as_secs())
+            }
+            RecvTimeoutError::Disconnected => nothing(),
+        })?);
         if let Some(found) = parse(&all) {
-            return Some(found);
+            return Ok(found);
         }
     }
 }

@@ -109,7 +109,12 @@ impl SessionStore {
         turn: Option<u32>,
         place: impl FnOnce(&SessionId, &ForkPoint) -> Result<Option<ForkPlace>, E>,
     ) -> Result<Forked, E> {
-        self.copy(source, &self.cut_of(source, turn)?, None, place)
+        self.copy(
+            source,
+            &self.cut_of(source, turn, read_log_for_fork)?,
+            None,
+            place,
+        )
     }
 
     /// Where a fork of `source` at the end of `turn` would be made, or of its latest finished
@@ -119,11 +124,17 @@ impl SessionStore {
         source: &SessionId,
         turn: Option<u32>,
     ) -> Result<ForkPoint, StoreError> {
-        self.cut_of(source, turn).map(|copied| copied.point())
+        self.cut_of(source, turn, read_log)
+            .map(|copied| copied.point())
     }
 
-    /// The log of `source` and where a fork at `turn` ends in it.
-    fn cut_of(&self, source: &SessionId, turn: Option<u32>) -> Result<Copied, StoreError> {
+    /// The log of `source`, as `read` reads it, and where a fork at `turn` ends in it.
+    fn cut_of(
+        &self,
+        source: &SessionId,
+        turn: Option<u32>,
+        read: fn(&Path) -> Result<codec::Read, StoreError>,
+    ) -> Result<Copied, StoreError> {
         let refuse = |refusal| StoreError::Fork {
             source: source.clone(),
             refusal,
@@ -136,7 +147,7 @@ impl SessionStore {
         if is_unsaved(&dir) {
             return Err(StoreError::Unsaved(source.clone()));
         }
-        let read = read_log_for_fork(&dir)?;
+        let read = read(&dir)?;
         match read.events.iter().find_map(|event| match &event.payload {
             EventPayload::SessionCreated {
                 parent_id, depth, ..
@@ -248,7 +259,7 @@ impl SessionStore {
                 })
                 .into());
             }
-            for blob in cited_blobs(&event.payload) {
+            for blob in event.payload.cited_blobs() {
                 files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(blob)?));
             }
             // A request names the prompt it was sent with by hash alone, and a hook
@@ -262,10 +273,11 @@ impl SessionStore {
                 outputs.insert(PathBuf::from(OUTPUTS_DIR).join(name), output_number(name));
             }
         }
-        let mut record = Record::read(from_dir)
-            .map_err(|error| StoreError::io(&from_dir.join(STORAGE_FILE), error))?;
-        // The fork is the person's to keep or not.
-        record.kept = false;
+        // What was trimmed is gone from the copy too. The rest, such as whether the source is
+        // kept, pinned, or archived, is the person's to say of the fork.
+        let record = Record::read(from_dir)
+            .map_err(|error| StoreError::io(&from_dir.join(STORAGE_FILE), error))?
+            .of_trims();
         let mut trimmed_through = 0;
         for (file, number) in outputs {
             let number = number.filter(|number| record.covers(OUTPUTS, *number));
@@ -335,10 +347,6 @@ impl SessionStore {
         let mut copied = Vec::with_capacity(kept.len());
         let mut rewritten = Vec::with_capacity(kept.len());
         let mut named = false;
-        let mut pending_questions: Vec<servo_agent_sdk::QuestionId> = Vec::new();
-        let mut pending_permissions: Vec<servo_agent_sdk::PermissionId> = Vec::new();
-        let mut pending_grants: Vec<servo_agent_sdk::GrantId> = Vec::new();
-        let mut pending_elicitations: Vec<(String, String, String)> = Vec::new();
         for event in kept {
             let mut event = event.clone();
             let mut changed = false;
@@ -352,8 +360,11 @@ impl SessionStore {
                     purpose,
                     handed_off_from,
                     chat,
+                    schema_version,
                     ..
                 } if !named => {
+                    // The records added below are of this build.
+                    *schema_version = EVENT_SCHEMA_VERSION;
                     if let Some(below) = &child {
                         *parent_id = Some(below.parent.clone());
                         *depth = below.depth;
@@ -396,39 +407,6 @@ impl SessionStore {
                         changed = true;
                     }
                 }
-                EventPayload::QuestionRequested { question_id, .. } => {
-                    pending_questions.push(question_id.clone());
-                }
-                EventPayload::QuestionResolved { question_id, .. } => {
-                    pending_questions.retain(|open| open != question_id);
-                }
-                EventPayload::PermissionRequested { permission_id, .. } => {
-                    pending_permissions.push(permission_id.clone());
-                }
-                EventPayload::PermissionResolved { permission_id, .. } => {
-                    pending_permissions.retain(|open| open != permission_id);
-                }
-                EventPayload::GrantRequested { grant_id, .. } => {
-                    pending_grants.push(grant_id.clone());
-                }
-                EventPayload::GrantResolved { grant_id, .. } => {
-                    pending_grants.retain(|open| open != grant_id);
-                }
-                EventPayload::McpElicitationRequested {
-                    server,
-                    request_id,
-                    mode,
-                    ..
-                } => {
-                    pending_elicitations.push((server.clone(), request_id.clone(), mode.clone()));
-                }
-                EventPayload::McpElicitationResolved {
-                    server, request_id, ..
-                } => {
-                    pending_elicitations.retain(|(open_server, open_id, _)| {
-                        open_server != server || open_id != request_id
-                    });
-                }
                 _ => {}
             }
             rewritten.push(changed);
@@ -447,121 +425,42 @@ impl SessionStore {
             (Some(then), Some(now)) if then != now => Some((then, now)),
             _ => None,
         };
-        // A fork is a session of its own: a question still pending in the source
-        // cannot be answered in the child, so close it as cancelled there.
-        let raw_count = copied.len();
-        let mut seq = from.seq;
-        let ts = copied
-            .iter()
-            .rev()
-            .find_map(Event::ts)
-            .map(str::to_owned)
-            .unwrap_or_default();
-        if let Some((then, now)) = moved {
-            seq += 1;
-            copied.push(Event::committed(
-                seq,
-                ts.clone(),
-                CommittedPayload::SessionMoved {
-                    from: then,
-                    to: now,
-                    fork: own,
-                },
-            ));
-            rewritten.push(true);
+        let mut added = Vec::new();
+        if let Some((from, to)) = moved {
+            added.push(CommittedPayload::SessionMoved {
+                from,
+                to,
+                fork: own,
+            });
         }
-        for question_id in pending_questions {
-            seq += 1;
-            copied.push(Event::committed(
-                seq,
-                ts.clone(),
-                CommittedPayload::QuestionResolved {
-                    question_id,
-                    outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
-                },
-            ));
-            rewritten.push(true);
-        }
-        for permission_id in pending_permissions {
-            seq += 1;
-            copied.push(Event::committed(
-                seq,
-                ts.clone(),
-                CommittedPayload::PermissionResolved {
-                    permission_id,
-                    answer: servo_agent_sdk::PermissionDecision::Deny,
-                    by: servo_agent_sdk::ApprovalBy::Policy,
-                    reason: Some("the session was forked before the user answered".to_owned()),
-                    keyed: Vec::new(),
-                },
-            ));
-            rewritten.push(true);
-        }
-        for grant_id in pending_grants {
-            seq += 1;
-            copied.push(Event::committed(
-                seq,
-                ts.clone(),
-                CommittedPayload::GrantResolved {
-                    grant_id,
-                    decision: servo_agent_sdk::GrantDecision::Deny,
-                    by: servo_agent_sdk::ApprovalBy::Policy,
-                },
-            ));
-            rewritten.push(true);
-        }
+        // A fork is a session of its own: what is still open in the source cannot be
+        // answered or finished in the fork, so it is closed there.
+        added.extend(crate::recover::copy_recovery(kept));
         // What waits is the source's to send, so the fork would send it a second time.
-        for message in Left::by(kept).messages {
-            seq += 1;
-            copied.push(Event::committed(
-                seq,
-                ts.clone(),
-                CommittedPayload::MessageWithdrawn {
-                    queue_id: message.id,
-                    why: servo_agent_sdk::Withdrawal::Dropped,
-                },
-            ));
-            rewritten.push(true);
-        }
+        added.extend(Left::by(kept).messages.into_iter().map(|message| {
+            CommittedPayload::MessageWithdrawn {
+                queue_id: message.id,
+                why: servo_agent_sdk::Withdrawal::Dropped,
+            }
+        }));
         // Cut at an earlier turn, the copy can lack a later switch to a stricter
         // mode, and forking a session must not loosen it.
         if let Some(mode) =
             chosen_mode(&read.events).filter(|mode| chosen_mode(kept) != Some(*mode))
         {
-            seq += 1;
-            copied.push(Event::committed(
-                seq,
-                ts.clone(),
-                CommittedPayload::PermissionModeChanged { mode },
-            ));
-            rewritten.push(true);
+            added.push(CommittedPayload::PermissionModeChanged { mode });
         }
         // A person's fork is held to the budget its source had. An agent's is part of what
         // the session above it may spend.
         if let Some(cost_micros) = crate::spending::chosen(&read.events).filter(|_| child.is_none())
         {
-            seq += 1;
-            copied.push(Event::committed(
-                seq,
-                ts.clone(),
-                CommittedPayload::BudgetChanged { cost_micros },
-            ));
-            rewritten.push(true);
+            added.push(CommittedPayload::BudgetChanged { cost_micros });
         }
-        for (server, request_id, mode) in pending_elicitations {
-            seq += 1;
-            copied.push(Event::committed(
-                seq,
-                ts.clone(),
-                CommittedPayload::McpElicitationResolved {
-                    server,
-                    request_id,
-                    mode,
-                    action: "cancel".to_owned(),
-                    source: "cancel".to_owned(),
-                    reason: Some("cancelled".to_owned()),
-                },
-            ));
+        let raw_count = copied.len();
+        let ts = copied.iter().rev().find_map(Event::ts);
+        let ts = ts.map(str::to_owned).unwrap_or_default();
+        for (seq, payload) in (from.seq + 1..).zip(added) {
+            copied.push(Event::committed(seq, ts.clone(), payload));
             rewritten.push(true);
         }
         debug_assert_eq!(raw_lines.len(), raw_count);
@@ -606,7 +505,7 @@ pub(super) fn publish_fork(
     meta: &SessionMeta,
     records: &[LogRecord<'_>],
 ) -> Result<(), StoreError> {
-    write_meta(dir, meta)?;
+    write_meta(dir, meta, Sync::Full)?;
     write_log(dir, records)?;
     sync_dir(dir)
 }

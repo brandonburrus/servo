@@ -21,7 +21,7 @@ Prove a change with the smallest set of local checks that can fail because of it
 
 | The change touches | Run |
 |---|---|
-| Rust code | `task verify:changed`: format, spec lint, clippy, and tests for the touched crates and their dependents |
+| Rust code | `task verify:changed`: format, spec lint, clippy, and tests for the touched crates and their dependents. `sdk/`, `core/`, and `cli/` add `task invariants` |
 | A manifest, `Cargo.lock`, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/` | `task verify:changed`, which adds the audits and `task invariants` |
 | Signals, resume, sandboxing, or what a terminal user sees | also `task test:e2e`, with a filter for the behavior: `task test:e2e -- -E 'test(resume)'` |
 | The macOS sandbox | also `task test:native` |

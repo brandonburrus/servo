@@ -391,9 +391,6 @@ impl ModelRole {
     /// The name the config and the log spell the role with.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Default => "default",
-            Self::Summarizer => "summarizer",
-        }
+        crate::protocol::wire_name(&self)
     }
 }

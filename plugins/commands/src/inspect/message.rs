@@ -5,14 +5,11 @@ use servo_agent_sdk::{ContentPart, EventPayload, InspectedStep, PagePart, Role};
 use super::figures::{many, tokens};
 
 /// How the note that `/undo` leaves for the model begins.
-const UNDONE: &str = "[checkpoints: the person ran /undo";
-
 /// Something the model was sent with the words of a person.
 #[derive(Debug, PartialEq, Eq)]
 enum Added<'a> {
     Skill { name: &'a str, text: &'a str },
     File { path: &'a str, text: &'a str },
-    Undone(&'a str),
     Other(&'a str),
 }
 
@@ -22,7 +19,6 @@ impl Added<'_> {
         match self {
             Self::Skill { .. } => "skill",
             Self::File { .. } => "file",
-            Self::Undone(_) => "note",
             Self::Other(_) => "text",
         }
     }
@@ -93,14 +89,9 @@ fn taken_apart<'a>(text: &'a str, typed: &str) -> Vec<Added<'a>> {
         found.push(Added::File { path, text: body });
         rest = after;
     }
-    let (other, note) = match rest.find(UNDONE) {
-        Some(at) => (&rest[..at], Some(&rest[at..])),
-        None => (rest, None),
-    };
-    if !other.trim().is_empty() {
-        found.push(Added::Other(other.trim()));
+    if !rest.trim().is_empty() {
+        found.push(Added::Other(rest.trim()));
     }
-    found.extend(note.map(Added::Undone));
     found
 }
 
@@ -162,7 +153,6 @@ pub(super) fn details(step: &InspectedStep) -> Option<Vec<PagePart>> {
                 ),
                 text,
             ),
-            Added::Undone(text) => ("Note", "from /undo".to_owned(), text),
             Added::Other(text) => ("Text", tokens(text.len()), text),
         };
         parts.push(PagePart::field(name, value));

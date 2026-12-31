@@ -1,11 +1,8 @@
 //! The workflows of a project, for a plugin that suggests one.
 //!
 //! The `workflows` plugin knows them and how one is written, and contributes a
-//! [`WorkflowSources`]. The others reach it through [`WorkflowSourcesHandle`], which is empty
+//! [`WorkflowSources`]. The others reach it through [`ServiceHandle`](crate::ServiceHandle), which is empty
 //! when that plugin is off. The contract is `spec/tech/reflection.md`.
-
-use std::fmt;
-use std::sync::{Arc, OnceLock};
 
 /// A workflow that a session here could start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,62 +76,4 @@ pub trait WorkflowSources: Send + Sync + 'static {
     fn check(&self, text: &str) -> Result<WorkflowDraft, String>;
 }
 
-/// Where a plugin finds the [`WorkflowSources`] once every plugin has registered.
-#[derive(Clone, Default)]
-pub struct WorkflowSourcesHandle(Arc<OnceLock<Option<Arc<dyn WorkflowSources>>>>);
-
-impl WorkflowSourcesHandle {
-    /// A handle that already has `sources` behind it.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn of(sources: Arc<dyn WorkflowSources>) -> Self {
-        let handle = Self::default();
-        handle.provide(Some(sources));
-        handle
-    }
-
-    /// The sources, or `None` when no plugin runs workflows.
-    #[must_use]
-    pub fn sources(&self) -> Option<Arc<dyn WorkflowSources>> {
-        self.0.get().cloned().flatten()
-    }
-
-    /// Fill it. The host does this once, when every plugin has registered.
-    #[cfg(any(feature = "host", test))]
-    pub fn provide(&self, sources: Option<Arc<dyn WorkflowSources>>) {
-        let _ = self.0.set(sources);
-    }
-}
-
-/// Two handles are the same when they were cloned from one.
-impl PartialEq for WorkflowSourcesHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for WorkflowSourcesHandle {}
-
-impl fmt::Debug for WorkflowSourcesHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WorkflowSourcesHandle")
-            .field("provided", &self.sources().is_some())
-            .finish()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_handle_is_empty_until_the_host_fills_it() {
-        let handle = WorkflowSourcesHandle::default();
-        assert!(handle.sources().is_none());
-        let shown = "WorkflowSourcesHandle { provided: false }";
-        assert_eq!(format!("{handle:?}"), shown);
-        handle.provide(None);
-        assert_eq!(handle, handle.clone());
-        assert_ne!(handle, WorkflowSourcesHandle::default());
-    }
-}
+crate::service::services!(dyn WorkflowSources => "a finder of workflows");

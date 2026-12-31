@@ -60,6 +60,11 @@ pub(super) const WIDER: &str = "Servo would read them wider";
 pub(super) const OVERRULED: &str = "a later rule there takes some of it back";
 pub(super) const UNREADABLE: &str = "Servo cannot read them";
 
+/// The most rules one source is read for: each is compared with the others.
+const MOST_RULES: usize = 1000;
+/// The longest pattern of OpenCode that is compared with another.
+const LONGEST_PATTERN: usize = 256;
+
 impl Rules {
     fn add(&mut self, effect: Effect, glob: Result<String, &'static str>, written: &str) {
         match glob {
@@ -71,6 +76,13 @@ impl Rules {
             }
             Err(why) => self.left.push((written.to_owned(), why)),
         }
+    }
+
+    /// Nothing is copied, since a rule that was not read could take another one back.
+    fn too_many(count: usize) -> Self {
+        let mut rules = Self::default();
+        rules.left.push((format!("{count} rules"), UNREADABLE));
+        rules
     }
 
     /// The rules of `permissions` in Claude Code's settings.
@@ -94,6 +106,9 @@ impl Rules {
         /// More ways to write one command than any list of alternatives means to have.
         const MOST: usize = 64;
         let mut rules = Self::default();
+        if written.len() > MOST_RULES {
+            return Self::too_many(written.len());
+        }
         for rule in written {
             let rule = match rule {
                 Ok(rule) => rule,
@@ -106,7 +121,8 @@ impl Rules {
             let line = format!("{} {}", rule.decision, words.join(" "));
             let ways = rule.pattern.iter().map(Vec::len);
             let ways = ways.fold(1usize, usize::saturating_mul);
-            let effect = Effect::parse(&rule.decision).filter(|_| (1..=MOST).contains(&ways));
+            let fits = (1..=MOST).contains(&ways) && rule.pattern.len() <= MOST;
+            let effect = Effect::parse(&rule.decision).filter(|_| fits);
             let Some(effect) = effect else {
                 rules.left.push((line, UNREADABLE));
                 continue;
@@ -156,6 +172,10 @@ impl Rules {
             })
         }
         let mut rules = Self::default();
+        if written.len() > MOST_RULES {
+            return Self::too_many(written.len());
+        }
+        let long = |resource: &str| resource.len() > LONGEST_PATTERN;
         for (at, value) in written.iter().enumerate() {
             let Some(rule) = read(value) else {
                 rules.left.push((as_written(value), UNREADABLE));
@@ -167,9 +187,13 @@ impl Rules {
                 // One that is harder on a command wins in Servo too, wherever it stands.
                 matches!(later.action, "shell" | "*")
                     && later.effect < effect
-                    && overlap(rule.resource, later.resource)
+                    // One too long to compare is taken to overlap.
+                    && (long(rule.resource)
+                        || long(later.resource)
+                        || overlap(rule.resource, later.resource))
             });
             let glob = match rule.action {
+                "shell" if long(rule.resource) => Err(UNREADABLE),
                 "shell" if taken_back => Err(OVERRULED),
                 "shell" => match rule.resource.strip_suffix(" *") {
                     Some(words) if !words.contains('?') => glob_of(words),
@@ -269,6 +293,27 @@ mod tests {
         let left = rules.left.iter();
         left.map(|(written, why)| (written.as_str(), *why))
             .collect()
+    }
+
+    #[test]
+    fn rules_too_long_or_too_many_to_compare_are_left() {
+        let pattern = vec![vec!["a".to_owned()]; 65];
+        let decision = "allow".to_owned();
+        let rules = Rules::of_codex(&[Ok(PrefixRule { pattern, decision })]);
+        assert!(copied(&rules).is_empty());
+        assert_eq!(rules.left[0].1, UNREADABLE);
+
+        let shell = |resource: &str, effect: &str| json!({"action": "shell", "resource": resource, "effect": effect});
+        let long = format!("{} *", "a".repeat(300));
+        let written = [shell("ls *", "deny"), shell(&long, "allow")];
+        let rules = Rules::of_opencode(&written);
+        assert!(copied(&rules).is_empty());
+        assert_eq!(left(&rules)[0], ("deny shell ls *", OVERRULED));
+        assert_eq!(left(&rules)[1].1, UNREADABLE);
+
+        let rules = Rules::of_opencode(&vec![shell("ls *", "allow"); 1001]);
+        assert!(copied(&rules).is_empty());
+        assert_eq!(left(&rules), [("1001 rules", UNREADABLE)]);
     }
 
     #[test]

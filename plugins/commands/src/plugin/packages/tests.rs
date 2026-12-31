@@ -432,7 +432,7 @@ async fn one_is_turned_off_and_removed_only_after_a_yes() {
         ]
     );
     let asked = surface.asked();
-    assert!(crate::testing::line(&asked[2].text[0]).contains("(2 KB)"));
+    assert!(crate::testing::line(&asked[2].text[0]).contains("(2.0 KiB)"));
     assert_eq!(surface.told(), ["tools is off", "Removed tools"]);
 }
 

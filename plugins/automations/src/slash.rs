@@ -12,7 +12,7 @@ use servo_agent_sdk::{
     PageQuestion, QuestionLine, Result, Role, RunItem, RunOutlook, SessionHandle, Sheet,
     SlashCommand, StoredSession, SwitchTo, shown_path,
 };
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::check::Check;
 use crate::check::script::language;
@@ -35,8 +35,10 @@ const DETAILS: &str = "Lists your automations: when each runs next, how its last
      to go to its session. `Ctrl+K` runs one now, turns it on or off, or deletes it.\n\n\
      To make one, ask for it in the conversation. You see the whole of it before it is turned on.";
 
-/// How often they are looked at while the page is up.
+/// How often the page shows what is kept of them while it is up, and how often it looks at the
+/// runs themselves, which reads all that they did.
 const REFRESH: Duration = Duration::from_secs(1);
+const SETTLE: Duration = Duration::from_secs(10);
 
 /// How many runs of one are listed.
 const RUNS: usize = 10;
@@ -93,7 +95,7 @@ impl SlashCommand for AutomationSlash {
             return Ok(());
         }
         let redact: Arc<Redact> = Arc::new(move |text: &str| session.redact_text(text));
-        let shown = Shown::read(&self.automations, HashMap::new(), redact).await;
+        let shown = Shown::read(&self.automations, HashMap::new(), redact, true).await;
         let shown = match shown {
             Ok(shown) => shown,
             Err(why) => {
@@ -117,6 +119,7 @@ impl SlashCommand for AutomationSlash {
             automations: &self.automations,
             page,
             shown,
+            settled: Instant::now(),
         };
         let Some(run) = up.attend().await else {
             return Ok(());
@@ -154,9 +157,13 @@ impl Shown {
         automations: &Automations,
         outlooks: Outlooks,
         redact: Arc<Redact>,
+        settles: bool,
     ) -> std::result::Result<Self, String> {
         let now = ZonedDateTime::now();
-        let (all, today) = automations.all(&now).await?;
+        let (all, today) = match settles {
+            true => automations.all(&now).await?,
+            false => automations.kept(&now)?,
+        };
         Ok(Self {
             all,
             today,
@@ -497,6 +504,8 @@ struct Up<'a> {
     automations: &'a Automations,
     page: Box<dyn OpenPage>,
     shown: Shown,
+    /// When the runs were last looked at.
+    settled: Instant,
 }
 
 impl Up<'_> {
@@ -510,7 +519,7 @@ impl Up<'_> {
                 act = self.page.next() => act?,
                 _ = tick.tick() => {
                     self.learn().await;
-                    self.refresh().await;
+                    self.refresh(self.settled.elapsed() >= SETTLE).await;
                     continue;
                 }
             };
@@ -527,7 +536,7 @@ impl Up<'_> {
                 DELETE => self.delete(&name).await,
                 _ => {}
             }
-            self.refresh().await;
+            self.refresh(true).await;
         }
     }
 
@@ -543,10 +552,13 @@ impl Up<'_> {
     }
 
     /// Show them as they are now. What is up stays when they cannot be read.
-    async fn refresh(&mut self) {
+    async fn refresh(&mut self, settles: bool) {
+        if settles {
+            self.settled = Instant::now();
+        }
         let outlooks = self.shown.outlooks.clone();
         let redact = Arc::clone(&self.shown.redact);
-        if let Ok(shown) = Shown::read(self.automations, outlooks, redact).await {
+        if let Ok(shown) = Shown::read(self.automations, outlooks, redact, settles).await {
             if self.shown.differs(&shown) {
                 self.page.show(shown.page());
             }

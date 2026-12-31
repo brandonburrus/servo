@@ -13,20 +13,18 @@ use jiff::Timestamp;
 use serde_json::Value;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    AgentDraft, AgentSources, AgentSourcesHandle, ChildSpec, CommandDoc, CommandHook, ConfigAdmin,
-    ConfigApplied, ConfigApply, ConfigChange, ConfigDraft, ConfigEntry, ContextDraft,
-    ContextSources, ContextSourcesHandle, ContextStrategy, Error, EventStream, FileDiff,
-    FrontendServices, HookSources, HookSourcesHandle, Input, KeptMemory, KnownAgent, KnownServer,
-    KnownSkill, KnownTool, KnownWorkflow, LineSide, McpSources, McpSourcesHandle, Memories,
-    MemoryBy, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore,
+    AgentDraft, AgentSources, ChildSpec, CommandDoc, CommandHook, ConfigAdmin, ConfigApplied,
+    ConfigApply, ConfigChange, ConfigDraft, ConfigEntry, ContextDraft, ContextSources,
+    ContextStrategy, Error, EventStream, FileDiff, FrontendServices, HookSources, Input,
+    KeptMemory, KnownAgent, KnownServer, KnownSkill, KnownTool, KnownWorkflow, LineSide,
+    McpSources, Memories, MemoryBy, MemoryEdit, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore,
     ModelInfo, ModelOffers, ModelPick, ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice,
     OwnModel, OwnReply, OwnRequest, Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion,
     PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat, PastWords,
-    PickItem, ProjectContext, ReplyEnd, Result, SessionCtx, SessionDriver, SessionHandle,
-    SessionId, SessionMemory, SessionOps, SessionRef, SessionSnapshot, Sessions, SkillDraft,
-    SkillSources, SkillSourcesHandle, Spawned, StricterRule, SwitchTo, Switched, Theme, ThemeAdmin,
+    PickItem, ProjectContext, ReplyEnd, Result, ServiceHandle, SessionCtx, SessionDriver,
+    SessionHandle, SessionId, SessionMemory, SessionOps, SessionRef, SessionSnapshot, Sessions,
+    SkillDraft, SkillSources, Spawned, StricterRule, SwitchTo, Switched, Theme, ThemeAdmin,
     ThemeList, TurnId, TurnOutcome, WorkOrigin, WorkflowDraft, WorkflowSources,
-    WorkflowSourcesHandle,
 };
 
 use crate::kept::{Kept, now};
@@ -521,9 +519,9 @@ impl World {
         let project = home.path().join("shop");
         std::fs::create_dir(&project).expect("a folder");
         let context = Arc::new(Files::default());
-        let agents = AgentSourcesHandle::of(Arc::new(Agents(project.clone())));
+        let agents = ServiceHandle::<dyn AgentSources>::of(Arc::new(Agents(project.clone())));
         let servers = Arc::<Servers>::default();
-        let skills = SkillSourcesHandle::of(Arc::new(Skills(project.clone())));
+        let skills = ServiceHandle::<dyn SkillSources>::of(Arc::new(Skills(project.clone())));
         let notes = Arc::new(Notes::default());
         let reader = Reader::default();
         *reader.price.lock().unwrap() = Some(1_000);
@@ -538,14 +536,14 @@ impl World {
             kept: Kept::new(home.path()),
             project: "/work/shop".to_owned(),
             settings,
-            memories: MemoryHandle::of(notes.clone()),
+            memories: ServiceHandle::of(notes.clone()),
             root: Some(project),
-            context: ContextSourcesHandle::of(context.clone()),
-            workflows: WorkflowSourcesHandle::of(Arc::new(Flows)),
+            context: ServiceHandle::of(context.clone()),
+            workflows: ServiceHandle::of(Arc::new(Flows)),
             agents,
             skills,
-            hooks: HookSourcesHandle::of(Arc::new(Hooks)),
-            servers: McpSourcesHandle::of(servers.clone()),
+            hooks: ServiceHandle::of(Arc::new(Hooks)),
+            servers: ServiceHandle::of(servers.clone()),
             hub: Arc::<Hub>::default(),
         });
         let state = SessionState::new();
@@ -969,4 +967,13 @@ impl FrontendServices for Screen {
     }
 
     fn quit(&self) {}
+}
+
+/// What `change` comes to, which has nothing to wait for.
+pub(crate) fn at_once<T>(change: impl Future<Output = T>) -> T {
+    let mut task = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(change).poll(&mut task) {
+        std::task::Poll::Ready(done) => done,
+        std::task::Poll::Pending => panic!("it waits for something"),
+    }
 }

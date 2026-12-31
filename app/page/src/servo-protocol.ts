@@ -7,6 +7,19 @@
 /** The version of the protocol, which an app names in `hello`. */
 export const PROTOCOL = 1;
 
+/** The blocks an event can have: `seq.place` stands at `seq` times this and `place`. */
+export const BLOCK_PLACES = 4096;
+
+/** The characters that nobody could see, as in Servo's `is_hidden`: from and to. */
+export const HIDDEN_CHARACTERS: readonly (readonly [number, number])[] = [
+  [0x0, 0x1f], [0x7f, 0xa0], [0xad, 0xad], [0x34f, 0x34f], [0x600, 0x605], [0x61c, 0x61c],
+  [0x6dd, 0x6dd], [0x70f, 0x70f], [0x890, 0x891], [0x8e2, 0x8e2], [0x115f, 0x1160],
+  [0x1680, 0x1680], [0x17b4, 0x17b5], [0x180b, 0x180f], [0x2000, 0x200f], [0x2028, 0x202f],
+  [0x205f, 0x206f], [0x2800, 0x2800], [0x3000, 0x3000], [0x3164, 0x3164], [0xfe00, 0xfe0f],
+  [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff0, 0xfffb], [0x110bd, 0x110bd], [0x110cd, 0x110cd],
+  [0x13430, 0x1343f], [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a], [0xe0000, 0xe0fff],
+];
+
 /** A word that is newer than this app: any string, with the known ones still offered. */
 export type NewerWord = string & {};
 
@@ -398,6 +411,33 @@ export interface Answers {
   trust?: TrustAnswer | null;
 }
 
+/**
+ * What an endpoint's error body says went wrong, as far as it says.
+ *
+ * Every field is optional because endpoints disagree on which they send. The
+ * endpoint's strings are kept as the endpoint wrote them, so a rule that keys on one
+ * (`insufficient_quota`, `context_length_exceeded`) matches the endpoint's own
+ * spelling rather than a servo-defined enum that would go stale.
+ *
+ * Non-exhaustive so a later field does not break a plugin that builds one.
+ */
+export interface ApiError {
+  /** The error's `code`. */
+  code?: string | null;
+  /**
+   * The kind of failure this is, in the words the log uses for every API.
+   *
+   * The provider states it, because only the provider can read its API's own
+   * codes. Without it the log records `quota` or `context_length` where the
+   * strings above say so, and `http_status` otherwise.
+   */
+  error_kind?: ErrorKind | null;
+  /** The error's `type`. */
+  kind?: string | null;
+  /** The request parameter the error blames, when it names one. */
+  param?: string | null;
+}
+
 /** Which app it is. */
 export interface App {
   name: string;
@@ -501,7 +541,7 @@ export interface ArchiveSession {
  */
 export interface Aside {
   aside_id: number;
-  error?: string | null;
+  error?: ErrorEnvelope | null;
   text?: string | null;
   title: string;
 }
@@ -2543,12 +2583,18 @@ export type ErrorCode =
  * than failing the log.
  */
 export interface ErrorEnvelope {
+  /** What the provider said of its refusal, beside the message. */
+  api_error?: ApiError | null;
   /** Stable classification. */
   code: ErrorCode;
   /** What the person can do about it, when the error knows. */
   hint?: string | null;
   /** Human-readable explanation, already safe to record. */
   message: string;
+  /** The plugin that failed, for a failure of one. */
+  plugin?: FailedPlugin | null;
+  /** The earliest time worth another try, when the provider named one. */
+  retry_after_ms?: number | null;
   /** Whether retrying the same operation could help. */
   retryable: boolean;
   /** HTTP status, for a provider refusal. */
@@ -2667,7 +2713,7 @@ export interface EventSessionResumed {
   /**
    * The event-log schema version that wrote this record. A resumed run's
    * `--json` stream starts here, so it is the stream's schema version too.
-   * A record written before this field existed reads as schema 1.
+   * A record written before this field existed reads as the current schema.
    */
   schema_version?: number;
   servo_version: string;
@@ -3948,12 +3994,19 @@ export interface ExportSession {
   format?: ExportFormat;
   id: SessionId;
   /**
-   * The file, absolute, which must not exist. Left out, it is named after the title, in the
-   * exports of Servo's home.
+   * The file, which must not exist. One that is not absolute is in the exports of Servo's
+   * home. Left out, it is named after the title, there too.
    */
   out?: string | null;
   /** Whether Markdown has what the model thought. The log always has it. */
   thinking?: boolean;
+}
+
+/** Which plugin an `ErrorEnvelope` is of, and where it failed. */
+export interface FailedPlugin {
+  id: string;
+  /** The point or command, when known. */
+  point?: string | null;
 }
 
 /** What to do about the failure that `Block::text` has. */
@@ -6451,6 +6504,8 @@ export interface PageAnswered {
 
 /** One answer to choose. */
 export interface PageChoice {
+  /** What an app knows this answer by, for one that it gives itself. The label is only for a person. */
+  id?: string;
   label: string;
   /** What there is to know of it, beside it. */
   note?: string;
@@ -9194,6 +9249,12 @@ export interface SessionList {
   warnings?: Warning[];
 }
 
+/** Whether a session was not already as it was to be. */
+export interface SessionMarked {
+  /** Left out by a Servo that did not say it yet, whose word is that it was done. */
+  changed?: boolean;
+}
+
 /**
  * An open session goes on in another folder: a new one that got a worktree for its first
  * message, as another session, or a chat that was made a project or one that was moved to a
@@ -9968,20 +10029,55 @@ export interface Stays {
 export interface SteerInput {
   /** As for `SendInput::attachments`. */
   attachments?: AttachmentId[];
-  /** As for `SendInput::beside`. */
+  /**
+   * What is read right after it, as words that are not its sender's: see
+   * `Input::beside`.
+   */
   beside?: OutsideText[];
-  /** As for `SendInput::excerpts`. */
+  /**
+   * Lines of files that the person selected: see
+   * `Input::excerpts`. An agent takes none.
+   */
   excerpts?: Excerpt[];
-  /** As for `SendInput::expand`. */
+  /**
+   * Where in `text` the person typed the name of a file or a skill, in bytes: see
+   * `Input::expand`. A client that has no person at it sends
+   * none.
+   */
   expand?: Range_of_uint[];
-  /** As for `SendInput::from`. */
+  /**
+   * Where the text came from, when it is not the sender's own: see
+   * `Input::from`.
+   */
   from?: string | null;
-  /** As for `SendInput::keyed`. */
+  /**
+   * Whether it goes ahead of the messages that already wait, as in
+   * `Input::front`: a person who edits the one that is next
+   * gets it back where it was. An agent reads its messages in the order they come,
+   * and takes no notice of it.
+   */
+  front?: boolean;
+  /**
+   * Which bytes of what the person typed came from their keyboard: see
+   * `Input::keyed`. A client that cannot tell sends none.
+   */
   keyed?: Range_of_uint[];
-  /** As for `SendInput::send_id`. */
+  /**
+   * A name of the client's own for this message: see
+   * `Input::send_id`. A client that heard no answer sends the
+   * same message again with the same name, and it is sent once.
+   */
   send_id?: QueueId | null;
+  /**
+   * What the session is held to for a run that begins with this message: see
+   * `Input::terms`. Refused as `busy` while anything is at work.
+   */
+  terms?: RunTerms | null;
   text: string;
-  /** As for `SendInput::typed`. */
+  /**
+   * The line as the person typed it, when `text` is not that: see
+   * `Input::typed`.
+   */
   typed?: string | null;
 }
 
@@ -10269,15 +10365,56 @@ export interface TakeQueued {
 export interface Taken {
   /** Its files, held for this client so that sending it again uploads nothing. */
   attachments?: StagedFile[];
-  /** The words that went with it and are not its sender's. */
+  /**
+   * What is read right after it, as words that are not its sender's: see
+   * `Input::beside`.
+   */
   beside?: OutsideText[];
-  /** The lines of files that went with it. */
+  /**
+   * Lines of files that the person selected: see
+   * `Input::excerpts`. An agent takes none.
+   */
   excerpts?: Excerpt[];
-  /** Where in `text` its names are, as they were sent. */
+  /**
+   * Where in `text` the person typed the name of a file or a skill, in bytes: see
+   * `Input::expand`. A client that has no person at it sends
+   * none.
+   */
   expand?: Range_of_uint[];
-  /** What of it came from the keyboard, as it was sent. */
+  /**
+   * Where the text came from, when it is not the sender's own: see
+   * `Input::from`.
+   */
+  from?: string | null;
+  /**
+   * Whether it goes ahead of the messages that already wait, as in
+   * `Input::front`: a person who edits the one that is next
+   * gets it back where it was. An agent reads its messages in the order they come,
+   * and takes no notice of it.
+   */
+  front?: boolean;
+  /**
+   * Which bytes of what the person typed came from their keyboard: see
+   * `Input::keyed`. A client that cannot tell sends none.
+   */
   keyed?: Range_of_uint[];
+  /**
+   * A name of the client's own for this message: see
+   * `Input::send_id`. A client that heard no answer sends the
+   * same message again with the same name, and it is sent once.
+   */
+  send_id?: QueueId | null;
+  /**
+   * What the session is held to for a run that begins with this message: see
+   * `Input::terms`. Refused as `busy` while anything is at work.
+   */
+  terms?: RunTerms | null;
   text: string;
+  /**
+   * The line as the person typed it, when `text` is not that: see
+   * `Input::typed`.
+   */
+  typed?: string | null;
 }
 
 export interface TakenDownload {
@@ -11300,7 +11437,7 @@ export interface AppCalls {
   "pulls.log": { params: ReadCheckLog; reply: CheckLog };
   "pulls.read": { params: ReadPull; reply: PullAnswer };
   "pulls.rerun": { params: RerunCheck; reply: EmptyResult };
-  "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
+  "sessions.archive": { params: ArchiveSession; reply: SessionMarked };
   "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
@@ -11311,7 +11448,7 @@ export interface AppCalls {
   "sessions.fork": { params: ForkSession; reply: ForkAnswer };
   "sessions.fork_changes": { params: ReadForkChanges; reply: ForkChanges };
   "sessions.fork_file": { params: ReadForkFile; reply: FileDiff };
-  "sessions.keep": { params: KeepSession; reply: EmptyResult };
+  "sessions.keep": { params: KeepSession; reply: SessionMarked };
   "sessions.list": { params: ListSessions; reply: SessionList };
   "sessions.make_project": { params: MakeProject; reply: EmptyResult };
   "sessions.move_to_worktree": { params: MoveToWorktree; reply: MovedToWorktree };

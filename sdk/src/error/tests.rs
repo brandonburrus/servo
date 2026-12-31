@@ -393,3 +393,54 @@ fn a_stated_quota_or_context_length_is_acted_on_like_one_the_code_names() {
     assert!(!limited.is_context_length());
     assert!(limited.is_retryable());
 }
+
+/// A surface in another process asks an error the same questions as one in this process.
+#[test]
+fn an_error_answers_the_same_on_the_other_side_of_the_wire() {
+    let said = |kind: &str, param: Option<&str>| {
+        Some(Box::new(ApiError {
+            kind: Some(kind.to_owned()),
+            code: Some("some_code".to_owned()),
+            param: param.map(str::to_owned),
+            error_kind: Some(ErrorKind::new(ErrorKind::CONTEXT_LENGTH)),
+        }))
+    };
+    let status = |status, retry_after_ms, api_error| Error::Status {
+        status,
+        message: "no".to_owned(),
+        retry_after_ms,
+        api_error,
+    };
+    for error in [
+        status(429, Some(7_000), None),
+        status(402, None, api_error(None, Some("insufficient_quota"))),
+        status(429, None, api_error(None, Some("insufficient_quota"))),
+        status(400, None, said("invalid_request", Some("effort"))),
+        status(500, None, None),
+        Error::Plugin {
+            plugin: "jobs".to_owned(),
+            point: Some("turn_start".to_owned()),
+            message: "it broke".to_owned(),
+        },
+        Error::Plugin {
+            plugin: "jobs".to_owned(),
+            point: None,
+            message: "it broke".to_owned(),
+        },
+        Error::Secret {
+            problem: "locked".to_owned(),
+            hint: "unlock it".to_owned(),
+        },
+        Error::Invalid("no".to_owned()),
+        Error::Connect("refused".to_owned()),
+        Error::Other("no".to_owned()),
+        Error::Hinted {
+            problem: "no".to_owned(),
+            hint: "ask again".to_owned(),
+        },
+    ] {
+        let line = serde_json::to_string(&error.envelope()).unwrap();
+        let read: ErrorEnvelope = serde_json::from_str(&line).unwrap();
+        assert_eq!(Error::from(read), error, "{line}");
+    }
+}

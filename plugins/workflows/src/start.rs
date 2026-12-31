@@ -322,11 +322,14 @@ impl Workflows {
         let state = session.plugin_dir(ID).ok_or_else(|| {
             Error::Invalid("this session has no folder to keep a run in".to_owned())
         })?;
-        if live::of(session.as_ref()).is_none()
-            && let Some((dir, mut last)) = store::last(&store::runs(&state))
-        {
-            // Servo may have exited before it was done with these.
-            live::end_all(&dir, &mut last, session.as_ref()).await;
+        if live::of(session.as_ref()).is_none() {
+            let runs = store::runs(&state);
+            store::clear(&runs);
+            if let Some(mut last) = store::newest(&runs) {
+                let dir = runs.join(last.stored.number.to_string());
+                // Servo may have exited before it was done with these.
+                live::end_all(&dir, &mut last.stored, session.as_ref()).await;
+            }
         }
         let (number, dir) = store::next(&store::runs(&state))
             .map_err(|error| Error::Other(format!("the run has no folder: {error}")))?;
@@ -375,7 +378,7 @@ impl Workflows {
         let folder = store::folder(&dir, 0);
         let closed = Closed::of(session);
         copy(&found.at, &Place::of_new(&folder), &closed).map_err(Error::Invalid)?;
-        let mut unknown = self.bring(&folder, &closed, host)?;
+        let mut unknown = self.bring(&folder, None, &closed, host)?;
         if found.scope == Scope::Project && !host.is_trusted(&found.name) {
             unknown.push(found.name.clone());
         }
@@ -430,9 +433,14 @@ impl Workflows {
         let live = match live::of(session.as_ref()).filter(|live| live.has_session()) {
             Some(live) => live,
             None => {
-                let (moment, dir) = interrupted(session.as_ref()).ok_or_else(|| {
-                    Error::Invalid("no workflow of this session is interrupted".to_owned())
-                })?;
+                let (moment, dir) =
+                    interrupted(session.as_ref()).ok_or_else(|| {
+                        let runs = session.plugin_dir(ID).map(|state| store::runs(&state));
+                        let unreadable = runs.and_then(|runs| store::unreadable(&runs));
+                        Error::Invalid(unreadable.unwrap_or_else(|| {
+                            "no workflow of this session is interrupted".to_owned()
+                        }))
+                    })?;
                 let Moment { run, stored, .. } = moment;
                 let limits = run.workflow().limits.spend;
                 let title = run.workflow().name.clone();
@@ -509,7 +517,7 @@ impl Workflows {
         let folder = store::folder(new.dir, 0);
         let closed = Closed::of(session.as_ref());
         copy(&found.at, &Place::of_new(&folder), &closed).map_err(Error::Invalid)?;
-        let mut unknown = self.bring(&folder, &closed, &new.host)?;
+        let mut unknown = self.bring(&folder, None, &closed, &new.host)?;
         if found.scope == Scope::Project && !new.host.is_trusted(&found.name) {
             unknown.insert(0, found.name.clone());
         }
@@ -608,9 +616,13 @@ impl Workflows {
 
     /// Copy the workflows that the one in `folder` uses to beside it, and get the names of those
     /// that are new in this project. One that is not there is told of when they are read.
+    ///
+    /// With `before`, the copy that a run went by so far, each one that it used stays as it is
+    /// there.
     pub(crate) fn bring(
         &self,
         folder: &Path,
+        before: Option<&Path>,
         closed: &Closed,
         host: &WorkflowSupport,
     ) -> Result<Vec<String>> {
@@ -618,13 +630,26 @@ impl Workflows {
         let used = parse(&text).map(|workflow| workflow.workflows);
         let mut unknown = Vec::new();
         for name in used.unwrap_or_default() {
-            let Some((scope, at)) = self.shelves.used(&name) else {
+            let beside = |of: &Path| beside(of).join(&name);
+            let had = before.and_then(|before| Place::of_run(&beside(before)).ok());
+            let found = match had {
+                // What could not be read was left out when it was copied for the run.
+                Some(had) => Some((Scope::Session, had)),
+                None => self.shelves.used(&name),
+            };
+            let Some((scope, at)) = found else {
                 continue;
             };
-            let beside = beside(folder);
-            fs::create_dir_all(&beside)
+            let to = beside(folder);
+            fs::create_dir_all(to.parent().unwrap_or(folder))
                 .map_err(|error| Error::Other(format!("{name} cannot be copied: {error}")))?;
-            copy(&at, &Place::of_new(&beside.join(&name)), closed).map_err(Error::Invalid)?;
+            let open = Closed::default();
+            let closed = if scope == Scope::Session {
+                &open
+            } else {
+                closed
+            };
+            copy(&at, &Place::of_new(&to), closed).map_err(Error::Invalid)?;
             if scope == Scope::Project && !host.is_trusted(&name) {
                 unknown.push(name);
             }

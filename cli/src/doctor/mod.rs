@@ -6,8 +6,6 @@ pub(crate) use checks::{ProbeOutcome, run_bounded, terminal_size};
 mod render;
 mod report;
 
-use std::io::Write;
-
 use servo_agent_core::{ConfigOverride, ProjectRoot, Sources, diagnose_config, diagnose_plugins};
 
 use crate::args::{DoctorArgs, Fail};
@@ -97,13 +95,7 @@ pub(crate) fn examine(sources: &mut Sources) -> DoctorReport {
 }
 
 fn write_output(text: &str) -> Result<(), Fail> {
-    let mut stdout = std::io::stdout().lock();
-    stdout.write_all(text.as_bytes()).map_err(|error| {
-        Fail::new(
-            format!("could not write the doctor report: {error}"),
-            "check that standard output is writable",
-        )
-    })
+    crate::out::Out::stdout().text(text)
 }
 
 #[cfg(test)]

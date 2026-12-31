@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use servo_agent_sdk::helpers::front_matter;
 use servo_agent_sdk::{Code, Role, Snippet, SnippetInk as Ink, SnippetReader, SnippetSpan};
 
 use crate::check::check;
@@ -22,8 +23,8 @@ pub(crate) struct Reader;
 impl SnippetReader for Reader {
     fn read(&self, text: &str) -> Option<Snippet> {
         // Nearly every block of code ends here.
-        let front = text.strip_prefix("---")?.trim_start_matches(['\r', '\n']);
-        if !front.lines().any(|line| line.starts_with("name:")) {
+        let front = front_matter::split(text).ok()??;
+        if !front.yaml.contains("name") {
             return None;
         }
         let workflow = parse(text).ok()?;
@@ -91,15 +92,16 @@ impl Painter {
 
     fn lines(&self, text: &str) -> Vec<Line> {
         let mut painted = Vec::new();
-        let mut marks = 0;
+        // The last of the lines above the steps, which is a mark as the first is.
+        let front = front_matter::split(text).ok().flatten();
+        let end = front.map_or(0, |front| front.body_line() - 1);
         let mut block = "";
         // Whether settings can still come, which stand right below a heading.
         let mut has_settings = false;
         for (at, text) in text.lines().enumerate() {
             let mut line = Line::new();
-            if marks < 2 {
-                if text.trim_end() == "---" {
-                    marks += 1;
+            if at < end {
+                if at == 0 || at + 1 == end {
                     add(&mut line, text, Ink::Mark);
                 } else {
                     let is_inside = text.starts_with([' ', '\t']);

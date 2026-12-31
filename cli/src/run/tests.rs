@@ -3,7 +3,9 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 use servo_agent_core::{BLOBS_DIR, LastReply, NewSession, SessionStore, SinkError, TuiConfig};
-use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
+use servo_agent_sdk::{
+    AgentWorkspace, CommandLevel, Error, Presentation, Reaped, StopKind, StoppedBy,
+};
 
 use crate::args::{Access, Fail, Task};
 use crate::assemble::store_prompt;
@@ -186,7 +188,7 @@ fn a_kind_the_model_is_declared_not_to_take_is_refused_naming_the_model_and_the_
 #[test]
 fn the_command_level_is_the_flag_or_the_setting_and_never_the_flag_default() {
     let configured = TuiConfig {
-        bash_verbosity: CommandLevel::Output,
+        shown: Presentation::default().with_commands(CommandLevel::Output),
         ..TuiConfig::default()
     };
     assert_eq!(
@@ -386,14 +388,14 @@ fn an_outcome_this_process_could_not_commit_comes_back_to_the_next_resume() {
         (Reaped::Gone, None),
     ];
     store
-        .open_locked(&id)
+        .lock_only(&id)
         .expect("the lock")
         .remember_reaped(&reaped)
         .expect("remember");
 
     // The next resume takes the lock the way `sessions::resume` does, finds
     // nothing of its own to reap, and still has the lost outcome to apply.
-    let next = store.open_locked(&id).expect("the lock");
+    let next = store.lock_only(&id).expect("the lock");
     assert_eq!(
         next.pending_reaped().expect("the outcomes"),
         reaped,
@@ -410,7 +412,7 @@ fn an_outcome_file_that_cannot_be_read_is_kept_rather_than_replaced() {
     let dir = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::new(dir.path());
     let (id, _session_dir) = indexed_session(&store);
-    let open = store.open_locked(&id).expect("the lock");
+    let open = store.lock_only(&id).expect("the lock");
 
     let reaped = vec![(
         Reaped::Stopped { pid: 4242 },
@@ -574,11 +576,14 @@ fn a_log_that_cannot_be_read_is_reported_after_reconciliation() {
     )
     .expect("corrupt the log");
 
-    let locked = store.open_locked(&id).expect("the lock and the index");
+    let locked = store.lock_only(&id).expect("the lock");
     assert_eq!(locked.dir(), session_dir.as_path());
     // `run/` is reachable, which is all reconciliation needs.
     assert!(locked.run_dir().starts_with(&session_dir));
-    assert!(locked.scan().is_err(), "the log is still unreadable");
+    assert!(
+        locked.into_session().is_err(),
+        "the log is still unreadable"
+    );
 }
 
 /// An index that is missing as well as a corrupt log is the case the lock
@@ -838,7 +843,8 @@ fn a_record_from_another_executor_is_settled_and_remembered() {
     )
     .expect("a record");
 
-    let (left_behind, rewrite, unsettled, recovery) = reconcile(&locked);
+    let (left, recovery) = reconcile(&locked);
+    let (left_behind, rewrite, unsettled) = (left.left_behind, left.rewrite, left.unsettled);
     assert_eq!(
         left_behind,
         vec![Reaped::Gone],
@@ -876,8 +882,8 @@ fn a_background_guard_is_settled_and_remembered() {
         fs::write(guards.join(name), b"another-executor\t999999999\t1000\n").expect("a record");
     }
 
-    let id = id.clone();
-    let (left_behind, rewrite, unsettled, recovery) = reconcile(&locked);
+    let (left, recovery) = reconcile(&locked);
+    let (left_behind, rewrite, unsettled) = (left.left_behind, left.rewrite, left.unsettled);
     assert!(
         left_behind.is_empty(),
         "a background verdict is not the foreground command's: {left_behind:?}"
@@ -895,9 +901,13 @@ fn a_background_guard_is_settled_and_remembered() {
         ],
         "two gone background guards remain two outcomes in the sidecar"
     );
-    let (_, reconciliation) = servo_agent_core::Session::take_background_handoff(&id)
+    let handed = left
+        .background
         .expect("the live session takes the reconciled service and report");
-    assert_eq!(reconciliation.reaped, vec![Reaped::Gone, Reaped::Gone]);
+    assert_eq!(
+        handed.reconciliation().reaped,
+        vec![Reaped::Gone, Reaped::Gone]
+    );
 }
 
 /// A record that does not parse names no group that can be signalled or shown
@@ -913,7 +923,8 @@ fn a_record_that_does_not_parse_is_dropped_and_named() {
     fs::create_dir_all(&run).expect("the run directory");
     fs::write(run.join("5000-0.guard"), b"not a record\n").expect("a record");
 
-    let (left_behind, _, unsettled, recovery) = reconcile(&locked);
+    let (left, recovery) = reconcile(&locked);
+    let (left_behind, unsettled) = (left.left_behind, left.unsettled);
     assert!(left_behind.is_empty(), "{left_behind:?}");
     assert!(
         unsettled,
@@ -952,7 +963,8 @@ fn a_verdict_that_cannot_be_stored_stops_the_pass_and_says_so() {
     )
     .expect("a session directory that takes no new file");
 
-    let (left_behind, _, unsettled, recovery) = reconcile(&locked);
+    let (left, recovery) = reconcile(&locked);
+    let (left_behind, unsettled) = (left.left_behind, left.unsettled);
     fs::set_permissions(
         &session_dir,
         std::os::unix::fs::PermissionsExt::from_mode(0o700),
@@ -1026,7 +1038,8 @@ fn a_background_failure_does_not_mark_the_foreground_unsettled() {
     fs::create_dir_all(&guards).expect("the jobs directory");
     fs::write(guards.join("1.guard"), b"not a record\n").expect("a record");
 
-    let (left_behind, _, unsettled, recovery) = reconcile(&locked);
+    let (left, recovery) = reconcile(&locked);
+    let (left_behind, unsettled) = (left.left_behind, left.unsettled);
     assert!(left_behind.is_empty(), "{left_behind:?}");
     assert!(
         !unsettled,
@@ -1133,9 +1146,7 @@ impl Held {
             store: SessionStore::new(base.join("store")),
             cwd: base.to_string_lossy().into_owned(),
             locked: None,
-            left_behind: Vec::new(),
-            rewrite: true,
-            unsettled: false,
+            left: crate::run::LeftRunning::nothing(),
             recovery: Vec::new(),
             skipped: Vec::new(),
             descendants: Vec::new(),
@@ -1358,9 +1369,7 @@ async fn auto_placed(
         store,
         cwd: dir.to_string_lossy().into_owned(),
         locked: None,
-        left_behind: Vec::new(),
-        rewrite: true,
-        unsettled: false,
+        left: crate::run::LeftRunning::nothing(),
         recovery: Vec::new(),
         skipped: Vec::new(),
         descendants: Vec::new(),
@@ -1678,7 +1687,7 @@ fn only_a_run_a_session_with_permissions_started_asks_it_for_them() {
 #[test]
 fn a_definition_decides_the_worktree_where_the_command_line_does_not() {
     let plain = ChildSpec::new("");
-    let working = ChildSpec::new("").with_worktree(true);
+    let working = ChildSpec::new("").with_workspace(AgentWorkspace::Own);
     let reading = ChildSpec::new("").with_read_only(true);
     let named = || WorktreeChoice::New(Some("fix".to_owned()));
     for (spec, choice, access, expected) in [
@@ -1870,7 +1879,7 @@ fn a_time_limit_says_how_to_go_on() {
 
 /// What is piped in beside a task, read from `bytes`.
 fn piped(bytes: &[u8]) -> Result<Option<String>, Fail> {
-    read_piped(bytes, STILL_READING)
+    read_piped(bytes, LARGEST_INPUT, STILL_READING)
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! the model as what an agent answered does: as words nobody vouches for, between two lines
 //! with a token that the handler could not know.
 
-use servo_agent_sdk::{ConfiguredHook, HookPoint, is_opening_text};
+use servo_agent_sdk::{ConfiguredHook, HookPoint, UserMessagePatch, is_opening_text};
 
 /// The most bytes of one handler's text that the model reads.
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
@@ -35,6 +35,8 @@ pub(crate) struct AfterMessage {
     /// More of them, each for a model that does not have it.
     pub(crate) reminders: Vec<String>,
     pub(crate) texts: Vec<HookText>,
+    /// The patches these came with, whose hooks hear once the model is told.
+    pub(crate) patches: Vec<UserMessagePatch>,
 }
 
 impl HookText {

@@ -22,7 +22,8 @@ use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::packages::PackageProgram;
 
 use crate::args::{AddPackage, Fail};
-use crate::table::{Gives, printable};
+use crate::out::unwritten;
+use crate::table::{Gives, printable, printable_json};
 use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{app, plugins, sessions, style, table};
 
@@ -87,13 +88,6 @@ fn refuse(refusal: &Fail) -> Result<u8, Fail> {
     Ok(1)
 }
 
-fn unwritten(error: io::Error) -> Fail {
-    Fail::new(
-        format!("the output could not be written: {error}"),
-        "redirect stdout to a file or pipe",
-    )
-}
-
 /// Ask a question that only `y` or `yes` agrees to.
 fn agrees(ask: &mut dyn FnMut(&str) -> io::Result<String>, question: &str) -> Result<bool, Fail> {
     let question = style::stdout(format_args!("{question} [y/N] ")).to_string();
@@ -121,7 +115,7 @@ fn asking(command: impl FnOnce(Option<Ask<'_>>) -> Result<u8, Fail>) -> Result<u
 /// `servo plugin add <source> [<name>]`.
 pub(crate) fn add(asked: &AddPackage) -> Result<u8, Fail> {
     let context = Context::load()?;
-    asking(|ask| add_in(&context, asked, ask, &mut io::stdout()))
+    asking(|ask| add_in(&context, asked, ask, &mut crate::out::Out::stdout()))
 }
 
 fn add_in(
@@ -567,7 +561,7 @@ fn names<'a>(
 /// `servo plugin rm <name>`.
 pub(crate) fn rm(name: &str, yes: bool) -> Result<u8, Fail> {
     let context = Context::load()?;
-    asking(|ask| rm_in(&context, name, yes, ask, &mut io::stdout()))
+    asking(|ask| rm_in(&context, name, yes, ask, &mut crate::out::Out::stdout()))
 }
 
 fn rm_in(
@@ -609,10 +603,7 @@ fn rm_in(
             ));
         }
     };
-    // Its settings first: a package that is left without them has less than it had, while
-    // another of its name would have what the owner gave this one.
-    forget_package(&context.sources, name).map_err(app::fail_from)?;
-    if let Err(error) = packages::remove(&context.home, name, with_data) {
+    if let Err(error) = forget_and_remove(context, name, with_data)? {
         return refuse(&fail(&error));
     }
     let kept = match (&data, with_data) {
@@ -630,13 +621,38 @@ fn rm_in(
     Ok(0)
 }
 
+/// Forget the settings of the package `name` and remove it, giving the error of the removal.
+///
+/// The settings go first: a package that is left without them has less than it had, while
+/// another of its name would have what the owner gave this one. Being turned off is the one
+/// setting that gives it less, so one that could not be removed stays off.
+pub(super) fn forget_and_remove(
+    context: &Context,
+    name: &str,
+    saved: bool,
+) -> Result<Result<(), PackageError>, Fail> {
+    let off = context.config.is_disabled(name);
+    forget_package(&context.sources, name).map_err(app::fail_from)?;
+    let removed = packages::remove(&context.home, name, saved).map(drop);
+    if removed.is_err() && off {
+        set_package_disabled(&context.sources, name, true).map_err(app::fail_from)?;
+    }
+    Ok(removed)
+}
+
 /// Turn the package `name` on or off, or `None` when none is installed under that name.
 pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<Option<u8>, Fail> {
     if plugins::is_builtin(name) {
         return Ok(None);
     }
     let context = Context::load()?;
-    set_in(&context, name, enabled, json, &mut io::stdout())
+    set_in(
+        &context,
+        name,
+        enabled,
+        json,
+        &mut crate::out::Out::stdout(),
+    )
 }
 
 fn set_in(
@@ -803,23 +819,25 @@ fn row_json(row: &Status) -> String {
         State::Changed => "changed",
         State::PartlyApproved(_) => "partly_approved",
     };
-    sorted(serde_json::json!({
-        "kind": "package",
-        "id": installed.name,
-        "version": installed.version,
-        "format": installed.format,
-        "enabled": matches!(row.state, State::On | State::PartlyApproved(_)),
-        "state": state,
-        "source": source_of(&installed.origin),
-        "commit": installed.commit(),
-        "installed_at": installed.installed_at,
-        "updated_at": installed.updated_at,
-        "checked_at": installed.checked_at,
-        "update_waits": installed.waits(),
-        "npm_packages_installed": installed.dependencies_installed,
-        "missing_variables": row.missing,
-    }))
-    .to_string()
+    printable_json(
+        sorted(serde_json::json!({
+            "kind": "package",
+            "id": installed.name,
+            "version": installed.version,
+            "format": installed.format,
+            "enabled": matches!(row.state, State::On | State::PartlyApproved(_)),
+            "state": state,
+            "source": source_of(&installed.origin),
+            "commit": installed.commit(),
+            "installed_at": installed.installed_at,
+            "updated_at": installed.updated_at,
+            "checked_at": installed.checked_at,
+            "update_waits": installed.waits(),
+            "npm_packages_installed": installed.dependencies_installed,
+            "missing_variables": row.missing,
+        }))
+        .to_string(),
+    )
 }
 
 pub(crate) mod admin;

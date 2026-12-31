@@ -777,10 +777,9 @@ fn the_transcript_scrolls_behind_the_box() {
     assert_eq!(app.permissions.len(), 1);
 }
 
-/// A resumed log shows no question it also answers, and one it leaves open is one
-/// the session is still waiting on.
+/// A log asks nothing: what the session still waits for is asked apart from it.
 #[test]
-fn a_replay_leaves_only_what_is_still_waiting() {
+fn a_replay_asks_nothing() {
     let mut app = app();
     app.replay(
         [
@@ -792,7 +791,10 @@ fn a_replay_leaves_only_what_is_still_waiting() {
     assert!(app.permissions.is_empty());
 
     app.replay([Asking::push().event()], &[]);
-    assert_eq!(app.permissions.len(), 1);
+    assert!(app.permissions.is_empty());
+    // Its line is known all the same, for when the answer comes.
+    app.apply(resolved("perm_1", PermissionDecision::Once));
+    assert_eq!(notes(&app).len(), 2);
 }
 
 fn commands(patterns: &[&str]) -> Vec<PermissionPattern> {
@@ -1839,4 +1841,28 @@ fn a_settled_question_of_an_agent_is_taken_down_while_it_waits() {
     assert!(app.agent_asks.is_empty());
     let screen = drawn(&mut app, 80, 24);
     assert!(!screen.contains("needs you"), "{screen}");
+}
+
+/// What agents ask stands beside a person who reads the transcript, and one question does not
+/// take the place of another there.
+#[test]
+fn each_question_is_kept_while_the_person_reads() {
+    let mut app = app();
+    app.said("Something to read.");
+    ctrl(&mut app, 'o');
+    assert!(app.browses());
+    app.apply(agents_question("q_1", "2", "call_1", "Go on?"));
+    app.apply(agents_question("q_2", "3", "call_1", "And here?"));
+    for _ in 0..3 {
+        drawn(&mut app, 110, 24);
+    }
+    assert_eq!(app.agents_asking(), 2);
+    assert_eq!(question_on_screen(&app), Some("q_1"));
+
+    app.apply(event(CommittedPayload::QuestionResolved {
+        question_id: QuestionId::from("q_1"),
+        outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
+    }));
+    drawn(&mut app, 110, 24);
+    assert_eq!(question_on_screen(&app), Some("q_2"));
 }

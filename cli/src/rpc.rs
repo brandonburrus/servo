@@ -30,6 +30,9 @@ mod pulling;
 mod reading;
 mod settings;
 mod signing;
+#[cfg(not(feature = "voice"))]
+#[path = "rpc/voiceless.rs"]
+mod voicing;
 #[cfg(feature = "voice")]
 mod voicing;
 mod widgets;
@@ -48,35 +51,34 @@ use servo_agent_core::connection::{
 };
 use servo_agent_core::host::Teller;
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
+use servo_agent_sdk::framing::read_params;
 use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
 use servo_agent_sdk::protocol::rpc::{
     AddPrompt, AddProvider, AdmitBrowser, ApprovePackage, ArchiveSession, AttachFile, Bye,
-    CancelGitHubSignIn, CancelMcpSignIn, ChangePackage, ChangePull, CheckMcpServer, CheckProvider,
-    ClearBrowser, CloseRecords, CloseSession, CreateWorkspace, DeleteAgent, DeleteSession,
-    ExportSession, FindFiles, FindPackage, FindPackageUpdate, FindRecords, FindReferences,
-    ForgetBrowserSite, ForkSession, Hello, IN_SESSION, InSession, KeepBrowserTabs, KeepSession,
-    ListAgents, ListBranches, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels,
-    ListOpenPulls, ListPackages, ListPrompts, ListProviders, ListPullChoices, ListPulls,
-    ListReviewers, ListSessions, ListSettings, ListWidgets, ListWorkspaces, LookAtWidget,
-    MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
-    PresentSession, ReadAgent, ReadAppSettings, ReadBrowserProjects, ReadBrowserTabs, ReadCard,
-    ReadChangelog, ReadCheckLog, ReadDeletion, ReadEvents, ReadFile, ReadForkChanges, ReadForkFile,
-    ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage,
-    ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider, RemoveWidget, RenameSession,
-    RerunCheck, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
-    SetProviderKey, SetSetting, SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp,
-    SignOutOfGitHub, SignOutOfMcp, StartFromPull, StopSession, SwitchBranch, TakeDownload,
-    TakeFork, TellOwner, TestProvider, TrustFolder, TurnOnWidget, UnsetSetting, UntakeFork,
-    WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
-};
-#[cfg(feature = "voice")]
-use servo_agent_sdk::protocol::rpc::{
-    CancelVoice, InstallVoice, RemoveVoice, StartVoice, StopVoice,
+    CancelGitHubSignIn, CancelMcpSignIn, CancelVoice, ChangePackage, ChangePull, CheckMcpServer,
+    CheckProvider, ClearBrowser, CloseRecords, CloseSession, CreateWorkspace, DeleteAgent,
+    DeleteSession, ExportSession, FindFiles, FindPackage, FindPackageUpdate, FindRecords,
+    FindReferences, ForgetBrowserSite, ForkSession, Hello, IN_SESSION, InSession, InstallVoice,
+    KeepBrowserTabs, KeepSession, ListAgents, ListBranches, ListChoices, ListFiles, ListFolders,
+    ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts, ListProviders,
+    ListPullChoices, ListPulls, ListReviewers, ListSessions, ListSettings, ListWidgets,
+    ListWorkspaces, LookAtWidget, MakeProject, MoveToWorktree, OpenFolder, OpenRecords,
+    OpenSession, PROTOCOL, PinSession, PresentSession, ReadAgent, ReadAppSettings,
+    ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog, ReadDeletion,
+    ReadEvents, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords,
+    ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
+    RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget, RenameSession, RerunCheck, RunDoctor,
+    SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting,
+    SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp,
+    StartFromPull, StartVoice, StopSession, StopVoice, SwitchBranch, TakeDownload, TakeFork,
+    TellOwner, TestProvider, TrustFolder, TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles,
+    WatchSessions, Welcome, WriteAgent, WriteFile,
 };
 use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_util::sync::CancellationToken;
 
 use crate::app::Given;
 use crate::args::Fail;
@@ -97,15 +99,18 @@ use reading::Reading;
 use signing::Signing;
 use workspaces::Places;
 
-/// The calls that a key can be in.
-const HOLD_A_KEY: [&str; 6] = [
-    CheckProvider::METHOD,
-    AddProvider::METHOD,
-    SetProviderKey::METHOD,
-    ListReviewers::METHOD,
-    CheckMcpServer::METHOD,
-    SaveMcpServer::METHOD,
-];
+/// Have the task of each call answer it, by the name that the protocol gives the call.
+macro_rules! dispatch {
+    ($app:ident, $id:ident, $method:ident, $params:ident, { $($call:ident => $work:expr,)+ }) => {
+        match $method {
+            $(<$call as Call>::METHOD => $app.run::<$call, _>($id, $params, $work),)+
+            _ => {
+                let problem = format!("servo rpc has no method {}", $method);
+                $app.refuse($id, &RpcError::with_code(UNKNOWN_METHOD, problem));
+            }
+        }
+    };
+}
 
 /// The most that one message from an app may hold, as for a host.
 const MESSAGE_MOST: usize = 64 * 1024 * 1024;
@@ -124,7 +129,7 @@ const ENDS: Duration = Duration::from_secs(30);
 
 /// Serve the app at standard input and output until it goes.
 pub(crate) fn run(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
-    let app = app(overrides)?;
+    let app = app(overrides, At::Process)?;
     let runtime = crate::driving_runtime()?;
     let served = runtime.block_on(app.serve(tokio::io::stdin(), tokio::io::stdout()));
     // An app that is gone can have left its end of the input open, and a read of it never ends.
@@ -135,7 +140,7 @@ pub(crate) fn run(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
 /// Serve the editor at standard input and output until it goes. The plugin that speaks its
 /// protocol is an app of this same process.
 pub(crate) fn run_acp(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
-    let app = app(overrides)?;
+    let app = app(overrides, At::Process)?;
     let runtime = crate::driving_runtime()?;
     let served = runtime.block_on(async {
         let (near, far) = tokio::io::duplex(PIPE);
@@ -145,7 +150,7 @@ pub(crate) fn run_acp(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
         let (served, translated) = tokio::join!(app.serve(from_app, to_app), agent);
         translated.map_err(|error| {
             Fail::new(
-                format!("the editor could not be understood: {error}"),
+                error.to_string(),
                 "servo acp is for editors, which write one JSON-RPC message on each line",
             )
         })?;
@@ -167,7 +172,7 @@ pub(crate) fn piped(
     apps: &tokio_util::task::TaskTracker,
 ) -> tokio::io::DuplexStream {
     let (near, far) = tokio::io::duplex(PIPE);
-    match app(overrides) {
+    match app(overrides, At::Page) {
         Ok(app) => {
             apps.spawn(async move {
                 let (from_app, to_app) = tokio::io::split(far);
@@ -182,15 +187,30 @@ pub(crate) fn piped(
     near
 }
 
-fn app(overrides: Vec<ConfigOverride>) -> Result<Arc<App>, Fail> {
+fn app(overrides: Vec<ConfigOverride>, at: At) -> Result<Arc<App>, Fail> {
     let home = sessions::home()?;
     let hosts = host::hosts()?;
-    Ok(Arc::new(App::new(home, hosts, Given::from(overrides))))
+    Ok(Arc::new(App::new(home, hosts, Given::from(overrides), at)))
+}
+
+/// Where an app is, seen from this process.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// It started this process, so what it says of its place can be believed.
+    Process,
+    /// It is a page in a browser, which can be anywhere.
+    Page,
 }
 
 /// The app at the other end, and what it has open.
+///
+/// `servo web` has one for each page, so nothing here may count on the end of the process:
+/// what goes on by itself ends with `over`.
 struct App {
     home: PathBuf,
+    at: At,
+    /// Cancelled once the app is gone.
+    over: CancellationToken,
     /// What is on its way to the app.
     out: Outbound,
     /// For sessions that somebody is at, and for those that are only looked at.
@@ -235,6 +255,17 @@ struct Open {
     opening: usize,
     /// How many handles were given out.
     given: u64,
+    /// How the app went, after which it opens nothing more.
+    gone: Option<Gone>,
+}
+
+/// How an app goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    /// It said so, and leaves its sessions.
+    OnPurpose,
+    /// Without a word, so each host takes it for a lost terminal.
+    Lost,
 }
 
 /// What hosts asked of the app and it has not answered, by the number the app knows it by.
@@ -245,7 +276,7 @@ struct Asked {
 }
 
 impl App {
-    fn new(home: PathBuf, hosts: Hosts, given: Given) -> Self {
+    fn new(home: PathBuf, hosts: Hosts, given: Given, at: At) -> Self {
         let projects = Projects::new(ProjectConfigPolicy::RequireTrust, given);
         let previews = hosts.for_preview();
         let hosts = Arc::new(hosts);
@@ -270,6 +301,8 @@ impl App {
             #[cfg(feature = "voice")]
             voicing: voicing::Voicing::new(std::env::current_exe().ok()),
             home,
+            at,
+            over: CancellationToken::new(),
             out: Outbound::new(),
             hosts,
             previews,
@@ -288,19 +321,54 @@ impl App {
     ) -> Result<(), Fail> {
         let mut writing = std::pin::pin!(self.out.write_to(output));
         let read = tokio::select! {
-            read = self.read(Reader::new(input, MESSAGE_MOST)) => read,
+            read = self.read(Reader::new(input, MESSAGE_MOST)) => Some(read),
             // It takes nothing any more, so it is gone.
-            _ = &mut writing => return Ok(()),
+            _ = &mut writing => None,
         };
-        // Without a word before the end, the hosts see their connections end with this process
-        // and take the app for lost.
-        if matches!(read, Ok(true)) {
-            let links = std::mem::take(&mut self.open().links);
-            futures::future::join_all(links.values().map(|link| link.leave(false))).await;
+        let gone = match &read {
+            Some(Ok(true)) => Gone::OnPurpose,
+            // A closed tab and a phone that locks look the same, and neither is a lost terminal.
+            _ if self.at == At::Page => Gone::OnPurpose,
+            _ => Gone::Lost,
+        };
+        self.end(gone).await;
+        if read.is_some() {
+            let _ = tokio::time::timeout(LETS_GO, writing).await;
         }
+        read.map_or(Ok(()), |read| read.map(drop))
+    }
+
+    /// Let go of every session, and end what goes on by itself. Only the answers that are on
+    /// their way are still written.
+    async fn end(&self, gone: Gone) {
+        let links = {
+            let mut open = self.open();
+            open.gone = Some(gone);
+            std::mem::take(&mut open.links)
+        };
+        futures::future::join_all(links.values().map(|link| link.end(gone))).await;
+        self.signing.end();
+        self.signing_in.end_all();
+        self.searching.end();
+        #[cfg(feature = "voice")]
+        self.voicing.end_all();
+        self.teller
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        self.over.cancel();
         self.out.close();
-        let _ = tokio::time::timeout(LETS_GO, writing).await;
-        read.map(drop)
+    }
+
+    /// Do `work` in a task of its own for as long as the app is there.
+    fn go_on_with(
+        &self,
+        work: impl Future<Output = ()> + Send + 'static,
+    ) -> tokio::task::JoinHandle<()> {
+        let over = self.over.clone();
+        tokio::spawn(async move {
+            over.run_until_cancelled(work).await;
+        })
     }
 
     /// Take what the app says until its input ends, and say whether it goes on purpose.
@@ -359,27 +427,12 @@ impl App {
         }
         match method {
             Hello::METHOD => self.answer(id, self.greet(params)),
-            ListSessions::METHOD => self.run(id, params, |app, asked: ListSessions| async move {
-                app.listing.page(asked).await.map_err(refusal)
-            }),
-            WatchSessions::METHOD => self.run(id, params, |app, _: WatchSessions| async move {
-                app.listing.watch(&app.out).await.map_err(refusal)
-            }),
-            ReadSession::METHOD => self.run(id, params, |app, asked: ReadSession| async move {
-                app.reading.page(asked).await.map_err(refusal)
-            }),
-            ReadEvents::METHOD => self.run(id, params, keeping::events),
-            ReadSessionBlob::METHOD => {
-                self.run(id, params, |app, asked: ReadSessionBlob| async move {
-                    app.reading.blob(asked).await.map_err(refusal)
-                })
-            }
-            OpenSession::METHOD => match read::<OpenSession>(params) {
+            OpenSession::METHOD => match read_call(params) {
                 Ok(asked) => drop(tokio::spawn(Arc::clone(self).open_session(id, asked))),
                 Err(error) => self.refuse(id, &error),
             },
             CloseSession::METHOD => {
-                let closed = read::<CloseSession>(params)
+                let closed = read_call::<CloseSession>(params)
                     .and_then(|asked| Ok((self.close(&asked.handle)?, asked.end)));
                 match closed {
                     Ok((link, end)) => self.begin(id, async move {
@@ -389,134 +442,137 @@ impl App {
                     Err(error) => self.refuse(id, &error),
                 }
             }
-            PresentSession::METHOD => self.run(id, params, opening::present),
-            TellOwner::METHOD => self.run(id, params, keeping::tell),
-            StopSession::METHOD => self.run(id, params, |_, asked: StopSession| async move {
-                let stopped = stopping::stop(&asked.id).await;
-                stopped.map_err(|fail| failure(&fail))?;
-                Ok(EmptyResult::new())
+            _ => dispatch!(self, id, method, params, {
+                ListSessions => |app, asked: ListSessions| async move {
+                    app.listing.page(asked).await.map_err(refusal)
+                },
+                WatchSessions => |app, _: WatchSessions| async move {
+                    let watched = app.listing.watch(&app.out).await;
+                    let (now, tells) = watched.map_err(refusal)?;
+                    if let Some(tells) = tells {
+                        app.go_on_with(tells);
+                    }
+                    Ok(now)
+                },
+                ReadSession => |app, asked: ReadSession| async move {
+                    app.reading.page(asked).await.map_err(refusal)
+                },
+                ReadEvents => keeping::events,
+                ReadSessionBlob => |app, asked: ReadSessionBlob| async move {
+                    app.reading.blob(asked).await.map_err(refusal)
+                },
+                PresentSession => opening::present,
+                TellOwner => keeping::tell,
+                StopSession => |_, asked: StopSession| async move {
+                    let stopped = stopping::stop(&asked.id).await;
+                    stopped.map_err(|fail| failure(&fail))?;
+                    Ok(EmptyResult::new())
+                },
+                SearchSessions => keeping::search,
+                RenameSession => keeping::rename,
+                SeeSession => keeping::seen,
+                KeepSession => keeping::keep,
+                ArchiveSession => keeping::archive,
+                PinSession => keeping::pin,
+                StartFromPull => keeping::started_from,
+                ReadCard => card::read,
+                ReadDeletion => keeping::deletion,
+                DeleteSession => keeping::delete,
+                MakeProject => projecting::make,
+                MoveToWorktree => branching::relocate,
+                ExportSession => keeping::export,
+                ForkSession => keeping::fork,
+                ReadForkChanges => keeping::fork_changes,
+                ReadForkFile => keeping::fork_file,
+                TakeFork => keeping::take,
+                UntakeFork => keeping::untake,
+                ListProviders => providing::list,
+                ListChoices => providing::choices,
+                CheckProvider => providing::check,
+                AddProvider => providing::add,
+                SetProviderKey => providing::set_key,
+                ListReviewers => providing::reviewers,
+                RemoveProvider => providing::remove,
+                TestProvider => providing::test,
+                ListModels => providing::models,
+                SetDefaultModel => providing::set_default,
+                ListWorkspaces => workspaces::list,
+                SetWorkspace => workspaces::set,
+                CreateWorkspace => workspaces::create,
+                FindReferences => pulling::references,
+                ListPulls => pulling::list,
+                ListOpenPulls => pulling::list_open,
+                ReadPull => pulling::read,
+                ListPullChoices => pulling::choices,
+                ChangePull => pulling::change,
+                ReadCheckLog => pulling::log,
+                RerunCheck => pulling::rerun,
+                ReadGitHub => signing::status,
+                SignInToGitHub => signing::sign_in,
+                CancelGitHubSignIn => signing::cancel,
+                SignOutOfGitHub => signing::sign_out,
+                ListBranches => branching::list,
+                SwitchBranch => branching::switch,
+                ListFolders => workspaces::folders,
+                OpenFolder => workspaces::open,
+                TrustFolder => opening::trust,
+                ListFiles => files::list,
+                FindFiles => files::find,
+                ReadFile => files::read,
+                WriteFile => files::write,
+                AttachFile => files::attach,
+                WatchFiles => files::watch,
+                ReadAppSettings => settings::app,
+                ListSettings => settings::list,
+                SetSetting => settings::set,
+                UnsetSetting => settings::unset,
+                ListPrompts => settings::prompts,
+                AddPrompt => settings::add_prompt,
+                ReadUsage => settings::used,
+                ReadStorage => settings::stored,
+                TrimRequest => settings::trim,
+                RunDoctor => settings::examine,
+                ReadChangelog => settings::changelog,
+                OpenRecords => inspecting::open,
+                ReadRecords => inspecting::read,
+                FindRecords => inspecting::find,
+                CloseRecords => inspecting::close,
+                ReadVoice => voicing::status,
+                InstallVoice => voicing::install,
+                RemoveVoice => voicing::remove,
+                StartVoice => voicing::start,
+                StopVoice => voicing::stop,
+                CancelVoice => voicing::cancel,
+                AdmitBrowser => browsing::admit,
+                ReadBrowserTabs => browsing::tabs::read,
+                KeepBrowserTabs => browsing::tabs::keep,
+                TakeDownload => browsing::downloads::take,
+                ReadBrowserProjects => browsing::profiles::read,
+                ForgetBrowserSite => browsing::profiles::forget,
+                ClearBrowser => browsing::profiles::clear,
+                ListAgents => agents::list,
+                ReadAgent => agents::read,
+                WriteAgent => agents::write,
+                DeleteAgent => agents::delete,
+                ListPackages => packing::list,
+                FindPackage => packing::find,
+                FindPackageUpdate => packing::find_update,
+                ApprovePackage => packing::approve,
+                ChangePackage => packing::set,
+                RemovePackage => packing::remove,
+                ListMcpServers => mcp::list,
+                CheckMcpServer => mcp::check,
+                SaveMcpServer => mcp::save,
+                RemoveMcpServer => mcp::remove,
+                SignInToMcp => mcp::sign_in,
+                CancelMcpSignIn => mcp::cancel,
+                SignOutOfMcp => mcp::sign_out,
+                ListWidgets => widgets::list,
+                LookAtWidget => widgets::look,
+                TurnOnWidget => widgets::turn_on,
+                SetWidget => widgets::set,
+                RemoveWidget => widgets::remove,
             }),
-            SearchSessions::METHOD => self.run(id, params, keeping::search),
-            RenameSession::METHOD => self.run(id, params, keeping::rename),
-            SeeSession::METHOD => self.run(id, params, keeping::seen),
-            KeepSession::METHOD => self.run(id, params, keeping::keep),
-            ArchiveSession::METHOD => self.run(id, params, keeping::archive),
-            PinSession::METHOD => self.run(id, params, keeping::pin),
-            StartFromPull::METHOD => self.run(id, params, keeping::started_from),
-            ReadCard::METHOD => self.run(id, params, card::read),
-            ReadDeletion::METHOD => self.run(id, params, keeping::deletion),
-            DeleteSession::METHOD => self.run(id, params, keeping::delete),
-            MakeProject::METHOD => self.run(id, params, projecting::make),
-            MoveToWorktree::METHOD => self.run(id, params, branching::relocate),
-            ExportSession::METHOD => self.run(id, params, keeping::export),
-            ForkSession::METHOD => self.run(id, params, keeping::fork),
-            ReadForkChanges::METHOD => self.run(id, params, keeping::fork_changes),
-            ReadForkFile::METHOD => self.run(id, params, keeping::fork_file),
-            TakeFork::METHOD => self.run(id, params, keeping::take),
-            UntakeFork::METHOD => self.run(id, params, keeping::untake),
-            ListProviders::METHOD => self.run(id, params, providing::list),
-            ListChoices::METHOD => self.run(id, params, providing::choices),
-            CheckProvider::METHOD => self.run(id, params, providing::check),
-            AddProvider::METHOD => self.run(id, params, providing::add),
-            SetProviderKey::METHOD => self.run(id, params, providing::set_key),
-            ListReviewers::METHOD => self.run(id, params, providing::reviewers),
-            RemoveProvider::METHOD => self.run(id, params, providing::remove),
-            TestProvider::METHOD => self.run(id, params, providing::test),
-            ListModels::METHOD => self.run(id, params, providing::models),
-            SetDefaultModel::METHOD => self.run(id, params, providing::set_default),
-            ListWorkspaces::METHOD => self.run(id, params, workspaces::list),
-            SetWorkspace::METHOD => self.run(id, params, workspaces::set),
-            CreateWorkspace::METHOD => self.run(id, params, workspaces::create),
-            FindReferences::METHOD => self.run(id, params, pulling::references),
-            ListPulls::METHOD => self.run(id, params, pulling::list),
-            ListOpenPulls::METHOD => self.run(id, params, pulling::list_open),
-            ReadPull::METHOD => self.run(id, params, pulling::read),
-            ListPullChoices::METHOD => self.run(id, params, pulling::choices),
-            ChangePull::METHOD => self.run(id, params, pulling::change),
-            ReadCheckLog::METHOD => self.run(id, params, pulling::log),
-            RerunCheck::METHOD => self.run(id, params, pulling::rerun),
-            ReadGitHub::METHOD => self.run(id, params, signing::status),
-            SignInToGitHub::METHOD => self.run(id, params, signing::sign_in),
-            CancelGitHubSignIn::METHOD => self.run(id, params, signing::cancel),
-            SignOutOfGitHub::METHOD => self.run(id, params, signing::sign_out),
-            ListBranches::METHOD => self.run(id, params, branching::list),
-            SwitchBranch::METHOD => self.run(id, params, branching::switch),
-            ListFolders::METHOD => self.run(id, params, workspaces::folders),
-            OpenFolder::METHOD => self.run(id, params, workspaces::open),
-            TrustFolder::METHOD => self.run(id, params, opening::trust),
-            ListFiles::METHOD => self.run(id, params, files::list),
-            FindFiles::METHOD => self.run(id, params, files::find),
-            ReadFile::METHOD => self.run(id, params, files::read),
-            WriteFile::METHOD => self.run(id, params, files::write),
-            AttachFile::METHOD => self.run(id, params, files::attach),
-            WatchFiles::METHOD => self.run(id, params, files::watch),
-            ReadAppSettings::METHOD => self.run(id, params, settings::app),
-            ListSettings::METHOD => self.run(id, params, settings::list),
-            SetSetting::METHOD => self.run(id, params, settings::set),
-            UnsetSetting::METHOD => self.run(id, params, settings::unset),
-            ListPrompts::METHOD => self.run(id, params, settings::prompts),
-            AddPrompt::METHOD => self.run(id, params, settings::add_prompt),
-            ReadUsage::METHOD => self.run(id, params, settings::used),
-            ReadStorage::METHOD => self.run(id, params, settings::stored),
-            TrimRequest::METHOD => self.run(id, params, settings::trim),
-            RunDoctor::METHOD => self.run(id, params, settings::examine),
-            ReadChangelog::METHOD => self.run(id, params, settings::changelog),
-            OpenRecords::METHOD => self.run(id, params, inspecting::open),
-            ReadRecords::METHOD => self.run(id, params, inspecting::read),
-            FindRecords::METHOD => self.run(id, params, inspecting::find),
-            CloseRecords::METHOD => self.run(id, params, inspecting::close),
-            #[cfg(feature = "voice")]
-            ReadVoice::METHOD => self.run(id, params, voicing::status),
-            #[cfg(feature = "voice")]
-            InstallVoice::METHOD => self.run(id, params, voicing::install),
-            #[cfg(feature = "voice")]
-            RemoveVoice::METHOD => self.run(id, params, voicing::remove),
-            #[cfg(feature = "voice")]
-            StartVoice::METHOD => self.run(id, params, voicing::start),
-            #[cfg(feature = "voice")]
-            StopVoice::METHOD => self.run(id, params, voicing::stop),
-            #[cfg(feature = "voice")]
-            CancelVoice::METHOD => self.run(id, params, voicing::cancel),
-            #[cfg(not(feature = "voice"))]
-            ReadVoice::METHOD => {
-                self.answer(
-                    id,
-                    Ok(servo_agent_sdk::protocol::rpc::VoiceState::Unsupported),
-                );
-            }
-            AdmitBrowser::METHOD => self.run(id, params, browsing::admit),
-            ReadBrowserTabs::METHOD => self.run(id, params, browsing::tabs::read),
-            KeepBrowserTabs::METHOD => self.run(id, params, browsing::tabs::keep),
-            TakeDownload::METHOD => self.run(id, params, browsing::downloads::take),
-            ReadBrowserProjects::METHOD => self.run(id, params, browsing::profiles::read),
-            ForgetBrowserSite::METHOD => self.run(id, params, browsing::profiles::forget),
-            ClearBrowser::METHOD => self.run(id, params, browsing::profiles::clear),
-            ListAgents::METHOD => self.run(id, params, agents::list),
-            ReadAgent::METHOD => self.run(id, params, agents::read),
-            WriteAgent::METHOD => self.run(id, params, agents::write),
-            DeleteAgent::METHOD => self.run(id, params, agents::delete),
-            ListPackages::METHOD => self.run(id, params, packing::list),
-            FindPackage::METHOD => self.run(id, params, packing::find),
-            FindPackageUpdate::METHOD => self.run(id, params, packing::find_update),
-            ApprovePackage::METHOD => self.run(id, params, packing::approve),
-            ChangePackage::METHOD => self.run(id, params, packing::set),
-            RemovePackage::METHOD => self.run(id, params, packing::remove),
-            ListMcpServers::METHOD => self.run(id, params, mcp::list),
-            CheckMcpServer::METHOD => self.run(id, params, mcp::check),
-            SaveMcpServer::METHOD => self.run(id, params, mcp::save),
-            RemoveMcpServer::METHOD => self.run(id, params, mcp::remove),
-            SignInToMcp::METHOD => self.run(id, params, mcp::sign_in),
-            CancelMcpSignIn::METHOD => self.run(id, params, mcp::cancel),
-            SignOutOfMcp::METHOD => self.run(id, params, mcp::sign_out),
-            ListWidgets::METHOD => self.run(id, params, widgets::list),
-            LookAtWidget::METHOD => self.run(id, params, widgets::look),
-            TurnOnWidget::METHOD => self.run(id, params, widgets::turn_on),
-            SetWidget::METHOD => self.run(id, params, widgets::set),
-            RemoveWidget::METHOD => self.run(id, params, widgets::remove),
-            _ => {
-                let problem = format!("servo rpc has no method {method}");
-                self.refuse(id, &RpcError::with_code(UNKNOWN_METHOD, problem));
-            }
         }
     }
 
@@ -529,7 +585,8 @@ impl App {
         *self.greeting.lock().unwrap_or_else(PoisonError::into_inner) = greeting;
         self.hosts.draw_widgets(hello.widgets);
         #[cfg(feature = "voice")]
-        self.voicing.greet(hello.local_voice);
+        self.voicing
+            .greet(hello.local_voice && self.at == At::Process);
         let user = std::env::home_dir().filter(|home| home.is_absolute());
         Ok(Welcome::new(SERVO_VERSION, self.home.clone()).with_user_home(user))
     }
@@ -544,13 +601,8 @@ impl App {
         W: Future<Output = Result<C::Reply, RpcError>> + Send + 'static,
         C::Reply: Send,
     {
-        match read(params) {
+        match read_call(params) {
             Ok(asked) => self.begin(id, work(Arc::clone(self), asked)),
-            // What is wrong is said with the value that is, which can be the key.
-            Err(_) if HOLD_A_KEY.contains(&C::METHOD) => {
-                let problem = "what to set up could not be read";
-                self.refuse(id, &RpcError::with_code(INVALID_PARAMS, problem));
-            }
             Err(error) => self.refuse(id, &error),
         }
     }
@@ -620,9 +672,15 @@ impl App {
 }
 
 fn read<T: DeserializeOwned>(params: &RawValue) -> Result<T, RpcError> {
-    serde_json::from_str(params.get()).map_err(|error| {
-        let problem = format!("the parameters could not be read: {error}");
-        RpcError::with_code(INVALID_PARAMS, problem)
+    read_params(params.get())
+}
+
+/// Read what a call is given. What is wrong is said with the value that is, unless that can be
+/// a key.
+fn read_call<C: Call>(params: &RawValue) -> Result<C, RpcError> {
+    read(params).map_err(|error| match C::HOLDS_A_KEY {
+        true => RpcError::with_code(INVALID_PARAMS, "what to set up could not be read"),
+        false => error,
     })
 }
 

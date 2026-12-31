@@ -701,22 +701,6 @@ fn workflow_name(name: &str) -> String {
     format!("❯ {}", workflow_title(&display_safe(name)))
 }
 
-/// The line that starts the workflow `name` with `message` as its `input`, after `/workflows`.
-pub(crate) fn start_workflow(name: &str, input: &str, message: &str) -> String {
-    let message = message.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("start {name} {input}=\"{message}\"")
-}
-
-/// The line that starts the agent `name` with `message` as its task.
-pub(crate) fn start_agent(name: &str, effort: Option<&str>, message: &str) -> String {
-    let effort = effort.map(|effort| format!(" --effort {effort}"));
-    let effort = effort.unwrap_or_default();
-    format!(
-        "/{} start --agent {name}{effort} -- {message}",
-        crate::commands::AGENTS
-    )
-}
-
 /// Which bytes of `words`, a part of `line`, are in `keyed`, which are bytes of `line`.
 pub(crate) fn keyed_in(line: &str, words: &str, keyed: &[Range<usize>]) -> Vec<Range<usize>> {
     let start = (words.as_ptr() as usize).checked_sub(line.as_ptr() as usize);

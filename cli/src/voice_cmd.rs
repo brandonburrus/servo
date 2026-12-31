@@ -71,6 +71,11 @@ mod linked {
                 "the voice model is being downloaded",
                 "wait for the download to end, or close the terminal that runs it",
             ),
+            std::io::ErrorKind::ResourceBusy => Fail::new(
+                "the voice model is in use",
+                "close the terminal that records with it, or wait 5 minutes after its last \
+                 recording, then try again",
+            ),
             _ => Fail::new(
                 format!("the voice model could not be removed: {error}"),
                 "check the permissions of the models folder in Servo's home",

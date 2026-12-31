@@ -168,7 +168,7 @@ pub(super) async fn admit(app: Arc<App>, asked: AdmitBrowser) -> Result<BrowserA
             let listener = TcpListener::bind(("127.0.0.1", port));
             let listener = listener.await.map_err(|error| failed(&error))?;
             let own = listener.local_addr().map_err(|error| failed(&error))?;
-            tokio::spawn(proxy::serve(Arc::downgrade(&app), listener));
+            app.go_on_with(proxy::serve(Arc::downgrade(&app), listener));
             if port == 0 {
                 // Chromium begins after this, so nothing uses what is left over.
                 let home = app.home.clone();

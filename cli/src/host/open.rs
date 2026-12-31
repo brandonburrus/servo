@@ -540,14 +540,18 @@ impl Joining for Arc<RemoteSession> {
                 Ok(Err(error)) => {
                     // What ended took its file away before it refused this. One that was
                     // killed is gone in a moment.
-                    if hosts.runs(host).await? {
-                        tokio::time::sleep(NEXT_LOOK).await;
-                    }
-                    if !hosts.runs(host).await? {
+                    let runs = async {
+                        if hosts.runs(host).await? {
+                            tokio::time::sleep(NEXT_LOOK).await;
+                        }
+                        hosts.runs(host).await
+                    };
+                    let runs = runs.await;
+                    if matches!(runs, Ok(false)) {
                         return Ok(Err(error));
                     }
                     unshown(self).await;
-                    return Err(error);
+                    return Err(runs.err().unwrap_or(error));
                 }
                 Err(_) if !late.is_empty() && self.activity().busy => {
                     return Ok(Ok(vec![Warning::new(

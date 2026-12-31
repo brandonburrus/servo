@@ -185,3 +185,80 @@ fn a_text_that_was_clean_is_redacted_once_its_secret_is_known() {
     let urls = PatternRedactor::with_redacted_urls();
     assert_eq!(urls.redact(&with_url, &[]).count, 1);
 }
+
+/// What one kind of token looks like, made from what the table says of it.
+fn token(kind: &Token, start: &str) -> String {
+    let count = |many: &&str| {
+        let digits = many.trim_matches(['{', '}', ',']);
+        "0".repeat(digits.parse().expect("a count"))
+    };
+    let parts: Vec<String> = kind.parts.iter().map(count).collect();
+    format!("{start}{}", parts.join("."))
+}
+
+/// A stream that is cut anywhere gives what the whole text does, for every kind of secret.
+#[test]
+fn no_secret_gets_through_where_a_stream_is_cut() {
+    let redactor = PatternRedactor::default();
+    let mut texts: Vec<String> = Vec::new();
+    for kind in &TOKENS {
+        texts.extend(kind.starts.iter().map(|start| token(kind, start)));
+    }
+    for name in CREDENTIALS {
+        let name = name.replace("[_-]?", "_");
+        texts.push(format!("{name}=abcdef123456"));
+        texts.push(format!("{name}: \"abcdef123456\""));
+    }
+    texts.extend(
+        [
+            "Authorization: Bearer abcdef123456",
+            "bearer abcdef123456",
+            "https://ana:abcdef123456@example.com",
+            "-----BEGIN PRIVATE KEY-----\nabcdef123456\n-----END PRIVATE KEY-----",
+        ]
+        .map(str::to_owned),
+    );
+    for secret in texts {
+        let text = format!("one {secret} two");
+        let whole = redactor.redact(&text, &[]);
+        assert!(whole.count > 0, "{text}");
+        let expected = without_notices(&whole.text);
+        for cut in (0..=text.len()).filter(|cut| text.is_char_boundary(*cut)) {
+            let mut stream = redactor.bounded_stream(&[]).expect("a stream");
+            let mut out = stream.push(&text[..cut]);
+            out.push_str(&stream.push(&text[cut..]));
+            out.push_str(&stream.finish());
+            assert_eq!(without_notices(&out), expected, "cut at {cut}: {text}");
+        }
+    }
+}
+
+/// The search by separators passes over a name that does not end in one of its few words.
+#[test]
+fn every_name_of_a_credential_ends_in_a_word_that_is_looked_for() {
+    for name in CREDENTIALS {
+        assert!(
+            separator::NAMES.iter().any(|end| name.ends_with(end)),
+            "{name}"
+        );
+    }
+}
+
+/// A quote in a JSON string is escaped, so its credential is found in the decoded text.
+#[test]
+fn a_quoted_credential_in_an_argument_leaves_no_notice() {
+    let redactor = PatternRedactor::default();
+    for (raw, expected) in [
+        (
+            r#"{"command":"printf 'password: \"correct-horse-9\"'"}"#,
+            r#"{"command":"printf 'password: \"[redacted]\"'"}"#,
+        ),
+        (
+            r#"{"command":"password=correct-horse-9"#,
+            r#"{"command":"password=[redacted]"#,
+        ),
+    ] {
+        let redacted = redact_tool_call_arguments(&redactor, raw, &[]);
+        assert_eq!(redacted.as_deref(), Some(expected));
+    }
+}

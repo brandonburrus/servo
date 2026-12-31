@@ -436,13 +436,12 @@ impl Session {
             decided
         } else {
             match answer.filter(|_| !unrecorded) {
-                Some(mut answer) => {
+                Some(answer) => {
                     let request = Waiting::Approval(&approval_id);
-                    let decision = tokio::select! {
-                        biased;
-                        () = cancel.cancelled() => None,
-                        decision = self.approvals.wait(request, &mut answer) => decision.ok(),
-                    };
+                    let waiting = self
+                        .approvals
+                        .wait_unless_cancelled(request, answer, cancel);
+                    let decision = waiting.await.and_then(Result::ok);
                     nobody = decision == Some(Err(Nobody));
                     match decision {
                         Some(Ok(decision)) => (decision, ApprovalBy::User),
@@ -474,7 +473,7 @@ impl Session {
         } else {
             (decision, by)
         };
-        self.approvals.forget_approval(&approval_id);
+        self.approvals.forget(Waiting::Approval(&approval_id));
         self.emitter.commit(CommittedPayload::ApprovalResolved {
             approval_id,
             decision,

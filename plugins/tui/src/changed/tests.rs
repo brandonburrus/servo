@@ -145,6 +145,11 @@ fn a_line_is_cut_into_rows_by_the_cells_it_takes() {
         "no half of a character"
     );
     assert_eq!(of("日", 1), ["日"], "one that never fits is drawn once");
+    assert_eq!(
+        of("a⚠\u{fe0f}b", 2),
+        ["a", "⚠\u{fe0f}", "b"],
+        "a symbol drawn two cells wide is counted as two"
+    );
 }
 
 #[test]

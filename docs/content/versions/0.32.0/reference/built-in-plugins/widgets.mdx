@@ -1,0 +1,138 @@
+---
+title: Widgets
+description: "The widgets built-in plugin: the files of a widget, what it can know and reach, what it prints, the widget command, its limits, and what is stored."
+order: 47
+---
+
+`widgets` runs small programs of yours that add something to the terminal. It adds
+[`/widgets`](/reference/slash-commands/widgets/), and gives the model the [`widget` command](#the-widget-command) when
+you ask for a widget. The [guide](/docs/customize/widgets/) shows how to have one made.
+
+Widgets run while a session is open in the terminal, one process for each. None runs in `servo run`, in an agent, or in
+the Mac app. They need a [sandbox](/reference/built-in-plugins/sandbox/): where `sandbox.mode` is `none`, or nothing on
+the system can hold them, no widget starts.
+
+## The files
+
+A widget is a folder, `~/.servo/widgets/<name>/`, with a `widget.json` and a program. A name has 1 to 32 lowercase
+letters, digits, and hyphens, and does not start with a hyphen. A folder holds at most 32 files and 1 MiB. A project
+cannot bring widgets.
+
+```json title="~/.servo/widgets/pr-checks/widget.json"
+{
+  "about": "Whether the checks of this pull request passed",
+  "run": ["python3", "main.py"],
+  "line": "above_field",
+  "reads": ["pull_request"]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `about` | What it shows, in one line. Required. |
+| `run` | The program and its arguments, as a list. Required. The first is a name on your `PATH` or a whole path. |
+| `line` | Where its line stands: `top`, `below_title`, `above_field`, `below_field`, or `bottom`. A place you chose in `/widgets` wins. |
+| `entry` | `true` for a few words beside the model's name. |
+| `page` | The title of a page. It needs a `command`, which opens it. |
+| `command` | `{ "name": …, "about": … }` for a slash command. |
+| `reads` | What it wants to know. See [What it can know](#what-it-can-know). |
+| `sites` | Up to 8 hosts it reaches over HTTPS, by their full names. |
+| `every` | The seconds between two ticks, from 1 to 86,400. |
+
+It needs a `line`, an `entry`, or a `command`. An unknown key is an error.
+
+## What it can know
+
+The question that turns a widget on names each of these. Without a word in `reads`, the widget is not told.
+
+| Word | What the widget gets |
+|---|---|
+| `project` | Reading the project's files, without those that git ignores or that a `read` rule denies. A project with more than 1,000 such places is not given at all. |
+| `turns` | When a turn starts and ends |
+| `commands` | The name, exit code, and time of each command |
+| `files` | The files that the last turn changed, with their added and removed lines |
+| `usage` | The model, tokens, and cost of this session |
+| `pull_request` | The pull request of this branch and its checks, which Servo reads |
+| `costs` | What all sessions cost today, this week, and this month. A day starts at midnight UTC and a week on Monday. |
+| `messages` | Your messages and the replies |
+| `output` | Each command in full, and what it printed |
+
+You can refuse `messages` and `output` and still turn the widget on.
+
+## How it talks with Servo
+
+Servo writes one JSON object on each line of the program's standard input, and reads one from each line that it prints.
+`widget guide`, which the model runs, has every message.
+
+- The program is sent `initialize` first, and answers within 10 seconds.
+- It prints a `show` message whenever its line, entry, or page changes.
+- Each piece of a row is text, a bar, a spinner, or a button. Text can have one of the colors `bright`, `dim`, `faint`,
+  `green`, `red`, `amber`, `blue`, and `cyan`, which your theme draws. Escape codes are dropped.
+- A button puts text in your message field, or tells the program that it was pressed. The text counts as pasted, so a
+  `!`, `/`, or `@` in it does nothing until you type one yourself.
+
+## The `widget` command
+
+The model gets `widget` in a session after you write the word "widget" in a message, or run `/widgets new`. In every
+other session, a program of yours with that name runs as usual.
+
+| Command | What it does |
+|---|---|
+| `widget guide` | Prints how to write a widget. |
+| `widget check <folder>` | Starts the widget in its sandbox with a recorded session, and prints what it draws and what is wrong. Sites are closed to it here. |
+| `widget add <folder>` | Asks you to turn it on, and waits for your answer. After a yes it is copied to `~/.servo/widgets`. |
+
+Only you can turn a widget on. An agent and a run of an automation can neither try nor add one.
+
+## Approval
+
+Your yes holds for the files you saw. Servo keeps a copy of them and runs that copy. When a file in
+`~/.servo/widgets/<name>/` changes, the widget goes off, and `/widgets` shows what is different before you turn it on
+again.
+
+## The sandbox of a widget
+
+| It can | It cannot |
+|---|---|
+| Read the system's programs, its own files, and the project when `reads` has `project` | Read other files, your environment, or your secrets |
+| Write in its state folder | Write anywhere else |
+| Reach its `sites` over HTTPS | Reach any other host, or a server on this computer |
+
+## Limits
+
+| What | Limit |
+|---|---|
+| Widgets that are on | 8, of which 5 can have a line |
+| Rows of a line | 4 |
+| Redraws | 4 each second |
+| Answer to a button or its command | 2 seconds |
+| Memory of all its processes | 256 MB, measured every 5 seconds |
+| Failures | 3, after which it stays off until `/reload` |
+
+In a low terminal, the lines that were turned on last go first, once fewer than 5 rows of the conversation would be
+left.
+
+## Settings
+
+The plugin has no settings of its own. Turn it off with `widgets.disabled`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "widgets": { "disabled": true }
+}
+```
+
+## What is stored
+
+| Path | What it holds |
+|---|---|
+| `~/.servo/widgets/<name>/` | The files of a widget. Commands can read them and not write them. |
+| `~/.servo/widget-state/` | Which widgets are on and where their lines stand, the copies that run, and the state folder of each. Commands can do neither. |
+
+Removing a widget in `/widgets` deletes both. The sessions keep nothing of what a widget showed.
+
+## Related
+
+- [Widgets guide](/docs/customize/widgets/)
+- [`/widgets`](/reference/slash-commands/widgets/)
+- [Sandbox plugin](/reference/built-in-plugins/sandbox/)

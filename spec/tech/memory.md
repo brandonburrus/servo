@@ -99,7 +99,7 @@ Exit codes: 0 when done, 2 for bad usage, 1 for an unknown name or any other fai
 | The owner's, in a terminal or an app | Yes, with the index | Yes |
 | `servo run` that the owner started | Yes, with the index | Yes, but not with `--no-session`, which leaves nothing behind |
 | An agent, or `servo run` from a `bash` call | With the command, without the index | No. An agent tells the session that started it |
-| A run of an [automation](automations.md) | Yes, with the index. One that anybody can start gets none, once there are such automations | No. Nobody is there to see it |
+| A run of an [automation](automations.md) | Yes, with the index. One that somebody else [started or wrote to](automations.md#security) gets none: no index, and the command refuses | No. Nobody is there to see it |
 | Any, in a turn that a message from outside is part of, or that a plugin started, as [auto-merge](auto-merge.md) does | As before | No. It may hold a stranger's words |
 | Any, in a project that is not trusted | No | No |
 
@@ -326,7 +326,7 @@ from a `bash` call, where `memory` is.
 | One bad repository reaches all the others with `--everywhere` | An untrusted project has no memory. The transcript and the index say that a note is for every project, and from where. **A trusted one can still do it** |
 | A misled session wipes the notes | It cannot change the owner's own, changes at most 20, and what it replaced is kept for 90 days |
 | A misled session pushes notes out of the list | It can only give points to others, and each note once. A mark needs words that the owner typed, one for each session. The owner's own notes and marks come first, a search finds the rest, and `/memory` shows what is not listed |
-| A stranger who can start an automation reads or writes notes | No run writes. Only a time or the owner starts one today, and one that a stranger can start is to get no notes |
+| A stranger who can start an automation reads or writes notes | No run writes, and a run that a stranger has a say in gets no notes |
 | A note carries a secret to every later session | A secret that Servo knows refuses the save. One it does not know can be saved, though the help forbids it |
 | A repository's script reads or changes notes | The `memory` command works only with the words on the model's own line. The `macos` sandbox keeps the files themselves from being written, and not from being read. **Without a sandbox nothing does** |
 | A pull request that the owner checks out leaves a note | It has to mislead the model, as any page does, or make a command fail and pass in a way that [does not look like it weakens security](reflection.md#what-may-weaken-security), which reflection saves unasked. The note names its branch, whose name the other side chose. **It stays when the branch is dropped** |
@@ -345,7 +345,7 @@ from a `bash` call, where `memory` is.
 | A page that opens a text of several lines in the editor, and an action that waits until its end was on screen | `PageField::lines` and `PageAction::read_first` |
 | What a `memory` call did, in the log | An annotation on `tool.finished`, read with `memory_touches` |
 
-**`MemoryStore` in the SDK lets another plugin read and change notes.** The `memory` plugin registers it with `Registry::memory_store`, and others find it through `HostContext::memories`, which is empty when the plugin is off.
+**`MemoryStore` in the SDK lets another plugin read and change notes.** The `memory` plugin registers it with `Registry::service`, and others find it through the handle of `HostContext::service::<dyn MemoryStore>`, which is empty when the plugin is off.
 It is no wall between built-in plugins.
 
 - **`read`** gives the notes, the changes that wait, and what the owner declined.

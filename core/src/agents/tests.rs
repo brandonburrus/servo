@@ -6,14 +6,14 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    AgentWorktree, ApprovalPolicy, ApprovalReport, Assigner, BackgroundKind, BackgroundProcesses,
-    BackgroundWake, CommandFilter, ContentPart, Contributions, EventPayload, FinishReason,
-    HandBackError, Input, Invocation, Message, ModelDelta, ModelRequest, ModelRequestAnswer,
-    ModelRequestHook, ModelRequestInput, PriceTable, Pricing, PromptEnv, Provider, RegisteredHook,
-    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionOps,
-    SpendLimits, StreamItem, TextDelta, TransientPayload, TurnStartAnswer, TurnStartHook,
-    TurnStartInput, Usage, UserMessageAnswer, UserMessageHook, UserMessageInput, WakeTrigger,
-    WireRequest,
+    AgentWorkspace, AgentWorktree, ApprovalPolicy, ApprovalReport, Assigner, BackgroundKind,
+    BackgroundProcesses, BackgroundWake, CommandFilter, ContentPart, Contributions, EventPayload,
+    FinishReason, HandBackError, Input, Invocation, Message, ModelDelta, ModelRequest,
+    ModelRequestAnswer, ModelRequestHook, ModelRequestInput, PriceTable, Pricing, PromptEnv,
+    Provider, RegisteredHook, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
+    SessionHandle, SessionOps, SpendLimits, StreamItem, TextDelta, TransientPayload,
+    TurnStartAnswer, TurnStartHook, TurnStartInput, Usage, UserMessageAnswer, UserMessageHook,
+    UserMessageInput, WakeTrigger, WireRequest,
 };
 use tokio::sync::Semaphore;
 
@@ -143,7 +143,7 @@ impl UserMessageHook for Delegate {
         {
             for _ in 0..count.parse().expect("a count") {
                 let worktree = task.ends_with("in a worktree");
-                let spec = ChildSpec::new(task).with_worktree(worktree);
+                let spec = ChildSpec::new(task).with_workspace(AgentWorkspace::own_if(worktree));
                 session.start_child(spec).await?;
             }
         }
@@ -489,12 +489,12 @@ impl ChildHost for Host {
             return Err(Error::Invalid(why));
         }
         let mut setup = AgentSetup::default();
-        if request.spec.worktree {
+        if request.spec.workspace == AgentWorkspace::Own {
             let branch = format!("agents/{}", request.spec.task);
             setup.worktree = Some(AgentWorktree::new("/src", branch, "abc", None));
             setup.notes = vec!["2 untracked files were copied".to_owned()];
         }
-        if let Some(shared) = &request.spec.shared_worktree {
+        if let AgentWorkspace::Shared(shared) = &request.spec.workspace {
             setup.worktree = Some(shared.clone());
         }
         Ok(setup)
@@ -594,6 +594,8 @@ pub(crate) struct Top {
     pub(crate) id: SessionId,
     tree: Tree,
     agents: AgentTable,
+    /// What the session and its handles share.
+    pub(crate) hosting: Hosting,
 }
 
 impl Top {
@@ -659,7 +661,7 @@ impl Top {
             children.clone(),
         );
         session.set_session_handle(Arc::clone(&model));
-        let surface = CurrentSession::surface(hosting, host, emitter, children.clone());
+        let surface = CurrentSession::surface(hosting.clone(), host, emitter, children.clone());
         let started = crate::actor::start(session, surface, children, fanout);
         Self {
             world,
@@ -669,6 +671,7 @@ impl Top {
             id,
             tree,
             agents,
+            hosting,
         }
     }
 
@@ -1104,6 +1107,28 @@ async fn a_stop_that_comes_after_the_answer_does_not_swallow_it() {
     assert_eq!(stopped.expect("ended").state, AgentState::Finished);
     top.told(1).await;
     assert!(top.report().contains("said the finding"));
+}
+
+/// The lineage it was found through still stands, but what it works for takes nothing in.
+#[tokio::test]
+async fn an_agent_of_one_that_is_closing_is_not_continued_alone() {
+    let top = Top::new().await;
+    top.world.lingers.store(true, Ordering::SeqCst);
+    // The inner one closes first, and is let go at once.
+    top.world.open("closing");
+    top.start("start 1: small").await;
+    eventually(|| {
+        let asked = top.world.was_asked();
+        (asked.iter().filter(|it| *it == "closing").count() == 2).then_some(())
+    })
+    .await;
+    let found = top.model.agent("1.1").await.expect("a lookup");
+    let inner = found.expect("1.1");
+    let refused = inner.send("more").await.expect_err("refused").to_string();
+    assert!(refused.contains("continue that one first"), "{refused}");
+    assert_eq!(inner.info().await.state, AgentState::Finished);
+    top.world.open("closing");
+    top.told(1).await;
 }
 
 #[tokio::test]
@@ -1621,7 +1646,7 @@ async fn a_child_that_is_no_agent_is_refused_what_only_agents_get() {
     for spec in [
         ChildSpec::new("x").with_read_only(true),
         ChildSpec::new("x").with_fork(true),
-        ChildSpec::new("x").with_worktree(true),
+        ChildSpec::new("x").with_workspace(AgentWorkspace::Own),
         ChildSpec::new("x").with_instructions(Some("be brief".to_owned())),
         ChildSpec::new("x").with_skills(vec!["review".to_owned()]),
     ] {
@@ -1761,7 +1786,7 @@ async fn the_branch_of_an_agent_without_a_worktree_outlasts_a_restart_too() {
     {
         let top = Top::over(Arc::clone(&world)).await;
         *world.broken.lock().expect("broken") = Some("no room".to_owned());
-        let spec = ChildSpec::new("fix it").with_worktree(true);
+        let spec = ChildSpec::new("fix it").with_workspace(AgentWorkspace::Own);
         let agent = top.model.start_child(spec).await.expect("started");
         in_state(&agent, AgentState::Failed).await;
         world.crash();
@@ -1780,7 +1805,7 @@ async fn the_branch_of_an_agent_without_a_worktree_outlasts_a_restart_too() {
 #[tokio::test]
 async fn a_worktree_is_settled_when_its_agent_ends_and_goes_with_the_session() {
     let top = Top::new().await;
-    let spec = ChildSpec::new("fix it").with_worktree(true);
+    let spec = ChildSpec::new("fix it").with_workspace(AgentWorkspace::Own);
     let agent = top.model.start_child(spec).await.expect("started");
     assert_eq!(agent.start_notes(), ["2 untracked files were copied"]);
     top.told(1).await;
@@ -1819,7 +1844,7 @@ async fn an_agent_about_to_end_is_told_what_it_has_not_committed() {
         .lock()
         .expect("files")
         .clone_from(&files);
-    let spec = ChildSpec::new("fix it").with_worktree(true);
+    let spec = ChildSpec::new("fix it").with_workspace(AgentWorkspace::Own);
     let agent = top.model.start_child(spec).await.expect("started");
     top.told(1).await;
     let asked = top.world.was_asked();
@@ -1848,7 +1873,7 @@ async fn an_agent_that_shares_its_worktree_is_told_to_leave_the_work_of_others()
     let top = Top::new().await;
     *top.world.uncommitted.lock().expect("files") = vec!["draft".to_owned()];
     let shared = AgentWorktree::new("/project", "agents/work", "abc", None).with_shared(true);
-    let spec = ChildSpec::new("fix it").with_shared_worktree(Some(shared));
+    let spec = ChildSpec::new("fix it").with_workspace(AgentWorkspace::Shared(shared));
     let agent = top.model.start_child(spec).await.expect("started");
     agent.wait().await.expect("an outcome");
     let asked = top.world.was_asked();
@@ -1875,7 +1900,7 @@ async fn an_agent_is_told_once_and_what_it_leaves_is_said_to_the_session_that_st
     let top = Top::new().await;
     *top.world.uncommitted.lock().expect("files") = vec!["draft".to_owned()];
     *top.world.about_to_end.lock().expect("about") = AboutToEnd::Leaves;
-    let spec = ChildSpec::new("fix it").with_worktree(true);
+    let spec = ChildSpec::new("fix it").with_workspace(AgentWorkspace::Own);
     let agent = top.model.start_child(spec).await.expect("started");
     top.told(1).await;
     assert_eq!(told_of_files(&top.world), 1);
@@ -1904,7 +1929,7 @@ async fn an_agent_cut_short_as_it_commits_keeps_the_answer_it_gave() {
         let top = Top::new().await;
         *top.world.uncommitted.lock().expect("files") = vec!["draft".to_owned()];
         *top.world.about_to_end.lock().expect("about") = how;
-        let spec = ChildSpec::new("fix it").with_worktree(true);
+        let spec = ChildSpec::new("fix it").with_workspace(AgentWorkspace::Own);
         let agent = top.model.start_child(spec).await.expect("started");
         eventually(|| (told_of_files(&top.world) == 1).then_some(())).await;
         let state = if matches!(how, AboutToEnd::Holds) {
@@ -1926,7 +1951,7 @@ async fn an_agent_cut_short_as_it_commits_keeps_the_answer_it_gave() {
 async fn an_agent_that_is_stopped_is_not_told_and_its_files_are() {
     let top = Top::new().await;
     *top.world.uncommitted.lock().expect("files") = vec!["draft".to_owned()];
-    let spec = ChildSpec::new("hold:never").with_worktree(true);
+    let spec = ChildSpec::new("hold:never").with_workspace(AgentWorkspace::Own);
     let agent = top.model.start_child(spec).await.expect("started");
     in_state(&agent, AgentState::Running).await;
     eventually(|| (top.world.was_asked().len() == 1).then_some(())).await;
@@ -1960,7 +1985,7 @@ async fn after_a_crash_worktrees_are_settled_all_the_way_down() {
     {
         let top = Top::over(Arc::clone(&world)).await;
         let task = "start 1: hold:never in a worktree";
-        let spec = ChildSpec::new(task).with_worktree(true);
+        let spec = ChildSpec::new(task).with_workspace(AgentWorkspace::Own);
         let agent = top.model.start_child(spec).await.expect("started");
         in_state(&agent, AgentState::Running).await;
         eventually(|| {
@@ -2103,7 +2128,7 @@ async fn an_answer_that_was_never_read_still_says_where_the_work_is_after_a_cras
     let world = Arc::new(World::default());
     {
         let top = Top::over(Arc::clone(&world)).await;
-        let spec = ChildSpec::new("fix it").with_worktree(true);
+        let spec = ChildSpec::new("fix it").with_workspace(AgentWorkspace::Own);
         top.model.start_child(spec).await.expect("started");
         top.told(1).await;
         world.crash();
@@ -2213,7 +2238,7 @@ async fn read_only_and_limits_are_recorded_and_passed_down() {
         .expect("a record");
     assert!(recorded.read_only);
     // It is opened from the record, now and after it has ended.
-    let opened = spec_from(&recorded, "again".to_owned());
+    let opened = ChildSpec::recorded(&recorded, "again".to_owned());
     assert_eq!(opened.skills, ["review"]);
     assert_eq!(
         recorded.commands,

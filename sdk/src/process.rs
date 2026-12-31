@@ -508,7 +508,7 @@ fn group_members_before(deadline: std::time::Instant) -> Option<Vec<Process>> {
         return Some(members);
     }
     let now = now_ms().cast_signed();
-    let mut command = std::process::Command::new("ps");
+    let mut command = crate::helpers::program::command("ps", Path::new("/")).ok()?;
     command
         .env("LC_ALL", "C")
         .args(["-A", "-o", "pid=,pgid=,stat=,etime="]);

@@ -32,7 +32,8 @@ enum Opened {
     /// The host was asked for it. What it says meanwhile is kept with its place among
     /// all that it says, since only its answer tells what follows that.
     Asked(Vec<(u64, Told)>),
-    Open(Arc<Log>),
+    /// Its events go on from the answer, which was at this place.
+    Open(Arc<Log>, u64),
 }
 
 /// What the host says of an agent that is open.
@@ -49,8 +50,9 @@ impl Agents {
         let mut open = self.open();
         match open.get_mut(agent) {
             Some(Opened::Asked(kept)) => kept.push((at, told)),
-            Some(Opened::Open(log)) => {
-                if !tell(log, told) {
+            Some(Opened::Open(log, place)) => {
+                // What came before the answer is of an earlier opening.
+                if at >= *place && !tell(log, told) {
                     open.remove(agent);
                 }
             }
@@ -63,7 +65,7 @@ impl Agents {
         for (_, opened) in self.open().iter_mut() {
             match opened {
                 Opened::Asked(kept) => kept.push((u64::MAX, Told::Closed)),
-                Opened::Open(log) => log.fanout.release(),
+                Opened::Open(log, _) => log.fanout.release(),
             }
         }
     }
@@ -72,7 +74,7 @@ impl Agents {
     fn follow(&self, agent: &str, place: u64, moment: Moment) -> Arc<Log> {
         let log = Arc::new(Log::joined(moment));
         let mut open = self.open();
-        let kept = match open.insert(agent.to_owned(), Opened::Open(Arc::clone(&log))) {
+        let kept = match open.insert(agent.to_owned(), Opened::Open(Arc::clone(&log), place)) {
             Some(Opened::Asked(kept)) => kept,
             _ => Vec::new(),
         };
@@ -155,7 +157,7 @@ impl Agent {
         let open = Open::default().with_after(since);
         let agents = &session.agents;
         let _one = agents.opening.lock().await;
-        if let Some(Opened::Open(log)) = agents.open().get(&self.info.id) {
+        if let Some(Opened::Open(log, _)) = agents.open().get(&self.info.id) {
             return Ok(Arc::clone(log));
         }
         let _asking = Asking::of(agents, &self.info.id);
@@ -247,3 +249,6 @@ impl ChildHandle for Agent {
         self.session()?.call(self.about(asked)).await
     }
 }
+
+#[cfg(test)]
+mod tests;

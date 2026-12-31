@@ -1,6 +1,7 @@
 use servo_agent_sdk::{
-    BlobRef, ContentPart, FinishReason, Message, MsgId, ReqId, SessionId, Sha256Hex, ToolCall,
-    Usage,
+    ApprovalBy, ApprovalDecision, ApprovalId, BlobRef, ContentPart, FinishReason, InvocationId,
+    Message, MsgId, PermissionDecision, QuestionId, QuestionOutcome, ReqId, SessionId, Sha256Hex,
+    ToolCall, Usage,
 };
 
 use super::*;

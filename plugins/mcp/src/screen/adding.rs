@@ -304,7 +304,7 @@ impl Draft {
 /// Why an answer is refused, for a person who sees the question.
 fn problem(error: McpError) -> String {
     match error.kind() {
-        Kind::Usage | Kind::Config if !error.hint().contains("servo mcp") => {
+        Kind::Usage | Kind::Config if !error.hints_at_command() => {
             format!("{} ({})", error.problem(), error.hint())
         }
         _ => error.problem().to_owned(),

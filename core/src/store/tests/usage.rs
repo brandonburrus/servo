@@ -59,7 +59,9 @@ fn a_session_that_closed_saves_its_requests_beside_its_log() {
     let (_home, store) = store();
     write_log(&store, "01AAA", &log_of("01AAA"));
 
-    store.save_usage(&SessionId::from("01AAA")).expect("saved");
+    store
+        .save_usage_if_closed(&SessionId::from("01AAA"))
+        .expect("saved");
 
     let dir = store.root().join("01AAA");
     let saved = usage_file::read(&dir).expect("a saved summary");
@@ -84,7 +86,9 @@ fn a_session_that_closed_saves_its_requests_beside_its_log() {
 fn opening_a_session_keeps_its_saved_usage_while_the_log_still_matches() {
     let (_home, store) = store();
     write_log(&store, "01AAA", &log_of("01AAA"));
-    store.save_usage(&SessionId::from("01AAA")).expect("saved");
+    store
+        .save_usage_if_closed(&SessionId::from("01AAA"))
+        .expect("saved");
     let dir = store.root().join("01AAA");
     assert!(usage_file::read(&dir).is_some());
 
@@ -101,7 +105,7 @@ fn renaming_or_moving_a_session_keeps_its_saved_usage_up_to_date() {
     let id = SessionId::from("01AAA");
     let dir = store.root().join("01AAA");
     let log = dir.join(EVENTS_FILE);
-    store.save_usage(&id).expect("saved");
+    store.save_usage_if_closed(&id).expect("saved");
     let before = usage_file::read_for(&dir, &log)
         .expect("saved")
         .requests
@@ -121,7 +125,9 @@ fn renaming_or_moving_a_session_keeps_its_saved_usage_up_to_date() {
 fn a_log_that_grew_no_longer_matches_the_saved_usage_until_it_is_saved_again() {
     let (_home, store) = store();
     write_log(&store, "01AAA", &log_of("01AAA"));
-    store.save_usage(&SessionId::from("01AAA")).expect("saved");
+    store
+        .save_usage_if_closed(&SessionId::from("01AAA"))
+        .expect("saved");
     let dir = store.root().join("01AAA");
     let log = dir.join(EVENTS_FILE);
 
@@ -138,7 +144,9 @@ fn a_log_that_grew_no_longer_matches_the_saved_usage_until_it_is_saved_again() {
     fs::write(&log, text).unwrap();
 
     assert!(usage_file::read_for(&dir, &log).is_none());
-    store.save_usage(&SessionId::from("01AAA")).expect("saved");
+    store
+        .save_usage_if_closed(&SessionId::from("01AAA"))
+        .expect("saved");
     assert_eq!(
         usage_file::read_for(&dir, &log)
             .expect("saved")
@@ -153,7 +161,9 @@ fn a_session_that_sent_nothing_saves_an_empty_summary() {
     let (_home, store) = store();
     write_log(&store, "01AAA", &[created("01AAA")]);
 
-    store.save_usage(&SessionId::from("01AAA")).expect("saved");
+    store
+        .save_usage_if_closed(&SessionId::from("01AAA"))
+        .expect("saved");
 
     let dir = store.root().join("01AAA");
     let saved = usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).expect("an empty summary");
@@ -169,7 +179,9 @@ fn a_summary_leaves_out_the_estimate_of_a_killed_request() {
         &[created("01AAA"), request("turn_1", "req_1")],
     );
 
-    store.save_usage(&SessionId::from("01AAA")).expect("saved");
+    store
+        .save_usage_if_closed(&SessionId::from("01AAA"))
+        .expect("saved");
 
     let dir = store.root().join("01AAA");
     let saved = usage_file::read_for(&dir, &dir.join(EVENTS_FILE)).expect("a summary");
@@ -181,11 +193,13 @@ fn a_summary_leaves_out_the_estimate_of_a_killed_request() {
 fn a_log_that_does_not_read_keeps_no_saved_usage() {
     let (_home, store) = store();
     write_log(&store, "01AAA", &log_of("01AAA"));
-    store.save_usage(&SessionId::from("01AAA")).expect("saved");
+    store
+        .save_usage_if_closed(&SessionId::from("01AAA"))
+        .expect("saved");
     let dir = store.root().join("01AAA");
     fs::write(dir.join(EVENTS_FILE), "not json\n").unwrap();
 
-    let error = store.save_usage(&SessionId::from("01AAA"));
+    let error = store.save_usage_if_closed(&SessionId::from("01AAA"));
     assert!(error.is_err());
     assert!(!usage_file::path(&dir).exists());
 }

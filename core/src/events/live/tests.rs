@@ -1,6 +1,6 @@
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, CommittedPayload, Escalation, PermissionDecision, QueueId, ReqId,
-    ToolCallDelta, TurnId, TurnReason, UnsentInput,
+    ApprovalBy, ApprovalDecision, ApprovalId, CommittedPayload, Escalation, PermissionDecision,
+    PermissionId, QueueId, ReqId, ToolCallDelta, TurnId, TurnReason, UnsentInput,
 };
 
 use super::*;

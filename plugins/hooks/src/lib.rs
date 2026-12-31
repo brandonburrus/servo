@@ -53,7 +53,7 @@ impl Plugin for Hooks {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         let secrets = config.host().secrets();
-        registry.hook_sources(Arc::new(Programs(settings.programs())));
+        registry.service::<dyn HookSources>(Arc::new(Programs(settings.programs())));
         for (index, entry) in settings.handlers.into_iter().enumerate() {
             registry.hook_configured(Arc::new(ConfiguredHandler::new(
                 index,

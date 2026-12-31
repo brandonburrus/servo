@@ -1,5 +1,7 @@
 //! Reading and changing the user's own config file.
 
+use std::cell::Cell;
+
 use servo_agent_sdk::{CommandHook, ConfigDraft, StricterRule};
 
 use super::*;
@@ -147,17 +149,6 @@ pub fn replace_user_config_if<E: From<ConfigError>>(
     write::replace_if(user_file(sources)?, expected, text, source, check)
 }
 
-/// The `SERVO_*` variables that override a setting, which a check of a file on
-/// its own leaves out: a bad variable is the environment's problem, and must not
-/// stop the file from being written.
-pub(super) const ENV_OVERRIDES: &[&str] = &[
-    "SERVO_MODEL",
-    "SERVO_BASE_URL",
-    "SERVO_API_KEY_ENV",
-    "SERVO_LOG_LEVEL",
-    "SERVO_THEME",
-];
-
 /// Validate `settings` as the whole user file at `source`, on its own.
 ///
 /// It is checked as [`LoadedConfig::read`] checks a config, without resolving a
@@ -171,53 +162,17 @@ pub fn check_user_settings(
 ) -> Result<PromptSetup, ConfigError> {
     experimental::refuse_unreleased(settings, source)?;
     schema::check_layer(settings, source, false)?;
+    let sources = Sources {
+        env: super::env::without_overrides(&sources.env),
+        ..sources.clone()
+    };
     // What the shared file sets holds in the file that is checked too.
     let mut below = sources.user_files();
     below.retain(|path| Some(path) != sources.user_config.as_ref());
-    let mut layers = read_user_layers(sources, &below)?;
-    let applied = experimental::apply(sources, &layers.value, settings.clone(), source);
+    let mut layers = read_user_layers(&sources, &below, &mut Problems::stop_at_first())?;
+    let applied = experimental::apply(&sources, &layers, settings.clone(), source, false);
     layers.add_user(source, false, applied.value, &applied.origins);
-    check_layers(sources, layers)
-}
-
-/// [`check_user_settings`] of settings whose `experimental` block was applied already.
-pub(super) fn check_applied(
-    sources: &Sources,
-    source: &Path,
-    settings: &Value,
-) -> Result<PromptSetup, ConfigError> {
-    schema::check_layer(settings, source, false)?;
-    let mut origins = Origins::new();
-    files::collect_origins(settings, &mut Vec::new(), source, &mut origins);
-    // The candidate alone: no project layers, so its own block is the only layer.
-    let layers = Layers {
-        value: settings.clone(),
-        origins: origins.clone(),
-        sources: vec![files::LayerSource {
-            scope: ConfigScope::User,
-            shared: false,
-            path: source.to_path_buf(),
-            value: settings.clone(),
-            origins,
-        }],
-        skipped: Vec::new(),
-        waiting: Vec::new(),
-    };
-    check_layers(sources, layers)
-}
-
-fn check_layers(sources: &Sources, layers: Layers) -> Result<PromptSetup, ConfigError> {
-    let env: BTreeMap<String, String> = sources
-        .env
-        .iter()
-        .filter(|(name, _)| !ENV_OVERRIDES.contains(&name.as_str()))
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect();
-    let candidate = Sources {
-        env,
-        ..sources.clone()
-    };
-    Ok(LoadedConfig::from_layers(candidate, layers)?.prompt_setup())
+    Ok(LoadedConfig::from_layers(sources, layers)?.prompt_setup())
 }
 
 /// Set or clear `<id>.disabled` in the user config file for `sources`.
@@ -551,24 +506,25 @@ fn edit_trusted(
     let lock_dir = store.path().parent();
     let lock_dir = lock_dir.map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
     let lock_dir = lock_dir.as_deref();
-    let mut before = None;
-    let trusted = || {
-        before = Some(still_trusted(sources, &store)?);
-        Ok(())
-    };
-    let (edited, replaced) = files::edit_setting_if(file, lock_dir, keys, change, trusted, accept)?;
-    let (Some(before), Some(replaced)) = (before, replaced) else {
-        return Ok(edited);
-    };
-    keep_trust(
-        sources,
-        &store,
-        &before,
-        file,
-        &replaced.old,
-        Some(&replaced.new),
-    )?;
-    Ok(edited)
+    let place = files::Place::locked_in(file, lock_dir);
+    files::edit_setting_if(place, keys, change, accept, |replaced, write| {
+        while_trusted(sources, file, replaced, write)
+    })
+}
+
+/// Have `write` change `file` as `replaced` says, when the project that `sources` is in is
+/// trusted with the file as it was, and keep it trusted when nothing else changed meanwhile.
+/// The caller holds the lock on the file, so no other edit comes in between.
+fn while_trusted(
+    sources: &Sources,
+    file: &Path,
+    replaced: &files::Replaced,
+    write: &dyn Fn() -> Result<(), ConfigError>,
+) -> Result<(), ConfigError> {
+    let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+    let before = still_trusted(sources, &store)?;
+    write()?;
+    keep_trust(sources, &store, &before, file, replaced)
 }
 
 /// The project that `sources` is in, which is trusted as it is now.
@@ -593,24 +549,22 @@ fn still_trusted(sources: &Sources, store: &TrustStore) -> Result<ProjectContent
     }
 }
 
-/// Trust the project as it is after `file` was changed from `old` to `new`, when that is all
+/// Trust the project as it is after `file` was changed as `replaced` says, when that is all
 /// that changed since `before`.
 fn keep_trust(
     sources: &Sources,
     store: &TrustStore,
     before: &ProjectContent,
     file: &Path,
-    old: &Option<String>,
-    new: Option<&str>,
+    replaced: &files::Replaced,
 ) -> Result<(), ConfigError> {
     let after = ProjectContent::resolve(&sources.cwd).map_err(trust_error)?;
-    // The project's root has its links followed. A link at the end is a file of the project.
-    let path = file
-        .parent()
-        .and_then(|dir| std::fs::canonicalize(dir).ok())
-        .zip(file.file_name())
-        .map_or_else(|| file.to_path_buf(), |(dir, name)| dir.join(name));
-    if !before.changed_only(&after, &path, old.as_deref(), new) {
+    if !before.changed_only(
+        &after,
+        file,
+        replaced.old.as_deref(),
+        replaced.new.as_deref(),
+    ) {
         return Err(ConfigError::global(
             format!(
                 "{} was written, and something else in the project changed at the same time, \
@@ -620,8 +574,16 @@ fn keep_trust(
             "look at the change and run servo trust grant in the project",
         ));
     }
-    store.grant(&after).map_err(trust_error)?;
-    Ok(())
+    match store.renew(before, &after).map_err(trust_error)? {
+        true => Ok(()),
+        false => Err(ConfigError::global(
+            format!(
+                "{} was written, and the trust in the project ended at the same time",
+                file.display()
+            ),
+            "run servo trust grant in the project to trust it again",
+        )),
+    }
 }
 
 /// Change the file at `file` from `old` to `new`, where `None` is no file, and say whether
@@ -637,40 +599,18 @@ pub fn replace_file(
     old: &Option<String>,
     new: Option<&str>,
 ) -> Result<bool, ConfigError> {
-    let _lock = files::lock_config(file, Some(lock_dir))?;
-    let trusted = match sources {
-        Some(sources) => {
-            let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
-            let before = still_trusted(sources, &store)?;
-            Some((sources, store, before))
-        }
-        None => None,
+    let is_as_said = Cell::new(false);
+    let compute = |there: Option<&str>| {
+        is_as_said.set(there == old.as_deref());
+        let changes = is_as_said.get() && new != there;
+        Ok(changes.then(|| new.map(str::to_owned)))
     };
-    let failed = |what: &str, error: std::io::Error| {
-        let problem = format!("could not be {what}: {error}");
-        ConfigError::file(
-            file,
-            problem,
-            "check its permissions and those of its folder",
-        )
-    };
-    let is = match std::fs::read_to_string(file) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(failed("read", error)),
-    };
-    if is != *old {
-        return Ok(false);
-    }
-    match new {
-        _ if new == old.as_deref() => return Ok(true),
-        Some(new) => files::write_atomic(file, new)?,
-        None => std::fs::remove_file(file).map_err(|error| failed("deleted", error))?,
-    }
-    if let Some((sources, store, before)) = trusted {
-        keep_trust(sources, &store, &before, file, old, new)?;
-    }
-    Ok(true)
+    let place = files::Place::itself(file, lock_dir);
+    files::locked_edit(place, compute, |replaced, write| match sources {
+        Some(sources) => while_trusted(sources, file, replaced, write),
+        None => write(),
+    })?;
+    Ok(is_as_said.get())
 }
 
 /// Approve one entry of a plugin's settings for the project `sources` is in, by the digest of

@@ -20,10 +20,7 @@ pub(crate) fn became(status: ChangeStatus) -> (&'static str, &'static str, Role)
 }
 
 pub(crate) fn sum(files: &[ChangedFile]) -> LineCounts {
-    let counts = files.iter().filter_map(|file| file.counts);
-    counts.fold(LineCounts::default(), |sum, counts| {
-        LineCounts::new(sum.added + counts.added, sum.removed + counts.removed)
-    })
+    files.iter().filter_map(|file| file.counts).sum()
 }
 
 /// `files` a line each. Those in `misfits` say that they do not fit.

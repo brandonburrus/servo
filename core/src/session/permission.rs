@@ -149,7 +149,7 @@ impl Desk {
 pub(crate) enum Settled {
     Runs(Permitted),
     Refused(Refusal),
-    /// The turn or the call went away while it waited.
+    /// The turn or the call went away while it waited, so whoever ends that answers for it.
     Cancelled,
 }
 
@@ -169,6 +169,9 @@ pub(crate) struct Permitted {
     /// Why it may run, for the record of its start.
     pub(crate) allowed: Option<Allowance>,
 }
+
+/// What the model is told when the owner said yes and that could not be written down.
+const UNKEPT: &str = "Not run: the user's answer could not be saved.";
 
 /// Why a line does not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -417,7 +420,7 @@ impl Gate {
                 ApprovalBy::Policy,
             ),
         };
-        desk.owner.forget_permission(&permission_id);
+        desk.owner.forget(Waiting::Permission(&permission_id));
         let by = match &answered {
             // What the owner wants done when they are not there, and not a no of theirs. So a
             // job may ask again, because somebody can be there by then.
@@ -462,7 +465,13 @@ impl Gate {
             PermissionAnswer::Deny { reason, .. } => {
                 Settled::Refused(self.refused(&asked, by, reason.as_deref()))
             }
-            _ if !kept => Settled::Cancelled,
+            // For an agent it is the log of the session above that holds the answer, so the
+            // agent's own turn may well go on.
+            _ if !kept => Settled::Refused(Refusal {
+                reason: UNKEPT.to_owned(),
+                unanswered: false,
+                by_owner: false,
+            }),
             _ => Settled::Runs(Permitted {
                 approved: approved(&asked.examined.items),
                 commands: asked.examined.commands,
@@ -507,7 +516,7 @@ impl Gate {
         };
         // Nobody can answer from here on. Whoever did before that was told that it
         // counts, so it does, whatever else would have settled the question by now.
-        desk.owner.forget_permission(permission_id);
+        desk.owner.forget(Waiting::Permission(permission_id));
         match waiting.try_recv() {
             Ok(given) => as_given(given, cancel).await,
             Err(_) => otherwise,
@@ -966,6 +975,10 @@ pub(crate) struct JobPasses {
 }
 
 impl crate::background::Passes for JobPasses {
+    fn web_ports(&self) -> Vec<u16> {
+        servo_agent_sdk::web_ports(self.permissions.servo_home().as_deref())
+    }
+
     fn by_model(&self, call: &CallId) -> bool {
         // The owner's `!` call has an id too, so it is the origin that decides.
         self.dispatcher

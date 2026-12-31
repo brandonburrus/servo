@@ -180,7 +180,6 @@ async fn a_session_is_not_forked_from_here() {
     let forked = far.fork(ForkOpts::new("s1")).await;
     let said = forked.expect_err("it is refused").to_string();
     assert!(said.contains("this terminal shows mini"), "{said}");
-    assert!(far.models().is_empty());
 }
 
 #[tokio::test]

@@ -644,16 +644,16 @@ does not support is refused.
 
 | API | Writes | Reads |
 |---|---|---|
-| `chat_completions` | 9 | 1 through 9 |
-| `messages`, `responses`, `generate_content`, `interactions` | 2 | 1 and 2 |
+| `chat_completions` | 9 | 3, 4, and 6 through 9 |
+| `messages`, `generate_content`, `interactions` | 3 | 1 through 3 |
+| `responses` | 2 | 1 and 2 |
 
 In `chat_completions`, these versions changed what a request holds:
 
 | Version | Change |
 |---|---|
 | 4 | Writes the effort of `model.request` as `reasoning_effort`, over the same key in `params` and `extra_body`. With no effort set, it removes a configured one. |
-| 5 | Refuses a request with `n` above 1. |
-| 6 | Writes a tool result's text parts as one string, and ignores its error flag. |
+| 6 | Refuses a request with `n` above 1. Writes a tool result's text parts as one string, and ignores its error flag. |
 | 7 | Sends what agents answered in the `user` role. |
 | 8 | Sends the `cache_key`. |
 | 9 | Keeps a tool's parameters in the order they were written. |

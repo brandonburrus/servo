@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::fold::fold;
+
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, BlobRef, ContentPart, ContextOp, Dialect, FinishReason,
     ReasoningEcho, ReqId, ToolCall, TurnId, TurnReason, Usage,
@@ -374,7 +376,7 @@ fn an_interrupted_reply_lists_without_the_call_that_never_started() {
 /// A session with no message yet lists none, and a transient event is no record.
 #[test]
 fn nothing_committed_is_nothing_listed() {
-    assert!(inspect(&[]).messages.is_empty());
+    assert!(inspect::<Event>(&[]).messages.is_empty());
     let transient = Event::transient(servo_agent_sdk::TransientPayload::SteeringRequeued {
         from_turn: TurnId::from("turn_1"),
         turn_id: TurnId::from("turn_2"),
@@ -881,4 +883,21 @@ fn the_fanout_keeps_the_first_log_path_it_is_told() {
     fanout.set_log("/first/events.jsonl".into());
     fanout.set_log("/second/events.jsonl".into());
     assert_eq!(fanout.log(), Some(Path::new("/first/events.jsonl")));
+}
+
+/// A log is held once: what a step shows is what the requests are rebuilt from, and not a
+/// copy of it.
+#[tokio::test]
+async fn the_steps_share_the_events_they_are_made_of() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let log = dir.path().join(EVENTS_FILE);
+    let events = vec![
+        committed(1, user("msg_1", "Fix the flaky test.")),
+        committed(2, response("msg_2", "Done.", Vec::new(), false)),
+    ];
+    std::fs::write(&log, log_of(&events)).expect("the log is written");
+    let inspection = inspect_fanout(&fanout_over(events, Some(&log))).await;
+    let mut shown = inspection.steps.iter().flat_map(|step| &step.events);
+    assert!(shown.all(|event| Arc::strong_count(event) > 1));
+    assert!(!inspection.steps.is_empty());
 }

@@ -5,6 +5,7 @@ use portable_pty::CommandBuilder;
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// The files that have each shell mark its commands, which are the app's own. Nothing of the owner's is changed.
@@ -61,16 +62,41 @@ pub fn command(open: &Open) -> CommandBuilder {
 }
 
 fn written(folder: &Path) -> io::Result<PathBuf> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
     for (name, text) in FILES {
         let path = folder.join(name);
         if fs::read_to_string(&path).is_ok_and(|it| it == text) {
             continue;
         }
         fs::create_dir_all(path.parent().unwrap_or(folder))?;
-        // Another terminal can start with the old one meanwhile.
-        let new = path.with_extension("new");
+        // Another terminal can start with the old one meanwhile, or write it too.
+        let n = LAST.fetch_add(1, Ordering::Relaxed);
+        let new = path.with_extension(format!("{}-{n}.new", std::process::id()));
         fs::write(&new, text)?;
         fs::rename(new, path)?;
     }
     Ok(folder.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminals_that_start_at_once_all_have_the_files() {
+        let folder = std::env::temp_dir().join(format!("servo-marks-{}", std::process::id()));
+        for _ in 0..50 {
+            let _ = fs::remove_dir_all(&folder);
+            std::thread::scope(|all| {
+                let starts: Vec<_> = (0..8).map(|_| all.spawn(|| written(&folder))).collect();
+                for it in starts {
+                    it.join().unwrap().unwrap();
+                }
+            });
+            for (name, text) in FILES {
+                assert_eq!(fs::read_to_string(folder.join(name)).unwrap(), text);
+            }
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

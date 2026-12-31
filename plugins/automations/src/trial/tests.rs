@@ -46,7 +46,7 @@ async fn a_trial_says_what_is_new_and_leaves_it_new() {
     ]);
     turn_on(&office);
     office.tick("28 08:00").await;
-    let before = office.desk.store.memories("news");
+    let before = office.desk.store.memories("news").expect("memories");
     for _ in 0..2 {
         let trial = test(&automations, PLAIN).await;
         assert_eq!(
@@ -59,7 +59,10 @@ async fn a_trial_says_what_is_new_and_leaves_it_new() {
     let said: serde_json::Value = serde_json::from_str(&said).expect("JSON");
     assert_eq!(said["found"][0]["state"], "new");
     assert_eq!(said["found"][0]["id"], "b");
-    assert_eq!(office.desk.store.memories("news"), before);
+    assert_eq!(
+        office.desk.store.memories("news").expect("memories"),
+        before
+    );
     assert_eq!(office.host.count(), 0);
     let checks = office.host.checks.lock().expect("checks");
     assert!(checks[1..].iter().all(|check| check.trial));

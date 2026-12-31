@@ -144,7 +144,7 @@ impl Index {
     /// A path that cannot be written as a mention is left out: one with a quote, an
     /// angle bracket or a line break in its name has no spelling a line could carry
     /// back.
-    fn new(paths: impl IntoIterator<Item = (String, bool)>) -> Self {
+    pub(crate) fn new(paths: impl IntoIterator<Item = (String, bool)>) -> Self {
         let fits = |path: &str| !path.contains(['"', '<', '>', '\n', '\r']);
         Self::of(paths.into_iter().filter(|(path, _)| fits(path)))
     }
@@ -165,11 +165,6 @@ impl Index {
         entries.sort_by(|a, b| a.path.cmp(&b.path));
         entries.dedup_by(|a, b| a.path == b.path);
         Self { entries }
-    }
-
-    /// Every path, with a `/` after that of a directory.
-    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
-        self.entries.iter().map(|entry| entry.path.as_str())
     }
 
     /// The files that `typed` finds: those whose name begins with it, then those whose name
@@ -244,12 +239,6 @@ impl Index {
 /// something about it. The walk is sorted so that a workspace too large to be read
 /// whole is cut at the same place every time.
 pub(crate) fn scan(folder: &Folder) -> Index {
-    scan_with(folder, false)
-}
-
-/// What [`scan`] finds, and with `hidden` the hidden entries too, all but what git keeps for
-/// itself. Then only git's own rules leave something out.
-pub(crate) fn scan_with(folder: &Folder, hidden: bool) -> Index {
     // Compared as they really are, since either may have a link in it.
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let root = real(&folder.root);
@@ -257,9 +246,6 @@ pub(crate) fn scan_with(folder: &Folder, hidden: bool) -> Index {
     let walk = ignore::WalkBuilder::new(&root)
         .require_git(false)
         .follow_links(false)
-        .hidden(!hidden)
-        .ignore(!hidden)
-        .parents(!hidden)
         .sort_by_file_name(Ord::cmp)
         .filter_entry(move |entry| {
             entry.file_name() != ".git"
@@ -285,10 +271,7 @@ pub(crate) fn scan_with(folder: &Folder, hidden: bool) -> Index {
             break;
         }
     }
-    match hidden {
-        true => Index::of(found),
-        false => Index::new(found),
-    }
+    Index::new(found)
 }
 
 #[cfg(test)]

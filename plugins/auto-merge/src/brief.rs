@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use servo_agent_sdk::{GitHubReader, GitHubRepository};
+use servo_agent_sdk::{GitHubReader, GitHubRepository, end_of};
 
 use crate::pull::{Check, Note, Pull, Stands, Talk, line};
 use crate::settings::Settings;
@@ -410,13 +410,6 @@ fn push(all: &mut Vec<(String, String)>, room: &mut usize, name: String, text: &
         *room -= text.len();
         all.push((name, text.to_owned()));
     }
-}
-
-/// The last `most` bytes of `text`, from the start of a character.
-fn end_of(text: &str, most: usize) -> &str {
-    let from = text.len().saturating_sub(most);
-    let from = (from..=text.len()).find(|at| text.is_char_boundary(*at));
-    from.and_then(|from| text.get(from..)).unwrap_or_default()
 }
 
 /// What failed checks say.

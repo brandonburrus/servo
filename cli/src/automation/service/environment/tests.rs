@@ -50,7 +50,7 @@ fn a_shell_tells_what_its_profile_exports_whatever_else_that_does() {
          sleep 3 &\neval \"$4\"\nsleep 3",
     );
     let began = Instant::now();
-    let found = asked(&shell, &servo, PATIENCE).expect("it says it");
+    let found = of_shell(&shell, &servo, PATIENCE).expect("it says it");
     assert_eq!(pairs(&found), [("KEY", "a b")]);
     assert!(began.elapsed() < Duration::from_secs(3));
 }
@@ -62,11 +62,15 @@ fn a_shell_that_says_nothing_is_given_up_on() {
     let patience = Duration::from_millis(200);
     let slow = program(folder.path(), "slow", "exec sleep 30");
     let began = Instant::now();
-    assert_eq!(asked(&slow, &servo, patience), None);
+    let why = of_shell(&slow, &servo, patience).unwrap_err();
+    assert!(why.contains("took longer"), "{why}");
     assert!(began.elapsed() < Duration::from_secs(10));
     let failing = program(folder.path(), "failing", "exit 1");
-    assert_eq!(asked(&failing, &servo, PATIENCE), None);
-    assert_eq!(asked(Path::new("/nothing"), &servo, PATIENCE), None);
+    let why = of_shell(&failing, &servo, PATIENCE).unwrap_err();
+    assert!(why.contains("without saying it"), "{why}");
+    let why = of_shell(Path::new("/nothing"), &servo, PATIENCE).unwrap_err();
+    assert!(why.contains("/nothing could not be started"), "{why}");
     // It could end the quotes that it is put in.
-    assert_eq!(asked(&slow, Path::new("/it's/servo"), PATIENCE), None);
+    let why = of_shell(&slow, Path::new("/it's/servo"), PATIENCE).unwrap_err();
+    assert!(why.contains("a quote"), "{why}");
 }

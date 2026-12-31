@@ -2,6 +2,9 @@ use std::fs;
 
 use serde_json::json;
 
+use std::path::Path;
+
+use super::super::ProjectConfigPolicy;
 use super::*;
 use crate::trust::{ProjectTrust, TrustStore};
 
@@ -259,26 +262,52 @@ fn an_unusable_endpoint_for_the_default_model_is_reported_with_no_key() {
     }
 }
 
+/// Doctor finds usable what a session starts on, and unusable what it does not.
 #[test]
-fn an_environment_endpoint_stands_in_for_an_undefined_provider_only_when_complete() {
+fn the_environment_defines_a_provider_for_doctor_as_for_a_session() {
     let (_dir, sources) = checkout(r#"{"model": {"default": "env/big"}}"#, None);
-    let complete = sources
+    let address = sources
         .clone()
-        .with_env("SERVO_BASE_URL", "https://env.test")
-        .with_env("SERVO_API_KEY_ENV", "K");
-    let diagnosis = diagnose(&complete);
-    assert!(diagnosis.errors.is_empty(), "{:?}", diagnosis.errors);
-    assert_eq!(diagnosis.roles[0].key, Some(KeySource::Env("K".to_owned())));
+        .with_env("SERVO_BASE_URL", "https://env.test");
+    let secret = KeySource::Secret("provider/env".to_owned());
+    let cases = [
+        (address.clone(), Some(secret)),
+        (
+            address.with_env("SERVO_API_KEY_ENV", "K"),
+            Some(KeySource::Env("K".to_owned())),
+        ),
+        (sources.with_env("SERVO_API_KEY_ENV", "K"), None),
+    ];
+    for (sources, key) in cases {
+        let diagnosis = diagnose(&sources);
+        let loaded = super::super::load(&sources, None);
+        assert_eq!(diagnosis.roles[0].key, key);
+        assert_eq!(
+            loaded
+                .as_ref()
+                .ok()
+                .map(|config| config.endpoint.key.clone()),
+            key
+        );
+        assert_eq!(diagnosis.errors.first(), loaded.as_ref().err());
+    }
+}
 
-    let half = sources.with_env("SERVO_BASE_URL", "https://env.test");
-    let diagnosis = diagnose(&half);
-    assert!(
-        diagnosis.errors.iter().any(|error| error
-            .problem()
-            .contains("environment override is incomplete")),
-        "{:?}",
-        diagnosis.errors
-    );
+#[test]
+fn doctor_and_a_session_find_the_same_wrong() {
+    let by_api = r#"{"model": {"default": "p/m"}, "providers": {"p":
+        {"api": "messages", "base_url_by_api": {"messages": "https://p.test"}, "api_key_env": "K"}}}"#;
+    let decision = r#"{"model": {"default": "p/m", "summarizer": "p/s"}, "providers": {"p": {
+        "base_url": "https://p.test", "api_key_env": "K",
+        "models": {"s": {"backup": ["p/judge"]}}, "api_by_model": {"judge": "systemone"}}}}"#;
+    let unset = r#"{"permissions": {"mode": "auto"}}"#;
+    for (user, is_wrong) in [(by_api, false), (decision, true), (unset, true)] {
+        let (_dir, sources) = checkout(user, None);
+        let diagnosis = diagnose(&sources);
+        let error = super::super::load(&sources, None).err();
+        assert_eq!(error.is_some(), is_wrong, "{user}: {error:?}");
+        assert_eq!(diagnosis.errors.first(), error.as_ref(), "{user}");
+    }
 }
 
 #[test]
@@ -446,11 +475,9 @@ fn a_role_on_another_provider_with_no_usable_endpoint_is_reported_without_a_key(
     let diagnosis = diagnose(&sources);
 
     assert!(
-        diagnosis
-            .errors
-            .iter()
-            .any(|error| error.problem() == "provider bare has no base_url"
-                && !error.hint().contains("SERVO_BASE_URL")),
+        diagnosis.errors.iter().any(|error| error.problem()
+            == "model.summarizer: provider bare has no base_url"
+            && !error.hint().contains("SERVO_BASE_URL")),
         "{:?}",
         diagnosis.errors
     );

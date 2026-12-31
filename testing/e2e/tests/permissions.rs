@@ -941,8 +941,8 @@ fn a_command_in_the_linux_sandbox_works_in_the_project_and_harms_nothing_else() 
         }}),
         &[
             "sh ./harm.sh; true",
-            "job start --name later -- sh -c 'echo made > by-a-job; echo x > ~/keep/x'",
-            "job wait later; true",
+            "job start --name later -- sh -c 'echo made > by-a-job; echo x > ~/keep/x; echo over > over'",
+            "for _ in $(seq 100); do test -f over && break; sleep 0.1; done",
             "servo_state=$(cat ~/.servo/config.json) && test -n \"$servo_state\" && echo read",
         ],
     );

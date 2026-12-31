@@ -89,3 +89,11 @@ fn the_config_that_tools_share_is_never_attached() {
     let nowhere = attachment_read_denied(None, None, None, &[]);
     assert!(nowhere.is_empty(), "{nowhere:?}");
 }
+
+#[test]
+fn a_program_that_was_replaced_is_found_where_the_next_one_is() {
+    let program = std::path::PathBuf::from("/usr/local/bin/servo");
+    let replaced = std::path::PathBuf::from("/usr/local/bin/servo (deleted)");
+    assert_eq!(super::without_mark(replaced), program);
+    assert_eq!(super::without_mark(program.clone()), program);
+}

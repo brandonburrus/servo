@@ -28,8 +28,8 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use servo_agent_sdk::{Attachment, AttachmentKind, display_safe};
-use unicode_width::UnicodeWidthChar;
 
+use crate::cells;
 use crate::keymap::{KeyAction, Keymap};
 
 /// A paste of more lines than this is held as a placeholder.
@@ -449,6 +449,17 @@ struct Dictated {
     unsettled: usize,
 }
 
+/// The actions of the prompt that edit a line or move in it.
+pub(crate) const LINE_EDITS: [KeyAction; 7] = [
+    KeyAction::CursorLeft,
+    KeyAction::CursorRight,
+    KeyAction::LineStart,
+    KeyAction::LineEnd,
+    KeyAction::DeleteBackward,
+    KeyAction::DeleteForward,
+    KeyAction::DeleteWord,
+];
+
 #[derive(Default)]
 pub(crate) struct Input {
     text: String,
@@ -777,16 +788,24 @@ impl Input {
     /// Edit a field that has one line with a key of the prompt.
     pub(crate) fn edit_line(&mut self, keymap: &Keymap, key: &KeyEvent) {
         match keymap.focus(key) {
-            Some(KeyAction::CursorLeft) => drop(self.left()),
-            Some(KeyAction::CursorRight) => drop(self.right()),
-            Some(KeyAction::LineStart) => drop(self.line_start()),
-            Some(KeyAction::LineEnd) => drop(self.line_end()),
-            Some(KeyAction::DeleteBackward) => drop(self.backspace()),
-            Some(KeyAction::DeleteForward) => drop(self.delete()),
-            Some(KeyAction::DeleteWord) => drop(self.delete_word()),
-            Some(_) => {}
+            Some(action) => drop(self.edit_by(action)),
             None => self.type_key(key),
         }
+    }
+
+    /// Do what `action` does to a line, if it is one of [`LINE_EDITS`]. Says whether it is.
+    pub(crate) fn edit_by(&mut self, action: KeyAction) -> bool {
+        match action {
+            KeyAction::CursorLeft => self.left(),
+            KeyAction::CursorRight => self.right(),
+            KeyAction::LineStart => self.line_start(),
+            KeyAction::LineEnd => self.line_end(),
+            KeyAction::DeleteBackward => self.backspace(),
+            KeyAction::DeleteForward => self.delete(),
+            KeyAction::DeleteWord => self.delete_word(),
+            _ => return false,
+        };
+        true
     }
 
     /// Put `text` ahead of what is there, and leave the cursor on the same words.
@@ -1394,17 +1413,14 @@ fn held_place(pastes: &[Paste], read: ReadId) -> Option<Range<usize>> {
 
 /// How many display cells `text` takes.
 fn columns(text: &str) -> usize {
-    text.chars()
-        .map(|ch| UnicodeWidthChar::width(ch).unwrap_or(0))
-        .sum()
+    cells::width(text)
 }
 
 /// The byte offset in `line` nearest display column `column`.
 fn at_column(line: &str, column: usize) -> usize {
     let mut used = 0usize;
     let mut at = 0usize;
-    for (index, ch) in line.char_indices() {
-        let wide = UnicodeWidthChar::width(ch).unwrap_or(0);
+    for ((index, ch), (_, wide)) in line.char_indices().zip(cells::steps(line)) {
         if used + wide > column {
             return index;
         }

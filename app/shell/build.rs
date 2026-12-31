@@ -11,6 +11,7 @@ fn main() {
             "choose_folder",
             "opened",
             "choose_save",
+            "saved",
             "choose_files",
             "copied_files",
             "open_link",

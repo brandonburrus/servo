@@ -8,22 +8,24 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
+/// Whether a terminal does something with `ch` rather than draw it, apart from layout.
+fn is_unsafe(ch: char) -> bool {
+    (ch.is_control() && !matches!(ch, '\n' | '\t'))
+        || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Text from a server, safe to print while keeping paragraph and tab layout.
 ///
 /// Returns the input borrowed when it holds nothing unsafe. Control characters
 /// other than newline and tab, and bidirectional formatting characters
 /// U+202A–U+202E and U+2066–U+2069, are spelled `\u{...}`.
 pub(crate) fn escape(text: &str) -> Cow<'_, str> {
-    let unsafe_char = |ch: char| {
-        (ch.is_control() && !matches!(ch, '\n' | '\t'))
-            || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    };
-    if !text.chars().any(unsafe_char) {
+    if !text.chars().any(is_unsafe) {
         return Cow::Borrowed(text);
     }
     let mut escaped = String::with_capacity(text.len());
     for ch in text.chars() {
-        if unsafe_char(ch) {
+        if is_unsafe(ch) {
             let _ = write!(escaped, "\\u{{{:x}}}", ch as u32);
         } else {
             escaped.push(ch);
@@ -38,16 +40,12 @@ pub(crate) fn escape(text: &str) -> Cow<'_, str> {
 /// as JSON `\uXXXX` escapes instead of literal characters, so a parser reads the
 /// same values and a terminal draws nothing they can act on.
 pub fn escape_json(json: &str) -> Cow<'_, str> {
-    let unsafe_char = |ch: char| {
-        (ch.is_control() && !matches!(ch, '\n' | '\t'))
-            || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    };
-    if !json.chars().any(unsafe_char) {
+    if !json.chars().any(is_unsafe) {
         return Cow::Borrowed(json);
     }
     let mut escaped = String::with_capacity(json.len());
     for ch in json.chars() {
-        if unsafe_char(ch) {
+        if is_unsafe(ch) {
             let _ = write!(escaped, "\\u{:04x}", ch as u32);
         } else {
             escaped.push(ch);

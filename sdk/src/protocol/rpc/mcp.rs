@@ -251,7 +251,7 @@ impl McpResource {
 
 /// Start an MCP server, ask what it offers, and stop it again. Its program runs outside the
 /// sandbox, so an app asks this only for what the owner has just seen and clicked.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct CheckMcpServer {
@@ -262,6 +262,16 @@ pub struct CheckMcpServer {
     pub definition: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
+}
+
+/// Without the definition, which can hold a secret.
+impl std::fmt::Debug for CheckMcpServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckMcpServer")
+            .field("name", &self.name)
+            .field("cwd", &self.cwd)
+            .finish_non_exhaustive()
+    }
 }
 
 impl CheckMcpServer {

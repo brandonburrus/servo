@@ -148,6 +148,16 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       expect(readFileSync(host.chosen, "utf8")).toContain("lemon 1");
       expect(desk.manage).toMatchObject({ sheet: null, toast: { text: "Saved one.md" } });
 
+      // The owner chose an old one, which goes only once the new one is there.
+      writeFileSync(host.chosen, "old");
+      desk.manage.export([`${id}x`]);
+      await desk.manage.save();
+      expect(readFileSync(host.chosen, "utf8")).toBe("old");
+      desk.manage.export([id]);
+      await desk.manage.save();
+      expect(readFileSync(host.chosen, "utf8")).toContain("lemon 1");
+      expect(desk.manage.toast?.text).toBe("Saved one.md");
+
       host.chosen = world.home;
       writeFileSync(`${world.home}/The title.json`, "mine");
       desk.manage.export([id, other]);
@@ -157,6 +167,27 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       expect(readFileSync(`${world.home}/The title.json`, "utf8")).toBe("mine");
       expect(readFileSync(`${world.home}/The title 2.json`, "utf8")).toContain("lemon 1");
       expect(existsSync(`${world.home}/The title 3.json`)).toBe(true);
+    }));
+
+  test("writes a file of the app once more only after the last time", () =>
+    inWorld(1, async (world) => {
+      const { desk } = await begun(world);
+      await desk.saveAll();
+      const { host } = world.desks[0]!;
+      const wrote: string[] = [];
+      let lets = () => {};
+      host.write = async (_, text) => {
+        if (!wrote.length) await new Promise<void>((done) => (lets = done));
+        wrote.push(JSON.parse(text).k);
+      };
+      desk.keepDraft("k", "older");
+      const first = desk.saveAll();
+      desk.keepDraft("k", "newer");
+      const second = desk.saveAll();
+      await new Promise((done) => setTimeout(done));
+      lets();
+      await Promise.all([first, second]);
+      expect(wrote).toEqual(["older", "newer"]);
     }));
 
   test("deletes only after saying what goes, and asks again when that changed", () =>

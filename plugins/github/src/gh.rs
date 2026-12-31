@@ -5,13 +5,13 @@
 //! something. What `gh` prints
 //! about a failure is read for its kind and never shown.
 
-use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
 use servo_agent_sdk::GitHubRefusal;
+use servo_agent_sdk::helpers::program::{self, Missing};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
 
@@ -37,24 +37,25 @@ const CUT_OFF: [&str; 5] = [
 ];
 
 /// The `gh` program.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Gh {
-    program: OsString,
-}
-
-impl Default for Gh {
-    fn default() -> Self {
-        Self {
-            program: "gh".into(),
-        }
-    }
+    /// Where it is, for whoever has found it already.
+    program: Option<PathBuf>,
 }
 
 impl Gh {
     /// The one at this path.
-    pub(crate) fn at(program: impl Into<OsString>) -> Self {
+    pub(crate) fn at(program: impl Into<PathBuf>) -> Self {
         Self {
-            program: program.into(),
+            program: Some(program.into()),
+        }
+    }
+
+    /// Whether there is one that can be used for work in `folder`.
+    pub(crate) fn is_there(&self, folder: &Path) -> Result<(), Problem> {
+        match self.program {
+            Some(_) => Ok(()),
+            None => program::find("gh", folder).map(drop).map_err(no_gh),
         }
     }
 
@@ -171,7 +172,7 @@ impl Gh {
         self.run_for(folder, host, args, limit, Wanted::All).await
     }
 
-    /// Have GitHub change what `args` name, to `body`.
+    /// Have GitHub change what `args` name, to `body` if there is one.
     pub(crate) async fn change(
         &self,
         folder: &Path,
@@ -181,18 +182,17 @@ impl Gh {
         limit: Duration,
     ) -> Result<Value, GitHubRefusal> {
         let failed = |problem| GitHubRefusal::new(problem, None, None);
-        let mut command = self.command(folder);
-        command
-            .args(["api", "--hostname", host])
-            .args(args)
-            .args(["--input", "-"])
-            .stdin(Stdio::piped());
-        let sent = body.to_string();
+        let mut command = self.command(folder).map_err(failed)?;
+        command.args(["api", "--hostname", host]).args(args);
+        let sent = (!body.is_null()).then(|| body.to_string());
+        if sent.is_some() {
+            command.args(["--input", "-"]).stdin(Stdio::piped());
+        }
         let asked = async {
             let mut child = command.spawn().map_err(|error| failed(not_begun(&error)))?;
             let (input, out) = (child.stdin.take(), child.stdout.take());
             let send = async {
-                if let Some(mut input) = input {
+                if let (Some(mut input), Some(sent)) = (input, sent) {
                     // One that stops reading says why.
                     let _ = input.write_all(sent.as_bytes()).await;
                 }
@@ -217,10 +217,19 @@ impl Gh {
         answer.unwrap_or_else(|_| Err(failed(Problem::TimedOut)))
     }
 
-    fn command(&self, folder: &Path) -> Command {
-        let mut command = Command::new(&self.program);
+    /// `gh` for work in `folder`. It runs in no folder of the project.
+    fn command(&self, folder: &Path) -> Result<Command, Problem> {
+        let mut command = match &self.program {
+            Some(program) => {
+                let mut command = Command::new(program);
+                command
+                    .current_dir("/")
+                    .env("PATH", program::search_path(folder));
+                command
+            }
+            None => program::command("gh", folder).map_err(no_gh)?.into(),
+        };
         command
-            .current_dir(folder)
             // Nothing sends the request somewhere else, and nothing asks or adds to what is
             // printed.
             .env_remove("GH_HOST")
@@ -237,7 +246,7 @@ impl Gh {
             .stderr(Stdio::piped())
             // A wait that is given up ends it.
             .kill_on_drop(true);
-        command
+        Ok(command)
     }
 
     async fn run_for(
@@ -248,7 +257,7 @@ impl Gh {
         limit: Duration,
         wanted: Wanted,
     ) -> Result<Vec<u8>, Problem> {
-        let mut command = self.command(folder);
+        let mut command = self.command(folder)?;
         command.args(args);
         let asked = async {
             let mut child = command.spawn().map_err(|error| not_begun(&error))?;
@@ -336,6 +345,13 @@ async fn bounded(from: Option<impl AsyncRead + Unpin>, most: u64) -> Option<Vec<
     let mut from = from?.take(most + 1);
     from.read_to_end(&mut read).await.ok()?;
     (read.len() as u64 <= most).then_some(read)
+}
+
+fn no_gh(missing: Missing) -> Problem {
+    match missing.refused() {
+        Some(_) => Problem::NotTrusted(missing.to_string()),
+        None => Problem::NotInstalled,
+    }
 }
 
 fn not_begun(error: &std::io::Error) -> Problem {

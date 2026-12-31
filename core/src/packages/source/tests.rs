@@ -21,6 +21,9 @@ fn each_way_to_name_a_repository_is_read() {
         ("obra/superpowers.git", github, Ref::Default),
         ("obra/superpowers@v5.0", github, named("v5.0")),
         ("obra/superpowers@fix/a@b", github, named("fix/a@b")),
+        // Only the repository can say whether it has one of that name.
+        ("obra/superpowers@20250101", github, named("20250101")),
+        ("obra/superpowers@deadbeef", github, named("deadbeef")),
         (
             &format!("obra/superpowers@{sha}"),
             github,
@@ -87,14 +90,11 @@ fn what_could_do_harm_is_refused() {
         "a/b@a b",
         "a/b@x.lock",
         "a/b@refs/../x",
-        "a/b@abcdef1",
         "a/b@x:y",
         "a/b@x@{1}",
     ] {
         assert!(parse(written).is_err(), "{written}");
     }
-    let error = parse("a/b@abcdef1").unwrap_err();
-    assert!(error.problem().contains("shortened commit"), "{error}");
     let error = parse("https://u:hunter2@github.com/a/b").unwrap_err();
     assert!(error.problem().contains("login"), "{error}");
 }

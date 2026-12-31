@@ -255,3 +255,26 @@ fn settings_that_send_an_address_to_ssh_do_not_stop_a_fetch() {
     let mirror = format!("[url \"{below}/\"]\ninsteadOf = file:///nowhere/\n");
     run_with_settings(name, &mirror, "file:///nowhere/repo");
 }
+
+/// Such a name is common for a release, and only the repository knows that it is one.
+#[test]
+fn a_tag_or_a_branch_that_reads_like_a_shortened_commit_is_fetched_by_name() {
+    let repo = Repo::new(&[("a", "1")]);
+    let first = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["tag", "20250101"]);
+    repo.git(&["branch", "deadbeef"]);
+    write(&repo.path(), &[("a", "2")]);
+    commit(&repo.path());
+
+    let tag = repo.fetch(&named("20250101")).unwrap();
+    assert_eq!(
+        (&tag.commit, tag.reached.clone()),
+        (&first, Reached::Tag("20250101".to_owned()))
+    );
+    let branch = repo.fetch(&named("deadbeef")).unwrap();
+    assert_eq!(branch.reached, Reached::Branch("deadbeef".to_owned()));
+
+    // The start of a commit that is there is refused all the same.
+    let error = repo.fetch(&named(&first[..12])).err().unwrap();
+    assert!(error.problem().contains("shortened commit"), "{error}");
+}

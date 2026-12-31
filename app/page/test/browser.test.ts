@@ -525,6 +525,19 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     expect(asked).toEqual([]);
   });
 
+  it("keeps such a page there while the owner has it too, but goes where their click leads", async () => {
+    await run("open", `${own}/drifts`);
+    tab.take();
+    await vi.waitFor(() => expect(tab.stayed).toMatch(/^localhost:/), { timeout: 6000, interval: 50 });
+    expect(tab.address).toBe(`${own}/drifts`);
+    tab.touch();
+    expect(tab.stayed).toBe("");
+    // As a link does that they click.
+    await tab.cdp.send("Runtime.evaluate", { expression: "document.querySelector('a').click()" });
+    await vi.waitFor(() => expect(tab.address).toMatch(/localhost:\d+\/next/));
+    expect(asked).toEqual([]);
+  });
+
   it("asks for a script and a file on another site", async () => {
     await run("open", `${own}/form`);
     expect(await run("eval", "Promise.resolve({ a: 1 + 1 })")).toBe('{\n  "a": 2\n}');

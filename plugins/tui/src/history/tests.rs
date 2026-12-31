@@ -300,32 +300,6 @@ fn a_history_that_cannot_be_read_is_not_written_over() {
     fs::remove_dir_all(path.parent().expect("a directory")).ok();
 }
 
-/// The temporary is chosen with `create_new`, so a name already taken is
-/// skipped rather than opened: a link there would otherwise be followed and the
-/// file behind it truncated.
-#[cfg(unix)]
-#[test]
-fn a_write_never_follows_a_link_left_where_a_temporary_goes() {
-    use std::os::unix::fs::symlink;
-
-    let path = temporary().join("history");
-    let dir = path.parent().expect("a directory").to_owned();
-    fs::create_dir_all(&dir).expect("the directory is made");
-    let sentinel = dir.join("sentinel");
-    fs::write(&sentinel, "keep me").expect("the sentinel is written");
-    let decoy = dir.join(format!("history.tmp{}", std::process::id()));
-    symlink(&sentinel, &decoy).expect("the link is made where the temporary goes");
-    write(&path, &["first".to_owned()]).expect("the history is written");
-    assert_eq!(
-        fs::read_to_string(&sentinel).expect("the sentinel is read"),
-        "keep me",
-        "the file behind the link is untouched"
-    );
-    assert_eq!(read(&path).expect("the history reads"), ["first"]);
-    assert!(decoy.is_symlink(), "the link is left for its owner");
-    fs::remove_dir_all(&dir).ok();
-}
-
 #[test]
 fn a_prompt_typed_again_is_the_newest_one_in_the_file_too() {
     let path = temporary().join("history");

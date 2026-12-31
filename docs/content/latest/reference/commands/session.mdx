@@ -297,6 +297,8 @@ These options also work with `servo -r`:
 | `-f`, `--fork` | Continue in a copy, up to the latest finished turn, in a [worktree of its own](#where-a-fork-works), and leave the original as it is. A session that is open elsewhere can be copied too. |
 | `-R`, `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
 | `-A`, `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
+| `-b`, `--base <ref>` | With `--fork` and `--worktree`, start the copy's branch at this branch, tag, or commit. |
+| `--on <machine>` | Resume a session of another machine, reached over ssh. |
 | `-i`, `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
 | `-S`, `--simple` | Open it [without your setup](/reference/commands/#start-without-your-setup), this time only. |
 | `-p`, `--prompt <text>` | Send `<text>` once the session is open, [as if typed there](/reference/commands/#open-with-a-first-message). |

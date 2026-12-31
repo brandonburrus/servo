@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use nix::fcntl::{Flock, FlockArg};
@@ -59,7 +59,7 @@ pub fn load(home: &Path, config: &PackagesConfig, project: &Path) -> Packages {
         if config.is_disabled(&installed.name) {
             continue;
         }
-        let (installed, checked) = checked_now(&places, installed);
+        let (installed, checked) = used_now(&places, installed);
         match checked {
             Err(problem) => packages.warnings.push(PackageWarning::new(
                 format!("the Agent Plugin {} is off: {problem}", installed.name),
@@ -130,19 +130,19 @@ pub fn states(home: &Path, config: &PackagesConfig) -> Result<Vec<Status>, super
     Ok(states.collect())
 }
 
-/// [`checked`], once more when the package was updated since the record was read.
-fn checked_now(
+/// [`used`], once more when the package was updated since the record was read.
+fn used_now(
     places: &Places,
     installed: Installed,
 ) -> (Installed, Result<(Contents, usize), String>) {
-    let first = checked(places, &installed);
+    let first = used(places, &installed);
     if first.is_err()
         && let Ok(now) = record::read(places)
         && let Some(now) = now
             .into_iter()
             .find(|now| now.name == installed.name && now.digest != installed.digest)
     {
-        let again = checked(places, &now);
+        let again = used(places, &now);
         return (now, again);
     }
     (installed, first)
@@ -152,9 +152,6 @@ fn checked_now(
 /// how many parts of it were not.
 fn checked(places: &Places, installed: &Installed) -> Result<(Contents, usize), String> {
     let copy = places.copy(&installed.name, &installed.digest);
-    // Before anything is read, so that a removal at this moment leaves the files alone.
-    use_copy(places, installed, &copy)
-        .map_err(|error| format!("it could not be locked: {error}"))?;
     let changed = "its files are not the ones you approved";
     match files::fingerprint(&copy, Some(&installed.brought)) {
         Ok(now) if now.sha256 == installed.digest => {}
@@ -173,16 +170,37 @@ fn checked(places: &Places, installed: &Installed) -> Result<(Contents, usize), 
     Ok((contents, unapproved))
 }
 
-fn use_copy(places: &Places, installed: &Installed, copy: &Path) -> std::io::Result<()> {
-    let mut used = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
-    if used.contains_key(copy) {
-        return Ok(());
+/// [`checked`], with the copy held until this process ends when it passes. One that does not is
+/// let go of at once, so that the approved files can be put back in its place.
+fn used(places: &Places, installed: &Installed) -> Result<(Contents, usize), String> {
+    let copy = places.copy(&installed.name, &installed.digest);
+    // Before anything is read, so that a removal at this moment leaves the files alone.
+    let lock = hold(places, installed, &copy)
+        .map_err(|error| format!("it could not be locked: {error}"))?;
+    let checked = checked(places, installed)?;
+    if let Some(lock) = lock {
+        in_use().insert(copy, lock);
+    }
+    Ok(checked)
+}
+
+fn in_use() -> MutexGuard<'static, BTreeMap<PathBuf, Flock<File>>> {
+    IN_USE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The lock on `copy`, or `None` when this process has it already.
+fn hold(
+    places: &Places,
+    installed: &Installed,
+    copy: &Path,
+) -> std::io::Result<Option<Flock<File>>> {
+    if in_use().contains_key(copy) {
+        return Ok(None);
     }
     let file = places.use_lock(&installed.name, &installed.digest)?;
     // It is held alone only for the moment in which an unused copy is removed.
     let lock = Flock::lock(file, FlockArg::LockSharedNonblock).map_err(|(_, error)| error)?;
-    used.insert(copy.to_path_buf(), lock);
-    Ok(())
+    Ok(Some(lock))
 }
 
 /// Fills in what the parts of one package leave open.
@@ -296,13 +314,7 @@ impl<'a> Filling<'a> {
             let value = PackageValue::text(self.fill_project(&self.fill_folders(value, format)));
             (name.clone(), value)
         });
-        // What the owner gives counts before what the hook sets.
-        let given = self.environment(format).into_iter();
-        filled.env = own
-            .chain(given)
-            .collect::<BTreeMap<_, _>>()
-            .into_iter()
-            .collect();
+        filled.env = self.program_environment(format, own).into_iter().collect();
         filled.folder = hook.dialect.is_copilot().then_some(folder);
         filled.starts = hook.starts;
         filled.only = hook.only;
@@ -337,12 +349,19 @@ impl<'a> Filling<'a> {
         text.replace("${CLAUDE_PROJECT_DIR}", &self.project.display().to_string())
     }
 
-    /// What every program of the package gets: its folders, and what the owner granted.
-    fn environment(&self, format: Format) -> BTreeMap<String, PackageValue> {
+    /// The environment of a program of the package, whether it is a hook or a server: what the
+    /// package sets for it in `own`, its folders, and what the owner granted. The owner's
+    /// counts before the package's.
+    fn program_environment(
+        &self,
+        format: Format,
+        own: impl IntoIterator<Item = (String, PackageValue)>,
+    ) -> BTreeMap<String, PackageValue> {
         let granted = self.grants.iter();
         let granted = granted.map(|(name, grant)| (name.clone(), PackageValue(vec![piece(grant)])));
-        // The last one of a name counts, and there is one of each.
-        self.folders(format).into_iter().chain(granted).collect()
+        // The last one of a name counts.
+        let given = self.folders(format).into_iter().chain(granted);
+        own.into_iter().chain(given).collect()
     }
 
     fn stdio(&self, stdio: &Stdio, format: Format) -> Result<PackageTransport, PackageWarning> {
@@ -379,14 +398,15 @@ impl<'a> Filling<'a> {
             }
         };
         let args = stdio.args.iter().map(|arg| self.fill(arg, format));
-        let mut env = self.environment(format);
-        for (name, value) in &stdio.env {
-            env.insert(name.clone(), self.fill(value, format)?);
-        }
+        let own = stdio
+            .env
+            .iter()
+            .map(|(name, value)| Ok((name.clone(), self.fill(value, format)?)))
+            .collect::<Result<Vec<_>, PackageWarning>>()?;
         Ok(PackageTransport::Stdio {
             program,
             args: args.collect::<Result<_, _>>()?,
-            env: env.into_iter().collect(),
+            env: self.program_environment(format, own).into_iter().collect(),
             cwd,
         })
     }

@@ -26,7 +26,9 @@ pub mod usage;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, PriceTable, Registry, Result};
+use servo_agent_sdk::{
+    Manifest, NarrowRule, Plugin, PluginConfig, PriceTable, Registry, Result, SpendingSource,
+};
 
 use hooks::{CheckTurn, Config, GateRequest, RecordReply};
 use settings::Settings;
@@ -55,6 +57,9 @@ const UNPRICED_RUN_SUFFIX: &str = "for --max-cost";
 /// The same, when the person set the cap for the session.
 const UNPRICED_CHOSEN_SUFFIX: &str = "for the budget set for this session";
 
+/// How long the hooks may take, in seconds.
+const HOOK_TIMEOUT_S: u64 = 120;
+
 /// Settings a project layer may only keep or tighten.
 const NARROW_RULES: &[NarrowRule] = &[
     NarrowRule::limit("limits.turns"),
@@ -76,15 +81,16 @@ struct Budgeting;
 #[async_trait::async_trait]
 impl Plugin for Budgeting {
     fn manifest(&self) -> Manifest {
-        // No `hook_timeout_s`: the first hook of a session reads its event log, but
-        // that read is synchronous and never yields, so no timeout could interrupt it
-        // (see `hooks::seed`), and a long one would only look like it covered the read.
         Manifest::new(
             PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
             "Stops a session at the cost or token limits you set.",
         )
         .with_narrow(NARROW_RULES)
+        // The first hook of a session reads its event log and those of the sessions
+        // below it, and a stop here ends the turn. A long history takes longer than
+        // the host's default.
+        .with_hook_timeout_s(HOOK_TIMEOUT_S)
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
@@ -100,7 +106,7 @@ impl Plugin for Budgeting {
             servo_home: host.servo_home().map(ToOwned::to_owned),
         });
         registry.limit_spending(shared.limits.cap());
-        registry.spending_source(Arc::new(spending::Logs::new(Arc::clone(&shared))));
+        registry.service::<dyn SpendingSource>(Arc::new(spending::Logs::new(Arc::clone(&shared))));
         registry.hook_turn_start(Arc::new(CheckTurn(Arc::clone(&shared))));
         registry.hook_model_request(Arc::new(GateRequest(Arc::clone(&shared))));
         registry.hook_model_response(Arc::new(RecordReply(shared)));

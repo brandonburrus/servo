@@ -576,23 +576,6 @@ fn a_branch_named_like_an_option_is_still_deleted() {
 
 #[cfg(unix)]
 #[test]
-fn the_git_behind_another_is_the_one_beside_its_commands() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let temp = tempfile::tempdir().expect("tempdir");
-    let commands = temp.path().join("git core");
-    let shim = temp.path().join("shim");
-    let script = format!("#!/bin/sh\necho '{}'\n", commands.display());
-    std::fs::write(&shim, script).expect("shim");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("mode");
-    assert_eq!(behind(&shim), None, "there is no git there");
-    std::fs::create_dir(&commands).expect("dir");
-    std::fs::write(commands.join("git"), "").expect("git");
-    assert_eq!(behind(&shim).as_deref(), commands.join("git").to_str());
-    assert_eq!(behind(&temp.path().join("none")), None);
-}
-
-#[cfg(unix)]
-#[test]
 fn a_git_command_that_does_not_finish_times_out() {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "exec sleep 30"]);
@@ -822,4 +805,27 @@ fn branches_are_those_a_checkout_can_switch_to_with_the_newest_commit_first() {
     );
     assert!(found[0].age.ends_with("ago"), "{}", found[0].age);
     assert!(branches(root.parent().unwrap()).is_err());
+}
+
+/// Looking at a checkout writes nothing to it, so it takes no lock that a command there
+/// could fail on.
+#[test]
+fn looking_at_a_checkout_leaves_its_index_alone() {
+    let temp = tempfile::tempdir().expect("temp");
+    let repo = temp.path().join("proj");
+    testing::repository(&repo, false);
+    let tracked = repo.join("README");
+    let contents = std::fs::read(&tracked).expect("read");
+    // The same words under another time, which `git status` would note in the index.
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::write(&tracked, contents).expect("written");
+    std::fs::File::options()
+        .write(true)
+        .open(&tracked)
+        .and_then(|file| file.set_modified(then))
+        .expect("touched");
+    let index = repo.join(".git/index");
+    let before = std::fs::read(&index).expect("index");
+    changes(&repo).expect("git answers");
+    assert_eq!(std::fs::read(&index).expect("index"), before);
 }

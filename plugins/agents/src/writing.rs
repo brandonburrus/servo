@@ -5,6 +5,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::helpers::front_matter;
 use servo_agent_sdk::protocol::rpc::{AgentText, DefinedAgent, DefinedAgents, WriteAgent};
 use servo_agent_sdk::{
     ConfigScope, PluginConfig, Result, Sha256Hex, SpendLimits, Warning, set_yaml_field,
@@ -94,7 +95,7 @@ fn row(definition: &Definition, project: &[PathBuf], editable: &[PathBuf]) -> De
 pub fn file_of(dir: &Path, name: &str) -> std::io::Result<(PathBuf, Option<String>)> {
     for path in catalog::files(dir, &mut Vec::new()) {
         if let Ok((_, text)) = catalog::open(&path, None)
-            && definition::name_of(&text).as_deref() == Some(name)
+            && definition::name_of(&text, &path).as_deref() == Some(name)
         {
             return Ok((path, Some(text)));
         }
@@ -152,7 +153,7 @@ fn model(asked: &WriteAgent) -> Option<&str> {
 /// What a file says that an app does not change.
 fn others(text: &str) -> Option<Map<String, Value>> {
     let (yaml, _) = definition::split(text).ok()?;
-    let mut front = definition::frontmatter(yaml).ok()?;
+    let mut front = front_matter::fields(yaml).ok()?;
     front.retain(|key, _| !FIELDS.contains(&key.as_str()) && !TURN_LIMITS.contains(&key.as_str()));
     Some(front)
 }
@@ -231,7 +232,7 @@ fn scalar(text: &str) -> String {
     let other_words = ["yes", "no", "on", "off", "y", "n"];
     let plain = !text.contains(['\n', '#', '\''])
         && !other_words.contains(&text.to_ascii_lowercase().as_str())
-        && definition::read(&format!("value: {text}\n"))
+        && front_matter::fields(&format!("value: {text}\n"))
             .is_ok_and(|front| front.get("value").and_then(Value::as_str) == Some(text));
     match plain {
         true => text.to_owned(),

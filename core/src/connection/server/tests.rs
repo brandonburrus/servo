@@ -1,9 +1,15 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+use async_trait::async_trait;
 use futures::stream;
+use servo_agent_sdk::protocol::connection::{AGENT_CALLS, CALLS};
 use servo_agent_sdk::testing::{FakeManager, FakeSession};
-use servo_agent_sdk::{CreateOpts, Event, Sessions, TransientPayload};
+use servo_agent_sdk::{
+    CallId, ChildSpec, ConfigApplied, CreateOpts, Event, ModelInfo, QueueId, ReloadReport,
+    SessionDriver, SessionOps, SessionRef, SessionSnapshot, SessionSurfaces, Sessions, Spawned,
+    TransientPayload, TurnId, TurnOutcome,
+};
 use tokio::io::{AsyncReadExt as _, ReadBuf};
 
 use super::super::wire::encode_call;
@@ -254,7 +260,7 @@ fn as_raw(value: &serde_json::Value) -> Box<RawValue> {
 #[tokio::test]
 async fn a_client_counts_as_what_it_last_said_it_is() {
     let mut served = behind();
-    served.arriving = None;
+    served.role = Role::Apart;
     let register = served.shared.register.clone();
     let mut present = |params: serde_json::Value| {
         let done = served.call(1, Present::METHOD, &as_raw(&params));
@@ -282,7 +288,7 @@ async fn what_the_loss_of_a_client_means_is_what_it_said() {
     ] {
         let mut served = behind();
         served.events = None;
-        served.arriving = None;
+        served.role = Role::Apart;
         let register = served.shared.register.clone();
         let params = serde_json::json!({"as": "surface", "in_view": true, "on_lost": on_lost});
         let done = served.call(1, Present::METHOD, &as_raw(&params));
@@ -293,4 +299,284 @@ async fn what_the_loss_of_a_client_means_is_what_it_said() {
         assert_eq!(register.now().left, Some(left));
         assert_eq!((register.now().surfaces, register.now().in_view), (0, 0));
     }
+}
+
+#[tokio::test]
+async fn a_file_that_is_paged_through_is_read_once() {
+    let file: Vec<u8> = (0..BLOB_PART_MOST * 2 + 1).map(|at| at as u8).collect();
+    let paging = Paging::default();
+    let reads = std::cell::Cell::new(0);
+    let blob = BlobRef::new("sha256:file");
+    let mut offset = 0;
+    let mut paged = Vec::new();
+    loop {
+        let read = async {
+            reads.set(reads.get() + 1);
+            Ok(file.clone())
+        };
+        let part = paging.part(&blob, offset, read).await.expect("read");
+        paged.extend(STANDARD.decode(&part.data_b64).expect("base64"));
+        match part.next {
+            Some(next) => offset = next,
+            None => break,
+        }
+    }
+    assert_eq!(paged, file);
+    assert_eq!(reads.get(), 1);
+    assert!(
+        paging.lock().is_none(),
+        "nothing is held after the last part"
+    );
+}
+
+/// A first part is always read anew, and a later one only for the file that is held.
+#[tokio::test]
+async fn what_is_held_answers_only_for_the_rest_of_its_own_file() {
+    let paging = Paging::default();
+    let long = vec![1; BLOB_PART_MOST + 1];
+    let held = BlobRef::new("sha256:held");
+    let other = BlobRef::new("sha256:other");
+    paging
+        .part(&held, 0, async { Ok(long) })
+        .await
+        .expect("read");
+    for (blob, offset) in [(&held, 0), (&other, 1)] {
+        let gone = async { Err(Error::Other("gone".to_owned())) };
+        assert!(paging.part(blob, offset, gone).await.is_err());
+    }
+}
+
+fn served(shared: Arc<Shared>) -> Served {
+    let arriving = shared.register.arrives();
+    let mut served = Served::new(shared, Outbound::new(), arriving);
+    served.greeting = Greeting::Given;
+    served
+}
+
+/// A method without an arm would be refused at run time only.
+#[tokio::test]
+async fn every_call_of_the_protocol_is_answered() {
+    let shared = behind().shared.clone();
+    let about = |params: &str| RawValue::from_string(params.to_owned()).expect("JSON");
+    let rows = CALLS.iter().map(|(method, _)| (*method, about("{}")));
+    let agents = AGENT_CALLS
+        .iter()
+        .map(|method| (*method, about(r#"{"agent": "1"}"#)));
+    for (method, params) in rows.chain(agents) {
+        let mut served = served(Arc::clone(&shared));
+        if method == Hello::METHOD {
+            served.greeting = Greeting::Awaited;
+        }
+        let done = served.call(1, method, &params);
+        let refused = match done.map(|done| done.answer) {
+            Some(Err(error)) => error.code == UNKNOWN_METHOD || error.message.contains("not for"),
+            _ => false,
+        };
+        assert!(!refused, "{method} {params}");
+    }
+}
+
+/// A session that writes down when something is done to it, and does none of it.
+struct Noted {
+    id: &'static str,
+    asked: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl Noted {
+    fn note<T>(&self) -> Result<T> {
+        locked(&self.asked).push(self.id);
+        Err(Error::Invalid(
+            "it only writes down that it was asked".to_owned(),
+        ))
+    }
+}
+
+impl SessionRef for Noted {
+    fn id(&self) -> SessionId {
+        self.id.into()
+    }
+    fn depth(&self) -> u8 {
+        0
+    }
+}
+
+#[async_trait]
+impl SessionOps for Noted {
+    async fn spawn(&self, _: ChildSpec) -> Result<Spawned> {
+        self.note()
+    }
+    async fn record_take(&self, _: ForkTake) -> Result<()> {
+        self.note()
+    }
+}
+
+#[async_trait]
+impl SessionDriver for Noted {
+    async fn ask(&self, _: &str) -> Result<String> {
+        self.note()
+    }
+    async fn send(&self, _: Input) -> Result<TurnId> {
+        self.note()
+    }
+    async fn subscribe(&self, _: Option<u64>) -> Result<EventStream> {
+        Ok(stream::pending().boxed())
+    }
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        Err(Error::Invalid("there is none".to_owned()))
+    }
+    async fn interrupt(&self) -> Result<()> {
+        self.note()
+    }
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        self.note()
+    }
+    async fn set_model(&self, _: &str) -> Result<ModelInfo> {
+        self.note()
+    }
+    async fn set_budget(&self, _: Option<u64>) -> Result<()> {
+        self.note()
+    }
+    async fn take_queued(&self, _: &QueueId) -> Result<Input> {
+        self.note()
+    }
+    async fn drop_queued(&self, _: &QueueId) -> Result<()> {
+        self.note()
+    }
+    async fn send_unsent(&self, _: &QueueId) -> Result<TurnId> {
+        self.note()
+    }
+    async fn retry_turn(&self) -> Result<TurnId> {
+        self.note()
+    }
+    async fn reload(&self) -> Result<ReloadReport> {
+        self.note()
+    }
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        self.note()
+    }
+    async fn run_shell(&self, _: &str) -> Result<CallId> {
+        self.note()
+    }
+}
+
+/// What a session's plugins have for its surfaces, which is asked for before it is used.
+struct Offers(Arc<Mutex<Vec<&'static str>>>, &'static str);
+
+impl Offers {
+    fn note<T>(&self) -> Option<T> {
+        locked(&self.0).push(self.1);
+        None
+    }
+}
+
+impl SessionSurfaces for Offers {
+    fn auto_merge(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn AutoMerge>> {
+        self.note()
+    }
+    fn widgets(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn Widgets>> {
+        self.note()
+    }
+    fn jobs(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
+        self.note()
+    }
+}
+
+/// Moves a session to the one that this holds.
+struct Moves(Server);
+
+#[async_trait]
+impl Placing for Moves {
+    async fn place(&self, _: &Arc<dyn SessionHandle>, _: &placing::Asker) -> Result<placing::Goes> {
+        Ok(placing::Goes::To {
+            server: self.0.clone(),
+            note: "in a worktree".to_owned(),
+            warnings: Vec::new(),
+        })
+    }
+}
+
+/// Parameters that the call `method` can be read from.
+fn sample(method: &str) -> serde_json::Value {
+    use serde_json::json;
+    let settings = json!({
+        "conflicts": true, "ci": true, "comments": true, "resolve": true, "reply": true,
+        "merge": "ask",
+    });
+    match method {
+        "send" | "steer" => json!({"text": "go on"}),
+        "queue.take" | "queue.drop" | "queue.send" => json!({"queue_id": "queue_1"}),
+        "shell" => json!({"command": "ls"}),
+        "set" => json!({"model": "beta/other"}),
+        "budget.set" => json!({"cost": 1.0}),
+        "session.take" => json!({"kind": "untaken", "snapshot": "abc"}),
+        "servers.give" => json!({"servers": []}),
+        "slash.run" => json!({"name": "goal", "args": ""}),
+        "auto_merge.set" => json!({"number": 1, "settings": settings}),
+        "auto_merge.open" => json!({"draft": true}),
+        "auto_merge.continue" => json!({"number": 1}),
+        "auto_merge.merge" => json!({"number": 1, "head": "abc"}),
+        "jobs.stop" => json!({"id": "1"}),
+        "widget.press" => json!({"widget": "it", "id": "1"}),
+        _ => json!({}),
+    }
+}
+
+/// A new call that changes the session is to be marked so in its row, and is then held to
+/// reaching the session that is left.
+#[tokio::test]
+async fn whatever_changes_a_session_that_moved_is_done_to_the_other() {
+    // Whose way leads through a manager or through commands, of which there are none here.
+    let unseen = ["stop", "servers.give", "slash.run"];
+    for (method, _) in CALLS.iter().filter(|(_, facts)| facts.changes) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let server = |id| {
+            let session = Arc::new(Noted {
+                id,
+                asked: Arc::clone(&asked),
+            });
+            let sessions = Arc::new(FakeManager::new(crate::fold)) as Arc<dyn Sessions>;
+            let frontend =
+                FrontendHost::new(sessions).with_surfaces(Arc::new(Offers(Arc::clone(&asked), id)));
+            Server::new(session, frontend, "1.2.3")
+        };
+        let old = server("old").placed_by(Arc::new(Moves(server("new"))));
+        let settled = Arc::clone(&old.shared).settle().await.expect("it moves");
+        assert!(settled.moved.is_some());
+        // Making a server looks at what its plugins have.
+        locked(&asked).clear();
+
+        let mut served = served(old.shared);
+        let done = served.call(1, method, &as_raw(&sample(method)));
+        let done = match done {
+            Some(done) => done,
+            None => served.calls.next().await.expect("it is answered"),
+        };
+        if let Err(error) = &done.answer {
+            assert_ne!(error.code, INVALID_PARAMS, "{method}: {}", error.message);
+        }
+        let asked = locked(&asked).clone();
+        assert!(!asked.contains(&"old"), "{method}: {asked:?}");
+        if !unseen.contains(method) {
+            assert!(asked.contains(&"new"), "{method}");
+        }
+    }
+}
+
+/// A preview that leaves is none of those who would keep the session, so one terminal does.
+#[tokio::test]
+async fn a_preview_that_leaves_does_not_end_what_a_terminal_shows() {
+    let shared = behind().shared.clone();
+    let _shown = shared.register.shows_surface();
+    assert!(shared.end_unless_shared(false).await.expect("it is asked"));
+    let ends = shared.end_unless_shared(true).await;
+    assert!(!matches!(ends, Ok(true)), "nobody else was there");
+}
+
+#[test]
+fn an_error_is_told_without_what_is_held_back() {
+    let error = RpcError::failed(&Error::Other("the key abc is wrong".to_owned()));
+    let told = clean(error, |text| text.replace("abc", "[redacted]"));
+    assert_eq!(told.message, "the key [redacted] is wrong");
+    let data = told.data.expect("what an error has");
+    assert_eq!(data.message, "the key [redacted] is wrong");
 }

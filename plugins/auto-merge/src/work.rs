@@ -17,13 +17,13 @@ use servo_agent_sdk::{
 use crate::ask::Ask;
 use crate::brief::Brief;
 use crate::events::sort;
-use crate::git::{Compared, New, Store, format_of, is_exposed, over_ssh};
+use crate::git::{Compared, New, Store, format_of, over_ssh};
 use crate::pull::{self, Pull, Stands, short};
 use crate::settings::Merge;
 use crate::track::{
-    Answer, Cause, Fact, Fix, Followed, Merges, Running, State, Track, Yes, now_ms,
+    Answer, Cause, Fact, Fix, Followed, MergeStep, Merges, Running, State, Track, Yes, now_ms,
 };
-use crate::write::{Login, Merging, Refusal, Writer};
+use crate::write::{Merging, Refusal, Writer};
 
 /// How often GitHub is asked while something goes on there, while something is followed, and
 /// while the session is only shown.
@@ -42,6 +42,8 @@ const PATIENCE: Duration = Duration::from_secs(600);
 const MISSING: Duration = Duration::from_secs(600);
 /// How long after a push no check at all is taken for there being none.
 const NO_CHECKS: Duration = Duration::from_secs(60);
+/// How long to wait for what became of a merge that was asked for and got no answer.
+const UNANSWERED: Duration = Duration::from_secs(120);
 /// How long GitHub may still show the commit before a push.
 const STALE: Duration = Duration::from_secs(60);
 
@@ -172,16 +174,26 @@ impl Track {
     ///
     /// GitHub could not be asked, and may be again after that long.
     pub(crate) async fn look(self: &Arc<Self>) -> Result<(), Duration> {
-        let Ok((reader, _)) = self.able().await else {
-            return Err(SHOWN);
+        let reader = match self.able().await {
+            Ok((reader, _)) => reader,
+            Err(why) => {
+                if self.state().elsewhere {
+                    self.pause_all(&why);
+                }
+                return Err(SHOWN);
+            }
         };
+        let worked = self.ctx.session().map(|own| reader.worked_on(&*own));
         let (branches, numbers) = {
             let state = self.state();
             let default = state
                 .place
                 .as_ref()
                 .map(|place| place.default_branch.clone());
-            let mut branches = state.kept.branches.clone();
+            // Those that were checked out count as the last ones.
+            let mut branches = worked.unwrap_or_default();
+            branches.retain(|branch| !state.kept.branches.contains(branch));
+            branches.extend(state.kept.branches.iter().cloned());
             branches.retain(|branch| Some(branch) != default.as_ref());
             // What was merged or closed stays so, for all that is shown of it.
             let known = |number: &&u64| state.pulls.get(number).is_none_or(Pull::is_open);
@@ -201,13 +213,30 @@ impl Track {
             Ok(named) => pulls.extend(named),
             Err(problem) => return Err(self.unanswered(&problem)),
         }
-        let offers = self.update(|state| {
-            state.looked = Some(Instant::now());
+        let (offers, gone) = self.update(|state| {
+            let first = state.looked.replace(Instant::now()).is_none();
             state.problem = None;
             let default = place.default_branch.clone();
             let owner = place.owner.clone();
             state.place = Some(place);
             let mut fresh = Vec::new();
+            // Those that it doesn't have. One that is followed is asked for again, once the
+            // owner has said so.
+            let there: BTreeSet<u64> = pulls.iter().map(|pull| pull.number).collect();
+            let mut gone: Vec<u64> = numbers;
+            // One that was just opened can still be unknown there.
+            gone.retain(|number| {
+                !there.contains(number)
+                    && (first
+                        || state.pulls.contains_key(number)
+                        || state.kept.followed.contains_key(number))
+            });
+            for number in &gone {
+                state.pulls.remove(number);
+                if !state.kept.followed.contains_key(number) {
+                    state.kept.numbers.remove(number);
+                }
+            }
             for pull in pulls {
                 let own = pull.branch != default && !pull.forked;
                 if !own {
@@ -237,8 +266,11 @@ impl Track {
             }
             state.kept.looked = true;
             fresh.retain(|number| !state.kept.followed.contains_key(number));
-            fresh
+            (fresh, gone)
         });
+        for number in gone {
+            self.pause(number, "GitHub no longer has it");
+        }
         // Until the owner has chosen what it does, it is not theirs yet.
         if self.hub.config().defaults.is_some() {
             for number in offers {
@@ -273,6 +305,14 @@ impl Track {
         Ok(pulls)
     }
 
+    /// Pause everything that is followed.
+    fn pause_all(&self, why: &str) {
+        let numbers: Vec<u64> = self.state().kept.followed.keys().copied().collect();
+        for number in numbers {
+            self.pause(number, why);
+        }
+    }
+
     fn unanswered(self: &Arc<Self>, problem: &GitHubProblem) -> Duration {
         let says = problem.to_string();
         let late = self.update(|state| {
@@ -284,17 +324,10 @@ impl Track {
                 }
                 none => none.insert((Instant::now(), says.clone())).0,
             };
-            if since.elapsed() < PATIENCE {
-                return Vec::new();
-            }
-            let followed = state.kept.followed.values();
-            followed
-                .filter(|one| one.paused.is_none())
-                .map(|one| one.number)
-                .collect()
+            since.elapsed() >= PATIENCE
         });
-        for number in late {
-            self.pause(number, &format!("GitHub can't be asked: {says}"));
+        if late {
+            self.pause_all(&format!("GitHub can't be asked: {says}"));
         }
         match problem {
             GitHubProblem::RateLimit => LIMITED,
@@ -351,7 +384,7 @@ impl Track {
         }
         let (followed, _) = self.both(number).ok_or(Wait::Later)?;
         if let Some(merges) = &followed.merges {
-            let soon = self.watch_merge(way, &pull, merges.clone()).await?;
+            let soon = self.watch_merge(&pull, merges.clone()).await?;
             return Ok(soon.then_some(SOON));
         }
         let here = self.unpushed(way, &pull).await?;
@@ -382,7 +415,7 @@ impl Track {
         }
         let left = here.map_or(0, |(new, _)| new.commits.len());
         self.state().left_here.insert(number, left);
-        let soon = self.toward_merge(way, pull, &theirs).await?;
+        let soon = self.toward_merge(way, pull).await?;
         Ok(soon.then_some(SOON))
     }
 
@@ -393,9 +426,8 @@ impl Track {
         let Some(wakes) = self.state().unpushed.get(&number).copied() else {
             return Ok(None);
         };
-        let store = self.store(way).await?;
-        let branches = [pull.branch.as_str(), pull.base.as_str()];
-        store.fetch(&branches).await.map_err(push_failed)?;
+        // The project has GitHub's commits then, so that only what is new crosses over.
+        let (store, _) = self.hand_in(way, pull).await?;
         let onto = store.tip(&pull.branch).await.map_err(push_failed)?;
         let compared = store.compare(&self.ctx, &pull.branch, Some(&onto), &pull.base);
         match compared.await.map_err(push_failed)? {
@@ -510,7 +542,7 @@ impl Track {
             }
         });
         for (name, job) in &followed.to_rerun {
-            let asked = match self.writer(&way.repository).await {
+            let asked = match self.writer().await {
                 Ok(writer) => writer.rerun(*job).await.map_err(|refusal| refusal.says),
                 Err(why) => Err(why),
             };
@@ -547,14 +579,12 @@ impl Track {
             // Whoever signed in or out since then goes another way.
             Some(store) if store.is_for(login.is_some()) => store,
             _ => {
-                let git = self.hub.programs.git();
-                let git = git.ok_or_else(|| Wait::Pause("git was not found".to_owned()))?;
                 let home = self
                     .home()
                     .map_err(|error| Wait::Pause(error.to_string()))?;
                 let ssh = login.is_none() && over_ssh(&self.ctx, &home, &way.repository).await;
                 let format = format_of(&self.ctx, &home).await.map_err(push_failed)?;
-                let store = Store::open(git, &home, &way.repository, format, ssh).await;
+                let store = Store::open(&home, &way.repository, format, ssh).await;
                 let store = store.map_err(push_failed)?.with_login(login.clone());
                 self.state().store = Some(store.clone());
                 store
@@ -581,28 +611,15 @@ impl Track {
 
     /// Whether there is a login to answer and merge with.
     pub(crate) async fn can_write(&self) -> bool {
-        self.hub.programs.gh().is_some() || matches!(self.login().await, Ok(Some(_)))
+        self.writer().await.is_ok()
     }
 
-    /// What changes GitHub: Servo's own sign-in where it reaches the repository, and else a
-    /// `gh` that nobody else can change.
-    pub(crate) async fn writer(&self, repository: &GitHubRepository) -> Result<Writer, String> {
-        let repository = repository.clone();
-        if let Some(servo) = self.login().await? {
-            let login = Login::Servo(servo);
-            return Ok(Writer { login, repository });
-        }
-        let program = self.hub.programs.gh().ok_or("gh is not installed")?;
-        if is_exposed(&program, self.posture().as_ref()) {
-            return Err(format!(
-                "{} can be written by the session's commands, so Servo doesn't use your login \
-                 with it",
-                program.display()
-            ));
-        }
-        let folder = self.home().map_err(|error| error.to_string())?;
-        let login = Login::Gh { program, folder };
-        Ok(Writer { login, repository })
+    /// What changes GitHub: Servo's own sign-in where it reaches the repository, and else `gh`.
+    pub(crate) async fn writer(&self) -> Result<Writer, String> {
+        let reader = self.hub.reader();
+        let reader = reader.ok_or("Auto-Merge needs the github plugin, which is off")?;
+        let writer = reader.owners_writer().await;
+        writer.map(Writer).map_err(|problem| problem.to_string())
     }
 
     /// What the owner has to look at before these commits leave.
@@ -873,12 +890,7 @@ impl Track {
     }
 
     /// Nothing is left to fix. See whether it can be merged, and who does.
-    async fn toward_merge(
-        self: &Arc<Self>,
-        way: &Way,
-        pull: Pull,
-        theirs: &[Cause],
-    ) -> Result<bool, Wait> {
+    async fn toward_merge(self: &Arc<Self>, way: &Way, pull: Pull) -> Result<bool, Wait> {
         let number = pull.number;
         let (followed, _) = self.both(number).ok_or(Wait::Later)?;
         if pull.state == GithubState::Draft {
@@ -899,26 +911,23 @@ impl Track {
         if !pull.is_ready() {
             return Ok(false);
         }
-        let talk = self.state().talks.get(&number).cloned().unwrap_or_default();
-        let left = self.state().left_here.get(&number).copied();
-        let more = More {
-            below: &talk.below,
-            missing: &missing,
-            left: left.unwrap_or_default(),
-            theirs,
-        };
-        let warning = unusual(&followed, &pull, &more);
+        let unusual = self.unusual(&followed, &pull);
+        let warning = in_a_line(&unusual);
         // Without a way to do it, it is the owner's.
-        let writer = self.writer(&way.repository).await;
+        let writer = self.writer().await;
         let merge = match &writer {
             Ok(_) => followed.settings.merge,
             Err(_) => Merge::None,
         };
-        if let Some(yes) = &followed.yes
-            && yes.head == pull.head
-            && yes.base == pull.base
-        {
-            return self.merge(way, &pull, yes.clone()).await;
+        if let Some(yes) = &followed.yes {
+            if yes.holds(&pull, followed.settings.merge, &unusual) {
+                return self.merge(way, &pull, yes.clone()).await;
+            }
+            self.update(|state| {
+                if let Some(one) = state.kept.followed.get_mut(&number) {
+                    one.yes = None;
+                }
+            });
         }
         if followed.refused.as_ref() == Some(&pull.head) {
             return Ok(false);
@@ -939,15 +948,61 @@ impl Track {
                 Ok(false)
             }
             Merge::Auto if warning.is_none() => {
-                let yes = Yes {
-                    head: pull.head.clone(),
-                    base: pull.base.clone(),
-                    asked_ms: None,
-                };
+                let yes = self.yes(&pull, None).ok_or(Wait::Later)?;
                 self.merge(way, &pull, yes).await
             }
             _ => self.ask_to_merge(way, &pull, warning).await,
         }
+    }
+
+    /// The owner's yes to merging `pull` as it is now, written down. `asked_ms` is when they
+    /// were asked.
+    pub(crate) fn yes(&self, pull: &Pull, asked_ms: Option<u64>) -> Option<Yes> {
+        let number = pull.number;
+        if asked_ms.is_some() {
+            self.update(|state| {
+                if let Some(one) = state.kept.followed.get_mut(&number) {
+                    // They have looked. What comes after this is new to them.
+                    one.settled.clear();
+                    one.others.clear();
+                    one.doubts.clear();
+                    one.refused = None;
+                }
+            });
+        }
+        let (followed, _) = self.both(number)?;
+        let yes = Yes {
+            head: pull.head.clone(),
+            base: pull.base.clone(),
+            asked_ms,
+            mode: followed.settings.merge,
+            about: self.unusual(&followed, pull).into_iter().collect(),
+        };
+        self.update(|state| {
+            let one = state.kept.followed.get_mut(&number)?;
+            one.yes = Some(yes.clone());
+            Some(yes)
+        })
+    }
+
+    /// What is not as usual about merging `pull` now.
+    fn unusual(&self, followed: &Followed, pull: &Pull) -> Vec<String> {
+        let missing = self.missing(pull);
+        let state = self.state();
+        let number = &pull.number;
+        let talk = state.talks.get(number);
+        let open = state.open.get(number).cloned().unwrap_or_default();
+        let (_, theirs) = sort(followed, &pull.head, open);
+        unusual(
+            followed,
+            pull,
+            &More {
+                below: talk.map_or(&[], |talk| &talk.below),
+                missing: &missing,
+                left: state.left_here.get(number).copied().unwrap_or_default(),
+                theirs: &theirs,
+            },
+        )
     }
 
     /// The checks that the commit before had and this one lacks.
@@ -1029,11 +1084,7 @@ impl Track {
         match answer {
             None => Ok(false),
             Some(Answer::Chose(0)) => {
-                let yes = Yes {
-                    head: pull.head.clone(),
-                    base: pull.base.clone(),
-                    asked_ms: Some(now_ms()),
-                };
+                let yes = self.yes(pull, Some(now_ms())).ok_or(Wait::Later)?;
                 self.merge(way, pull, yes).await
             }
             Some(Answer::Chose(2)) => {
@@ -1055,17 +1106,6 @@ impl Track {
     /// Have GitHub merge what `yes` is for, if it is still that.
     async fn merge(self: &Arc<Self>, way: &Way, seen: &Pull, yes: Yes) -> Result<bool, Wait> {
         let number = seen.number;
-        self.update(|state| {
-            if let Some(one) = state.kept.followed.get_mut(&number) {
-                one.yes = Some(yes.clone());
-                if yes.asked_ms.is_some() {
-                    // They have looked.
-                    one.settled.clear();
-                    one.others.clear();
-                    one.doubts.clear();
-                }
-            }
-        });
         // Nothing but this says where it goes, and GitHub does not check it.
         let (place, pulls) = pull::read(&*way.reader, &[], &[number]).await?;
         let now = pulls.into_iter().next().ok_or(Wait::Later)?;
@@ -1074,11 +1114,11 @@ impl Track {
         if !same {
             return Ok(true);
         }
-        let writer = self.writer(&way.repository).await.map_err(Wait::Pause)?;
+        let writer = self.writer().await.map_err(Wait::Pause)?;
         let merges = Merges {
             yes,
             method: place.method.clone(),
-            name: None,
+            step: MergeStep::sent(),
         };
         // Written down first, for a start after this one that never heard of the answer.
         self.update(|state| {
@@ -1097,26 +1137,24 @@ impl Track {
         asked: Result<Merging, Refusal>,
     ) -> Result<bool, Wait> {
         let number = pull.number;
-        let set = |merges: Option<Merges>| {
+        let set = |step: MergeStep| {
+            let merges = Merges {
+                step,
+                ..merges.clone()
+            };
             self.update(|state| {
                 if let Some(one) = state.kept.followed.get_mut(&number) {
-                    one.merges = merges;
+                    one.merges = Some(merges);
                 }
             });
         };
         match asked {
             Ok(Merging::Pending(name)) => {
-                set(Some(Merges {
-                    name: Some(name),
-                    ..merges
-                }));
+                set(MergeStep::Pending { name });
                 Ok(true)
             }
             Ok(Merging::Queued) => {
-                set(Some(Merges {
-                    name: None,
-                    ..merges
-                }));
+                set(MergeStep::Queued);
                 self.note(&format!("#{number} waits in the merge queue"));
                 Ok(false)
             }
@@ -1127,14 +1165,21 @@ impl Track {
                     ..pull.clone()
                 };
                 self.update(|state| state.pulls.insert(number, merged.clone()));
-                set(Some(merges));
                 if let Some((followed, _)) = self.both(number) {
                     self.finished(&followed, &merged);
                 }
                 Ok(false)
             }
             // Nobody knows whether it began, so what the pull request is like decides.
-            Err(refusal) if refusal.status.is_none() => Ok(true),
+            Err(refusal) if refusal.status.is_none() => {
+                if let MergeStep::Sent { since_ms, .. } = merges.step {
+                    set(MergeStep::Sent {
+                        since_ms,
+                        why: refusal.says,
+                    });
+                }
+                Ok(true)
+            }
             Ok(Merging::Refused(why)) => self.refused(pull, &merges, &why),
             Err(refusal) => self.refused(pull, &merges, &refusal.says),
         }
@@ -1165,17 +1210,27 @@ impl Track {
     }
 
     /// See what became of a merge that GitHub was asked for.
-    async fn watch_merge(&self, way: &Way, pull: &Pull, merges: Merges) -> Result<bool, Wait> {
-        if let Some(name) = &merges.name {
-            let writer = self.writer(&way.repository).await.map_err(Wait::Pause)?;
-            let asked = writer.merged(pull.number, name).await;
-            return self.merging(pull, merges.clone(), asked);
+    async fn watch_merge(&self, pull: &Pull, merges: Merges) -> Result<bool, Wait> {
+        match &merges.step {
+            MergeStep::Pending { name } => {
+                let writer = self.writer().await.map_err(Wait::Pause)?;
+                let asked = writer.merged(pull.number, name).await;
+                self.merging(pull, merges.clone(), asked)
+            }
+            MergeStep::Queued if pull.queued => Ok(false),
+            MergeStep::Queued => self.refused(pull, &merges, "it left the merge queue"),
+            // The request arrived.
+            MergeStep::Sent { .. } if pull.queued => {
+                self.merging(pull, merges.clone(), Ok(Merging::Queued))
+            }
+            MergeStep::Sent { since_ms, why } => {
+                let waited = Duration::from_millis(now_ms().saturating_sub(*since_ms));
+                match waited < UNANSWERED {
+                    true => Ok(false),
+                    false => self.refused(pull, &merges, why),
+                }
+            }
         }
-        if pull.queued {
-            return Ok(false);
-        }
-        // It left the queue, or the request never arrived.
-        self.refused(pull, &merges, "it left the merge queue")
     }
 
     /// It is merged or closed, so nothing is left to do for it.
@@ -1259,11 +1314,8 @@ impl Track {
             "Auto-Merge is off for #{number}. Commits already pushed stay"
         ));
         if let Some(pull) = queued {
-            let late = match self.able().await {
-                Ok((_, repository)) => match self.writer(&repository).await {
-                    Ok(writer) => writer.leave_queue(&pull.id).await.is_err(),
-                    Err(_) => true,
-                },
+            let late = match self.writer().await {
+                Ok(writer) => writer.leave_queue(&pull.id).await.is_err(),
                 Err(_) => true,
             };
             if late {
@@ -1283,6 +1335,7 @@ impl Track {
                 return None;
             }
             one.paused = Some(why.clone());
+            one.yes = None;
             Some(())
         });
         if paused.is_none() {
@@ -1425,8 +1478,8 @@ struct More<'a> {
     theirs: &'a [Cause],
 }
 
-/// What is not as usual about merging it, in one line.
-fn unusual(followed: &Followed, pull: &Pull, more: &More<'_>) -> Option<String> {
+/// What is not as usual about merging it, each in words.
+fn unusual(followed: &Followed, pull: &Pull, more: &More<'_>) -> Vec<String> {
     let More {
         below,
         missing,
@@ -1466,15 +1519,16 @@ fn unusual(followed: &Followed, pull: &Pull, more: &More<'_>) -> Option<String> 
     if !followed.others.is_empty() {
         says.push(format!("Commits by {}", names(&followed.others, "")));
     }
-    if !followed.doubts.is_empty() {
-        let doubts: Vec<&str> = followed.doubts.iter().map(String::as_str).collect();
-        says.push(doubts.join(". "));
-    }
+    says.extend(followed.doubts.iter().cloned());
     if pull.checks.is_empty() {
         says.push("It has no checks".to_owned());
     } else if !missing.is_empty() {
         says.push(format!("No longer checked: {}", missing.join(", ")));
     }
+    says
+}
+
+fn in_a_line(says: &[String]) -> Option<String> {
     (!says.is_empty()).then(|| pull::line(&says.join(". "), 200))
 }
 

@@ -166,11 +166,6 @@ pub enum Withdrawal {
 impl Withdrawal {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Taken => "taken",
-            Self::Dropped => "dropped",
-            Self::Refused => "refused",
-            Self::Interrupted => "interrupted",
-        }
+        crate::protocol::wire_name(&self)
     }
 }

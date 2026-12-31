@@ -8,9 +8,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{joined, open_unlinked, read_unlinked};
 
 use super::agent::Repo;
@@ -26,6 +27,8 @@ const MOST: Room = Room {
 };
 /// Where a worktree keeps what each copy was like, in its git directory.
 const RECORD: &str = "servo-included.json";
+/// The largest record, which is one of [`MOST`] files with long names.
+const MOST_RECORD_BYTES: u64 = 32 * 1024 * 1024;
 /// How many copies a text names.
 const NAMED: usize = 10;
 
@@ -111,10 +114,14 @@ fn copy_within(
     let (mut bytes, mut failed) = (0, Vec::new());
     for name in ignored_and_named(main)? {
         let file = Path::new(std::ffi::OsStr::from_bytes(&name));
-        let shown = file.to_string_lossy().into_owned();
         if closed(&main.join(file)) || !is_plain(&main.join(file)) {
             continue;
         }
+        let Some(shown) = file.to_str().map(str::to_owned) else {
+            // The record could not say which file it is.
+            failed.push(format!("{}: its name is not UTF-8", file.display()));
+            continue;
+        };
         let copied = open_unlinked(main, file)
             .and_then(|from| Ok((from.metadata()?.len(), from)))
             .and_then(|(size, from)| {
@@ -267,7 +274,8 @@ fn look(file: &Path) -> io::Result<Look> {
 }
 
 /// Take back the copies that git would not ignore in the worktree, whose ignore files can be
-/// others: the next commit there would have them. Then write down what the rest are like.
+/// others: the next commit there would have them. Then write down what the rest are like. When
+/// that fails they all go, because nothing would tell later whether the owner changed one.
 fn settle(
     to: &Path,
     included: &mut Included,
@@ -281,8 +289,24 @@ fn settle(
     let is_seen = |file: &str| names.as_ref().is_none_or(|names| names.contains(file));
     let (back, files): (Vec<String>, Vec<String>) =
         included.files.drain(..).partition(|file| is_seen(file));
+    take_back(to, &back);
+    seen?;
     for file in &back {
         looks.remove(file);
+    }
+    if let Err(error) = write_down(to, looks) {
+        take_back(to, &files);
+        return Err(Refusal::new(format!(
+            "what they were like could not be written down: {error}"
+        )));
+    }
+    included.files = files;
+    Ok(())
+}
+
+/// Remove the copies `files`, and the folders that then have nothing in them.
+fn take_back(to: &Path, files: &[String]) {
+    for file in files {
         let _ = fs::remove_file(to.join(file));
         for folder in Path::new(file).ancestors().skip(1) {
             // One that holds something else stays.
@@ -291,27 +315,53 @@ fn settle(
             }
         }
     }
-    included.files = files;
-    seen?;
-    let checkout = Checkout::detect(to).filter(|checkout| checkout.root == to);
-    let record = checkout.map(|checkout| checkout.git_dir.join(RECORD));
-    if let (Some(record), Ok(text)) = (record, serde_json::to_vec(looks)) {
-        // Without it a copy counts as the owner's own file, and the worktree stays.
-        let _ = fs::write(record, text);
-    }
-    Ok(())
 }
 
-/// The copies in the worktree at `path` that are as they were made.
-pub(super) fn unchanged(path: &Path) -> HashSet<String> {
+/// Where the record of the worktree at `path` is.
+fn record_of(path: &Path) -> io::Result<PathBuf> {
     let checkout = Checkout::detect(path).filter(|checkout| checkout.root == path);
-    let text = checkout.and_then(|it| fs::read(it.git_dir.join(RECORD)).ok());
-    let looks = text.and_then(|text| serde_json::from_slice(&text).ok());
+    let checkout = checkout.ok_or_else(|| io::Error::other("git does not know the worktree"))?;
+    Ok(checkout.git_dir.join(RECORD))
+}
+
+fn write_down(to: &Path, looks: &BTreeMap<String, Look>) -> io::Result<()> {
+    let text = serde_json::to_vec(looks)?;
+    if text.len() as u64 > MOST_RECORD_BYTES {
+        return Err(io::Error::other("their names are too long"));
+    }
+    files::replace(&record_of(to)?, &text)
+}
+
+/// The copies in the worktree at `path` that are as they were made, or `None` when one is not
+/// or that cannot be told. One that is gone is neither.
+///
+/// Every copy is looked at, because git names only the folder of those in an ignored one.
+pub(super) fn unchanged(path: &Path) -> Option<HashSet<String>> {
+    // Like git's own files there, it is read with a limit and not through a link.
+    let looks = files::read_json(&record_of(path).ok()?, MOST_RECORD_BYTES).ok()?;
     let looks: BTreeMap<String, Look> = looks.unwrap_or_default();
-    let same = looks
-        .into_iter()
-        .filter(|(file, was)| look(&path.join(file)).is_ok_and(|is| is == *was));
-    same.map(|(file, _)| file).collect()
+    let mut same = HashSet::new();
+    for (file, was) in looks {
+        let is_inside = Path::new(&file)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+        if !is_inside {
+            return None;
+        }
+        match look(&path.join(&file)) {
+            Ok(is) if is == was => {
+                same.insert(file);
+            }
+            Err(error) if is_gone(&error) => {}
+            _ => return None,
+        }
+    }
+    Some(same)
+}
+
+fn is_gone(error: &io::Error) -> bool {
+    use io::ErrorKind::{NotADirectory, NotFound};
+    matches!(error.kind(), NotFound | NotADirectory)
 }
 
 #[cfg(test)]

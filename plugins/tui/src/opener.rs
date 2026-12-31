@@ -3,7 +3,10 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use crate::clipboard::{Surroundings, on_path};
+use servo_agent_sdk::helpers::program::Missing;
+use tokio::process::Command;
+
+use crate::clipboard::{Surroundings, command, on_path};
 
 /// How long a program that fails is given to do so. One that is still there after that is
 /// the browser, or waits for it.
@@ -17,7 +20,8 @@ const FAILS_WITHIN: Duration = Duration::from_secs(2);
 #[cfg_attr(test, allow(dead_code))]
 pub async fn open(url: &str) -> Result<(), String> {
     let program = program(url, &Surroundings::read(&on_path))?;
-    start(program, url).await
+    let failed = |missing: Missing| format!("The browser couldn't be opened: {missing}");
+    start(program, command(program).map_err(failed)?, url).await
 }
 
 /// What opens `url` from here.
@@ -37,9 +41,9 @@ fn program(url: &str, here: &Surroundings<'_>) -> Result<&'static str, String> {
     }
 }
 
-async fn start(program: &str, url: &str) -> Result<(), String> {
+async fn start(program: &str, mut command: Command, url: &str) -> Result<(), String> {
     let failed = |why: String| format!("The browser couldn't be opened: {why}");
-    let mut child = tokio::process::Command::new(program)
+    let mut child = command
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -100,9 +104,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_program_that_fails_says_so() {
-        assert_eq!(start("true", "https://a.dev").await, Ok(()));
-        let why = start("false", "https://a.dev").await.expect_err("it fails");
+        let start = |program| start(program, Command::new(program), "https://a.dev");
+        assert_eq!(start("true").await, Ok(()));
+        let why = start("false").await.expect_err("it fails");
         assert!(why.starts_with("The browser couldn't be opened"), "{why}");
-        assert!(start("/no/such/program", "https://a.dev").await.is_err());
+        assert!(start("/no/such/program").await.is_err());
     }
 }

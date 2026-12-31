@@ -155,20 +155,24 @@ impl Repo {
             objects: Vec::new(),
         };
         // A hook can be named in the configuration too, where `core.hooksPath` does
-        // not reach it. git fails when there is none.
-        let named = repo
-            .git(&[
-                "config",
-                "-z",
-                "--name-only",
-                "--get-regexp",
-                r"^hook\..*\.command$",
-            ])
-            .unwrap_or_default();
-        for hook in named
+        // not reach it. git fails when nothing matches, so this asks for one that
+        // always does too.
+        let named = repo.git(&[
+            "-c",
+            "servo.asked=true",
+            "config",
+            "-z",
+            "--name-only",
+            "--get-regexp",
+            r"^(hook\..*\..*|servo\.asked)$",
+        ])?;
+        let hooks: BTreeSet<&str> = named
             .split('\0')
-            .filter_map(|key| key.strip_suffix(".command"))
-        {
+            .filter_map(|key| key.rsplit_once('.'))
+            .map(|(hook, _)| hook)
+            .filter(|hook| hook.starts_with("hook."))
+            .collect();
+        for hook in hooks {
             if hook.contains('=') {
                 return Err(Refusal::hinted(
                     format!("the git hook {hook} cannot be turned off for an agent"),
@@ -262,6 +266,7 @@ impl Repo {
     /// The command line of the same command, for a [`Sandbox`].
     pub(super) fn line(&self, args: &[&str]) -> String {
         let dir = self.dir.to_string_lossy();
+        let program = program(&self.dir);
         let objects: Vec<String> = match self.objects.as_slice() {
             [] => Vec::new(),
             objects => std::iter::once("env".to_owned())
@@ -275,7 +280,7 @@ impl Repo {
         objects
             .iter()
             .map(String::as_str)
-            .chain([program(), "-C", &dir])
+            .chain([program.as_str(), "-C", &dir])
             .chain(self.settings.iter().map(String::as_str))
             .chain(args.iter().copied())
             .map(quoted)
@@ -1547,7 +1552,8 @@ impl<'a> Tree<'a> {
     /// whether it went. What the fork started from stays. `files` can read the worktree.
     ///
     /// It stays when anything in it is not what it started as, or is a file git ignores that
-    /// is not in a folder ignored as a whole, since the owner may have put it there.
+    /// is not in a folder ignored as a whole, since the owner may have put it there. So it does
+    /// for a changed copy of an ignored file, wherever that is.
     ///
     /// # Errors
     ///
@@ -1806,10 +1812,13 @@ fn uncommitted(
     Ok((changed, nested))
 }
 
-/// Whether the worktree at `path` has an ignored file in it that is not in a folder
-/// ignored as a whole, and that is no [copy](super::include) as it was made. git lists such
-/// a folder by its name, with a slash.
+/// Whether the worktree at `path` has an ignored file in it that would be missed: one that is
+/// not in a folder ignored as a whole, or a [copy](super::include) that is not as it was made,
+/// wherever it is. git lists such a folder by its name, with a slash.
 fn has_ignored_file(path: &Path) -> Result<bool, Refusal> {
+    let Some(copies) = unchanged(path) else {
+        return Ok(true);
+    };
     let listed = Repo::at(path)?.git(&[
         "ls-files",
         "--others",
@@ -1820,12 +1829,7 @@ fn has_ignored_file(path: &Path) -> Result<bool, Refusal> {
     ])?;
     let mut files = listed
         .split_terminator('\0')
-        .filter(|entry| !entry.ends_with('/'))
-        .peekable();
-    if files.peek().is_none() {
-        return Ok(false);
-    }
-    let copies = unchanged(path);
+        .filter(|entry| !entry.ends_with('/'));
     Ok(files.any(|file| !copies.contains(file)))
 }
 

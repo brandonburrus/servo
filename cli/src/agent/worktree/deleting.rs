@@ -18,7 +18,7 @@ use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::bare_hooks::{Removal, Said};
 use crate::deleting::Gone;
-use crate::manager;
+use crate::sessions::{self, working::Working};
 
 /// What is found outside the store of a session that may be deleted.
 #[derive(Default)]
@@ -51,11 +51,11 @@ struct Kept {
     work: bool,
 }
 
-/// Look for what `contents` left outside the store, whose other sessions work in the
-/// folders `others`. It changes nothing.
+/// Look for what `contents` left outside the store, and `others` are the other
+/// sessions. It changes nothing.
 pub(crate) fn look(
     contents: &Contents,
-    others: &[PathBuf],
+    others: &Working,
     home: Option<&Path>,
     overrides: &Given,
     hooks: Hooks,
@@ -171,7 +171,7 @@ pub(crate) fn remove(
     said: &mut Gone,
 ) {
     let Gone { left, kept, faults } = said;
-    let home = app::user_home(&std::env::vars().collect());
+    let home = app::own_home();
     let refs = Refs {
         overrides,
         grounds: RefCell::default(),
@@ -192,7 +192,7 @@ pub(crate) fn remove(
         };
         let others = match &others {
             Some(others) => others,
-            None => others.insert(folders(store, &going.sessions)),
+            None => others.insert(Working::read(store, &going.sessions)),
         };
         let others = match others {
             Ok(others) => others,
@@ -236,7 +236,10 @@ pub(crate) fn remove(
         if keeps(&checkout, others, overrides, hooks).is_some() {
             return false;
         }
-        let holder = |path: &Path| manager::holder_of(store, &[], path);
+        let holder = |path: &Path| match Working::read(store, &going.sessions) {
+            Ok(others) => others.sure_holder(store, path),
+            Err(error) => Err(sessions::fail(error)),
+        };
         let failed = ground.worktrees.remove(&gone.path, false, holder).err();
         left.extend(failed.as_ref().map(|why| named(why)));
         failed.is_some()
@@ -255,16 +258,8 @@ pub(crate) fn remove(
     });
 }
 
-/// The folders that the sessions other than `going` work in.
-pub(crate) fn folders(store: &SessionStore, going: &[SessionId]) -> Result<Vec<PathBuf>, String> {
-    let listed = store.list(None).map_err(|error| error.to_string())?;
-    let all = listed.entries.into_iter().chain(listed.unsaved);
-    let others = all.filter(|meta| !going.contains(&meta.id));
-    Ok(others.map(|meta| PathBuf::from(meta.cwd)).collect())
-}
-
 /// Why the linked worktree `checkout` is not removed.
-fn keeps(checkout: &Checkout, others: &[PathBuf], overrides: &Given, hooks: Hooks) -> Option<Kept> {
+fn keeps(checkout: &Checkout, others: &Working, overrides: &Given, hooks: Hooks) -> Option<Kept> {
     let main = main_of(checkout);
     let kept = |why: String, work| Some(Kept { why, work });
     let idle = |why: &str| kept(why.to_owned(), false);
@@ -281,10 +276,7 @@ fn keeps(checkout: &Checkout, others: &[PathBuf], overrides: &Given, hooks: Hook
     if !made || !ground.worktrees.manages(&checkout.root) {
         return foreign();
     }
-    if others.iter().any(|folder| {
-        let folder = folder.canonicalize().unwrap_or_else(|_| folder.clone());
-        folder.starts_with(&checkout.root)
-    }) {
+    if others.may_be_in(&checkout.root) {
         return idle("which another session works in");
     }
     match agent::holds(&checkout.root) {

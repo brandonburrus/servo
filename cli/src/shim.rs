@@ -11,7 +11,7 @@
 //!
 //! Protocol: `spec/tech/protocols.md#dispatcher-protocol`.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixStream;
@@ -223,10 +223,27 @@ impl Client {
         )
     }
 
+    fn connect(&self) -> Result<UnixStream, ShimError> {
+        UnixStream::connect(&self.socket).map_err(|error| self.unreachable(&error))
+    }
+
     /// Ask the session to run `name`, streaming its output to this process's own.
     ///
     /// Returns the exit code the command earned, or why it never produced one.
     pub(crate) fn call(&self, name: &str, argv: &[String]) -> Result<i32, ShimError> {
+        // A terminal is not read: the command would be handed nothing either way, and
+        // waiting for an end-of-file that a person has no reason to type would hang a
+        // command that asked for none.
+        let stdin = io::stdin();
+        self.call_reading((!stdin.is_terminal()).then(|| stdin.lock()), name, argv)
+    }
+
+    fn call_reading(
+        &self,
+        stdin: Option<impl io::Read>,
+        name: &str,
+        argv: &[String],
+    ) -> Result<i32, ShimError> {
         let mut params = InvokeParams::new(&self.token, name);
         params.argv = argv.to_vec();
         // The session runs the command in the shim's directory rather than its
@@ -256,13 +273,15 @@ impl Client {
         // session is contacted, so a broken socket does not hide the refusal.
         build_request_line(&params)?;
 
-        let mut socket =
-            UnixStream::connect(&self.socket).map_err(|error| self.unreachable(&error))?;
-        // Read stdin only once the session is reachable, so a dead session fails
-        // immediately instead of waiting on a pipe that may never close.
-        let stdin = read_stdin()?;
-        params.stdin_b64 = stdin.map(|bytes| BASE64.encode(bytes));
+        // A session that is gone says so at once, before a wait on a pipe that may never
+        // close. The session gives a connection little time to send its request, and what
+        // writes the pipe can take as long as it likes, so that one is opened after it.
+        if let Some(stdin) = stdin {
+            drop(self.connect()?);
+            params.stdin_b64 = read_stdin(stdin)?.map(|bytes| BASE64.encode(bytes));
+        }
         let line = build_request_line(&params)?;
+        let mut socket = self.connect()?;
 
         socket
             .write_all(line.as_bytes())
@@ -373,33 +392,9 @@ impl Client {
 /// allowlist grants, so sending everything here lets an allowlisted command
 /// see the caller's value without trusting the shim to decide what is visible.
 fn session_env() -> std::collections::BTreeMap<String, String> {
-    from_env(std::env::vars_os())
+    crate::app::process_env()
 }
 
-/// The entries of `vars` the host may pass to an invoked command.
-///
-/// The whole environment is forwarded; the session filters it against the
-/// command's allowlist and the `SERVO_*` names, so a caller cannot see a value
-/// the command is not granted. Decoded lossily rather than with
-/// `std::env::vars`, which panics on a value that is not UTF-8: the environment
-/// here is the user's shell's, and a name or value is no more UTF-8 than any
-/// other.
-fn from_env(
-    vars: impl IntoIterator<Item = (OsString, OsString)>,
-) -> std::collections::BTreeMap<String, String> {
-    vars.into_iter()
-        .filter_map(|(key, value)| {
-            let key = key.into_string().ok()?;
-            Some((key, value.to_string_lossy().into_owned()))
-        })
-        .collect()
-}
-
-/// This process's standard input, when there is something to read.
-///
-/// A terminal is not read: the command would be handed nothing either way, and
-/// waiting for an end-of-file that a person has no reason to type would hang a
-/// command that asked for none.
 /// Serializes the invocation into the single newline-terminated request line,
 /// refusing one the session would not read.
 fn build_request_line(params: &InvokeParams) -> Result<String, ShimError> {
@@ -423,14 +418,10 @@ fn build_request_line(params: &InvokeParams) -> Result<String, ShimError> {
     Ok(line)
 }
 
-fn read_stdin() -> Result<Option<Vec<u8>>, ShimError> {
-    let stdin = io::stdin();
-    if stdin.is_terminal() {
-        return Ok(None);
-    }
+/// This process's standard input, when there is something to read.
+fn read_stdin(stdin: impl io::Read) -> Result<Option<Vec<u8>>, ShimError> {
     let mut bytes = Vec::new();
     stdin
-        .lock()
         .take(STDIN_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| ShimError::new(format!("stdin could not be read: {error}"), 1))?;

@@ -11,6 +11,7 @@ mod ahead;
 mod files;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
+mod gate;
 mod hooks;
 mod imports;
 mod paths;
@@ -29,7 +30,9 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
-use servo_agent_sdk::{ClosedFiles, Error, Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    ClosedFiles, ContextSources, Error, Manifest, Plugin, PluginConfig, Registry, Result,
+};
 
 /// The manifest id, and the top-level config key.
 pub const PLUGIN_ID: &str = "context_files";
@@ -120,7 +123,7 @@ impl Plugin for ContextFiles {
         }
         let config = Arc::new(config);
         if !is_chat {
-            registry.context_sources(Arc::new(sources::Sources(Arc::clone(&config))));
+            registry.service::<dyn ContextSources>(Arc::new(sources::Sources(Arc::clone(&config))));
         }
         registry.prompt(Arc::new(prompt::RootFiles {
             config: Arc::clone(&config),
@@ -228,7 +231,7 @@ pub(crate) struct Config {
     pub(crate) claude_rule_directories: Vec<String>,
     /// The user's home, where a path with `~` starts.
     pub(crate) home: Option<PathBuf>,
-    /// What no import may bring in.
+    /// What no context file may bring in, by its name or through a link or an import.
     pub(crate) closed: Option<ClosedFiles>,
     /// Rules already read for a workspace root under this registered configuration.
     pub(crate) rules_cache: Mutex<HashMap<PathBuf, Arc<crate::prompt::LoadedRules>>>,

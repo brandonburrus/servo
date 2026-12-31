@@ -331,6 +331,12 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
         undo.toggle("made.txt");
         await until("the lines that go are there", () => undo.diffOf("made.txt") !== null);
         undo.choose(undo.points![1]!);
+        // An answer is known by its ID. Without that one nothing is restored, and the owner reads why.
+        undo.isRestoring = true;
+        const answers: unknown[] = [];
+        undo.asked("ui.page.ask", { question: { title: "Now?", choices: [{ label: "Restore" }] } }, (it) => answers.push(it));
+        expect(answers).toEqual([{}]);
+        expect(undo).toMatchObject({ isRestoring: false, said: expect.stringContaining("can't answer") });
         await undo.restore();
         await until("the dialog is gone", () => it.undo === null);
         expect(it.notice).toMatchObject({ code: "done", message: "Put 2 files back to before “Step 1”" });

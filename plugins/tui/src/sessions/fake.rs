@@ -262,10 +262,6 @@ impl Sessions for FakeLibrary {
         Ok(listing)
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn fork(&self, _: ForkOpts) -> Result<Forked> {
         Err(Error::Invalid("nothing is opened here".to_owned()))
     }

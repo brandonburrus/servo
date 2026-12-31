@@ -197,9 +197,15 @@ async fn a_tool_is_piped_the_text_and_its_failure_is_reported() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
     let program = script.to_str().expect("utf-8");
-    pipe(program, &[], "the reply\nwith lines", patience)
-        .await
-        .expect("copied");
+    pipe(
+        program,
+        Command::new(program),
+        &[],
+        "the reply\nwith lines",
+        patience,
+    )
+    .await
+    .expect("copied");
     assert_eq!(
         std::fs::read_to_string(&out).expect("what it read"),
         "the reply\nwith lines"
@@ -210,7 +216,7 @@ async fn a_tool_is_piped_the_text_and_its_failure_is_reported() {
         "#!/bin/sh\necho 'cannot open display' >&2\nexit 3\n",
     )
     .expect("a script");
-    let error = pipe(program, &[], "x", patience)
+    let error = pipe(program, Command::new(program), &[], "x", patience)
         .await
         .expect_err("a tool that fails");
     assert!(
@@ -222,7 +228,7 @@ async fn a_tool_is_piped_the_text_and_its_failure_is_reported() {
         "what the tool said comes with it: {error}"
     );
     std::fs::write(&script, "#!/bin/sh\nexit 4\n").expect("a script");
-    let error = pipe(program, &[], "x", patience)
+    let error = pipe(program, Command::new(program), &[], "x", patience)
         .await
         .expect_err("a tool that fails quietly");
     assert!(error.ends_with("exit status: 4"), "{error}");
@@ -237,7 +243,7 @@ async fn a_tool_is_piped_the_text_and_its_failure_is_reported() {
         "#!/bin/sh\necho 'cannot open display' >&2\nexit 3\n",
     )
     .expect("a script");
-    let error = pipe(program, &[], &large, patience)
+    let error = pipe(program, Command::new(program), &[], &large, patience)
         .await
         .expect_err("a tool that fails before reading");
     assert!(
@@ -245,22 +251,34 @@ async fn a_tool_is_piped_the_text_and_its_failure_is_reported() {
         "the exit, not the broken pipe: {error}"
     );
     std::fs::write(&script, "#!/bin/sh\nexit 0\n").expect("a script");
-    let error = pipe(program, &[], &large, patience)
+    let error = pipe(program, Command::new(program), &[], &large, patience)
         .await
         .expect_err("a tool that succeeds without reading");
     assert!(error.contains("did not take the text"), "{error}");
 
-    let error = pipe("/nonexistent/clipboard-tool", &[], "x", patience)
-        .await
-        .expect_err("a tool that is not there");
+    let error = pipe(
+        "/nonexistent/clipboard-tool",
+        Command::new("/nonexistent/clipboard-tool"),
+        &[],
+        "x",
+        patience,
+    )
+    .await
+    .expect_err("a tool that is not there");
     assert!(error.contains("could not start"), "{error}");
 
     // `exec`, so the kill that ends the tool ends the sleep and not only the shell
     // around it, which would otherwise run on for its 30 seconds.
     std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").expect("a script");
-    let error = pipe(program, &[], "x", Duration::from_millis(300))
-        .await
-        .expect_err("a tool that never finishes");
+    let error = pipe(
+        program,
+        Command::new(program),
+        &[],
+        "x",
+        Duration::from_millis(300),
+    )
+    .await
+    .expect_err("a tool that never finishes");
     assert!(error.contains("did not finish"), "{error}");
 
     // One that never reads a reply larger than the pipe holds is waited on for
@@ -268,7 +286,13 @@ async fn a_tool_is_piped_the_text_and_its_failure_is_reported() {
     let big = "x".repeat(4 * 1024 * 1024);
     let error = tokio::time::timeout(
         Duration::from_secs(20),
-        pipe(program, &[], &big, Duration::from_millis(300)),
+        pipe(
+            program,
+            Command::new(program),
+            &[],
+            &big,
+            Duration::from_millis(300),
+        ),
     )
     .await
     .expect("the write is under the deadline too")

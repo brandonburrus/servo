@@ -31,7 +31,7 @@ fn texts(blocks: &Blocks) -> Vec<&str> {
 fn a_block_keeps_its_number_when_older_ones_go_in_front() {
     let mut blocks = paged(&["three", "four"]);
     let (three, four) = (blocks.start(), blocks.start() + 1);
-    blocks.put_in_front(vec![note("one"), note("two")]);
+    blocks.put_in_front(vec![note("one"), note("two")].into());
     assert_eq!(texts(&blocks), ["one", "two", "three", "four"]);
     assert_eq!(blocks.get(three).map(said), Some("three"));
     assert_eq!(said(&blocks[four]), "four");
@@ -66,28 +66,72 @@ fn a_transcript_that_is_read_whole_counts_from_zero() {
 }
 
 #[test]
-fn taking_one_out_and_putting_one_in_go_by_number() {
-    let mut blocks = paged(&["one", "two", "four"]);
+fn one_that_is_taken_out_takes_its_number_with_it() {
+    let mut blocks = paged(&["one", "two", "three", "four"]);
     let one = blocks.start();
-    blocks.insert(one + 2, note("three"));
-    assert_eq!(texts(&blocks), ["one", "two", "three", "four"]);
-    assert_eq!(said(&blocks.remove(one + 1)), "two");
+    assert_eq!(blocks.remove(one + 1).as_ref().map(said), Some("two"));
+    assert!(blocks.remove(one + 1).is_none());
+    assert!(blocks.get(one + 1).is_none());
+    assert_eq!(blocks.get(one + 2).map(said), Some("three"));
     assert_eq!(texts(&blocks), ["one", "three", "four"]);
-    assert_eq!(
-        blocks.rposition(|block| said(block) == "three"),
-        Some(one + 1)
-    );
-    assert_eq!(blocks.rposition(|block| said(block) == "two"), None);
-    let gone: Vec<_> = blocks.split_off(one + 1);
+    let place = |text| blocks.rposition(|block| said(block) == text);
+    assert_eq!(place("one"), Some(one));
+    assert_eq!(place("three"), Some(one + 2));
+    assert_eq!(place("two"), None);
+
+    let all = blocks.all();
+    let numbers = |range| all.numbers(range).collect::<Vec<_>>();
+    assert_eq!(numbers(one..one + 4), [one, one + 2, one + 3]);
+    assert_eq!(numbers(one + 1..one + 3), [one + 2]);
+    assert_eq!(all.number_before(one + 2), Some(one));
+    assert_eq!(all.number_before(one), None);
+    let slice = |range| {
+        all.slice(range)
+            .map(|blocks| blocks.iter().map(said).collect())
+    };
+    assert_eq!(slice(one..one + 3), Some(vec!["one", "three"]));
+    assert_eq!(slice(one + 1..one + 2), Some(vec![]));
+    assert_eq!(all.until(one + 2).last_number(), Some(one));
+
+    let gone: Vec<_> = blocks.split_off(one + 2);
     assert_eq!(gone.iter().map(said).collect::<Vec<_>>(), ["three", "four"]);
-    assert_eq!(blocks.end(), one + 1);
+    assert_eq!(texts(&blocks), ["one"]);
+}
+
+#[test]
+fn the_number_of_the_last_one_is_not_given_again() {
+    let mut blocks = paged(&["one", "two"]);
+    let two = blocks.end() - 1;
+    blocks.remove(two);
+    blocks.push(note("three"));
+    assert!(blocks.get(two).is_none());
+    assert_eq!(blocks.get(two + 1).map(said), Some("three"));
+    assert_eq!(blocks.end(), two + 2);
+    let numbers: Vec<_> = blocks.numbered_mut().map(|(at, _)| at).collect();
+    assert_eq!(numbers, [two - 1, two + 1]);
+}
+
+#[test]
+fn older_ones_bring_the_numbers_that_they_lost() {
+    let mut older = Blocks::from(vec![note("one"), note("two"), note("three")]);
+    older.remove(1);
+    let mut blocks = paged(&["four", "five", "six"]);
+    let four = blocks.start();
+    blocks.remove(four + 1);
+    blocks.put_in_front(older);
+    assert_eq!(texts(&blocks), ["one", "three", "four", "six"]);
+    assert_eq!(blocks.get(four).map(said), Some("four"));
+    assert_eq!(blocks.get(four + 2).map(said), Some("six"));
+    assert_eq!(blocks.get(four - 1).map(said), Some("three"));
+    assert!(blocks.get(four - 2).is_none());
+    assert_eq!(blocks.get(four - 3).map(said), Some("one"));
 }
 
 #[test]
 fn nothing_in_front_changes_nothing() {
     let mut blocks = paged(&["one"]);
     let start = blocks.start();
-    blocks.put_in_front(Vec::new());
+    blocks.put_in_front(Blocks::default());
     assert_eq!(blocks.start(), start);
     assert_eq!(texts(&blocks), ["one"]);
 }

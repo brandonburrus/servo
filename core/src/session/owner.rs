@@ -338,11 +338,6 @@ impl OwnerRequests {
         receiver
     }
 
-    /// Drop a pending approval after its waiter has stopped reading.
-    pub(crate) fn forget_approval(&self, id: &ApprovalId) {
-        self.approvals().remove(id);
-    }
-
     /// Answer the approval named `id`, and only that one.
     pub(crate) fn resolve_approval(
         &self,
@@ -401,11 +396,6 @@ impl OwnerRequests {
             pending.insert(id, request);
         }
         receiver
-    }
-
-    /// Drop a pending permission question after its waiter has stopped reading.
-    pub(crate) fn forget_permission(&self, id: &PermissionId) {
-        self.permissions().remove(id);
     }
 
     /// Answer the permission question named `id`, and only that one.
@@ -480,11 +470,6 @@ impl OwnerRequests {
             pending.insert(id, request);
         }
         receiver
-    }
-
-    /// Drop a pending grant after its waiter has stopped reading.
-    pub(crate) fn forget_grant(&self, id: &GrantId) {
-        self.grants().remove(id);
     }
 
     /// Answer the grant request named `id`, and only that one.

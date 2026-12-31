@@ -2,14 +2,12 @@
 
 use servo_agent_sdk::{AGENT_DEFINITION_PARENTS, SKILL_PARENTS};
 
+use super::env::{Pinned as _, Variable};
 use super::*;
 
 /// Whether the `-c` layer is what set `key`.
 pub(super) fn from_override(origins: &Origins, key: &[&str]) -> bool {
-    let key: Vec<String> = key.iter().map(|segment| (*segment).to_owned()).collect();
-    origins
-        .get(&key)
-        .is_some_and(|origin| origin.as_path() == Path::new(OVERRIDE_SOURCE))
+    origins.has(&key.iter().map(|segment| (*segment).to_owned()).collect())
 }
 
 /// Every key path the `-c` layer set.
@@ -25,9 +23,8 @@ pub(super) fn overridden_keys(origins: &Origins) -> BTreeSet<Vec<String>> {
 pub(super) fn env_model<'a>(
     env: &'a BTreeMap<String, String>,
     origins: &Origins,
-) -> Option<&'a String> {
-    env.get("SERVO_MODEL")
-        .filter(|_| !from_override(origins, &["model", "default"]))
+) -> Option<&'a str> {
+    Variable::Model.get(env, origins, "")
 }
 
 /// The `-c` overrides as one layer, checked as user config is.
@@ -281,6 +278,18 @@ pub(super) struct Layers {
     pub(super) waiting: Vec<Waiting>,
 }
 
+impl Default for Layers {
+    fn default() -> Self {
+        Self {
+            value: Value::Object(Map::new()),
+            origins: Origins::new(),
+            sources: Vec::new(),
+            skipped: Vec::new(),
+            waiting: Vec::new(),
+        }
+    }
+}
+
 impl Layers {
     /// Merge what the user's file `path` says over what is here.
     pub(super) fn add_user(&mut self, path: &Path, shared: bool, value: Value, origins: &Origins) {
@@ -397,26 +406,150 @@ pub(super) fn leaf_paths<'a>(layers: impl IntoIterator<Item = &'a Value>) -> Vec
     paths
 }
 
+/// What a read does with each thing that is wrong: a session stops at the first, and
+/// `servo doctor` goes on without it and lists them all.
+#[derive(Debug, Default)]
+pub(super) struct Problems {
+    goes_on: bool,
+    pub(super) errors: Vec<ConfigError>,
+    /// Each place that was read, in order.
+    pub(super) layers: Vec<ConfigLayerDiagnosis>,
+}
+
+impl Problems {
+    pub(super) fn stop_at_first() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn collect() -> Self {
+        Self {
+            goes_on: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the read goes on after a problem.
+    pub(super) fn goes_on(&self) -> bool {
+        self.goes_on
+    }
+
+    /// The value of `result`, or nothing where the read goes on without it.
+    pub(super) fn keep<T>(
+        &mut self,
+        result: Result<T, ConfigError>,
+    ) -> Result<Option<T>, ConfigError> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if self.goes_on => {
+                // Two settings can be wrong for one reason.
+                if !self.errors.contains(&error) {
+                    self.errors.push(error);
+                }
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Note what became of the layer at `path`, and return where the note is.
+    fn note(&mut self, scope: ConfigScope, path: &Path, state: ConfigLayerState) -> usize {
+        self.layers.push(ConfigLayerDiagnosis {
+            scope,
+            path: path.to_path_buf(),
+            state,
+            skipped_keys: Vec::new(),
+            ignored_keys: Vec::new(),
+        });
+        self.layers.len() - 1
+    }
+
+    /// [`keep`](Self::keep) of what was read of the layer noted at `index`.
+    fn keep_layer<T>(
+        &mut self,
+        index: usize,
+        result: Result<T, ConfigError>,
+    ) -> Result<Option<T>, ConfigError> {
+        if let Err(error) = &result {
+            self.layers[index].state = ConfigLayerState::Invalid {
+                problem: error.problem().to_owned(),
+                hint: error.hint().to_owned(),
+            };
+        }
+        self.keep(result)
+    }
+}
+
 /// Read those of `paths` that exist as layers of the user, lowest first.
 pub(super) fn read_user_layers(
     sources: &Sources,
     paths: &[PathBuf],
+    problems: &mut Problems,
 ) -> Result<Layers, ConfigError> {
-    let mut layers = Layers {
-        value: Value::Object(Map::new()),
-        origins: Origins::new(),
-        sources: Vec::new(),
-        skipped: Vec::new(),
-        waiting: Vec::new(),
-    };
+    let mut layers = Layers::default();
     for path in paths {
-        if let Some((layer, _)) = files::read_layer(path, false)? {
-            let layer = experimental::apply(sources, &layers.value, layer, path);
-            let shared = Some(path) != sources.user_config.as_ref();
-            layers.add_user(path, shared, layer.value, &layer.origins);
+        let shared = Some(path) != sources.user_config.as_ref();
+        let read = files::read_layer(path, false);
+        // Nobody misses the shared file.
+        if shared && matches!(read, Ok(None)) {
+            continue;
+        }
+        let index = problems.note(ConfigScope::User, path, ConfigLayerState::Loaded);
+        match problems.keep_layer(index, read)? {
+            Some(Some((layer, _))) => {
+                let layer = experimental::apply(sources, &layers, layer, path, shared);
+                problems.layers[index].ignored_keys = layer.ignored_keys();
+                layers.add_user(path, shared, layer.value, &layer.origins);
+            }
+            Some(None) => problems.layers[index].state = ConfigLayerState::Missing,
+            None => {}
         }
     }
     Ok(layers)
+}
+
+/// One project file on its way into the layers.
+struct ProjectFile {
+    /// Where it is noted in the [`Problems`].
+    index: usize,
+    layer: files::ProjectLayer,
+}
+
+/// Read every project file that applies, lowest first.
+fn read_project_files(
+    sources: &Sources,
+    problems: &mut Problems,
+) -> Result<Vec<ProjectFile>, ConfigError> {
+    let mut found = Vec::new();
+    for path in sources.project_files() {
+        let read = match &sources.instead {
+            Some((instead, text)) if *instead == path => files::project_layer(&path, text),
+            _ => files::read_project_layer(&path),
+        };
+        if matches!(read, Ok(None)) {
+            continue;
+        }
+        let index = problems.note(ConfigScope::Project, &path, ConfigLayerState::Loaded);
+        if let Some(Some(layer)) = problems.keep_layer(index, read)? {
+            found.push(ProjectFile { index, layer });
+        }
+    }
+    Ok(found)
+}
+
+/// Refuse a trusted project file that is not what the review read, or that sets what only
+/// the user's config may.
+fn check_trusted(trust: &ProjectTrust, layer: &files::ProjectLayer) -> Result<(), ConfigError> {
+    // The trust is in what the review read, which was read after the config.
+    if let Some(text) = &layer.text
+        && !trust.content().has(&layer.path, text)
+    {
+        return Err(ConfigError::file(
+            &layer.path,
+            "changed while it was read",
+            "try again",
+        ));
+    }
+    schema::check_trusted_project(&layer.value, &layer.path, &layer.gated)
 }
 
 /// Read every layer, oldest first, merging values and tracking their sources.
@@ -425,34 +558,25 @@ pub(super) fn read_user_layers(
 /// keys and external plugin fields have already been refused by the schema, so
 /// this layer only decides whether the remaining gated keys may load. The review that
 /// decides it stays in `sources`, for what is decided next from the same read.
-pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> {
-    let Layers {
-        value: mut merged,
-        mut origins,
-        sources: mut merged_from,
-        ..
-    } = read_user_layers(sources, &sources.user_files())?;
-
-    let mut project_layers = Vec::new();
+///
+/// A read that goes on after a problem leaves out what an untrusted project gates, and
+/// never refuses the project for it.
+pub(super) fn read_layers(
+    sources: &mut Sources,
+    problems: &mut Problems,
+) -> Result<Layers, ConfigError> {
+    let mut layers = read_user_layers(sources, &sources.user_files(), problems)?;
+    let mut files = read_project_files(sources, problems)?;
     let mut gated_keys: Vec<Vec<String>> = Vec::new();
-    for path in sources.project_files() {
-        let layer = match &sources.instead {
-            Some((instead, text)) if *instead == path => files::project_layer(&path, text)?,
-            _ => files::read_project_layer(&path)?,
-        };
-        if let Some(layer) = layer {
-            for key in &layer.gated {
-                if !gated_keys.contains(key) {
-                    gated_keys.push(key.clone());
-                }
-            }
-            project_layers.push(layer);
+    for key in files.iter().flat_map(|file| &file.layer.gated) {
+        if !gated_keys.contains(key) {
+            gated_keys.push(key.clone());
         }
     }
 
-    let layers = merged_from.iter().map(|layer| &layer.value);
-    let mut layers = layers.chain(project_layers.iter().map(|layer| &layer.value));
-    if layers.any(|layer| looks_elsewhere(&[], layer))
+    let values = layers.sources.iter().map(|layer| &layer.value);
+    let mut values = values.chain(files.iter().map(|file| &file.layer.value));
+    if values.any(|value| looks_elsewhere(&[], value))
         || sources.overrides.iter().any(|item| {
             let path: Vec<&str> = item.key.iter().map(String::as_str).collect();
             looks_elsewhere(&path, &item.value)
@@ -464,80 +588,117 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
         sources.walk = ProjectWalk::default();
     }
 
-    let mut skipped = Vec::new();
-    let mut waiting = Vec::new();
     let ignore_all = sources.project_config == ProjectConfigPolicy::IgnoreUntrusted;
-    if !project_layers.is_empty() && (ignore_all || !gated_keys.is_empty()) {
+    if !files.is_empty() && (ignore_all || !gated_keys.is_empty()) {
         sources.hold_review();
-        let trust = ProjectTrust::from(&*sources.review().map_err(trust_error)?);
-        let root = trust.root().clone();
-        if trust.is_trusted() {
-            for layer in &project_layers {
-                // The trust is in what the review read, which was read after the config.
-                if let Some(text) = &layer.text
-                    && !trust.content().has(&layer.path, text)
-                {
-                    return Err(ConfigError::file(
-                        &layer.path,
-                        "changed while it was read",
-                        "try again",
-                    ));
+        match problems.keep(sources.review().map_err(trust_error))? {
+            Some(review) => {
+                let trust = ProjectTrust::from(&*review);
+                layers.skipped = hold_back(sources, &trust, gated_keys, &mut files, problems)?;
+                if !trust.is_trusted() {
+                    for file in &mut files {
+                        layers.waiting.extend(hold_gated(&mut file.layer));
+                    }
                 }
-                schema::check_trusted_project(&layer.value, &layer.path, &layer.gated)?;
             }
-        } else if ignore_all {
-            let keys = leaf_paths(project_layers.iter().map(|layer| &layer.value));
-            project_layers.clear();
-            skipped.push(ProjectTrustGate::from_paths(root, keys).because(trust.why()));
-        } else if sources.project_config == ProjectConfigPolicy::SkipUntrusted {
-            for layer in &mut project_layers {
-                waiting.extend(hold_gated(layer));
-            }
-            skipped.push(ProjectTrustGate::from_paths(root, gated_keys).because(trust.why()));
-        } else {
-            return Err(ConfigError::trust_required(
-                ProjectTrustGate::from_paths(root, gated_keys).because(trust.why()),
-            ));
+            // Nothing says whether it is trusted.
+            None => skip(std::mem::take(&mut files), problems),
         }
     }
 
-    for mut layer in project_layers {
-        narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
-        narrow_project_bash(&mut layer.value, &merged, &layer.path)?;
-        narrow_project_permissions(&layer.value, &merged, &layer.path)?;
-        narrow_project_rows(&mut layer.value, &merged, &layer.path)?;
-        merged_from.push(files::LayerSource {
+    for ProjectFile { index, mut layer } in files {
+        let narrowed = narrow_project(&mut layer, &layers);
+        if problems.keep_layer(index, narrowed)?.is_none() {
+            continue;
+        }
+        layers.sources.push(files::LayerSource {
             scope: ConfigScope::Project,
             shared: false,
             path: layer.path.clone(),
             value: layer.value.clone(),
             origins: layer.origins.clone(),
         });
-        files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
+        files::merge_origins(
+            &mut layers.value,
+            layer.value,
+            &mut layers.origins,
+            &layer.origins,
+        );
     }
 
     // `-c` is the person's own command line, above every file: it is not
     // narrowed as a project is, and it may set user-only keys.
     if sources.overrides.iter().any(|item| !item.key.is_empty()) {
-        let (layer, _) = override_layer(&sources.overrides)?;
         let source = Path::new(OVERRIDE_SOURCE);
-        let layer = experimental::apply(sources, &merged, layer, source);
-        // Nearest of all, so a plugin that applies its own precedence between files
-        // sees what the command line said as the last word.
-        merged_from.push(files::LayerSource {
-            scope: ConfigScope::User,
-            shared: false,
-            path: source.to_path_buf(),
-            value: layer.value.clone(),
-            origins: layer.origins.clone(),
-        });
-        files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
+        let index = problems.note(ConfigScope::User, source, ConfigLayerState::Loaded);
+        let read = override_layer(&sources.overrides);
+        if let Some((layer, _)) = problems.keep_layer(index, read)? {
+            let layer = experimental::apply(sources, &layers, layer, source, false);
+            problems.layers[index].ignored_keys = layer.ignored_keys();
+            // Nearest of all, so a plugin that applies its own precedence between files
+            // sees what the command line said as the last word.
+            layers.add_user(source, false, layer.value, &layer.origins);
+        }
     }
-    Ok(Layers {
-        value: merged,
-        origins,
-        sources: merged_from,
-        skipped,
-        waiting,
-    })
+    Ok(layers)
+}
+
+/// Decide what `trust` lets in of `files`, whose gated keys are `gated`. Returns what is
+/// said of the project when it is not trusted, and leaves the files whose other keys count.
+fn hold_back(
+    sources: &Sources,
+    trust: &ProjectTrust,
+    gated: Vec<Vec<String>>,
+    files: &mut Vec<ProjectFile>,
+    problems: &mut Problems,
+) -> Result<Vec<ProjectTrustGate>, ConfigError> {
+    let root = trust.root().clone();
+    if trust.is_trusted() {
+        for file in std::mem::take(files) {
+            let checked = check_trusted(trust, &file.layer);
+            if problems.keep_layer(file.index, checked)?.is_some() {
+                files.push(file);
+            }
+        }
+        return Ok(Vec::new());
+    }
+    if sources.project_config == ProjectConfigPolicy::IgnoreUntrusted {
+        let keys = leaf_paths(files.iter().map(|file| &file.layer.value));
+        let gate = ProjectTrustGate::from_paths(root, keys).because(trust.why());
+        for file in std::mem::take(files) {
+            problems.layers[file.index].state = ConfigLayerState::SkippedUntrusted;
+            problems.layers[file.index].skipped_keys = gate.keys().to_vec();
+        }
+        return Ok(vec![gate]);
+    }
+    let gate = ProjectTrustGate::from_paths(root, gated).because(trust.why());
+    if sources.project_config != ProjectConfigPolicy::SkipUntrusted && !problems.goes_on() {
+        return Err(ConfigError::trust_required(gate));
+    }
+    for file in files {
+        problems.layers[file.index].skipped_keys = gated_keys_of(&file.layer);
+    }
+    Ok(vec![gate])
+}
+
+fn gated_keys_of(layer: &files::ProjectLayer) -> Vec<String> {
+    layer.gated.iter().map(|key| key.join(".")).collect()
+}
+
+/// Note that nothing of `files` applies.
+fn skip(files: Vec<ProjectFile>, problems: &mut Problems) {
+    for file in files {
+        let note = &mut problems.layers[file.index];
+        note.state = ConfigLayerState::SkippedUntrusted;
+        note.skipped_keys = gated_keys_of(&file.layer);
+    }
+}
+
+/// Fold what a project file may only tighten into `layer`, over what `below` came to.
+fn narrow_project(layer: &mut files::ProjectLayer, below: &Layers) -> Result<(), ConfigError> {
+    let (base, path) = (&below.value, layer.path.clone());
+    narrow_project_sandbox(&mut layer.value, base, &below.origins, &path)?;
+    narrow_project_bash(&mut layer.value, base, &path)?;
+    narrow_project_permissions(&layer.value, base, &path)?;
+    narrow_project_rows(&mut layer.value, base, &path)
 }

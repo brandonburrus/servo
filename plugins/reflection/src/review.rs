@@ -86,7 +86,7 @@ impl Kept {
 
     /// What the session is about, when it is a review.
     pub(crate) fn review(&self, session: &SessionId) -> Option<About> {
-        files::read(&self.review_file(session))
+        files::read(&self.review_file(session)).ok().flatten()
     }
 
     pub(crate) fn set_review(&self, session: &SessionId, about: &About) -> io::Result<()> {
@@ -161,7 +161,7 @@ impl Reflection {
     /// What `suggestion` rests on, while the session is there.
     fn rests_on(&self, suggestion: &Suggestion) -> Option<Shown> {
         let session = SessionId::from(suggestion.session.as_str());
-        let passes = self.kept.about(&session).passes;
+        let passes = self.kept.about(&session).ok()?.passes;
         let mut offered = passes.into_iter().flat_map(|pass| pass.offered);
         offered
             .find(|one| one.id == suggestion.id)
@@ -423,25 +423,32 @@ impl UserMessageHook for Tells {
         let unchanged = Ok(UserMessageAnswer::unchanged());
         let id = ctx.session_id().clone();
         let about = self.0.kept.review(&id).filter(|about| !about.told);
-        let (Some(mut about), None) = (about, &input.from) else {
+        let (Some(about), None) = (about, &input.from) else {
+            return unchanged;
+        };
+        let suggestion = about.suggestion.clone();
+        let reflection = Arc::clone(&self.0);
+        let found = tokio::task::spawn_blocking(move || {
+            let waiting = reflection.waiting();
+            let one = waiting.iter().find(|one| one.id == about.suggestion)?;
+            Some((short(one).to_owned(), reflection.whole(one)))
+        });
+        let Some((short, whole)) = found.await.ok().flatten() else {
             return unchanged;
         };
         let reflection = Arc::clone(&self.0);
-        let found = tokio::task::spawn_blocking(move || {
-            about.told = true;
-            let waiting = reflection.waiting();
-            let one = waiting.iter().find(|one| one.id == about.suggestion)?;
-            let said = (short(one).to_owned(), reflection.whole(one));
-            reflection.kept.set_review(&id, &about).ok()?;
-            Some(said)
-        });
-        let Some((id, whole)) = found.await.ok().flatten() else {
-            return unchanged;
-        };
         let patch = UserMessagePatch::new(input.input)
-            .with_note(Some(told(&id)))
+            .with_note(Some(told(&short)))
             .with_context(Some(whole))
-            .with_quiet(true);
+            .with_quiet(true)
+            .when_told(move || {
+                // Another one can be in front of the owner by now, which was not told.
+                let about = reflection.kept.review(&id);
+                if let Some(mut about) = about.filter(|about| about.suggestion == suggestion) {
+                    about.told = true;
+                    let _ = reflection.kept.set_review(&id, &about);
+                }
+            });
         Ok(UserMessageAnswer::Continue { patch: Some(patch) })
     }
 }
@@ -530,7 +537,12 @@ fn rewritten(now: &Does, text: &str, sources: Option<&dyn WorkflowSources>) -> O
         return Err(misused("standard input has to hold the new text"));
     }
     let sources = sources.ok_or_else(|| refused("the workflows plugin is off"))?;
-    let text = format!("{}\n", text.trim());
+    let text = match was.old {
+        // That one has the limits that somebody chose for it.
+        Some(_) => format!("{}\n", text.trim()),
+        None => by_hand::with_limits(text, by_hand::requests_of(&was.text))
+            .ok_or_else(|| refused(by_hand::NO_FRONT))?,
+    };
     let flow = by_hand::checked(sources, &text, was.old.clone()).map_err(refused)?;
     if was.old.is_some() && flow.name != was.name {
         return Err(refused(format!("the name has to stay {}", was.name)));
@@ -719,15 +731,15 @@ impl Call {
             ));
         }
         let text = std::str::from_utf8(&self.stdin).map_err(|_| misused("it has to be text"))?;
-        let sources = self.reflection.workflows.sources();
+        let sources = self.reflection.workflows.get();
         let does = match kind {
             Change::Workflows => rewritten(&now.does, text, sources.as_deref())?,
             Change::Agents => {
-                let sources = self.reflection.agents.sources();
+                let sources = self.reflection.agents.get();
                 redefined(&now.does, text, sources.as_deref())?
             }
             Change::Skills => {
-                let sources = self.reflection.skills.sources();
+                let sources = self.reflection.skills.get();
                 reskilled(&now.does, text, sources.as_deref())?
             }
             _ => revised(&now.does, kind, text)?,
@@ -799,7 +811,7 @@ impl Call {
     fn change(
         &self,
         now: &Suggestion,
-        change: impl FnOnce(&mut Vec<Suggestion>, usize) -> std::result::Result<(), &'static str>,
+        change: impl FnOnce(&mut Vec<Suggestion>, usize) -> std::result::Result<(), &'static str> + Send,
     ) -> Outcome<()> {
         let reflection = &self.reflection;
         let done = reflection
@@ -816,6 +828,8 @@ impl Call {
                     _ => Err(DECIDED),
                 }
             });
+        // This is on a thread that may wait.
+        let done = tokio::runtime::Handle::current().block_on(done);
         done.map_err(|error| refused(format!("it could not be written down: {error}")))?
             .map_err(refused)
     }
@@ -853,6 +867,11 @@ impl Command for ReflectCommand {
 
     fn has_model_only(&self) -> bool {
         true
+    }
+
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {

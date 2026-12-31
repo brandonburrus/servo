@@ -390,6 +390,9 @@ fn an_error_in_the_stream_is_what_it_would_be_as_a_response() {
             false,
         ),
         (nested("insufficient_quota"), 429, false),
+        // A gateway's number for no credit.
+        (event(json!("402")), 402, false),
+        (event(json!(402)), 402, false),
         (nested("rate_limit_error"), 429, true),
         (nested("invalid_request_error"), 400, false),
         (nested("authentication_error"), 401, false),

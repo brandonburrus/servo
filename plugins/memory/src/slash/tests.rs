@@ -33,10 +33,6 @@ impl Sessions for NoSessions {
         Err(Error::Invalid("none".to_owned()))
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }

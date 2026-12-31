@@ -749,4 +749,8 @@ fn an_issues_row_keeps_its_kind_beside_a_long_title() {
         let bold: String = bold.map(|span| span.content.as_ref()).collect();
         assert_eq!(bold, "12", "{said}");
     }
+    // Narrow enough to cut into the number itself.
+    for wide in 1..24 {
+        line(wide, &row, "12", false, &palette);
+    }
 }

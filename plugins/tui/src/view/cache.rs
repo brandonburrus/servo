@@ -33,7 +33,7 @@ impl Default for Whole {
 }
 
 /// How many rows above the first one shown are kept, for a reader who scrolls up a little.
-const KEPT_ABOVE: usize = 2_000;
+pub(super) const KEPT_ABOVE: usize = 2_000;
 
 /// Where the count of arrived rows starts, high enough that taking units away
 /// never reaches zero. Only differences in it are read.
@@ -167,7 +167,7 @@ impl Key {
                         Some(Unit::Group { start, end })
                             if *end == at && !settings.open.has(Spot::Group(*start))
                     )
-                    && carried_thought(&blocks[at]).is_some()
+                    && blocks.get(at).and_then(carried_thought).is_some()
             }
             Unit::Group { .. } => false,
         };
@@ -304,18 +304,21 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
             Some(caches) => &mut caches[at - first],
             None => &mut scratch,
         };
+        let showing = Showing {
+            width: settings.width - indent,
+            ink,
+            commands: settings.commands,
+            live: settings.live,
+            expanded,
+            suppress_thought: suppress,
+            hide_timers: settings.hide_timers,
+            thinking: settings.thinking,
+        };
         let (arrived, _) = spaced(
             lines,
             &blocks[at],
             after_tool,
-            settings.width - indent,
-            ink,
-            settings.commands,
-            settings.live,
-            expanded,
-            suppress,
-            settings.hide_timers,
-            settings.thinking,
+            showing,
             &mut streams[at - first],
             cache,
         );
@@ -342,7 +345,7 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
             }
             let render_start = if group.opened { start } else { group.normal };
             let mut arrived = 0;
-            for at in start..end {
+            for at in blocks.numbers(start..end) {
                 if at < render_start {
                     // A folded member draws no rows, but what arrived in it
                     // still counts, so the count is kept until it changes.
@@ -360,7 +363,8 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
                 } else if at == start {
                     key.after_tool
                 } else {
-                    listed_command(&blocks[at - 1])
+                    let before = blocks.number_before(at).and_then(|at| blocks.get(at));
+                    before.is_some_and(listed_command)
                 };
                 let expanded = group.opened && settings.open.has(Spot::Block(at));
                 let from = lines.len();
@@ -448,7 +452,7 @@ fn stop(
         // The row over them is the gap under the thought, when there is one.
         _ => to.saturating_sub(words + 1).max(from),
     };
-    (from < to && !matches!(blocks[at], Block::Turn(_))).then_some(Stop {
+    (from < to && !matches!(blocks.get(at), Some(Block::Turn(_)))).then_some(Stop {
         item: Spot::Block(at),
         from,
         to,
@@ -505,7 +509,7 @@ fn last_shown(blocks: BlocksRef<'_>, settings: &Settings, unit: Unit) -> Option<
         Unit::Group { start, end } => {
             let normal = group_normal_start(blocks, settings.busy, settings.turn_start, unit);
             let shows_member = settings.open.has(Spot::Group(start)) || normal < end;
-            shows_member.then(|| end - 1)
+            shows_member.then(|| blocks.number_before(end)).flatten()
         }
     }
 }
@@ -872,7 +876,7 @@ impl Rendered {
     /// Hold what is kept for each block for these `blocks`, counted from their first.
     fn number(&mut self, blocks: BlocksRef<'_>) {
         self.start = blocks.start();
-        let count = blocks.count();
+        let count = blocks.span();
         self.streams.resize_with(count, ThoughtStream::default);
         self.caches.resize_with(count, MarkdownCache::default);
         self.folded.resize(count, None);
@@ -923,6 +927,10 @@ impl Rendered {
             self.place(blocks, index, coloured, Changed::NOTHING);
         }
         self.blocks[index].len()
+    }
+
+    pub(super) fn is_laid(&self, index: usize) -> bool {
+        self.laid.get(index).copied().unwrap_or(false)
     }
 
     /// Let go of the rows far above the unit at `top`, where the view starts, which follows

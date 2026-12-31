@@ -188,10 +188,18 @@ fn every_ending_is_read_as_one_the_loop_knows() {
 
 #[test]
 fn a_failed_reply_is_an_error_with_the_code_it_came_with() {
+    // One that names nothing is a stream that broke, which is tried again.
     for status in ["failed", "cancelled", ""] {
-        let (_, ended) = stream(&[completed(json!({"status": status}))]);
-        assert!(matches!(ended, Err(ProviderError::Decode(_))), "{ended:?}");
+        for errors in [json!([]), json!([{"message": "words"}])] {
+            let sent = completed(json!({"status": status, "errors": errors}));
+            let (_, ended) = stream(&[sent]);
+            assert!(matches!(ended, Err(ProviderError::Stream(_))), "{ended:?}");
+        }
     }
+    let errors = json!([{"message": "words"}]);
+    let (deltas, ended) = stream(&[completed(json!({"status": "incomplete", "errors": errors}))]);
+    ended.expect("ends");
+    assert_eq!(finish(&deltas).0, "length");
     for status in ["failed", "incomplete"] {
         let (_, ended) = stream(&[completed(json!({
             "status": status, "errors": [{"code": "service_unavailable", "message": "busy"}]

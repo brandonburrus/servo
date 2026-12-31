@@ -1,7 +1,7 @@
 //! The block of the system prompt that names the workflows.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv};
+use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv, brief};
 
 use crate::folder::Listed;
 use crate::show;
@@ -30,7 +30,7 @@ impl Index {
                     true => String::new(),
                     false => format!(" ({})", show::inputs(workflow)),
                 };
-                let about = brief(&workflow.description);
+                let about = brief(&workflow.description, DESCRIPTION_WORDS);
                 let line = format!("- {}{inputs}: {about}", workflow.name);
                 PromptEntry::line("workflow", workflow.name.clone(), line)
             })
@@ -43,15 +43,6 @@ impl Index {
             text: format!("{INTRODUCTION}\n\n{}", lines.join("\n")),
             entries,
         })
-    }
-}
-
-/// A description on one line, with `...` where it was cut.
-fn brief(description: &str) -> String {
-    let words: Vec<&str> = description.split_whitespace().collect();
-    match words.get(..DESCRIPTION_WORDS) {
-        Some(kept) if words.len() > DESCRIPTION_WORDS => format!("{}...", kept.join(" ")),
-        _ => words.join(" "),
     }
 }
 

@@ -43,7 +43,7 @@ impl EventSink for NullSink {
 
 /// Every committed event, in an order that drives each span's life. A string
 /// starting `C_` is content; one starting `NEVER_` is recorded by neither sink.
-fn every_event() -> Vec<Value> {
+pub(crate) fn every_event() -> Vec<Value> {
     let blob = "sha256:abc";
     let outcome = |content: &str, exit: i32| {
         json!({
@@ -181,6 +181,10 @@ fn every_event() -> Vec<Value> {
                "question": "C_QUESTION", "title": "C_QUESTION_TITLE",
                "choices": ["C_CHOICE_A", "C_CHOICE_B"], "multiple": true}),
         json!({"type": "question.resolved", "question_id": "q-1", "outcome": "answered"}),
+        json!({"type": "grant.requested", "grant_id": "grant-1", "call_id": "call-1",
+               "request": {"type": "listen", "ports": [3000], "command": "NEVER_LISTENS"}}),
+        json!({"type": "grant.resolved", "grant_id": "grant-1", "decision": "deny",
+               "by": "user"}),
         json!({"type": "steer.refused", "turn_id": "turn-1"}),
         json!({"type": "message.queued", "queue_id": "queue_1", "text": "C_QUEUED",
                "attachments": [{"type": "image", "media_type": "image/png", "blob": blob,

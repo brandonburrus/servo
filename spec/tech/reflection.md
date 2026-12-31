@@ -99,7 +99,7 @@ sessions, the newest first, and tries at most six. A session is read when all of
 [reviewer](auto-permissions.md#the-reviewing-model) a project's `model.*` does not count here. What a pass costs is recorded with the purpose `reflection` and shown by `/usage` for all sessions.
 
 `day_cost` counts everything of the day in UTC, over all running Servos and projects. It does not count toward the limit of any session. **The most that a whole pass can cost has to fit in what is left before anything is
-sent**, and the most of each request is taken from it before that one is sent. When it does not fit, reflection waits for the next day. A model without a known price is not used.
+sent**, and the most of each request is taken from it before that one is sent. A provider that was not reached, or refused the request, gives that back. When it does not fit, reflection waits for the next day. A model without a known price is not used.
 
 ### Who receives the text
 
@@ -383,6 +383,7 @@ A [workflow](workflows.md) is a plan that Servo carries out with several agents.
 - **A call of its own writes the file.** It gets the guide of the `workflows` plugin, what the owner typed, what the agents were told, the commands that passed, the workflows that are there, and what the owner declined. When a check refuses the text, it is told why and tries once more. One workflow comes from a session at most.
 - **It is complete in its one file**, of at most 16 KiB: no `setup`, scripts, or `next`, and no skills, agent definitions, or other workflows. A `run` step is a command that passed in those sessions, or that the workflow had already.
 - **Code writes `limits`**: three times the requests that the work took by hand, from 20 to 1,000. A limit in requests holds for models without a price too. It passes `workflow check` before it is shown.
+- **Every plan that the call names is taken up**, at most five of each kind. One that has to wait is noted, also when it came up often enough and another one is written in that pass. When the first comes to nothing, the next has its turn, within the same two tries. Agent definitions and skills go by this too.
 - **A workflow that covers the work** is changed in its place, with its own limits, when it is the project's and its whole text is in one file. Else nothing is suggested.
 - **It has no `e`**, because a whole file does not fit the line of a prompt. A review can reword it, without a new command. The owner can change the file once it is accepted.
 - **The page shows** the outline of steps, what the owner did by hand, and how often, and below it the whole file or every changed line, as for any suggestion. It says that a model wrote it, and whether what agents were told is part of it.
@@ -626,16 +627,16 @@ model was not fooled either way. It was one request for each run, not the separa
 | `SessionOps::own_model` with `OwnChoice` | One question to a model that no project setting chooses, with an answer schema, the most it can cost, and a limit. It belongs to no session, so its usage has [a line without one](usage-records.md#what-is-kept) |
 | `keyed` on `Input`, `message.queued`, `user.message`, and `permission.resolved` | The byte ranges that came from keystrokes or from the `voice` plugin. Completions, dictation by the system or another app, a line break or many characters that arrive at once, and what an [RPC](rpc.md) client sends without saying that it was typed are not `keyed`. Without the field nothing counts |
 | `undone`, a `plugin.event` of `checkpoints` | Which files `/undo` put back |
-| `HostContext::memories` | The [`MemoryStore`](memory.md#what-it-uses) |
-| `HostContext::workflow_sources` | The `WorkflowSources` of the `workflows` plugin: its guide, the workflows that are there, and a check of a draft |
-| `HostContext::agent_sources` | The `AgentSources` of the `agents` plugin: the definitions that are there, the folder for a new one, the text of a file for what a draft says, and what a text says |
-| `HostContext::skill_sources` | The `SkillSources` of the `skills` plugin, with the same four: the skills that are there, the folder for a new one, the text of a `SKILL.md` for what a draft says, and what a text says |
-| `HostContext::context_sources` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
+| `HostContext::service::<dyn MemoryStore>` | The [`MemoryStore`](memory.md#what-it-uses) |
+| `HostContext::service::<dyn WorkflowSources>` | The `WorkflowSources` of the `workflows` plugin: its guide, the workflows that are there, and a check of a draft |
+| `HostContext::service::<dyn AgentSources>` | The `AgentSources` of the `agents` plugin: the definitions that are there, the folder for a new one, the text of a file for what a draft says, and what a text says |
+| `HostContext::service::<dyn SkillSources>` | The `SkillSources` of the `skills` plugin, with the same four: the skills that are there, the folder for a new one, the text of a `SKILL.md` for what a draft says, and what a text says |
+| `HostContext::service::<dyn ContextSources>` | The `ContextSources` of the `context_files` plugin: the strategies with their weight, and the draft of a new line in the form of each |
 | `NewSession::with_purpose` and `with_read_only`, `Command::purpose`, and `PastSession::purpose` | The [review](#reviewing-with-a-model): a session with a command of its own, read-only where the sandbox can hold it to that, and its purpose in the log |
 | `ConfigAdmin::draft_project_rule` and `add_project_rule` | The exact text of the `.servo.json` with a stricter rule for a command, and writing just that with the project still trusted. No looser rule can be asked for |
-| `HostContext::hook_sources` | The `HookSources` of the `hooks` plugin: the programs that its handlers run |
+| `HostContext::service::<dyn HookSources>` | The `HookSources` of the `hooks` plugin: the programs that its handlers run |
 | `ConfigAdmin::draft_project_hook` and `add_project_hook` | The same for a handler that runs a program |
-| `HostContext::mcp_sources` | The `McpSources` of the `mcp` plugin: the servers that are configured and approved, and the [kept](mcp.md#prompts-and-resources) names and read-only tags of their tools |
+| `HostContext::service::<dyn McpSources>` | The `McpSources` of the `mcp` plugin: the servers that are configured and approved, and the [kept](mcp.md#prompts-and-resources) names and read-only tags of their tools |
 | `PastCommand::given` | The here-documents of an `mcp-<server>` command, where its arguments can stand |
 | `NewSession::with_only_command`, `Command::preview`, and `SwitchTo::Aside` | The session that [makes an update outside the project](#something-wrong-outside-the-project): [one command](permissions.md#a-session-with-one-command), what the owner reads before each call, and a start in the background |
 | `ConfigAdmin::write_project_part` | Writes one agent definition or one `SKILL.md` of the project and keeps trust for exactly that. It refuses every other file, a link on the way, and a project that changed since it was trusted |
@@ -648,7 +649,7 @@ model was not fooled either way. It was one request for each run, not the separa
 | Opening a session at a place in it, from a page | A page can only open the session |
 
 What came of a session, with the owner's words that it rests on, is in `plugins/reflection/passes.json` in the folder of that session, so it goes when the session is deleted. What a day cost and when each project was looked at are in
-`~/.servo/plugins/reflection/state.json`. The suggestions of each project, without the owner's words that they rest on, are in `suggestions.json` beside it, with what the owner accepted and declined, the last look at its files in `files.json`, and what came up once in `notebook.json`. A declined memory is kept by the `memory` plugin, with the notes of the project.
+`~/.servo/plugins/reflection/state.json`. The suggestions of each project, without the owner's words that they rest on, are in `suggestions.json` beside it, with what the owner accepted and declined, the last look at its files in `files.json`, and what came up once in `notebook.json`. A declined memory is kept by the `memory` plugin, with the notes of the project. While one of these files is damaged, nothing that needs it is done and nobody writes it, and what a later version of Servo put in one stays there.
 
 ## Out of scope
 

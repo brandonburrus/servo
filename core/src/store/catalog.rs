@@ -9,6 +9,9 @@ use crate::view::StoredConversation;
 /// The longest a session is waited for while it is trimmed.
 const TRIMMED_WITHIN: Duration = Duration::from_secs(10);
 
+/// How long a probe of a lock has it at the most.
+const PROBED_WITHIN: Duration = Duration::from_millis(2);
+
 impl SessionStore {
     /// A store at `<home>/sessions`, the layout `SERVO_HOME` names.
     #[must_use]
@@ -118,11 +121,9 @@ impl SessionStore {
 
     /// Whether an automation started session `id`, and what a plugin opened it for.
     pub(crate) fn begun_by(&self, id: &SessionId) -> (bool, Option<String>) {
-        let log = self.dir(id).ok();
-        let log = log.and_then(|dir| File::open(dir.join(EVENTS_FILE)).ok());
-        let mut first = Vec::new();
-        let read = log.map(|log| BufReader::new(log).read_until(b'\n', &mut first));
-        let first = read.and_then(|_| Logged::parse_line(&first).ok());
+        let log = self.dir(id).ok().map(|dir| dir.join(EVENTS_FILE));
+        let first = log.and_then(|log| durable::first_line(&log, MAX_PRIVATE_FILE_BYTES).ok()?);
+        let first = first.and_then(|line| Logged::parse_line(&line).ok());
         match first.map(|first| first.into_event().payload) {
             Some(EventPayload::SessionCreated {
                 automation,
@@ -213,10 +214,9 @@ impl SessionStore {
 
         Ok(OpenSession {
             dir,
-            meta: Arc::new(Mutex::new(meta)),
-            log: Some(StoredLog::default()),
-            named: Arc::new(AtomicBool::new(false)),
-            writer: Mutex::new(None),
+            entry: Mutex::new(Entry { meta, named: false }),
+            log: StoredLog::default(),
+            log_file: Mutex::new(LogFile::default()),
             _discard: discard,
             _lock: lock,
         })
@@ -230,23 +230,6 @@ impl SessionStore {
     /// cache left behind by a crash, an ignored write, or an earlier run must
     /// never decide which model or title a resume gets.
     pub fn open(&self, id: &SessionId) -> Result<OpenSession, StoreError> {
-        self.open_locked(id)?.scan()
-    }
-
-    /// Take the lock on an existing session and read its index, not its log.
-    ///
-    /// This is the first half of [`SessionStore::open`], split out for the one
-    /// caller that has to act on a session it may not be able to read: a resume
-    /// reconciles the records in `run/` first, and reconciling after the log is
-    /// scanned means a log that cannot be read also leaves a command the killed
-    /// process started running unsupervised.
-    ///
-    /// What comes back can describe the session but not its history, so
-    /// [`OpenSession::scan`] must run before the log, the sink, or the fold is
-    /// used. An index that is missing or not this session's falls back to
-    /// reading the log here: a directory that cannot even be identified is
-    /// nothing to reconcile.
-    pub fn open_locked(&self, id: &SessionId) -> Result<OpenSession, StoreError> {
         self.lock_only(id)?.into_session()
     }
 
@@ -296,11 +279,12 @@ impl SessionStore {
     /// handle is given up, since the events it read no longer end the log.
     pub fn record(&self, open: OpenSession, payload: CommittedPayload) -> Result<(), StoreError> {
         let open = Arc::new(open);
-        let last = open.events().last().and_then(Event::seq);
-        let event = Event::committed(last.map_or(1, |seq| seq + 1), utc_now(), payload);
-        let written = open
-            .append_only()
+        let event = Event::committed(open.last_seq() + 1, utc_now(), payload);
+        let sink = open.append_only();
+        // No turn ends after it, so nothing else would make it durable.
+        let written = sink
             .write(event)
+            .and_then(|()| sink.sync())
             .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error));
         match &written {
             Ok(()) => {
@@ -378,7 +362,7 @@ impl SessionStore {
         let held = self.holder(id)?.is_some();
         let path = self.dir(id)?.join(EVENTS_FILE);
         let mut conversation = StoredConversation::new(path.clone());
-        let log = match open_private(&path, OpenOptions::new().read(true)) {
+        let log = match open_regular(&path) {
             Ok(log) => log,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(conversation),
             Err(error) => return Err(StoreError::io(&path, error)),
@@ -395,7 +379,7 @@ impl SessionStore {
     /// The page of about `limit` of the newest events of a session, read as
     /// [`SessionStore::committed`] reads them.
     pub fn newest(&self, id: &SessionId, limit: usize) -> Result<HistoryPage, StoreError> {
-        Ok(crate::events::newest_page(self.committed(id)?, limit))
+        crate::events::stored_page(&self.dir(id)?.join(EVENTS_FILE), None, limit)
     }
 
     /// The page of about `limit` events of a session around the one numbered `seq`, read as
@@ -406,8 +390,7 @@ impl SessionStore {
         seq: u64,
         limit: usize,
     ) -> Result<HistoryPage, StoreError> {
-        let events = self.committed(id)?;
-        Ok(crate::events::around_page(events, seq, limit))
+        crate::events::stored_page(&self.dir(id)?.join(EVENTS_FILE), Some(seq), limit)
     }
 
     /// The sessions a session started as children, in the order its log names
@@ -437,7 +420,7 @@ impl SessionStore {
     /// `run/` written when the child is made.
     pub fn children_of(&self, id: &SessionId) -> Result<Vec<SessionId>, StoreError> {
         let path = self.dir(id)?.join(EVENTS_FILE);
-        let log = match open_log(&path) {
+        let log = match open_regular(&path) {
             Ok(log) => log,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(StoreError::io(&path, error)),
@@ -494,7 +477,7 @@ impl SessionStore {
 
     /// Take the lock on an existing session and hold nothing but its directory.
     ///
-    /// One step further back than [`SessionStore::open_locked`]: neither the
+    /// One step further back than [`SessionStore::open`]: neither the
     /// index nor the log is read, so this succeeds for a session whose
     /// `meta.json` is missing and whose log cannot be parsed. That is what a
     /// resume needs, because the command a killed servo left running is
@@ -523,8 +506,7 @@ impl SessionStore {
     /// A shared lock is tried without waiting and dropped at once, so the probe
     /// never writes the pid file and never blocks. It holds that shared lock for
     /// the moment it takes to drop it: a resume that tries to take the session in
-    /// that same moment is told the session is locked. Only operations a person
-    /// types probe, which is why that window is accepted rather than closed.
+    /// that same moment looks a second time before it says that the session is locked.
     pub fn holder(&self, id: &SessionId) -> Result<Option<u32>, StoreError> {
         let dir = self.dir(id)?;
         if !dir.is_dir() {
@@ -819,7 +801,19 @@ impl SessionStore {
         })
     }
 
+    /// The lock on the session `id` in `dir`, which waits for no process that has it open.
     pub(super) fn try_lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
+        match Self::claim_once(id, dir) {
+            // A probe of [`holder`](Self::holder) has it for a moment only.
+            Err(StoreError::SessionLocked { .. }) => {
+                thread::sleep(PROBED_WITHIN);
+                Self::claim_once(id, dir)
+            }
+            answer => answer,
+        }
+    }
+
+    fn claim_once(id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
         let path = dir.join(LOCK_FILE);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
@@ -873,7 +867,7 @@ fn ordered_by_activity(mut entries: Vec<Dated>) -> Vec<SessionMeta> {
 
 /// The index entry a listing shows for the session in `dir`, or `None` for one that
 /// was never started.
-fn listed_meta(dir: &Path, id: &SessionId) -> Result<Option<SessionMeta>, StoreError> {
+pub(super) fn listed_meta(dir: &Path, id: &SessionId) -> Result<Option<SessionMeta>, StoreError> {
     // A missing or empty log is a session that was never started, and
     // skipping it silently is right. Any other failure is a directory
     // the listing owed the person, and hiding it would also hide it
@@ -891,7 +885,7 @@ fn listed_meta(dir: &Path, id: &SessionId) -> Result<Option<SessionMeta>, StoreE
             // The entry stays in memory: a listing holds no lock,
             // and the session may be one another process is writing to.
             let path = dir.join(EVENTS_FILE);
-            let log = open_log(&path).map_err(|error| StoreError::io(&path, error))?;
+            let log = open_regular(&path).map_err(|error| StoreError::io(&path, error))?;
             let mut created = false;
             let mut rebuilt = Rebuilt::new(id);
             each_event(&path, BufReader::new(log), |event, _| {

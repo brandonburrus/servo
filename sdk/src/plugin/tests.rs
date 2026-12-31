@@ -2,7 +2,6 @@ use super::*;
 use crate::PromptBlock;
 use crate::SlashCommand;
 use crate::protocol::PromptEnv;
-use crate::secrets::SecretsSlot;
 #[cfg(feature = "pricing")]
 use crate::{PriceTable, Pricing};
 use serde::Deserialize;
@@ -205,76 +204,6 @@ fn two_configs_are_equal_only_when_settings_and_layers_both_match() {
         PluginConfig::new(settings).with_extension(vec![elsewhere]),
         "the same file under another scope is a different layer"
     );
-}
-
-/// A store that only names itself: the registry tests never read a value.
-struct NamedStore(&'static str);
-
-impl SecretStore for NamedStore {
-    fn id(&self) -> &str {
-        self.0
-    }
-
-    fn get(&self, _: &str) -> Result<Option<crate::secrets::SecretValue>> {
-        Ok(None)
-    }
-
-    fn set(&self, _: &str, _: &crate::secrets::SecretValue) -> Result<()> {
-        Ok(())
-    }
-
-    fn remove(&self, _: &str) -> Result<bool> {
-        Ok(false)
-    }
-
-    fn list(&self) -> Result<Vec<crate::secrets::SecretEntry>> {
-        Ok(Vec::new())
-    }
-}
-
-#[test]
-fn a_host_without_a_handle_holds_an_empty_one() {
-    assert!(HostContext::new().secrets().store().is_none());
-}
-
-#[test]
-fn a_host_given_a_handle_shares_it_with_the_plugin_through_config() {
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    let host = HostContext::new().with_secrets(handle.clone());
-    let config = PluginConfig::default().with_host(host);
-    let kept_by_the_plugin = config.host().secrets();
-    assert!(
-        kept_by_the_plugin.store().is_none(),
-        "nothing is behind the handle while the set registers"
-    );
-
-    slot.provide(Some(Arc::new(NamedStore("keychain"))));
-
-    assert_eq!(
-        kept_by_the_plugin.store().expect("the host filled it").id(),
-        "keychain"
-    );
-    assert_eq!(
-        config.host().secrets().store().expect("same handle").id(),
-        "keychain"
-    );
-}
-
-/// Every config built from the host's context shares the one handle, so what
-/// one plugin kept names the same store as what the next plugin kept.
-#[test]
-fn configs_built_from_one_host_all_see_the_store_the_host_provides() {
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    let host = HostContext::new().with_secrets(handle.clone());
-    let first = PluginConfig::default().with_host(host.clone());
-    let second = PluginConfig::default().with_host(host);
-
-    slot.provide(Some(Arc::new(NamedStore("keychain"))));
-
-    assert_eq!(first.host().secrets().store().unwrap().id(), "keychain");
-    assert_eq!(second.host().secrets().store().unwrap().id(), "keychain");
 }
 
 #[test]
@@ -624,4 +553,45 @@ fn the_variables_of_every_plugin_are_kept_together() {
         contributions.add(registry);
     }
     assert_eq!(contributions.secret_env(), ["A_KEY", "B_KEY"]);
+}
+
+/// A listing names what has a place in it, under the plugin that registered it.
+#[test]
+fn the_listed_contributions_carry_their_plugin_and_kind() {
+    let mut registry = Registry::new("jobs");
+    registry.prompt(block(100, "index"));
+    registry.slash_command(Arc::new(Named("jobs")));
+    registry.hook_turn_start(Arc::new(Watches));
+    registry.in_children(|registry| registry.hook_turn_start(Arc::new(Watches)));
+    let mut contributions = Contributions::default();
+    contributions.add(registry);
+
+    let listed: Vec<(&str, crate::ContributionListing)> = contributions.listed().collect();
+
+    assert!(listed.iter().all(|(plugin, _)| *plugin == "jobs"));
+    let mut row = crate::PluginContributionsListing::default();
+    for (_, entry) in listed {
+        row.push(entry);
+    }
+    assert_eq!(row.hooks.len(), 1, "a hook for children only is left out");
+    assert_eq!(row.prompts[0].order, 100);
+    assert_eq!(row.slash_commands, ["jobs"]);
+}
+
+#[test]
+fn what_waits_for_the_registration_runs_when_the_session_goes_by_it() {
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut registry = Registry::new("mcp");
+    let counted = Arc::clone(&runs);
+    registry.on_used(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    let mut merged = Contributions::default();
+    merged.add(registry);
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    for used in merged.on_used() {
+        used.call();
+    }
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
