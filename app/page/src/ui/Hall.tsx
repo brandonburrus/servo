@@ -69,10 +69,10 @@ export function Hall({ hall, desk, place }: { hall: Model; desk: Desk; place: Pl
               />
             </label>
             <Choose
-              name="Workspace" isOpen={open === "space"} flip={() => setOpen(open === "space" ? null : "space")} label={space?.name ?? "Every workspace"}
+              name="Project" isOpen={open === "space"} flip={() => setOpen(open === "space" ? null : "space")} label={space?.name ?? "Every project"}
               {...(space ? { icon: <SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={15} />, clear: () => hall.set({ root: null }) } : {})}
               options={[
-                { name: "Every workspace", isOn: !hall.root, pick: () => hall.set({ root: null }) },
+                { name: "Every project", isOn: !hall.root, pick: () => hall.set({ root: null }) },
                 ...desk.lists.groups.map((it) => ({
                   name: it.name, isOn: it.root === hall.root, pick: () => hall.set({ root: it.root }),
                   icon: <SpaceIcon icon={it.icon} color={it.color} size={15} />,
@@ -147,7 +147,7 @@ function Choose({ name, label, icon, isSet = false, isOpen, flip, clear, options
       <button type="button" className={`ch lt hmb ${clear ? "has" : ""} ${isSet ? "pick" : ""}`} aria-label={`${name}: ${label}`} aria-expanded={isOpen} onClick={flip}>
         {icon}<span className="cut" style={{ maxWidth: 160 }}>{label}</span><Icon of="DOWN" />
       </button>
-      {clear && <button type="button" className="ib sm" aria-label="Show every workspace" title="Show every workspace" onClick={clear}><Icon of="X" /></button>}
+      {clear && <button type="button" className="ib sm" aria-label="Show every project" title="Show every project" onClick={clear}><Icon of="X" /></button>}
       {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed" }} onClick={flip} />}
       <span
         {...keys} className={`glass pop tl2 scroll ${isOpen ? "on" : ""}`} role="group" aria-label={name} inert={!isOpen}

@@ -23,7 +23,7 @@ import { Lines } from "./Lines";
 import { PickedBar } from "./PickedBar";
 import { useLight } from "./App";
 import { Doc, Pictures } from "./Rich";
-import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
+import { IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 import { Segments } from "./Segments";
 
 const CHANGED: Mark = { letter: "M", title: "Changed", color: "var(--need)" };
@@ -52,7 +52,8 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
     const timer = saves ? setTimeout(() => changes.touch(), 1500) : undefined;
     return () => clearTimeout(timer);
   }, [changes, saves]);
-  const [own, isAbove] = useAbove();
+  const [own, side] = useSide();
+  const isAbove = side === "above";
   const [hasTree, flipTree] = useTree();
 
   // A folder that a message names is seen in the tree, and a file has its row in view.
@@ -101,7 +102,7 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
   });
   return (
     <>
-      <div ref={own} className="lh" style={{ position: "relative" }}>
+      <div ref={own} className={`lh ${side === "right" ? "trR" : ""}`} style={{ position: "relative" }}>
         {nodes.length > 0 && !it.problem && (
           <>
             <button
@@ -116,13 +117,13 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
       </div>
       {hasMenu && (
         <More
-          close={() => setMenu(false)} find={canFind ? () => at.inFile.open() : null}
+          right={side === "right" ? 46 : 12} close={() => setMenu(false)} find={canFind ? () => at.inFile.open() : null}
           ignored={repository ? { isOn: showsIgnored, flip: () => flipIgnored(!showsIgnored) } : null}
         />
       )}
       {it.problem ? <p className="none">{spelled(told(it.problem))}</p>
       : nodes.length || it.path !== null ? (
-        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
+        <div style={layAt(side)}>
           {hasTree && nodes.length > 0 && <Tree
             isAbove={isAbove} nodes={nodes} chosen={it.path}
             attach={(path) => {
@@ -135,20 +136,20 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
           />}
           <File at={at} opensFormatted={opensFormatted} change={it.path ? changed.get(it.path) : undefined} />
         </div>
-      ) : it.isRead ? <p className="none">No files yet.</p> : <ComingFiles label="Reading the files" isAbove={isAbove} hasTree={hasTree} />}
+      ) : it.isRead ? <p className="none">No files yet.</p> : <ComingFiles label="Reading the files" side={side} hasTree={hasTree} />}
     </>
   );
 }
 
 /** What a view of files offers beside them, here and for a pull request. */
-export function More({ find, ignored = null, close, top = 78 }: { top?: number; find: (() => void) | null; ignored?: { isOn: boolean; flip: () => void } | null; close: () => void }) {
+export function More({ find, ignored = null, close, top = 78, right = 12 }: { top?: number; right?: number; find: (() => void) | null; ignored?: { isOn: boolean; flip: () => void } | null; close: () => void }) {
   const keys = useMenuKeys<HTMLDivElement>(true);
   return (
     <>
       <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />
       <div
         {...keys} className="glass pop tr on" role="menu" aria-label="More"
-        style={{ position: "absolute", top, right: 12, width: 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+        style={{ position: "absolute", top, right, width: 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
       >
         {find && (
           <button type="button" className="opt" role="menuitem" onClick={() => { close(); find(); }}>

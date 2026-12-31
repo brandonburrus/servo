@@ -176,14 +176,22 @@ test("a check that failed opens to its log", async () => {
   await isLevel("the whole log", true);
 });
 
-test("the icon in the header creates the pull request, and its menu says how", async () => {
+/** Something about the pull request in the menu above the conversation. */
+const more = async (name: string) => {
+  await click('header button[aria-label="More"]');
+  await click('[role="menu"][aria-label="More"] .opt', name);
+};
+
+test("the menu above the conversation creates the pull request, and says how", async () => {
   const start = async () => {
     await open("scene=reading&github=servo&makes=600");
     await click(".side .row", "Fix flaky login test");
     await wait(300);
   };
   await start();
-  await click('header button[aria-label="Create PR"]');
+  await click('header button[aria-label="More"]');
+  await isLevel("what the menu above the conversation has", true);
+  await click('[role="menu"][aria-label="More"] .opt', "Create PR");
   await wait(150);
   expect(await page.run(look, 'header [aria-label="Creating the pull request"]', null, false)).toBeTruthy();
   await isLevel("while it is created");
@@ -192,7 +200,7 @@ test("the icon in the header creates the pull request, and its menu says how", a
   expect(await texts(".pst")).toEqual(["Open"]);
   expect(await texts(".prt")).toEqual(["Wait for the login page before the test clicks #413"]);
   await start();
-  await click('header button[aria-label="Pull request options"]');
+  await more("Pull request options");
   await isLevel("how to create a pull request", true);
   await click('[role=switch][aria-label="Draft first"]');
   await click('[role=switch][aria-label="Auto-Merge"]');
@@ -203,7 +211,7 @@ test("the icon in the header creates the pull request, and its menu says how", a
   await wait(1500);
   expect(await texts(".pst")).toEqual(["Draft"]);
   expect(await texts(".amt b")).toEqual(["Auto-Merge is on"]);
-  await click('header button[aria-label="Pull request options"]');
+  await more("Pull request options");
   await isLevel("the menu of a draft", true);
   await click(".pbp .opt", "Mark as ready for review");
   await wait(300);

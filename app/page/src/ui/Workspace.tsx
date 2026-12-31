@@ -21,7 +21,7 @@ export function Workspace({ settings, root }: { settings: Settings; root: string
   useEffect(() => () => {
     if (kept.current !== null) keeps.current();
   }, []);
-  if (!space) return settings.isRead ? <p className="none">This workspace is not in the app any more.</p> : null;
+  if (!space) return settings.isRead ? <p className="none">This project is not in the app any more.</p> : null;
 
   const color = space.color && Object.hasOwn(COLORS, space.color) ? space.color : "gray";
   const icon = space.icon && isSpaceIcon(space.icon) ? space.icon : "folder";

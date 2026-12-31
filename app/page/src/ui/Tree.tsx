@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import type { Look } from "../model/look";
 import { Named } from "../model/named";
 import { useStore } from "../model/store";
 import type { Node } from "../model/tree";
@@ -11,8 +12,17 @@ import { MenuItem, useMenuKeys } from "./RowMenu";
 /** Below this width of the panel, the files stand over their lines. */
 const ABOVE = 460;
 
-/** Whether what `ref` is on is too narrow for the files beside their lines. */
-export function useAbove(): [ref: React.RefObject<HTMLDivElement | null>, isAbove: boolean] {
+export type Side = NonNullable<Look["tree"]>;
+/** Where the owner wants the files. */
+export const TreeSide = createContext<Side>("right");
+/** The files and their lines, in that order in the document, with the files at `side` of them. */
+export const layAt = (side: Side): CSSProperties => ({
+  flex: 1, minHeight: 0, display: "flex", flexDirection: side === "above" ? "column" : side === "right" ? "row-reverse" : "row", gap: 6, padding: "0 8px 8px",
+});
+
+/** Where the files stand in what `ref` is on, which can be too narrow for them beside their lines. */
+export function useSide(): [ref: React.RefObject<HTMLDivElement | null>, side: Side] {
+  const wanted = useContext(TreeSide);
   const own = useRef<HTMLDivElement>(null);
   const [isAbove, setAbove] = useState(false);
   useLayoutEffect(() => {
@@ -22,7 +32,7 @@ export function useAbove(): [ref: React.RefObject<HTMLDivElement | null>, isAbov
     see();
     return () => eye.disconnect();
   }, []);
-  return [own, isAbove];
+  return [own, isAbove ? "above" : wanted];
 }
 
 /** Whether the tree is shown, which the app keeps for every part of the panel that has one. */

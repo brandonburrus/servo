@@ -32,7 +32,7 @@ export function JobsButton({ at, place }: { at: Conversation; place: Place }) {
   if (jobs.isEmpty) return null;
   return (
     <button
-      type="button" className="glass br" aria-label={`Background jobs, ${jobs.count} running`} title="Background jobs" aria-expanded={place.areJobsOpen}
+      type="button" className="ib njob" aria-label={`Background jobs, ${jobs.count} running`} title="Background jobs" aria-expanded={place.areJobsOpen}
       onClick={() => place.toJobs(!place.areJobsOpen)}
     >
       <Icon of="TERM" /><span className="cnt">{jobs.count}</span>

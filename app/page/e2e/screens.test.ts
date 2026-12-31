@@ -33,11 +33,15 @@ test("each menu, the search, and the page with all sessions", async () => {
     await page.press("Escape");
     await wait(250);
   }
+  await click('header button[aria-label="More"]');
+  await isLevel("what can be done with the session in view", true);
+  await page.press("Escape");
+  await wait(250);
   await click(".hgo");
   await isLevel("all sessions");
   await click(".wsn");
-  await isLevel("the sessions of one workspace");
-  for (const name of ["Workspace", "State", "Group by"]) {
+  await isLevel("the sessions of one project");
+  for (const name of ["Project", "State", "Group by"]) {
     await click(`button[aria-label^="${name}:"]`);
     await isLevel(name, true);
     await page.press("Escape");

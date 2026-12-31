@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Conversation } from "../model/conversation";
 import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
@@ -13,6 +14,12 @@ const WIDTH = 248;
 /** From this many on, the branches can be searched. */
 const SEARCHED = 9;
 
+/** How far the group that `button` is in ends from the right of the conversation. */
+export function rightOf(button: HTMLElement) {
+  const group = button.closest<HTMLElement>(".grp")!;
+  return Math.round(button.closest("main")!.getBoundingClientRect().right - group.getBoundingClientRect().right);
+}
+
 /** The branch that a session works on. Its menu goes to another, makes one, or moves the session to a worktree. */
 export function BranchButton({ at, place }: { at: Conversation; place: Place }) {
   useStore(at);
@@ -21,15 +28,16 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
   const [isOpen, setOpen] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
-  const [left, setLeft] = useState(0);
-  const button = useRef<HTMLButtonElement>(null);
+  const [right, setRight] = useState(0);
+  /** The menu is beside the glass of its button, as it would be cut off in it. */
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  const button = useRef<HTMLButtonElement | null>(null);
   useEffect(() => void at.branches.read(), [at, at.cwd]);
 
   const open = () => {
     // Its rows are there from the last time, and what is new comes in.
     void at.branches.read(true);
-    const main = button.current!.offsetParent as HTMLElement;
-    setLeft(Math.max(8, Math.min(button.current!.offsetLeft, main.clientWidth - WIDTH - 8)));
+    setRight(rightOf(button.current!));
     setName(null);
     setTyped("");
     setOpen(true);
@@ -71,20 +79,23 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
       {isOn && <Icon of="TICK" />}
     </button>
   );
+  // A session that has begun has its branch in the tip alone.
+  const isNamed = at.isNew || !!doing;
   const isTree = now?.linked || at.makesWorktree;
   return (
     <>
       <button
-        ref={button} type="button" className={`glass br ${isOpen ? "on" : ""}`} aria-label={`Branch ${label}`} aria-expanded={isOpen} disabled={!!doing}
-        title={doing ? `${doing}…` : spelled(label)} onClick={() => (isOpen ? close() : open())}
+        ref={(it) => { button.current = it; if (it) setMain(it.closest("main")); }} type="button" className={`ib ${isNamed ? "njob" : ""}`} aria-label={`Branch ${label}`} aria-expanded={isOpen} disabled={!!doing}
+        title={doing ? `${doing}…` : `Branch ${spelled(label)}`} onClick={() => (isOpen ? close() : open())}
       >
         <Ui of={isTree ? "folder-git-2" : "git-branch"} size={15} />
-        <span className="cut">{doing ? <Awaited>{doing}…</Awaited> : spelled(label)}</span><Icon of="DOWN" />
+        {isNamed && <span className="cut">{doing ? <Awaited>{doing}…</Awaited> : spelled(label)}</span>}
       </button>
+      {main && createPortal(<>
       {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={close} />}
       <div
-        className={`glass pop tl2 ${isOpen ? "on" : ""}`} role="group" aria-label="Branch" inert={!isOpen}
-        style={{ position: "absolute", top: 54, left, width: WIDTH, borderRadius: 16, padding: 6, boxSizing: "border-box", zIndex: 4 }}
+        className={`glass pop tr ${isOpen ? "on" : ""}`} role="group" aria-label="Branch" inert={!isOpen}
+        style={{ position: "absolute", top: 54, right, width: WIDTH, borderRadius: 16, padding: 6, boxSizing: "border-box", zIndex: 4 }}
       >
         {all.length >= SEARCHED && (
           <label className="well fldb"><Icon of="FINDT" /><input type="text" aria-label="Find a branch" placeholder="Find a branch" spellCheck={false} value={typed} onChange={(event) => setTyped(event.target.value)} /></label>
@@ -142,6 +153,7 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
           void at.moveToWorktree();
         })}
       </div>
+      </>, main)}
     </>
   );
 }

@@ -120,7 +120,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
           </div>
           {settings.spaces.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-              <h3 className="mh">Workspaces</h3>
+              <h3 className="mh">Projects</h3>
               {settings.spaces.map((it) => {
                 const isOn = !isSearch && it.root === root;
                 return (
@@ -142,7 +142,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
               <button type="button" className="ib" aria-label="Back" title="Back" style={{ margin: "0 -4px 0 -8px" }} onClick={() => go(browsed === null ? "providers" : "browser")}><Icon of="BACK" /></button>
             )}
             <h2 data-tauri-drag-region style={{ margin: 0, fontSize: 18, fontWeight: 650 }}>
-              {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Workspace" : browsed !== null ? calledAt(settings, browsed) : provider === null ? page.name : titleOf(settings, provider)}
+              {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Project" : browsed !== null ? calledAt(settings, browsed) : provider === null ? page.name : titleOf(settings, provider)}
             </h2>
             {!isSearch && page?.act && page.id === at && <button type="button" className="ch lt" style={{ marginLeft: "auto" }} onClick={page.act.run}>{page.act.name}</button>}
             {close && <button type="button" className="ib" aria-label="Close" title="Close  esc" style={{ margin: !isSearch && page?.act ? "0 -8px 0 0" : "0 -8px 0 auto" }} onClick={close}><Icon of="X" /></button>}

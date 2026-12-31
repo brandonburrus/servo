@@ -10,7 +10,8 @@ import { useStore } from "../model/store";
 import { titleOf } from "../model/automations";
 import { flowTitle } from "../model/flows";
 import { useDrawn } from "./drawn";
-import { BranchButton } from "./Branch";
+import { TopGroup } from "./TopGroup";
+import { TreeSide } from "./Tree";
 import { lastInView } from "./FindInTalk";
 import { AutomationDialogs } from "./AutomationDialogs";
 import { Automations } from "./Automations";
@@ -18,13 +19,12 @@ import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Diamond } from "./Agents";
 import { Inspector } from "./Inspector";
-import { JobList, JobsButton } from "./JobList";
+import { JobList } from "./JobList";
 import { Loading } from "./Loading";
 import { ManageSheet } from "./ManageSheet";
 import { isNaming, NameField } from "./NameField";
 import { NewMenu } from "./NewMenu";
 import { ProjectSheet } from "./ProjectSheet";
-import { PullIconButton } from "./PullEdit";
 import { Palette } from "./Palette";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
@@ -238,6 +238,7 @@ export function App({ desk, place, looks, shellAnswered }: {
   return (
     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
       <PlainSpaces.Provider value={look.icons === false}>
+      <TreeSide.Provider value={isOver && look.tree === "above" ? "left" : (look.tree ?? "right")}>
       <div className={root.className} onClick={flash} style={root.style as React.CSSProperties}>
         <div className="win" style={{ position: "absolute", inset: 0 }}>
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
@@ -270,6 +271,7 @@ export function App({ desk, place, looks, shellAnswered }: {
         {at && <UndoDialog key={keyOf(at)} at={at} />}
         {quits && <Quit {...quits} desk={desk} close={() => setQuits(null)} />}
       </div>
+      </TreeSide.Provider>
       </PlainSpaces.Provider>
     </OpenLink.Provider>
   );
@@ -408,7 +410,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
         <span style={{ marginLeft: 12, display: "flex" }}><Lights margin={6} /></span>
         <span className="glass cap hist">
           <button type="button" className="ib" aria-label="Show the sidebar" title="Show the sidebar" onClick={show}><Icon of="SIDE" /></button>
-          <button type="button" className="ib" aria-label="New" title="New session or project" aria-haspopup="menu" aria-expanded={isNewOpen} onClick={() => setNew(!isNewOpen)}><Icon of="PLUS" /></button>
+          <button type="button" className="ib" aria-label="New" title="New session or project" aria-haspopup="menu" aria-expanded={isNewOpen} onClick={() => setNew(!isNewOpen)}><Icon of="COMPOSE" /></button>
         </span>
         {isNewOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setNew(false)} />}
         <NewMenu place={place} isOpen={isNewOpen} close={() => setNew(false)} className="tl2" style={{ top: "calc(var(--strip) - 6px)", left: 82 }} />
@@ -423,9 +425,8 @@ function Header({ desk, place, hasSide, show, showPanel }: {
         </>
       )}
       <span style={{ flex: 1 }} data-tauri-drag-region />
-      {at && <JobsButton at={at} place={place} />}
+      {at && <TopGroup key={keyOf(at)} at={at} desk={desk} place={place} />}
       {place.inspector && <button type="button" className="glass br" title="Back to the conversation  esc" onClick={() => place.leaveInspector()}>Done</button>}
-      {at && !place.agent && !place.inspector && <PullIconButton key={at.session} at={at} />}
       {showPanel && (
         <span className="glass cap topanel">
           {at && <NewBrowser at={at} />}
@@ -460,7 +461,6 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
     ...way.slice(0, -1).map((it) => ({ name: spelled(it.name), isAgent: true, go: () => place.inspectAgent(inspector.keyOf(it.at)) })),
   ] : agent ? [{ name: session, go: () => place.enter(null) }, ...agent.above.map((it) => ({ name: spelled(it.label), isAgent: true, go: () => place.enter(it.id) }))] : [];
   const middle = over.length > 1 ? "hide-m" : "";
-  const branch = agent?.branch ?? at.branch;
   return (
     <>
       <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
@@ -503,11 +503,6 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
           </h1>
         )}
       </nav>
-      {!agent ? <BranchButton key={keyOf(at)} at={at} place={place} /> : branch && (
-        <span className="glass br in" title={`The branch it works on: ${branch}`} aria-label={`Branch ${branch}`}>
-          <Ui of="git-branch" size={15} /><span className="cut">{branch}</span>
-        </span>
-      )}
       {upAt !== null && over.length > 1 && (
         <>
           <button type="button" className="veil" aria-label="Close" onClick={() => setUpAt(null)} />
@@ -536,7 +531,7 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
       <Ui of="layout-grid" color="var(--dim)" />
       {root && (
         <>
-          <button type="button" className="crumb hide-s" title="Show every workspace" style={{ whiteSpace: "nowrap" }} onClick={() => hall.set({ root: null })}>{all}</button>
+          <button type="button" className="crumb hide-s" title="Show every project" style={{ whiteSpace: "nowrap" }} onClick={() => hall.set({ root: null })}>{all}</button>
           <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
         </>
       )}

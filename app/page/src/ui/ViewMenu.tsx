@@ -19,15 +19,17 @@ interface Sub {
   picks: Pick[];
 }
 
-const GROUPS: [View["group"], string][] = [["workspace", "Workspace"], ["status", "Status"], ["none", "None"]];
+const GROUPS: [View["group"], string][] = [["workspace", "Project"], ["status", "Status"], ["none", "None"]];
 const SORTS: [View["sort"], string][] = [["used", "Last activity"], ["name", "Name"], ["status", "Status"]];
 const SHOWS = [["repository", "Repository"], ["branch", "Branch"], ["time", "Time"], ["archived", "Archived"]] as const;
 
 /** How the sidebar is grouped, ordered, and filtered. */
-export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean; close: () => void }) {
+export function ViewMenu({ desk, isOpen, under, close }: { desk: Desk; isOpen: boolean; under: number; close: () => void }) {
   const { view } = desk;
   const [open, setOpen] = useState<string | null>(null);
-  const [top, setTop] = useState(76);
+  /** Under its button, unless that is so low that the menu would not fit. */
+  const below = Math.max(44, Math.min(under, innerHeight - 400));
+  const [top, setTop] = useState(below);
   const keys = useMenuKeys<HTMLDivElement>(isOpen);
   const side = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -78,7 +80,7 @@ export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean;
   const shown = now ?? last.current;
 
   const show = (id: string, button: HTMLElement) => {
-    setTop(76 + button.offsetTop - 6);
+    setTop(below + button.offsetTop - 6);
     setOpen(id);
   };
   useLayoutEffect(() => {
@@ -114,7 +116,7 @@ export function ViewMenu({ desk, isOpen, close }: { desk: Desk; isOpen: boolean;
     <>
       <div
         {...keys} className={`glass pop tr ${isOpen ? "on" : ""}`} role="group" aria-label="Group, sort and filter" inert={!isOpen}
-        style={{ position: "absolute", top: 76, left: 34, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, outline: "none" }}
+        style={{ position: "absolute", top: below, left: 34, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, outline: "none" }}
       >
         {subs.slice(0, 3).map(row)}
         <div className="sepl" />
