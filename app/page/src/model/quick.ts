@@ -229,7 +229,7 @@ export class Quick {
     const it = to.session ? desk.conversation(to.session) : Conversation.begun(to.root, to.root, null, desk);
     if (!it) return { text: "This session is not there any more.", act: "Open Servo" };
     if (it.stage.is === "needs") return WAITS;
-    await it.reply(text, quote && [{ from: quote.from ?? "another app", text: quote.text }]);
+    await it.reply(text, quote && [{ from: sourceOf(quote.from), text: quote.text }]);
     // Read anew, since sending changes it.
     const { stage } = it as { stage: Conversation["stage"] };
     if (stage.is === "needs") {
@@ -247,6 +247,12 @@ export class Quick {
     }
     return null;
   }
+}
+
+/** The app's name as Servo takes one for where text came from: at most 40 plain letters, digits and a few signs. */
+export function sourceOf(app: string | null): string {
+  const plain = (app ?? "").normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^A-Za-z0-9._/#:-]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
+  return plain || "another-app";
 }
 
 export const WAITS: Refusal = { text: "This session waits for you. Answer that in the window first.", act: "Open" };

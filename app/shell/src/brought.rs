@@ -3,10 +3,16 @@
 
 use crate::{commands::files_on, look};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSPasteboard, NSRunningApplication, NSWorkspace};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationOptions, NSPasteboard, NSRunningApplication,
+};
 use objc2_foundation::NSString;
 use serde::Serialize;
-use std::sync::{Mutex, PoisonError};
+use std::{
+    sync::{Mutex, PoisonError, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -33,7 +39,7 @@ pub fn set_up(app: &AppHandle) {
         servo_agent_app_object::serve(
             main,
             Box::new(move |from| comes(&one, folder_on(from))),
-            Box::new(move |from| comes(&other, text_on(from))),
+            Box::new(move |from| comes(&other, text_on(main, from))),
         );
     });
 }
@@ -47,7 +53,48 @@ fn comes(app: &AppHandle, it: Option<Brought>) {
         .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = it;
-    let _ = app.emit_to(look::MAIN, "brought", ());
+    let app = app.clone();
+    thread::spawn(move || {
+        gives_back(&app);
+        let _ = app.emit_to(look::MAIN, "brought", ());
+    });
+}
+
+/// macOS brings the app to the front for a service, a moment before or after it calls. The panel comes over the other app,
+/// so that one gets its place back first: while the front changes, the panel would lose the keyboard and close.
+fn gives_back(app: &AppHandle) {
+    let begun = Instant::now();
+    let mut was_front = false;
+    while begun.elapsed() < if was_front { SETTLES } else { COMES } {
+        let (says, hears) = mpsc::channel();
+        let _ = app.run_on_main_thread(move || {
+            let _ = says.send(MainThreadMarker::new().is_some_and(yields));
+        });
+        match hears.recv() {
+            Ok(true) => was_front = true,
+            Ok(false) if was_front => return,
+            _ => {}
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// How long macOS may take to bring this app to the front, and the other one back.
+const COMES: Duration = Duration::from_millis(300);
+const SETTLES: Duration = Duration::from_millis(1500);
+
+/// Let the other app to the front, if this one just took its place.
+fn yields(main: MainThreadMarker) -> bool {
+    let own = NSApplication::sharedApplication(main);
+    let other = servo_agent_app_object::other(main).filter(|_| own.isActive());
+    if let Some(other) = &other {
+        own.yieldActivationToApplication(other);
+        other.activateFromApplication_options(
+            &NSRunningApplication::currentApplication(),
+            NSApplicationActivationOptions::empty(),
+        );
+    }
+    other.is_some()
 }
 
 /// Several can be chosen, and a session is in one.
@@ -58,16 +105,13 @@ fn folder_on(pasteboard: &NSPasteboard) -> Option<Brought> {
         .map(Brought::Folder)
 }
 
-fn text_on(pasteboard: &NSPasteboard) -> Option<Brought> {
+fn text_on(main: MainThreadMarker, pasteboard: &NSPasteboard) -> Option<Brought> {
     let kind = NSString::from_str("public.utf8-plain-text");
     let text = pasteboard.stringForType(&kind)?.to_string();
     if text.trim().is_empty() {
         return None;
     }
-    // The app stays in front, since the panel comes over it. While Servo starts it can be Servo itself.
-    let from = NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .filter(|it| *it != NSRunningApplication::currentApplication())
+    let from = servo_agent_app_object::other(main)
         .and_then(|it| it.localizedName())
         .map(|it| it.to_string());
     Some(Brought::Text { text, from })

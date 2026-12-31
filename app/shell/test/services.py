@@ -54,6 +54,13 @@ def picks(top: object, app: str, service: str) -> bool:
     return True
 
 
+def chooses(top: object, menu: str, name: str) -> bool:
+    bar = value(top, "AXMenuBar")
+    own = next((it for it in value(bar, "AXChildren") or [] if value(it, "AXTitle") == menu), None)  # type: ignore[attr-defined]
+    it = items(own).get(name) if own else None
+    return it is not None and Ax.AXUIElementPerformAction(it, "AXPress") == 0
+
+
 class Finder:
     def __init__(self) -> None:
         pid = subprocess.run(["pgrep", "-x", "Finder"], capture_output=True, text=True, check=True).stdout
@@ -118,6 +125,7 @@ def goes_out(app: App, home: Path) -> None:
     check("Changes has the file", row is not None)
     if row is None:
         print(app.says(), flush=True)
+        Screen().show("changes")
         return
     left, top, right, bottom = box(row)
     at = (left + 60, (top + bottom) / 2)
@@ -160,6 +168,7 @@ def starts(app: Path, editor: Editor) -> None:
     check("with the quick window", until(lambda: 101 in layers(), 40))
     time.sleep(6)
     Screen().show("service-start")
+    check("over the other app", "TextEdit" in app_in_front())
     check("which stays", 101 in layers())
     check("and without the other one", 0 not in layers())
     os.kill(pid, signal.SIGTERM)
@@ -178,9 +187,13 @@ def main() -> None:
         running.press("Message", "AXTextArea")
         key(N, COMMAND)
         time.sleep(1)
+        # Changes are what Git says, and its own files can run commands, so the folder has to be trusted.
+        subprocess.run(["git", "init", "--quiet"], cwd=home / "work", check=True)
         write("Write the limits")
         key(RETURN)
+        running.press("Trust this folder", "AXButton")
         check("the file is written", until(lambda: (home / "work/limits.md").exists(), 30))
+        check("the menu opens Changes", chooses(running.top, "View", "Changes"))
         goes_out(running, home)
         check("the app still runs", running.process.poll() is None)
     starts(app, editor)

@@ -1087,12 +1087,13 @@ switches in the settings hold for the terminal as well. Whether the text is show
 
 - **`New Servo Session Here` is in the right-click menu of a folder** in the Finder, and `Send to Servo` in that of selected text
   in any app. macOS puts both under `Services`, where its settings can turn them off or give them a shortcut. Both open the quick
-  window over the app that is in front.
+  window over the app that is in front. macOS brings Servo to the front for them, so Servo gives the other app its place back
+  before the window opens.
 - **A folder is where the new session starts**, in its repository when it is in one. It joins the sidebar only once something is
   sent there. When it is new and holds something that needs trust, the window says beforehand that Servo will ask. During the
   first start it is the answer to the question for a folder.
 - **Text stands above the field** with the app it is from, and can be taken away. It goes along as words that are not the
-  owner's, which the model is told. When the message can't go and comes back to the message field, the text stands under it as
+  owner's, which the model is told, with the app's name in the letters that `servo rpc` takes for a source: `Google-Chrome`. When the message can't go and comes back to the message field, the text stands under it as
   a quote.
 - **Both go when the window is closed with nothing typed.** With something typed they wait there with it.
 - **When the app does not run**, macOS starts it, and only the quick window shows. The main window comes when it is asked for.

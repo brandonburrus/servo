@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Desk } from "../src/model/desk";
 import { Place } from "../src/model/place";
-import { type Asked, type Brought, type PanelHost, Quick, type Quote, type Refusal, type Target, type Told, WAITS, drawnKey, keyOf, knownOf, whyNot } from "../src/model/quick";
+import { type Asked, type Brought, type PanelHost, Quick, type Quote, type Refusal, type Target, type Told, WAITS, drawnKey, keyOf, knownOf, sourceOf, whyNot } from "../src/model/quick";
 import { type NodeHost, type Reply, SERVO, World, linesOf, until } from "./world";
 
 const pressed = (code: string, ...held: ("ctrlKey" | "altKey" | "shiftKey" | "metaKey")[]) =>
@@ -14,6 +14,11 @@ test("a shortcut is read from the keys, and drawn with the symbols of Apple in t
   expect(keyOf(pressed("KeyS", "metaKey", "altKey"))).toBe("Alt+Cmd+KeyS");
   expect(["Alt+Cmd+KeyS", "Ctrl+Alt+Shift+Cmd+Digit4", "Ctrl+Space", "Cmd+ArrowUp", "F5"].map(drawnKey)).toEqual(["⌥⌘S", "⌃⌥⇧⌘4", "⌃Space", "⌘↑", "F5"]);
   expect(whyNot("system", "Cmd+Space")).toBe("macOS already uses ⌘Space. Try another.");
+});
+
+test("the name of an app says where its text came from, in the letters that Servo takes", () => {
+  expect(["TextEdit", "Google Chrome", "Pokémon (beta)", "メモ", null].map(sourceOf)).toEqual(["TextEdit", "Google-Chrome", "Pokemon-beta", "another-app", "another-app"]);
+  expect(sourceOf("a ".repeat(40)).length).toBeLessThanOrEqual(40);
 });
 
 /** The panel, as the page of the window sees it. */
@@ -177,13 +182,13 @@ describe.skipIf(!SERVO)("the quick window", { timeout: 30_000 }, () => {
 
   test("text from another app goes along as words that are not the owner's", () =>
     opened([{ text: "Made." }], async ({ desk, place, panel, fresh }) => {
-      const quote = { text: "Names are cut off.\nSee @one", from: "Notes" };
+      const quote = { text: "Names are cut off.\nSee @one", from: "Google Chrome" };
       expect(await brings(panel, { text: quote })).toEqual({ quote });
       expect(await panel.send("Fix it", fresh, true, quote)).toBeNull();
       await until("it is done", () => panel.items.at(-1) === "0" && desk.items().length === 1);
       const blocks = place.conversation!.transcript.loaded.map(({ block }) => block);
       expect(blocks.find((it) => it.kind === "user")).toMatchObject({ message: "Fix it" });
-      expect(blocks.find((it) => it.kind === "outside")).toMatchObject({ from: "Notes", message: quote.text });
+      expect(blocks.find((it) => it.kind === "outside")).toMatchObject({ from: "Google-Chrome", message: quote.text });
     }));
 
   test("text whose message could not go stands in the field as a quote", () =>
