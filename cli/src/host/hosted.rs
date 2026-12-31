@@ -92,6 +92,7 @@ impl Hosted {
             read_only: asked.read_only,
             purpose: purpose.of,
             read_only_if_held: purpose.read_only,
+            only_command: purpose.only_command,
             name: asked.name,
             base: asked.base,
             agent: asked.agent,
@@ -156,6 +157,8 @@ struct Purpose {
     of: Option<String>,
     /// Whether it only reads where that can be enforced.
     read_only: bool,
+    /// The one command that its model can run.
+    only_command: Option<String>,
 }
 
 #[async_trait]
@@ -173,6 +176,7 @@ impl Sessions for Hosted {
         let purpose = Purpose {
             of: opts.purpose,
             read_only: opts.read_only,
+            only_command: opts.only_command,
         };
         self.reached(new, dir.as_deref(), opts.open.effort, purpose)
             .await

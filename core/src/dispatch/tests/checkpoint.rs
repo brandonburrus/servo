@@ -100,6 +100,7 @@ impl World {
                     ids: Ids::new(),
                 },
                 agent: None,
+                only: None,
                 seat: None,
                 hooks: crate::HookChain::new(
                     &[],

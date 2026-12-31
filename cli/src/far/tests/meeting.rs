@@ -3,9 +3,9 @@
 
 use servo_agent_sdk::protocol::PermissionMode;
 use servo_agent_sdk::{
-    CommandDoc, ConfigAdmin as _, CreateOpts, EndReason, FrontendServices, Input, PickItem,
-    Preview, ResumeOpts, Sessions, SlashCommandEntry, SlashCommandOptions, StartupStep, SwitchTo,
-    Switched, ThemeAdmin as _, UsageNews, UsageQuery, Warning,
+    CommandDoc, ConfigAdmin as _, CreateOpts, EndReason, FrontendServices, Input, NewSession,
+    PickItem, Preview, ResumeOpts, Sessions, SlashCommandEntry, SlashCommandOptions, StartupStep,
+    SwitchTo, Switched, ThemeAdmin as _, UsageNews, UsageQuery, Warning,
 };
 
 use super::*;
@@ -265,7 +265,10 @@ fn the_list_does_there_what_it_does_here() {
             control.startup_in(&project).await.expect("it answers");
             let answer = control.answer_startup(true).await;
             assert!(answer.expect("it is trusted").proceed);
-            let id = library.start(&project, "tidy up").await.expect("it starts");
+            let id = {
+                let new = NewSession::default().with_cwd(project.clone());
+                library.start(new, "tidy up").await.expect("it starts")
+            };
             // It is listed once its first message is stored.
             let is_listed = async {
                 while library.running().await.expect("read").is_empty() {

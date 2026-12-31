@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::NoticeKind;
 use servo_agent_sdk::{
-    HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SecretsHandle,
-    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionStartAnswer,
-    SessionStartHook, SessionStartInput, SlashCommandOptions,
+    HelpTopic, KnownServer, KnownTool, Manifest, McpSources, NarrowRule, Plugin, PluginConfig,
+    Registry, Result, SecretsHandle, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
+    SessionStartAnswer, SessionStartHook, SessionStartInput, SlashCommandOptions,
 };
 
 use crate::changes;
@@ -145,6 +145,7 @@ impl Plugin for Mcp {
                 Arc::clone(&connections),
             )));
         }
+        registry.mcp_sources(Arc::new(Servers(Arc::clone(&connections))));
         registry.slash_command_source(Arc::new(PromptCommands::new(Arc::clone(&connections))));
         registry.slash_command_with(
             Arc::new(McpSlash::new(setup, Arc::clone(&self.hub))),
@@ -199,6 +200,25 @@ fn warn_project_file(registry: &mut Registry, resolved: &Resolved) {
             ),
             "trust the project with servo trust grant, or define the servers in your user config",
         );
+    }
+}
+
+/// The servers, for a plugin that suggests a change through one.
+struct Servers(Arc<Connections>);
+
+impl McpSources for Servers {
+    fn find(&self) -> Vec<KnownServer> {
+        let there = self.0.servers().filter(|server| {
+            let entry = server.entry();
+            entry.approved && entry.given.is_none()
+        });
+        let known = there.map(|server| {
+            let tools = server.kept_tools().into_iter();
+            let tools = tools.map(|tool| KnownTool::new(tool.name, tool.read_only));
+            let command = server.entry().def.command_name();
+            KnownServer::new(server.name(), command, tools.collect())
+        });
+        known.collect()
     }
 }
 

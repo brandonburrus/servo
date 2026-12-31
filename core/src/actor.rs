@@ -1212,6 +1212,10 @@ impl SessionOps for Driven {
         self.hosted.read_only()
     }
 
+    fn only_command(&self) -> Option<Arc<str>> {
+        self.hosted.only_command()
+    }
+
     fn work_origin(&self) -> Option<servo_agent_sdk::WorkOrigin> {
         self.hosted.work_origin()
     }

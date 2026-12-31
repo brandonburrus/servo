@@ -24,7 +24,7 @@ use crate::client::{Client, ElicitationBridge, Stale, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Transport, ValueSource};
 use crate::confined::Place;
 use crate::error::{Kind, McpError};
-use crate::offers::{Offers, Shelf};
+use crate::offers::{Offers, Shelf, ToolInfo};
 use crate::packaged::Ready;
 use crate::pids;
 use crate::remote::{self, RemoteRequest};
@@ -701,6 +701,11 @@ impl Server {
         self.list(cwd).await.map(|(tools, _)| tools)
     }
 
+    /// The names of its tools as it listed them last, without starting it.
+    pub(crate) fn kept_tools(&self) -> Vec<ToolInfo> {
+        self.shelf.tools()
+    }
+
     /// The tools, when the server is up and has listed them.
     pub(crate) fn known_tools(&self) -> Option<Arc<Vec<Tool>>> {
         let state = self.state.try_lock().ok()?;
@@ -747,6 +752,7 @@ impl Server {
             match tokio::time::timeout(LIST_TIMEOUT, peer.list_all_tools()).await {
                 Ok(Ok(tools)) => {
                     let tools = Arc::new(tools);
+                    self.shelf.put_tools(&tools);
                     let mut state = self.state.lock().await;
                     if state
                         .live

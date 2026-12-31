@@ -303,6 +303,7 @@ impl Look {
                         Does::Agent(Helper { old: Some(_), .. }) => "agent",
                         _ => "new agent",
                     },
+                    (_, Change::Outside) => "ticket",
                     _ if matches!(offer.suggestion.does, Does::Remove { .. }) => "old line",
                     _ => "instructions",
                 };
@@ -597,7 +598,14 @@ impl Look {
             parts.push(PagePart::text(self.says(note)));
         }
         parts.push(PagePart::text(""));
-        if waits {
+        if waits && let Does::Correct(fix) = &suggestion.does {
+            let server = fix.command.strip_prefix("mcp-").unwrap_or(&fix.command);
+            let says = format!("Servo makes this change through the {server} MCP server.");
+            parts.push(PagePart::text(self.says(&says)));
+            parts.push(PagePart::note(
+                "It asks you once more, with the exact change, before anything is sent.",
+            ));
+        } else if waits {
             parts.push(PagePart::note(match suggestion.kind() {
                 Change::Workflows => {
                     "You start it in /workflows. Nothing starts and nothing is committed when you \
@@ -672,6 +680,14 @@ impl Look {
                     "A model wrote the definition from what you typed, and from what the \
                       session's model told that agent.",
                 ));
+            }
+            Shown::Agreed { asked, said } => {
+                parts.push(PagePart::heading("The model asked"));
+                parts.push(PagePart::text(self.says(&format!("\"{asked}\""))));
+                parts.push(PagePart::heading("You said"));
+                for message in said {
+                    parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
+                }
             }
             Shown::Reply(reply) => {
                 parts.push(PagePart::heading("The model said"));

@@ -23,6 +23,7 @@ fn prepare_from(
 const NOBODY: Reader = Reader {
     owner: false,
     step: false,
+    bare: false,
 };
 
 const USER_CONFIG: &str = r#"{

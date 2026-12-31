@@ -60,6 +60,11 @@ pub(crate) enum Shown {
         /// How many agents were told what to do then.
         agents: usize,
     },
+    /// A question of the model that they said yes to.
+    Agreed {
+        asked: String,
+        said: Vec<String>,
+    },
     /// A helper that they asked for and described each time.
     Asked {
         what: String,

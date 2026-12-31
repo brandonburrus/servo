@@ -22,9 +22,10 @@ use crate::by_hand;
 use crate::files;
 use crate::helpers;
 use crate::kept::{Kept, Shown};
+use crate::outside;
 use crate::pass::Reflection;
 use crate::settings::Change;
-use crate::suggest::{self, Does, Edit, LINE, State, Suggestion};
+use crate::suggest::{self, Does, Edit, Fix, LINE, State, Suggestion};
 
 /// What the session is opened for.
 pub(crate) const PURPOSE: &str = "reflection-review";
@@ -54,6 +55,7 @@ revise  Replace what a suggestion would write with the text on standard input. -
           agents         the whole file of the agent definition, only of a suggested one
           permissions    one entry: `deny <pattern>` or `ask <pattern>`, where the pattern is
                          the start of a command
+          outside        the one line that says what is right, only of a suggested correction
 note    Keep in one line why the user does not want a suggestion, in their sense.
 
 Revise a suggestion when the user says what should be different, and tell them how it reads
@@ -105,6 +107,10 @@ fn kind_in_words(suggestion: &Suggestion) -> &'static str {
         Does::Workflow(_) => "a new workflow for the project",
         Does::Agent(helper) if helper.old.is_some() => "a change to an agent definition",
         Does::Agent(_) => "a new agent definition for the project",
+        Does::Correct(_) => {
+            "a correction of something outside the project, which a session of its own makes \
+             through an MCP server"
+        }
         Does::Remove { .. } => "an entry to take out of the project's instructions",
         _ => "a line in the project's instructions",
     }
@@ -178,6 +184,7 @@ impl Reflection {
                 let word = if *denies { "deny" } else { "ask" };
                 return format!(".servo.json\n+ {word} {}", plain(pattern));
             }
+            Does::Correct(fix) => return in_diff(Path::new(""), &[fix.edit()]),
             Does::Line { .. } | Does::Remove { .. } => self.project(),
         };
         let Some(project) = project else {
@@ -250,6 +257,16 @@ impl Reflection {
                     let _ = writeln!(text, "\"{}\"", plain(&message));
                 }
             }
+            Some(Shown::Agreed { asked, said }) => {
+                let _ = writeln!(
+                    text,
+                    "\nWhat a model asked in an earlier session:\n{}\n\nWhat the user answered:",
+                    plain(&asked)
+                );
+                for message in said {
+                    let _ = writeln!(text, "\"{}\"", plain(&message));
+                }
+            }
             Some(Shown::Asked { what, said, .. }) => {
                 let _ = writeln!(
                     text,
@@ -302,6 +319,15 @@ impl Reflection {
                 let said: Vec<String> = said.iter().map(|it| plain(it)).collect();
                 let said = fenced("text", &said.join("\n"));
                 let _ = write!(text, "\nYou asked for it by hand:\n\n{said}");
+            }
+            Some(Shown::Agreed { asked, said }) => {
+                let said: Vec<String> = said.iter().map(|it| plain(it)).collect();
+                let _ = write!(
+                    text,
+                    "\nThe model asked:\n\n{}\nYou said:\n\n{}",
+                    fenced("text", &plain(&asked)),
+                    fenced("text", &said.join("\n"))
+                );
             }
             Some(Shown::Ran { failed, passed }) => {
                 let _ = write!(
@@ -410,13 +436,14 @@ fn read(argv: &[String]) -> Outcome<Request> {
         "permissions" => Ok(Change::Permissions),
         "workflows" => Ok(Change::Workflows),
         "agents" => Ok(Change::Agents),
+        "outside" => Ok(Change::Outside),
         "memory" => Err(misused(
             "a suggestion cannot become a memory here; the user can ask you to save one with \
              `memory`",
         )),
         _ => Err(misused(format!(
-            "there is no kind {word}: say context_files, permissions, workflows, or \
-             agents"
+            "there is no kind {word}: say context_files, permissions, workflows, agents, \
+             or outside"
         ))),
     };
     match *words.as_slice() {
@@ -508,6 +535,22 @@ fn revised(now: &Does, kind: Change, text: &str) -> Outcome<Does> {
         )));
     }
     let line = line.to_owned();
+    if kind == Change::Outside {
+        return match now {
+            Does::Correct(fix) if line.chars().count() <= outside::LINE => {
+                let right = line;
+                Ok(Does::Correct(Fix {
+                    right,
+                    ..fix.clone()
+                }))
+            }
+            Does::Correct(_) => Err(refused(format!(
+                "the line can have at most {} characters",
+                outside::LINE
+            ))),
+            _ => Err(refused("only a suggested correction can be changed as one")),
+        };
+    }
     Ok(match now {
         Does::Line {
             folder, instead_of, ..
@@ -521,7 +564,7 @@ fn revised(now: &Does, kind: Change, text: &str) -> Outcome<Does> {
             folder: None,
             instead_of: Some(from.clone()),
         },
-        Does::Rule { .. } | Does::Workflow(_) | Does::Agent(_) => Does::Line {
+        Does::Rule { .. } | Does::Workflow(_) | Does::Agent(_) | Does::Correct(_) => Does::Line {
             line,
             folder: None,
             instead_of: None,
@@ -621,6 +664,9 @@ impl Call {
             let root = self.reflection.root.as_deref();
             let root = root.ok_or_else(|| refused("there is no project here"))?;
             suggest::flow_edit(root, flow).map_err(refused)?;
+        }
+        if let Does::Correct(fix) = &does {
+            self.has_no_secret(&fix.right)?;
         }
         if let Does::Agent(helper) = &does {
             self.has_no_secret(&helper.text)?;

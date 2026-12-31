@@ -375,7 +375,7 @@ impl SessionLibrary for SlowHost {
         Err(Error::Invalid("nothing is sent here".to_owned()))
     }
 
-    async fn start(&self, _: &Path, _: &str) -> Result<SessionId> {
+    async fn start(&self, _: servo_agent_sdk::NewSession, _: &str) -> Result<SessionId> {
         Err(Error::Invalid("nothing is started here".to_owned()))
     }
 }

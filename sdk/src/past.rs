@@ -148,6 +148,9 @@ pub struct PastCommand {
     pub passed: Option<bool>,
     /// Whether the owner ran it and not the model.
     pub by_owner: bool,
+    /// What an `mcp-` command was given on standard input, where its arguments can stand. Of
+    /// other commands it is left out.
+    pub given: Option<String>,
 }
 
 impl PastCommand {
@@ -157,10 +160,14 @@ impl PastCommand {
             line: line.into(),
             passed,
             by_owner: false,
+            given: None,
         }
     }
 
-    with_fields!(with_by_owner => by_owner: bool);
+    with_fields!(
+        with_by_owner => by_owner: bool,
+        with_given => given: Option<String>,
+    );
 }
 
 /// What an agent was told. That is the model's text and not the owner's.

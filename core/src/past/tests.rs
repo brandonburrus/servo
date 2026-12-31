@@ -47,6 +47,15 @@ fn a_line_that_cannot_be_read_apart_is_left_out() {
     }
 }
 
+#[test]
+fn what_is_given_on_standard_input_is_kept_apart() {
+    let line = "mcp-jira edit --json - <<'END'\n{\"key\": \"API-42\"}\nEND";
+    let (plain, given) = apart(line).expect("a line");
+    assert_eq!(plain, "mcp-jira edit --json - <<'END'");
+    assert_eq!(given.expect("a text").trim(), "{\"key\": \"API-42\"}");
+    assert_eq!(apart("ls").expect("a line").1, None);
+}
+
 /// A session of `cwd` with `events` in it, and its id.
 fn stored(home: &std::path::Path, cwd: &str, more: Value, events: &[Value]) -> SessionId {
     let store = SessionStore::new(home);

@@ -2598,6 +2598,15 @@ impl Session {
         self.record_beside_identity(CommittedPayload::SessionReadOnly {});
     }
 
+    /// Record that `command` is all that this session can run, which a resume reads back with
+    /// [`recorded_only_command`].
+    ///
+    /// Only the record: what holds the session to it is its [`Place`].
+    pub fn record_only_command(&mut self, command: &str) {
+        let command = command.to_owned();
+        self.record_beside_identity(CommittedPayload::SessionOnlyCommand { command });
+    }
+
     /// Give this session the name a person chose for it before its first message,
     /// which no generated title then replaces. Answers the name as it is shown.
     pub fn name(&mut self, name: &str) -> std::result::Result<String, NameRefusal> {
@@ -2740,6 +2749,7 @@ impl Session {
             seat: self.place.seat.clone(),
             hooks: self.hooks.clone(),
             read_only: self.place.read_only,
+            only: self.place.only_command.clone(),
             reviews: Reviews {
                 session: self.settings.session_id.clone(),
                 tree: self.place.tree.clone(),
@@ -6297,6 +6307,22 @@ pub fn recorded_read_only(events: &[servo_agent_sdk::Event]) -> bool {
     events.iter().any(|event| {
         matches!(event.payload, EventPayload::SessionReadOnly {})
             && event.seq().is_some_and(|seq| seq > copied_through)
+    })
+}
+
+/// The one command that the session of this log can run, when it was started like that.
+///
+/// A record that a fork copied from its source is about the source.
+#[must_use]
+pub fn recorded_only_command(events: &[servo_agent_sdk::Event]) -> Option<String> {
+    let copied_through = copied_through(events);
+    events.iter().find_map(|event| match &event.payload {
+        EventPayload::SessionOnlyCommand { command }
+            if event.seq().is_some_and(|seq| seq > copied_through) =>
+        {
+            Some(command.clone())
+        }
+        _ => None,
     })
 }
 

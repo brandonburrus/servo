@@ -19,6 +19,7 @@ mod offers;
 mod packaged;
 mod pids;
 mod plugin;
+mod preview;
 mod project_file;
 mod prompts;
 mod remote;

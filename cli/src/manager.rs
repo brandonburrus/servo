@@ -1387,6 +1387,7 @@ impl Manager {
             unsaved,
             purpose,
             read_only,
+            only_command,
             mut open,
             ..
         } = opts;
@@ -1394,6 +1395,7 @@ impl Manager {
         let mut first = first;
         first.purpose = purpose.or(first.purpose);
         first.read_only_if_held |= read_only;
+        first.only_command = only_command.or(first.only_command);
         first.source = first.source.or(*self.sessions_source());
         if first.agent.is_some() {
             let dir = asked.clone().or_else(|| self.surface_dir());

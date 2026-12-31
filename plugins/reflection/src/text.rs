@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{PastPart, PastText, PastWhat, PastWords, estimate_tokens};
+use servo_agent_sdk::{PastCommand, PastPart, PastText, PastWhat, PastWords, estimate_tokens};
 
 /// What stands for text that came from somewhere else than the keyboard.
 pub(crate) const PASTED: &str = "[pasted text left out]";
@@ -134,6 +134,22 @@ impl Text {
         later.take_while(|what| !matches!(what, PastWhat::Owner(_)))
     }
 
+    /// The part that has the next message of the owner after the part `n`.
+    pub(crate) fn next_message(&self, n: u64) -> Option<u64> {
+        let mut later = self.parts.iter().filter(|part| part.seq > n);
+        let message = later.find(|part| owners(&part.what).is_some());
+        message.map(|part| part.seq)
+    }
+
+    /// The commands that ran after the part `n`.
+    pub(crate) fn commands_after(&self, n: u64) -> impl Iterator<Item = &PastCommand> {
+        let later = self.parts.iter().filter(move |part| part.seq > n);
+        later.filter_map(|part| match &part.what {
+            PastWhat::Command(command) => Some(command),
+            _ => None,
+        })
+    }
+
     /// What the owner typed after the part `n`, one text for each message.
     pub(crate) fn typed_after(&self, n: u64) -> Vec<String> {
         let later = self.parts.iter().filter(|part| part.seq > n);
@@ -174,7 +190,13 @@ fn part_of(part: &PastPart) -> Value {
                 None => "unknown",
             };
             let by = if command.by_owner { "user" } else { "model" };
-            json!({ "n": n, "command": command.line, "run_by": by, "ended": ended })
+            let mut ran = json!({
+                "n": n, "command": command.line, "run_by": by, "ended": ended,
+            });
+            if let Some(given) = &command.given {
+                ran["given"] = json!(given);
+            }
+            ran
         }
         PastWhat::Agent(task) => {
             let mut told = json!({ "n": n, "agent_was_told": task.task });

@@ -796,6 +796,9 @@ pub struct StartSession {
     /// Whether it only reads, where the sandbox can hold it to that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// The one command that its model can run, as `ui.switch` said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_command: Option<String>,
 }
 
 impl StartSession {
@@ -824,6 +827,7 @@ impl StartSession {
         with_base => base: Option<String>,
         with_purpose => purpose: Option<String>,
         with_read_only => read_only: bool,
+        with_only_command => only_command: Option<String>,
     );
 }
 

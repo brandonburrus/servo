@@ -295,6 +295,8 @@ pub struct CreateOpts {
     pub purpose: Option<String>,
     /// Whether it may not write to its project, where the sandbox can hold it to that.
     pub read_only: bool,
+    /// The [one command](crate::NewSession::only_command) that its model can run.
+    pub only_command: Option<String>,
     /// How the session is opened.
     pub open: OpenOptions,
 }
@@ -352,6 +354,13 @@ impl CreateOpts {
     #[must_use]
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
+        self
+    }
+
+    /// The same options, for a session whose model can run `command` and nothing else.
+    #[must_use]
+    pub fn with_only_command(mut self, command: Option<String>) -> Self {
+        self.only_command = command;
         self
     }
 

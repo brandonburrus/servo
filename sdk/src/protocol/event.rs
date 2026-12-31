@@ -1730,6 +1730,11 @@ event_payload! {
     /// resume keeps it to that. The sandbox enforces it where it can. One a fork copied from
     /// its source says nothing of the fork.
     SessionReadOnly("session.read_only") {},
+    /// The session was started with one command of a plugin and no other, and a resume keeps
+    /// it to that. One a fork copied from its source says nothing of the fork.
+    SessionOnlyCommand("session.only_command") {
+        command: String,
+    },
     UserMessage("user.message") {
         msg_id: MsgId,
         content: Vec<ContentPart>,

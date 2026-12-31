@@ -7,8 +7,9 @@
 //! memory at once, unless it may weaken security, and anything else waits for them in
 //! `/memory`. What everybody in the project needs is suggested as a line in its context files,
 //! a command that the owner forbids as a
-//! permission, and work that they directed by hand as a workflow. `/reflect` shows those, and nothing
-//! in the project changes until the owner accepts one. The contract is `spec/tech/reflection.md`.
+//! permission, work that they directed by hand as a
+//! workflow, and a ticket that they corrected as an update of it. `/reflect` shows those, and nothing
+//! in the project or outside changes until the owner accepts one. The contract is `spec/tech/reflection.md`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -34,6 +35,7 @@ mod files;
 mod helpers;
 mod kept;
 mod observe;
+mod outside;
 mod page;
 mod pass;
 mod review;
@@ -109,6 +111,7 @@ impl Plugin for ReflectionPlugin {
                     context: host.context_sources(),
                     workflows: host.workflow_sources(),
                     agents: host.agent_sources(),
+                    servers: host.mcp_sources(),
                     hub: Arc::clone(&self.hub),
                 });
                 self.hub.lock().latest = Some(Arc::clone(&reflection));

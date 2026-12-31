@@ -22,7 +22,8 @@ use servo_agent_sdk::protocol::rpc::{
     Ending, IN_SESSION, InSession, SessionEnded, SessionMoved, Shown,
 };
 use servo_agent_sdk::{
-    ErrorCode, Result, RpcError, SessionId, StoredSession, SwitchTo, Switched, WarnParams, Warning,
+    ErrorCode, Result, RpcError, SessionId, SessionLibrary, StoredSession, SwitchTo, Switched,
+    WarnParams, Warning,
 };
 use tokio::io::ReadHalf;
 use tokio::net::UnixStream;
@@ -475,6 +476,21 @@ impl App {
             let answer = encode_reply(id, &Switched::new(next.clone()));
             joint.to_host.push(Lane::Quick, answer);
             self.move_to(link, joint, next, false).await;
+            return;
+        }
+        // The app shows nothing for it but a row, which the list has by itself.
+        if method == SwitchTo::METHOD
+            && let Ok(SwitchTo::Aside(aside)) = serde_json::from_str(params.get())
+        {
+            let (app, joint) = (Arc::clone(self), Arc::clone(joint));
+            tokio::spawn(async move {
+                let cwd = aside.session.cwd.clone();
+                let answer = match app.library.start(aside.session, &aside.task).await {
+                    Ok(started) => encode_reply(id, &Switched::new(started).with_cwd(cwd)),
+                    Err(error) => encode_refusal(Some(id), &RpcError::failed(&error)),
+                };
+                joint.to_host.push(Lane::Quick, answer);
+            });
             return;
         }
         let mut asked = self.asked();

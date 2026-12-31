@@ -10,9 +10,9 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
-    ConfigAdmin, Deleted, Deletion, Error, ExportRequest, FrontendServices, Result, RunningSession,
-    SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary, SessionMeta, SessionQuery,
-    Warning, resume,
+    ConfigAdmin, Deleted, Deletion, Error, ExportRequest, FrontendServices, NewSession, Result,
+    RunningSession, SearchItem, SearchStream, SessionHandle, SessionId, SessionLibrary,
+    SessionMeta, SessionQuery, Warning, resume,
 };
 
 use super::looking::{Look, Looking};
@@ -255,7 +255,12 @@ impl Watch {
                 Box::pin(async move {
                     let started = async {
                         shared.settle_in(&starting.dir).await?;
-                        library.start(&starting.dir, &starting.task).await
+                        library
+                            .start(
+                                NewSession::default().with_cwd(&starting.dir),
+                                &starting.task,
+                            )
+                            .await
                     };
                     let started = started.await;
                     Told::Started(starting, started)

@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use servo_agent_sdk::{
     Allowance, AllowedBy, ApprovalBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, CallId,
-    CommandEffect, CommittedPayload, Denial, FileAccess, FileRule, HookPayload, HookPoint,
-    PathGlob, PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision,
+    CommandEffect, CommandPreview, CommittedPayload, Denial, FileAccess, FileRule, HookPayload,
+    HookPoint, PathGlob, PermissionAccess, PermissionAnswer, PermissionCause, PermissionDecision,
     PermissionId, PermissionItem, PermissionKind, PermissionMode, PermissionVerdict,
 };
 use tokio::sync::{oneshot, watch};
@@ -28,7 +28,7 @@ use crate::hooks::{HookChain, Verdict};
 use crate::keyed;
 use crate::permissions::{
     Allowed, Examined, ModelOnlyPlace, Permissions, Policy, Surroundings, examine, examine_command,
-    sort_refused,
+    literal, sort_refused,
 };
 use crate::plugins::RedactionBoundary;
 use crate::shell::CallClocks;
@@ -81,6 +81,8 @@ pub(crate) enum Subject {
     Start(Vec<String>),
     /// Something that only an answer to this very question settles.
     Once,
+    /// The same, and only the owner can allow it. A hook can still refuse it.
+    Owner,
     /// Files a sandbox kept a run from, and the ones it was already let past.
     Refused {
         denials: Vec<Denial>,
@@ -205,6 +207,8 @@ pub(crate) struct Gate {
     pub(crate) hooks: HookChain,
     /// Whether the session has no write access to its project.
     pub(crate) read_only: bool,
+    /// The one command that the model can run, when the session was started like that.
+    pub(crate) only: Option<Arc<str>>,
     pub(crate) reviews: Reviews,
 }
 
@@ -217,6 +221,21 @@ impl Gate {
         around: Surroundings,
         cancel: &CancellationToken,
     ) -> Option<Examined> {
+        if let Some(only) = &self.only
+            && !is_only(line, only, &around)
+        {
+            let words = vec![Some(line.trim().to_owned())];
+            let why = format!(
+                "a rule of this session: it can run only `{only}`, as one line with every word \
+                 written out, and at most one here-document with a quoted end after it, such as \
+                 <<'END'"
+            );
+            let cause = PermissionCause::guard(why);
+            let mut refused = Examined::clear();
+            let item = PermissionItem::command(words, PermissionVerdict::Deny, cause);
+            refused.items.push(item);
+            return Some(refused);
+        }
         let line = line.to_owned();
         let may_model_only = around
             .hosted
@@ -226,6 +245,16 @@ impl Gate {
             examine(&line, policy, around)
         })
         .await
+        .map(|mut examined| {
+            if self.only.is_some() {
+                // The owner is asked when it is invoked, about what it was given.
+                let mode =
+                    |item: &PermissionItem| matches!(item.cause, PermissionCause::Mode { .. });
+                examined.items.retain(|item| !mode(item));
+                examined.review = None;
+            }
+            examined
+        })
     }
 
     /// The same for a Servo command as it was invoked.
@@ -337,7 +366,11 @@ impl Gate {
         let mut requested = self.requested(&permission_id, &asked, None);
         let by_hook = self
             .ask_hooks(&permission_id, &asked, &requested, cancel)
-            .await;
+            .await
+            .filter(|answer| {
+                let refuses = matches!(answer, PermissionAnswer::Deny { .. });
+                refuses || !matches!(asked.subject, Subject::Owner)
+            });
         // What no hook settles for an agent is for the owner of the session above it,
         // and belongs in that session's log.
         let mut for_agent = false;
@@ -487,7 +520,7 @@ impl Gate {
         let examined = match &asked.subject {
             Subject::Line => self.examine(asked.line, around, cancel).await,
             Subject::Invoked(argv) => self.examine_command(argv, around, cancel).await,
-            Subject::Once => return false,
+            Subject::Once | Subject::Owner => return false,
             Subject::Start(argv) => {
                 return self.permissions.policy().start(argv) == PermissionVerdict::Allow;
             }
@@ -769,14 +802,21 @@ impl Checkpoint {
                     .map_err(|reason| self.gate.desk.redaction.redact_text(&reason))?;
             }
         }
-        if live && (caller.origin == Origin::Owner || caller.has_settled(argv)) {
-            return Ok(());
-        }
-        let around = Surroundings {
+        let is_the_owners = live && caller.origin == Origin::Owner;
+        let around = || Surroundings {
             dir: dir.to_path_buf(),
             checkout: checkout_of(dir, &self.around.checkout),
             ..self.around.clone()
         };
+        if self.gate.only.is_some() && !is_the_owners {
+            return self
+                .admit_only(caller, (argv, stdin), around(), cancel)
+                .await;
+        }
+        if live && (is_the_owners || caller.has_settled(argv)) {
+            return Ok(());
+        }
+        let around = around();
         let answers = self.gate.permissions.follow_answers();
         let examined = self
             .gate
@@ -833,6 +873,87 @@ impl Checkpoint {
             Settled::Cancelled => Err("the call was interrupted".to_owned()),
         }
     }
+}
+
+impl Checkpoint {
+    /// [`admit`](Self::admit) in a session that has one command: the owner is asked about each
+    /// call that does more than read, whatever the rules and the mode say.
+    async fn admit_only(
+        &self,
+        caller: &Caller,
+        (argv, stdin): (&[String], &[u8]),
+        around: Surroundings,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
+        let redact = |text: &str| self.gate.desk.redaction.redact_text(text);
+        let command = argv
+            .split_first()
+            .filter(|(name, _)| self.gate.only.as_deref() == Some(name.as_str()))
+            .and_then(|(name, words)| Some((self.around.hosted.get(name)?, words)));
+        let Some((command, words)) = command else {
+            return Err(redact(&format!(
+                "this session cannot run `{}`",
+                shown(argv)
+            )));
+        };
+        let is_on_the_line = caller.origin == Origin::Model && caller.has_settled(argv);
+        if !caller.is_live() || !is_on_the_line {
+            return Err("it can only run from the model's own command line".to_owned());
+        }
+        let effect = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err("the call was interrupted".to_owned()),
+            effect = command.effect(words) => effect,
+        };
+        if effect == CommandEffect::Session {
+            return Ok(());
+        }
+        let line = shown(argv);
+        let preview = command.preview(words, stdin).await;
+        let preview = preview.map_err(|error| redact(&error.to_string()))?;
+        let preview = preview.unwrap_or_else(|| {
+            let given = String::from_utf8_lossy(stdin);
+            let about = std::iter::once(line.as_str()).chain(given.lines());
+            CommandPreview::new("Run it?", about.map(str::to_owned).collect())
+        });
+        let _pause = caller
+            .call_id
+            .as_ref()
+            .and_then(|call_id| self.clocks.clock(call_id))
+            .and_then(|clock| clock.pause());
+        let words = argv.iter().cloned().map(Some).collect();
+        let cause = PermissionCause::start(preview.question, preview.about);
+        let mut examined = Examined::clear();
+        examined.items.push(PermissionItem::command(
+            words,
+            PermissionVerdict::Ask,
+            cause,
+        ));
+        let asked = Asked {
+            line: &line,
+            call_id: caller.call_id.as_ref(),
+            examined,
+            rerun: false,
+            around,
+            subject: Subject::Owner,
+            answers: self.gate.permissions.follow_answers(),
+        };
+        match self.gate.settle(asked, cancel).await {
+            Settled::Runs(_) => Ok(()),
+            Settled::Refused(refusal) => {
+                let told = not_run(&refusal.reason);
+                self.gate.permissions.note_unanswered(refusal);
+                Err(told)
+            }
+            Settled::Cancelled => Err("the call was interrupted".to_owned()),
+        }
+    }
+}
+
+/// Whether `line` is the command `only` of this session, written out and nothing else.
+fn is_only(line: &str, only: &str, around: &Surroundings) -> bool {
+    around.hosted.contains_key(only)
+        && literal(line).is_some_and(|words| words.first().is_some_and(|name| name == only))
 }
 
 /// Gives a background job what a `bash` call gets: a token of its own, and the

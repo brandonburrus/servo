@@ -113,6 +113,8 @@ mod manager;
 #[cfg(feature = "plugin")]
 mod manifest;
 #[cfg(feature = "plugin")]
+mod mcp_sources;
+#[cfg(feature = "plugin")]
 mod memory_store;
 #[cfg(feature = "plugin")]
 mod mention;
@@ -278,8 +280,8 @@ pub use changes::{
 };
 #[cfg(feature = "plugin")]
 pub use command::{
-    Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, PictureHost,
-    QuestionHost, SubcommandSpec, TimeoutPaused,
+    Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandPreview, CommandSpec,
+    Invocation, PictureHost, QuestionHost, SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
 pub use context::{
@@ -308,13 +310,13 @@ pub use executor::{
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
-    CommandActivity, CommandDoc, CommandLevel, Completion, CompletionKind, Completions,
-    EditingMode, FormActivity, Frontend, FrontendHost, FrontendServices, FrontendStart, HelpEntry,
-    HelpSection, HelpTopic, KeyNames, Logo, Machine, NewSession, Page, PageContent, PageDetail,
-    PagePart, PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, PromptLights, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
-    TranscriptVerbosity,
+    AsideSession, CommandActivity, CommandDoc, CommandLevel, Completion, CompletionKind,
+    Completions, EditingMode, FormActivity, Frontend, FrontendHost, FrontendServices,
+    FrontendStart, HelpEntry, HelpSection, HelpTopic, KeyNames, Logo, Machine, NewSession, Page,
+    PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
+    PromptAdornmentSlot, PromptAdornmentSpan, PromptLights, SlashCommand, SlashCommandEntry,
+    SlashCommandOptions, SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched,
+    ThinkingVerbosity, TranscriptVerbosity,
 };
 #[cfg(feature = "plugin")]
 pub use given::GivenServers;
@@ -369,6 +371,8 @@ pub use manifest::{
     API_VERSION, ApiVersionError, Extra, MIN_API_VERSION, Manifest, NarrowCheck, NarrowRule,
     PluginPriority, negotiate_api_version,
 };
+#[cfg(feature = "plugin")]
+pub use mcp_sources::{KnownServer, KnownTool, McpSources, McpSourcesHandle};
 #[cfg(feature = "plugin")]
 pub use memory_store::{
     KeptMemory, Memories, MemoryBy, MemoryChange, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed,
