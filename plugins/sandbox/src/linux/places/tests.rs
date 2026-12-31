@@ -36,31 +36,27 @@ fn git_directories_and_project_files_are_found_below_a_workspace() {
     assert_eq!(below.project_files, at(&files));
 }
 
-/// Git takes the lock away by itself once the worktree is made, which is after the view of a
-/// command was put together and before bubblewrap mounts it.
+/// Its files come and go between the look at them and the mounts of bubblewrap.
 #[test]
-fn the_lock_of_a_worktree_is_held_except_while_git_makes_the_worktree() {
+fn a_worktree_is_in_the_making_until_git_and_servo_are_done_with_it() {
     let dir = tempfile::tempdir().expect("folder");
     let entry = dir.path();
     let write = |name: &str, text: &str| std::fs::write(entry.join(name), text).expect("file");
-    let holds_lock = || {
-        let held = steers_worktree(entry);
-        assert!(held.contains(&entry.join("gitdir")), "{held:?}");
-        assert!(held.contains(&entry.join("config.worktree")), "{held:?}");
-        held.contains(&entry.join("locked"))
-    };
 
     write("locked", "");
-    assert!(!holds_lock(), "git has only begun");
-    write("locked", "initializing\n");
+    assert!(is_in_the_making(entry), "git has only begun");
     write("gitdir", "/a/checkout/.git\n");
-    assert!(!holds_lock(), "git is not done");
-    write("locked", "on a disk that is not always there\n");
-    assert!(holds_lock(), "the owner locked it");
-    write("locked", "");
-    assert!(holds_lock(), "the owner gave no reason");
+    for (text, expected) in [
+        ("initializing\n", true),
+        (WORKTREE_MARK, true),
+        ("on a disk that is not always there\n", false),
+        ("", false),
+    ] {
+        write("locked", text);
+        assert_eq!(is_in_the_making(entry), expected, "{text:?}");
+    }
     std::fs::remove_file(entry.join("locked")).expect("removed");
-    assert!(holds_lock(), "one that comes is held");
+    assert!(!is_in_the_making(entry));
 }
 
 /// A command can put a pipe there, which nobody writes to.
@@ -72,5 +68,5 @@ fn a_pipe_in_place_of_the_lock_keeps_nobody_waiting() {
         .arg(dir.path().join("locked"))
         .status();
     assert!(made.expect("mkfifo runs").success());
-    assert!(!is_being_made(dir.path()));
+    assert!(!is_in_the_making(dir.path()));
 }

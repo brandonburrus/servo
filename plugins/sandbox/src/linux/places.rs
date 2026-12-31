@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::{
     CONFIG_FILE, CURSOR_MCP_FILE, Denial, Error, ExecutorContext, FileAccess, FileRule, LOCK_FILE,
     LOCK_SUFFIX, PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
-    Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, follow_links, lock_beside,
+    Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, WORKTREE_MARK, follow_links, lock_beside,
 };
 
 use super::view::{Kind, View};
@@ -291,9 +291,14 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
     view.set(&worktrees, Kind::Fixed);
     for name in names_in(&worktrees) {
         let entry = worktrees.join(name);
+        // Its files come and go, and bubblewrap starts nothing once one is gone that it is to
+        // mount. Without a place of its own it can only be read, like the folder above it.
+        if is_in_the_making(&entry) {
+            continue;
+        }
         view.set(&entry, Kind::Open);
-        for path in steers_worktree(&entry) {
-            view.set(&path, Kind::Fixed);
+        for name in WORKTREE_STEERS {
+            view.set(&entry.join(name), Kind::Fixed);
         }
     }
     // A submodule can have a path for a name, and submodules of its own.
@@ -310,25 +315,12 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
     }
 }
 
-/// What in the `entry` of a linked worktree decides what git does there.
-///
-/// Without `locked` while git makes the worktree. Git removes that one by itself then, and
-/// bubblewrap starts no command once a file that it is to mount is gone. Leaving it out opens
-/// nothing: a command can write that name anyway in an entry that has no such file.
-fn steers_worktree(entry: &Path) -> Vec<PathBuf> {
-    let is_made = !is_being_made(entry);
-    WORKTREE_STEERS
-        .iter()
-        .filter(|name| is_made || **name != "locked")
-        .map(|name| entry.join(name))
-        .collect()
-}
-
-/// Whether git still makes the worktree of `entry`. It writes `gitdir` right after `locked`.
-fn is_being_made(entry: &Path) -> bool {
+/// Whether the linked worktree of `entry` is being made or removed, by git or by Servo.
+fn is_in_the_making(entry: &Path) -> bool {
     use std::io::Read as _;
     use std::os::unix::fs::OpenOptionsExt as _;
 
+    // Git writes this one right after the lock.
     if entry.join("gitdir").symlink_metadata().is_err() {
         return true;
     }
@@ -338,8 +330,8 @@ fn is_being_made(entry: &Path) -> bool {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(entry.join("locked"));
     let mut said = Vec::new();
-    file.is_ok_and(|file| file.take(64).read_to_end(&mut said).is_ok())
-        && said.trim_ascii() == b"initializing"
+    let is_read = file.is_ok_and(|file| file.take(64).read_to_end(&mut said).is_ok());
+    is_read && [b"initializing", WORKTREE_MARK.as_bytes()].contains(&said.trim_ascii())
 }
 
 /// Call `with` for `path`, or for each file below it, until it says to stop. Links are not

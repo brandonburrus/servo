@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::{
     AuditSink, ExecChild, Executor, ExecutorContext, ExecutorFactory as _, ExitStatus, FileAccess,
     FileRule, HostPort, NetworkDenial, NetworkMode, NetworkPolicy, PathGlob, PermissionAccess,
-    PermissionVerdict, ReadScope, Signal, SpawnSpec,
+    PermissionVerdict, ReadScope, Signal, SpawnSpec, WORKTREE_MARK,
 };
 use tokio::io::AsyncReadExt as _;
 
@@ -550,8 +550,34 @@ async fn a_linked_worktree_commits_and_leaves_the_other_checkout_alone() {
     }
 }
 
-/// Bubblewrap starts nothing when a file goes away that it is to mount, and git makes and
-/// removes one with each worktree.
+/// Its entry is read-only while Servo makes or removes it, and as before after that.
+#[tokio::test]
+async fn nothing_is_written_to_a_worktree_in_the_making() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let work = home.work();
+    git(&work, &["worktree", "add", "-q", "../linked"]);
+    let executor = home.executor();
+    let line = "echo x > .git/worktrees/linked/new";
+    git(
+        &work,
+        &["worktree", "lock", "--reason", WORKTREE_MARK, "../linked"],
+    );
+    let locked = [
+        line,
+        "rm .git/worktrees/linked/locked",
+        "cat .git/worktrees/linked/locked",
+    ];
+    assert_each(&home, &executor, false, &locked[..2]).await;
+    assert_each(&home, &executor, true, &locked[2..]).await;
+    git(&work, &["worktree", "unlock", "../linked"]);
+    assert_each(&home, &executor, true, &[line]).await;
+}
+
+/// Bubblewrap starts nothing when a file goes away that it is to mount. Git makes and removes
+/// one with each worktree, and Servo another while it writes the files of an agent's.
 #[tokio::test]
 async fn commands_run_while_git_makes_worktrees_beside_them() {
     if !can_run() {
@@ -564,6 +590,9 @@ async fn commands_run_while_git_makes_worktrees_beside_them() {
         for number in 0..40 {
             let (branch, folder) = (format!("b{number}"), format!("../made-{number}"));
             git(&work, &["worktree", "add", "-q", "-b", &branch, &folder]);
+            let lock = ["worktree", "lock", "--reason", WORKTREE_MARK, &folder];
+            git(&work, &lock);
+            git(&work, &["worktree", "unlock", &folder]);
         }
     });
     let mut ran = 0;
