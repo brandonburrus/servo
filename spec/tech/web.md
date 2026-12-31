@@ -325,15 +325,16 @@ On a phone the list and the conversation are two screens:
   asked](mac-app.md#being-asked). Both draw the same [blocks](rpc.md#the-conversation-as-blocks).
   Below is only what differs. The sidebar groups by status first here, as drawn above.
 - **A session has its own address**, `/s/<id>`, so it can be a bookmark, and several can be open in
-  tabs.
+  tabs. One that shows an agent has `/s/<id>/<agent>`, such as `/s/<id>/2.1`, and opens there again.
 - **The browser owns many keys.** `Cmd+K`, or `Ctrl+K`, finds a session or starts one, in place of
   `Cmd+N`. `Return`, its variants, and `Esc` in the field work as in the Mac app. A card comes just
   before the field, so `Shift+Tab` goes to its `No`, in place of `Cmd+J`.
 - **On a phone** `Return` starts a new line, and a button sends. While a turn runs there is a `Stop`
   button beside it, and holding the send button offers steering and queueing.
-- **Not in the first release**: the panel with `Changes` and `Agents`. `/diff`, `/agents`, and
-  `/inspect` show what they have as a list or as text, without actions of their own. `/quit` and
-  `/detach` go back to the list. Nothing opens in an editor.
+- **[The panel](mac-app.md#the-panel) is the same**: `Changes`, with comments on lines and undo, and
+  `Agents`, each of which can be opened, messaged, and stopped, with the background jobs. On a phone
+  the changes are in one column.
+- **`/quit` and `/detach`** go back to the list. Nothing opens in an editor.
 - **A card is the same on a phone**: nothing can be pressed for 500 ms, the whole command is there,
   and a long one has to be read to its end before anything but `No` works. The keyboard closes when a
   card appears only if nothing is being typed.
@@ -473,14 +474,9 @@ More rules:
 - **Its checks run in CI** only when the page, the crate, or the protocol changes, within the 10
   minute cap.
 
-## The release after the first
+## What comes later
 
-`F163`, before the Linux app, which should have them from the start:
-
-- **Changes**, as [in the Mac app](mac-app.md#the-panel), with comments on lines, in one
-  column on a phone.
-- **Agents**, as a tree, each of which can be opened, messaged, and stopped, and the background jobs.
-- **[Automations](automations.md)**, listed beside the sessions, once they are there (`F100`).
+[Automations](automations.md), listed beside the sessions, before the Linux app (`F163`).
 
 [Canvases](canvases.md) (`F68`, `F165`) come after that: pages that the model makes and panels from
 plugins, in the same place as in the Mac app. What a [browser canvas](browser.md) did is listed in

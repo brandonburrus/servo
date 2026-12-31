@@ -132,6 +132,8 @@ export class Conversation extends Store {
   /** The shells of the owner beside it, in an app that can have them. */
   readonly terminals: Terminals | null;
   agents: Servo.AgentInfo[] = [];
+  /** Whether the open session has said which agents it has, which it does a moment after it opened. */
+  hasListed = false;
   readonly jobs = new Jobs(this.inSession);
   /** For the conversation of an agent, the session that has it, and what that calls it. */
   readonly inside: { of: Conversation; id: string } | null = null;
@@ -574,6 +576,7 @@ export class Conversation extends Store {
   private async reallyOpen(answers?: Servo.Answers): Promise<string> {
     const wasNew = this.isNew;
     this.beganHere ||= wasNew;
+    this.hasListed = false;
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
@@ -901,6 +904,7 @@ export class Conversation extends Store {
     }
     if (state.agents) {
       this.agents = state.agents.list;
+      this.hasListed = true;
       for (const it of this.agents) this.within.get(it.id)?.isAs(it);
     }
     if (state.jobs) this.jobs.run(state.jobs);

@@ -1,5 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { webcrypto } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type * as Servo from "servo-protocol";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { nameOfBrowser, pickOf } from "../src/host/browser";
@@ -180,11 +182,26 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
       const it = `[...document.querySelectorAll("button:enabled")].find((it) => it.innerText.trim() === ${JSON.stringify(name)})`;
       const giveUp = Date.now() + 15_000;
       while (!(await run(`(() => { const it = ${it}; it?.click(); return !!it; })()`))) {
-        if (Date.now() > giveUp) throw new Error(`there never was a button ${name}`);
+        if (Date.now() > giveUp) throw new Error(`there never was a button ${name}, but: ${await run("document.body.innerText")}`);
         await new Promise((done) => setTimeout(done, 30));
       }
     };
-    return { run, shows, type, enter, press, go: (url: string) => ask("Page.navigate", { url }) };
+    /** Wait until this is true in the page. */
+    const becomes = async (what: string, is: string) => {
+      const giveUp = Date.now() + 15_000;
+      while (!(await run(is))) {
+        if (Date.now() > giveUp) throw new Error(`never: ${what}, but: ${await run("document.body.innerText")}`);
+        await new Promise((done) => setTimeout(done, 30));
+      }
+    };
+    /** Drag from the middle of one element to that of another. */
+    const drag = async (from: string, to: string) => {
+      const spot = (it: string) => run(`(() => { const { left, top, width, height } = (${it}).getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`) as Promise<{ x: number; y: number }>;
+      const [a, b] = [await spot(from), await spot(to)];
+      for (const [type, at] of [["mousePressed", a], ["mouseMoved", { x: a.x + 8, y: a.y }], ["mouseMoved", b], ["mouseReleased", b]] as const)
+        await ask("Input.dispatchMouseEvent", { type, ...at, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+    };
+    return { ask, run, becomes, shows, type, enter, press, drag, go: (url: string) => ask("Page.navigate", { url }) };
   }
 
   test("lets a browser in once, works in a session, and goes on after a restart", () =>
@@ -240,7 +257,80 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
       }
     }), 60_000);
 
-  const says = (world: World, args: string[], input = "") => execFileSync(SERVO!, ["web", ...args], { env: world.env, input, encoding: "utf8" });
+  /** An element of the page with just this text. */
+  const named = (text: string, inside = "") => `[...document.querySelectorAll(${JSON.stringify(`${inside} *`)})].find((it) => !it.children.length && it.textContent.trim() === ${JSON.stringify(text)})`;
+
+  test("shows changes, agents, and jobs beside the conversation, and an agent has its own address", () =>
+    World.with([
+      { run: ["sed -i.old 's/two/TWO/' a.txt && rm a.txt.old", "agent start --name Look 'Look around'", "job start --name Server -- sh -c 'echo up; sleep 60'"] }, { text: "Started." },
+      { to: "Look around", text: "Looked." }, { to: "Look around", run: ["sleep 60"] }, { text: "I see." }, { text: "Because." },
+    ], "all", async (world) => {
+      const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: world.project, env: world.env });
+      git("init", "-q");
+      writeFileSync(join(world.project, "a.txt"), "one\ntwo\nthree\n");
+      git("add", ".");
+      git("commit", "-qm", "one");
+      const web = await serves(world);
+      try {
+        const own = await tab();
+        const tells = async (text: string) => {
+          await own.run(`document.querySelector(".mdin").focus()`);
+          await own.type(text);
+          await own.enter();
+        };
+        await own.go(web.link);
+        await own.press("Choose a folder…");
+        await own.becomes("the folder is there", `!!${named("work", "dialog")}`);
+        await own.run(`${named("work", "dialog")}.closest("button").click()`);
+        await own.press("Open work");
+        await own.press("Trust this folder");
+        await own.press("Not now\nIt stays in the settings");
+        await own.shows("New session in work");
+        await tells("Begin");
+        // The agent ends, which Servo is told.
+        await own.shows("I see.");
+
+        // The changes, and a comment on one of their lines.
+        await own.run(`document.querySelector('[aria-label="Show the side panel"]').click()`);
+        await own.becomes("the changes are there", `(() => { const it = ${named("Changes", "aside")}; it?.closest("button").click(); return !!${named("TWO", "aside")}; })()`);
+        await own.drag(named("one", "aside .codec"), named("TWO", "aside .codec"));
+        await own.becomes("lines are picked", `!!document.querySelector(".selbar")`);
+        await own.run(`document.querySelector('.selbar [aria-label="Comment"]').click()`);
+        await own.type("Why so loud?");
+        await own.enter();
+        await own.becomes("the comment is attached", `!document.querySelector(".selbar")`);
+        await tells("See there");
+        await own.shows("Because.");
+        expect(world.requests().at(-1)).toContain("Why so loud?");
+        expect(await own.run("location.pathname")).toMatch(/^\/s\/[0-9A-Z]{26}$/);
+
+        // The agent, whose address leads back to it, and which hears what it is told and stops.
+        await own.run(`${named("Agents", "aside")}.closest("button").click()`);
+        await own.becomes("the agent is there", `!!${named("Look", "aside")}`);
+        await own.run(`${named("Look", "aside")}.closest("button").click()`);
+        await own.shows("Looked.");
+        const path = String(await own.run("location.pathname"));
+        expect(path).toMatch(/^\/s\/[0-9A-Z]{26}\/1$/);
+        await own.go("about:blank");
+        await own.go(web.address + path);
+        await own.shows("Looked.");
+        await tells("Go on");
+        await own.becomes("it works", `!!document.querySelector('[aria-label="Stop this agent"]')`);
+        await own.run(`document.querySelector('[aria-label="Stop this agent"]').click()`);
+        await own.becomes("it stops", `!document.querySelector('[aria-label="Stop this agent"]')`);
+        expect(await own.run("location.pathname")).toBe(path);
+
+        // The background jobs of the session, where one is stopped.
+        await own.go(web.address + path.replace(/\/1$/, ""));
+        await own.shows("Because.");
+        await tells("/jobs");
+        await own.shows("sh -c");
+        await own.run(`document.querySelector('[aria-label="Stop Server"]').click()`);
+        await own.becomes("the job is stopped", `!document.querySelector('[aria-label="Stop Server"]')`);
+      } finally {
+        await web.end();
+      }
+    }), 60_000);
 
   test("asks for the password after the link, and signs a browser out that guesses", () =>
     World.with([], "all", async (world) => {
@@ -304,12 +394,12 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         for (const only of ["Keep in the menu bar", "Quick window"])
           expect(await own.run(`${layer}.innerText.includes("${only}")`)).toBe(false);
         await own.run("history.back()");
-        await until("the settings are closed", () => own.run(`!${layer}`));
+        await own.becomes("the settings are closed", `!${layer}`);
         await own.run(settings);
         await own.press("Browsers");
         await own.shows("This browser");
         await own.run(`${layer}.querySelector('[aria-label=Close]').click()`);
-        await until("the settings are closed again", () => own.run(`!${layer} && !location.search`));
+        await own.becomes("the settings are closed again", `!${layer} && !location.search`);
         expect(await own.run("window.stays")).toBe(true);
         await own.go(`${web.address}/?settings=browsers`);
         await own.shows("This browser");

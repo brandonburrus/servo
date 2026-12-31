@@ -125,24 +125,56 @@ export function shares(host: WebHost, desk: Desk) {
   addEventListener("pagehide", () => void desk.saveAll());
 }
 
-const SESSION = /^\/s\/([0-9A-Z]{26})$/;
+/** A session, and then the agent of it that was entered, such as `2.1`. */
+const SESSION = /^\/s\/([0-9A-Z]{26})(?:\/(\d+(?:\.\d+)*))?$/;
 
 /** Give each session an address of its own, and open the one that the address names. */
 export function follows(place: Place) {
   const { desk } = place;
-  const asked = SESSION.exec(location.pathname)?.[1];
+  const [, asked, agent] = SESSION.exec(location.pathname) ?? [];
   let isOpen = !asked;
+  /** The agent that is still to be entered. The address names it until then. */
+  let waits = agent ?? null;
   if (asked) {
     const stop = desk.subscribe(() => {
       if (!desk.isListed) return;
       stop();
       isOpen = true;
       place.open(asked);
+      if (agent) enters(agent);
     });
   }
+  /** The agents are known only a moment after the session is open. Nothing happens when the owner went elsewhere until then. */
+  const enters = (id: string) => {
+    const at = place.conversation;
+    if (!at || at.session !== asked) return void (waits = null);
+    let wasTried = false;
+    const ends = () => {
+      stop();
+      waits = null;
+    };
+    const look = () => {
+      if (place.view !== at) return ends();
+      if (at.agents.some((it) => it.id === id)) {
+        ends();
+        place.enter(id);
+      } else if (at.stage.is === "stored" && !wasTried) {
+        // One that only is read has to be opened for that.
+        wasTried = true;
+        at.again();
+      } else if (at.hasListed) {
+        // There is none. One that gets this ID later is another one.
+        ends();
+        show();
+      }
+    };
+    const stop = at.subscribe(look);
+    look();
+  };
   const show = () => {
     const at = place.conversation;
-    const path = at?.session && !at.isBlank ? `/s/${at.session}` : "/";
+    const inside = place.agent?.inside?.id ?? (at?.session === asked ? waits : null);
+    const path = at?.session && !at.isBlank ? `/s/${at.session}${inside ? `/${inside}` : ""}` : "/";
     if (isOpen && location.pathname !== path) history.replaceState(history.state, "", path + location.search);
   };
   // The address from before the settings can be that of another session.
