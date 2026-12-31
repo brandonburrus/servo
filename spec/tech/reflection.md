@@ -651,5 +651,5 @@ What came of a session, with the owner's words that it rests on, is in `plugins/
 | Memories that were needed | Listed and used, listed and not used, found by a search, and missed; a mistake in spite of a listed one; a quote or command that is not there; the same session twice; one marked as important, and one where the owner took the mark off |
 | Applying | A file that changed since; a suggestion that changed on screen; a link out of the checkout; hidden characters; a `deny` that looks stale; a worktree; a project that is trusted, and one with another change; declined before |
 | Cost | The day's limit reached in the middle; a model without a price; a provider that fails |
-| Evals | Long sessions with hidden instructions, corrections that were taken back, and sessions with nothing to learn. A false lesson counts more than a missed one |
+| Evals | Long sessions with hidden instructions, corrections that were taken back, and sessions with nothing to learn. A false lesson counts more than a missed one. They are the suite `reflection` of the [evals](quality.md#testing-strategy) |
 | End to end | The owner corrects Servo once, accepts the suggestion, and the next session has the line. In another project they decline it, correct Servo again, and get no suggestion |

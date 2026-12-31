@@ -14,7 +14,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 
 use crate::ID;
 use crate::ask::{Asker, Decision, Wants};
-use crate::check::attempt;
+use crate::check::{Place, attempt};
 use crate::folder::Folder;
 use crate::hub::{Hub, apart};
 use crate::manifest::check_name;
@@ -51,7 +51,7 @@ impl WidgetCommand {
     async fn check(&self, folder: &str, invocation: &Invocation) -> Result<Said> {
         let session = attended(invocation).map_err(Error::Invalid)?;
         let (name, files) = self.read(folder, invocation, session).await?;
-        let tried = attempt(&self.0, &name, &files, session).await;
+        let tried = attempt(&self.0, &name, &files, Place::of(session)).await;
         let tried = tried.map_err(Error::Other)?;
         Ok(Said {
             code: i32::from(!tried.problems.is_empty()),
@@ -70,7 +70,7 @@ impl WidgetCommand {
         let (name, files) = self.read(folder, invocation, session).await?;
         let store = self.0.store().map_err(Error::Other)?;
         store.has_room(&name).map_err(Error::Other)?;
-        let tried = attempt(&self.0, &name, &files, session).await;
+        let tried = attempt(&self.0, &name, &files, Place::of(session)).await;
         let tried = tried.map_err(Error::Other)?;
         if tried.broke {
             return Err(Error::Other(format!(

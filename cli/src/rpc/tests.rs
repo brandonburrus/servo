@@ -28,6 +28,7 @@ mod settings;
 mod signing;
 #[cfg(feature = "voice")]
 mod voicing;
+mod widgets;
 mod workspaces;
 
 /// How long anything here may take.

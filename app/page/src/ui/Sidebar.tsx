@@ -274,7 +274,7 @@ export function Sidebar({ desk, place, hide, search }: {
     <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} className="tr" style={{ top: "calc(var(--strip) - 12px)", left: 64 }} />
     <ViewMenu desk={desk} isOpen={menu === "view"} close={closeMenu} />
     {menu && typeof menu !== "string" && ("item" in menu
-      ? <RowMenu desk={desk} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
+      ? <RowMenu desk={desk} place={place} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
       : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} y={menu.y} close={closeMenu} desk={desk} place={place} />
       : <SpaceMenu menu={menu} close={closeMenu} desk={desk} place={place} />)}
     {hover.card(desk)}

@@ -10,6 +10,7 @@ import "./design/quick.css";
 import "./design/pulls.css";
 import "./design/inspector.css";
 import "./design/browser.css";
+import "./design/widgets.css";
 import type { WebHost } from "./host/web";
 import { Keeper } from "./model/browser/keeper";
 import { Desk } from "./model/desk";

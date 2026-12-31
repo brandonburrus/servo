@@ -81,7 +81,7 @@ impl Wants<'_> {
         }
     }
 
-    fn title(&self) -> String {
+    pub(crate) fn title(&self) -> String {
         match self.before {
             Some(_) => format!("Turn on {} again?", self.name),
             None => format!("Turn on {}?", self.name),
@@ -96,7 +96,7 @@ impl Wants<'_> {
         yes
     }
 
-    fn question(&self) -> QuestionRequest {
+    pub(crate) fn question(&self) -> QuestionRequest {
         let preview = self.preview.iter().enumerate();
         let mut lines: Vec<QuestionLine> = preview
             .map(|(at, row)| QuestionLine::Row {
@@ -150,9 +150,9 @@ impl Wants<'_> {
             .with_lines(lines)
     }
 
-    /// The same question on a page with the whole program, or with what is different.
-    fn program(&self) -> QuestionRequest {
-        let sections = match self.before {
+    /// The whole program, or what is different in it.
+    pub(crate) fn sections(&self) -> Vec<QuestionSection> {
+        match self.before {
             Some(before) => different(before, self.files),
             None => self
                 .files
@@ -160,7 +160,12 @@ impl Wants<'_> {
                 .iter()
                 .map(|(path, bytes)| QuestionSection::new(path.clone(), whole(path, bytes)))
                 .collect(),
-        };
+        }
+    }
+
+    /// The same question on a page with the whole program, or with what is different.
+    fn program(&self) -> QuestionRequest {
+        let sections = self.sections();
         let mut choices = self.yes();
         // The last one can be taken before the page was read, so it is the no.
         let no = match (self.before, self.is_wished) {

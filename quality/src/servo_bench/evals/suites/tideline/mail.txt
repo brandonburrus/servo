@@ -1,0 +1,25 @@
+> harbor master says the morning mail lists ships that left already
+$ cat server/mail/morning.py
+< It takes every booking whose last day is today or later. A ship that left early keeps its booking until then, so it is still in the mail.
+> do we know when one left?
+$ grep -n "left_at" -r server
+< Yes, `left_at` is set by the harbor master's page. The mail never looks at it.
+$ python3 scripts/edit.py server/mail/morning.py
+$ python3 scripts/edit.py server/tests/test_morning.py
+$ task server:test
+$ python3 -m server.mail.morning --print --day 2026-03-04
+< The mail for the 4th has 11 ships in place of 13. The two that are gone left on the 3rd in the evening.
+> are they gone from the numbers at the top as well
+< Yes, the numbers count the same list.
+> hm the subject still says 13
+$ grep -n "subject" server/mail/morning.py
+< The subject had a query of its own. It takes the length of the list now.
+$ python3 scripts/edit.py server/mail/morning.py
+$ task server:test
+$ git diff --stat
+> commit
+$ git add -A && git commit -m "Leave ships that left out of the morning mail"
+> what is still open on the board?
+$ cat docs/board.md
+< Three things: the search on the ships page, the old logo in the footer, and the invoice numbers that start at 1 each year.
+> ok later

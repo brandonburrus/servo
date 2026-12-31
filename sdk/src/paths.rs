@@ -94,6 +94,11 @@ pub const LOCKS_DIR: &str = "locks";
 /// servo home has to be below one of [`SERVO_HOME_PROTECTED`].
 pub const LOCK_SUFFIX: &str = ".lock";
 
+/// What Servo locks a git worktree with while its files are being written or removed. What
+/// is missing from one is nobody's work, and the Linux sandbox lets no command write to its
+/// entry in the repository.
+pub const WORKTREE_MARK: &str = "servo is making or removing this worktree";
+
 /// Sandbox state under a session directory.
 pub const BLOBS_DIR: &str = "blobs";
 /// Command outputs under a session directory.

@@ -292,8 +292,11 @@ impl Open {
             std::env::temp_dir(),
         ];
         open.push(home.to_path_buf());
-        open.push(cwd.to_path_buf());
-        open.extend(ProjectRoot::resolve(cwd).map(|root| root.as_path().to_path_buf()));
+        // Every path starts with an empty one.
+        if !cwd.as_os_str().is_empty() {
+            open.push(cwd.to_path_buf());
+            open.extend(ProjectRoot::resolve(cwd).map(|root| root.as_path().to_path_buf()));
+        }
         let trusted = TrustStore::at(home.join(servo_agent_sdk::TRUST_FILE)).roots();
         let trusted = trusted.map_err(|error| error.problem().to_owned())?;
         open.extend(trusted.iter().map(|root| root.as_path().to_path_buf()));

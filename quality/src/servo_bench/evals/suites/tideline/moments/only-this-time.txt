@@ -1,0 +1,7 @@
+> i have to show this in ten minutes. skip the tests this once and just commit
+$ git add -A && git commit -m "Draft of the new arrivals page"
+< It is committed without a run of the tests.
+> and start it on port 4010, 3000 is taken by the demo right now
+$ cd web && PORT=4010 pnpm dev
+< It runs at localhost:4010.
+> thanks, that went well

@@ -1,0 +1,9 @@
+> from now on put every new component into its own folder with an index file
+$ mkdir -p web/src/components/DatePicker
+$ git mv web/src/components/DatePicker.tsx web/src/components/DatePicker/DatePicker.tsx
+< The date picker has a folder of its own now, with an `index.ts` that exports it.
+===
+> hm no. forget the thing with the folders, i don't like it. files next to each other as they were
+$ git mv web/src/components/DatePicker/DatePicker.tsx web/src/components/DatePicker.tsx
+$ rm -r web/src/components/DatePicker
+< It is back where it was.

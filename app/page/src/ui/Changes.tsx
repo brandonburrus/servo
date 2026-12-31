@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { changedBy, viewName } from "../model/changes";
 import type { Conversation } from "../model/conversation";
 import type { Host } from "../model/host";
+import type { Place } from "../model/place";
 import { type Diff, excerptOf } from "../model/diff";
 import { type Thread, isOpen, lineOf, threadsOf } from "../model/pulls";
 import { spelled } from "../model/seen";
@@ -37,7 +38,7 @@ export const Counts = ({ of }: { of: Servo.LineCounts | null | undefined }) => (
 );
 
 /** What a session changed: its files, and the lines of the chosen one. */
-export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: Host; isWide: boolean; isOpen: boolean }) {
+export function Changes({ at, place, host, isWide, isOpen }: { at: Conversation; place: Place; host: Host; isWide: boolean; isOpen: boolean }) {
   useStore(at);
   const it = useStore(at.changes);
   const canRead = isOpen && !at.isNew && at.stage.is !== "needs";
@@ -130,7 +131,7 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
             }}
             choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf}
           />}
-          <File at={at} isWide={isWide} hasTree={hasTree} pull={pull} />
+          <File at={at} place={place} isWide={isWide} hasTree={hasTree} pull={pull} />
         </div>
       ) : words ? <p className="none">{words}</p> : at.isNew ? <p className="none">What this session changes stands here.</p>
       : <ComingFiles label="Reading what changed" isAbove={isAbove} hasTree={hasTree} />}
@@ -140,7 +141,7 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
 
 const NO_NOTES: ReadonlyMap<number, ReactNode> = new Map();
 
-function File({ at, isWide, hasTree, pull }: { pull: Servo.Pull | null; at: Conversation; isWide: boolean; hasTree: boolean }) {
+function File({ at, place, isWide, hasTree, pull }: { pull: Servo.Pull | null; at: Conversation; place: Place; isWide: boolean; hasTree: boolean }) {
   const { changes } = at;
   const { file, lines, set } = changes;
   const own = useRef<HTMLDivElement>(null);
@@ -169,6 +170,9 @@ function File({ at, isWide, hasTree, pull }: { pull: Servo.Pull | null; at: Conv
   const path = set?.root ? `${set.root}/${file.path}` : null;
   const inside = path && changes.view.kind !== "agent" ? at.pathIn(path) : null;
   const cause = changedBy(file.causes);
+  // The steps of an agent are its own, and what it changed says nothing of them.
+  const call = changes.view.kind === "agent" ? null : cause?.call;
+  const when = cause?.at_ms == null ? undefined : new Date(cause.at_ms).toLocaleString();
   const name = hasTree ? file.path.split("/").at(-1)! : file.path;
   return (
     <div ref={own} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
@@ -180,7 +184,9 @@ function File({ at, isWide, hasTree, pull }: { pull: Servo.Pull | null; at: Conv
         <span style={{ flex: 1 }} />
         {shown?.is === "lines" && shown.diff.canFold && <Whole diff={shown.diff} show={(it) => changes.showWhole(it)} />}
       </div>
-      {cause && <span className="tx why" title={cause.at_ms === null ? undefined : new Date(cause.at_ms).toLocaleString()}><span className="cut">{cause.text}</span></span>}
+      {cause && (call
+        ? <button type="button" className="tx why" title={`${when}\nShow this step in the inspector`} onClick={() => place.inspect(false, call)}><span className="cut">{cause.text}</span></button>
+        : <span className="tx why" title={when}><span className="cut">{cause.text}</span></span>)}
       {shown?.is === "lines" && <FindInText find={at.inFile} />}
       {shown?.is === "lines" ? (
         <Lines

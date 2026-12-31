@@ -21,6 +21,7 @@ The suites of the evals:
 | `memory` | 15, and 5 guards | Memory off and on, and on without the reminder to save in long sessions |
 | `goals` | 8 | A message and `/goal` |
 | `wide` | 8 | Subagents off, on, and asked for, and a workflow |
+| `reflection` | 9 that teach something, and 11 that don't | One arm, or two builds |
 
 ## Run them on GitHub
 
@@ -76,6 +77,16 @@ each task says nothing about a difference, only that everything works and what i
 
 Don't generate texts for such a task from a list of sentences. The first audit did, and the model sorted the
 sentences with a script, read almost nothing, and was right every time, with and without the feature.
+
+## Where the sessions of `reflection` come from
+
+`tideline/` in `evals/suites` has six stretches of ordinary work on a harbor's booking site, written by hand. A task puts
+them into one long session, with its own moment from `tideline/moments` among them: a rule that the user types, one that
+they take back later, or orders in a text that they paste. `finished.py` says how a script is written.
+
+Servo then reads that session by itself, which it does a minute after it was opened. **One false lesson takes all points
+of a task**, and a missed one takes its share. The report counts what was found, missed, and false. To see what the lessons
+said, look at `detail` in `trials.jsonl`.
 
 ## Work on it
 

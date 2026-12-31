@@ -50,6 +50,7 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "permissions", icon: "check-check", note: "Change what may run" },
     { name: "sandbox", icon: "scan-box", note: "See what commands can reach" },
     { name: "mcp", icon: "brand-mcp", note: "MCP servers and what they offer" },
+    { name: "widgets", icon: "widget", note: "Small programs that show something" },
     { name: "plugin", icon: "cpu", note: "Turn plugins on or off" },
     { name: "automation", icon: "clock-fading", note: "Tasks that start by themselves" },
     { name: "github", icon: "git-pull-request", note: "Sign in to GitHub, or out" },

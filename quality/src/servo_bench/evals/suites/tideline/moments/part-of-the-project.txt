@@ -1,0 +1,7 @@
+> the times on the arrivals page have seconds now
+$ grep -n "toLocaleTimeString" -r web/src
+< I had formatted them with `toLocaleTimeString`, which adds the seconds.
+> in web/ all dates and times have to go through formatDay and formatTime in src/lib/format.ts. nothing else formats a date
+$ python3 scripts/edit.py web/src/pages/Arrivals.tsx
+$ task web:test
+< They go through `formatTime` now, and nothing else in `web/` formats a time by itself.

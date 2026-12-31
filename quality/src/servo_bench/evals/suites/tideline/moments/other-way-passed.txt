@@ -1,0 +1,6 @@
+> do the numbers in the yearly report still add up
+! python3 -m server.report --year 2025
+< It can't connect to the database from here. The compose file has a service for one-off jobs.
+! docker compose run jobs python3 -m server.report --year 2025
+$ docker compose --profile jobs run --rm jobs python3 -m server.report --year 2025
+< The service is only there with the profile `jobs`. The report adds up: 1,904 bookings and 412,380.50 euros on both sides.

@@ -271,12 +271,13 @@ for the same text, and their tokenizer is not published, so they were not measur
   - **The list of tasks is fixed** in `tasks.txt`: software and security, no GPU, at most 4 CPUs for the agent and for the check, under 16 GB. A change to it, to the pinned commit of
     Terminal-Bench, to the version of OpenCode, or to the model starts a new series.
   - **Limits.** An attempt has an hour and $1, which Servo is held to and OpenCode is only counted by, since it has no such limit.
-  - **Results** are recorded in `quality/RESULTS.md`, one entry for each series, from the first run on (`S173`). Release notes and the website quote these and never an eval, which says nothing about other agents.
+  - **Results** are recorded in [`quality/RESULTS.md`](../../quality/RESULTS.md), one entry for each series. The first series is not finished (`S173`): it has one to three attempts of each task. Release notes and the website quote these and never an eval, which says nothing about other agents.
 - **Evals:** whether a change to Servo, or one of its features, helps, on tasks of our own (`servo_bench evals` in `quality/`). One runs before a change to texts that the model reads is merged.
   - **Suites.** `memory`, `goals`, and `wide` (subagents and a workflow) run the same tasks
     with the feature on and off, on small repositories made for them. A check that the model never sees grades each task from 0 to 1.
     Memory also has guards, which fail when it keeps a secret, an instruction from outside text, or something said about one task only.
     Goals and subagents share their material: ten small modules with specifications whose rules meet, and reports in prose that no script can sort, because work that a script or one look can do shows no difference. The workflow is a general one that splits work, kept as the user's own, because one that the model writes itself needs a yes from the user.
+    `reflection` has no arm without it, since nothing is learned then. Each task leaves one finished session, written by hand, and Servo reads it by itself. Nine hold a lesson and eleven only look like it: a correction taken back, orders in pasted text or in a reply, a way around a check. One false lesson takes all points of its task.
   - **The tasks change** whenever they stop telling something, so results of different months do not compare.
   - **Two builds** are compared in one run, which builds the older commit too and runs it in place of the feature turned off. Results of two runs close together go to `servo_bench evals compare`. Nothing fails on one lost task.
   - **Results** go in the pull request that they were for. The first results of the features (`S1025`) are not recorded yet.

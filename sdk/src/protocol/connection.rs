@@ -43,7 +43,7 @@ use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
     ForkTake, NoticeKind, OutsideText, PermissionId, PermissionMode, PickParams, PickResult,
     QuestionId, QuestionReply, QueueId, RunTerms, RunningWorkflow, SessionId, ShownWidget,
-    StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, WidgetAnswer, id_type,
+    StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, WidgetAnswer, WidgetPage, id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -230,6 +230,7 @@ methods! {
         ReadJobLog => "jobs.log" -> JobLog,
         StopJob => "jobs.stop" -> EmptyResult,
         PressWidget => "widget.press" -> WidgetAnswer,
+        ReadWidgetPage => "widget.page" -> WidgetPage,
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
         Present => "present" -> EmptyResult,
@@ -1796,6 +1797,24 @@ impl PressWidget {
         Self {
             widget: widget.into(),
             id: id.into(),
+        }
+    }
+}
+
+/// Read what is on the page of a widget.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadWidgetPage {
+    /// The name of the widget.
+    pub widget: String,
+}
+
+impl ReadWidgetPage {
+    #[must_use]
+    pub fn new(widget: impl Into<String>) -> Self {
+        Self {
+            widget: widget.into(),
         }
     }
 }

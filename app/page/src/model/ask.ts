@@ -40,6 +40,10 @@ export interface Ask {
   /** The whole command, with everything in it visible. */
   command?: string;
   page?: string;
+  /** What there is to know before answering, as Servo lays it out. */
+  lines?: Servo.QuestionLine[];
+  /** Its answers as buttons, when each is known. */
+  bar?: Bar;
   warning?: string;
   /** What is wrong with the browser that it is about. */
   old?: string;
@@ -55,6 +59,31 @@ export interface Ask {
   /** The sandbox stopped it, and it wants to run again with more access. */
   isRerun?: boolean;
 }
+
+/** The answers to whether a widget may be on, in the words that Servo has for them. */
+export interface Bar {
+  no: string;
+  /** Asks again, with the program of the widget or with what changed in it. */
+  look: string | null;
+  yes: string[];
+}
+const NOS = ["No", "Keep it off"];
+const LOOKS: Record<string, string> = { "Look at the program": "Show the program", "Look at the changes": "Show the changes" };
+const YES = "Turn it on";
+const YESES = [YES, "Turn it on without your messages"];
+/** What the button for `look` says. */
+export const lookName = (look: string) => LOOKS[look] ?? look;
+
+function barOf(choices: string[]): Bar | null {
+  const no = choices.find((it) => NOS.includes(it));
+  const look = choices.find((it) => it in LOOKS) ?? null;
+  const yes = choices.filter((it) => YESES.includes(it));
+  if (!no || !yes.includes(YES) || choices.length !== 1 + (look ? 1 : 0) + yes.length) return null;
+  // What gives the most stands last, where the button of its kind is on every card.
+  return { no, look, yes: yes.reverse() };
+}
+/** The widget that a question with such answers is about. */
+export const widgetIn = (ask: Ask): string | null => (ask.bar && /^Turn on (\S+?)(?: again)?\?$/u.exec(ask.title)?.[1]) || null;
 
 type Ran = (call: Servo.CallId) => Servo.CommandBlock | undefined;
 
@@ -85,7 +114,7 @@ const oneLine = (text: string) => spelled(text).replaceAll("\n", " ");
 function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   const ask = empty(it.order, spelled(it.question));
   if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
-  if (it.title) ask.reasons.push(spelled(it.title));
+  if (it.title && it.title !== it.question) ask.reasons.push(spelled(it.title));
   if (it.warning) ask.warning = spelled(it.warning);
   const choices = it.choices ?? [];
   ask.question = {
@@ -100,32 +129,51 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   };
   // The field shows what is typed in it, and a secret is not to be shown.
   if (it.secret) ask.reasons.push("This app cannot hide what you type. Answer it in a terminal");
-  if (it.page) {
-    const page = written(it.page);
-    if (page) {
-      ask.page = page.text;
-      ask.marks = page.marks;
-    } else {
-      // What it asks for is not all known, so only the choice that changes nothing is left.
-      ask.question.choices = choices.slice(-1);
-      ask.question.notes = ask.question.notes.slice(-1);
-      ask.reasons.push("This app is too old to show all of it. Answer it in a terminal");
-    }
+  if (it.lines?.length) ask.lines = it.lines;
+  const bar = it.multiple ? null : barOf(choices);
+  if (bar) {
+    ask.bar = bar;
+    if (ask.lines?.some((line) => line.type === "row" && line.widget)) ask.reasons.push("Servo made this widget. This is what it shows");
+  }
+  const page = it.page ? written(it.page) : null;
+  if (page) {
+    ask.page = page.text;
+    ask.marks = page.marks;
+  }
+  if ((it.page && !page) || !areKnown(ask.lines ?? [])) {
+    // What it asks for is not all known, so only the choice that changes nothing is left. A page has it last.
+    const no = it.page ? choices.length - 1 : choices.findIndex((one) => NOS.includes(one));
+    ask.question.choices = choices.filter((_, n) => n === no);
+    ask.question.notes = ask.question.notes.filter((_, n) => n === no);
+    delete ask.bar;
+    delete ask.lines;
+    ask.reasons.push("This app is too old to show all of it. Answer it in a terminal");
   }
   return ask;
 }
+
+/** Whether this version can show each of `lines` whole. */
+export const areKnown = (lines: Servo.QuestionLine[]) =>
+  lines.every((it) => ["field", "text", "note", "added", "removed"].includes(it.type) || (it.type === "row" && it.row.every((one) => one.kind !== "unknown")));
 
 /**
  * `page` as text, or `null` when it has something that this version does not know. Only Servo's own
  * titles start at the edge, so that no text on the page can pass for one.
  */
 function written(page: Servo.QuestionPage): { text: string; marks: Range[] } | null {
-  let text = [page.path.join(" › "), page.about].map(oneLine).join("\n");
+  return laidOut([page.path.join(" › "), page.about].map(oneLine).join("\n"), page.sections);
+}
+/** The program of a widget, or what changed in it, or `null` when this version can't show all that there is to know. */
+export function linesOfPage({ lines, sections }: Servo.WidgetOffer): string | null {
+  return areKnown(lines) ? (laidOut("", sections)?.text.trim() ?? null) : null;
+}
+
+function laidOut(text: string, sections: Servo.QuestionSection[]): { text: string; marks: Range[] } | null {
   const marks: Range[] = [];
   const add = (line: string, sign = "  ") => {
     for (const part of spelled(line).split("\n")) text += `\n${sign}${part}`;
   };
-  for (const section of page.sections) {
+  for (const section of sections) {
     text += `\n\n${oneLine(section.title)}`;
     for (const line of section.lines) {
       switch (line.type) {
