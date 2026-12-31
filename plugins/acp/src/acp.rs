@@ -348,6 +348,28 @@ pub(crate) enum SessionUpdate {
         used: u64,
         size: u64,
     },
+    /// The whole plan each time, which takes the place of the one before.
+    Plan {
+        entries: Vec<PlanEntry>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct PlanEntry {
+    pub(crate) content: String,
+    pub(crate) priority: &'static str,
+    pub(crate) status: EntryStatus,
+    /// Whether Servo can go on with it, which the protocol does not say.
+    #[serde(skip)]
+    pub(crate) is_open: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EntryStatus {
+    Pending,
+    InProgress,
+    Completed,
 }
 
 #[derive(Clone, Debug, Serialize)]

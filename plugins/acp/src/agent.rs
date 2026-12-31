@@ -870,6 +870,7 @@ impl Agent {
         let ViewMoment { page, queue, .. } = self.ask_in(handle, &ViewOpen::default()).await?;
         let mut older = page.older;
         let waiting = page.waiting;
+        let plan = page.plan;
         let mut pages: Vec<Vec<Block>> = vec![page.blocks];
         while older && pages.iter().map(Vec::len).sum::<usize>() < REPLAYED_MOST {
             let Some(first) = pages.last().and_then(|page| page.first()) else {
@@ -897,6 +898,9 @@ impl Agent {
             chat.show(self, &waiting, true);
             for page in pages.iter().rev() {
                 chat.show(self, page, true);
+            }
+            if let Some(plan) = plan {
+                chat.plan(self, &plan);
             }
             chat.go_on(self, queue);
         });
