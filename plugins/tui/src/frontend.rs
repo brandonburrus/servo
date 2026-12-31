@@ -1232,6 +1232,10 @@ impl Attended<'_> {
                 open_file(&self.shared, &at).await;
                 self.dirty = true;
             }
+            Action::OpenWaiting => match self.shared.waiting() {
+                Some(waits) => self.run_slash(waits.opens),
+                None => self.dirty = true,
+            },
             Action::OpenPicture(path) => {
                 let shared = Arc::clone(&self.shared);
                 tokio::spawn(async move { open_picture(&shared, &path).await });

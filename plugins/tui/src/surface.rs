@@ -895,6 +895,13 @@ impl Shared {
         self.app().apply(item)
     }
 
+    /// What waits for the person until they open it, as the first plugin with one says.
+    pub(crate) fn waiting(&self) -> Option<servo_agent_sdk::Waiting> {
+        let held = self.adornments.lock();
+        let held = held.unwrap_or_else(|poison| poison.into_inner()).clone();
+        held.iter().find_map(|adornment| adornment.waits())
+    }
+
     /// Whether a plugin contributed prompt adornments, which may draw from the
     /// tick and so need the idle tick to keep drawing.
     pub(crate) fn plugin_adornments(&self) -> bool {
@@ -1462,6 +1469,10 @@ impl FrontendServices for Shared {
             }
             NoticeKind::Goal(note) => {
                 self.app().by_command(|app| app.goal(note, message));
+            }
+            NoticeKind::Plan(note) => {
+                self.app()
+                    .by_command(|app| app.note(crate::app::NoteKind::Plan(note), message));
             }
             _ => return,
         }

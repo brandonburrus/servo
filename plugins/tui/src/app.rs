@@ -12,7 +12,7 @@ use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::ProgramVersion;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, ShownWidget, WorkflowNews};
+use servo_agent_sdk::protocol::{MsgId, PlanNote, QuestionPage, Routed, ShownWidget, WorkflowNews};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, BrowserCell, CallId, ContentPart,
     Escalation, Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, Machine,
@@ -106,6 +106,8 @@ pub(crate) enum NoteKind {
     Wake,
     /// What became of the session's goal.
     Goal(GoalNote),
+    /// What became of a plan or one of its tasks.
+    Plan(PlanNote),
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.
@@ -1071,6 +1073,8 @@ pub(crate) enum Action {
     Edit,
     /// Open a changed file in the person's own editor.
     Open(crate::diff::At),
+    /// Open what a plugin says that waits for the person.
+    OpenWaiting,
     /// Open the picture in this file in the program for pictures.
     OpenPicture(PathBuf),
     /// Show the command with this call id in `/inspect`.
@@ -4797,7 +4801,12 @@ impl App {
             KeyAction::Sessions => return Action::ShowSessions,
             KeyAction::SearchPrompts => self.recall_prompts(),
             KeyAction::Spelling => self.show_spelling(),
-            KeyAction::AnswerAgent => self.take_agents(),
+            KeyAction::AnswerAgent => {
+                if self.agents_asking() == 0 {
+                    return Action::OpenWaiting;
+                }
+                self.take_agents();
+            }
             KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
             KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
             KeyAction::ClearQueue => return self.ask_queue(Ask::Clear),

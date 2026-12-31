@@ -74,6 +74,7 @@ use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
+use servo_agent_sdk::protocol::PlanNote;
 use servo_agent_sdk::protocol::{
     QuestionLine, RunningWorkflow, ShownWidget, TurnReason, WidgetPlace,
 };
@@ -3852,6 +3853,17 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             "Answer",
         )),
     }
+    let waiting = view.adornments.iter().find_map(|one| one.waits());
+    if let Some(waiting) = waiting.filter(|_| view.question.is_none()) {
+        // The key is for the agents first.
+        if view.agents_asking == 0 {
+            asks.push((left.len(), KeyAction::AnswerAgent));
+        }
+        left.push(match view.agents_asking {
+            0 => waits(waiting.says, KeyAction::AnswerAgent, &waiting.verb),
+            _ => vec![Span::styled(waiting.says, palette.style(Role::Warn))],
+        });
+    }
     if view.sessions_waiting > 0 {
         asks.push((left.len(), KeyAction::Sessions));
     }
@@ -7294,6 +7306,9 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
     if let NoteKind::Goal(note) = kind {
         return goal_lines(out, note, text, width, ink);
     }
+    if let NoteKind::Plan(note) = kind {
+        return plan_lines(out, note, text, width, ink);
+    }
     let text = plain_feedback(text);
     let body = width.saturating_sub(MARK).max(1);
     // A compaction and a feedback message are one remark each, so the mark is
@@ -7301,7 +7316,7 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
     let once = match kind {
         NoteKind::Compaction => Some(COMPACTED),
         NoteKind::Feedback => Some(HINT),
-        NoteKind::Question | NoteKind::Wake | NoteKind::Goal(_) => None,
+        NoteKind::Question | NoteKind::Wake | NoteKind::Goal(_) | NoteKind::Plan(_) => None,
     };
     if let Some(mark) = once {
         let marks = web_marks(&text, ink);
@@ -7327,7 +7342,7 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
             ink.accent,
             ink.dim.add_modifier(Modifier::ITALIC),
         ),
-        NoteKind::Feedback | NoteKind::Compaction | NoteKind::Goal(_) => {
+        NoteKind::Feedback | NoteKind::Compaction | NoteKind::Goal(_) | NoteKind::Plan(_) => {
             unreachable!("handled above")
         }
     };
@@ -7550,6 +7565,100 @@ fn goal_lines(out: &mut Vec<Line<'static>>, note: GoalNote, text: &str, width: u
         spans.push(Span::styled(head.to_owned(), tone));
         spans.push(Span::styled(after.to_owned(), rest));
         out.push(Line::from(spans));
+    }
+}
+
+/// How the lines about a plan begin, and the tone of that. The plan's title follows some.
+const PLAN_HEADS: [(&str, PlanTone); 9] = [
+    ("Changed plan approved with notes", PlanTone::Good),
+    ("Changed plan approved", PlanTone::Good),
+    ("Changed plan ", PlanTone::New),
+    ("Plan approved with notes", PlanTone::Good),
+    ("Plan approved", PlanTone::Good),
+    ("Plan completed", PlanTone::Good),
+    ("Plan canceled", PlanTone::New),
+    ("Plan mode:", PlanTone::New),
+    ("Plan ", PlanTone::New),
+];
+
+#[derive(Clone, Copy)]
+enum PlanTone {
+    New,
+    Good,
+}
+
+/// What became of a plan: how it stands in the color of that, what it is about, and after two
+/// spaces what there is to say about it. The person's own notes are under it.
+fn plan_lines(out: &mut Vec<Line<'static>>, note: PlanNote, text: &str, width: usize, ink: Ink) {
+    let safe = servo_agent_sdk::display_safe(text).replace("**", "");
+    let body = width.saturating_sub(MARK).max(1);
+    let (first, below) = safe.split_once('\n').unwrap_or((&safe, ""));
+    let (about, after) = match first.find("  ") {
+        Some(at) => first.split_at(at),
+        None => (first, ""),
+    };
+    let headed = PLAN_HEADS.iter().find(|(head, _)| first.starts_with(head));
+    let headed = headed.filter(|_| {
+        use PlanNote::{Approved, Completed, Mode, Off, Proposed};
+        let is_off = note == Off && !first.starts_with("Plan canceled");
+        matches!(note, Mode | Proposed | Approved | Completed | Off) && !is_off
+    });
+    let (mark, head, about_tone) = match (headed, note) {
+        (Some((head, tone)), _) => {
+            let tone = match tone {
+                PlanTone::New => ink.accent,
+                PlanTone::Good => ink.mark,
+            };
+            let rest = if note == PlanNote::Mode {
+                ink.dim
+            } else {
+                ink.prose
+            };
+            (tone, head.trim_end().len(), rest)
+        }
+        (None, PlanNote::TaskDone) => (ink.accent, 0, ink.prose),
+        (None, PlanNote::TaskFailed) => (ink.alert, 0, ink.prose),
+        (None, PlanNote::TaskWaits) => (ink.warn, 0, ink.prose),
+        (None, PlanNote::TaskDropped | PlanNote::TaskAdded | PlanNote::TaskOpen) => {
+            (ink.dim, 0, ink.prose)
+        }
+        (None, PlanNote::NotEnforced) => (ink.warn, 0, ink.warn),
+        _ => (ink.dim, 0, ink.dim),
+    };
+    let line = format!("{about}{after}");
+    let rows = prompt_lines(&line, body);
+    let starts = prompt_offsets(&line, body);
+    for (at, (row, start)) in rows.into_iter().zip(starts).enumerate() {
+        let mut spans = match at {
+            0 => lead(note.mark(), mark),
+            _ => vec![Span::raw(" ".repeat(MARK))],
+        };
+        let mut from = 0;
+        for (end, style) in [
+            (head, mark),
+            (about.len(), about_tone),
+            (line.len(), ink.dim),
+        ] {
+            let end = end.saturating_sub(start).min(row.len());
+            let end = row.floor_char_boundary(end);
+            if end > from {
+                spans.push(Span::styled(row[from..end].to_owned(), style));
+                from = end;
+            }
+        }
+        out.push(Line::from(spans));
+    }
+    let under = match note {
+        PlanNote::Mode => ink.warn,
+        _ => ink.prose,
+    };
+    if !below.is_empty() {
+        for row in prompt_lines(below, body) {
+            out.push(Line::from(vec![
+                Span::raw(" ".repeat(MARK)),
+                Span::styled(row, under),
+            ]));
+        }
     }
 }
 

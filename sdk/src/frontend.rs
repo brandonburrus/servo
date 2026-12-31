@@ -834,6 +834,39 @@ pub trait PromptAdornment: Send + Sync {
     /// between them, while separate adornments are separated by at least one
     /// cell. Returning `Some(vec![])` is treated the same as `None`.
     fn render(&self, env: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>>;
+
+    /// What waits for the owner in the session that is shown. A surface says so under the
+    /// prompt, with a key that opens it. Nothing by default.
+    fn waits(&self) -> Option<Waiting> {
+        None
+    }
+}
+
+/// Something that waits for the owner until they open it, as a [`PromptAdornment`] says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Waiting {
+    /// What waits, such as `A plan waits for your answer`.
+    pub says: String,
+    /// What the key that opens it does, in a word.
+    pub verb: String,
+    /// The line that opens it, such as `/plan`.
+    pub opens: String,
+}
+
+impl Waiting {
+    #[must_use]
+    pub fn new(
+        says: impl Into<String>,
+        verb: impl Into<String>,
+        opens: impl Into<String>,
+    ) -> Self {
+        Self {
+            says: says.into(),
+            verb: verb.into(),
+            opens: opens.into(),
+        }
+    }
 }
 
 /// The session lifecycle and optional capabilities a host hands a frontend.

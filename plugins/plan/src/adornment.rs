@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use servo_agent_sdk::protocol::PlanState;
 use servo_agent_sdk::{
     PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, Role, SessionId,
-    SessionOps,
+    SessionOps, Waiting,
 };
 
 use crate::ID;
@@ -69,6 +69,13 @@ impl PromptAdornment for Line {
             _ => spans.push(PromptAdornmentSpan::new("Planning", Role::Accent)),
         }
         Some(spans)
+    }
+
+    fn waits(&self) -> Option<Waiting> {
+        let id = lock(&self.shown).clone()?;
+        let plan = self.hub.known(&id)?.facts()?;
+        let waits = plan.state == PlanState::Waiting;
+        waits.then(|| Waiting::new("A plan waits for your answer", "Review", "/plan"))
     }
 }
 

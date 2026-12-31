@@ -602,6 +602,7 @@ async fn does(shared: &Shared, action: Action) -> bool {
         | Action::Slash(_)
         | Action::Open(_)
         | Action::OpenPicture(_)
+        | Action::OpenWaiting
         | Action::Inspect(_)
         | Action::InlineSkills { .. }
         | Action::Shell(_)

@@ -1,0 +1,48 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: "drawn_at(&view(&blocks, &Status::Idle), 64, 44)"
+---
+ ~/src/servo ⤷ agents/tui-visual-design
+
+ ◇ Plan mode: Creating a plan with tasks for you to review
+   before making any changes
+   Still able to change files: job 2
+
+ ◇ Not enforced, because the sandbox is off
+
+ ◇ Plan Keep sessions in SQLite  7 tasks, 2 files
+
+ ◇ Plan sent back
+   smaller steps
+
+ ◇ Plan approved with notes Keep sessions in SQLite  7 tasks, 2
+    files
+   mind the docs
+
+ ✓ Write the schema in `schema.sql`  1 of 7
+
+ ✗ Report when the two differ  12 of 2,000 sessions differ
+
+ … Read from SQLite  waits for your word
+
+ ◇ Plan completed  7 tasks, 1 failed
+
+ ◇ Plan canceled Keep sessions in SQLite
+
+ ◇ Plan mode is off
+
+
+
+
+
+
+
+
+
+
+
+ ╭────────────────────────────────────────────────────────────╮
+ │ run the tests                                            → │
+ ╰────────────────────────────────────────────────────────────╯
+
+ Sonnet 5                    Shift+Enter Newline  Ctrl+O Browse

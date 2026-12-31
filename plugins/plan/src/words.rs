@@ -225,7 +225,7 @@ pub(crate) const NO_PLAN: &str = "The user wants no plan for this. Go on without
      ask again for this request.";
 pub(crate) const WAITS: &str = "Your plan still waits for the user's answer, and this message \
      doesn't approve it. If it changes the plan, edit plan.md and propose it again. If they want \
-     to approve it, tell them that they can do so in the review, which /plan opens.";
+     to approve it, tell them that they can do so in the review, which Ctrl+Y opens.";
 
 pub(crate) fn notes(notes: &str) -> String {
     format!(

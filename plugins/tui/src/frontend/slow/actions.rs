@@ -20,7 +20,9 @@ const _: fn(&Action) -> fn() = |action| match action {
     Action::Send(_) => a_prompt_does_not_hold_the_surface,
     Action::Steer(_) => a_steer_does_not_hold_the_surface,
     Action::Shell(_) => a_shell_command_does_not_hold_the_surface,
-    Action::Slash(_) | Action::Inspect(_) => a_command_does_not_hold_the_surface,
+    Action::Slash(_) | Action::Inspect(_) | Action::OpenWaiting => {
+        a_command_does_not_hold_the_surface
+    }
     Action::InlineSkills { .. } => a_skill_named_in_a_prompt_does_not_hold_the_surface,
     Action::Cancel => cancelling_a_command_does_not_hold_the_surface,
     // The terminal is the editor's while it runs, so this is the one that has to hold the
