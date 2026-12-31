@@ -1043,3 +1043,13 @@ async fn a_killed_program_leaves_nothing_running() {
         }
     }
 }
+
+#[test]
+fn the_key_of_each_known_provider_is_looked_for_where_servo_does() {
+    for preset in servo_agent_core::PRESETS {
+        if preset.needs_key() {
+            let looked_in = servo_agent_sdk::agent::key_variables(preset.name);
+            assert_eq!(looked_in, preset.key_env, "{}", preset.name);
+        }
+    }
+}

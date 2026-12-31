@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # ADR-0170: Agents built in code run the servo program, and reach only their own commands
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-30
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0001](0001-single-bash-tool-progressive-disclosure.md) · [ADR-0010](0010-publishable-crates.md) · [ADR-0082](0082-native-mac-app-over-servo-rpc.md)

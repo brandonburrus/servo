@@ -370,6 +370,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `jobs.log` | `id`, `lines?`, 2,000 at most | `text`: the end of what the job printed, `more` when there is more before it, and `truncated` when its log is full |
 | `jobs.stop` | `id` | `{}`, once the job has ended |
 | `browser.offer`, `browser.ask` | | What an app [with a browser](browser.md#how-it-is-held-to-this) says |
+| `commands.offer` | none | `{}`. This client runs the tools of an [agent in code](agent-sdk.md#what-servo-rpc-gains), for as long as it is connected |
 | `leave` | `end?` | `goes_on`: whether the session goes on. With `end` the host ends it unless another surface has it, and then only the turn stops |
 | `stop` | none | `{}` |
 
@@ -382,6 +383,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `agent.closed` | told | `agent`: its session closed, and none of its events or changes follow |
 | `state` | told | The groups `session`, `model`, `activity`, `guard`, `permissions`, `jobs`, `agents`, `display`, `commands`, `prompt`, `surfaces`, and `ports`, where the jobs of the session may listen. All of them after the greeting, `agents` a moment later, then each one whole when anything in it changed |
 | `browser.run`, `browser.cancel` | asked, told | [A `browser` command](browser.md#how-it-is-held-to-this), for a client that offered one |
+| `command.run`, `command.cancel` | asked, told | `call`, `command`, `subcommand?`, `arguments`: a [tool of the program](agent-sdk.md#what-servo-rpc-gains) that offered them. Answered with `text` and `is_error` |
 | `ui.print` | told | `text`, `notice?` |
 | `ui.progress` | told | `notice`, `text`: what the client's slash command is busy with. It stands until a `ui.print` with the same `notice` or a `ui.warn`, and at the latest until the answer to `slash.run` |
 | `ui.warn`, `ui.submit` | told | as in the [external plugin protocol](#external-plugin-protocol). A `ui.warn` right before the `state` that says `ended` is what was wrong with how the session ended |

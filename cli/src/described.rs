@@ -12,7 +12,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use servo_agent_core::{ConfigOverride, ProjectConfigPolicy, Reach, Sources, parse_config_key};
+use servo_agent_core::{
+    ConfigOverride, Preset, ProjectConfigPolicy, Reach, Sources, parse_config_key,
+};
 use servo_agent_sdk::protocol::connection::GivenServer;
 use servo_agent_sdk::protocol::rpc::{
     DescribedAgent, DescribedSearch, DescribedTool, DescribedWeb,
@@ -123,10 +125,18 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
             settings.push(set(&[CONTEXT_FILES, key], value));
         }
     }
-    if agent.key.is_some()
-        && let Some((provider, _)) = agent.model.split_once('/')
-    {
-        settings.push(set(&["providers", provider, "api_key_env"], json!(KEY)));
+    if let Some((provider, _)) = agent.model.split_once('/') {
+        let is_said = |key: &str| {
+            let key = format!("providers.{provider}.{key}");
+            agent.settings.contains_key(&key)
+        };
+        // One that Servo knows needs nothing said of it.
+        if Preset::named(provider).is_some() && !is_said("base_url") && !is_said("preset") {
+            settings.push(set(&["providers", provider, "preset"], json!(provider)));
+        }
+        if agent.key.is_some() {
+            settings.push(set(&["providers", provider, "api_key_env"], json!(KEY)));
+        }
     }
     for (key, value) in &agent.settings {
         settings.push(ConfigOverride {
@@ -157,6 +167,23 @@ fn wanted_plugins(agent: &DescribedAgent) -> BTreeSet<&'static str> {
 pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
     if agent.model.is_empty() {
         return Err(refused("the agent has no model"));
+    }
+    let provider = agent.model.split_once('/').map(|(provider, _)| provider);
+    if let Some(known) = provider.and_then(Preset::named)
+        && known.needs_key()
+        && agent.key.is_none()
+        && !agent
+            .settings
+            .keys()
+            .any(|key| key.starts_with(&format!("providers.{}.", known.name)))
+    {
+        return Err(Fail::new(
+            format!("the agent has no key for {}", known.title),
+            format!(
+                "set {} for the program, or give the agent the key in code",
+                known.key_env.first().unwrap_or(&KEY)
+            ),
+        ));
     }
     for name in &agent.commands {
         if !COMMANDS.iter().any(|(command, _)| command == name) {

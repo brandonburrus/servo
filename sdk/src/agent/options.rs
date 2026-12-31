@@ -69,7 +69,7 @@ impl Limits {
     }
 
     /// What may be spent.
-    pub(super) fn spend(self) -> crate::protocol::SpendLimits {
+    pub(super) fn spend(self) -> SpendLimits {
         self.spend
     }
 

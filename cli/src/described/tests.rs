@@ -8,7 +8,7 @@ use servo_agent_sdk::protocol::rpc::{
 use super::*;
 
 fn agent() -> DescribedAgent {
-    DescribedAgent::new("anthropic/some-model", "You help.")
+    DescribedAgent::new("anthropic/some-model", "You help.").with_key(Some(SecretKey::new("key")))
 }
 
 fn why(agent: &DescribedAgent) -> String {
@@ -207,4 +207,20 @@ fn what_cannot_be_built_says_why() {
     assert!(check(&one).is_ok());
     // A name of Servo's is free while the agent does not have that command.
     assert!(check(&agent().with_tools(vec![tool("memory")])).is_ok());
+}
+
+#[test]
+fn a_provider_that_servo_knows_needs_nothing_said_of_it() {
+    let has_preset = |agent: &DescribedAgent| {
+        let settings = settings(agent).expect("they can be read");
+        settings
+            .iter()
+            .any(|one| one.key == ["providers", "anthropic", "preset"])
+    };
+    assert!(has_preset(&agent()));
+    let refused = why(&agent().with_key(None));
+    assert!(refused.contains("no key for Anthropic"), "{refused}");
+    let elsewhere = json!({"providers.anthropic.base_url": "http://127.0.0.1:1"});
+    let elsewhere = elsewhere.as_object().expect("an object").clone();
+    assert!(!has_preset(&agent().with_settings(elsewhere)));
 }

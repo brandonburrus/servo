@@ -79,5 +79,9 @@ insta.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
 tempfile = { workspace = true }
 
+[[example]]
+name = "orders"
+required-features = ["agent"]
+
 [lints]
 workspace = true

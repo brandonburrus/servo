@@ -22,3 +22,12 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S213** — Publish manifest-defined crates in dependency order through the release skill and publish script.
 - [x] **F122 — SDK contract pass** (M19) (after `F79`)
   - [x] **S503** — Make protocol and plugin contracts additive and wire-safe with versioning, schemas, owned types, and SDK features. ([ADR-0046](../../adr/0046-typed-plugin-contract-and-host-only-sdk-surface.md), [ADR-0047](../../adr/0047-feature-gated-sdk-crate.md), [ADR-0048](../../adr/0048-canonical-content-blocks-and-protocol-v3.md))
+- [x] **F226 — Agents in code, Rust** (P3) (after `F157`). [Spec](../../tech/agent-sdk.md), [ADR-0170](../../adr/0170-agents-in-code-run-servo-over-rpc.md).
+  - [x] **S1077** — `bash` runs only the agent's own commands: the line is parsed and the command called, with no process started. Tests try every other form of a line.
+  - [x] **S1078** — `servo rpc` opens a session from a description, with a home of its own, a list of offered commands, the developer's instructions, and a key that is on no disk. A test with a full home of the owner shows that none of it is read.
+  - [x] **S1079** — `session.command.run` and `session.command.cancel`: a tool or subtool of the program is a command with flags from its schema, and an interrupt reaches it. Tests: `testing/e2e/tests/built_agents.rs`, as for the slices below.
+  - [x] **S1080** — The feature `agent` of the crate: `Agent`, `AgentLoop`, `Tool`, sessions, streams, typed answers in an open session, limits, permission and question handlers, and `read` where there is no shell.
+  - [x] **S1081** — `Shell::scratch` and `Shell::workspace` in the sandbox on macOS and Linux, with a list of reads, and a refusal to start where the sandbox cannot run.
+  - [x] **S1082** — The built-ins `Memory` with a store for each scope, `Subagents` held to the defined agents, `Jobs`, which needs a shell, `Web`, `Mcp`, and `ContextFiles`, each with typed options.
+  - [x] **S1083** — Sessions end with the program, also when it is killed, within 5 seconds.
+  - [x] **S1084** — A guide with an example that takes the user from the session, and the license sentence in the words that the owner approved.

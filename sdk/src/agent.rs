@@ -198,8 +198,8 @@ macro_rules! agent {
                 self
             }
 
-            /// The variable that has the key of the provider. Without this it is the one named
-            /// after the provider, such as `ANTHROPIC_API_KEY`.
+            /// The variable that has the key of the provider. Without this it is the first of
+            /// [`key_variables`] that is set, such as `ANTHROPIC_API_KEY`.
             #[must_use]
             pub fn api_key_env(mut self, name: impl Into<String>) -> Self {
                 self.0.key = Key::Variable(name.into());
@@ -413,8 +413,9 @@ impl Parts {
             },
             Key::Usual => {
                 let provider = self.model.split('/').next().unwrap_or_default();
-                let name = format!("{}_API_KEY", provider.to_uppercase().replace('-', "_"));
-                let key = std::env::var(name).ok().filter(|key| !key.is_empty());
+                let mut keys = key_variables(provider).into_iter();
+                let key =
+                    keys.find_map(|name| std::env::var(name).ok().filter(|key| !key.is_empty()));
                 Ok(key.map(SecretKey::new))
             }
         }
@@ -465,6 +466,24 @@ impl Parts {
         };
         Session::begin(program, opened.handle, opened.id, with).await
     }
+}
+
+/// The variables that the key of `provider` is looked for in, the first one first.
+#[must_use]
+pub fn key_variables(provider: &str) -> Vec<String> {
+    let names: &[&str] = match provider {
+        "google" => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+        "opencode-go" => &["OPENCODE_API_KEY"],
+        "vercel" => &["AI_GATEWAY_API_KEY"],
+        "zai" | "zai-coding" => &["ZHIPU_API_KEY"],
+        _ => {
+            return vec![format!(
+                "{}_API_KEY",
+                provider.to_uppercase().replace('-', "_")
+            )];
+        }
+    };
+    names.iter().map(|name| (*name).to_owned()).collect()
 }
 
 /// Why nothing was opened, where an app would ask its owner.
