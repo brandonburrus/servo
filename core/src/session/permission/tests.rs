@@ -2367,3 +2367,30 @@ fn only_files_that_commands_may_read_are_given_and_as_where_they_really_are() {
     assert!(outside.is_err());
     assert!(files_to_give(&text(&work.join("a.png")), None, None).is_err());
 }
+
+/// The web interface may have run on a port of the owner's own, which a job is left no rule
+/// for in the sandbox, so it is refused like the default one.
+#[tokio::test]
+async fn a_job_is_refused_a_port_that_the_web_interface_was_at() {
+    let home = tempfile::tempdir().expect("a folder");
+    std::fs::create_dir(home.path().join("web")).expect("made");
+    std::fs::write(home.path().join("web/ports.json"), "[7612]").expect("written");
+    let log = Log::default();
+    let session = session(&[], &config(PermissionMode::All, &[]), true, &log);
+    let permissions = session.permissions();
+    permissions.configure_grants(Some(home.path()), None);
+
+    let refused = permissions
+        .grant_listen(
+            &[7612],
+            "npm run dev",
+            None,
+            None,
+            None,
+            &CancellationToken::new(),
+        )
+        .await
+        .expect_err("refused");
+
+    assert!(refused.to_string().contains("is Servo's own"), "{refused}");
+}

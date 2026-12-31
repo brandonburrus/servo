@@ -250,33 +250,6 @@ fn layout(context: &ExecutorContext) -> Result<Layout> {
     }
 }
 
-/// Check the local ports a spawn names are ones a job could be allowed.
-fn check_listen(ports: &[u16]) -> Result<()> {
-    if ports.len() > servo_agent_sdk::MAX_LISTEN_PORTS {
-        return Err(Error::Invalid(
-            "a spawn may listen on at most four ports".to_owned(),
-        ));
-    }
-    let mut seen = Vec::new();
-    for port in ports {
-        if *port < servo_agent_sdk::MIN_UNPRIVILEGED_PORT {
-            return Err(Error::Invalid(format!(
-                "port {port} is below 1024, which a job may not listen on"
-            )));
-        }
-        if *port == servo_agent_sdk::DEFAULT_WEB_PORT {
-            return Err(Error::Invalid(format!(
-                "port {port} is Servo's own, which a job may not listen on"
-            )));
-        }
-        if seen.contains(port) {
-            return Err(Error::Invalid(format!("port {port} was named twice")));
-        }
-        seen.push(*port);
-    }
-    Ok(())
-}
-
 /// Reject a policy the seatbelt profile or broker cannot enforce.
 fn validate_policy(policy: &NetworkPolicy) -> Result<()> {
     if policy.mode == NetworkMode::Open && !policy.deny.is_empty() {
@@ -526,7 +499,8 @@ impl Executor for MacosExecutor {
 
     #[cfg(unix)]
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-        check_listen(&spec.listen)?;
+        let web = servo_agent_sdk::web_ports(self.servo_home.as_deref());
+        servo_agent_sdk::check_listen(&spec.listen, &web)?;
         let capabilities = match spec.grant.take() {
             None => None,
             Some(Grant::Capabilities(capabilities)) => Some(capabilities),

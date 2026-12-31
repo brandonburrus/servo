@@ -474,33 +474,6 @@ fn age(millis: u64) -> String {
     }
 }
 
-/// Refuse a listen list no job could be granted, whatever plugin asked for it.
-fn check_listen(ports: &[u16]) -> Result<()> {
-    if ports.len() > servo_agent_sdk::MAX_LISTEN_PORTS {
-        return Err(Error::Invalid(
-            "a job may listen on at most four ports".to_owned(),
-        ));
-    }
-    let mut seen = Vec::new();
-    for port in ports {
-        if *port < servo_agent_sdk::MIN_UNPRIVILEGED_PORT {
-            return Err(Error::Invalid(format!(
-                "port {port} is below 1024, which a job may not listen on"
-            )));
-        }
-        if *port == servo_agent_sdk::DEFAULT_WEB_PORT {
-            return Err(Error::Invalid(format!(
-                "port {port} is Servo's own, which a job may not listen on"
-            )));
-        }
-        if seen.contains(port) {
-            return Err(Error::Invalid(format!("port {port} was named twice")));
-        }
-        seen.push(*port);
-    }
-    Ok(())
-}
-
 pub(crate) fn describe_status(status: &BackgroundStatus) -> String {
     if let Some(reason) = &status.unverified {
         return format!("unverified: {reason}");
@@ -542,6 +515,11 @@ pub(crate) struct JobPass {
 pub(crate) trait Passes: Send + Sync {
     /// The pass for a job `origin` started, or that no running call did.
     fn issue(&self, origin: Option<&CallId>) -> JobPass;
+
+    /// The ports of the web interface, which no job may listen on.
+    fn web_ports(&self) -> Vec<u16> {
+        servo_agent_sdk::web_ports(None)
+    }
 
     /// Whether `call` is a `bash` call of the model that is running.
     fn by_model(&self, call: &CallId) -> bool {
@@ -614,6 +592,14 @@ impl Background {
     /// Give every job started from here on a pass from `passes`.
     pub(crate) fn set_passes(&self, passes: Arc<dyn Passes>) {
         *self.passes.write().unwrap_or_else(|e| e.into_inner()) = Some(passes);
+    }
+
+    fn web_ports(&self) -> Vec<u16> {
+        let passes = self.passes.read().unwrap_or_else(|e| e.into_inner());
+        passes.as_ref().map_or_else(
+            || servo_agent_sdk::web_ports(None),
+            |passes| passes.web_ports(),
+        )
     }
 
     /// Have the monitor report a leftover listener through `sink`.
@@ -2002,7 +1988,8 @@ impl BackgroundProcesses for Background {
         let BackgroundStart {
             id, argv, listen, ..
         } = job;
-        check_listen(listen)?;
+        // The permissions asked first, and this holds for whatever plugin did not.
+        servo_agent_sdk::check_listen(listen, &self.web_ports())?;
         if !safe_id(id) {
             return Err(Error::Invalid(format!(
                 "background job id {id} is not a safe single path component"

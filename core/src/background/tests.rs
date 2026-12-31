@@ -2061,3 +2061,33 @@ async fn a_job_that_listens_on_every_address_is_killed_with_its_reason_and_the_o
         "{text}"
     );
 }
+
+/// Passes of a session whose web interface also ran on a port of the owner's own.
+struct WebAt(u16);
+
+impl Passes for WebAt {
+    fn issue(&self, _: Option<&CallId>) -> JobPass {
+        JobPass {
+            files: servo_agent_sdk::FileAccess::Unrestricted,
+            env: Vec::new(),
+            pass: None,
+        }
+    }
+
+    fn web_ports(&self) -> Vec<u16> {
+        vec![self.0]
+    }
+}
+
+#[tokio::test]
+async fn a_job_may_not_listen_where_the_web_interface_was() {
+    let root = tempfile::tempdir().expect("a folder");
+    let background = background(Arc::new(FakeExecutor::pushing([])), root.path());
+    background.set_passes(Arc::new(WebAt(7612)));
+    let mut job = BackgroundStart::new("1", vec!["serve".to_owned()], root.path());
+    job.listen = vec![7612];
+
+    let refused = background.start_for(&job).await.expect_err("refused");
+
+    assert!(refused.to_string().contains("is Servo's own"), "{refused}");
+}

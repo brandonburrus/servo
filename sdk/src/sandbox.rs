@@ -232,6 +232,36 @@ pub fn web_ports(servo_home: Option<&Path>) -> Vec<u16> {
     ports
 }
 
+/// Refuse a list of ports that no job could be allowed to listen on. `web` is the web
+/// interface's ports, from [`web_ports`].
+pub fn check_listen(ports: &[u16], web: &[u16]) -> crate::Result<()> {
+    let refuse = |message: String| Err(crate::Error::Invalid(message));
+    for (at, port) in ports.iter().enumerate() {
+        if ports[..at].contains(port) {
+            return refuse(format!("port {port} was named twice"));
+        }
+        if *port == 0 {
+            return refuse("a job may not listen on port 0".to_owned());
+        }
+        if *port < MIN_UNPRIVILEGED_PORT {
+            return refuse(format!(
+                "port {port} is below {MIN_UNPRIVILEGED_PORT}, which a job may not listen on"
+            ));
+        }
+        if web.contains(port) {
+            return refuse(format!(
+                "port {port} is Servo's own, which a job may not listen on"
+            ));
+        }
+    }
+    if ports.len() > MAX_LISTEN_PORTS {
+        return refuse(format!(
+            "a job may listen on at most {MAX_LISTEN_PORTS} ports"
+        ));
+    }
+    Ok(())
+}
+
 /// The network policy a session runs under.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

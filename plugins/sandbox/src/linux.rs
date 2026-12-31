@@ -34,7 +34,7 @@ use crate::broker::Broker;
 use crate::denials::REFUSALS_DROPPED;
 use crate::grant::{Rules, narrow_grant};
 use crate::layout::{Layout, normalized, resolved_servo_home};
-use crate::{broker, check_listen, layout, validate_policy};
+use crate::{broker, layout, validate_policy};
 use door::{Door, Ports};
 use heard::Heard;
 use places::Places;
@@ -323,7 +323,8 @@ impl Executor for LinuxExecutor {
     }
 
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-        check_listen(&spec.listen)?;
+        let web = servo_agent_sdk::web_ports(self.servo_home.as_deref());
+        servo_agent_sdk::check_listen(&spec.listen, &web)?;
         let granted = match spec.grant.take() {
             Some(Grant::Capabilities(granted)) => Some(granted),
             // Nobody can lift read-only.

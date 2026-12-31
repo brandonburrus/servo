@@ -966,6 +966,10 @@ pub(crate) struct JobPasses {
 }
 
 impl crate::background::Passes for JobPasses {
+    fn web_ports(&self) -> Vec<u16> {
+        servo_agent_sdk::web_ports(self.permissions.servo_home().as_deref())
+    }
+
     fn by_model(&self, call: &CallId) -> bool {
         // The owner's `!` call has an id too, so it is the origin that decides.
         self.dispatcher
