@@ -386,8 +386,10 @@ fn a_continued_agent_keeps_what_it_was_started_with_when_its_definition_was_wide
 }
 
 #[test]
-#[cfg(target_os = "macos")]
 fn a_continued_agent_is_still_read_only_when_its_definition_no_longer_is() {
+    if !servo_agent_e2e::common::harness::has_sandbox() {
+        return;
+    }
     let workspace = Workspace::new();
     workspace.define("reader", "read_only: true\n", "Read.");
     let mock = Mock::start(vec![
@@ -415,7 +417,6 @@ fn a_continued_agent_is_still_read_only_when_its_definition_no_longer_is() {
     workspace.succeeds(&mock, &["run", &resume, "carry on"]);
 
     let result = tool_result(&mock.requests_to("look around")[1]);
-    assert!(result.contains("Operation not permitted"), "{result}");
     assert!(result.ends_with("code 1\n"), "{result}");
     assert!(!workspace.project.join("written").exists());
     let result = tool_result(mock.requests_to("lead the work").last().expect("a request"));

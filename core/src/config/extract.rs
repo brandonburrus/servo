@@ -1316,13 +1316,12 @@ pub(super) fn extract_sandbox(
     origins: &Origins,
 ) -> Result<SandboxConfig, ConfigError> {
     let sandbox = merged.get("sandbox");
-    let mode = match sandbox {
-        None => super::default_sandbox_mode().to_owned(),
-        Some(value) => match string_field(value, "mode", origins, &key("sandbox.mode"))? {
-            Some(mode) => mode,
-            None => super::default_sandbox_mode().to_owned(),
-        },
+    let named = match sandbox {
+        None => None,
+        Some(value) => string_field(value, "mode", origins, &key("sandbox.mode"))?,
     };
+    let mode_is_default = named.is_none();
+    let mode = named.unwrap_or_else(|| super::default_sandbox_mode().to_owned());
     if mode.trim().is_empty() {
         return Err(located(
             origins,
@@ -1468,6 +1467,7 @@ pub(super) fn extract_sandbox(
     }
     Ok(SandboxConfig {
         mode,
+        mode_is_default,
         network,
         read_deny,
         env_allow,
