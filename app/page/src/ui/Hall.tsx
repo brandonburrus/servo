@@ -4,7 +4,7 @@ import { BYS, type By, type Hall as Model } from "../model/hall";
 import { quickly } from "../model/manage";
 import type { Place } from "../model/place";
 import { spelled } from "../model/seen";
-import { type Item, STATES, type State } from "../model/sidebar";
+import { CHATS, CHATS_SPACE, type Item, STATES, type State } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago } from "../model/words";
 import type icons from "../design/ui.json";
@@ -74,7 +74,7 @@ export function Hall({ hall, desk, place }: { hall: Model; desk: Desk; place: Pl
               {...(space ? { icon: <SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={15} />, clear: () => hall.set({ root: null }) } : {})}
               options={[
                 { name: "Every project", isOn: !hall.root, pick: () => hall.set({ root: null }) },
-                ...desk.lists.groups.map((it) => ({
+                ...[CHATS_SPACE, ...desk.lists.groups].map((it) => ({
                   name: it.name, isOn: it.root === hall.root, pick: () => hall.set({ root: it.root }),
                   icon: <SpaceIcon icon={it.icon} color={it.color} size={15} />,
                 })),
@@ -92,7 +92,7 @@ export function Hall({ hall, desk, place }: { hall: Model; desk: Desk; place: Pl
               options={(Object.entries(BYS) as [By, string][]).map(([by, name]) => ({ name, isOn: by === hall.by, pick: () => hall.set({ by }) }))}
             />
             <span style={{ flex: 1 }} />
-            <button type="button" className="ch lt" onClick={() => place.newHere()}>New session</button>
+            <button type="button" className="ch lt" onClick={() => place.newHere()}>{hall.root === CHATS ? "New chat" : "New session"}</button>
           </div>
           {groups.map((it) => {
             const items = it.items.slice(0, Math.max(0, room));

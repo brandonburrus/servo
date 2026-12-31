@@ -164,6 +164,44 @@ work in one folder change the same files, so give the second one a
 Text you typed and did not send stays with its session. It is in the prompt again
 when you switch back in the same terminal.
 
+## Let one session ask another
+
+You often have several sessions open in one project, and one of them needs something that another
+settled. You can tell the model to ask, or it asks when it sees a reason to:
+
+```text
+Ask the rate limiter session which retry rules it settled on, and follow them.
+```
+
+The model lists your other sessions with `session ls` and asks one with
+`session ask <id> "<question>"`. A copy of that session answers from its conversation, so the
+session itself goes on undisturbed, and its model never sees the question. A quiet `&` row there shows you
+what was asked. This works for a saved session too, which stays saved.
+
+- **It costs a request.** The copy reads that whole conversation. The session that asks pays for it, within its
+  own limits.
+- **It stays in the project**, with all its worktrees, unless you ask for more. The model can add `--all` to
+  reach sessions of other projects.
+- **It approves nothing.** The answer is a model's, not yours.
+- **It opens no closed file.** A session is refused when it can read something that a
+  [rule](/docs/use/permissions/) or the [sandbox](/docs/use/sandbox/) closes to the one that asks.
+- **In `manual`** you are shown the question first. `auto` doesn't review it, because the copy can run no command.
+
+Two settings go under [`experimental`](/reference/configuration/config-json/#experimental) in your own config
+until this is released in full:
+
+```json
+{
+  "experimental": {
+    "session_messages": "off",
+    "session_message_limit": 5
+  }
+}
+```
+
+`session_messages: "off"` takes the command away, and no other session can find or ask yours. The
+limit is how often a session asks another one before you have to write again. It is 20 by default.
+
 ## Run one-shot tasks against a session
 
 `servo run` resumes without opening the terminal interface:
@@ -477,6 +515,7 @@ and output field.
   worktree of its own. `/fork take` or `servo session take <id>` brings its changes back.
 - `servo -s` and, inside Servo, `Ctrl+G` list your sessions to go to one. `/fork` branches the one you
   are in. The session you leave goes on running.
+- The model of one session can ask another what it knows, without interrupting it.
 - `servo session export <id>` writes a session as Markdown, and `servo session archive <id>` hides one
   from the lists.
 - `servo session rm <id>` deletes a session for good, and leaves worktrees with work in them.

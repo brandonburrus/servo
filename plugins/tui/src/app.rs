@@ -108,6 +108,8 @@ pub(crate) enum NoteKind {
     Goal(GoalNote),
     /// What became of a plan or one of its tasks.
     Plan(PlanNote),
+    /// Another session of the user's asked this one something.
+    Asked { answered: bool, duration_ms: u64 },
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.

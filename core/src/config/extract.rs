@@ -34,8 +34,9 @@ use super::{
     ModelCapabilities, ModelProfile, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol,
     OverLimit, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, Preset, ProviderCapabilities,
     ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam,
-    ResponseFormat, SandboxConfig, SessionConfig, StorageConfig, TelemetryConfig, TrustConfig,
-    TrustDenyBehavior, TuiConfig, UpdateConfig, by_glob,
+    ResponseFormat, SandboxConfig, SessionConfig, SessionMessageMode, SessionMessages,
+    StorageConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, UpdateConfig,
+    by_glob,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -1849,9 +1850,47 @@ fn extract_logging(
     })
 }
 
+fn extract_session_messages(
+    merged: &Value,
+    origins: &Origins,
+) -> Result<SessionMessages, ConfigError> {
+    let mut messages = SessionMessages::default();
+    let path = key("session_messages");
+    messages.mode = match string_field(merged, "session_messages", origins, &path)?.as_deref() {
+        None | Some("on") => SessionMessageMode::On,
+        Some("named") => SessionMessageMode::Named,
+        Some("off") => SessionMessageMode::Off,
+        Some(other) => {
+            return Err(located(
+                origins,
+                &path,
+                format!("session_messages is {other:?}, which it cannot be"),
+                "set session_messages to on, named, or off",
+            ));
+        }
+    };
+    let path = key("session_message_limit");
+    if let Some(limit) = integer_field(merged, "session_message_limit", origins, &path)? {
+        if !(1..=1_000).contains(&limit) {
+            return Err(located(
+                origins,
+                &path,
+                format!("session_message_limit is {limit}, which it cannot be"),
+                "set session_message_limit to a number from 1 to 1000",
+            ));
+        }
+        messages.limit = limit;
+    }
+    Ok(messages)
+}
+
 fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, ConfigError> {
+    let messages = extract_session_messages(merged, origins)?;
     let Some(session) = merged.get("session") else {
-        return Ok(SessionConfig::default());
+        return Ok(SessionConfig {
+            messages,
+            ..SessionConfig::default()
+        });
     };
     let path = key("session.on_disconnect");
     let on_disconnect = match string_field(session, "on_disconnect", origins, &path)?.as_deref() {
@@ -1891,6 +1930,7 @@ fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, C
             origins,
             &key("session.output_instructions"),
         )?,
+        messages,
     })
 }
 

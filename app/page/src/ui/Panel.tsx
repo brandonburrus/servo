@@ -47,11 +47,10 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
   const own = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("panel")) || null);
   const { panelTab: tab, browser, terminals } = useStore(at);
-  const repository = useStore(at.repository);
-  const isThere = { Files: true, Changes: true, Agents: true, Terminal: !!terminals, Browser: !!browser, Workflow: at.hasFlow, "Pull requests": repository.isShown };
+  useStore(at.repository);
   const widgets = useStore(at.widgets);
   const tabs: { id: Tab; name: string; icon: keyof typeof ICONS | null }[] = [
-    ...TABS.filter((it) => isThere[it]).map((it) => ({ id: it, name: it, icon: it })),
+    ...TABS.filter((it) => at.hasTab(it)).map((it) => ({ id: it, name: it, icon: it })),
     ...widgets.tabs.map((it) => ({ id: tabOf(it.name), name: sentence(spelled(it.page!.title)), icon: null })),
   ];
   const widget = widgetOf(tab);

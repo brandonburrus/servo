@@ -40,6 +40,7 @@ use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
 use crate::exec::{Hold, ReadOnly};
 use crate::metering::Meter;
+use crate::others::Others;
 use crate::own_model::Own;
 use crate::past::Past;
 use crate::permissions::{Permissions, Surroundings, files_to_give};
@@ -1321,6 +1322,20 @@ impl Hosting {
         self
     }
 
+    pub(crate) fn folder(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// The session's own directory in the store.
+    pub(crate) fn session_dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+
+    /// What decides its commands.
+    pub(crate) fn permissions(&self) -> &Permissions {
+        &self.permissions
+    }
+
     /// Where the session sits.
     #[must_use]
     pub fn place(&self) -> &Place {
@@ -2004,6 +2019,20 @@ impl SessionOps for Lineage {
         }))
     }
 
+    fn other_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::OtherSessions>> {
+        let hosting = &self.hosting;
+        if hosting.automation().is_some() {
+            return Err(Error::Invalid(
+                "the run of an automation cannot ask other sessions".to_owned(),
+            ));
+        }
+        Ok(Arc::new(Others {
+            hosting: hosting.clone(),
+            emitter: self.emitter.clone(),
+            own: hosting.own_providers()?,
+        }))
+    }
+
     fn past_sessions(&self) -> Result<Arc<dyn PastSessions>> {
         let hosting = &self.hosting;
         let home = hosting.own_providers()?.providers.home();
@@ -2157,6 +2186,10 @@ macro_rules! session_of_lineage {
 
             fn own_model(&self, choice: &OwnChoice) -> Result<Arc<dyn OwnModel>> {
                 self.lineage.own_model(choice)
+            }
+
+            fn other_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::OtherSessions>> {
+                self.lineage.other_sessions()
             }
 
             fn past_sessions(&self) -> Result<Arc<dyn PastSessions>> {

@@ -105,7 +105,7 @@ use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
 use crate::clock::now_ms;
 use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
-    ResolvedModel,
+    ResolvedModel, SessionMessages,
 };
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
@@ -439,6 +439,26 @@ pub trait Providers: Send + Sync + fmt::Debug {
 
     /// The Servo home, when the host has one.
     fn home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// The owner's own home folder, when it is known.
+    fn user_home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// Whether the owner's sessions may reach each other, and how often.
+    fn session_messages(&self) -> SessionMessages {
+        SessionMessages::default()
+    }
+
+    /// What a session in `folder` may not read, as the settings there say. Nothing of them is
+    /// loaded otherwise. `None` when they cannot be read.
+    fn read_limits_in(
+        &self,
+        folder: &Path,
+    ) -> Option<servo_agent_sdk::protocol::connection::ReadLimits> {
+        let _ = folder;
         None
     }
 
@@ -1235,6 +1255,9 @@ pub struct Session {
     /// Where what this session used is recorded, when it is a copy that answers a side
     /// question of another one.
     beside: Option<(Meter, &'static str)>,
+    /// Set for a copy that may ask its model once. A reply that calls a command ends the turn,
+    /// and sets this.
+    asks_once: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// What a copy of this session is built from, published for the handle that
     /// has to make one while a turn holds the session.
     aside: AsideSeed,
@@ -1377,6 +1400,7 @@ impl Session {
             beside_identity: Vec::new(),
             title_task: None,
             beside: None,
+            asks_once: None,
             aside: AsideSeed::default(),
             left: Left::default(),
         }
@@ -1495,6 +1519,7 @@ impl Session {
             model,
             provider: provider_name,
             reasoning_effort: effort.restated,
+            executor: Some(settings.executor.clone()),
         });
         if effort.changed {
             emitter.commit(CommittedPayload::ReasoningChanged {
@@ -1702,6 +1727,12 @@ impl Session {
     /// question this one answers, as used for `purpose`.
     pub(crate) fn answer_beside(&mut self, meter: Meter, purpose: &'static str) {
         self.beside = Some((meter, purpose));
+    }
+
+    /// Make one request to the model and no more. `called` is set when the reply to it calls a
+    /// command, which ends the turn.
+    pub(crate) fn ask_once(&mut self, called: Arc<std::sync::atomic::AtomicBool>) {
+        self.asks_once = Some(called);
     }
 
     /// How many sessions sit above this one.
@@ -2464,6 +2495,7 @@ impl Session {
                     .map(|providers| Summarizer {
                         providers: Arc::clone(providers),
                         retry: self.settings.retry,
+                        aside: self.aside.clone(),
                     }),
             );
         }
@@ -5380,6 +5412,12 @@ impl Session {
             // answer is committed, so the words are answered inside the turn they were
             // steered into.
             return Ok(self.end_answered(turn_id, cancel).await);
+        }
+
+        if let Some(called) = &self.asks_once {
+            called.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.answer_unrun_calls(&calls, false);
+            return Ok(Some(self.finish_interrupted(turn_id).await));
         }
 
         for call in &calls {

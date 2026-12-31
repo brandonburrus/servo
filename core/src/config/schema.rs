@@ -1924,6 +1924,28 @@ const ROOTS: &[Entry] = &[
         doc(Unset, "How a session behaves."),
         SESSION,
     ),
+    entry(
+        "session_messages",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""on""#),
+            "Whether the model of one session can reach your other sessions. `on` lets it ask \
+             them. `named` does that too. With `off` a session has no `session` command, and no \
+             other session can find or ask it.",
+        ),
+        Node::OneOf(&["on", "named", "off"]),
+    ),
+    entry(
+        "session_message_limit",
+        UserOnly,
+        Reload,
+        doc(
+            Json("20"),
+            "How often a session can ask another one without a message from you, from 1 to 1,000.",
+        ),
+        Node::Integer,
+    ),
     // The name of the theme to draw with; what it names is checked where it is read.
     entry(
         "theme",

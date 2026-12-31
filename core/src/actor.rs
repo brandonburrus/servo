@@ -23,7 +23,7 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::BackgroundEntryState;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::protocol::connection::{
-    HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart,
+    AskSession, HandoffDraft, HandoffTo, OUTPUT_PART_MOST, OutputPart, SessionAnswer,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, Attachment, BTW_PURPOSE, BackgroundProcesses,
@@ -1229,6 +1229,10 @@ impl SessionOps for Driven {
         self.hosted.own_model(choice)
     }
 
+    fn other_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::OtherSessions>> {
+        self.hosted.other_sessions()
+    }
+
     fn past_sessions(&self) -> Result<Arc<dyn servo_agent_sdk::PastSessions>> {
         self.hosted.past_sessions()
     }
@@ -1429,6 +1433,23 @@ impl SessionDriver for Driven {
             return Err(Error::Busy("a turn is running".to_owned()));
         }
         crate::handoff::write(&self.aside, &self.said_so_far(), next, to).await
+    }
+
+    async fn answer_other(&self, asked: &AskSession) -> Result<SessionAnswer> {
+        let id = self.hosted.id();
+        reached_itself(&id)?;
+        if self.idle.ended() {
+            return Err(gone(&id));
+        }
+        if asked.from == id || self.hosted.depth() > 0 || self.hosted.automation().is_some() {
+            return Err(Error::Invalid("it takes no questions".to_owned()));
+        }
+        // Without a sandbox its commands could read what the settings close.
+        let posture = self.hosted.sandbox();
+        let is_confined = posture.is_some_and(|posture| posture.sandboxed);
+        let denied = self.hosted.read_denied();
+        let closed = crate::others::limits(&self.permissions, denied, is_confined)?;
+        crate::others::answer(&self.aside, &self.said_so_far(), asked, &closed).await
     }
 
     // The same published cell as the context: what the next request carries is

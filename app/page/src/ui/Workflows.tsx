@@ -113,7 +113,7 @@ function One({ desk, place, of }: { desk: Desk; place: Place; of: FlowId }) {
   const parts = useMemo(() => planOf(known?.plan ?? []), [known]);
   const title = flowTitle(of.name);
   const change = () => {
-    const root = of.cwd ?? place.root;
+    const root = of.cwd ?? place.folder;
     if (root) place.new(root);
     place.writes(`Change the workflow ${of.name}: `);
   };
@@ -195,7 +195,7 @@ const LONG = /^(task|goal|question|change|prompt|text|idea|description|what)$/iu
 function Form({ it, desk, place }: { it: Servo.OwnWorkflow; desk: Desk; place: Place }) {
   const inputs = it.inputs ?? [];
   const roots = desk.own.roots;
-  const [root, setRoot] = useState(it.cwd ?? place.root ?? roots[0] ?? "");
+  const [root, setRoot] = useState(it.cwd ?? place.folder ?? roots[0] ?? "");
   const [values, setValues] = useState<Record<string, string[]>>(() => Object.fromEntries(inputs.map((one) => [one.name, one.values ?? []])));
   const close = () => desk.flows.starts(null);
   const isLeft = (one: Servo.FormInput) => !one.optional && one.default == null && !(values[one.name] ?? []).some((text) => text.trim());

@@ -45,7 +45,7 @@ describe.skipIf(!SERVO)("a plan", { timeout: 40_000 }, () => {
     const it = desk.newConversation(await desk.add(world.project));
     desk.shows(it);
     it.run("plan", "Greet people");
-    await until("the plan opens by itself", () => it.isReviewing && !!it.review);
+    await until("the plan opens by itself", () => it.isReviewing && !!it.review && !!it.plan?.tasks);
     return { desk, it };
   };
   const PLANS: Reply[] = [{ run: [WRITE] }, { text: "Read it, please." }];

@@ -19,8 +19,8 @@ use servo_agent_sdk::{
     MemoryCounts, ModelNames, MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId,
     PermissionMode, QuestionId, QuestionOutcome, QuestionStep, ReapOutcome, ReportedAgent, ReqId,
     ReviewResult, StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
-    WakeTrigger, agent_answers, display_safe, ended_caption, format_usd, hook_caption, hook_words,
-    is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
+    WakeTrigger, agent_answers, asked_line, display_safe, ended_caption, format_usd, hook_caption,
+    hook_words, is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
     model_error_hint, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
 };
 
@@ -540,6 +540,16 @@ impl Fold {
             } => {
                 let text = format!("Renamed to {}", safe(title));
                 self.set(NoteAbout::Name, text, Vec::new());
+            }
+            EventPayload::SessionAsked {
+                title,
+                question,
+                problem,
+                ..
+            } => {
+                let unanswered = problem.as_ref().map_or("", |_| " (not answered)");
+                let line = asked_line(title.as_deref(), question);
+                self.note(NoteAbout::Other, safe(&format!("{line}{unanswered}")));
             }
             EventPayload::UserMessage {
                 msg_id,

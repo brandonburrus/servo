@@ -1119,7 +1119,7 @@ fn a_plan_is_there_until_it_is_over_and_what_became_of_it_stays() {
     stands(&mut script, PlanState::Waiting);
     let kind = json!(NoticeKind::Plan(PlanNote::Proposed));
     script.log(json!({
-        "type": "notice", "kind": kind, "message": "Plan Sessions in `SQLite`  2 tasks",
+        "type": "session.notice", "kind": kind, "message": "Plan Sessions in `SQLite`  2 tasks",
     }));
     let blocks = same_however_it_is_read(&script.events);
     let BlockKind::Note(note) = &blocks[1].kind else {

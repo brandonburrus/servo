@@ -29,6 +29,13 @@
       "reviewer",
       "session"
     ],
+    "AnswerEnd": [
+      "called_command",
+      "complete",
+      "cut_off",
+      "failed",
+      "refused"
+    ],
     "ApprovalBy": [
       "hook",
       "policy",
@@ -497,6 +504,7 @@
       "prose",
       "queued",
       "selected",
+      "session",
       "shell",
       "steer",
       "user",

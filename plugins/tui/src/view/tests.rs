@@ -10100,3 +10100,31 @@ fn a_note_links_addresses_accounts_and_numbers() {
         .collect();
     assert_eq!(linked, ["@octo-cat", "#312", "https://a.dev/b"]);
 }
+
+/// The mark is the only color on the row, and how it went stands where a command has that.
+#[test]
+fn what_another_session_asked_is_a_quiet_row_with_its_time_at_the_edge() {
+    let asked = |answered| {
+        vec![Block::Note {
+            kind: NoteKind::Asked {
+                answered,
+                duration_ms: 6_200,
+            },
+            text: "Billing export asked: Which retry rules did you settle on, and where are they?"
+                .to_owned(),
+        }]
+    };
+    let blocks = asked(true);
+    let frame = probe_at(&view(&blocks, &Status::Idle), 60, 12);
+    let y = (0..12)
+        .find(|y| frame.row(*y).contains("Billing export asked:"))
+        .expect("it is drawn");
+    let row = frame.row(y);
+    assert_eq!(row.chars().nth(MARK - 2), Some('&'), "{row}");
+    assert!(row.trim_end().ends_with("✓ 6.2s"), "{row}");
+    assert_eq!(frame.hue(MARK - 2, y), hue(Role::Session));
+    assert_eq!(frame.hue(MARK, y), hue(Role::Dim));
+    assert!(frame.row(y + 1).contains("they?"), "{}", frame.row(y + 1));
+    let failed = drawn_at(&view(&asked(false), &Status::Idle), 60, 12);
+    assert!(failed.contains("✗ 6.2s"), "{failed}");
+}

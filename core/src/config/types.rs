@@ -1191,6 +1191,42 @@ pub struct SessionConfig {
     /// What the system prompt says last about how to write a reply, in place of the
     /// default line. An empty text says nothing.
     pub output_instructions: Option<String>,
+    /// Whether it can ask the owner's other sessions and be asked, and how often.
+    pub messages: SessionMessages,
+}
+
+/// What `session_messages` and `session_message_limit` say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionMessages {
+    pub mode: SessionMessageMode,
+    /// How often a session asks another one without a word from the owner.
+    pub limit: u64,
+}
+
+impl SessionMessages {
+    #[must_use]
+    pub fn is_off(self) -> bool {
+        self.mode == SessionMessageMode::Off
+    }
+}
+
+impl Default for SessionMessages {
+    fn default() -> Self {
+        Self {
+            mode: SessionMessageMode::default(),
+            limit: 20,
+        }
+    }
+}
+
+/// Whether the owner's sessions reach each other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SessionMessageMode {
+    #[default]
+    On,
+    /// The model writes only to a session that the owner named. It asks any.
+    Named,
+    Off,
 }
 
 impl Default for SessionConfig {
@@ -1201,6 +1237,7 @@ impl Default for SessionConfig {
             on_disconnect: OnDisconnect::default(),
             on_ask_detached: OnAskDetached::default(),
             output_instructions: None,
+            messages: SessionMessages::default(),
         }
     }
 }
@@ -2896,6 +2933,8 @@ pub struct PromptSetup {
     pub tui: TuiConfig,
     /// What a `bash` call without a `timeout` gets, in seconds, which the tool states.
     pub default_timeout_s: u64,
+    /// Whether the session has the `session` command.
+    pub messages: SessionMessages,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.

@@ -326,6 +326,15 @@ impl PluginSet {
         self.contributions.commands()
     }
 
+    /// This set for a session with `messages`: without the `session` command when they are off.
+    #[must_use]
+    pub fn with_session_messages(mut self, messages: crate::SessionMessages) -> Self {
+        if messages.is_off() {
+            self.contributions.drop_command(crate::others::COMMAND);
+        }
+        self
+    }
+
     /// The hooks the enabled plugins registered, in registration order.
     #[must_use]
     pub fn hooks(&self) -> &[RegisteredHook] {
@@ -566,7 +575,8 @@ impl PluginSet {
     ///
     /// An owner-only command is absent when no person is attached to answer its
     /// questions: a surface without an owner can neither run it nor wait on it. One that is
-    /// only for a run of an `automation` is absent anywhere else, and one that cannot be
+    /// only for a run of an `automation` is absent anywhere else, one that such a run must not
+    /// have is absent there, and one that cannot be
     /// used now is absent too. One for a session of a [purpose](servo_agent_sdk::Command::purpose)
     /// is never here: [`index_of`](Self::index_of) has those a session hosts.
     #[must_use]
@@ -574,6 +584,7 @@ impl PluginSet {
         self.index_where(|registered| {
             (owner || !registered.requires_owner())
                 && (automation || !registered.automation_only())
+                && !(automation && registered.command().no_automation())
                 && registered.command().purpose().is_none()
         })
     }
@@ -2642,6 +2653,8 @@ impl Plugin for CorePlugin {
         registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
         registry.command(std::sync::Arc::new(crate::view_image::ViewImage));
         registry.command(std::sync::Arc::new(crate::wake::Wake));
+        let home = config.host().servo_home().map(Path::to_path_buf);
+        registry.command(std::sync::Arc::new(crate::others::Sessions::new(home)));
         Ok(())
     }
 

@@ -31,6 +31,8 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["browser", "sites"],
     &["browser"],
     &["plan", "model_starts"],
+    &["session_messages"],
+    &["session_message_limit"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.

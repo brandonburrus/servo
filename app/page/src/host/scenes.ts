@@ -109,8 +109,8 @@ export class SceneHost implements Host {
       case "models.list": if (scene.hasNoModel) return { conversation_tokens: 0, current: "", providers: [] } satisfies Servo.ModelOffers;
       // falls through
       case "session.session.models": return MODELS;
-      case "folders.open": return { root: TRUST.root } satisfies Servo.FolderRoot;
-      case "folders.trust": return (params.answer ? {} : { needs: TRUST }) satisfies Servo.FolderTrust;
+      case "folders.open": return { root: (params as { path?: string }).path ?? TRUST.root } satisfies Servo.FolderRoot;
+      case "folders.trust": return (params.answer || (params as { path?: string }).path !== TRUST.root ? {} : { needs: TRUST }) satisfies Servo.FolderTrust;
       case "providers.presets": return CHOICES;
       case "providers.list": return scene.isFirst || scene.hasNoModel ? { needs_setup: true, providers: [] } : CONFIGURED;
       case "providers.check":

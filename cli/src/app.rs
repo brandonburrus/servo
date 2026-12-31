@@ -25,11 +25,12 @@ use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HeldExecutors, Hold, Holding, HostBlock, IndexEntry, KeySource, LoadedConfig,
     LocalExecutor, Offline, PermissionsConfig, PluginError, PluginSet, ProjectConfigPolicy,
-    ProjectWalk, Prompt, PromptSetup, RedactionBoundary, ReviewSource, RunTrust, Said, Shell,
-    ShellSettings, Sources, TuiConfig, given_server_secrets, load_permissions_config,
-    load_tui_config, render_with_blocks,
+    ProjectWalk, Prompt, PromptSetup, ReadLimitsIn, RedactionBoundary, ReviewSource, RunTrust,
+    Said, Shell, ShellSettings, Sources, TuiConfig, closing, given_server_secrets,
+    load_permissions_config, load_tui_config, render_with_blocks,
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
+use servo_agent_sdk::protocol::connection::ReadLimits;
 use servo_agent_sdk::{
     AuditSink, BrowserLink, BuildInfo, ClosedFiles, CommittedPayload, GivenServers, HostContext,
     ModelNames, NetworkDenial, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
@@ -496,7 +497,8 @@ pub(crate) fn prepare_from(
         Some(plugins) => plugins,
         None => plugins::register(&config.plugins, &config.price_table(), sources, Load::Full)
             .map_err(fail_plugin)?,
-    };
+    }
+    .with_session_messages(config.session.messages);
     plugins.validate_config(&config).map_err(fail_plugin)?;
     if plugins.contributions().reviewers().is_empty() {
         config.permissions.without_reviewer();
@@ -580,7 +582,8 @@ async fn render_prompt_from(
         loaded.sources(),
         Load::Full,
     )
-    .map_err(fail_plugin)?;
+    .map_err(fail_plugin)?
+    .with_session_messages(setup.messages);
     plugins
         .validate_runtime(&setup.runtime)
         .map_err(fail_plugin)?;
@@ -885,6 +888,33 @@ impl Prepared {
                     .map(|registered| registered.item_arc()),
             )
             .with_redaction(self.redaction.clone())
+            .with_folders(user_home(&self.env), self.read_limits())
+    }
+
+    /// What reads the settings of another folder for what a session there may not read.
+    fn read_limits(&self) -> Arc<ReadLimitsIn> {
+        Arc::new(move |folder| {
+            // What this session was started with says nothing of another one.
+            let given = Given::from(Vec::new());
+            // Only the rules are taken from the project there, and none of one that is not
+            // trusted.
+            let policy = match folder.is_dir() {
+                true => ProjectConfigPolicy::IgnoreUntrusted,
+                false => ProjectConfigPolicy::UserOnly,
+            };
+            let sources = sources_at(Some(folder), policy, &given).ok()?;
+            let loaded = LoadedConfig::read(&sources).ok()?;
+            let absolute = |path: PathBuf| crate::sessions::absolute_home(&path).ok();
+            let paths = read_denied(
+                &sources.env,
+                sources.servo_home().and_then(absolute).as_deref(),
+                sources.user_config.clone().and_then(absolute).as_deref(),
+                &loaded.sandbox_setup().sandbox.read_deny,
+            );
+            let permissions = loaded.permissions();
+            let rules = permissions.files.iter().map(|file| &file.rule);
+            Some(ReadLimits::new(paths, closing(rules)))
+        })
     }
 
     /// Where a session of this config that holds to `limits` gets the reviewer of the

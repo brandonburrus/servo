@@ -21,6 +21,7 @@ use crate::events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout};
 use crate::session::{Session, SessionSettings};
 use crate::{LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell, ShellSettings};
 
+mod asking;
 mod handoff;
 
 /// A store that keeps what it is given and counts the writes, standing in for

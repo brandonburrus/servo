@@ -774,6 +774,7 @@ fn a_resume_replaces_the_prompt_hash_and_the_model() {
                 model: Some("other".to_owned()),
                 provider: Some("elsewhere".to_owned()),
                 reasoning_effort: None,
+                executor: None,
             },
         ),
     ];
@@ -804,6 +805,7 @@ fn reasoning_effort_folds_from_creation_resume_and_changes() {
         model: None,
         provider: None,
         reasoning_effort: effort.map(|e| servo_agent_sdk::ReasoningEffort::parse(e).unwrap()),
+        executor: None,
     };
     let resumed = fold(vec![
         committed(1, created()),
@@ -874,6 +876,7 @@ fn a_resume_without_an_override_keeps_the_stored_model() {
                 model: None,
                 provider: None,
                 reasoning_effort: None,
+                executor: None,
             },
         ),
     ];

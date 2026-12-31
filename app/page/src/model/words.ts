@@ -166,6 +166,7 @@ const BETWEEN = [
   "What’s next?", "Anything to change?", "Where to from here?", "What should we look at next?",
 ];
 const MEANWHILE = ["Anything to add?", "Thought of something else?"];
+const CHAT = ["What’s on your mind?", "Ask me anything", "What are you curious about?"];
 const pickOf = (words: string[], pick: number) => words[Math.abs(pick) % words.length]!;
 
 /** What a new conversation asks at `hour` of the day. */
@@ -178,6 +179,9 @@ export function opener(hour: number, isWeekend: boolean, pick: number): string {
   // Late at night is itself on a weekend too.
   return pickOf([...(isWeekend && time !== NIGHT ? WEEKEND : time), ...ANY], pick);
 }
+
+/** What a new chat asks. */
+export const curious = (pick: number) => pickOf(CHAT, pick);
 
 export const nudge = (isWorking: boolean, pick: number) =>
   pickOf(isWorking ? MEANWHILE : BETWEEN, pick);

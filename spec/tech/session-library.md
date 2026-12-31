@@ -272,7 +272,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F23`.
 
 ## Out of scope
 
-- **The model searching earlier sessions.** It can ask one that it knows of once [`session ask`](session-messages.md#asking) is built. It gets [notes](memory.md) that earlier ones left, and what [reflection](reflection.md) learned from them.
+- **The model searching earlier sessions.** It can ask one that it knows of with [`session ask`](session-messages.md#asking). It gets [notes](memory.md) that earlier ones left, and what [reflection](reflection.md) learned from them.
 - **A trash folder.** Archiving is the way to put a session aside.
 - **Importing an export**, and sharing through a service.
 - **Tags and folders.** Titles and search come first.
