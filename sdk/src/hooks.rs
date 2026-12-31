@@ -983,7 +983,50 @@ pub struct HookPayload {
     pub continued: Option<u32>,
 }
 
+/// Why a worktree is made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WorktreeSource {
+    /// The owner asked for it, with the name and the branch when they gave one.
+    Owner(Option<(String, String)>),
+    /// A session is to work in one of its own.
+    Session,
+}
+
 impl HookPayload {
+    /// What [`HookPoint::WorktreeCreate`] says: the folder and the repository that a worktree
+    /// is made from, and its name and branch when the owner asked for one.
+    #[must_use]
+    pub fn worktree_create(made: WorktreeSource, cwd: &Path, root: Option<&Path>) -> Self {
+        let mut payload = Self::new(HookPoint::WorktreeCreate);
+        let (source, named) = match made {
+            WorktreeSource::Owner(named) => ("manual", named),
+            WorktreeSource::Session => ("auto", None),
+        };
+        payload.source = Some(source.to_owned());
+        payload.cwd = Some(cwd.display().to_string());
+        payload.root = root.map(|root| root.display().to_string());
+        (payload.name, payload.branch) = named.unzip();
+        payload
+    }
+
+    /// What [`HookPoint::WorktreeRemove`] says: the worktree at `path` goes, which `cwd`
+    /// asked for.
+    #[must_use]
+    pub fn worktree_remove(
+        path: &Path,
+        cwd: &Path,
+        root: Option<&Path>,
+        branch: Option<&str>,
+    ) -> Self {
+        let mut payload = Self::new(HookPoint::WorktreeRemove);
+        payload.path = Some(path.display().to_string());
+        payload.cwd = Some(cwd.display().to_string());
+        payload.root = root.map(|root| root.display().to_string());
+        payload.branch = branch.map(str::to_owned);
+        payload
+    }
+
     #[must_use]
     pub fn new(point: HookPoint) -> Self {
         Self {

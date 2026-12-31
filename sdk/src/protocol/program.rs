@@ -21,10 +21,7 @@ impl AgentProgram {
     /// What its agent is called.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ClaudeCode => "claude-code",
-            Self::Codex => "codex",
-        }
+        crate::protocol::wire_name(&self)
     }
 
     /// What the program is called.
