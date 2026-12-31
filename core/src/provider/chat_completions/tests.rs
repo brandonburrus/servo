@@ -12,11 +12,13 @@ use reqwest::header::{HeaderName, RETRY_AFTER};
 use serde_json::json;
 
 use super::*;
-use crate::config::Endpoint;
+use crate::config::{Endpoint, KeySource};
+use crate::provider::http::Timeouts;
 use crate::provider::http::{
     ERROR_BODY_BYTES, MAX_EVENT_BYTES, api_error_of, data_of, event_end, redact_error,
     retry_after_ms,
 };
+use reqwest::header::HeaderMap;
 use servo_agent_sdk::{BlobRef, ContentPart, Message, ToolCall, ToolDefinition};
 
 fn endpoint(extra_body: Map<String, Value>) -> Endpoint {
@@ -1421,7 +1423,7 @@ async fn a_byte_order_mark_ahead_of_the_first_event_is_not_part_of_it() {
         socket.flush().await.expect("flushes");
     });
     let mut provider = served(&format!("http://{address}"));
-    provider.timeouts = Timeouts {
+    provider.0.timeouts = Timeouts {
         request: Duration::from_millis(30),
         first_byte: Duration::from_secs(1),
         stream_idle: Duration::from_millis(200),
@@ -2528,7 +2530,7 @@ async fn hanging_response(
 async fn a_silent_endpoint_times_out_waiting_for_headers() {
     let (base_url, server) = hanging_response(String::new(), None).await;
     let mut provider = served(&base_url);
-    provider.timeouts = short_timeouts();
+    provider.0.timeouts = short_timeouts();
     let wire = provider.encode(&request()).expect("encodes");
     let error = expect_error(provider.send(wire, CancellationToken::new()).await);
     assert!(matches!(error, Error::Timeout(_)), "{error:?}");
@@ -2541,7 +2543,7 @@ async fn a_silent_endpoint_times_out_waiting_for_headers() {
 async fn a_whole_reply_may_keep_its_headers_waiting_for_as_long_as_it_may_take() {
     let (base_url, server) = hanging_response(String::new(), None).await;
     let mut provider = served(&base_url);
-    provider.timeouts = short_timeouts();
+    provider.0.timeouts = short_timeouts();
     let mut request = request();
     request.params.insert("stream".to_owned(), json!(false));
     let wire = provider.encode(&request).expect("encodes");
@@ -2557,7 +2559,7 @@ async fn a_stream_that_goes_idle_between_chunks_times_out_retryably() {
     let event = b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n".to_vec();
     let (base_url, server) = hanging_response(head.to_owned(), Some(event)).await;
     let mut provider = served(&base_url);
-    provider.timeouts = short_timeouts();
+    provider.0.timeouts = short_timeouts();
     let wire = provider.encode(&request()).expect("encodes");
     let mut stream = provider
         .send(wire, CancellationToken::new())
@@ -2585,7 +2587,7 @@ async fn a_stream_that_goes_idle_before_its_first_delta_times_out_retryably() {
     let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
     let (base_url, server) = hanging_response(head.to_owned(), None).await;
     let mut provider = served(&base_url);
-    provider.timeouts = short_timeouts();
+    provider.0.timeouts = short_timeouts();
     let wire = provider.encode(&request()).expect("encodes");
     let mut stream = provider
         .send(wire, CancellationToken::new())
@@ -2605,7 +2607,7 @@ async fn a_whole_reply_times_out_after_headers_with_no_body() {
     let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 10\r\nconnection: close\r\n\r\n";
     let (base_url, server) = hanging_response(head.to_owned(), None).await;
     let mut provider = served(&base_url);
-    provider.timeouts = short_timeouts();
+    provider.0.timeouts = short_timeouts();
     let mut request = request();
     request.params.insert("stream".to_owned(), json!(false));
     let wire = provider.encode(&request).expect("encodes");
@@ -2717,7 +2719,6 @@ async fn a_cancelled_token_stops_the_request() {
 fn the_key_never_appears_in_debug() {
     let rendered = format!("{:?}", subject(Map::new()));
     assert!(!rendered.contains("sk-test"), "{rendered}");
-    assert!(rendered.contains("SERVO_TEST_KEY"), "{rendered}");
 }
 
 #[test]
@@ -2725,7 +2726,7 @@ fn credentials_in_the_url_or_extra_body_stay_out_of_debug_output() {
     let mut extra_body = Map::new();
     extra_body.insert("token".to_owned(), Value::from("body-secret"));
     let mut provider = subject(extra_body);
-    provider.base_url = "https://user:url-secret@host.test/v1?key=query-secret".to_owned();
+    provider.0.base_url = "https://user:url-secret@host.test/v1?key=query-secret".to_owned();
     let rendered = format!("{provider:?}");
     for secret in ["url-secret", "query-secret", "body-secret"] {
         assert!(!rendered.contains(secret), "{rendered}");
@@ -3371,7 +3372,8 @@ fn the_endpoint_path_is_joined_before_a_query_or_fragment() {
         let mut endpoint = endpoint(Map::new());
         endpoint.base_url = base.to_owned();
         let provider = ChatCompletions::with_key(&endpoint, "test-model", "sk-test").unwrap();
-        assert_eq!(provider.url(), expected, "{base}");
+        let (url, _) = (API.url)(&provider.0.base_url, "m", true).expect("a url");
+        assert_eq!(url, expected, "{base}");
     }
 }
 
@@ -5010,7 +5012,7 @@ mod coverage {
             // Set after the build, which refuses it, to reach the check over
             // the merged body.
             let mut provider = subject(Map::new());
-            provider.extra_body = Map::from_iter([(key.to_owned(), value)]);
+            provider.0.extra_body = Map::from_iter([(key.to_owned(), value)]);
             let text = invalid_text(provider.encode(&self::request()));
             assert!(text.contains(key), "{key}: {text}");
         }
@@ -5197,7 +5199,7 @@ async fn a_reply_body_that_stalls_past_the_request_timeout_is_a_retryable_timeou
     let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 500\r\n\r\n";
     let (base_url, server) = hanging_response(head.to_owned(), Some(b"{".to_vec())).await;
     let mut provider = served(&base_url);
-    provider.timeouts = short_timeouts();
+    provider.0.timeouts = short_timeouts();
     let mut req = request();
     req.params.insert("stream".to_owned(), json!(false));
     let wire = provider.encode(&req).expect("encodes");

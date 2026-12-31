@@ -155,18 +155,20 @@ impl ListRequest<'_> {
                 .get(self.page_url(cursor.as_deref())?)
                 .headers(headers.clone())
                 .header("accept", "application/json");
+            // An API that is not the publisher's own lets the config set these.
             let request = match self.publisher {
                 Publisher::OpenAi | Publisher::TypeSafe => request.headers(super::bearer(key)?),
-                Publisher::Anthropic => [
-                    ("anthropic-version", messages::API_VERSION),
-                    ("x-api-key", key),
-                ]
-                .into_iter()
-                // An API that is not Anthropic's own lets the config set these.
-                .filter(|(name, _)| !headers.contains_key(*name))
-                .fold(request, |request, (name, value)| request.header(name, value)),
+                Publisher::Anthropic => {
+                    let mut own = (messages::API.auth)(&self.url, &headers, key)?;
+                    for name in headers.keys() {
+                        own.remove(name);
+                    }
+                    request.headers(own)
+                }
                 Publisher::Google if headers.contains_key("x-goog-api-key") => request,
-                Publisher::Google => request.header("x-goog-api-key", key),
+                Publisher::Google => {
+                    request.headers((generate_content::API.auth)(&self.url, &headers, key)?)
+                }
             };
             let Some(body) = self.page::<D>(request, &mut left).await? else {
                 return Ok(None);
