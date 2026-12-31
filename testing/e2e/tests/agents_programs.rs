@@ -462,7 +462,7 @@ fn real_program(program: &str, title: &str, replies: Vec<Reply>) -> (Workspace, 
     let names = json!(names);
     command.args([
         "-c",
-        &format!("experimental.agents.programs.{program}.env={names}"),
+        &format!("agents.programs.{program}.env={names}"),
     ]);
     let mut screen = Terminal::start(&command);
     screen.wait_for("Shift+Enter Newline");

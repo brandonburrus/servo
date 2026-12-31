@@ -192,7 +192,8 @@ Every key is optional. This example shows each key at its default:
     "max_context_read_tokens": 3500,
     "max_context_read_lines": 200,
     "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
-    "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
+    "instruction_files": { "enabled": true, "directories": [".github/instructions"] },
+    "claude_rules": { "enabled": true, "directories": [".claude/rules"] }
   }
 }
 ```
@@ -207,6 +208,8 @@ Every key is optional. This example shows each key at its default:
 | `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned for `*.mdc`. Replaces the default list. |
 | `instruction_files.enabled` | boolean | `true` | Read Copilot `*.instructions.md` files. |
 | `instruction_files.directories` | array of strings | `[".github/instructions"]` | Directories scanned for `*.instructions.md`. Replaces the default list. |
+| `claude_rules.enabled` | boolean | `true` | Read Claude Code `*.md` rules. |
+| `claude_rules.directories` | array of strings | `[".claude/rules"]` | Directories scanned for `*.md`. Replaces the default list. |
 
 Rules for every entry in `files` and `directories`:
 
@@ -214,15 +217,11 @@ Rules for every entry in `files` and `directories`:
   path, and any path with a `..` segment are refused at startup.
 - Setting a list replaces the default list whole; it does not add to it. A block
   with only some keys keeps the defaults for the rest.
-- Unknown keys are refused at every level, including inside `rule_files` and
-  `instruction_files`.
+- Unknown keys are refused at every level, including inside `rule_files`,
+  `instruction_files`, and `claude_rules`.
 
-Claude Code rules have the same two keys, `claude_rules.enabled` (default `true`) and
-`claude_rules.directories` (default `[".claude/rules"]`). They are experimental, so they work only
-under [`experimental`](/reference/configuration/config-json/#experimental) in your user config.
-
-To turn pieces off, set `read_nested: false`, `rule_files.enabled: false`, or
-`instruction_files.enabled: false`. `files: []` removes the root files too, but not your own files in the Servo home. The
+To turn pieces off, set `read_nested: false`, `rule_files.enabled: false`,
+`instruction_files.enabled: false`, or `claude_rules.enabled: false`. `files: []` removes the root files too, but not your own files in the Servo home. The
 `disabled` key (see
 [Configuration](/reference/configuration/plugin-settings/#context_files)) removes
 the whole plugin:
