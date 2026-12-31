@@ -8,3 +8,8 @@ type: Log Entry
   that a surface cannot read [counts as lost](../tech/detached-sessions.md#versions-and-updates).
 - A reader checks the version of [`session.resumed`](../tech/protocols.md#event-schema) as it does that of
   `session.created`.
+- What a module of the SDK or of core makes public is exported with the module, and `task verify:changed` runs
+  [the invariants](../tech/quality.md) for the crates they read.
+- A plugin runs a command to its end with [`SessionCtx::run_to_end`](../tech/plugin-system.md#hooks), and the values that
+  can cross the connection are [held to its protocol number](../tech/detached-sessions.md#versions-and-updates).
+- [The action](../tech/github-action.md#who-may-start-it) with `allow-untrusted` needs a checkout without the job's token.
