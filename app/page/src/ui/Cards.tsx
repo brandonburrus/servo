@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Ask, type Rule, covers, lead } from "../model/ask";
 import type { Conversation } from "../model/conversation";
 import { type Range, short, spelled } from "../model/seen";
-import { Icon } from "./icons";
+import { Icon, Ui } from "./icons";
 import { Pane } from "./Parts";
 
 /** The second press of a double click belongs to the card that is gone. */
@@ -95,6 +95,7 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
         name="Servo is asking" title={ask.title} why={ask.reasons} count={count}
         skip={question && (() => at.decline(question))}
       >
+        {ask.old && <div className="aold"><Ui of="newer" size={15} />{ask.old}</div>}
         {ask.warning && <span style={{ color: "var(--need)", lineHeight: "19px" }}>{ask.warning}</span>}
         {ask.page && <Paper text={ask.page} marks={ask.marks} isPage />}
         {ask.command && <Paper text={ask.command} marks={ask.page ? [] : ask.marks} />}

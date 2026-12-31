@@ -28,6 +28,7 @@ const MOST_AT_FIRST = 3;
 const WAIT = 80;
 const SETTINGS: [PageId, string, string][] = [
   ["general", "General", "Starting, messages, commands"], ["look", "Appearance", "Theme, fonts, text size"],
+  ["browser", "Browser", "Sites, cookies, on and off"],
   ["models", "Models", "Defaults, backup"], ["providers", "Providers", "Keys, sign in"],
   ["permissions", "Permissions", "Rules, modes, reviewer"], ["budgets", "Budgets", "Limits on cost and turns"], ["github", "GitHub", "Sign in, repositories"],
 ];
@@ -111,7 +112,7 @@ export class Palette extends Store {
     }));
     return [
       sessions.map(session).filter(fits), said, text ? files : [], this.commands.filter(fits),
-      SETTINGS.map(([page, name, note]): Hit => ({
+      SETTINGS.filter(([page]) => page !== "browser" || desk.views).map(([page, name, note]): Hit => ({
         id: `page ${page}`, kind: "Settings", name, note, end: "", go: () => desk.host.openSettings(page),
       })).filter(fits),
     ].flatMap((it) => it.slice(0, most));

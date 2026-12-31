@@ -12,6 +12,7 @@ use serde::Serialize;
 use servo_agent_core::host::HostError;
 use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError, storage};
 use servo_agent_plugin_worktree::git;
+use servo_agent_sdk::protocol::rpc::SessionRow;
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
     ForkFiles, ForkOpts, METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionId, SessionMeta,
@@ -323,7 +324,7 @@ fn warn_skipped(skipped: &[Skipped]) {
     }
 }
 
-fn warn(what: std::fmt::Arguments<'_>) {
+pub(crate) fn warn(what: std::fmt::Arguments<'_>) {
     crate::style::say(crate::style::stderr(format_args!("warning: {what}")));
 }
 
@@ -380,9 +381,36 @@ pub(crate) fn ls(
     for row in &mut rows {
         row.archived = only_archived;
     }
+    // The folder says which worktree a session is in, once one is in another.
+    let folders = all || elsewhere(&cwd, rows.iter().map(|row| row.meta));
+    print(&rows, folders, json)
+}
+
+/// Print the sessions of another machine, which its rows say all of.
+pub(crate) fn print_there(rows: &[SessionRow], json: bool) -> Result<u8, Fail> {
+    let rows = rows.iter().map(|row| {
+        let running = row.running.as_ref().map(Now::there);
+        let status = match (&running, row.meta.status) {
+            (Some(now), _) => now.status(),
+            (None, SessionStatus::Idle | SessionStatus::Active) => "",
+            (None, status) => status_text(status),
+        };
+        Row {
+            meta: &row.meta,
+            branch: row.branch.clone(),
+            running,
+            archived: row.archived,
+            status,
+        }
+    });
+    print(&rows.collect::<Vec<_>>(), true, json)
+}
+
+/// Print `rows`, each with its folder if the `folders` differ.
+fn print(rows: &[Row<'_>], folders: bool, json: bool) -> Result<u8, Fail> {
     let mut out = Out::stdout();
     if json {
-        for row in &rows {
+        for row in rows {
             match serde_json::to_string(row) {
                 Ok(line) => {
                     out.line(printable_json(line))?;
@@ -399,9 +427,7 @@ pub(crate) fn ls(
             }
         }
     } else {
-        // The folder says which worktree a session is in, once one is in another.
-        let folders = all || elsewhere(&cwd, rows.iter().map(|row| row.meta));
-        out.text(table(&rows, folders))?;
+        out.text(table(rows, folders))?;
     }
     Ok(0)
 }

@@ -15,8 +15,9 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, CommandLevel, ModelNames, PermissionAnswer, PermissionId,
-    QuestionId, QuestionReply, SessionId, StreamItem, SubmitWhileRunning, TranscriptVerbosity,
+    ApprovalDecision, ApprovalId, CommandLevel, Machine, ModelNames, PermissionAnswer,
+    PermissionId, QuestionId, QuestionReply, SessionId, StreamItem, SubmitWhileRunning,
+    TranscriptVerbosity,
 };
 
 use super::Place;
@@ -44,6 +45,8 @@ pub(super) struct Look {
     submit_while_running: SubmitWhileRunning,
     drawn: crate::look::Look,
     names: ModelNames,
+    /// The machine that the sessions are on, when it is not this one.
+    machine: Option<Arc<Machine>>,
 }
 
 impl Look {
@@ -57,7 +60,12 @@ impl Look {
             submit_while_running: app.submit_while_running,
             drawn: app.look.clone(),
             names: app.names.clone(),
+            machine: app.machine.clone(),
         }
+    }
+
+    pub(super) fn machine(&self) -> Option<&Arc<Machine>> {
+        self.machine.as_ref()
     }
 
     /// Have a surface of its own draw and edit as the terminal does.
@@ -74,6 +82,7 @@ impl Look {
         app.submit_while_running = self.submit_while_running;
         app.look = self.drawn.clone();
         app.names = self.names.clone();
+        app.machine = self.machine.clone();
     }
 }
 
@@ -205,6 +214,10 @@ impl Preview {
             fits: Cell::new(true),
             settled: RefCell::default(),
         }
+    }
+
+    pub(super) fn machine(&self) -> Option<&Arc<Machine>> {
+        self.look.machine()
     }
 
     pub(super) fn app(&self) -> &App {

@@ -7,6 +7,9 @@ import type { Wire } from "../src/model/browser/cdp";
 import { Sites, addressOf, names } from "../src/model/browser/sites";
 import { type Chromium as Views_, type Told, Views } from "../src/model/browser/views";
 import { type Server } from "../src/model/server";
+import { Keeper } from "../src/model/browser/keeper";
+import { Profiles } from "../src/model/browser/profiles";
+import type { PanelHost } from "../src/model/quick";
 import { CHROMIUM, Chromium } from "./chromium";
 
 describe("sites", () => {
@@ -40,11 +43,19 @@ describe("sites", () => {
   ])("reads %j as %s", (typed, address) => expect(addressOf(typed)).toBe(address));
 });
 
+const MINE: Servo.BrowserProject = { project: "/work", profile: "project", bytes: 9, cache_bytes: 4 };
+
 /** The app's views, played by tabs of an ordinary Chromium. */
 class Played implements Views_ {
   heard: (told: Told) => void = () => {};
   opened: { tab: string; profile: string }[] = [];
   closed: string[] = [];
+  /** What was said to do with each file that a page gave. */
+  taken: [id: number, isTaken: boolean][] = [];
+  /** The size that Chromium knows of the next file, and how it goes on once it may come. */
+  size: number | null = 12;
+  writes = (say: (got: number, is: "loading" | "done" | "stopped") => void) => say(12, "done");
+  private given = 0;
   private wires = new Map<string, Wire>();
   constructor(private readonly chromium: Chromium) {}
   async start(_: object, heard: (told: Told) => void) {
@@ -54,13 +65,24 @@ class Played implements Views_ {
     const wire = await this.chromium.tab();
     this.wires.set(tab, wire);
     this.opened.push({ tab, profile });
-    wire.hear((message) => this.heard({ said: { tab, message } }));
+    wire.hear((message) => {
+      this.heard({ said: { tab, message } });
+      const { method, params } = JSON.parse(message);
+      if (method !== "Page.downloadWillBegin") return;
+      this.heard({ gives: { tab, id: (this.given += 1), name: params.suggestedFilename, address: params.url, size: this.size } });
+    });
     this.heard({ opened: { tab } });
   }
   send(tab: string, messages: string[]) {
     for (const it of messages) this.wires.get(tab)!.send(it);
   }
   place() {}
+  take(tab: string, id: number, isTaken: boolean) {
+    this.taken.push([id, isTaken]);
+    const say = (got: number, is: "loading" | "done" | "stopped") => this.heard({ writes: { tab, id, got, size: this.size, is, file: `d${id}` } });
+    if (isTaken) this.writes(say);
+    else say(0, "stopped");
+  }
   close(tab: string) {
     this.closed.push(tab);
   }
@@ -77,15 +99,24 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
   let decision: Servo.BrowserAllowed;
   let kept: Servo.BrowserTabs;
   let begins: () => Browser;
+  /** What the last page was asked for with, and what Servo was told about the project's browser. */
+  let cookies = "";
+  let told: [string, object][] = [];
+  let keeps: () => Profiles;
   const shows = vi.fn();
   let last = 0;
 
   beforeAll(async () => {
     chromium = new Chromium(CHROMIUM!);
     await chromium.starts();
-    servers = [0, 1].map((at) => createServer((_, response) => {
-      response.writeHead(200, { "content-type": "text/html" });
-      response.end(`<title>Server ${at}</title><h1>Server ${at}</h1><a href="http://localhost:${ports[1 - at]}/next">Over</a><button>Press</button><input type=file><input aria-label=Note>`);
+    servers = [0, 1].map((at) => createServer((request, response) => {
+      if (request.url === "/file") {
+        response.writeHead(200, { "content-type": "application/zip", "content-disposition": "attachment; filename=invoices.zip" });
+        return void response.end("twelve bytes");
+      }
+      cookies = request.headers.cookie ?? "";
+      response.writeHead(200, { "content-type": "text/html", ...(request.url === "/sign-in" ? { "set-cookie": "who=sam" } : {}) });
+      response.end(`<title>Server ${at}</title><h1>Server ${at}</h1><a href="http://localhost:${ports[1 - at]}/next">Over</a><a href="/file">Export</a><button>Press</button><input type=file><input aria-label=Note>`);
     }));
     await Promise.all(servers.map((it) => new Promise<void>((done) => it.listen(0, "127.0.0.1", done))));
     ports = servers.map((it) => (it.address() as AddressInfo).port);
@@ -103,15 +134,28 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     const server = {
       ask: async (method: string, it: Servo.AdmitBrowser & Servo.KeepBrowserTabs) => {
         if (method === "browser.tabs") return kept;
+        if (["browser.forget", "browser.clear"].includes(method)) return void told.push([method, it]);
+        if (method === "browser.projects") return { projects: [{ ...MINE, cookies: ["localhost"], sites: [{ site: "a.example" }] }] };
         if (method === "browser.keep") return void (kept = it.kept);
+        if (method === "browser.take") return { path: `/tmp/s/downloads/${(it as unknown as Servo.TakeDownload).name}` };
         admitted.push(it);
         return { address: "127.0.0.1:9", password: "p", profile: it.server ? `session-${it.server}` : "project" };
       },
       askIn: async (_: string, __: string, it: Servo.AskForBrowser) => (asked.push(it), decision),
     } as unknown as Server;
     kept = { names: 0, opened: 0 };
+    told = [];
+    const views = new Views(played, () => server);
+    keeps = () => {
+      const [main, settings] = [new Set<(said: unknown) => void>(), new Set<(said: unknown) => void>()];
+      const window = (own: typeof main, other: typeof main) => ({
+        told: (heard: (said: unknown) => void) => void own.add(heard), tell: (said: unknown) => other.forEach((it) => it(said)),
+      }) as unknown as PanelHost;
+      new Keeper({ server, views, browsers: [browser] }, window(main, settings)).start();
+      return new Profiles(server, window(settings, main), () => {});
+    };
     begins = () => {
-      const it = new Browser({ session: "s", root: "/work", handle: "h", draft: "", marked: () => {}, shows }, new Views(played, () => server), () => server);
+      const it = new Browser({ session: "s", root: "/work", handle: "h", draft: "", marked: () => {}, shows }, views, () => server);
       it.knows({ ports: [{ port: ports[0]!, job: "web", pid: 7 }] });
       return it;
     };
@@ -134,6 +178,90 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     expect(played.opened[0]!.profile).toBe(`session-${own()}`);
     expect(browser.shown?.name).toBe("Server 0");
     expect(shows).toHaveBeenCalledWith(false);
+  });
+
+  const allows = () => {
+    decision = { decision: "once" };
+  };
+
+  it("downloads what a page gives once the owner allows it, and says where it is", async () => {
+    await run("open", own());
+    allows();
+    const done = await run("click", await refOf("Export"));
+    expect(asked.map((it) => it.wants)).toEqual([{ type: "download", address: `http://${own()}/file`, name: "invoices.zip", site: own(), size: 12 }]);
+    expect(done).toMatchObject({ exit: 0, stderr: "" });
+    expect(done.stdout).toMatch(/^Downloaded "invoices\.zip", 1 KB, to \/tmp\/s\/downloads\/invoices\.zip\n/);
+    const { shown } = browser;
+    expect(shown!.download).toMatchObject({ is: "done", name: "invoices.zip", size: 12, path: "/tmp/s/downloads/invoices.zip" });
+    browser.dropsDownload(shown!);
+    expect(shown!.download).toBeNull();
+  });
+
+  it("opens the address of a file, which has no page", async () => {
+    await run("open", own());
+    allows();
+    const done = await run("open", `${own()}/file`);
+    expect(done).toMatchObject({ exit: 0, stderr: "" });
+    expect(done.stdout).toContain('Downloaded "invoices.zip"');
+  });
+
+  it("keeps nothing of a file that the owner refuses", async () => {
+    await run("open", own());
+    const done = await run("click", await refOf("Export"));
+    expect(done.exit).toBe(1);
+    expect(done.stderr).toContain('"invoices.zip" was not downloaded: the user did not allow it');
+    expect(played.taken).toEqual([[1, false]]);
+    expect(browser.shown!.download).toBeNull();
+  });
+
+  it("stops a file that is too large, before the question when its size is known", async () => {
+    await run("open", own());
+    allows();
+    played.size = 600_000_000;
+    const ref = await refOf("Export");
+    expect((await run("click", ref)).stderr).toContain('"invoices.zip" is larger than 500 MB, so it was not downloaded.');
+    expect(asked).toEqual([]);
+    expect(browser.shown!.download).toMatchObject({ is: "large" });
+
+    played.size = null;
+    played.writes = (say) => say(500_000_001, "loading");
+    expect((await run("click", ref)).stderr).toContain("is larger than 500 MB");
+    expect(asked[0]!.wants).not.toHaveProperty("size");
+    expect(played.taken).toEqual([[1, false], [2, true], [2, false]]);
+    expect(browser.shown!.download).toMatchObject({ is: "large" });
+  });
+
+  it("stops a file when the owner cancels it or the command is stopped", async () => {
+    await run("open", own());
+    allows();
+    played.writes = (say) => say(6, "loading");
+    const ref = await refOf("Export");
+    const first = run("click", ref);
+    await until(() => browser.shown!.download?.got === 6);
+    browser.dropsDownload(browser.shown!);
+    expect((await first).stderr).toContain("the download was stopped");
+    const second = run("click", ref);
+    await until(() => browser.shown!.download?.got === 6);
+    browser.cancel(last);
+    expect((await second).stderr).toContain("the command was stopped");
+    expect(browser.shown!.download).toBeNull();
+  });
+
+  it("refuses a file that no step of the model asked for", async () => {
+    await run("open", own());
+    allows();
+    const [{ tab }] = played.opened as [{ tab: string }];
+    played.heard({ gives: { tab, id: 9, name: "evil\u202Egpj.exe", address: `http://${own()}/file`, size: 1 } });
+    expect(asked).toEqual([]);
+    expect(played.taken).toEqual([[9, false]]);
+    expect(browser.shown!.tab!.did).toContain('"evilgpj.exe" by itself');
+  });
+
+  it("tells of the first page that Servo opens, and only of that", async () => {
+    await run("open", own());
+    await run("open", "--new", own());
+    expect(shows).toHaveBeenCalledTimes(1);
+    expect(browser.first).toMatchObject({ name: "Server 0", address: `http://${own()}/` });
   });
 
   it("asks for any other site, and leaves no empty tab when that is refused", async () => {
@@ -312,6 +440,61 @@ describe.skipIf(!CHROMIUM)("the browser of a session", () => {
     await browser.steps("reload");
     await until(() => browser.shown?.tab?.address === `http://${own()}/`);
     expect(admitted.at(-1)).toMatchObject({ address: "127.0.0.1:9" });
+  });
+
+  it("deletes what one site saved, and loads its open page again", async () => {
+    const mine = browser.plus()!;
+    await browser.goes(`${other()}/sign-in`, mine);
+    await browser.goes(`${other()}/a`, mine);
+    expect(cookies).toBe("who=sam");
+    cookies = "none was asked for";
+    const profiles = keeps();
+    await profiles.read(["/work"]);
+    expect(profiles.cookies(profiles.of("/work")!)).toEqual(["localhost"]);
+    expect(await profiles.clearSite(profiles.of("/work")!, "localhost")).toBe(true);
+    await until(() => cookies === "");
+    // Servo still reads it from what Chromium wrote before.
+    expect(profiles.of("/work")!.cookies).toEqual(["localhost"]);
+    expect(profiles.cookies(profiles.of("/work")!)).toEqual([]);
+    // The page that did it is gone, and that of the owner stays.
+    expect(played.closed).toEqual([played.opened.at(-1)!.tab]);
+    expect(mine.view).toBe(played.opened[0]!.tab);
+  });
+
+  it("clears all of a project, whose pages begin again in another profile", async () => {
+    const mine = browser.plus()!;
+    await browser.goes(other(), mine);
+    await run("open", own());
+    const profiles = keeps();
+    expect(await profiles.clear(MINE)).toBe(true);
+    expect(told).toEqual([["browser.clear", { project: "/work" }]]);
+    expect(mine).toMatchObject({ isAsleep: true, view: null, address: `http://${other()}/` });
+    // The pages of the session's own server are not the project's.
+    expect((await run("read")).stdout).toContain("Server 0");
+    await browser.stirs(mine);
+    await until(() => mine.tab?.address === `http://${other()}/`);
+  });
+
+  it("asks again about a site that the owner took back", async () => {
+    browser.knows({ permissions: { sites: { project: [other(), "a.example"] } } } as Servo.State);
+    expect((await run("open", other())).stderr).toBe("");
+    const profiles = keeps();
+    await profiles.read(["/work"]);
+    await profiles.forget(profiles.of("/work")!, other());
+    expect(told).toEqual([["browser.forget", { project: "/work", site: other() }]]);
+    expect(browser.sites.allowed).toEqual(["a.example"]);
+    await until(() => !admitted.at(-1)!.allow!.includes(other()));
+    await run("open", other());
+    expect(asked.map((it) => it.wants.type)).toEqual(["site"]);
+  });
+
+  it("says why nothing was deleted", async () => {
+    const profiles = keeps();
+    vi.spyOn(browser, "restarts").mockImplementation(() => {
+      throw new Error("It broke");
+    });
+    expect(await profiles.clear(MINE)).toBe(false);
+    expect(profiles.problems.get("/work")?.message).toBe("It broke");
   });
 
   it("closes, and has a limit", async () => {

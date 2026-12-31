@@ -41,6 +41,7 @@ fn main() {
             "browser_send",
             "browser_place",
             "browser_close",
+            "browser_take",
             "terminal_shell",
             "terminal_open",
             "terminal_write",

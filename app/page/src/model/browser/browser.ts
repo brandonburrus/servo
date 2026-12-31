@@ -5,10 +5,12 @@ import { Store } from "../store";
 import type { Wire } from "./cdp";
 import { type Mark, Marks, type Pin, type Tool } from "./marks";
 import { siteOf } from "./reading";
+import { type Download, LARGEST, Writing, nameOf } from "./downloads";
 import { Sites, addressOf } from "./sites";
 import { Misused, type Step, stepOf } from "./step";
 import { type Answer, Failed, type Question, type Rules, Tab } from "./tab";
-import type { Views } from "./views";
+import type { Views, Wanted } from "./views";
+import { sized } from "../words";
 
 const MOST_TABS = 8;
 /** A tab that nobody looks at or uses for so long stops, and after so long it is closed until somebody does. */
@@ -16,7 +18,12 @@ const FREEZES_AFTER = 5 * 60_000;
 const SLEEPS_AFTER = 30 * 60_000;
 /** What changed is kept a moment later, so that a page that goes on by itself is kept once. */
 const KEEPS_AFTER = 500;
+/** So long after Chromium said that a page gives a file it says which. */
+const FILE_WITHIN = 3000;
+const ABORTED_FOR = 150;
 export const PHONE: [number, number] = [390, 844];
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** What a session is to its browser. */
 export interface Around {
@@ -27,7 +34,7 @@ export interface Around {
   readonly draft: string;
   /** What goes with it changed. */
   marked(): void;
-  /** The model has something to show, or needs the owner. */
+  /** The model opened its first page, or needs the owner. */
   shows(isUrgent: boolean): void;
 }
 
@@ -36,6 +43,8 @@ interface Run {
   id: number;
   isStopped: boolean;
   stops: Set<() => void>;
+  /** The files that pages gave meanwhile, each with what is said of it. */
+  files: Promise<string>[];
 }
 
 /** A tab of the browser beside a session. */
@@ -50,6 +59,9 @@ export class Leaf {
   /** What the model asked the owner to do in it. */
   wish: string | null = null;
   hasCrashed = false;
+  /** The file that its page gave last. */
+  download: Download | null = null;
+  readonly writing = new Writing();
   /** How the proxy calls that profile. */
   folder = "";
   /** The sites that the page wanted to load from and may not. */
@@ -86,6 +98,8 @@ export class Browser extends Store {
   leaves: Leaf[] = [];
   /** The tab that the owner looks at. */
   shown: Leaf | null = null;
+  /** What the model opened first, as it was then. */
+  first: { leaf: Leaf; address: string; name: string; icon: Blob | null } | null = null;
   /** The tab that the model's steps go to. */
   private driven: Leaf | null = null;
   readonly marks = new Marks(() => {
@@ -108,6 +122,9 @@ export class Browser extends Store {
   }
 
   protected override changed() {
+    const { first } = this;
+    // Its icon comes a moment after the page.
+    if (first && !first.icon && siteOf(first.leaf.address) === siteOf(first.address)) first.icon = first.leaf.tab?.icon ?? null;
     super.changed();
     this.pins();
     this.keeps();
@@ -278,6 +295,42 @@ export class Browser extends Store {
     this.changed();
   }
 
+  // The settings
+
+  /** The owner took back that Servo may open `site` for the project, whose pages are in `folder`. */
+  forgets(site: string, project: string, folder: string) {
+    if (this.at.root !== project && !this.leaves.some((it) => it.folder === folder)) return;
+    this.sites.forgets(site);
+    this.been.delete(site);
+    void this.admitAll();
+    this.changed();
+  }
+  /** What the pages in `folder` saved is deleted, so they begin again elsewhere once somebody looks at them. */
+  restarts(folder: string) {
+    for (const it of this.leaves) if (it.view && it.folder === folder) this.sleeps(it, it.address);
+    this.admitted = "";
+  }
+  /** What `host` saved in `folder` is deleted, which its open pages show only once they load again. */
+  reloads(folder: string, host: string) {
+    for (const { folder: own, address, tab } of this.leaves) {
+      if (own !== folder || !tab || !siteOf(address)) continue;
+      const { hostname } = new URL(address);
+      if (hostname === host || hostname.endsWith(`.${host}`)) void tab.walk("reload").catch(() => {});
+    }
+  }
+
+  /** The owner turned the browser off. Its tabs come back with it. */
+  isOff() {
+    const { handle } = this.at;
+    this.isLeft();
+    for (const it of this.leaves) {
+      if (it.view) this.sleeps(it, it.address);
+      it.answers?.(false);
+    }
+    this.views.letGo(this);
+    if (handle) this.server().callIn(handle, "browser.offer", { is_withdrawn: true }, () => {});
+  }
+
   /** The session is gone, and the browser with it. */
   end() {
     for (const it of [...this.leaves]) this.close(it);
@@ -308,7 +361,7 @@ export class Browser extends Store {
   covers = (shot: Shot): Promise<string> => covered(shot, "image/jpeg");
 
   run({ run: id, args, cwd }: Servo.RunBrowser): Promise<Servo.BrowserDone> {
-    const run: Run = { id, isStopped: false, stops: new Set() };
+    const run: Run = { id, isStopped: false, stops: new Set(), files: [] };
     this.runs.set(id, run);
     const does = async (): Promise<Servo.BrowserDone> => {
       try {
@@ -362,12 +415,17 @@ export class Browser extends Store {
       const address = addressOf(step.address);
       if (!address) throw new Failed(`The browser opens only web pages, and not ${step.address.slice(0, 80)}.`);
       const isNew = step.isNew || !this.driven;
+      const wasUsed = this.leaves.some((it) => it.isShared && it.address);
       const leaf = isNew ? this.adds(true) : this.driven!;
       this.driven = leaf;
       this.looksAt(leaf);
       try {
         const tab = await this.tabOf(leaf, address);
-        const said = await tab.run({ ...step, address }, isStopped);
+        const said = await this.withFiles(run, tab, () => tab.run({ ...step, address }, isStopped));
+        if (!this.first && !wasUsed && leaf.address) {
+          this.first = { leaf, address: leaf.address, name: leaf.name, icon: null };
+          this.at.shows(false);
+        }
         return this.leaves.length > 1 ? `${said}\nThis is the tab ${leaf.id}.` : said;
       } catch (error) {
         // Nothing came of it, so no empty tab stays behind.
@@ -378,9 +436,106 @@ export class Browser extends Store {
     const tab = await this.driving();
     if (step.do === "upload") {
       const files = step.files.map((it) => (it.startsWith("/") ? it : `${cwd}/${it}`));
-      return tab.run({ ...step, files }, isStopped);
+      return this.withFiles(run, tab, () => tab.run({ ...step, files }, isStopped));
     }
-    return tab.run(step, isStopped);
+    return this.withFiles(run, tab, () => tab.run(step, isStopped));
+  }
+
+  // Downloads
+
+  /** Do a step, and wait for the files that the page gives because of it. */
+  private async withFiles(run: Run, tab: Tab, act: () => Promise<string>): Promise<string> {
+    const before = tab.files;
+    const did = await act().then((said) => ({ said }), (problem: Error) => ({ problem }));
+    // An address that is a file fails right before Chromium says that there is one.
+    if ("problem" in did && did.problem.message.includes("ERR_ABORTED")) await sleep(ABORTED_FOR);
+    // It says so a moment before it says which.
+    for (const until = Date.now() + FILE_WITHIN; run.files.length < tab.files - before && Date.now() < until; ) await sleep(20);
+    if (!run.files.length) {
+      if ("problem" in did) throw did.problem;
+      return did.said;
+    }
+    const all = await Promise.allSettled(run.files);
+    const wrong = all.flatMap((it) => (it.status === "rejected" ? [(it.reason as Error).message] : []));
+    // An address that is a file opens no page, so that the step failed says nothing.
+    const said = [...all.flatMap((it) => (it.status === "fulfilled" ? [it.value] : [])), ..."said" in did ? [did.said] : []];
+    if (wrong.length) throw new Failed([...wrong, ...said].join("\n"));
+    return said.join("\n");
+  }
+
+  /** A page wants to give a file. Only a step of the model can ask for one. */
+  private gives(leaf: Leaf, view: string, wanted: Wanted) {
+    const run = this.now;
+    const { tab } = leaf;
+    if (!run || run.isStopped || !tab || !leaf.isShared || leaf !== this.driven || tab.holder === "owner") {
+      this.views.take(view, wanted.id, false);
+      if (tab?.holder === "servo") tab.say(`The page wanted to give the file ${JSON.stringify(nameOf(wanted))} by itself, and did not`);
+      return;
+    }
+    // One question after the other.
+    const before = run.files.at(-1) ?? Promise.resolve("");
+    const file = before.catch(() => "").then(() => this.takes(leaf, tab, view, wanted, run));
+    file.catch(() => {});
+    run.files.push(file);
+  }
+
+  private async takes(leaf: Leaf, tab: Tab, view: string, wanted: Wanted, run: Run): Promise<string> {
+    const name = nameOf(wanted);
+    const { id, address, size } = wanted;
+    const stop = () => this.views.take(view, id, false);
+    const shows = (it: Partial<Download> | null) => {
+      leaf.download = it && { id, name, size, got: 0, is: "loading", ...leaf.download?.id === id ? leaf.download : {}, ...it };
+      this.changed();
+    };
+    const tooLarge = () => {
+      shows({ is: "large" });
+      return new Failed(`${JSON.stringify(name)} is larger than ${sized(LARGEST)}, so it was not downloaded.`);
+    };
+    if ((size ?? 0) > LARGEST) {
+      stop();
+      throw tooLarge();
+    }
+    run.stops.add(stop);
+    const answer = await tab.asksFor(this.asks({ kind: "download", address, name, size }, run)).catch((error: unknown) => {
+      stop();
+      throw error;
+    });
+    if (!answer.allow || run.isStopped) {
+      stop();
+      throw new Failed(answer.allow ? "The command was stopped." : `${JSON.stringify(name)} was not downloaded: ${answer.reason}`);
+    }
+    shows({});
+    let isLarge = false;
+    const written = leaf.writing.follow(id, (it) => {
+      if (isLarge) return;
+      isLarge = it.got > LARGEST;
+      if (isLarge) stop();
+      else shows({ got: it.got, size: it.size ?? size });
+    });
+    this.views.take(view, id, true);
+    const file = await written;
+    if (isLarge) throw tooLarge();
+    const { session } = this.at;
+    if (!file || !session) {
+      shows(null);
+      throw new Failed(run.isStopped ? "The command was stopped." : `${JSON.stringify(name)} was not downloaded: the download was stopped`);
+    }
+    try {
+      const { path } = await this.server().ask("browser.take", { id: session, file, name });
+      shows({ is: "done", path, size: leaf.download?.got ?? size });
+      return `Downloaded ${JSON.stringify(name)}, ${sized(leaf.download?.got ?? 0)}, to ${path}`;
+    } catch (error) {
+      shows(null);
+      throw error;
+    }
+  }
+
+  /** The owner stops what is loading, or has seen how it ended. */
+  dropsDownload(leaf: Leaf) {
+    const { download, view } = leaf;
+    if (download?.is === "loading" && view) return this.views.take(view, download.id, false);
+    leaf.download = null;
+    this.changed();
   }
 
   /** The tab that the model uses. */
@@ -448,6 +603,7 @@ export class Browser extends Store {
       isAllowed: (address) => this.sites.isAllowed(address),
       ask: (question) => this.asks(question),
       names: this.given,
+      isInView: () => leaf.isInView,
       isElsewhere: (address) => this.profileOf(address) !== leaf.profile,
       elsewhere: async (address) => {
         // The owner went there, or the model may.
@@ -457,9 +613,8 @@ export class Browser extends Store {
     };
   }
 
-  private async asks(question: Question): Promise<Answer> {
+  private async asks(question: Question, run = this.now): Promise<Answer> {
     const { address } = question;
-    const run = this.now;
     if (!run || !this.at.handle) {
       return { allow: false, reason: `the page went to ${siteOf(address)} by itself. Open it with \`browser open\` if you need it` };
     }
@@ -467,6 +622,7 @@ export class Browser extends Store {
     const wants: Servo.GrantRequest =
       question.kind === "site" ? { type: "site", address, site }
       : question.kind === "eval" ? { type: "script", script: question.script, site }
+      : question.kind === "download" ? { type: "download", address, name: question.name, site, ...(question.size === null ? {} : { size: question.size }) }
       : { type: "upload", files: question.files, site };
     const answer = await this.server().askIn(this.at.handle, "browser.ask", { run: run.id, wants });
     if (answer.decision === "deny") return { allow: false, reason: answer.reason ?? "the owner said no" };
@@ -520,7 +676,6 @@ export class Browser extends Store {
   private looksAt(leaf: Leaf) {
     const { shown } = this;
     if (!shown || shown.isShared && shown.tab?.holder !== "owner" || !shown.address && !shown.isShared) this.shown = leaf;
-    this.at.shows(false);
     this.changed();
   }
 
@@ -531,6 +686,8 @@ export class Browser extends Store {
     const { view, wire } = await this.views.open(admitted, {
       touched: () => leaf.view === view && this.touched(leaf),
       wants: (it) => leaf.view === view && this.wants(leaf, it),
+      gives: (it) => (leaf.view === view ? this.gives(leaf, view, it) : this.views.take(view, it.id, false)),
+      writes: (it) => leaf.view === view && leaf.writing.hears(it),
       crashed: () => {
         if (leaf.view !== view) return;
         leaf.hasCrashed = true;
@@ -541,6 +698,7 @@ export class Browser extends Store {
       this.views.close(view);
       throw new Failed("The tab was closed.");
     }
+    leaf.writing.end();
     if (leaf.view) this.views.close(leaf.view);
     leaf.view = view;
     leaf.profile = profile;
@@ -655,6 +813,7 @@ export class Browser extends Store {
   }
   private shuts(leaf: Leaf) {
     leaf.answers?.(false);
+    leaf.writing.end();
     leaf.tab?.end();
     if (leaf.view) this.views.close(leaf.view);
     leaf.view = null;

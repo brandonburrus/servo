@@ -369,6 +369,13 @@ const keyOf = (it: object) => {
   return keys.get(it)!;
 };
 
+/** Leads to the browser while the side panel is closed, once Servo began to use it. */
+function NewBrowser({ at }: { at: Conversation }) {
+  return useStore(at).hasNewBrowser && (
+    <button type="button" className="brp" title="Servo uses the browser" onClick={() => at.opensFirst()}><Ui of="globe" size={15} />Browser</button>
+  );
+}
+
 function Header({ desk, place, hasSide, show, showPanel }: {
   desk: Desk; place: Place; hasSide: boolean; show: () => void; showPanel?: () => void;
 }) {
@@ -404,6 +411,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
       {at && !place.agent && !place.inspector && <PullIconButton key={at.session} at={at} />}
       {showPanel && (
         <span className="glass cap topanel">
+          {at && <NewBrowser at={at} />}
           <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
         </span>
       )}

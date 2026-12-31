@@ -56,18 +56,57 @@ export function Picture({ name, url }: { name: string; url: string | null }) {
 
 /** One that Servo keeps, which has to be read first. */
 export function StoredPicture({ file, pictures }: { file: Servo.AttachedFile; pictures: Pictures }) {
-  const [url, setUrl] = useState(() => pictures.now(file.blob));
-  useEffect(() => {
-    let isHere = true;
-    if (!url) void pictures.of(file.blob, file.media_type).then((it) => isHere && setUrl(it));
-    return () => {
-      isHere = false;
-    };
-  }, [file.blob]);
+  const [url = null] = useUrls([file], pictures);
   return <Picture name={spelled(file.name ?? "Image")} url={url} />;
 }
 
-function Large({ name, url, close }: { name: string; url: string; close: () => void }) {
+/** The pictures that a command of the model took, side by side. */
+export function Shots({ files, name, pictures }: { files: Servo.AttachedFile[]; name: string; pictures: Pictures }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const urls = useUrls(files, pictures);
+  const url = open === null ? null : urls[open];
+  const nameAt = (n: number) => spelled(files[n]!.name ?? name);
+  return (
+    <div className="shots">
+      {files.map((it, n) => (
+        <button key={n} type="button" aria-label={`Open ${nameAt(n)}`} title={nameAt(n)} onClick={() => setOpen(n)}>
+          {urls[n] ? <img src={urls[n]} alt="" /> : <span />}
+        </button>
+      ))}
+      {open !== null && url && (
+        <Large name={nameAt(open)} url={url} close={() => setOpen(null)} {...(files.length > 1 ? { of: { n: open, all: files.length, show: setOpen } } : {})} />
+      )}
+    </div>
+  );
+}
+
+/** Where the page finds each of `files`, once it was read. */
+function useUrls(files: Servo.AttachedFile[], pictures: Pictures) {
+  const [urls, setUrls] = useState(() => files.map((it) => pictures.now(it.blob)));
+  const which = files.map((it) => it.blob).join();
+  useEffect(() => {
+    let isHere = true;
+    void Promise.all(files.map((it) => pictures.of(it.blob, it.media_type))).then((all) => isHere && setUrls(all));
+    return () => {
+      isHere = false;
+    };
+  }, [which, pictures]);
+  return urls;
+}
+
+/** One picture. `of` says which of several it is. */
+function Large({ name, url, close, of }: { name: string; url: string; close: () => void; of?: { n: number; all: number; show: (n: number) => void } }) {
+  const { n = 0, all = 1, show } = of ?? {};
+  useEffect(() => {
+    const press = (it: KeyboardEvent) => {
+      const to = it.key === "ArrowLeft" ? n - 1 : it.key === "ArrowRight" ? n + 1 : -1;
+      if (!show || to < 0 || to >= all) return;
+      it.preventDefault();
+      show(to);
+    };
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  }, [n, all, show]);
   const width = "min(760px,calc(100% - 60px))";
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -82,6 +121,13 @@ function Large({ name, url, close }: { name: string; url: string; close: () => v
       >
         <div style={{ display: "flex", alignItems: "center", padding: "0 0 6px 10px", fontSize: 13 }}>
           <span className="cut" style={{ flex: 1 }}>{name}</span>
+          {show && (
+            <>
+              <button type="button" className="ib" aria-label="The picture before" disabled={n === 0} onClick={() => show(n - 1)}><Icon of="BACK" /></button>
+              <span style={{ color: "var(--dim)", fontVariantNumeric: "tabular-nums" }}>{n + 1} of {all}</span>
+              <button type="button" className="ib" aria-label="The next picture" disabled={n === all - 1} onClick={() => show(n + 1)}><Icon of="NEXT" /></button>
+            </>
+          )}
           <button type="button" className="ib" aria-label="Close" autoFocus onClick={close}><Icon of="X" /></button>
         </div>
         <div style={{ borderRadius: 13, overflow: "hidden" }}>

@@ -53,19 +53,20 @@ use servo_agent_sdk::protocol::connection::{
 use servo_agent_sdk::protocol::rpc::{
     AddPrompt, AddProvider, AdmitBrowser, ApprovePackage, ArchiveSession, AttachFile, Bye,
     CancelGitHubSignIn, CancelMcpSignIn, ChangePackage, ChangePull, CheckMcpServer, CheckProvider,
-    CloseRecords, CloseSession, CreateWorkspace, DeleteAgent, DeleteSession, ExportSession,
-    FindFiles, FindPackage, FindPackageUpdate, FindRecords, FindReferences, ForkSession, Hello,
-    IN_SESSION, InSession, KeepBrowserTabs, KeepSession, ListAgents, ListBranches, ListChoices,
-    ListFiles, ListFolders, ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts,
-    ListProviders, ListPullChoices, ListPulls, ListReviewers, ListSessions, ListSettings,
-    ListWorkspaces, MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL,
-    PinSession, PresentSession, ReadAgent, ReadAppSettings, ReadBrowserTabs, ReadCard,
-    ReadChangelog, ReadCheckLog, ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub,
-    ReadPull, ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice,
-    RemoveMcpServer, RemovePackage, RemoveProvider, RenameSession, RerunCheck, RunDoctor,
-    SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting,
-    SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull,
-    StopSession, SwitchBranch, TakeFork, TellOwner, TestProvider, TrustFolder, UnsetSetting,
+    ClearBrowser, CloseRecords, CloseSession, CreateWorkspace, DeleteAgent, DeleteSession,
+    ExportSession, FindFiles, FindPackage, FindPackageUpdate, FindRecords, FindReferences,
+    ForgetBrowserSite, ForkSession, Hello, IN_SESSION, InSession, KeepBrowserTabs, KeepSession,
+    ListAgents, ListBranches, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels,
+    ListOpenPulls, ListPackages, ListPrompts, ListProviders, ListPullChoices, ListPulls,
+    ListReviewers, ListSessions, ListSettings, ListWorkspaces, MakeProject, MoveToWorktree,
+    OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, ReadAgent,
+    ReadAppSettings, ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog,
+    ReadDeletion, ReadEvents, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull,
+    ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
+    RemovePackage, RemoveProvider, RenameSession, RerunCheck, RunDoctor, SaveMcpServer,
+    SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace,
+    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull, StopSession,
+    SwitchBranch, TakeDownload, TakeFork, TellOwner, TestProvider, TrustFolder, UnsetSetting,
     UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
 };
 #[cfg(feature = "voice")]
@@ -361,6 +362,7 @@ impl App {
             ReadSession::METHOD => self.run(id, params, |app, asked: ReadSession| async move {
                 app.reading.page(asked).await.map_err(refusal)
             }),
+            ReadEvents::METHOD => self.run(id, params, keeping::events),
             ReadSessionBlob::METHOD => {
                 self.run(id, params, |app, asked: ReadSessionBlob| async move {
                     app.reading.blob(asked).await.map_err(refusal)
@@ -479,6 +481,10 @@ impl App {
             AdmitBrowser::METHOD => self.run(id, params, browsing::admit),
             ReadBrowserTabs::METHOD => self.run(id, params, browsing::tabs::read),
             KeepBrowserTabs::METHOD => self.run(id, params, browsing::tabs::keep),
+            TakeDownload::METHOD => self.run(id, params, browsing::downloads::take),
+            ReadBrowserProjects::METHOD => self.run(id, params, browsing::profiles::read),
+            ForgetBrowserSite::METHOD => self.run(id, params, browsing::profiles::forget),
+            ClearBrowser::METHOD => self.run(id, params, browsing::profiles::clear),
             ListAgents::METHOD => self.run(id, params, agents::list),
             ReadAgent::METHOD => self.run(id, params, agents::read),
             WriteAgent::METHOD => self.run(id, params, agents::write),

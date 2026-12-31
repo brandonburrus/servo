@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { MODELS, REVIEWERS } from "./scene-data";
+import { MODELS, REVIEWERS, ROOTS } from "./scene-data";
 
 const setting = (key: string, more: Partial<Servo.ConfigSetting> = {}): Servo.ConfigSetting => ({
   key, about: "", apply: "reload", kind: "json", ...more,
@@ -56,5 +56,16 @@ export const SETTINGS: Record<string, unknown> = {
     providers: [...MODELS.providers, { name: "openrouter", display_name: "OpenRouter", state: { is: "key_refused", key: "$OPENROUTER_API_KEY" }, models: [] }, COPILOT],
   } satisfies Servo.ModelOffers,
   "providers.reviewers": REVIEWERS,
+  "browser.projects": {
+    projects: ROOTS.map((project): Servo.BrowserProject => {
+      const own = { project, profile: "scene", bytes: 0, cache_bytes: 0 };
+      if (project.endsWith("billing")) return {
+        ...own, bytes: 212e6, cache_bytes: 128e6, cookies: ["northwind.example", "github.com", "grafana.northwind.example"],
+        sites: [{ site: "staging.northwind.example", since: "2026-12-29T09:00:00Z" }, { site: "docs.northwind.example" }],
+        config: [{ site: "admin.northwind.example", is_allowed: false, file: `${project}/.servo.json` }],
+      };
+      return project.endsWith("web") ? { ...own, bytes: 18e6, cache_bytes: 18e6 } : own;
+    }),
+  } satisfies Servo.BrowserProjects,
   usage: { sessions: 212, deleted: 0, unplaced: 0, rows: [used(12, 52.65), used(1, 25.19), used(0, 6.21)] } satisfies Servo.UsageReport,
 };

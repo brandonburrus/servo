@@ -94,8 +94,6 @@ export class App {
     shell.look = this.shell.look;
     this.shell.windows.push(shell);
     shell.windows = this.shell.windows;
-    shell.other = this.shell;
-    this.shell.other = shell;
     const url = await shell.open();
     const driver = await Driver.start();
     const it = new App(this.world, shell, await driver.browser(), host, url);

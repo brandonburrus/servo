@@ -33,6 +33,11 @@ export class Sites {
     return !!permissions || !!ports;
   }
 
+  /** The owner took back what they said of `site` for the project. */
+  forgets(site: string) {
+    this.grants = { ...this.grants, project: (this.grants.project ?? []).filter((it) => it !== site) };
+  }
+
   /** The server of a job of the session that is at `address`, as `localhost:5173`. */
   own(address: string): string | null {
     const at = partsOf(address);
