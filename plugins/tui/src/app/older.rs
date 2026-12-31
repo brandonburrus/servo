@@ -92,6 +92,7 @@ impl Conversation {
         }
         // A call that the page breaks off in has its row in what was loaded.
         before.drop_composing();
+        self.drop_repeated_failure(before.model_failure.as_deref());
         self.older = before.older;
         self.unplaced = before.unplaced;
         self.usage = self.usage.or(before.usage);
@@ -151,6 +152,21 @@ impl Conversation {
         };
         self.newest = self.newest.map(joined);
         self.cursor = self.cursor.map(joined);
+    }
+
+    /// Take the session's own record that the turn failed off the start of what was loaded, when
+    /// the page before it ends with the `failure` it repeats.
+    fn drop_repeated_failure(&mut self, failure: Option<&str>) {
+        let blocks = self.blocks.all();
+        let repeated = blocks
+            .numbers(blocks.start()..blocks.end())
+            .take_while(|&at| !matches!(blocks[at], Block::Turn(_)))
+            .find(|&at| {
+                matches!(&blocks[at], Block::Warning { message, .. } if Some(message.as_str()) == failure)
+            });
+        if let Some(at) = repeated {
+            self.remove_block(at);
+        }
     }
 
     /// Say of each agent what the page has in it too. `start` is the number of the page's
@@ -334,6 +350,12 @@ impl App {
         if !busy {
             self.turn_since = None;
             self.turn_ms = None;
+            // Nor does the last call or word that the log has go on.
+            self.reviews.rests();
+            self.drop_composing();
+            if !self.person_running() && !self.queue.owes() {
+                self.status = Status::Idle;
+            }
         } else if open && self.status == Status::Idle {
             self.set_status(Status::Working);
         }

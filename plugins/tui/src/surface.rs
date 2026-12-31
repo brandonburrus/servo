@@ -1212,7 +1212,6 @@ impl Shared {
             }
             Shown::Models {
                 screen: Box::new(screen),
-                typing: app.released,
                 heard,
             }
         };
@@ -1302,7 +1301,6 @@ impl Shared {
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Keybinds {
             editor: Box::new(editor),
-            typing: self.app().released,
             heard,
         };
         if self.wait_at(shown, closed).await.is_ok() {
@@ -1317,7 +1315,6 @@ impl Shared {
         let (heard, closed) = oneshot::channel();
         let shown = Shown::Help {
             screen: Box::new(crate::help::Screen::new(self.slash_docs(), &clean)),
-            typing: self.app().released,
             heard,
         };
         if self.wait_at(shown, closed).await.is_ok() {
@@ -1513,7 +1510,6 @@ impl FrontendServices for Shared {
             }
             Shown::Inputs {
                 fill: Box::new(fill),
-                typing: app.released,
                 heard,
             }
         };

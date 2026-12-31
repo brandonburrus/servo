@@ -38,8 +38,7 @@ use servo_agent_sdk::{
 use servo_agent_sdk::protocol::WorkflowStart;
 
 use super::{
-    Action, AgentAsk, App, Block, Conversation, Front, PATH_CELLS, Standing, cut,
-    holds_through_approval, shorten,
+    Action, AgentAsk, App, Block, Conversation, Front, PATH_CELLS, Standing, cut, shorten,
 };
 use crate::input::Input;
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -287,8 +286,7 @@ impl Ask {
 
     /// Move the pick, going round.
     fn step(&mut self, down: bool) {
-        let count = self.offered();
-        self.pick = (self.pick + if down { 1 } else { count - 1 }) % count;
+        self.pick = super::wrapped(self.pick, self.offered(), down);
     }
 
     /// Mark the answer that was clicked, when it can be given yet. It gives none.
@@ -519,20 +517,6 @@ fn type_line(input: &mut Input, text: &str) {
     input.insert(&line);
 }
 
-/// Edit a field the way the prompt is edited.
-fn edit(input: &mut Input, action: KeyAction) {
-    match action {
-        KeyAction::CursorLeft => input.left(),
-        KeyAction::CursorRight => input.right(),
-        KeyAction::LineStart => input.line_start(),
-        KeyAction::LineEnd => input.line_end(),
-        KeyAction::DeleteBackward => input.backspace(),
-        KeyAction::DeleteForward => input.delete(),
-        KeyAction::DeleteWord => input.delete_word(),
-        _ => false,
-    };
-}
-
 /// What a question was about, kept until its answer is known.
 pub(crate) struct Asked {
     line: String,
@@ -649,6 +633,10 @@ impl Conversation {
                 agent: ask.agent.as_ref().map(|agent| agent.id.clone()),
             },
         );
+        // A log says what was asked, and nobody waits for the answer.
+        if self.replaying {
+            return vetoed;
+        }
         if ask.agent.is_some() {
             self.agent_asks
                 .push_back(AgentAsk::Permission(Box::new(ask)));
@@ -769,7 +757,8 @@ impl App {
     /// asked for the question.
     pub(crate) fn bring_agents_forward(&mut self) {
         let writes = !self.input.text().is_empty() || self.recalling().is_some();
-        if self.front() != Front::Prompt || (writes && !self.taking_agents) {
+        // What is on screen counts, whether or not it has the keyboard yet.
+        if self.drawn() != Front::Prompt || (writes && !self.taking_agents) {
             return;
         }
         match self.agent_asks.pop_front() {
@@ -777,7 +766,10 @@ impl App {
                 self.permissions.push_back(*ask);
                 self.stand_permission();
             }
-            Some(AgentAsk::Question(asked)) => self.question = Some((*asked).into()),
+            Some(AgentAsk::Question(asked)) => {
+                self.questions.push_back(*asked);
+                self.show_next_question();
+            }
             None => {}
         }
         self.taking_agents &= !self.agent_asks.is_empty();
@@ -841,8 +833,7 @@ impl App {
     fn beside_permission(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
         match keymap.focus(key) {
             Some(KeyAction::Interrupt) => self.interrupt_permission(),
-            Some(action) if holds_through_approval(action) => self.perform(action),
-            _ => Action::None,
+            _ => self.beside_box(keymap, key),
         }
     }
 
@@ -861,7 +852,7 @@ impl App {
             Some(KeyAction::ApprovalNext | KeyAction::CursorDown) => ask.step_field(true),
             Some(action) => {
                 if let Some(input) = ask.typing() {
-                    edit(input, action);
+                    input.edit_by(action);
                 }
             }
             None => {

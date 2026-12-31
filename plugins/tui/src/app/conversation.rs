@@ -409,8 +409,13 @@ impl Conversation {
     ///
     /// Every status change comes through here, so what the readout says and what
     /// the turn is doing cannot drift apart.
+    ///
+    /// What still arrives of a turn that is being stopped does not say otherwise: only its
+    /// end, or the start of another, does.
     pub(crate) fn set_status(&mut self, status: Status) {
-        self.status = status;
+        if !matches!(self.status, Status::Stopping) || !status.busy() {
+            self.status = status;
+        }
     }
 
     /// Whether a command the person ran with `!` is running, which is busy without
@@ -428,11 +433,11 @@ impl Conversation {
         if person {
             self.person = None;
         }
-        self.status = match (person, self.queue.owes()) {
-            (false, _) => Status::Working,
-            (true, false) => Status::Idle,
-            (true, true) => Status::Working,
-        };
+        match (person, self.queue.owes()) {
+            (false, _) => self.set_status(Status::Working),
+            (true, false) => self.status = Status::Idle,
+            (true, true) => self.status = Status::Working,
+        }
     }
 
     /// Say that the transcript changed from `from` on.
@@ -604,6 +609,16 @@ impl Conversation {
         }
     }
 
+    /// Every text in the data that a plugin recorded.
+    fn safe_data(data: &mut serde_json::Value) {
+        match data {
+            serde_json::Value::String(text) => Self::safe(text),
+            serde_json::Value::Array(all) => all.iter_mut().for_each(Self::safe_data),
+            serde_json::Value::Object(all) => all.values_mut().for_each(Self::safe_data),
+            _ => {}
+        }
+    }
+
     /// A question is answered on this, so nothing is dropped from it.
     pub(crate) fn safe_escalation(detail: &mut Escalation) {
         for denial in &mut detail.denials {
@@ -620,6 +635,8 @@ impl Conversation {
 
     /// Remove terminal-acting characters from every string a surface will draw,
     /// while leaving raw tool output to the painter that renders its colours.
+    ///
+    /// The payload is one that [`as_tool_event`] gave: what the person ran is a tool's here.
     pub(crate) fn sanitize(payload: &mut EventPayload) {
         match payload {
             EventPayload::SessionCreated {
@@ -750,7 +767,8 @@ impl Conversation {
                 Self::safe(reason);
                 Self::safe_option(content);
             }
-            EventPayload::ShellStarted { command, .. } => Self::safe(command),
+            EventPayload::DeveloperMessage { content, .. } => Self::safe(content),
+            EventPayload::PluginEvent { data, .. } => Self::safe_data(data),
             EventPayload::CommandReaped {
                 reason, session_id, ..
             } => {
@@ -863,10 +881,22 @@ impl Conversation {
                 question,
                 title,
                 choices,
+                look,
                 agent,
                 // The page spells out what a terminal would act on, and does not take it out.
                 ..
             } => {
+                for text in [
+                    &mut look.warning,
+                    &mut look.submit,
+                    &mut look.decline,
+                    &mut look.workflow,
+                ] {
+                    Self::safe_option(text);
+                }
+                for texts in [&mut look.about, &mut look.details, &mut look.groups] {
+                    texts.iter_mut().for_each(Self::safe);
+                }
                 Self::safe(question);
                 Self::safe_option(title);
                 choices.iter_mut().for_each(Self::safe);
@@ -887,18 +917,18 @@ impl Conversation {
     }
 
     /// Add what `event` says to the blocks, and say whether that changed what is drawn.
-    pub(super) fn folds(&mut self, mut event: Event) -> bool {
+    pub(super) fn folds(&mut self, event: Event) -> bool {
         if self.older.is_some() && self.began_before(&event.payload) {
             self.unplaced.push(event);
             return false;
         }
         self.keep_hidden(&event.payload);
-        Self::sanitize(&mut event.payload);
         let at = event
             .stamp
             .as_ref()
             .and_then(|stamp| crate::commands::millis_of(&stamp.ts));
-        let (payload, person) = as_tool_event(event.payload);
+        let (mut payload, person) = as_tool_event(event.payload);
+        Self::sanitize(&mut payload);
         let change = self.canonical.apply(&payload);
         // What the person runs with `!` is not reviewed, and no call waits behind it.
         if !person {
@@ -1369,6 +1399,10 @@ impl Conversation {
                     })
                 };
                 let command = self.hiding.get(&call_id).cloned().or_else(shown);
+                // A log says what was asked, and nobody waits for the answer.
+                if self.replaying {
+                    return false;
+                }
                 self.approval = Some(Approval::new(approval_id, &detail, command.as_deref()));
                 true
             }
@@ -1378,7 +1412,7 @@ impl Conversation {
                     .take_if(|approval| approval.id == approval_id)
                     .is_some();
                 if resolved {
-                    self.stand_grant();
+                    self.restand();
                     self.show_next_question();
                 }
                 resolved
@@ -1724,7 +1758,7 @@ impl Conversation {
         // it is working on it. The turn's own clock starts here, before
         // the first byte of anything, because that wait is the one a
         // person is sitting through.
-        self.set_status(Status::Working);
+        self.status = Status::Working;
         self.model_failure = None;
         // The dock drops what the transcript now shows as a turn.
         self.queue.begun(&turn_id);
@@ -2056,8 +2090,7 @@ impl Conversation {
         at: Option<i64>,
     ) -> bool {
         if self.approval.take().is_some() {
-            self.stand_grant();
-            self.stand_permission();
+            self.restand();
         }
         self.drop_turn_questions();
         // What the turn did not read, the session runs next as turns of
@@ -2078,22 +2111,21 @@ impl Conversation {
         }
         let own = self.turn.as_ref().is_none_or(|current| current == &turn_id);
         let began = self.turn_began.take_if(|_| own);
+        let messages = match own {
+            true => std::mem::take(&mut self.heard),
+            false => Vec::new(),
+        };
+        let routed = self.routed.take_if(|_| own);
         if own {
-            self.turn = None;
-            self.turn_start = self.blocks.end();
-            self.drop_call_permissions();
-            self.drop_composing();
-            self.finish_reply();
-            self.turn_since = None;
-            self.turn_ms = None;
+            self.lets_go_of_the_turn();
             // A turn accepted behind this one is still owed, so the
             // surface stays busy until that one starts, and its own clock
             // starts with it.
-            self.set_status(if self.queue.owes() {
+            self.status = if self.queue.owes() {
                 Status::Working
             } else {
                 Status::Idle
-            });
+            };
         }
         if let Some(stopped) = stopped_by {
             // Asked for and not done: the turn ends here, whatever was
@@ -2114,9 +2146,9 @@ impl Conversation {
                 took: None,
                 at,
                 cost: None,
-                messages: std::mem::take(&mut self.heard),
+                messages,
                 lines: None,
-                routed: self.routed.take(),
+                routed,
             };
             if let Some(routed) = &mut ended.routed {
                 routed.say(&self.names);
@@ -2126,6 +2158,21 @@ impl Conversation {
             self.push_block(Block::Turn(ended));
         }
         true
+    }
+
+    /// Let go of all that is a turn's own, which is over however that was learned.
+    pub(super) fn lets_go_of_the_turn(&mut self) {
+        self.turn = None;
+        self.turn_start = self.blocks.end();
+        self.drop_call_permissions();
+        self.drop_composing();
+        self.finish_reply();
+        self.turn_since = None;
+        self.turn_ms = None;
+        self.turn_began = None;
+        self.heard.clear();
+        self.routed = None;
+        self.reviews.rests();
     }
 
     /// Say on the row that each turn ended on what it cost, now that the messages cost

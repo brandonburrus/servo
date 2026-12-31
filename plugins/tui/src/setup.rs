@@ -82,7 +82,6 @@ impl Shared {
         let (heard, answer) = oneshot::channel();
         let shown = Shown::Form {
             form: Box::new(form),
-            typing: self.app().released,
             heard,
         };
         match self.wait_at(shown, answer).await {
@@ -676,7 +675,6 @@ impl Shared {
                 .for_setup(path.join(" › "), checked.note.clone());
             Shown::Models {
                 screen: Box::new(screen),
-                typing: app.released,
                 heard,
             }
         };

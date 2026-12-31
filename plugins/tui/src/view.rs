@@ -2613,9 +2613,10 @@ fn browse_row(view: &View<'_>, browse: &Browse) -> Vec<Piece> {
     let Some(find) = &browse.find else {
         return Vec::new();
     };
+    let (before, after) = find.text.text().split_at(find.text.cursor());
     let caret = if find.typing { "▏" } else { "" };
     let mut row = vec![vec![Span::styled(
-        format!("/ {}{caret}", plain(&find.text)),
+        format!("/ {}{caret}{}", plain(before), plain(after)),
         palette.style(Role::Prose),
     )]];
     let said = match find.count() {
