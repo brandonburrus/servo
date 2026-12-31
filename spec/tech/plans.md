@@ -156,7 +156,9 @@ A plan is a Markdown file in the scratch folder, with its tasks in the front mat
 ---
 title: Keep sessions in SQLite
 tasks:
-  - Add the schema and a migration
+  - Add the store:
+      - Write the schema in `src/store/schema.sql`
+      - Add a migration that can run twice
   - Write sessions to both stores
   - Read from SQLite
   - Remove the old files
@@ -169,7 +171,7 @@ Sessions are one JSON file each, and listing 2,000 of them takes 1.4 seconds.
 The [measurements](timings.md) say why an index alone isn't enough.
 ```
 
-- **`title` and `tasks` are required.** A task is one line of at most 200 characters, and there are 1 to 50.
+- **`title` and `tasks` are required.** A task is one line of at most 200 characters, with inline Markdown such as code. It can have tasks below it, up to three levels, and there are at most 100. A line that YAML reads as something else, such as one with a colon in it, is refused with the hint to put it in quotes.
 - **Files that it links to come with it**, when they are in the scratch folder: Markdown, PNG, JPEG, GIF, and WebP, at most 20 files and 10 MiB. A link to anything else stays a link. HTML pages come with [canvases](canvases.md).
 - **`plan propose <file>` takes a copy** of the plan and those files into the plugin's folder, which no command can write. The owner approves that copy, and it doesn't change afterwards. It is read through the sandbox, and [redacted](config.md).
 - **Proposing again replaces** a plan that isn't answered yet.
@@ -184,7 +186,7 @@ usage: plan start WHY
        plan propose FILE
        plan done|open N...
        plan drop|wait N WHY
-       plan add TASK
+       plan add [--under N] TASK
        plan show
        plan cancel WHY
 
@@ -199,19 +201,23 @@ propose  Shows the user a plan. FILE is Markdown in $SESSION/scratch with a titl
              ---
              title: Keep sessions in SQLite
              tasks:
-               - Add the schema and a migration
+               - Add the store:
+                   - Write the schema
+                   - Add a migration
                - Read from SQLite
              ---
 
          Say what you found, what you would do and why, and what you left out. Make each task
-         something you can check. Pictures and Markdown files that it links to are shown too.
+         something you can check, and put tasks below a task when it has parts. The user reads the
+         plan with the pictures and Markdown files that it links to, so put long details there.
          It doesn't wait. End your turn: the answer comes as a message.
 done     Marks tasks as done, by number. Put it behind the command that proves it:
-         cargo test && plan done 2
+         cargo test && plan done 1.2
+         A number with tasks below it marks them all.
 drop     Gives a task up. WHY is shown to the user.
 wait     Says that a task can't go on. WHY says what it waits for.
 open     Takes back done, drop, or wait.
-add      Adds a task that the plan missed.
+add      Adds a task that the plan missed, at the end or below another.
 show     Prints the plan's tasks and where its text is.
 cancel   Turns plan mode off again, when you started it and have not proposed a plan.
 
@@ -231,6 +237,8 @@ Exit codes: 0 on success, 2 for bad usage, 1 when it is refused and for anything
 | Done | `✓` | |
 | Waiting | `…` | Can't go on, with what it waits for |
 | Dropped | `–` | Given up, with the reason |
+
+Tasks are numbered by level, as `1`, `1.1`, and `1.2`. **Only the lowest ones have a state and are counted.** One with tasks below it is done when each of them is done or dropped, and a mark on it goes to all of them.
 
 There is no "in progress". Models mark the start of a task less reliably than its end, and a mark that isn't kept says something false.
 
@@ -256,18 +264,29 @@ A list goes stale because nothing brings the model back to it. Servo does, with 
 
 The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), which the owner has not approved. In the terminal:
 
-- **Over the prompt field**, before the goal: `Plan: Planning`, `Plan: Needs you`, then `Plan: 2 of 4`.
-- **When plan mode starts**, a calm line: `Servo will show you a plan before it changes anything`, or the model's reason when it started by itself. It says what Servo does, not what is forbidden, as the owner asked. Without a sandbox, a second line says that nothing enforces it.
-- **When a plan is proposed**, its text in the conversation as Markdown, with its pictures and files, and a box below it with the tasks and the three answers. `Esc` closes the box and the plan waits, with a line above the field. The box doesn't open over a draft, and [a click only marks an answer](surfaces.md#mouse).
+- **Over the prompt field**, before the goal: `Plan: Planning`, `Plan: Needs you`, then `Plan: 2 of 7`.
+- **When plan mode starts**, `Plan mode: Creating a plan with tasks for you to review before making any changes`. The owner chose these words, and they are the same whoever started it. Without a sandbox, a second line says that nothing enforces it.
+- **When a plan is proposed**, the [review](#the-review) opens, and one line in the conversation has the title and the number of tasks and files.
 - **For each task that ends**, one line. Reminders are not shown.
-- **`/plan`** opens a page with the tasks, their reasons, and the text of the plan.
+- **`/plan`** opens the review screen again, at the tasks, with the reasons of those that wait or were dropped.
 - **A message while a plan waits** goes to the model as always. It approves nothing, and the model is told that the plan still waits.
 
 It sends the [notification](visibility.md) `Needs you: a plan to approve`, and the session needs the owner in `/sessions`.
 
+### The review
+
+The owner asked for it on the whole screen, because a plan can be long.
+
+- **Its parts are tabs**: the plan, its tasks, and each file that it links to. `Tab` goes to the next one, and a link in the plan opens the tab of its file. Each part keeps its place.
+- **All of it has the [regular Markdown look](../DESIGN.md)**, the linked Markdown files and the words of the tasks too.
+- **Pictures are drawn** where the terminal [shows images](terminal-attachments.md). Elsewhere the tab has the name and the size, and `o` opens the picture in the owner's viewer. That copy is a file of Servo's, and nothing but a picture is opened so.
+- **`Enter` opens the three answers** in a box over the end of the plan, with a field for a note, so that no single key approves. A click only marks one.
+- **`Esc` closes it and the plan waits**, with a line above the field. `Ctrl+Y` opens it again.
+- **It doesn't open over a draft** or another question, and takes no key in its first moment.
+
 | Other surface | What it does |
 |---|---|
-| Mac app | The plan in the conversation with a card for the answer, and the tasks folded above the message field |
+| Mac app | The same review in the whole window, with the answers as buttons below it, and the tasks folded above the message field |
 | [Editors](editors.md) | The tasks as the plan of the Agent Client Protocol, and the answer as a form |
 | `servo rpc` | The plan, its state, its tasks, and a call for the answer |
 
@@ -294,7 +313,7 @@ It sends the [notification](visibility.md) `Needs you: a plan to approve`, and t
 ## Left out
 
 - **Changing the permission mode with the approval.** `Ctrl+P` does that.
-- **Tasks without a plan**, and subtasks.
+- **Tasks without a plan.**
 - **Editing the plan or its tasks by hand.** The owner sends it back, or says it in a message.
 - **Comments on single lines of a plan.** Worth another look in the Mac app.
 - **HTML pages in a plan**, until there are [canvases](canvases.md).
@@ -303,14 +322,14 @@ It sends the [notification](visibility.md) `Needs you: a plan to approve`, and t
 
 ## For the owner to decide
 
-Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't.
+Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; the words of the line that starts plan mode.
 
 Proposed here, and open:
 
 1. **A new crate**, `servo-agent-plugin-plan`, which needs their approval. The other way is core, where it can't be removed.
 2. **Outside git the whole folder is held** where the sandbox runs, and not only by instruction as they first asked.
 3. **An ignored folder is writable and a single ignored file isn't.**
-4. Send back in place of reject, the frozen copy, one reminder that doesn't block, Markdown and images first, and no tasks without a plan.
+4. `Approve`, `Send back`, and `Cancel` with no plain reject, the frozen copy, one reminder that doesn't block, Markdown and images first, and no tasks without a plan.
 5. **The model can take back its own plan** before it has proposed one.
 6. **The texts** for the model, which are in the mock.
 
@@ -322,8 +341,9 @@ Proposed here, and open:
 | Not enforced | `none`, and `linux` without bubblewrap: the words for the owner and the model |
 | Who starts | Each value of the setting; an agent, `servo run` with and without `--detach`, an automation in a session of its own and in one that is in plan mode; an open goal; `ask` with a no |
 | Switching | In the middle of a turn; a job and an agent that run already, and `agent send` to that agent; an agent started in plan mode, after the approval; the owner's `!` line; `/reload`, a crash, a resume, and a fork in plan mode; the plugin turned off in between; the system prompt and the command list are the same bytes before and after |
-| Proposing | No title, no tasks, 51 tasks, a long one; a link out of the scratch folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
+| Proposing | No title, no tasks, 101 tasks, four levels, a colon in a task, a long one; a link out of the scratch folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
 | Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `plan cancel` before and after proposing, and after `/plan`; a held `Enter`; a draft in the field |
-| Tasks | Each mark, an unknown number, several numbers; all done; a compaction; each reminder and each reason for none; a second plan |
+| The review | A plan of 2,000 lines; each tab with its place kept; a terminal with and without images; a picture that can't be read; a narrow terminal with 20 files; a link to a file that isn't part of it |
+| Tasks | Each mark, an unknown number, several numbers; a mark on one with tasks below; one added below a task that was done; all done; a compaction; each reminder and each reason for none; a second plan |
 | Scratch | Kept after the end and a resume; trimmed; a fork below and above the limit; an agent reads its parent's; mode `0700` |
 | The whole way | The real binary: `/plan`, a write that is refused, a build that runs, a plan sent back, approved, and carried out with every task marked |
