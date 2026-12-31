@@ -124,11 +124,7 @@ impl Desk {
     /// What the last message of the request at `index` holds, in its order.
     fn sent(&self, index: usize) -> Vec<String> {
         let requests = self.mock.requests();
-        let last = requests[index]["messages"]
-            .as_array()
-            .and_then(|messages| messages.last())
-            .expect("a request carries messages");
-        parts(&last["content"])
+        parts(&agents::newest(&requests[index])["content"])
     }
 
     /// Everything the log says a person sent, one list of parts for each message.
