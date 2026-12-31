@@ -13,7 +13,7 @@
 //! [ADR-0131]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0131-skills-are-trusted-by-name.md
 
 use crate::config::path_name;
-use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
+use crate::durable::{FileLock, LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -28,7 +28,7 @@ use std::time::Duration;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 
-use nix::fcntl::{Flock, OFlag};
+use nix::fcntl::OFlag;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{PROJECT_FILE, Sha256Hex, folded_name, lock_beside};
@@ -1897,7 +1897,7 @@ impl TrustStore {
 
     /// Hold the exclusive lock on the store in `parent` until the returned guard drops,
     /// or fail when it is not free within `limit`.
-    fn lock_in(&self, parent: &Path, limit: Duration) -> Result<Flock<fs::File>, TrustError> {
+    fn lock_in(&self, parent: &Path, limit: Duration) -> Result<FileLock, TrustError> {
         let lock_path = lock_beside(&parent.join(TRUST_FILE));
         let lock_file = open_private(
             &lock_path,
