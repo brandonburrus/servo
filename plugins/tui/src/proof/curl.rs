@@ -12,7 +12,7 @@ use servo_agent_sdk::palette::{Palette, Role};
 use unicode_width::UnicodeWidthStr;
 
 use super::Doubt;
-use crate::notify::Known;
+use crate::notify::{Between, Known};
 use crate::palette_style::PaletteStyle;
 
 /// The tags. A link has a color of 24 bits there, so these are none.
@@ -38,8 +38,12 @@ impl Curls {
     }
 
     fn of(known: Known, term: &str, program: &str) -> Self {
-        let multiplexed =
-            program == "tmux" || term.starts_with("tmux") || term.starts_with("screen");
+        let between = Between::of(|name| match name {
+            "TERM" => term.to_owned(),
+            "TERM_PROGRAM" => program.to_owned(),
+            _ => std::env::var(name).unwrap_or_default(),
+        });
+        let multiplexed = matches!(between, Some(Between::Tmux | Between::Screen));
         let named = program == "vscode" || matches!(term, "alacritty" | "foot");
         Self(!multiplexed && (known != Known::Other || named))
     }

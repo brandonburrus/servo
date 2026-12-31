@@ -38,7 +38,7 @@ use ratatui::text::Span;
 use servo_agent_sdk::{BLOBS_DIR, BlobRef, SESSIONS_DIR, SessionId};
 use tokio::sync::Notify;
 
-use crate::notify::Known;
+use crate::notify::{Between, Known};
 
 pub(crate) mod spinner;
 
@@ -111,7 +111,8 @@ pub(crate) fn is_in(known: Known, variable: impl Fn(&str) -> Option<String>) {
     let set = |name| variable(name).is_some_and(|value| !value.is_empty());
     let shows = matches!(known, Known::Kitty | Known::Ghostty);
     // The number of a picture is a colour, and with `NO_COLOR` none is written.
-    let between = ["TMUX", "STY", "ZELLIJ", "NO_COLOR"].into_iter().any(set);
+    let behind = Between::of(|name| variable(name).unwrap_or_default());
+    let between = behind.is_some() || set("NO_COLOR");
     CAPABLE.store(shows && !between, Ordering::Relaxed);
 }
 

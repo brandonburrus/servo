@@ -567,3 +567,10 @@ async fn a_click_shows_a_scope() {
     let frame = surface.wide();
     assert!(frame.contains("Usage › All sessions"), "{frame}");
 }
+
+/// Every screen holds the keys, so its keys are taught whatever the status line shows.
+#[test]
+fn the_usage_screen_has_its_keys_taught() {
+    let surface = Surface::over(Vec::new());
+    assert!(crate::view::View::from(&surface.app).boxed());
+}

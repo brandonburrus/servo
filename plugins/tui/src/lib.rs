@@ -15,6 +15,7 @@ mod aside;
 mod attach;
 mod browser;
 mod calls;
+mod cells;
 mod changed;
 mod changelog;
 mod clicks;
