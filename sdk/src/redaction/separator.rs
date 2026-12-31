@@ -23,8 +23,8 @@ pub(super) enum Around {
     Authorization,
 }
 
-/// How the name of a credential can end.
-const NAMES: [&str; 5] = ["key", "token", "secret", "password", "passwd"];
+/// How the name of a credential can end: each of the names in `CREDENTIALS` does.
+pub(super) const NAMES: [&str; 5] = ["key", "token", "secret", "password", "passwd"];
 
 /// The two characters outside ASCII that a pattern without case takes for a letter
 /// in it: the long `s` and the Kelvin sign.

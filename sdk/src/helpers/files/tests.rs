@@ -105,3 +105,18 @@ fn a_pinned_walk_shows_every_part_and_takes_no_link() {
     fs::set_permissions(base.join("in"), Permissions::from_mode(0o755)).expect("mode");
     assert!(opened.is_ok() || cfg!(target_os = "macos"));
 }
+
+#[test]
+fn a_name_that_somebody_took_is_left_alone() {
+    let temp = tempfile::tempdir().expect("temp");
+    let serial = SERIAL.load(Ordering::Relaxed);
+    let names = (serial..serial + 20).map(|at| format!(".file.{}.{at}.tmp", std::process::id()));
+    let taken: Vec<PathBuf> = names.map(|name| temp.path().join(name)).collect();
+    for file in &taken {
+        fs::write(file, "somebody else's").expect("file");
+    }
+    replace(&temp.path().join("file"), b"new").expect("written");
+    for file in &taken {
+        assert_eq!(fs::read(file).expect("read"), b"somebody else's");
+    }
+}
