@@ -27,7 +27,7 @@ tests, which a good plan needs. The owner said on 2026-12-31 that the model shou
 5. **The approval lets the project be changed, and nothing else.** The plan's words are the model's, so no permission follows from them.
 6. **The approved plan is a copy that doesn't change.** Its tasks are kept by Servo, and the model marks them.
 7. **Servo reminds, and never blocks or marks.** A turn that ends with open tasks gets one more request.
-8. **Each session has a scratch folder that is kept with it**, where plans are written.
+8. **Each plan has a numbered folder in the session**, `$SESSION/plan/<id>`, and each session has a scratch folder for anything else. Both are kept with it.
 
 ## Alternatives Considered
 

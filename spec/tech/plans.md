@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Plans
-description: "The planned plan mode: how a session is kept from changing the project until the owner approves a plan, what can still be written, the tasks that come out of a plan, when the model is reminded of them, and a scratch folder that is kept with the session."
+description: "The planned plan mode: how a session is kept from changing the project until the owner approves a plan, what can still be written, the tasks that come out of a plan, when the model is reminded of them, and the plan and scratch folders that are kept with the session."
 tags: [spec, tech, plugins, sandbox, sessions, tui]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
@@ -82,7 +82,7 @@ The rule: **no command of the model makes a change that git would show.** The [s
 | `.git`, so also commits, stashes, branches, and fetches | Read-only |
 | [A folder that git ignores as a whole](#ignored-folders), such as `target/` and `node_modules/` | Writable, so builds and tests run as always |
 | A single ignored file, such as `.env` or `local.db` | Read-only |
-| The [scratch folder](#the-scratch-folder) and the temporary folder | Writable |
+| The folder of [the plan](#a-plan), the [scratch folder](#the-scratch-folder), and the temporary folder | Writable |
 | Servo's package caches | As before. A read-only session can't write them, and a build in plan mode has to fetch what it needs |
 | Anywhere else | As before |
 
@@ -136,7 +136,7 @@ Tried on Linux on 2026-12-31. With the project mounted read-only and `target/` w
 
 ## The scratch folder
 
-Each session gets `$SESSION/scratch`, for what matters to its work and doesn't belong in the project: plans, notes, sketches, sample data.
+Each session gets `$SESSION/scratch`, for what matters to its work and doesn't belong in the project: notes, sketches, sample data. It is for the model to use as it likes. Plans have [folders of their own](#a-plan).
 
 | | `$TMPDIR` | `$SESSION/scratch` |
 |---|---|---|
@@ -151,7 +151,13 @@ Each session gets `$SESSION/scratch`, for what matters to its work and doesn't b
 
 ## A plan
 
-A plan is a Markdown file in the scratch folder, with its tasks in the front matter:
+Each plan has a folder in the session, `$SESSION/plan/<id>`, as the owner decided. The ids count up from 1 in each session.
+
+- **Servo makes the folder when plan mode starts**, and tells the model its path. A plan that is sent back keeps its id. The next start takes the next one, also when the last was canceled, and an id is never used twice.
+- **It is kept, trimmed, and copied to a fork as [the scratch folder](#the-scratch-folder) is**, and counts toward the storage limits as `plan`. A fork counts on from the ids it was given, also when a folder was too large to copy.
+- **The model can write it at any time.** What the owner approves is the copy below.
+
+The plan is `plan.md` in that folder, with its tasks in the front matter:
 
 ```markdown
 ---
@@ -176,8 +182,8 @@ The [measurements](timings.md) say why an index alone isn't enough.
 
 - **`title` and `tasks` are required.** A task is one line of at most 200 characters, with inline Markdown such as code. It can have tasks below it, up to three levels, and there are at most 100. A line that YAML reads as something else, such as one with a colon in it, is refused with the hint to put it in quotes.
 - **Tasks are done from top to bottom**, except those under `any order`. What comes after such a group waits for all of it. The group is no task: it has no number, no state, and is no level of its own.
-- **Files that it links to come with it**, when they are in the scratch folder: Markdown, PNG, JPEG, GIF, and WebP, at most 20 files and 10 MiB. A link to anything else stays a link. HTML pages come with [canvases](canvases.md).
-- **`plan propose <file>` takes a copy** of the plan and those files into the plugin's folder, which no command can write. The owner approves that copy, and it doesn't change afterwards. It is read through the sandbox, and [redacted](config.md).
+- **Files that it links to come with it**, when they are in the plan's folder: Markdown, PNG, JPEG, GIF, and WebP, at most 20 files and 10 MiB. A link to anything else stays a link. HTML pages come with [canvases](canvases.md).
+- **`plan propose` takes a copy** of the plan and those files into the plugin's folder, which no command can write. The owner approves that copy, and it doesn't change afterwards. It is read through the sandbox, and [redacted](config.md).
 - **Proposing again replaces** a plan that isn't answered yet.
 - **The front matter only starts the tasks.** After the approval, Servo keeps their state, and nothing reads the file again.
 
@@ -187,7 +193,7 @@ This is its `--help`:
 
 ```text
 usage: plan start WHY
-       plan propose FILE
+       plan propose
        plan done|open N...
        plan drop|wait N WHY
        plan add [--under N] TASK
@@ -197,10 +203,11 @@ usage: plan start WHY
 Plans work with the user before you change anything, and keeps the tasks of an approved plan.
 
 start    Turns plan mode on. Until the user answers your plan you can read, run commands, and
-         write to $SESSION/scratch and to folders that git ignores, and can't change the project.
+         write to the plan's folder, $SESSION/scratch, and folders that git ignores, and can't change
+         the project. It prints the plan's folder, $SESSION/plan/<id>.
          Run it alone, not with other commands.
-propose  Shows the user a plan. FILE is Markdown in $SESSION/scratch with a title and a list of
-         tasks in its front matter:
+propose  Shows the user the plan: plan.md in the plan's folder. It is Markdown with a title and a
+         list of tasks in its front matter:
 
              ---
              title: Keep sessions in SQLite
@@ -216,7 +223,8 @@ propose  Shows the user a plan. FILE is Markdown in $SESSION/scratch with a titl
          Say what you found, what you would do and why, and what you left out. Make each task
          something you can check, and put tasks below a task when it has parts. Tasks are done from
          top to bottom. Put those that don't need each other under `any order`. The user reads the
-         plan with the pictures and Markdown files that it links to, so put long details there.
+         plan with the pictures and Markdown files that it links to, so put long details there,
+         in the same folder.
          Draw diagrams as mermaid, not as pictures.
          It doesn't wait. End your turn: the answer comes as a message.
 done     Marks tasks as done, by number. Put it behind the command that proves it:
@@ -312,7 +320,7 @@ The owner asked for it on the whole screen, because a plan can be long.
 - **`ExecutorContext::read_only_except`** has the ignored folders. In the `macos` profile the rule that closes the project leaves them out, instead of a later rule that allows them, so every other deny still counts. A deny on each folder itself keeps it in place. Under `linux` each is a writable mount on the read-only project, looked at again
   at every spawn, and searched for the file names that no command can write, which a read-only session has no need of today.
 - **Events, in a new schema version**: `project.held` with the plugin, whether it is enforced, and the folders that were opened, `project.released`, and `plan.answered` with the answer and the notes, which is a message for the model. The last of the first two decides after a resume. When the plugin that holds the project isn't loaded any more, core releases it and warns.
-- **`SESSION_SCRATCH_DIR`** beside `SESSION_TMP_DIR` in the SDK.
+- **`SESSION_SCRATCH_DIR` and `SESSION_PLAN_DIR`** beside `SESSION_TMP_DIR` in the SDK.
 - **The plan and its tasks** are in `plan.json` in the plugin's folder of the session, with the copies of proposed plans beside it.
 - **`Invocation::read_only`** is then also true in plan mode. A command that caches it at the start of a session has to read it for each call.
 - **What becomes false elsewhere when this is built**: that `session.read_only` alone decides whether a session is read-only, in the [protocol](protocols.md), [subagents](subagents.md), and [executors](executors.md); that only `tmp/` in the session's folder can be written, in [executors](executors.md) and [config](config.md); and the list of what is [trimmed](storage.md).
@@ -338,7 +346,7 @@ The owner asked for it on the whole screen, because a plan can be long.
 
 ## For the owner to decide
 
-Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; tasks drawn as in Copilot; notes while they read, and an approval with notes; the words of the line that starts plan mode; `/plan cancel` at any time, and that the model has to ask to leave.
+Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; tasks drawn as in Copilot; a numbered folder for each plan, apart from the scratch folder; notes while they read, and an approval with notes; the words of the line that starts plan mode; `/plan cancel` at any time, and that the model has to ask to leave.
 
 Proposed here, and open:
 
@@ -358,9 +366,10 @@ Proposed here, and open:
 | Not enforced | `none`, and `linux` without bubblewrap: the words for the owner and the model |
 | Who starts | Each value of the setting; an agent, `servo run` with and without `--detach`, an automation in a session of its own and in one that is in plan mode; an open goal; `ask` with a no |
 | Switching | In the middle of a turn; a job and an agent that run already, and `agent send` to that agent; an agent started in plan mode, after the approval; the owner's `!` line; `/reload`, a crash, a resume, and a fork in plan mode; the plugin turned off in between; the system prompt and the command list are the same bytes before and after |
-| Proposing | No title, no tasks, 101 tasks, four levels, a colon in a task, a long one; `any order` at the top, in another one, empty, and with one task; a link out of the scratch folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
+| Proposing | No title, no tasks, 101 tasks, four levels, a colon in a task, a long one; `any order` at the top, in another one, empty, and with one task; no `plan.md`; a link out of the plan's folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
 | Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `/plan cancel` before and after a plan, idle and in the middle of a turn; the model asks to leave, with each answer, twice, and then proposes a plan; a held `Enter`; a draft in the field; notes with each answer, over several tabs, after `Esc`, a resume, and a plan proposed again; `Send back` without notes |
 | The review | A plan of 2,000 lines; each tab with its place kept; a terminal with and without images; a picture that can't be read; a `mermaid` block that is drawn, and one that can't be; a narrow terminal with 20 files; a link to a file that isn't part of it |
 | Tasks | Each mark, an unknown number, several numbers; a mark on one with tasks below; one added below a task that was done; all done; a compaction; each reminder and each reason for none; a second plan |
+| Plan folders | 1, then 2 after an approval, a cancel, and a resume; the same after a plan is sent back; a folder that was removed; a fork |
 | Scratch | Kept after the end and a resume; trimmed; a fork below and above the limit; an agent reads its parent's; mode `0700` |
 | The whole way | The real binary: `/plan`, a write that is refused, a build that runs, a plan sent back, approved, and carried out with every task marked |
