@@ -43,8 +43,15 @@ const WORKTREE_STEERS: [&str; 6] = [
     "hooks",
     "commondir",
     "gitdir",
-    "locked",
+    LOCK,
 ];
+
+/// Keeps git from removing a linked worktree.
+const LOCK: &str = "locked";
+
+/// How long ago a lock has to be made to be one that stays. Git and Servo have written why they
+/// made theirs by then.
+const LASTING: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub(super) struct Places {
     workspace: PathBuf,
@@ -293,9 +300,9 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
         let entry = worktrees.join(name);
         // Its files come and go, and bubblewrap starts nothing once one is gone that it is to
         // mount. Without a place of its own it can only be read, like the folder above it.
-        if is_in_the_making(&entry) {
+        let Some(is_locked) = lasting_lock(&entry) else {
             continue;
-        }
+        };
         // The same for a worktree whose files are not the command's to write, such as one of
         // an agent.
         let folder = worktree_of(&entry);
@@ -304,7 +311,10 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
         }
         view.set(&entry, Kind::Open);
         for name in WORKTREE_STEERS {
-            view.set(&entry.join(name), Kind::Fixed);
+            // One made since is as likely to go away again.
+            if name != LOCK || is_locked {
+                view.set(&entry.join(name), Kind::Fixed);
+            }
             missing.push(entry.join(name));
         }
     }
@@ -330,23 +340,31 @@ fn worktree_of(entry: &Path) -> Option<PathBuf> {
     pointer.parent().map(Path::to_path_buf)
 }
 
-/// Whether the linked worktree of `entry` is being made or removed, by git or by Servo.
-fn is_in_the_making(entry: &Path) -> bool {
+/// Whether the linked worktree of `entry` has a lock that stays, or `None` when git or Servo may
+/// be making or removing the worktree.
+fn lasting_lock(entry: &Path) -> Option<bool> {
     use std::io::Read as _;
     use std::os::unix::fs::OpenOptionsExt as _;
 
     // Git writes this one right after the lock.
-    if entry.join("gitdir").symlink_metadata().is_err() {
-        return true;
+    entry.join("gitdir").symlink_metadata().ok()?;
+    let lock = entry.join(LOCK);
+    let Ok(found) = lock.symlink_metadata() else {
+        return Some(false);
+    };
+    let age = found.modified().ok().and_then(|made| made.elapsed().ok());
+    if age.is_some_and(|age| age < LASTING) {
+        return None;
     }
     // A command can have put anything there, and a pipe would never answer.
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(entry.join("locked"));
+        .open(lock);
     let mut said = Vec::new();
     let is_read = file.is_ok_and(|file| file.take(64).read_to_end(&mut said).is_ok());
-    is_read && [b"initializing", WORKTREE_MARK.as_bytes()].contains(&said.trim_ascii())
+    let is_mark = [b"initializing", WORKTREE_MARK.as_bytes()].contains(&said.trim_ascii());
+    (!is_read || !is_mark).then_some(true)
 }
 
 /// Call `with` for `path`, or for each file below it, until it says to stop. Links are not

@@ -36,6 +36,15 @@ fn git_directories_and_project_files_are_found_below_a_workspace() {
     assert_eq!(below.project_files, at(&files));
 }
 
+/// Make `file` as old as one that stays.
+fn age(file: &Path) {
+    let made = std::process::Command::new("touch")
+        .args(["-d", "1 hour ago"])
+        .arg(file)
+        .status();
+    assert!(made.expect("touch runs").success());
+}
+
 /// Its files come and go between the look at them and the mounts of bubblewrap.
 #[test]
 fn a_worktree_is_in_the_making_until_git_and_servo_are_done_with_it() {
@@ -44,19 +53,22 @@ fn a_worktree_is_in_the_making_until_git_and_servo_are_done_with_it() {
     let write = |name: &str, text: &str| std::fs::write(entry.join(name), text).expect("file");
 
     write("locked", "");
-    assert!(is_in_the_making(entry), "git has only begun");
+    age(&entry.join("locked"));
+    assert_eq!(lasting_lock(entry), None, "git has only begun");
     write("gitdir", "/a/checkout/.git\n");
     for (text, expected) in [
-        ("initializing\n", true),
-        (WORKTREE_MARK, true),
-        ("on a disk that is not always there\n", false),
-        ("", false),
+        ("initializing\n", None),
+        (WORKTREE_MARK, None),
+        ("on a disk that is not always there\n", Some(true)),
+        ("", Some(true)),
     ] {
         write("locked", text);
-        assert_eq!(is_in_the_making(entry), expected, "{text:?}");
+        assert_eq!(lasting_lock(entry), None, "{text:?} can go again at once");
+        age(&entry.join("locked"));
+        assert_eq!(lasting_lock(entry), expected, "{text:?}");
     }
     std::fs::remove_file(entry.join("locked")).expect("removed");
-    assert!(!is_in_the_making(entry));
+    assert_eq!(lasting_lock(entry), Some(false));
 }
 
 /// A command can put a pipe there, which nobody writes to.
@@ -68,5 +80,6 @@ fn a_pipe_in_place_of_the_lock_keeps_nobody_waiting() {
         .arg(dir.path().join("locked"))
         .status();
     assert!(made.expect("mkfifo runs").success());
-    assert!(!is_in_the_making(dir.path()));
+    age(&dir.path().join("locked"));
+    assert_eq!(lasting_lock(dir.path()), Some(true));
 }
