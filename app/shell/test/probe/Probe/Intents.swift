@@ -1,6 +1,13 @@
 import AppIntents
 import CoreSpotlight
 import Foundation
+import SwiftUI
+
+// The first try had a `main` of its own; this one has Apple's, to tell its part from the signature's.
+@main struct ProbeApp: App {
+  init() { probeStart() }
+  var body: some Scene { WindowGroup { Text("Probe") } }
+}
 
 func note(_ text: String) {
   let line = text + "\n"
@@ -30,7 +37,7 @@ struct ProbeShortcuts: AppShortcutsProvider {
   }
 }
 
-@_cdecl("probe_start") public func probeStart() {
+@MainActor func probeStart() {
   note("started")
   ProbeShortcuts.updateAppShortcutParameters()
   let about = CSSearchableItemAttributeSet(contentType: .text)
