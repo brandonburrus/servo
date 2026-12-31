@@ -430,7 +430,7 @@ export interface Brief {
 }
 export function briefly(ask: Ask | null): Brief | null {
   const it = ask?.question;
-  if (!ask || !it || it.takesSeveral || ask.page || ask.lines || ask.warning || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
+  if (!ask || !it || it.takesSeveral || ask.page || ask.sheet || ask.lines || ask.warning || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
   if (it.choices.length < 2 || it.choices.length > BRIEF.choices) return null;
   const names = it.choices.map(spelled);
   if (names.some((name) => name.length > BRIEF.choice || name.includes("\n"))) return null;

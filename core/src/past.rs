@@ -46,8 +46,8 @@ impl PastSessions for Past {
                 if meta.parent_id.is_some() || meta.depth > 0 {
                     return None;
                 }
-                let (is_of_automation, purpose) = store.begun_by(&meta.id);
-                (!is_of_automation).then_some((meta, purpose))
+                let (automation, purpose) = store.begun_by(&meta.id);
+                automation.is_none().then_some((meta, purpose))
             });
             let sessions = own.map(|(meta, purpose)| {
                 let is_open = matches!(store.holder(&meta.id), Ok(Some(_)));

@@ -369,6 +369,10 @@ pub use update::*;
 #[cfg(feature = "plugin")]
 pub mod usage_file;
 #[cfg(feature = "plugin")]
+mod workflow_runs;
+#[cfg(feature = "plugin")]
+pub use workflow_runs::*;
+#[cfg(feature = "plugin")]
 mod workflow_sources;
 #[cfg(feature = "plugin")]
 pub use workflow_sources::*;

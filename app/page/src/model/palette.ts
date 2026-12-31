@@ -130,6 +130,8 @@ export class Palette extends Store {
       does("new", "New session", "", "⌘N"),
       does("sessions", "All sessions", "Everything that runs or ran", "⇧⌘A"),
       does("project", "New project…", "Makes an empty folder", "⇧⌘N"),
+      does("automations", "Automations", "What starts by itself", "", () => place.toPage({ is: "automations" })),
+      does("workflows", "Workflows", "Plans that several agents carry out", "", () => place.toPage({ is: "workflows" })),
       does("folder", "Open folder…", "Adds a workspace", "⌘O"),
       ...(own ? [
         does("changes", "Show changes", "", "⌘1"),

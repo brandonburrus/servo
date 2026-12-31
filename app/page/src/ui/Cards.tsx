@@ -1,11 +1,15 @@
 import type * as Servo from "servo-protocol";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type Ask, type Rule, covers, lead, lookName } from "../model/ask";
 import type { Conversation } from "../model/conversation";
+import { SIZES, linesOf } from "../model/flow-drawing";
 import { type Range, short, spelled } from "../model/seen";
+import { sentence } from "../model/words";
+import { FlowDiagram } from "./FlowDiagram";
 import { Icon, Ui } from "./icons";
 import { Pane } from "./Parts";
 import { QuestionLines } from "./QuestionLines";
+import { Sections } from "./Sections";
 
 /** The second press of a double click belongs to the card that is gone. */
 const once = (act: () => void) => (event: React.MouseEvent) => {
@@ -55,6 +59,32 @@ const Paper = ({ text, marks, isPage = false }: { text: string; marks: Range[]; 
   </div>
 );
 
+/** All that is about to be saved or turned on. */
+const Sheet = ({ title, path, sections }: NonNullable<Ask["sheet"]>) => (
+  <div className="at-page scroll" tabIndex={0} role="group" aria-label="What it asks about">
+    <h3>{spelled(sentence(title || path.at(-1) || ""))}</h3>
+    <p style={{ margin: "0 0 14px" }}>{path.map(spelled).join(" › ")}</p>
+    <Sections of={sections} />
+  </div>
+);
+
+/** What a workflow would do, and with what. */
+function Flow({ of }: { of: Servo.WorkflowStart }) {
+  const parts = useMemo(() => linesOf(of.steps), [of.steps]);
+  return (
+    <>
+      <div className="fl-pane fl-small scroll" tabIndex={0} role="group" aria-label="Its steps"><FlowDiagram parts={parts} sizes={SIZES.card} isSmall /></div>
+      <dl className="wgd fl-dl">
+        {(of.inputs ?? []).map((it) => (
+          <Fragment key={it.name}><dt>{spelled(sentence(it.name))}</dt><dd className={it.is_file ? "mk2 fl-f" : ""}>{spelled(it.value)}</dd></Fragment>
+        ))}
+        <dt>Limits</dt><dd>{spelled(sentence(of.limits))}</dd>
+        {of.updates && <><dt>Updates</dt><dd>{spelled(sentence(of.updates))}</dd></>}
+      </dl>
+    </>
+  );
+}
+
 interface Edit {
   glob: string;
   /** Whether Servo was asked about it as it stands. What Servo suggested itself is good. */
@@ -100,11 +130,13 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
     <div ref={own}>
       <Shell
         name="Servo is asking" title={ask.title} why={showsFirst ? first!.reasons : ask.reasons} count={count}
-        skip={question && !bar ? () => at.decline(question) : undefined}
+        skip={question && !bar && !ask.sheet ? () => at.decline(question) : undefined}
       >
         {ask.old && <div className="aold"><Ui of="newer" size={15} />{ask.old}</div>}
         {ask.warning && <span style={{ color: "var(--need)", lineHeight: "19px" }}>{ask.warning}</span>}
         {showsFirst ? <QuestionLines lines={first!.lines!} /> : ask.lines && <QuestionLines lines={ask.lines} />}
+        {ask.sheet && <Sheet {...ask.sheet} />}
+        {ask.flow && <Flow of={ask.flow} />}
         {ask.page && !showsFirst && <Paper text={ask.page} marks={ask.marks} isPage />}
         {ask.command && <Paper text={ask.command} marks={ask.page ? [] : ask.marks} />}
         {ask.ports && <div className="ports"><span>{ask.ports.map((it) => <b key={it}>localhost:{it}</b>)}</span></div>}
@@ -126,6 +158,15 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
             : first && <button type="button" className="ch" onClick={() => setBack(!isBack)}>{isBack ? lookName(first.bar!.look!) : "Back"}</button>}
             {bar.yes.map((it) => <button key={it} type="button" className={`ch ${it === "Turn it on" ? "go" : ""}`} onClick={pick(it)}>{it}</button>)}
             </span>
+          </div>
+        ) : question && ask.sheet ? (
+          // Its last answer changes nothing, and its first does the most.
+          <div className="askb">
+            {question.choices.slice(-1).map((it) => <button key={it} type="button" className="ch" onClick={pick(it)}>{spelled(it)}</button>)}
+            <span style={{ flex: 1 }} />
+            {question.choices.slice(0, -1).reverse().map((it, n, all) => (
+              <button key={it} type="button" className={`ch ${n === all.length - 1 ? "go" : ""}`} title={question.notes[question.choices.indexOf(it)] || undefined} onClick={pick(it)}>{spelled(it)}</button>
+            ))}
           </div>
         ) : question ? (
           <>

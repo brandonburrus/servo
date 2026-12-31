@@ -7,9 +7,13 @@ import { QUESTION, roomFor } from "../model/room";
 import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { titleOf } from "../model/automations";
+import { flowTitle } from "../model/flows";
 import { useDrawn } from "./drawn";
 import { BranchButton } from "./Branch";
 import { lastInView } from "./FindInTalk";
+import { AutomationDialogs } from "./AutomationDialogs";
+import { Automations } from "./Automations";
 import { Hall } from "./Hall";
 import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Diamond } from "./Agents";
@@ -31,6 +35,8 @@ import { useZoomKey } from "./zoom";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
 import { UndoDialog } from "./UndoDialog";
+import { FlowIcon } from "./OwnPages";
+import { StartForm, Workflows } from "./Workflows";
 
 const light = matchMedia("(prefers-color-scheme:light)");
 export const useLight = () =>
@@ -196,6 +202,12 @@ export function App({ desk, place, looks, shellAnswered }: {
         it.stopPropagation();
         return;
       }
+      if (!veil && place.page && !target.closest?.("nav")) {
+        place.move(-1);
+        it.preventDefault();
+        it.stopPropagation();
+        return;
+      }
       const { inspector } = place;
       if (!veil && inspector && !target.closest?.(".slot.side")) {
         const { outer } = inspector;
@@ -252,6 +264,8 @@ export function App({ desk, place, looks, shellAnswered }: {
         </div>
         {isFinding && !isStarting && !desk.isLoading && <Palette place={place} acts={menu.current} close={() => setFinding(false)} />}
         <ManageSheet desk={desk} />
+        <AutomationDialogs automations={desk.automations} removed={() => place.toPage({ is: "automations" })} />
+        <StartForm desk={desk} place={place} />
         {project && <ProjectSheet project={project} close={() => place.projects(false)} />}
         {at && <UndoDialog key={keyOf(at)} at={at} />}
         {quits && <Quit {...quits} desk={desk} close={() => setQuits(null)} />}
@@ -337,7 +351,7 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
 }) {
   useStore(place);
   const at = place.conversation;
-  const { hall, view, inspector } = place;
+  const { hall, page, view, inspector } = place;
   const { state } = desk.server;
   useEffect(() => {
     if (at?.session && !at.isBlank) localStorage.setItem(LAST, at.session);
@@ -346,7 +360,9 @@ function Main({ desk, place, hasSide, isGone, show, showPanel }: {
     <main className={isGone ? "gone" : ""} style={{ flex: 1, minWidth: 0, position: "relative" }}>
       {state.is === "failed" ? (
         <Page title={state.problem.message} text={state.problem.hint} {...(state.isOther ? {} : { act: "Try again", press: () => void desk.server.start() })} />
-      ) : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
+      ) : page ? (page.is === "automations" ? <Automations key="automations" desk={desk} place={place} name={page.name ?? null} />
+        : <Workflows key="workflows" desk={desk} place={place} of={page.name ? { name: page.name, cwd: page.cwd ?? null } : null} />)
+      : hall ? <Hall key={keyOf(hall)} hall={hall} desk={desk} place={place} />
       : view && (
         <>
           {/* It stays as it is behind the inspector, so that it is where it was after it. */}
@@ -381,7 +397,7 @@ function Header({ desk, place, hasSide, show, showPanel }: {
   desk: Desk; place: Place; hasSide: boolean; show: () => void; showPanel?: () => void;
 }) {
   const at = place.conversation;
-  const { hall } = place;
+  const { hall, page } = place;
   const [isNewOpen, setNew] = useState(false);
   return (
     <header
@@ -397,13 +413,13 @@ function Header({ desk, place, hasSide, show, showPanel }: {
         {isNewOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setNew(false)} />}
         <NewMenu place={place} isOpen={isNewOpen} close={() => setNew(false)} className="tl2" style={{ top: "calc(var(--strip) - 6px)", left: 82 }} />
       </span>
-      {(at || hall) && (
+      {(at || hall || page) && (
         <>
           <span className="glass cap hist">
             <button type="button" className="ib" aria-label="Back" title="Back  ⌘[" disabled={!place.canGoBack} onClick={() => place.move(-1)}><Icon of="BACK" /></button>
             <button type="button" className="ib" aria-label="Forward" title="Forward  ⌘]" disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
           </span>
-          {hall ? <HallTrail desk={desk} hall={hall} /> : at && <Trail desk={desk} at={at} place={place} />}
+          {page ? <PageTrail desk={desk} place={place} page={page} /> : hall ? <HallTrail desk={desk} hall={hall} /> : at && <Trail desk={desk} at={at} place={place} />}
         </>
       )}
       <span style={{ flex: 1 }} data-tauri-drag-region />
@@ -525,6 +541,27 @@ function HallTrail({ desk, hall }: { desk: Desk; hall: NonNullable<Place["hall"]
         </>
       )}
       <h1 className="cut" style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{root ? desk.space(root).name : all}</h1>
+    </nav>
+  );
+}
+
+function PageTrail({ desk, place, page }: { desk: Desk; place: Place; page: NonNullable<Place["page"]> }) {
+  useStore(desk.automations);
+  const isFlow = page.is === "workflows";
+  const section = isFlow ? "Workflows" : "Automations";
+  const { name } = page;
+  const it = !isFlow && name ? desk.automations.find(name) : null;
+  const title = !name ? section : isFlow ? flowTitle(name) : it ? titleOf(it) : spelled(name);
+  return (
+    <nav aria-label="Breadcrumb" data-tauri-drag-region style={{ marginLeft: 4, display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 14, lineHeight: "20px" }}>
+      {isFlow ? <FlowIcon /> : <Ui of="alarm-clock" color="var(--accent)" />}
+      {name && (
+        <>
+          <button type="button" className="crumb hide-s" title={`See every ${isFlow ? "workflow" : "automation"}`} onClick={() => place.toPage({ is: page.is })}>{section}</button>
+          <span className="hide-s" style={{ flex: "none", color: "var(--dim)" }}><Icon of="CHEV" /></span>
+        </>
+      )}
+      <h1 className="cut" title={title} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{title}</h1>
     </nav>
   );
 }

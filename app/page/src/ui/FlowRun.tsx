@@ -1,0 +1,205 @@
+import type * as Servo from "servo-protocol";
+import { useEffect, useMemo } from "react";
+import type { Conversation } from "../model/conversation";
+import { SIZES, kindName, runOf, signName } from "../model/flow-drawing";
+import { type FlowRun, type Top, canResume, isLive, limitOf, micros, signOf, stateOf, topsOf } from "../model/flow-run";
+import { flowTitle } from "../model/flows";
+import type { Place } from "../model/place";
+import { spelled } from "../model/seen";
+import { useStore } from "../model/store";
+import { clock, sentence, took } from "../model/words";
+import { ComingText } from "./Coming";
+import { Dot, FlowDiagram, KindIcon } from "./FlowDiagram";
+import { Icon } from "./icons";
+import { FlowIcon, Used, Wrong, once } from "./OwnPages";
+
+const costOf = (run: Servo.WorkflowRun) => (run.cost_micros == null ? "" : micros(run.cost_micros));
+
+/** What a run says in the conversation: a card where the newest one began, and else a line. */
+export function FlowNote({ at, block }: { at: Conversation; block: Servo.BlockCommon & Servo.NoteBlock }) {
+  const flow = useStore(at.flow);
+  const note = block.workflow!;
+  const isNewest = note.is_start && note.run != null && note.run === (flow.run?.number ?? at.newestRun);
+  if (isNewest) return <FlowCard at={at} name={note.name} />;
+  const text = spelled(block.text);
+  const name = spelled(note.name);
+  const [before, ...after] = text.split(name);
+  return (
+    <div className={`fl-line ${note.is_wrong ? "bad" : ""}`} data-b={block.order}>
+      <FlowIcon size={15} />
+      <span>{after.length ? <>{before}<b className="fl-n">{name}</b>{after.join(name)}</> : text}</span>
+    </div>
+  );
+}
+
+function FlowCard({ at, name }: { at: Conversation; name: string }) {
+  const { run } = useStore(at.flow);
+  useStore(at);
+  // One that is stored is only read when the owner wants to see it, since its session has to open for that.
+  const isOpen = at.handle !== null;
+  useEffect(() => (isOpen ? at.flow.view() : undefined), [at, isOpen]);
+  const tops = useMemo(() => topsOf(run?.steps ?? []), [run]);
+  return (
+    <button type="button" className="fl-card" aria-label={`Show the workflow ${flowTitle(name)}`} onClick={() => at.showPanel(true, "Workflow")}>
+      <span className="fl-ch">
+        <FlowIcon /><b className="fl-n">{flowTitle(name)}</b><span className="cut">{run ? stateOf(run) : "See what it did"}</span><span style={{ flex: 1 }} />
+        <span className="num">{run && costOf(run)}</span><Icon of="CHEV" />
+      </span>
+      {tops.length > 0 && <span className="fl-strip">{tops.map((it) => <Strip key={it.at} it={it} />)}</span>}
+    </button>
+  );
+}
+
+function Strip({ it: { step, sign, inside } }: { it: Top }) {
+  const { entries } = step;
+  const part = sign === "ok" || sign === "need" ? 1 : sign === "wait" || sign === "off" ? 0 : entries ? entries.ended / Math.max(1, entries.all) : 0.45;
+  return (
+    <span className={`${sign} ${entries || inside.length > 2 ? "many" : ""}`}>
+      <i><i style={{ width: `${part * 100}%` }} /></i>
+      <span className="cut">{spelled(step.name)}{entries && <em>{entries.ended} of {entries.all}</em>}</span>
+    </span>
+  );
+}
+
+/** What runs, in the room over the message field while the panel does not show it. */
+export function FlowButton({ at, place }: { at: Conversation; place: Place }) {
+  useStore(at);
+  const now = at.activity?.workflow;
+  const isShown = !!now && !(at.isPanelOpen && at.panelTab === "Workflow");
+  if (!isShown) return null;
+  return (
+    <button type="button" className="glass fl-pill in" title="Show the workflow" onClick={() => place.toTab("Workflow")}>
+      <FlowIcon size={14} /><b className="fl-n">{flowTitle(now.name)}</b><span>{now.at?.waits ? "Needs you" : now.at ? spelled(now.at.step) : "Getting ready"}</span>
+    </button>
+  );
+}
+
+/** The newest run in the side panel. In the whole window its steps are drawn, with the chosen one beside them. */
+export function FlowPanel({ at, isOpen, isWide, open }: { open: (agent: string) => void; at: Conversation; isOpen: boolean; isWide: boolean }) {
+  const flow = useStore(at.flow);
+  useEffect(() => (isOpen ? flow.view() : undefined), [flow, isOpen]);
+  const { run, problem, busy } = flow;
+  const parts = useMemo(() => (run ? runOf(run) : []), [run]);
+  if (!run) return <div className="fl-run">{problem ? <Wrong of={problem} /> : <ComingText label="Reading the workflow" />}</div>;
+  const most = run.limits.cost_micros;
+  const cost = costOf(run);
+  const { step } = flow;
+  return (
+    <div className={`fl-run ${isWide ? "wide" : ""}`}>
+      <header className="fl-h">
+        <b className="fl-n">{flowTitle(run.workflow)}</b><span className="cut">{stateOf(run)}</span><span style={{ flex: 1 }} />
+        {run.can_save && !isLive(run) && <button type="button" className="ch lt" disabled={busy !== null} title="Servo wrote this workflow for this session. Save it to use it again" onClick={once(() => void flow.save(false))}>Save</button>}
+        {canResume(run) && <button type="button" className="ch lt" disabled={busy !== null} onClick={once(() => void flow.resume())}>Go on</button>}
+        {(isLive(run) || canResume(run)) && <button type="button" className="ch lt" disabled={busy !== null} onClick={once(() => void flow.stop())}>Stop</button>}
+      </header>
+      <p className="fl-sum">
+        <span>{clock(run.lasted_ms / 1000)}</span>{cost && <span>{cost}{most != null && ` of ${limitOf(most)}`}</span>}
+        {most != null && <Used part={(run.cost_micros ?? 0) / Math.max(1, most)} label="Spent of its limit" />}
+      </p>
+      {run.reason && <p className="fl-sum">{spelled(sentence(run.reason))}</p>}
+      <Wrong of={problem} />
+      <div className="fl-body">
+        {isWide ? (
+          <>
+            <div className="fl-pane scroll"><FlowDiagram parts={parts} sizes={SIZES.run} chosen={step?.id ?? null} pick={(id) => flow.choose(id)} /></div>
+            {step && <Beside at={at} flow={flow} step={step} open={open} />}
+          </>
+        ) : <Tree at={at} flow={flow} run={run} open={open} />}
+      </div>
+    </div>
+  );
+}
+
+/** One row of the tree: a step, or an entry with the step of it that is at work. */
+interface Line { key: string; name: string; note: string; end: string; isInside: boolean; step: Servo.RunStep }
+
+function linesOf(run: Servo.WorkflowRun): Line[] {
+  const time = (it: Servo.RunStep) => it.started_at_ms == null ? "" : it.ended_at_ms != null ? shortly(it.ended_at_ms - it.started_at_ms) : clock((Date.now() - it.started_at_ms) / 1000);
+  const line = (step: Servo.RunStep, key: string, isInside: boolean, more: Partial<Line> = {}): Line => ({
+    key, step, isInside, name: step.many ? `${step.many} more` : step.name, note: step.says ?? (signOf(step) === "wait" ? step.kind === "ask" ? "Asks you before it goes on" : "" : step.needs_repair ? "Failed" : ""), end: time(step), ...more,
+  });
+  return topsOf(run.steps).flatMap(({ step, inside, sign, at }) => {
+    const { entries } = step;
+    const top = line(step, `${at}`, false, entries ? { end: `${entries.ended} of ${entries.all}`, note: step.says ?? "" } : {});
+    if (!entries) return [top, ...inside.map((it, n) => line(it, `${at} ${n}`, true, it.input ? { note: it.input } : {}))];
+    // One row for each entry, which shows the step that it is at.
+    const rows: { of: Servo.RunStep; steps: Servo.RunStep[] }[] = [];
+    for (const it of inside) if (it.depth === step.depth + 1) rows.push({ of: it, steps: [] });
+    else rows.at(-1)?.steps.push(it);
+    return [{ ...top, step: { ...step, state: sign === "bad" ? "failed" : step.state } }, ...rows.map(({ of, steps }, n) => {
+      const own = steps.filter((it) => it.id != null);
+      const now = own.find((it) => it.needs_repair) ?? own.findLast((it) => ["live", "need"].includes(signOf(it))) ?? own.find((it) => signOf(it) !== "ok") ?? own.at(-1) ?? of;
+      const isOver = of.state === "finished";
+      const sort = now.needs_repair || now.state === "failed" ? `${now.name} failed` : isOver || signOf(of) === "wait" ? "" : now === of ? "" : now.name;
+      return line(now === of ? of : { ...now, state: isOver ? "finished" : now.state }, `${at} ${n}`, true, { name: of.many ? `${of.many} more` : of.input ?? of.name, note: sort, end: time(of) });
+    })];
+  });
+}
+const shortly = (ms: number) => (ms < 60_000 ? took(ms).replace(/\.\d+s$/u, "s") : clock(ms / 1000));
+
+function Tree({ at, flow, run, open }: { open: (agent: string) => void; at: Conversation; flow: FlowRun; run: Servo.WorkflowRun }) {
+  const chosen = flow.step?.id ?? null;
+  return (
+    <div className="fl-tree scroll">
+      {linesOf(run).map(({ key, name, note, end, isInside, step }) => {
+        const id = step.id ?? null;
+        const isOn = id !== null && id === chosen;
+        return (
+          <div key={key} className={isInside ? "in1" : ""}>
+            <button type="button" className={`row fl-r ${isOn ? "on" : ""}`} aria-expanded={id === null ? undefined : isOn} disabled={id === null} onClick={() => id && flow.choose(id, true)}>
+              <Dot of={signOf(step)} /><b className="cut">{spelled(name)}</b><span className="cut">{spelled(sentence(note))}</span><span style={{ flex: 1 }} /><span className="num">{end}</span>
+            </button>
+            {isOn && <Look at={at} flow={flow} step={step} open={open} />}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** What the step does now or did, and what the owner can do about it. */
+function Look({ at, flow, step, open, isBeside = false }: { open: (agent: string) => void; at: Conversation; flow: FlowRun; step: Servo.RunStep; isBeside?: boolean }) {
+  const id = step.id!;
+  const known = flow.detail(id);
+  const { busy } = flow;
+  const isCode = step.kind === "command";
+  const tail = known?.tail?.trimEnd();
+  const text = [isCode && known?.line ? `$ ${known.line}` : "", tail ?? "", !isBeside && !isCode && signOf(step) === "ok" && !tail ? known?.gave ?? "" : ""].filter(Boolean).join("\n");
+  const waits = step.kind === "ask" && signOf(step) === "need" ? "Its question is above the message field. Your answer decides how it goes on." : signOf(step) === "wait" ? "Waits for the step before it." : null;
+  const agent = step.agent ? at.agents.find((it) => it.id === step.agent) : null;
+  return (
+    <div className="fl-look">
+      {!known && !waits ? <ComingText label="Reading the step" lines={2} /> : (
+        <div className={`paper ${isCode ? "code" : ""}`}>
+          {text ? spelled(text) : <span className="dim">{waits ?? (known?.why ? "It said nothing before it failed." : signOf(step) === "live" ? "Nothing to see yet." : "It said nothing.")}</span>}
+        </div>
+      )}
+      {known?.why && <Wrong of={spelled(sentence(known.why))} />}
+      {known?.branch && isBeside && <span className="sm2">Its commits are on {spelled(known.branch)}</span>}
+      {(step.needs_repair || agent) && (
+        <div className="askb">
+          {step.needs_repair && (
+            <>
+              <button type="button" className="ch sml" disabled={busy !== null} onClick={once(() => void flow.repair(id, false))}>Run it again</button>
+              <button type="button" className="ch sml" disabled={busy !== null} onClick={once(() => void flow.repair(id, true))}>Skip it</button>
+            </>
+          )}
+          {agent && <button type="button" className="ch sml" onClick={() => open(agent.id)}>Open the agent</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Beside({ at, flow, step, open }: { open: (agent: string) => void; at: Conversation; flow: FlowRun; step: Servo.RunStep }) {
+  const known = step.id ? flow.detail(step.id) : null;
+  return (
+    <aside className="fl-side scroll" aria-label="The step">
+      <h3><span className="fl-k"><KindIcon of={step.kind} size={16} /></span><span className="cut">{spelled(step.name)}{step.input ? `: ${spelled(step.input)}` : ""}</span></h3>
+      <p className="fl-sum"><span>{kindName(step.kind)}, {signName(step).toLowerCase()}</span></p>
+      <Look at={at} flow={flow} step={step} open={open} isBeside />
+      {known?.task && <><h4>What it was told</h4><p className="fl-task">{spelled(known.task)}</p></>}
+      {known?.gave && <><h4>What it gave</h4><p className="fl-task">{spelled(known.gave)}</p></>}
+    </aside>
+  );
+}

@@ -21,8 +21,9 @@ use crate::store::{Told, now_ms};
 mod chart;
 mod files;
 mod up;
+
 pub(crate) use chart::plan;
-pub(crate) use up::{attend, visualize};
+pub(crate) use up::{attend, last_lines, visualize};
 
 /// The most past runs on the page. `/workflows list` has them all.
 const PAST_MAX: usize = 20;
@@ -136,7 +137,7 @@ fn capitalized(text: &str) -> String {
 }
 
 /// The last lines of `text` that say something.
-fn end_of(text: &str) -> String {
+pub(crate) fn end_of(text: &str) -> String {
     let lines: Vec<&str> = text
         .lines()
         .filter(|line| !line.trim().is_empty())

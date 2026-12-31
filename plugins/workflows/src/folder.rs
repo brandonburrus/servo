@@ -241,7 +241,7 @@ impl Shelves {
         })
     }
 
-    fn on(&self, scope: Scope, name: &str) -> Option<Found> {
+    pub(crate) fn on(&self, scope: Scope, name: &str) -> Option<Found> {
         Found::at(self.at(scope, name)?, name, scope, self)
     }
 

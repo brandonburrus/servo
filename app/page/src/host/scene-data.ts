@@ -18,6 +18,8 @@ export interface Scene {
   /** A session that this one was handed off to, and what was typed for it. */
   handed?: Servo.SessionRow;
   handedFor?: string;
+  /** Its row, when only this scene has the session. */
+  own?: Servo.SessionRow;
   /** It has agents and background jobs. */
   hasOthers?: boolean;
   cost?: number;
@@ -40,7 +42,7 @@ export const SPACES: Servo.Workspace[] = [
 ];
 export const ROOTS = SPACES.map((it) => it.root);
 
-const row = (
+export const row = (
   id: string, space: string, title: string, minutes: number, branch: string | null = null,
   running: Partial<Servo.Now> | null = null,
 ): Servo.SessionRow => ({
@@ -65,7 +67,7 @@ export const ROWS: Servo.SessionRow[] = [
 
 let last = 0;
 type Said<Kind extends Servo.Block["kind"]> = Omit<Extract<Servo.Block, { kind: Kind }>, keyof Servo.BlockCommon | "kind">;
-const block = <Kind extends Servo.Block["kind"]>(
+export const block = <Kind extends Servo.Block["kind"]>(
   kind: Kind, it: Said<Kind>, common: Partial<Servo.BlockCommon> = {},
 ): Servo.Block => {
   last += 1;

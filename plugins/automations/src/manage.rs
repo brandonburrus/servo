@@ -71,6 +71,23 @@ impl Proposal {
         &self.name
     }
 
+    /// Its file, whole.
+    pub(crate) fn written(&self) -> &str {
+        &self.text
+    }
+
+    /// What a yes to it approves.
+    pub(crate) fn approved(&self) -> Approved {
+        let workflow = self.outlook.workflow.as_ref();
+        Approved {
+            text: self.text.clone(),
+            agent_sha256: self.outlook.agent_sha256.clone(),
+            workflow_sha256: workflow.map(|workflow| workflow.sha256.clone()),
+            scripts: self.scripts.clone(),
+            gh: self.gh.clone(),
+        }
+    }
+
     /// Everything that the owner has to have seen.
     #[must_use]
     pub fn page(&self) -> &QuestionPage {
@@ -238,7 +255,7 @@ impl Automations {
     }
 
     /// What is kept, or nothing when it cannot be read. Every automation is off then.
-    fn state(&self) -> Result<State, String> {
+    pub(crate) fn state(&self) -> Result<State, String> {
         match self.store().read() {
             Ok(state) => Ok(state),
             Err(StateError::Unreadable(_)) => Ok(State::default()),
@@ -489,17 +506,7 @@ impl Automations {
     ) -> Result<String, String> {
         self.put(proposal)?;
         let name = &proposal.name;
-        let approved = Approved {
-            text: proposal.text.clone(),
-            agent_sha256: proposal.outlook.agent_sha256.clone(),
-            workflow_sha256: proposal
-                .outlook
-                .workflow
-                .as_ref()
-                .map(|workflow| workflow.sha256.clone()),
-            scripts: proposal.scripts.clone(),
-            gh: proposal.gh.clone(),
-        };
+        let approved = proposal.approved();
         self.desk.turn_on(name, approved, now).await.map_err(said)?;
         // After it is on, because a service that finds none that is on goes away.
         let installed = {

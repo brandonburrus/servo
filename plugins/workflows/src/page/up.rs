@@ -182,7 +182,7 @@ async fn look(
 }
 
 /// What an agent did last, a line for each command and the lines that it said.
-async fn last_lines(agent: &dyn ChildHandle) -> String {
+pub(crate) async fn last_lines(agent: &dyn ChildHandle) -> String {
     let Ok(page) = agent.history(u64::MAX, EVENTS).await else {
         return String::new();
     };

@@ -371,8 +371,8 @@ servo automation rm <name> [--yes]
 servo automation serve                       the service itself, where none can be installed
 ```
 
-- **`/automation`** opens a page with the same, and the [Mac app](mac-app.md) lists them beside the
-  sessions. `servo rpc` offers them as `automations.*`.
+- **`/automation`** opens a page with the same, and the [Mac app](mac-app.md#automations) has a page of them.
+  `servo rpc` offers them as [`automations.*`](rpc.md#about-automations-and-workflows).
 - **For the model** there is `automation propose`, `enable`, `ls`, and `show`. Everything else is refused for
   it. `show` prints the task and the script. A sandboxed command can read the files as well, and can write none of them. `state.json`, `log/`, and `checks/` stay closed: they hold the answers of runs and the notes of scripts.
 - **What could not be done** is said in a box that stays until the owner closes it, in `/automation`.
