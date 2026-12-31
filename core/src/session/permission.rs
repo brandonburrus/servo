@@ -240,13 +240,18 @@ impl Gate {
             return Some(refused);
         }
         let line = line.to_owned();
+        let whole = Some(line.clone());
         let may_model_only = around
             .hosted
             .iter()
             .any(|(name, command)| command.has_model_only() && could_name(&line, name));
-        self.examined(around, cancel, may_model_only, move |policy, around| {
-            examine(&line, policy, around)
-        })
+        self.examined(
+            around,
+            cancel,
+            may_model_only,
+            whole,
+            move |policy, around| examine(&line, policy, around),
+        )
         .await
         .map(|mut examined| {
             if self.only.is_some() {
@@ -268,7 +273,7 @@ impl Gate {
         cancel: &CancellationToken,
     ) -> Option<Examined> {
         let argv = argv.to_vec();
-        self.examined(around, cancel, false, move |policy, around| {
+        self.examined(around, cancel, false, None, move |policy, around| {
             examine_command(&argv, policy, around)
         })
         .await
@@ -279,6 +284,7 @@ impl Gate {
         around: Surroundings,
         cancel: &CancellationToken,
         may_model_only: bool,
+        line: Option<String>,
         look: impl FnOnce(&Policy, &Surroundings) -> Examined + Send + 'static,
     ) -> Option<Examined> {
         let policy = self.permissions.policy();
@@ -295,6 +301,7 @@ impl Gate {
                 ..Examined::clear()
             },
         };
+        show_previews(&mut examined, line.as_deref(), &hosted).await;
         if settle_hosted(&mut examined, &hosted, self.read_only, cancel).await {
             examined.allow(read_only);
         }
@@ -778,6 +785,8 @@ pub(crate) struct Checkpoint {
     pub(crate) clocks: Arc<CallClocks>,
     /// Whether a run is at work that gets no network.
     pub(crate) offline: Arc<AtomicBool>,
+    /// What the session's programs run in, for the one that reads a file for a command.
+    pub(crate) confinement: crate::dispatch::Confinement,
 }
 
 impl Checkpoint {
@@ -1120,6 +1129,51 @@ pub(crate) async fn settle_hosted(
         !harmless.contains(&(index - 1))
     });
     !harmless.is_empty()
+}
+
+/// Have the owner read what a command says of itself in place of its line, where only the mode
+/// has them asked and the command [wants that](servo_agent_sdk::Command::shows_preview).
+///
+/// The preview takes the place of `line`, so there can be nothing else on that: whatever it
+/// has beside this command would run on an answer about the command alone. `line` is `None`
+/// for a command that is checked by itself.
+async fn show_previews(
+    examined: &mut Examined,
+    line: Option<&str>,
+    hosted: &std::collections::BTreeMap<String, Arc<dyn servo_agent_sdk::Command>>,
+) {
+    let ([unsettled], [item], [_], None) = (
+        examined.unsettled.as_slice(),
+        examined.items.as_mut_slice(),
+        examined.commands.as_slice(),
+        &examined.unreadable,
+    ) else {
+        return;
+    };
+    let shown = hosted.get(&unsettled.name);
+    let Some(command) = shown.filter(|command| command.shows_preview()) else {
+        return;
+    };
+    let is_whole = line.is_none_or(|line| {
+        let span = item.start.zip(item.end);
+        span.and_then(|(start, end)| line.get(start..end))
+            .is_some_and(|written| {
+                written == line.trim() && written.starts_with(unsettled.name.as_str())
+            })
+    });
+    let is_manual = matches!(
+        item.cause,
+        PermissionCause::Mode {
+            mode: PermissionMode::Manual,
+            ..
+        }
+    );
+    if is_whole
+        && is_manual
+        && let Ok(Some(preview)) = command.preview(&unsettled.argv, &[]).await
+    {
+        item.cause = PermissionCause::start(preview.question, preview.about);
+    }
 }
 
 /// The root of the checkout that holds `dir`, or `workspace` outside one.

@@ -11,7 +11,7 @@ const row = (line: string | null = null, title: string | null = "Page load times
 const waits = { at: "1", kind: "needs_you", line: "Needs you: permission" } as const;
 const ask = (it: Partial<Ask>): Ask =>
   ({ order: 4, title: "Build the site", reasons: [], choices: [], ...it }) as Ask;
-const question = (it: object) => ({ id: "q", choices: [], notes: [], takesWords: true, takesSeveral: false, ...it }) as never;
+const question = (it: object) => ({ id: "q", choices: [], notes: [], takesWords: true, takesSeveral: false, previews: [], ...it }) as never;
 const names = (it: { acts: { name: string }[] }) => it.acts.map((one) => one.name);
 
 describe("what a notice says", () => {
@@ -29,6 +29,11 @@ describe("what a notice says", () => {
     const said = saidOf(row(), waits, { ...build, isRerun: true }, true);
     expect(said.body).toBe("Wants to run a command outside the sandbox. Open it to see all of it.");
     expect(names(said)).toEqual(["No", "Open"]);
+  });
+
+  test("what a page shows is answered where all of it can be read", () => {
+    const save = ask({ title: "Save this automation?", sheet: { title: "", path: [], sections: [] }, question: question({ choices: ["Save and turn on", "Save", "No"], takesWords: false }) });
+    expect(names(saidOf(row(), waits, save, true))).toEqual(["Open"]);
   });
 
   test("a question has its choices, and room for other words", () => {

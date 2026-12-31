@@ -14,7 +14,7 @@ import { KeyAndModel, ProviderForm, Providers, Wrong, leadOf } from "./ProviderF
 import { Lights } from "./Sidebar";
 
 /** The first start, in place of the whole window. */
-export function StartPage({ start, server, isShellSilent }: { start: Start; server: Server; isShellSilent: boolean }) {
+export function StartPage({ start, server, isShellSilent, newProject }: { start: Start; server: Server; isShellSilent: boolean; newProject: () => void }) {
   useStore(start);
   useStore(start.setup);
   useStore(start.github);
@@ -46,7 +46,7 @@ export function StartPage({ start, server, isShellSilent }: { start: Start; serv
         {start.from && <><span style={{ flex: 1 }} data-tauri-drag-region /><button type="button" className="ch sml" onClick={() => start.close()}>Cancel</button></>}
       </nav>
       <div style={{ width: 560, maxWidth: "calc(100% - 48px)", margin: "auto", padding: "4px 0 30px", boxSizing: "border-box" }}>
-        {step === "Folder" ? <Folder start={start} />
+        {step === "Folder" ? <Folder start={start} newProject={newProject} />
         : step === "Trust" ? <Trust start={start} />
         : step === "Provider" ? (
           <>
@@ -79,14 +79,24 @@ export function StartPage({ start, server, isShellSilent }: { start: Start; serv
 
 const Title = ({ text }: { text: string }) => <h1 className="big1" tabIndex={-1} style={{ outline: "none" }}>{text}</h1>;
 
-const Folder = ({ start }: { start: Start }) => (
+const Folder = ({ start, newProject }: { start: Start; newProject: () => void }) => (
   <>
     <Title text="Where is your code?" />
     <p className="lead">Choose a folder, and Servo works in it. You can add others at any time.</p>
-    <div style={{ marginTop: 26 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 26 }}>
       <button type="button" className="pick1" disabled={start.isBusy} onClick={() => void start.choose()}>
         <Ui of="folder-open" size={18} stroke={1.4} />
         <span className="p1" style={{ flex: 1 }}>{start.isBusy ? <Awaited>Looking into the folder</Awaited> : "Choose a folder…"}</span>
+        <Icon of="CHEV" />
+      </button>
+      <button type="button" className="pick1" disabled={start.isBusy} onClick={newProject}>
+        <Ui of="folder-plus" size={18} stroke={1.4} />
+        <span className="p1" style={{ flex: 1 }}>New project…</span>
+        <Icon of="CHEV" />
+      </button>
+      <button type="button" className="pick1" disabled={start.isBusy} onClick={() => void start.chat()}>
+        <Ui of="message-circle" size={18} stroke={1.4} />
+        <span className="p1" style={{ flex: 1 }}>Just chat<span style={{ fontWeight: 400, color: "var(--dim)" }}> without a folder</span></span>
         <Icon of="CHEV" />
       </button>
     </div>

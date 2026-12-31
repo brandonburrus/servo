@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 # E8 — Web Interface: open
 
-**Index**: [Roadmap](../../ROADMAP.md)
+**Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e08-web.md](../delivered/e08-web.md)
 
 - [ ] **F71 — Browser surface** (M16) (P3) (after `F157`, `F36`) ([ADR-0084](../../adr/0084-the-web-interface-signs-in-with-a-key.md), [spec](../../tech/web.md))
   - [x] **S735** — Draw the screens that the Mac app's page does not have, such as signing in, and have the owner approve them before they are built.
@@ -21,11 +21,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S736** — Lay out everything for a phone, and open from its home screen.
   - [ ] **S195** — Go on after a lost connection of any length without losing a message or sending one twice, and count a hidden or lost page as nobody there.
   - [ ] **S737** — Notify a browser through its push service when it asked for that, with the title and a fixed line only.
-- [ ] **F163 — Web changes and agents** (M16) (P3) (after `F71`, `F125`, `F100`) ([spec](../../tech/web.md#the-release-after-the-first))
-  - [ ] **S324** — Show changes as the Mac app does (`S323`), read-only, with comments on lines.
-  - [ ] **S738** — Show agents, background jobs, and automations.
-- [ ] **F162 — Passkey sign-in** (M16) (P3) (after `F71`) ([spec](../../tech/web.md#passkeys-later))
-  - [ ] **S739** — Design and add a passkey that is asked for when the page is opened after a pause.
-  - [ ] **S740** — Make it the default, and move browsers that already have a key.
 - [ ] **F221 — Phone companion app** (M21) (P5) (after `F71`)
   - [ ] **S1051** — Design an app that follows sessions running on the owner's computer, answers their questions, and sends them messages: how a phone is paired, how it reaches the computer, what a notification may say, and which phones. Nothing runs on the phone itself.

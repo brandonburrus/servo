@@ -112,8 +112,9 @@ pub use plugin_host::{
 pub use program::{AgentProgram, ProgramInfo, ProgramVersion};
 pub use prompt::PromptEnv;
 pub use question::{
-    Asked, QuestionId, QuestionLine, QuestionLook, QuestionOutcome, QuestionPage, QuestionRecord,
-    QuestionReply, QuestionRequest, QuestionSection, SecretAnswer,
+    Asked, LateAnswer, MOST_STEPS, PREVIEW_BYTES, PREVIEW_LINES, QuestionId, QuestionLine,
+    QuestionLook, QuestionOutcome, QuestionPage, QuestionRecord, QuestionReply, QuestionRequest,
+    QuestionSection, QuestionStep, SecretAnswer, is_late_answer, preview_of,
 };
 pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
 pub use run::{AutomationRun, OnAsk, OutsideText, RunTells, RunTerms};

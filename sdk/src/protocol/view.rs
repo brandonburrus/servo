@@ -15,8 +15,8 @@ use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
     CallId, CommandFacts, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId, GrantRequest,
     HookPoint, MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionLook,
-    QuestionOutcome, QuestionPage, QueueId, QueuedInput, SessionId, StoppedBy, TurnId, TurnReason,
-    UnsentInput,
+    QuestionOutcome, QuestionPage, QuestionStep, QueueId, QueuedInput, SessionId, StoppedBy,
+    TurnId, TurnReason, UnsentInput,
 };
 use crate::protocol::{MemoryCounts, MemoryTouch};
 use crate::warning::Warning;
@@ -282,6 +282,8 @@ pub enum BlockKind {
     /// What a hook had the model read.
     Hook(HookBlock),
     Question(QuestionBlock),
+    /// What the owner answered to a question that waited while the model worked.
+    Answer(AnswerBlock),
     Permission(PermissionBlock),
     /// A question about a command that the sandbox stopped.
     Sandbox(SandboxBlock),
@@ -601,7 +603,37 @@ impl HookBlock {
     }
 }
 
-/// What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.
+/// The answer of a [`BlockKind::Answer`], where the model reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AnswerBlock {
+    pub msg_id: MsgId,
+    pub question_id: QuestionId,
+    /// What the question is called: its title, or how it begins.
+    pub name: String,
+    pub answer: String,
+}
+
+impl AnswerBlock {
+    #[must_use]
+    pub fn new(
+        msg_id: MsgId,
+        question_id: QuestionId,
+        name: impl Into<String>,
+        answer: impl Into<String>,
+    ) -> Self {
+        Self {
+            msg_id,
+            question_id,
+            name: name.into(),
+            answer: answer.into(),
+        }
+    }
+}
+
+/// What a [`BlockKind::Question`] asks the owner. The log has what they answered only for one
+/// that waited while the model worked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -626,6 +658,12 @@ pub struct QuestionBlock {
     /// nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<QuestionPage>,
+    /// The questions that are asked together, when it is several.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<QuestionStep>,
+    /// Whether the model works on while it waits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub later: bool,
     /// The agent that asks, when it is not the session itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AskingAgent>,
@@ -649,6 +687,8 @@ impl QuestionBlock {
             own_words: false,
             look: QuestionLook::default(),
             page: None,
+            steps: Vec::new(),
+            later: false,
             agent: None,
             outcome: None,
         }
@@ -776,6 +816,9 @@ pub struct NoteBlock {
     /// The models that the line names, as `provider/model`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+    /// The run of a workflow that the line is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<WorkflowNote>,
 }
 
 impl NoteBlock {
@@ -784,6 +827,43 @@ impl NoteBlock {
         Self {
             about,
             models: Vec::new(),
+            workflow: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_workflow(mut self, workflow: WorkflowNote) -> Self {
+        self.workflow = Some(workflow);
+        self
+    }
+}
+
+/// What a line of a [`NoteBlock`] about a workflow says, besides its text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WorkflowNote {
+    /// Its name as the text has it, such as `Review Change`.
+    pub name: String,
+    /// The number of the run in its session. Absent before it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<u32>,
+    /// Whether the run began here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_start: bool,
+    /// Whether something went wrong.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_wrong: bool,
+}
+
+impl WorkflowNote {
+    #[must_use]
+    pub fn new(name: impl Into<String>, run: Option<u32>) -> Self {
+        Self {
+            name: name.into(),
+            run,
+            is_start: false,
+            is_wrong: false,
         }
     }
 }
@@ -902,6 +982,10 @@ pub struct BlockPage {
     /// Whether there are blocks after these.
     #[serde(default)]
     pub newer: bool,
+    /// Blocks before these that still wait for the owner, oldest first. Only the newest page
+    /// has them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Block>,
 }
 
 impl BlockPage {
@@ -911,7 +995,14 @@ impl BlockPage {
             blocks,
             older,
             newer,
+            waiting: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn with_waiting(mut self, waiting: Vec<Block>) -> Self {
+        self.waiting = waiting;
+        self
     }
 }
 

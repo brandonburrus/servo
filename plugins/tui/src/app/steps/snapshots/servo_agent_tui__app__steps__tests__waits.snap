@@ -1,0 +1,19 @@
+---
+source: plugins/tui/src/app/steps/tests.rs
+expression: "box_of(&drawn(&mut app, 70, 16))"
+---
+
+
+
+
+
+
+
+
+
+  Naming waits for your answer  Ctrl+Y Answer
+ ╭──────────────────────────────────────────────────────────────────╮
+ │ then add a test                                                → │
+ ╰──────────────────────────────────────────────────────────────────╯
+
+ a/model                           Shift+Enter Newline  Ctrl+O Browse

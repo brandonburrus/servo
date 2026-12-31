@@ -27,17 +27,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_BACKTRACE: "1"
 
-# Cache policy, in one place:
-#
-# - Every compiling job restores and saves its own cache. The cache key includes
-#   the job name and its part, so `Lint`, `Test`, and the end-to-end builds never
-#   restore each other's target directory: the job that needs the artifacts is the job
-#   that fills them. One shared key would save a few megabytes and cost
-#   correctness, since three jobs would then race to save one entry of artifacts
-#   built for different flags.
-# - Only `main` saves. A PR restores `main`'s cache and stops there, so a branch
-#   cannot publish a cache that later warms an unrelated PR.
-# - Jobs that do not compile take no target cache at all (see each job below).
+# The caches: what is saved, when, and under which key is in `.github/actions/rust/action.yml`.
 
 # What a pull request runs, in one place:
 #
@@ -119,17 +109,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install Task
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
-      - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+      - name: Install Rust and its cache
+        uses: ./.github/actions/rust
         with:
-          build-warnings: ""
-          cache-on-failure: false
-          cache-key: ${{ matrix.part }}
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          name: lint-${{ matrix.part }}
       - name: Install uv
         if: matrix.part == 'invariants'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -189,6 +177,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install Task
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
@@ -197,13 +186,11 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
-      - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+      - name: Install Rust and its cache
+        uses: ./.github/actions/rust
         with:
-          build-warnings: ""
-          cache-on-failure: false
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-workspaces: app/shell
+          name: mac-app
+          workspace: app/shell
       - name: Check the shell and run its tests
         run: task mac:shell
 
@@ -346,7 +333,7 @@ jobs:
 
   # The advisories, licenses, and sources audit reads the lockfile and the
   # manifests; the plugin dependency rule reads the manifests. Neither compiles a
-  # workspace target, so the registry is the only cache worth restoring.
+  # workspace target.
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest
@@ -363,12 +350,8 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
-          cache-targets: false
-          # cargo-deny comes from install-action below, so there is no binary
-          # worth restoring into ~/.cargo/bin.
-          cache-bin: false
-          cache-on-failure: false
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Reads manifests and compiles nothing, and is as quick without one.
+          cache: false
       - name: Install cargo-deny and cargo-machete
         uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
@@ -403,17 +386,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install Task
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
-      - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+      - name: Install Rust and its cache
+        uses: ./.github/actions/rust
         with:
-          build-warnings: ""
-          cache-on-failure: false
-          cache-key: ${{ matrix.group.name }}
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          name: test-${{ matrix.group.name }}
       - name: Install cargo-nextest and cargo-llvm-cov
         uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
@@ -474,9 +455,8 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
         with:
           build-warnings: ""
-          cache-on-failure: false
-          cache-key: ${{ matrix.os }}
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Builds so little that a cache saved seconds, and three took 0.6 GB.
+          cache: false
       - name: Install cargo-nextest
         uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
@@ -543,6 +523,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install Task
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
@@ -551,12 +532,10 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
-      - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+      - name: Install Rust and its cache
+        uses: ./.github/actions/rust
         with:
-          build-warnings: ""
-          cache-on-failure: false
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          name: servo
       # `servo web` has the page in it, when the page is built first.
       - name: Build
         run: task mac:page test:e2e:servo
@@ -582,16 +561,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install Task
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
-      - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+      - name: Install Rust and its cache
+        uses: ./.github/actions/rust
         with:
-          build-warnings: ""
-          cache-on-failure: false
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          name: e2e
       - name: Install cargo-nextest
         uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
@@ -683,20 +661,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install Task
         uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
         with:
           version: 3.53.1
-      - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+      - name: Install Rust and its cache
+        uses: ./.github/actions/rust
         with:
-          build-warnings: ""
+          name: macos-${{ matrix.part }}
           # A build without a cache is the slowest, so one that runs out of time still saves
           # what it compiled. Otherwise every later run starts from nothing as well.
           cache-on-failure: true
-          # Each part builds its own set of crates.
-          cache-key: ${{ matrix.part }}
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
@@ -718,6 +694,27 @@ jobs:
           WANTED: ${{ needs.plan.outputs.macos != '[]' }}
           RESULT: ${{ needs.macos.result }}
         run: test "$PLAN" = success && { test "$WANTED" = false || test "$RESULT" = success; }
+
+  # GitHub drops caches over 10 GB by when they were last used, so the ones that a newer one
+  # replaced go first. It waits for the Linux jobs alone: those of the Macs save last, and what
+  # they replaced goes with the next run. Not a required check.
+  old-caches:
+    name: Old caches
+    needs: [lint-part, test, servo-build, e2e-build]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Delete what was replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prune-caches.py
 
   # Builds and verifies the public docs site. It is fast and needs no Rust
   # toolchain, so it runs beside the code gates rather than behind them. PRs

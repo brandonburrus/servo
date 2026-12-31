@@ -15,6 +15,7 @@ use crate::host::tests::{STORED, at_home, files, hold, posing, program};
 use crate::tests::store_session;
 
 mod agents;
+mod automations;
 mod branching;
 mod browsing;
 mod inspecting;

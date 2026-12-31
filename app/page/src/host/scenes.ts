@@ -6,6 +6,7 @@ import type { Host, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import type { Asked as Said, KeyRefusal, Known, PanelHost, Shows, Told } from "../model/quick";
 import { agents } from "./scene-agents";
+import { automate } from "./scene-automate";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
 import { inspected } from "./scene-inspect";
@@ -83,6 +84,8 @@ export class SceneHost implements Host {
     if (other) return other;
     const steps = inspected(method, params as Parameters<typeof inspected>[1]);
     if (steps) return steps;
+    const automated = this.automated.answer(method, params as Record<string, unknown>);
+    if (automated) return automated;
     const managed = manage(method, params as Record<string, unknown>);
     if (managed) return managed;
     const pulled = this.pulls(method, params as { root?: string; number?: number });
@@ -92,7 +95,7 @@ export class SceneHost implements Host {
       case "config.app": return SETTINGS[method];
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
-      case "sessions.list": return { more: false, sessions: scene.handed ? [...ROWS, scene.handed] : ROWS } satisfies Servo.SessionList;
+      case "sessions.list": return { more: false, sessions: [...ROWS, ...[scene.handed, scene.own].filter((it) => !!it)] } satisfies Servo.SessionList;
       case "sessions.read":
         if (scene.handedFor && params.id === scene.handed?.id) return { blocks: [user("Finish the refund flow.", { handed_off: scene.handedFor })] } satisfies Servo.BlockPage;
         return { blocks: this.blocks } satisfies Servo.BlockPage;
@@ -105,8 +108,8 @@ export class SceneHost implements Host {
       case "models.list": if (scene.hasNoModel) return { conversation_tokens: 0, current: "", providers: [] } satisfies Servo.ModelOffers;
       // falls through
       case "session.session.models": return MODELS;
-      case "folders.open": return { root: TRUST.root } satisfies Servo.FolderRoot;
-      case "folders.trust": return (params.answer ? {} : { needs: TRUST }) satisfies Servo.FolderTrust;
+      case "folders.open": return { root: (params as { path?: string }).path ?? TRUST.root } satisfies Servo.FolderRoot;
+      case "folders.trust": return (params.answer || (params as { path?: string }).path !== TRUST.root ? {} : { needs: TRUST }) satisfies Servo.FolderTrust;
       case "providers.presets": return CHOICES;
       case "providers.list": return scene.isFirst || scene.hasNoModel ? { needs_setup: true, providers: [] } : CONFIGURED;
       case "providers.check":
@@ -159,6 +162,7 @@ export class SceneHost implements Host {
     this.asked -= 1;
     this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
   };
+  private automated = automate(this.at);
   private pulls = pulls(this.at, (method, params) => this.say({ method, params }));
   private changes = changes(this.ask);
   private others = agents((method, params) => this.tell(method, params));

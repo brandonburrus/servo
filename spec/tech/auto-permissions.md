@@ -172,7 +172,8 @@ read-only list:
   word or option leaves open what the line runs, and to write that part out. The next one before the owner's next message is asked about.
 - **MCP tools and Servo commands that act** are reviewed with their arguments. `agent start`
   and `agent send` are not: they change nothing themselves, and every command the agent runs is
-  checked. They are for an agent that is [another program](program-agents.md), whose commands are not.
+  checked. They are for an agent that is [another program](program-agents.md), whose commands are not. On a line that
+  sets a variable they are reviewed too, because `agent` could then be another program.
 - **A Servo command that a script calls** is reviewed when it is invoked, as rules are.
 - `!` commands are the owner's and are never reviewed.
 
@@ -242,15 +243,15 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
   as `/name` and its arguments.
 - **Answers to `ask-user` are included**, with the question labelled as written by a model. They
   show what the owner wants. They approve nothing by themselves
-  ([ADR-0035](../adr/0035-owner-questions.md)). The log does not hold them, so a resumed session
-  reviews without the ones from before.
+  ([ADR-0035](../adr/0035-owner-questions.md)). The log holds only those to [questions that
+  waited](questions.md#asking-and-working-on), so a resumed session reviews without the others from before.
 - **Text from outside is not shown**, such as what [`--from`](detached-sessions.md#sending-from-a-script) marks. The reviewer is told as a fact
   that such text started the turn, and in an [automation](automations.md#permissions-of-a-run) gets only the approved task and what the owner said during that run.
 - **An agent's task is labelled as written by a model.** Only the owner's words can show that the
   owner asked for something, however deep the agent is.
 - **`scripts`** adds a file that `python`, `node`, `bash`, or a similar command is given by
-  name, or that is run by its path, when it is text of at most 32 KiB inside the project. The
-  text in a file can try to talk the reviewer into a yes, and `/permissions` says so while
+  name, or that is run by its path, when it is text of at most 32 KiB inside the project and
+  commands may read it. The text in a file can try to talk the reviewer into a yes, and `/permissions` says so while
   this is on.
 - **Everything is redacted** as a model request is. When redaction would take out more than one
   word of the line or of a script, such as a block over several lines, the reviewer is not asked

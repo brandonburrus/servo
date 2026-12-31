@@ -17,9 +17,9 @@ pub(super) struct Table {
     pub(super) slots_only: bool,
     pub(super) page: Option<Rgb>,
     /// Prose, Dim, Faint, Accent, User, Queued, Steer, Alert, Warn, Heading, Key,
-    /// Paste, Agent, ClaudeCode, Codex, Workflow, GithubOpen, GithubMerged, GithubClosed, Shell, Band, Selected,
+    /// Paste, Agent, ClaudeCode, Codex, Workflow, Session, GithubOpen, GithubMerged, GithubClosed, Shell, Band, Selected,
     /// in that order.
-    pub(super) roles: [Rgb; 22],
+    pub(super) roles: [Rgb; 23],
     /// Keyword, String, Function, Variable, Comment, Delimiter, Type, Constant,
     /// Regex, Special, PreProc, Error, Title, Normal, in that order.
     pub(super) code: [Rgb; 14],
@@ -52,6 +52,7 @@ pub(super) const DARK: Table = Table {
         rgb(0xd9_77_57), // claude code
         rgb(0x7a_9d_ff), // codex
         rgb(0x5d_5b_ff), // workflow
+        rgb(0xf0_8b_b8), // session
         rgb(0x3f_b9_50), // github open
         rgb(0xa3_71_f7), // github merged
         rgb(0xf8_51_49), // github closed
@@ -110,6 +111,7 @@ pub(super) const LIGHT: Table = Table {
         rgb(0xb0_4a_28), // claude code
         rgb(0x39_41_ff), // codex
         rgb(0x1f_1a_a8), // workflow
+        rgb(0xa8_32_6f), // session
         rgb(0x1a_7f_37), // github open
         rgb(0x82_50_df), // github merged
         rgb(0xcf_22_2e), // github closed
@@ -159,6 +161,7 @@ pub(super) const DARK_HIGH_CONTRAST: Table = Table {
         rgb(0xff_b5_9a), // claude code
         rgb(0xb3_c7_ff), // codex
         rgb(0xb3_b3_ff), // workflow
+        rgb(0xff_ad_d2), // session
         rgb(0x2b_d8_53), // github open
         rgb(0xd3_ab_ff), // github merged
         rgb(0xff_a1_9f), // github closed
@@ -208,6 +211,7 @@ pub(super) const LIGHT_HIGH_CONTRAST: Table = Table {
         rgb(0x70_28_10), // claude code
         rgb(0x1f_24_b8), // codex
         rgb(0x15_10_8a), // workflow
+        rgb(0x7a_10_48), // session
         rgb(0x02_4c_1a), // github open
         rgb(0x51_25_98), // github merged
         rgb(0x86_06_1d), // github closed

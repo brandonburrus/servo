@@ -805,6 +805,7 @@ fn a_truncated_tail_is_recorded_in_the_session_directory() {
                 model: None,
                 provider: None,
                 reasoning_effort: None,
+                executor: None,
             },
         ))
         .expect("write");
@@ -1462,7 +1463,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 16"), "{text}");
+        assert!(text.contains("version 17"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -2471,6 +2472,7 @@ fn a_resume_override_reaches_the_index() {
                 model: Some("b/model".to_owned()),
                 provider: Some("b".to_owned()),
                 reasoning_effort: None,
+                executor: None,
             },
         ))
         .expect("write");
@@ -3582,6 +3584,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.33.1",
         include_bytes!("../../tests/fixtures/logs/0.33.1.jsonl"),
     ),
+    (
+        "0.33.2",
+        include_bytes!("../../tests/fixtures/logs/0.33.2.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -3854,6 +3860,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
             model: Some("m2".to_owned()),
             provider: Some("p2".to_owned()),
             reasoning_effort: None,
+            executor: None,
         },
     ))
     .expect("write");
@@ -4320,10 +4327,13 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     };
     let settled = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_2"),
         outcome: servo_agent_sdk::QuestionOutcome::Declined,
+        said: None,
     };
     let asked = CommittedPayload::QuestionRequested {
         question_id: servo_agent_sdk::QuestionId::from("q_2"),
@@ -4337,6 +4347,8 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     };
     let extra = [
         Event::committed(11, "2026-12-18T10:00:11.000Z", open),
@@ -4352,15 +4364,13 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         &earlier.last().expect("a copied record").payload,
         EventPayload::QuestionResolved {
             question_id,
-            outcome: servo_agent_sdk::QuestionOutcome::Declined,
-        } if question_id.as_str() == "q_2"
+            outcome: servo_agent_sdk::QuestionOutcome::Declined,said: None, } if question_id.as_str() == "q_2"
     ));
     assert!(matches!(
         &last.payload,
         EventPayload::QuestionResolved {
             question_id,
-            outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
-        } if question_id.as_str() == "q_1"
+            outcome: servo_agent_sdk::QuestionOutcome::Cancelled,said: None, } if question_id.as_str() == "q_1"
     ));
     assert_eq!(last.seq(), Some(14), "the fork numbers its own repair next");
     let source_events = store.committed(&source).expect("the source's log");
@@ -5222,11 +5232,11 @@ fn only_a_file_is_read_for_what_began_a_session() {
     let log = dir.join(EVENTS_FILE);
     let _ = fs::remove_file(&log);
     nix::unistd::mkfifo(&log, nix::sys::stat::Mode::S_IRWXU).expect("a pipe");
-    assert_eq!(store.begun_by(&id), (false, None));
+    assert_eq!(store.begun_by(&id), (None, None));
 
     fs::remove_file(&log).expect("removed");
     std::os::unix::fs::symlink("/dev/zero", &log).expect("a link");
-    assert_eq!(store.begun_by(&id), (false, None));
+    assert_eq!(store.begun_by(&id), (None, None));
 }
 
 /// A probe of the lock has it for a moment, which is no reason to say that somebody works in
@@ -5309,6 +5319,7 @@ fn a_dropped_count_is_kept_while_the_resume_record_cannot_be_synced() {
                 model: None,
                 provider: None,
                 reasoning_effort: None,
+                executor: None,
             },
         ))
         .expect("the record is appended");

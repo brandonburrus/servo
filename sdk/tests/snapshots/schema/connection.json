@@ -664,6 +664,58 @@
       ],
       "description": "Answer the one request it names. A request that is not pending is refused."
     },
+    "AnswerBlock": {
+      "description": "The answer of a [`BlockKind::Answer`], where the model reads it.",
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "name": {
+          "description": "What the question is called: its title, or how it begins.",
+          "type": "string"
+        },
+        "question_id": {
+          "$ref": "#/$defs/QuestionId"
+        }
+      },
+      "required": [
+        "msg_id",
+        "question_id",
+        "name",
+        "answer"
+      ],
+      "type": "object"
+    },
+    "AnswerEnd": {
+      "description": "How the answer of a [`SessionAnswer`] ended.",
+      "oneOf": [
+        {
+          "enum": [
+            "complete",
+            "refused"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "cut_off",
+          "description": "The model reached its output limit, so the end is missing.",
+          "type": "string"
+        },
+        {
+          "const": "called_command",
+          "description": "The model called a command in place of answering. It ran nothing.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "There is no answer. Also what this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
     "AnswerError": {
       "description": "One reason an answer does not fit its schema.",
       "properties": {
@@ -950,6 +1002,39 @@
       },
       "required": [
         "answer"
+      ],
+      "type": "object"
+    },
+    "AskSession": {
+      "description": "Have a copy of this session answer what the model of another session of the owner's asks,\nas [`SessionDriver::answer_other`](crate::SessionDriver::answer_other) does.\n\nThe session goes on undisturbed and its model reads neither. It records\n`session.asked`, and nothing of what the copy used, which the session that asks counts as\nits own. Closing the connection stops the copy.",
+      "properties": {
+        "again": {
+          "description": "Whether the answer to the call before was a command, so that this one is the last try.",
+          "type": "boolean"
+        },
+        "closed": {
+          "$ref": "#/$defs/ReadLimits",
+          "description": "What the session that asks may not read. A session that may read any of it refuses,\nbecause its answer could quote that."
+        },
+        "from": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session that asks."
+        },
+        "question": {
+          "type": "string"
+        },
+        "title": {
+          "description": "What that one is called.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "question",
+        "closed"
       ],
       "type": "object"
     },
@@ -1546,6 +1631,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/AnswerBlock",
+          "description": "What the owner answered to a question that waited while the model worked.",
+          "properties": {
+            "kind": {
+              "const": "answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/PermissionBlock",
           "properties": {
             "kind": {
@@ -1737,6 +1836,13 @@
           "default": false,
           "description": "Whether there are blocks before these.",
           "type": "boolean"
+        },
+        "waiting": {
+          "description": "Blocks before these that still wait for the owner, oldest first. Only the newest page\nhas them.",
+          "items": {
+            "$ref": "#/$defs/Block"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -4512,6 +4618,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "executor": {
+              "description": "The executor commands run under from here on. Absent in a log written before it\nwas kept.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "model": {
               "description": "Present only when this run's model differs from the one the log\nrecorded, which is what `-m` on a resume does.",
               "type": [
@@ -4543,7 +4656,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 16,
+              "default": 17,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as the current schema.",
               "format": "uint32",
               "minimum": 0,
@@ -4785,6 +4898,62 @@
           "required": [
             "type",
             "title"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "duration_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "problem": {
+              "description": "Why there was no answer, when there was none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "question": {
+              "type": "string"
+            },
+            "title": {
+              "description": "What that session was called then.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "session.asked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "question",
+            "duration_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "to": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "type": {
+              "const": "session.questioned",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "to"
           ],
           "type": "object"
         },
@@ -7051,6 +7220,10 @@
               "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
               "type": "boolean"
             },
+            "later": {
+              "description": "Whether the model works on while it waits. It then outlives its call, its turn,\nand the process.",
+              "type": "boolean"
+            },
             "lines": {
               "description": "What there is to know before answering, under the question's words.",
               "items": {
@@ -7093,11 +7266,27 @@
               },
               "type": "array"
             },
+            "previews": {
+              "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "question": {
               "type": "string"
             },
             "question_id": {
               "$ref": "#/$defs/QuestionId"
+            },
+            "recommended": {
+              "description": "The choice that the asker would take, counted from 0. It only sets a label: where the\nselection starts is [`first`](Self::first).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "refused": {
               "description": "Whether the warning says what was wrong with the answer before.",
@@ -7106,6 +7295,13 @@
             "secret": {
               "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
               "type": "boolean"
+            },
+            "steps": {
+              "description": "The questions that are asked together, when it is several.",
+              "items": {
+                "$ref": "#/$defs/QuestionStep"
+              },
+              "type": "array"
             },
             "submit": {
               "description": "What the key that answers does, in a word or two, such as `Check`.",
@@ -7148,12 +7344,72 @@
           "type": "object"
         },
         {
+          "description": "What the owner said to a question that [waited](QuestionRequest::later), as the model\nreads it and as a person is shown it. It has no secret that Servo knows.",
+          "properties": {
+            "answer": {
+              "description": "The answer. `None` when there is none, as when the owner declined.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "asked": {
+              "description": "The words of the question, which are the model's.",
+              "type": "string"
+            },
+            "content": {
+              "description": "What the model reads, which names the question.",
+              "type": "string"
+            },
+            "msg_id": {
+              "$ref": "#/$defs/MsgId"
+            },
+            "question_id": {
+              "$ref": "#/$defs/QuestionId"
+            },
+            "title": {
+              "description": "What the question is called.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "question.answered",
+              "type": "string"
+            },
+            "unattended": {
+              "description": "Whether nobody was there to answer, so that the owner said nothing.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "msg_id",
+            "question_id",
+            "content",
+            "asked"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "outcome": {
               "$ref": "#/$defs/QuestionOutcome"
             },
             "question_id": {
               "$ref": "#/$defs/QuestionId"
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LateAnswer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For one that waited while the model worked: what the model is told with its next\nrequest, in a `question.answered`. A log without that still owes it to the model."
             },
             "type": {
               "const": "question.resolved",
@@ -9974,6 +10230,42 @@
         }
       ]
     },
+    "LateAnswer": {
+      "description": "What the owner said to a question that [waited](QuestionRequest::later), as the model\nreads it and as a person is shown it. It has no secret that Servo knows.",
+      "properties": {
+        "answer": {
+          "description": "The answer. `None` when there is none, as when the owner declined.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asked": {
+          "description": "The words of the question, which are the model's.",
+          "type": "string"
+        },
+        "content": {
+          "description": "What the model reads, which names the question.",
+          "type": "string"
+        },
+        "title": {
+          "description": "What the question is called.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unattended": {
+          "description": "Whether nobody was there to answer, so that the owner said nothing.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "content",
+        "asked"
+      ],
+      "type": "object"
+    },
     "Leave": {
       "description": "Leave on purpose. A connection that ends without it is a lost terminal.",
       "properties": {
@@ -10688,6 +10980,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "workflow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkflowNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run of a workflow that the line is about."
         }
       },
       "required": [
@@ -12904,6 +13207,51 @@
       },
       "type": "object"
     },
+    "PlannedStep": {
+      "description": "A step as the file of its workflow has it.",
+      "properties": {
+        "depth": {
+          "description": "How deep in groups it is.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "each": {
+          "description": "What one entry is called that it runs for, when it runs for each of several.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkflowStepKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "description": "What makes it more than one start of one thing, in a few words each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repeats": {
+          "description": "Whether it runs again until something holds, or a number of times.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The task, the command line, or the question, with names in `{{ }}`. Empty for a group.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "depth",
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
     "PluginRef": {
       "properties": {
         "id": {
@@ -13697,7 +14045,7 @@
       ]
     },
     "QuestionBlock": {
-      "description": "What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.",
+      "description": "What a [`BlockKind::Question`] asks the owner. The log has what they answered only for one\nthat waited while the model worked.",
       "properties": {
         "about": {
           "description": "What each choice does, in the order of the choices. Empty when they say it themselves.",
@@ -13760,6 +14108,10 @@
           "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
           "type": "boolean"
         },
+        "later": {
+          "description": "Whether the model works on while it waits.",
+          "type": "boolean"
+        },
         "lines": {
           "description": "What there is to know before answering, under the question's words.",
           "items": {
@@ -13813,11 +14165,27 @@
           },
           "type": "array"
         },
+        "previews": {
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "question": {
           "type": "string"
         },
         "question_id": {
           "$ref": "#/$defs/QuestionId"
+        },
+        "recommended": {
+          "description": "The choice that the asker would take, counted from 0. It only sets a label: where the\nselection starts is [`first`](Self::first).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "refused": {
           "description": "Whether the warning says what was wrong with the answer before.",
@@ -13826,6 +14194,13 @@
         "secret": {
           "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
           "type": "boolean"
+        },
+        "steps": {
+          "description": "The questions that are asked together, when it is several.",
+          "items": {
+            "$ref": "#/$defs/QuestionStep"
+          },
+          "type": "array"
         },
         "submit": {
           "description": "What the key that answers does, in a word or two, such as `Check`.",
@@ -14028,6 +14403,11 @@
           "const": "cancelled",
           "description": "The turn, call, or surface ended before an answer was resolved.",
           "type": "string"
+        },
+        {
+          "const": "withdrawn",
+          "description": "The model took back a question that waited.",
+          "type": "string"
         }
       ]
     },
@@ -14119,6 +14499,29 @@
           "type": "object"
         },
         {
+          "additionalProperties": false,
+          "description": "What the owner says to each of the [`steps`](QuestionRequest::steps) of a question, in\ntheir order. Each is an [`Answered`](Self::Answered), an\n[`AnsweredChoices`](Self::AnsweredChoices), or nothing for one that was left out. At\nleast one has an answer.",
+          "properties": {
+            "answered_steps": {
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/QuestionReply"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "answered_steps"
+          ],
+          "type": "object"
+        },
+        {
           "const": "declined",
           "description": "The owner declined to answer.",
           "type": "string"
@@ -14151,6 +14554,143 @@
       "required": [
         "title",
         "lines"
+      ],
+      "type": "object"
+    },
+    "QuestionStep": {
+      "description": "One of the questions that a [`QuestionRequest`] asks together.",
+      "properties": {
+        "about": {
+          "description": "What each choice does, in the order of the choices. Empty when they say it themselves.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decline": {
+          "description": "What the key that refuses does, such as `Back`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "details": {
+          "description": "What to say of each choice while the owner is on it, in the order of the choices.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "first": {
+          "description": "The choice that is selected first, counted from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "groups": {
+          "description": "The heading that each choice stands under, in the order of the choices. Choices that\nfollow each other under the same one share it, and an empty one is none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "is_beside": {
+          "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+          "type": "boolean"
+        },
+        "lines": {
+          "description": "What there is to know before answering, under the question's words.",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "multiple": {
+          "type": "boolean"
+        },
+        "one_line": {
+          "description": "Whether a free-form answer is one line.",
+          "type": "boolean"
+        },
+        "only_choices": {
+          "description": "Whether the choices are all there is to answer, so that no field offers more.",
+          "type": "boolean"
+        },
+        "own_words": {
+          "description": "Whether the owner may answer in their own words instead of with a choice.",
+          "type": "boolean"
+        },
+        "picked": {
+          "description": "The choices that are picked before the owner changes anything, counted from 0. Only a\nquestion that takes several has any.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "previews": {
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "type": "string"
+        },
+        "recommended": {
+          "description": "The choice that the asker would take, counted from 0. It only sets a label: where the\nselection starts is [`first`](Self::first).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "refused": {
+          "description": "Whether the warning says what was wrong with the answer before.",
+          "type": "boolean"
+        },
+        "secret": {
+          "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
+          "type": "boolean"
+        },
+        "submit": {
+          "description": "What the key that answers does, in a word or two, such as `Check`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "What it is called among the others, on one line.",
+          "type": "string"
+        },
+        "warning": {
+          "description": "One line on what is not as usual about it, which stands out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "The workflow that the title begins with, as it is written there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "question"
       ],
       "type": "object"
     },
@@ -14473,6 +15013,26 @@
       "description": "Read the background jobs of the session. The ids of those that run are in its state, so a\nsurface asks again when these change.",
       "type": "object"
     },
+    "ReadLimits": {
+      "description": "What a session may not read.",
+      "properties": {
+        "paths": {
+          "description": "Paths that are closed with all that is below them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "description": "The `ask` and `deny` entries about reading files, as they are written.",
+          "items": {
+            "$ref": "#/$defs/ReadRule"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ReadModels": {
       "description": "Read the models the session could ask, as\n[`SessionDriver::models`](crate::SessionDriver::models) does.",
       "properties": {
@@ -14515,6 +15075,22 @@
       ],
       "type": "object"
     },
+    "ReadRule": {
+      "description": "One entry about reading files.",
+      "properties": {
+        "pattern": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict"
+        }
+      },
+      "required": [
+        "pattern",
+        "verdict"
+      ],
+      "type": "object"
+    },
     "ReadSpending": {
       "description": "Read what the session and everything below it spent.",
       "type": "object"
@@ -14533,6 +15109,23 @@
       },
       "required": [
         "widget"
+      ],
+      "type": "object"
+    },
+    "ReadWorkflowRun": {
+      "description": "Read the newest run of a workflow in the session. Nothing says when it changes, so a\nsurface that shows it asks again while it goes on.",
+      "type": "object"
+    },
+    "ReadWorkflowStep": {
+      "description": "Read one step of the newest run in full.",
+      "properties": {
+        "step": {
+          "description": "The [`RunStep::id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step"
       ],
       "type": "object"
     },
@@ -14719,6 +15312,23 @@
       ],
       "type": "object"
     },
+    "RepairWorkflowStep": {
+      "description": "Do something about a step that failed.",
+      "properties": {
+        "skip": {
+          "description": "Go on without it, in place of having it run again.",
+          "type": "boolean"
+        },
+        "step": {
+          "description": "The [`RunStep::id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "type": "object"
+    },
     "ReplyBlock": {
       "description": "The words of a [`BlockKind::Reply`].",
       "properties": {
@@ -14783,6 +15393,53 @@
     "ReqId": {
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
+    },
+    "RequestUsed": {
+      "description": "What one request used that another session pays for.",
+      "properties": {
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheTtl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finish": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinishReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the reply ended. Absent for one that was cut off, whose usage is an estimate."
+        },
+        "latency_ms": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "$ref": "#/$defs/ModelRef"
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "model",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "ResumeWorkflow": {
+      "description": "Go on with a run that is interrupted or that a limit holds up.",
+      "type": "object"
     },
     "RetryTurn": {
       "description": "Go on with the newest turn, which failed, as a turn of its own and without a new message.\nIt asks the model that is chosen now, with what the log has. Refused as `busy` while a turn\nruns, and as `not_available` when the newest turn did not fail.",
@@ -15041,6 +15698,11 @@
           "type": "string"
         },
         {
+          "const": "session",
+          "description": "Another session of the owner's: the `&` in front of its name.",
+          "type": "string"
+        },
+        {
           "const": "github_open",
           "description": "What is open on GitHub: the number of an issue or a pull request.",
           "type": "string"
@@ -15152,6 +15814,100 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "RunStep": {
+      "description": "A step of a run as it stands. One that runs for several entries has a row that counts them,\nwith one for each of them below it.",
+      "properties": {
+        "agent": {
+          "description": "The number of its agent, as the session has it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depth": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ended_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "entries": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkflowEntries"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of a row that counts its entries."
+        },
+        "id": {
+          "description": "Names it for [`ReadWorkflowStep`] and [`RepairWorkflowStep`]. Absent while it has not\nstarted, and for one that counts entries.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "description": "The entry that it works on, in a few words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkflowStepKind"
+        },
+        "many": {
+          "description": "How many entries this one row stands for, when there are too many for one each.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "needs_repair": {
+          "description": "Whether it failed and waits for a [`RepairWorkflowStep`].",
+          "type": "boolean"
+        },
+        "says": {
+          "description": "What it gave or why it failed, in a few words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/WorkflowStepState"
+        }
+      },
+      "required": [
+        "depth",
+        "name",
+        "kind",
+        "state"
       ],
       "type": "object"
     },
@@ -15472,6 +16228,29 @@
       ],
       "type": "object"
     },
+    "SaveWorkflow": {
+      "description": "Keep the workflow of the newest run.",
+      "properties": {
+        "global": {
+          "description": "For every project of the owner, and not only the one of the session.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "SavedWorkflow": {
+      "description": "A workflow is kept.",
+      "properties": {
+        "folder": {
+          "description": "Its folder.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder"
+      ],
+      "type": "object"
+    },
     "SayOnPage": {
       "description": "Say something on a page that is [`ShowPage::open`].",
       "properties": {
@@ -15749,6 +16528,30 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "SessionAnswer": {
+      "description": "What came of [`AskSession`].",
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/AnswerEnd"
+        },
+        "text": {
+          "description": "The answer, or with [`AnswerEnd::Failed`] what went wrong.",
+          "type": "string"
+        },
+        "used": {
+          "description": "What the copy used, one for each request that went out.",
+          "items": {
+            "$ref": "#/$defs/RequestUsed"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "end",
+        "text"
       ],
       "type": "object"
     },
@@ -17123,6 +17926,10 @@
       "description": "What a stop was for, which is what a host decides by: `servo run` maps it to an\nexit code. An open string like [`ErrorKind`], so a new kind does not break a\nstored log or a host that has not heard of it.",
       "type": "string"
     },
+    "StopWorkflow": {
+      "description": "End the run, which stops everything that works for it.",
+      "type": "object"
+    },
     "StoppedBy": {
       "properties": {
         "hint": {
@@ -18120,6 +18927,13 @@
           },
           "type": "array"
         },
+        "waiting": {
+          "description": "Blocks before these that still wait for the owner, oldest first. Only the newest page\nhas them.",
+          "items": {
+            "$ref": "#/$defs/Block"
+          },
+          "type": "array"
+        },
         "warnings": {
           "description": "What there was to say of how the session started, for a client that did not see it start.",
           "items": {
@@ -18709,6 +19523,26 @@
       ],
       "type": "object"
     },
+    "WorkflowEntries": {
+      "description": "How many of several entries have ended.",
+      "properties": {
+        "all": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ended": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ended",
+        "all"
+      ],
+      "type": "object"
+    },
     "WorkflowFacts": {
       "description": "What a workflow was started with.",
       "properties": {
@@ -18751,6 +19585,189 @@
       "required": [
         "name",
         "value"
+      ],
+      "type": "object"
+    },
+    "WorkflowLimits": {
+      "description": "What a run may use. An absent one is not limited.",
+      "properties": {
+        "cost_micros": {
+          "description": "In millionths of a dollar.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "requests": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "time_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowLook": {
+      "description": "The newest run of a session.",
+      "properties": {
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkflowRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when no workflow has run in the session."
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowNote": {
+      "description": "What a line of a [`NoteBlock`] about a workflow says, besides its text.",
+      "properties": {
+        "is_start": {
+          "description": "Whether the run began here.",
+          "type": "boolean"
+        },
+        "is_wrong": {
+          "description": "Whether something went wrong.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its name as the text has it, such as `Review Change`.",
+          "type": "string"
+        },
+        "run": {
+          "description": "The number of the run in its session. Absent before it runs.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "WorkflowRun": {
+      "description": "A run of a workflow, as it is now.",
+      "properties": {
+        "can_save": {
+          "description": "Whether it was written in the session and is kept nowhere else yet.",
+          "type": "boolean"
+        },
+        "cost_micros": {
+          "description": "In millionths of a dollar. Absent while no price is known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ended_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/WorkflowGiven"
+          },
+          "type": "array"
+        },
+        "lasted_ms": {
+          "description": "How long it has taken, without the time that it was interrupted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limits": {
+          "$ref": "#/$defs/WorkflowLimits"
+        },
+        "number": {
+          "description": "Which run of the session it is, counted from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "plan": {
+          "description": "The workflow as it is written.",
+          "items": {
+            "$ref": "#/$defs/PlannedStep"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "Why it stands or ended, when there is something to say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/WorkflowState"
+        },
+        "steps": {
+          "description": "Each step as it stands, those in a group below it.",
+          "items": {
+            "$ref": "#/$defs/RunStep"
+          },
+          "type": "array"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workflow": {
+          "description": "What the workflow is started by.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "workflow",
+        "state",
+        "started_at_ms",
+        "lasted_ms",
+        "tokens",
+        "limits",
+        "plan",
+        "steps"
       ],
       "type": "object"
     },
@@ -18808,6 +19825,179 @@
         "limits"
       ],
       "type": "object"
+    },
+    "WorkflowState": {
+      "description": "Where a run is in its life.",
+      "oneOf": [
+        {
+          "const": "preparing",
+          "description": "Its files are being made ready, and no step runs yet.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "Steps run, or are about to.",
+          "type": "string"
+        },
+        {
+          "const": "blocked",
+          "description": "Only a repair or an answer lets it go on.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "It was cut off when Servo exited.",
+          "type": "string"
+        },
+        {
+          "const": "limited",
+          "description": "A limit stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "finished",
+          "description": "Its last step is done.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It cannot go on.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "Somebody stopped it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkflowStepDetail": {
+      "description": "One step of a run in full.",
+      "properties": {
+        "branch": {
+          "description": "The branch that has its commits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gave": {
+          "description": "What it gave.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "The command line that it ran.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tail": {
+          "description": "The end of what its command printed or its agent did, so far or before it ended.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "description": "What its agent was told to do.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "description": "Why it failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowStepKind": {
+      "description": "What a step of a workflow is.",
+      "oneOf": [
+        {
+          "enum": [
+            "agent",
+            "command"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "It asks the owner.",
+          "type": "string"
+        },
+        {
+          "const": "group",
+          "description": "The steps below it run one after another.",
+          "type": "string"
+        },
+        {
+          "const": "together",
+          "description": "The steps below it run together.",
+          "type": "string"
+        },
+        {
+          "const": "workflow",
+          "description": "Another workflow runs, whose steps are below it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkflowStepState": {
+      "description": "How far a step of a run is.",
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "finished",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "It has not started.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "It was cut off, and starts again when the run goes on.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "It does not run, because its condition does not hold or the owner said so.",
+          "type": "string"
+        },
+        {
+          "const": "left_out",
+          "description": "It did not run, or was stopped, because what it is part of had ended.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
     },
     "WorktreeChoice": {
       "description": "Whether a new session works in a git worktree of its own.",
@@ -19347,6 +20537,15 @@
         "$ref": "#/$defs/ServersGiven"
       }
     },
+    "session.ask": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/AskSession"
+      },
+      "reply": {
+        "$ref": "#/$defs/SessionAnswer"
+      }
+    },
     "session.handoff": {
       "from": "client",
       "params": {
@@ -19705,7 +20904,61 @@
       "reply": {
         "$ref": "#/$defs/WidgetAnswer"
       }
+    },
+    "workflow.read": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadWorkflowRun"
+      },
+      "reply": {
+        "$ref": "#/$defs/WorkflowLook"
+      }
+    },
+    "workflow.repair": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/RepairWorkflowStep"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "workflow.resume": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ResumeWorkflow"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "workflow.save": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/SaveWorkflow"
+      },
+      "reply": {
+        "$ref": "#/$defs/SavedWorkflow"
+      }
+    },
+    "workflow.step": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadWorkflowStep"
+      },
+      "reply": {
+        "$ref": "#/$defs/WorkflowStepDetail"
+      }
+    },
+    "workflow.stop": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/StopWorkflow"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
     }
   },
-  "protocol": 5
+  "protocol": 7
 }

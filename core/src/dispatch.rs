@@ -44,12 +44,13 @@ use tokio::sync::mpsc;
 use tokio::task::{JoinError, JoinHandle};
 use tokio_util::sync::CancellationToken;
 
+use crate::agents::Mail;
 use crate::events::Emitter;
 use crate::external_command::granted;
 use crate::id;
 use crate::permissions::{Inherited, METHOD_INHERIT};
 use crate::sealed::Sealed;
-use crate::session::{Checkpoint, Ids, Nobody, OwnerRequests, Waiting, call_of};
+use crate::session::{Checkpoint, Ids, LaterDesk, Nobody, OwnerRequests, Waiting, call_of};
 use crate::shell::{BASH_ENV, CallClock, CallClocks};
 use crate::socket::{BindError, bind_private, socket_path};
 use crate::title::chosen_title;
@@ -58,11 +59,15 @@ use crate::tree::Seat;
 mod callers;
 mod lineage;
 mod pictures;
+mod reading;
 
 use callers::Callers;
 pub(crate) use callers::{Caller, Interrupt, Origin, Pass};
 pub(crate) use lineage::Root;
 use pictures::Pictures;
+pub(crate) use pictures::{LARGEST as LARGEST_PICTURE, MOST as MOST_PICTURES};
+pub(crate) use reading::Confinement;
+use reading::Reader;
 
 /// The token's length in bytes. 256 bits is not a password: it is a value nothing
 /// else can guess, and the socket's permissions are the other half of the gate.
@@ -301,6 +306,8 @@ pub(crate) struct QuestionWiring {
     owner: Arc<OwnerRequests>,
     clocks: Arc<CallClocks>,
     ids: Ids,
+    /// Where an answer goes that no call waits for. An agent has none to give one.
+    mail: Option<Mail>,
 }
 
 impl fmt::Debug for QuestionWiring {
@@ -412,11 +419,17 @@ impl Dispatcher {
         owner: Arc<OwnerRequests>,
         clocks: Arc<CallClocks>,
         ids: Ids,
+        mail: Mail,
     ) {
         *self
             .questions
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(QuestionWiring { owner, clocks, ids });
+            .unwrap_or_else(PoisonError::into_inner) = Some(QuestionWiring {
+            owner,
+            clocks,
+            ids,
+            mail: Some(mail),
+        });
     }
 
     /// Check every invocation against the owner's permissions from here on.
@@ -1761,6 +1774,33 @@ impl ModelQuestionHost {
         }
     }
 
+    /// Put a question that this call does not wait for.
+    fn ask_later(
+        &self,
+        id: QuestionId,
+        call_id: CallId,
+        request: QuestionRequest,
+    ) -> SdkResult<Asked> {
+        let mail = self.wiring.mail.clone().filter(|_| self.from_model);
+        let Some(mail) = mail else {
+            return Err(Error::Invalid(
+                "only a question of the model's own can wait while it works".to_owned(),
+            ));
+        };
+        if !self.wiring.owner.asks_now() {
+            return Ok(Asked::Nobody(Nobody::WHY.to_owned()));
+        }
+        let desk = LaterDesk {
+            emitter: self.emitter.clone(),
+            mail,
+            redaction: self.redaction.clone(),
+        };
+        let requested = request.clone().requested(id.clone(), call_id, None);
+        let owner = &self.wiring.owner;
+        owner.ask_later(id.clone(), request, requested, desk)?;
+        Ok(Asked::Waits(id))
+    }
+
     /// What takes the secrets out of the question: those the session knows, and for an agent
     /// those of the session above as well.
     fn boundaries(&self) -> impl Iterator<Item = &crate::plugins::RedactionBoundary> {
@@ -1769,16 +1809,28 @@ impl ModelQuestionHost {
     }
 }
 
-/// What the owner answered, in words.
-fn answer_text(reply: &QuestionReply) -> String {
+/// What the owner answered to `request`, in words, for each question of it that has an answer.
+fn answers(request: &QuestionRequest, reply: &QuestionReply) -> Vec<(String, String)> {
+    let one = |question: &str, reply: &QuestionReply| {
+        let said = match reply {
+            QuestionReply::Answered(answer) => answer.clone(),
+            QuestionReply::AnsweredChoices { choices, context } => {
+                let mut said = choices.clone();
+                said.extend(context.clone());
+                said.join("\n")
+            }
+            _ => String::new(),
+        };
+        (question.to_owned(), said)
+    };
     match reply {
-        QuestionReply::Answered(answer) => answer.clone(),
-        QuestionReply::AnsweredChoices { choices, context } => {
-            let mut said = choices.clone();
-            said.extend(context.clone());
-            said.join("\n")
+        QuestionReply::AnsweredSteps(replies) => {
+            let steps = request.steps.iter().zip(replies);
+            steps
+                .filter_map(|(step, reply)| Some(one(&step.question, reply.as_ref()?)))
+                .collect()
         }
-        _ => String::new(),
+        _ => vec![one(&request.question, reply)],
     }
 }
 
@@ -1786,9 +1838,19 @@ fn answer_text(reply: &QuestionReply) -> String {
 /// terminal would act on.
 fn holds_unseen(request: &QuestionRequest) -> bool {
     let unseen = |c: char| !matches!(c, '\n' | '\r' | '\t') && (c.is_control() || is_invisible(c));
+    let steps = request.steps.iter().flat_map(|step| {
+        let look = step.look.details.iter().chain(&step.look.previews);
+        [&step.title, &step.question]
+            .into_iter()
+            .chain(&step.choices)
+            .chain(look)
+    });
     std::iter::once(&request.question)
         .chain(&request.title)
         .chain(&request.choices)
+        .chain(&request.look.details)
+        .chain(&request.look.previews)
+        .chain(steps)
         .any(|text| text.chars().any(unseen))
 }
 
@@ -1799,8 +1861,8 @@ impl QuestionHost for ModelQuestionHost {
         // The owner has to be able to read all of what they answer.
         if holds_unseen(&request) {
             return Err(Error::Invalid(
-                "a question, its title, and its choices cannot hold invisible or control \
-                 characters"
+                "a question, its title, and its choices, with their details and previews, \
+                 cannot hold invisible or control characters"
                     .to_owned(),
             ));
         }
@@ -1834,6 +1896,9 @@ impl QuestionHost for ModelQuestionHost {
         let request = request.validate()?;
         let question_id = QuestionId::new(self.wiring.ids.next("q"));
         let call_id = self.recorded_call();
+        if request.later {
+            return self.ask_later(question_id, call_id, request);
+        }
         let pause = self
             .wiring
             .clocks
@@ -1848,7 +1913,7 @@ impl QuestionHost for ModelQuestionHost {
             self.emitter.clone(),
             release,
         )?;
-        let asked = request.question.clone();
+        let asked = request.clone();
         let requested = attempt.request(request.requested(question_id.clone(), call_id, agent));
         if !requested {
             return Err(Error::Invalid(
@@ -1868,11 +1933,15 @@ impl QuestionHost for ModelQuestionHost {
         };
         match reply {
             Ok(Ok(
-                reply @ (QuestionReply::Answered(_) | QuestionReply::AnsweredChoices { .. }),
+                reply @ (QuestionReply::Answered(_)
+                | QuestionReply::AnsweredChoices { .. }
+                | QuestionReply::AnsweredSteps(_)),
             )) => {
                 attempt.finish(QuestionOutcome::Answered);
                 if let Some(permissions) = self.permissions.as_ref().filter(|_| self.from_model) {
-                    permissions.history().answered(asked, answer_text(&reply));
+                    for (question, answer) in answers(&asked, &reply) {
+                        permissions.history().answered(question, answer);
+                    }
                 }
                 Ok(Asked::Answered(reply))
             }
@@ -1910,6 +1979,11 @@ impl QuestionHost for ModelQuestionHost {
                 ))
             }
         }
+    }
+
+    fn take_back(&self, question: &QuestionId) -> Option<QuestionOutcome> {
+        let owner = &self.wiring.owner;
+        self.from_model.then(|| owner.take_back(question)).flatten()
     }
 
     fn waits_for_answer(&self) {
@@ -2291,6 +2365,21 @@ impl Server {
         });
     }
 
+    /// What reads files for the commands of a call of the model's own.
+    fn reader(&self, active: Option<&Caller>) -> Option<Reader> {
+        let call = active.filter(|call| call.origin == Origin::Model && call.call_id.is_some())?;
+        let checkpoint = self
+            .checkpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let checkpoint = checkpoint.as_ref()?;
+        Some(Reader {
+            confinement: checkpoint.confinement.clone(),
+            permissions: Arc::clone(&checkpoint.gate.permissions),
+            approved: Arc::clone(&call.approved),
+        })
+    }
+
     /// The command's output channels, with someone to ask when the call it runs
     /// inside may ask.
     fn command_io(
@@ -2317,6 +2406,10 @@ impl Server {
             Some(call) => io.with_picture_host(Arc::clone(&call.pictures) as _),
             None => io,
         };
+        let io = match self.reader(active) {
+            Some(reader) => io.with_file_host(Arc::new(reader)),
+            None => io,
+        };
         let host = active.filter(|call| call.questions).and_then(|active| {
             let call_id = active.call_id.clone()?;
             let checkpoint = self
@@ -2339,6 +2432,7 @@ impl Server {
                         owner: desk.owner,
                         clocks: Arc::clone(&checkpoint.clocks),
                         ids: desk.ids,
+                        mail: None,
                     };
                     let asker = Asker {
                         agent,

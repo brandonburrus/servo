@@ -273,6 +273,6 @@ test("in dark, a color is as strong as in another terminal, and black is darker 
       return [1, 2, 3].map((n) => [...copy.getImageData(30, Math.round(((n + 0.5) * it.height) / rows), 1, 1).data.slice(0, 3)]);
     }, app.shell.size!.rows);
     await wait(500);
-    expect(await colors()).toEqual([[0x01, 0xa7, 0xff], [0x82, 0xcb, 0x4d], [0x10, 0x0e, 0x14]]);
+    expect(await colors()).toEqual([[0x01, 0xa7, 0xff], [0x82, 0xcb, 0x4d], [0x0d, 0x0f, 0x12]]);
   });
 });

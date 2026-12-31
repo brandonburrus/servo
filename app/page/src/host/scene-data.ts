@@ -18,6 +18,8 @@ export interface Scene {
   /** A session that this one was handed off to, and what was typed for it. */
   handed?: Servo.SessionRow;
   handedFor?: string;
+  /** Its row, when only this scene has the session. */
+  own?: Servo.SessionRow;
   /** It has agents and background jobs. */
   hasOthers?: boolean;
   cost?: number;
@@ -31,7 +33,6 @@ const DAY = 24 * 60;
 
 const root = (name: string) => `/Users/sam/${name}`;
 export const SPACES: Servo.Workspace[] = [
-  { name: "Chats", root: root("chats"), icon: "message-circle", color: null },
   { name: "Public API", root: root("api"), icon: "zap", color: "teal" },
   { name: "Billing", root: root("billing"), icon: "credit-card", color: "amber" },
   { name: "Website", root: root("web"), icon: "folder", color: "blue" },
@@ -40,7 +41,7 @@ export const SPACES: Servo.Workspace[] = [
 ];
 export const ROOTS = SPACES.map((it) => it.root);
 
-const row = (
+export const row = (
   id: string, space: string, title: string, minutes: number, branch: string | null = null,
   running: Partial<Servo.Now> | null = null,
 ): Servo.SessionRow => ({
@@ -49,11 +50,14 @@ const row = (
   worked: branch && branch !== "main" ? [branch] : [],
   running: running && { agents: 0, attended: false, since: ago(minutes), state: "idle", surfaces: 0, ...running },
 });
+/** One without a project, in a folder of its own. */
+const chat = (id: string, title: string, minutes: number): Servo.SessionRow =>
+  ({ ...row(id, "", title, minutes), cwd: `/Users/sam/.servo/app/chats/${id}`, root: null, chat: true });
 const event = (kind: Servo.LastEventKind) => ({ event: { at: ago(1), kind, line: "" } });
 
 export const ROWS: Servo.SessionRow[] = [
-  row("bucket", "chats", "Token bucket or window?", 0),
-  row("flags", "chats", "A shorter name for the include-archived flag", 4 * DAY),
+  chat("bucket", "Token bucket or window?", 0),
+  chat("flags", "A shorter name for the include-archived flag", 4 * DAY),
   row("hooks", "api", "Say when a webhook delivery is given up", 0.2, "given-up", {}),
   row("rate", "api", "Rate limiter", 1, "rate-limit", { state: "working" }),
   row("night", "api", "Nightly import", 6 * 60, "main", event("error")),
@@ -65,7 +69,7 @@ export const ROWS: Servo.SessionRow[] = [
 
 let last = 0;
 type Said<Kind extends Servo.Block["kind"]> = Omit<Extract<Servo.Block, { kind: Kind }>, keyof Servo.BlockCommon | "kind">;
-const block = <Kind extends Servo.Block["kind"]>(
+export const block = <Kind extends Servo.Block["kind"]>(
   kind: Kind, it: Said<Kind>, common: Partial<Servo.BlockCommon> = {},
 ): Servo.Block => {
   last += 1;
@@ -296,6 +300,15 @@ export const SCENES: Record<string, Scene> = {
   },
   first: { session: "none", blocks: [], isFirst: true },
   nomodel: { session: "none", blocks: [], hasNoModel: true },
+  /** One without a project. */
+  chat: {
+    session: "bucket", cost: 0.03e12, full: 3,
+    blocks: [
+      user("Token bucket or fixed window for a public API?"),
+      reply("A token bucket. It lets a short burst through and still holds the rate over a minute.\n\nWith a fixed window, a caller can send twice the limit around the edge of a minute."),
+      end(6_000),
+    ],
+  },
   refused: {
     session: "hooks",
     blocks: [
@@ -377,6 +390,33 @@ export const SCENES: Record<string, Scene> = {
       line: "cargo add governor", permission_id: "p-g", call_id: "g1", agent: { id: "1", label: "Tests", dir: root("api") },
       items: [{ kind: "command", verdict: "ask", suggested: "cargo add *", cause: { type: "reviewer", reason: "this adds a dependency", flagged: 1 } as never }],
     }, { state: "live" })],
+  },
+  /** Several questions of the model, one with what its choices would look like. */
+  questions: {
+    session: "deps", cost: 0.42e12, full: 21, isWorking: true,
+    blocks: [
+      user("Store the orders somewhere that survives a restart."), command("Look at how they are kept", "rg orders src"),
+      block("question", {
+        question_id: "q_1", call_id: "c", question: "Which database?", title: "Database", steps: [
+          { title: "Database", question: "Which database should the orders go to?", choices: ["SQLite", "PostgreSQL"], own_words: true, recommended: 0, details: ["One file beside the app, nothing to run.", "Needs a server, and takes writes from several machines."] },
+          {
+            title: "Table", question: "How should an order be stored?", choices: ["One row for each order", "One row for each item"], own_words: true, recommended: 1, first: 1,
+            details: ["The items are JSON in it.", "Items can be counted and searched."],
+            previews: ["```sql\ncreate table orders (\n  id integer primary key,\n  placed_at text not null,\n  items json not null\n);\n```", "```sql\ncreate table orders (\n  id integer primary key,\n  placed_at text not null\n);\n\ncreate table items (\n  order_id integer references orders (id),\n  sku text not null,\n  count integer not null\n);\n```"],
+          },
+          { title: "Naming", question: "What should the file be called?" },
+        ],
+      }, { state: "live" }),
+    ],
+  },
+  /** A question that the model goes on without. */
+  later: {
+    session: "deps", cost: 0.42e12, full: 21, isWorking: true,
+    blocks: [
+      user("Store the orders in SQLite."),
+      block("question", { question_id: "q_2", call_id: "c", question: "What should the table be called?", title: "Naming", later: true }, { state: "live" }),
+      reply("While you think about the name, I write the queries and the tests."),
+    ],
   },
   /** For the browser, with a page that whoever draws it serves. */
   page: {

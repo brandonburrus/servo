@@ -16,6 +16,8 @@ export interface Look {
   solid?: number;
   /** How large everything in the windows is, beside what it is by itself. The shell zooms them. */
   zoom?: number;
+  /** Where the files stand in the side panel, beside what is in them. A narrow panel has them above. */
+  tree?: "left" | "right" | "above";
   /** Whether workspaces have their icons and colors. */
   icons?: boolean;
   /** How a Markdown file opens in the side panel. */

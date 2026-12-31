@@ -26,7 +26,7 @@ interface Choice {
 }
 
 /** What a new session in a workspace can go on from: first what kind of thing, then which one. */
-export function CreateFrom({ root, y, desk, place, close }: { root: string; y: number; desk: Desk; place: Place; close: () => void }) {
+export function CreateFrom({ root, x, y, desk, place, close }: { root: string; x: number; y: number; desk: Desk; place: Place; close: () => void }) {
   useStore(desk);
   const pulls = useStore(desk.pullsOf(root));
   const [what, setWhat] = useState<What | null>(null);
@@ -75,7 +75,7 @@ export function CreateFrom({ root, y, desk, place, close }: { root: string; y: n
   return (
     <div
       {...keys} className="glass pop tl2 on" role="menu" aria-label="Create from"
-      style={{ position: "absolute", left: 80, top: Math.max(8, Math.min(y, innerHeight - (what ? 360 : 150))), width: what ? 272 : 214, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+      style={{ position: "absolute", left: x, top: Math.max(8, Math.min(y, innerHeight - (what ? 360 : 150))), width: what ? 272 : 214, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
     >
       {!what ? (
         <>

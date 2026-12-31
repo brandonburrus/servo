@@ -562,7 +562,8 @@ def sample(protocol: Protocol, of: Type, full: bool, within: tuple[str, ...]) ->
             return some.get(name, {"any": [1, None, "thing"]})
         case Many(inner, count):
             # A type that holds itself ends here.
-            if isinstance(inner, Ref) and inner.name in within:
+            held_type = inner.of if isinstance(inner, Maybe) else inner
+            if isinstance(held_type, Ref) and held_type.name in within:
                 return []
             return [sample(protocol, inner, full, within)] * (count or 1)
         case Lookup(inner):

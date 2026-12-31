@@ -67,17 +67,18 @@ pub(crate) use escalation::Approvals;
 use escalation::Watch;
 pub(crate) use lines::LineHost;
 use model_round::Sent;
+use owner::LaterLog;
 pub(crate) use owner::asking::{Asked as OwnerAsked, ask as ask_owner};
 #[cfg(test)]
 pub(crate) use owner::waiting::tests::nobody_at;
-pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
+pub(crate) use owner::{LaterDesk, Nobody, OwnerRequests, Waiting};
 pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;
 use permission::Permitted;
 pub(crate) use permission::{Asked, Settled, Subject};
 pub(crate) use permission::{
-    Checkpoint, Desk, Refusal, checkout_of, not_run, settle_hosted, spelled,
+    Checkpoint, Desk, Refusal, checkout_of, file_access, not_run, settle_hosted, spelled,
 };
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
@@ -94,7 +95,7 @@ use turn_state::{Ending, ToolMode, TurnState};
 
 use crate::Attachment;
 use crate::accounts::SpendingSources;
-use crate::agents::{AgentTable, Directed, Stop as StopAgents};
+use crate::agents::{AgentTable, Directed, Said, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
 use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
@@ -103,7 +104,7 @@ use crate::child::{ModelSelector, Place, ReasoningSelector, SharedContext};
 use crate::clock::now_ms;
 use crate::config::{
     CacheMode, PARTS_CAPABILITIES_HINT, Part, REASONING_CAPABILITIES_HINT, ReasoningProfile,
-    ResolvedModel,
+    ResolvedModel, SessionMessages,
 };
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
@@ -131,6 +132,7 @@ use crate::steer::{Accepted, Next, Steering};
 use crate::store::{TurnLock, is_chat};
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
+use crate::view_image;
 use servo_agent_sdk::AttachmentKind;
 
 /// The version of the `events.jsonl` shape this core writes.
@@ -436,6 +438,26 @@ pub trait Providers: Send + Sync + fmt::Debug {
 
     /// The Servo home, when the host has one.
     fn home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// The owner's own home folder, when it is known.
+    fn user_home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// Whether the owner's sessions may reach each other, and how often.
+    fn session_messages(&self) -> SessionMessages {
+        SessionMessages::default()
+    }
+
+    /// What a session in `folder` may not read, as the settings there say. Nothing of them is
+    /// loaded otherwise. `None` when they cannot be read.
+    fn read_limits_in(
+        &self,
+        folder: &Path,
+    ) -> Option<servo_agent_sdk::protocol::connection::ReadLimits> {
+        let _ = folder;
         None
     }
 
@@ -1095,6 +1117,8 @@ pub struct Session {
     call_clocks: Arc<CallClocks>,
     /// Whether a person is attached to answer model questions this session.
     owner_questions: bool,
+    /// The questions of its log that wait while the model works, until it is driven.
+    later: LaterLog,
     settings: SessionSettings,
     prompt: Prompt,
     prompt_sha256: Sha256Hex,
@@ -1180,6 +1204,8 @@ pub struct Session {
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// How many entries of the transcript were looked through for the name of a picture file.
+    pictures_seen: usize,
     /// What decides how long the provider's cache is asked to keep the next request.
     last_request: Mutex<LastRequest>,
     /// How many context edits the request behind `last_usage` carried.
@@ -1228,6 +1254,9 @@ pub struct Session {
     /// Where what this session used is recorded, when it is a copy that answers a side
     /// question of another one.
     beside: Option<(Meter, &'static str)>,
+    /// Set for a copy that may ask its model once. A reply that calls a command ends the turn,
+    /// and sets this.
+    asks_once: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// What a copy of this session is built from, published for the handle that
     /// has to make one while a turn holds the session.
     aside: AsideSeed,
@@ -1312,6 +1341,7 @@ impl Session {
             remembered: Remembered::default(),
             call_clocks: Arc::default(),
             owner_questions: false,
+            later: LaterLog::default(),
             redaction: RedactionBoundary::default(),
             names: names::Lookup::of(names::Folder {
                 root: PathBuf::from(&settings.cwd),
@@ -1352,6 +1382,7 @@ impl Session {
             change_sources: ChangeSources::default(),
             spending_sources: SpendingSources::default(),
             last_usage: None,
+            pictures_seen: 0,
             last_request: Mutex::default(),
             measured_edits: 0,
             rejected_for_length: false,
@@ -1368,6 +1399,7 @@ impl Session {
             beside_identity: Vec::new(),
             title_task: None,
             beside: None,
+            asks_once: None,
             aside: AsideSeed::default(),
             left: Left::default(),
         }
@@ -1486,6 +1518,7 @@ impl Session {
             model,
             provider: provider_name,
             reasoning_effort: effort.restated,
+            executor: Some(settings.executor.clone()),
         });
         if effort.changed {
             emitter.commit(CommittedPayload::ReasoningChanged {
@@ -1517,6 +1550,7 @@ impl Session {
 
         let mut session = Self::unannounced(settings, prompt, provider, shell, emitter, true);
         session.announce_source = "resume";
+        session.later = LaterLog::read(&log.events);
         session.standing = standing;
         session.reasoning = reasoning;
         session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
@@ -1692,6 +1726,12 @@ impl Session {
     /// question this one answers, as used for `purpose`.
     pub(crate) fn answer_beside(&mut self, meter: Meter, purpose: &'static str) {
         self.beside = Some((meter, purpose));
+    }
+
+    /// Make one request to the model and no more. `called` is set when the reply to it calls a
+    /// command, which ends the turn.
+    pub(crate) fn ask_once(&mut self, called: Arc<std::sync::atomic::AtomicBool>) {
+        self.asks_once = Some(called);
     }
 
     /// How many sessions sit above this one.
@@ -2454,6 +2494,7 @@ impl Session {
                     .map(|providers| Summarizer {
                         providers: Arc::clone(providers),
                         retry: self.settings.retry,
+                        aside: self.aside.clone(),
                     }),
             );
         }
@@ -2754,6 +2795,14 @@ impl Session {
             around: self.surroundings(None, None),
             clocks: Arc::clone(&self.call_clocks),
             offline: Arc::clone(&self.place.offline),
+            confinement: {
+                let (executor, env) = self.shell.confinement();
+                crate::dispatch::Confinement {
+                    executor,
+                    env,
+                    guard_dir: self.shell.settings().guard_dir.clone(),
+                }
+            },
         };
         dispatcher.install_checkpoint(checkpoint);
         if let Some(background) = self.shell.background() {
@@ -2804,8 +2853,25 @@ impl Session {
                 Arc::clone(&self.approvals),
                 Arc::clone(&self.call_clocks),
                 self.ids.clone(),
+                self.agents().mail().clone(),
             );
         }
+    }
+
+    /// Go on with the questions that waited when the session was closed, if there is
+    /// somebody to answer them. For whoever drives it, once what the owner says can start a
+    /// turn.
+    pub(crate) fn take_up_questions(&mut self) {
+        if !self.owner_questions {
+            return;
+        }
+        let desk = LaterDesk {
+            emitter: self.emitter.clone(),
+            mail: self.agents().mail().clone(),
+            redaction: Some(self.redaction.clone()),
+        };
+        self.approvals
+            .take_up(std::mem::take(&mut self.later), &desk);
     }
 
     /// Title this session from its first message.
@@ -3281,6 +3347,7 @@ impl Session {
                 Arc::clone(&self.approvals),
                 Arc::clone(&self.call_clocks),
                 self.ids.clone(),
+                self.agents().mail().clone(),
             );
         }
         dispatcher.activate();
@@ -3884,6 +3951,35 @@ impl Session {
         }
     }
 
+    /// Tell the model how it looks at a picture file, once one is named in what came since
+    /// this was last asked.
+    fn tell_of_pictures(&mut self) {
+        // A copy asks with what the session it was cut from knows.
+        let is_hosted = self.settings.dispatcher.as_ref();
+        let is_hosted = is_hosted.is_some_and(|it| it.hosted().contains_key(view_image::SPEC_NAME));
+        if self.beside.is_some() || !is_hosted || !self.settings.reasoning.accepts(Part::Image) {
+            return;
+        }
+        let entries = self.transcript.entries();
+        let from = std::mem::replace(&mut self.pictures_seen, entries.len());
+        let names = |entry: &TranscriptEntry| view_image::names_picture(&entry.message);
+        // After a resume it looks at everything, and what was compacted away names nothing.
+        let is_named = entries.iter().skip(from).any(|entry| names(entry)) && {
+            let removed = self.removed();
+            // An output goes with the message that has its call.
+            let mut is_gone = false;
+            entries.iter().enumerate().any(|(at, entry)| {
+                if let Some(id) = &entry.id {
+                    is_gone = removed.contains(id);
+                }
+                at >= from && !is_gone && names(entry)
+            })
+        };
+        if is_named && !self.reads(view_image::is_known) {
+            self.tell_once(view_image::NOTE.to_owned(), true);
+        }
+    }
+
     /// Whether the next request has a message that `is` the one looked for.
     fn reads(&self, is: impl Fn(&Message) -> bool) -> bool {
         let found = |entry: &&Arc<TranscriptEntry>| is(&entry.message);
@@ -4329,6 +4425,7 @@ impl Session {
     /// turn and one steered into it are redacted and recorded alike. What comes
     /// back is the text as it was recorded, after redaction.
     fn record_user_message(&mut self, mut text: String, message: FromPerson) -> String {
+        self.approvals.owner_spoke();
         let FromPerson {
             attachments,
             typed,
@@ -4505,17 +4602,18 @@ impl Session {
 
     /// Store what a call's commands handed over, and say which parts its result holds. When
     /// one cannot be kept, all of them are left out, and the user is told: the command itself
-    /// is done.
-    async fn keep_pictures(&self, pictures: Vec<Attachment>) -> Vec<ContentPart> {
+    /// is done. The note tells the model, whose command said that the pictures are shown.
+    async fn keep_pictures(&self, pictures: Vec<Attachment>) -> (Vec<ContentPart>, Option<String>) {
         match self.prepare_attachments(pictures).await {
-            Ok(parts) => parts,
+            Ok(parts) => (parts, None),
             Err(error) => {
                 self.emitter.commit(CommittedPayload::Warning {
                     code: ATTACHMENTS_WARNING.to_owned(),
                     message: self.scrubbed(format!("a command's pictures were left out: {error}")),
                     hint: Some("fix what it names, then ask for the pictures again".to_owned()),
                 });
-                Vec::new()
+                let note = format!("[Servo: no picture of this call is shown: {error}]");
+                (Vec::new(), Some(note))
             }
         }
     }
@@ -4743,6 +4841,17 @@ impl Session {
             return;
         };
         self.deliver_directions(std::mem::take(&mut delivery.directed), steered);
+        for Said {
+            question_id, said, ..
+        } in std::mem::take(&mut delivery.said)
+        {
+            let msg_id = MsgId::from(self.mint("msg"));
+            self.record_message(CommittedPayload::QuestionAnswered {
+                msg_id,
+                question_id,
+                said,
+            });
+        }
         if delivery.notes.is_empty() && delivery.reports.is_empty() {
             return;
         }
@@ -4956,6 +5065,7 @@ impl Session {
             // that the owner sent.
             self.take_in_commands();
             self.settle_prompt(true);
+            self.tell_of_pictures();
             self.prompt_sent();
             let first = std::mem::take(&mut opening);
             let reply = match self.ask_model(&turn_id, cancel, first).await {
@@ -5250,6 +5360,12 @@ impl Session {
             // answer is committed, so the words are answered inside the turn they were
             // steered into.
             return Ok(self.end_answered(turn_id, cancel).await);
+        }
+
+        if let Some(called) = &self.asks_once {
+            called.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.answer_unrun_calls(&calls, false);
+            return Ok(Some(self.finish_interrupted(turn_id).await));
         }
 
         for call in &calls {
@@ -5695,11 +5811,14 @@ impl Session {
             Ok(mut outcome) => {
                 let after = outcome.state.take();
                 let shell = self.leave_shell(args.shell.as_deref(), state, after);
+                let (kept, unkept) = self.keep_pictures(pictures).await;
+                let notes: Vec<_> = note.into_iter().chain(unkept).collect();
+                let note = (!notes.is_empty()).then(|| notes.join("\n"));
                 let mut payload = self
                     .ran((&call_id, &args), outcome, shell, note.as_deref(), cancel)
                     .await;
                 if let CommittedPayload::ToolFinished { parts, .. } = &mut payload {
-                    *parts = self.keep_pictures(pictures).await;
+                    *parts = kept;
                 }
                 payload
             }

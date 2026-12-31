@@ -13,6 +13,7 @@
 //! What holds the browser of an app to its sites is in `browsing.rs`.
 
 mod agents;
+mod automations;
 mod branching;
 mod browsing;
 mod card;
@@ -36,6 +37,7 @@ mod voicing;
 #[cfg(feature = "voice")]
 mod voicing;
 mod widgets;
+mod workflows;
 mod workspaces;
 
 use std::collections::BTreeMap;
@@ -61,19 +63,21 @@ use servo_agent_sdk::protocol::rpc::{
     CheckProvider, ClearBrowser, CloseRecords, CloseSession, CreateWorkspace, DeleteAgent,
     DeleteSession, ExportSession, FindFiles, FindPackage, FindPackageUpdate, FindRecords,
     FindReferences, ForgetBrowserSite, ForkSession, Hello, IN_SESSION, InSession, InstallVoice,
-    KeepBrowserTabs, KeepSession, ListAgents, ListBranches, ListChoices, ListFiles, ListFolders,
-    ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts, ListProviders,
-    ListPullChoices, ListPulls, ListReviewers, ListSessions, ListSettings, ListWidgets,
-    ListWorkspaces, LookAtWidget, MakeProject, MoveToWorktree, OpenFolder, OpenRecords,
-    OpenSession, PROTOCOL, PinSession, PresentSession, ReadAgent, ReadAppSettings,
-    ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog, ReadDeletion,
-    ReadEvents, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords,
-    ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
-    RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget, RenameSession, RerunCheck, RunDoctor,
-    SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting,
-    SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp,
-    StartFromPull, StartVoice, StopSession, StopVoice, SwitchBranch, TakeDownload, TakeFork,
-    TellOwner, TestProvider, TrustFolder, TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles,
+    KeepBrowserTabs, KeepSession, ListAgents, ListAutomations, ListBranches, ListChoices,
+    ListFiles, ListFolders, ListMcpServers, ListModels, ListOpenPulls, ListPackages, ListPrompts,
+    ListProviders, ListPullChoices, ListPulls, ListReviewers, ListSessions, ListSettings,
+    ListWidgets, ListWorkflows, ListWorkspaces, LookAtAutomation, LookAtWidget, MakeProject,
+    MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession,
+    ReadAgent, ReadAppSettings, ReadAutomation, ReadAutomationOf, ReadBrowserProjects,
+    ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog, ReadDeletion, ReadEvents, ReadFile,
+    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadSessionBlob,
+    ReadStorage, ReadUsage, ReadVoice, ReadWorkflow, RemoveAutomation, RemoveMcpServer,
+    RemovePackage, RemoveProvider, RemoveVoice, RemoveWidget, RenameSession, RerunCheck,
+    RunAutomation, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
+    SetProviderKey, SetSetting, SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp,
+    SignOutOfGitHub, SignOutOfMcp, StartFromPull, StartVoice, StopSession, StopVoice, SwitchBranch,
+    TakeDownload, TakeFork, TellOwner, TestAutomation, TestProvider, TrustFolder,
+    TurnOffAutomation, TurnOnAutomation, TurnOnWidget, UnsetSetting, UntakeFork, WatchFiles,
     WatchSessions, Welcome, WriteAgent, WriteFile,
 };
 use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
@@ -567,6 +571,17 @@ impl App {
                 SignInToMcp => mcp::sign_in,
                 CancelMcpSignIn => mcp::cancel,
                 SignOutOfMcp => mcp::sign_out,
+                ListAutomations => automations::list,
+                ReadAutomation => automations::read,
+                ReadAutomationOf => automations::of,
+                LookAtAutomation => automations::look,
+                TurnOnAutomation => automations::turn_on,
+                TurnOffAutomation => automations::turn_off,
+                RunAutomation => automations::run,
+                TestAutomation => automations::test,
+                RemoveAutomation => automations::remove,
+                ListWorkflows => workflows::list,
+                ReadWorkflow => workflows::read,
                 ListWidgets => widgets::list,
                 LookAtWidget => widgets::look,
                 TurnOnWidget => widgets::turn_on,

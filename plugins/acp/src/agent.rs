@@ -869,6 +869,7 @@ impl Agent {
     async fn replay(self: &Arc<Self>, id: &str, handle: &str) -> Result<(), RpcError> {
         let ViewMoment { page, queue, .. } = self.ask_in(handle, &ViewOpen::default()).await?;
         let mut older = page.older;
+        let waiting = page.waiting;
         let mut pages: Vec<Vec<Block>> = vec![page.blocks];
         while older && pages.iter().map(Vec::len).sum::<usize>() < REPLAYED_MOST {
             let Some(first) = pages.last().and_then(|page| page.first()) else {
@@ -888,6 +889,12 @@ impl Agent {
                 let line = format!("_Older messages are not shown here. {command} has them._");
                 chat.line(self, &line);
             }
+            // What still waits for the user is asked again, however long ago it was.
+            let first = pages.last().and_then(|page| page.first());
+            let first = first.map(|block| block.id.order());
+            let before = |block: &Block| first.is_some_and(|first| block.id.order() < first);
+            let waiting: Vec<_> = waiting.into_iter().filter(before).collect();
+            chat.show(self, &waiting, true);
             for page in pages.iter().rev() {
                 chat.show(self, page, true);
             }

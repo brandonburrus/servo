@@ -1,16 +1,18 @@
 import type * as Servo from "servo-protocol";
+import { Automations } from "./automations";
 import type { Browser } from "./browser/browser";
 import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
 import { Edits } from "./edits";
 import type { KeptTabs } from "./files";
+import { Flows } from "./flows";
 import type { Host, StoreFile } from "./host";
 import { Notices } from "./notices";
 import { Pulls } from "./pulls";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
 import { type Listener, Problem, Server, within } from "./server";
-import { type Item, type Lists, VIEW, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, rootOf } from "./sidebar";
+import { CHATS, CHATS_SPACE, type Item, type Lists, NO_CHATS, VIEW, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, rootOf } from "./sidebar";
 import { Manage } from "./manage";
 import { Start } from "./start";
 import { Store } from "./store";
@@ -23,15 +25,18 @@ import type { Terminal } from "./terminals";
 export interface Own {
   roots: string[];
   sessions: string[];
+  /** The projects whose sessions are folded away, and `PROJECTS` when all projects are. */
   closed: string[];
   /** How the sidebar is grouped, ordered, and filtered. */
   view?: Partial<View>;
   /** The folder that the last new project went into. */
   projects?: string;
+  /** Whether the owner began a chat, so that there is something to show without any project. */
+  chats?: boolean;
 }
 
 export const ownLists = (own: Own, row: Servo.SessionRow, showsTerminal: boolean) =>
-  own.roots.includes(rootOf(row)) &&
+  (row.chat || own.roots.includes(rootOf(row))) &&
   (showsTerminal || own.sessions.includes(row.id) || row.source === "automation");
 
 /** The workspaces, with what Servo knows of them. */
@@ -45,6 +50,9 @@ export interface Handoff {
   at: string;
   words: string;
 }
+
+/** What stands for the section with the projects among those that are closed. A project has a whole path. */
+export const PROJECTS = "projects";
 
 /** The open files of so many sessions are kept. */
 const TABS_OF = 300;
@@ -60,9 +68,12 @@ export class Desk extends Store implements Listener {
   readonly notices: Notices;
   /** What the owner does with sessions beside working in them. */
   readonly manage: Manage;
+  /** What starts by itself. */
+  readonly automations: Automations;
+  readonly flows: Flows;
   /** The browser of the app, where it has one. */
   readonly views: Views | null;
-  lists: Lists = { waiting: [], pinned: [], groups: [], sections: [] };
+  lists: Lists = { waiting: [], pinned: [], chats: NO_CHATS, groups: [], sections: [] };
   /** Whether what the app kept is read. */
   isRead = false;
   isListed = false;
@@ -71,7 +82,7 @@ export class Desk extends Store implements Listener {
   first: Start | null = null;
   /** The folders that the app was asked to open and has not yet, as by `servo app`. */
   handed: string[] = [];
-  /** Hears which project the first start ended in. */
+  /** Hears which project the first start ended in, or `CHATS`. */
   settled: (root: string) => void = () => {};
   own: Own = { roots: [], sessions: [], closed: [] };
   /** Whether sessions of a terminal are listed too, as the settings say. */
@@ -112,6 +123,9 @@ export class Desk extends Store implements Listener {
     this.server.listener = this;
     this.notices = new Notices(this, host);
     this.manage = new Manage(this);
+    this.automations = new Automations(this.server, (text, session) =>
+      this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
+    this.flows = new Flows(this.server, () => this.own.roots);
     this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
 
@@ -174,9 +188,9 @@ export class Desk extends Store implements Listener {
 
   // The first start
 
-  /** Without any workspace there is nothing to show, so the owner chooses one. */
+  /** Without any workspace or chat there is nothing to show, so the owner chooses. */
   private asksFirst() {
-    if (!this.own.roots.length) this.first ??= new Start(this);
+    if (!this.own.roots.length && !this.own.chats) this.first ??= new Start(this);
     this.isRead = true;
     this.changed();
   }
@@ -200,9 +214,10 @@ export class Desk extends Store implements Listener {
     this.changed();
   }
 
-  /** The setup is over: with the project at `root`, or for a session that waited, or it was left. */
+  /** The setup is over: with the project at `root` or with `CHATS`, or for a session that waited, or it was left. */
   hasSetUp(root: string | null, from: Conversation | null) {
     this.first = null;
+    if (root === CHATS) this.owns({ chats: true });
     if (root) this.settled(root);
     this.changed();
     if (from?.stage.is === "needs") from.again();
@@ -275,6 +290,7 @@ export class Desk extends Store implements Listener {
     void this.list();
     this.readSettings();
     this.readWidgets();
+    void this.automations.read();
     for (const it of this.everyone) {
       if (it.viewers > 0) it.look();
       // What was on its way is sent again, in the same words and once.
@@ -357,6 +373,7 @@ export class Desk extends Store implements Listener {
       // One may have been named while it was read.
       for (const it of this.conversations.values()) if (it.handle && it.title) this.marksTitle(it);
       for (const it of this.conversations.values()) this.startedFrom(it);
+      for (const id of this.conversations.keys()) this.follows(id);
       this.workspaces = workspaces;
       this.problem = null;
       this.isListed = true;
@@ -407,17 +424,25 @@ export class Desk extends Store implements Listener {
     const open = this.conversations.get(running.id);
     this.rows.set(running.id, {
       ...row, running: running.running, title: (open?.handle ? open.title : null) ?? running.title ?? row.title ?? null, cwd: running.cwd,
-      root: running.root ?? row.root ?? null, worked: running.worked ?? [],
+      root: running.root ?? row.root ?? null, worked: running.worked ?? [], chat: !!running.chat,
       // Going on in one brings it back, and what it came to before is no news any more.
       archived: false, ended: null,
     });
+    this.follows(running.id);
     return true;
+  }
+
+  /** Another window can have made the chat `id` a project. */
+  private follows(id: string) {
+    const [it, row] = [this.conversations.get(id), this.rows.get(id)];
+    if (it?.isChat && row && !row.chat) it.becomes(rootOf(row), row.cwd);
   }
 
   private sessionsChanged(change: Servo.SessionsChanged) {
     const before = new Map(this.rows);
-    // One can end before the list had it, such as a short one of a terminal. The list sees that then.
-    const isAllKnown = change.changed.map((it) => this.put(it)).every(Boolean) && change.removed.every((id) => this.rows.has(id));
+    // One can end before the list had it, such as a short one of a terminal. The list sees that then,
+    // and whether a chat ended because another window made it a project.
+    const isAllKnown = change.changed.map((it) => this.put(it)).every(Boolean) && change.removed.every((id) => this.rows.has(id) && !this.rows.get(id)!.chat);
     for (const id of change.removed) {
       const row = this.rows.get(id);
       if (!row) continue;
@@ -432,6 +457,8 @@ export class Desk extends Store implements Listener {
     if (isAllKnown) this.regroupSoon();
     else void this.list();
     this.readsAfter(before);
+    // A run that began, ended, or asks changes what its automation says.
+    if ([...change.changed.map((it) => it.id), ...change.removed].some((id) => this.rows.get(id)?.source === "automation")) this.automations.touch();
     for (const row of change.changed) {
       const shown = this.conversations.get(row.id);
       if (!shown) continue;
@@ -445,7 +472,7 @@ export class Desk extends Store implements Listener {
   private readsAfter(before: ReadonlyMap<string, Servo.SessionRow>) {
     const isOver = (row: Servo.SessionRow) => !!row.worked?.length && row.running?.state === "idle" && before.get(row.id)?.running?.state !== "idle";
     const roots = new Set([...this.rows.values()].filter(isOver).map(rootOf));
-    for (const root of roots) this.pullsOf(root).readBranches(true, true);
+    for (const root of roots) if (root !== CHATS) this.pullsOf(root).readBranches(true, true);
   }
 
   /** An open session has another name. */
@@ -559,6 +586,10 @@ export class Desk extends Store implements Listener {
     this.server.call("sessions.seen", { id }, () => {});
     this.regroupSoon();
   }
+  /** The sessions here that have a workflow at work. */
+  get flowing(): Conversation[] {
+    return [...this.conversations.values()].filter((it) => !!it.session && !!it.activity?.workflow);
+  }
   /** The conversation of the session, if it is open here. */
   openHere = (id: string) => {
     const it = this.conversations.get(id);
@@ -567,7 +598,7 @@ export class Desk extends Store implements Listener {
 
   /** What the owner calls a workspace, and how it looks. */
   space = (root: string): Servo.Workspace =>
-    this.workspaces.find((it) => it.root === root) ?? { name: nameOf(root), root };
+    root === CHATS ? CHATS_SPACE : (this.workspaces.find((it) => it.root === root) ?? { name: nameOf(root), root });
   /** Change that. An empty text is what it is by itself. */
   async dress(root: string, change: { name?: string; icon?: string; color?: string }) {
     const before = this.workspaces;
@@ -603,6 +634,7 @@ export class Desk extends Store implements Listener {
   }
   isWhole = (root: string) => this.whole.has(root);
 
+  /** Whether the sessions of a project are shown, or with `PROJECTS` the projects themselves. */
   isOpen = (root: string) => !this.own.closed.includes(root);
   toggleOpen(root: string) {
     const { closed } = this.own;
@@ -675,12 +707,12 @@ export class Desk extends Store implements Listener {
   isRunning = (id: string) => this.rows.get(id)?.running != null;
   nameOf = (root: string) => this.space(root).name;
 
-  /** Fold every workspace, or open them all when none is open. */
+  /** Fold every workspace and the chats, or open them all when none is open. */
   toggleAll() {
-    this.owns({ closed: this.areClosed ? [] : [...this.own.roots] });
+    this.owns({ closed: this.areClosed ? [] : [...this.own.roots, CHATS] });
   }
   get areClosed() {
-    return this.own.roots.every((root) => !this.isOpen(root));
+    return !this.isOpen(CHATS) && (!this.isOpen(PROJECTS) || this.own.roots.every((root) => !this.isOpen(root)));
   }
 
   /** Take a folder that the owner chose. It gives back the project it belongs to. */
@@ -689,6 +721,14 @@ export class Desk extends Store implements Listener {
     if (!this.own.roots.includes(root)) this.owns({ roots: [...this.own.roots, root] });
     this.pullsOf(root).readBranches();
     return root;
+  }
+
+  /** The chat `id` was made a project in the folder `path`, and goes on there. */
+  async madeProject(id: string, path: string) {
+    const root = await this.add(path);
+    this.marks(id, { chat: false, root, cwd: root });
+    this.conversations.get(id)?.becomes(root, root);
+    void this.list();
   }
 
   /** The next new project goes into the same folder. */
@@ -741,7 +781,7 @@ export class Desk extends Store implements Listener {
     } else {
       const cwd = to.cwd ?? at.cwd;
       const { root } = cwd === at.cwd ? at : await this.server.ask("folders.open", { path: cwd });
-      next = Conversation.begun(root, cwd, to.worktree ?? null, this);
+      next = Conversation.begun(root, root === CHATS ? "" : cwd, to.worktree ?? null, this);
       next.isFor(to);
     }
     if (!next) throw new Problem("That session is not there any more");
@@ -819,6 +859,7 @@ export class Desk extends Store implements Listener {
     if (it.session === null) {
       for (const [root, one] of this.fresh) if (one === it) this.fresh.delete(root);
       this.takes(id);
+      if (it.isChat && !this.own.chats) this.owns({ chats: true });
       it.moves(id, null);
       it.forgetMove();
     }
@@ -858,7 +899,11 @@ export class Desk extends Store implements Listener {
       case "sessions.changed": return this.sessionsChanged(params as Servo.SessionsChanged);
       case "sessions.moved": {
         const moved = params as Servo.SessionMoved;
-        return as(moved.handle)?.wasMoved(moved);
+        const it = as(moved.handle);
+        it?.wasMoved(moved);
+        // Its row says whether it is a project now.
+        if (it?.isChat) void this.list();
+        return;
       }
       case "sessions.ended": {
         const ended = params as Servo.SessionEnded;
@@ -896,7 +941,7 @@ export class Desk extends Store implements Listener {
         const isOpenHere = this.conversations.get(row.id)?.handle != null;
         return (isOpenHere || this.isOwn(row)) && now.surfaces <= (isOpenHere ? 1 : 0);
       })
-      .map((row) => ({ id: row.id, name: row.title ?? "New session" }))
+      .map((row) => ({ id: row.id, name: row.title ?? (row.chat ? "New chat" : "New session") }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 

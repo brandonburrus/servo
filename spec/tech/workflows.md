@@ -1042,6 +1042,7 @@ The owner approved these additions. These are built:
 | `PagePart::Preview` | The dim box with the last lines of a step |
 | `SlashCommandOptions::yielding_last`, `SlashCommand::inputs` | A command that gives way to skills too, and the names that are colored as its inputs |
 | `WorkflowNews` | The records in the log, which every surface words alike |
+| `SessionWorkflows` | A service that shows and changes the newest run of a session, for an [app](mac-app.md#workflows) |
 
 Part 3 added these:
 

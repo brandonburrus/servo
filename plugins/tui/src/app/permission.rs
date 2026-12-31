@@ -138,7 +138,7 @@ impl Ask {
         unreadable: Option<String>,
         rerun: bool,
     ) -> Self {
-        let is_start = items.iter().any(is_start);
+        let is_start = matches!(items.as_slice(), [item] if is_start(item));
         let mut answers = match is_start {
             true => vec![PermissionDecision::Once],
             false => vec![PermissionDecision::Deny, PermissionDecision::Once],
@@ -210,8 +210,12 @@ impl Ask {
     }
 
     /// What would begin, when the question is about that and not about the line.
+    /// Where anything else waits for the answer too, the line has to be read.
     pub(crate) fn starts(&self) -> Option<Starts<'_>> {
-        self.items.iter().find_map(|item| match &item.cause {
+        let [item] = self.items.as_slice() else {
+            return None;
+        };
+        match &item.cause {
             PermissionCause::Start {
                 question,
                 about,
@@ -223,12 +227,12 @@ impl Ask {
                 workflow: workflow.as_deref(),
             }),
             _ => None,
-        })
+        }
     }
 
     /// Whether a workflow would start, which is all that the question is about.
     pub(crate) fn begins(&self) -> bool {
-        self.items.iter().any(is_start)
+        matches!(self.items.as_slice(), [item] if is_start(item))
     }
 
     pub(crate) fn read(&self) -> Read {
@@ -781,7 +785,10 @@ impl App {
     /// the line it was pressed over.
     pub(crate) fn take_agents(&mut self) {
         self.taking_agents = !self.agent_asks.is_empty();
-        self.bring_agents_forward();
+        match self.taking_agents {
+            true => self.bring_agents_forward(),
+            false => self.open_later(),
+        }
     }
 
     /// A key while a permission question is on screen.

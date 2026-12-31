@@ -328,6 +328,14 @@ impl<'a> Page<'a> {
                 self.by(Speaker::Agents);
                 self.report(content, agents);
             }
+            EventPayload::QuestionAnswered { said, .. } => {
+                if let Some(answer) = &said.answer {
+                    self.by(Speaker::Asker);
+                    self.text(answer);
+                    let name = inline(&self.clean(said.name()));
+                    self.note(&format!("Answer to {name}"));
+                }
+            }
             EventPayload::HookContext { name, content, .. } => {
                 self.by(Speaker::Hook(name.clone()));
                 self.text(hook_words(content).map_or(content, |(_, words)| words));

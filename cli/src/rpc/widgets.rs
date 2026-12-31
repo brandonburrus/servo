@@ -17,7 +17,7 @@ use crate::manager::for_a_person;
 use crate::verbs::Load;
 
 /// `error` in the words of the plugin alone, which are whole sentences.
-fn refused(error: Error) -> RpcError {
+pub(super) fn refused(error: Error) -> RpcError {
     let mut said = refusal(error.clone());
     error.message().clone_into(&mut said.message);
     if let Some(data) = &mut said.data {

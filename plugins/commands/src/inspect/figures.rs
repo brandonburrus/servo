@@ -2,7 +2,7 @@
 
 use servo_agent_sdk::{
     COMPACTION_PURPOSE, COST_UNITS_PER_USD, CacheTtl, EventPayload, InspectedStep, PriceTable,
-    REVIEW_PURPOSE, ReqId, StepKind, StoredRecord, Usage, cost_of_reply,
+    QuestionId, REVIEW_PURPOSE, ReqId, StepKind, StoredRecord, Usage, cost_of_reply,
 };
 
 pub(super) use crate::text::many;
@@ -144,7 +144,11 @@ impl Figures {
                 }
                 EventPayload::PermissionRequested { .. }
                 | EventPayload::ApprovalRequested { .. }
-                | EventPayload::QuestionRequested { .. } => waits.push(record.at_ms),
+                | EventPayload::QuestionRequested { later: false, .. } => {
+                    waits.push(record.at_ms);
+                }
+                EventPayload::QuestionResolved { question_id, .. }
+                    if !is_waited_for(step, question_id) => {}
                 EventPayload::PermissionResolved { .. }
                 | EventPayload::ApprovalResolved { .. }
                 | EventPayload::QuestionResolved { .. } => {
@@ -264,6 +268,14 @@ impl Spent {
     }
 }
 
+/// Whether a call of `step` stood still until question `id` was answered.
+fn is_waited_for(step: &InspectedStep, id: &QuestionId) -> bool {
+    step.events.iter().any(|event| {
+        matches!(&event.payload, EventPayload::QuestionRequested { question_id, later: false, .. }
+            if question_id == id)
+    })
+}
+
 /// How long the command of `step` waited for the person or a reviewer while it ran.
 fn asked_within(step: &InspectedStep) -> u64 {
     let started = step
@@ -277,11 +289,14 @@ fn asked_within(step: &InspectedStep) -> u64 {
     let mut waited = 0;
     for (event, record) in step.events.iter().zip(&step.records).skip(started) {
         match &event.payload {
-            EventPayload::QuestionRequested { .. } | EventPayload::ApprovalRequested { .. } => {
+            EventPayload::QuestionRequested { later: false, .. }
+            | EventPayload::ApprovalRequested { .. } => {
                 from = record.at_ms;
             }
             // Of a command that a script of it called.
             EventPayload::PermissionReviewed { latency_ms, .. } => waited += latency_ms,
+            EventPayload::QuestionResolved { question_id, .. }
+                if !is_waited_for(step, question_id) => {}
             EventPayload::QuestionResolved { .. } | EventPayload::ApprovalResolved { .. } => {
                 waited += from
                     .take()

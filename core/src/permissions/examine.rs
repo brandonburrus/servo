@@ -498,13 +498,20 @@ impl<'a> Check<'a> {
             && self.against(command, &command.argv()).is_none()
     }
 
+    /// Whether a command has the name of one of Servo's and is certain to be that one. On a
+    /// line that sets `PATH` it could be any program. A named shell that did so earlier finds
+    /// Servo's own first all the same.
+    fn is_servos(&self, command: &LineCommand) -> bool {
+        self.around.hosted.contains_key(command.name()) && !self.reading.assigns
+    }
+
     /// Whether a command is one of Servo's that nothing stands against but the
     /// mode, so that its own word settles it.
     fn can_say(&self, command: &LineCommand) -> bool {
         let words = command.argv();
         command.quiet
-            && !self.only_starts_agent(command)
-            && self.around.hosted.contains_key(command.name())
+            && !self.only_hands_on(command)
+            && self.is_servos(command)
             && words.iter().all(Option::is_some)
             && matches!(
                 self.against(command, &words),
@@ -512,14 +519,29 @@ impl<'a> Check<'a> {
             )
     }
 
-    /// Whether a command hands work to an agent and does nothing else. In `auto` that
-    /// needs no review, because each command the agent runs is checked.
-    fn only_starts_agent(&self, command: &LineCommand) -> bool {
+    /// Whether a command hands work to an agent, or a question to another session, and does
+    /// nothing else. In `auto` that needs no review, because each command the agent runs is
+    /// checked, and what answers a question runs none.
+    fn only_hands_on(&self, command: &LineCommand) -> bool {
         self.policy.mode == PermissionMode::Auto
             && !self.around.commands_altered()
             && !self.tools.on_changed_path()
+            && self.is_servos(command)
             && command.quiet
-            && command.name() == "agent"
+            && (self.only_starts_agent(command) || self.only_asks_session(command))
+    }
+
+    fn only_asks_session(&self, command: &LineCommand) -> bool {
+        command.name() == crate::others::COMMAND
+            && command
+                .words
+                .get(1)
+                .and_then(Word::known)
+                .is_some_and(|verb| verb == "ask")
+    }
+
+    fn only_starts_agent(&self, command: &LineCommand) -> bool {
+        command.name() == "agent"
             // Nothing checks what an agent that is another program runs.
             && self
                 .around
@@ -566,7 +588,7 @@ impl<'a> Check<'a> {
         };
         let mut git_reads = false;
         if matches!(cause, PermissionCause::Mode { .. }) {
-            if self.only_starts_agent(command) {
+            if self.only_hands_on(command) {
                 examined.allow(self.policy.allowance(AllowedBy::Mode));
                 return;
             }
@@ -797,7 +819,7 @@ impl<'a> Check<'a> {
         item: &PermissionItem,
     ) -> Option<Vec<String>> {
         let undecided = matches!(item.cause, PermissionCause::Mode { .. });
-        (undecided && command.quiet && self.around.hosted.contains_key(command.name()))
+        (undecided && command.quiet && self.is_servos(command))
             .then(|| item.words[1..].iter().cloned().collect())
             .flatten()
     }

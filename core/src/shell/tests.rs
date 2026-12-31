@@ -2312,3 +2312,24 @@ async fn no_full_output_is_saved_while_the_disk_is_nearly_full() {
     let text = "a line\n".repeat(100);
     assert!(shell.shortened("message", &text).await.contains(why));
 }
+
+#[test]
+fn commands_get_a_bash_that_none_of_them_could_have_written() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("a folder");
+    let [work, own] = ["work", "own"].map(|name| dir.path().join(name));
+    for folder in [&work, &own] {
+        std::fs::create_dir(folder).expect("a folder");
+        let bash = folder.join("bash");
+        std::fs::write(&bash, "#!/bin/sh\n").expect("a program");
+        let runs = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(&bash, runs).expect("a program");
+    }
+    let path = std::env::join_paths([&work, &own]).expect("a path");
+    assert_eq!(
+        super::find_bash(Some(&path), &work),
+        own.join("bash").display().to_string()
+    );
+    let theirs = super::find_bash(Some(work.as_os_str()), &work);
+    assert!(theirs.ends_with("/bin/bash"), "{theirs}");
+}

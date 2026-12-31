@@ -5,19 +5,20 @@ use std::sync::Arc;
 
 use servo_agent_sdk::protocol::{CommandFacts, CommandNews, WorkflowFacts, WorkflowNews};
 use servo_agent_sdk::view::{
-    AgentBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState, CommandBlock,
-    CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock, NamedFile, NoteAbout,
-    NoteBlock, OutsideBlock, PermissionBlock, Problem, QuestionBlock, ReplyBlock, SandboxBlock,
-    ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
+    AgentBlock, AnswerBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState,
+    CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock,
+    NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock, Problem, QuestionBlock,
+    ReplyBlock, SandboxBlock, ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock,
+    WarningBlock,
 };
 use servo_agent_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
     EventPayload, ExecOutcome, FinishReason, GrantDecision, GrantId, GrantRequest, InvocationId,
     MemoryCounts, ModelNames, MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId,
-    PermissionMode, QuestionId, QuestionOutcome, ReapOutcome, ReportedAgent, ReqId, ReviewResult,
-    StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
-    agent_answers, display_safe, ended_caption, format_usd, hook_caption, hook_words,
-    is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
+    PermissionMode, QuestionId, QuestionOutcome, QuestionStep, ReapOutcome, ReportedAgent, ReqId,
+    ReviewResult, StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
+    WakeTrigger, agent_answers, asked_line, display_safe, ended_caption, format_usd, hook_caption,
+    hook_words, is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
     model_error_hint, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
 };
 
@@ -335,6 +336,11 @@ impl Fold {
         self.held.is_empty()
     }
 
+    /// Whether the block at `order` is a question that has no answer yet.
+    pub(super) fn is_asked(&self, order: u64) -> bool {
+        self.questions.values().any(|(at, _)| *at == order)
+    }
+
     fn live(&self) -> impl Iterator<Item = u64> {
         let live = self.held.iter();
         let live = live.filter(|(_, block)| block.state == BlockState::Live);
@@ -508,6 +514,16 @@ impl Fold {
             } => {
                 let text = format!("Renamed to {}", safe(title));
                 self.set(NoteAbout::Name, text, Vec::new());
+            }
+            EventPayload::SessionAsked {
+                title,
+                question,
+                problem,
+                ..
+            } => {
+                let unanswered = problem.as_ref().map_or("", |_| " (not answered)");
+                let line = asked_line(title.as_deref(), question);
+                self.note(NoteAbout::Other, safe(&format!("{line}{unanswered}")));
             }
             EventPayload::UserMessage {
                 msg_id,
@@ -806,6 +822,8 @@ impl Fold {
                 own_words,
                 look,
                 page,
+                steps,
+                later,
                 agent,
             } => {
                 if let Some(order) = self.calls.get(call_id).copied() {
@@ -820,10 +838,12 @@ impl Fold {
                 asked.allow_blank = *allow_blank;
                 asked.own_words = *own_words;
                 asked.look = look.clone();
-                asked.look.warning = look.warning.as_deref().map(safe);
-                for text in asked.look.texts_mut() {
+                asked.steps.clone_from(steps);
+                let steps = asked.steps.iter_mut().flat_map(QuestionStep::texts_mut);
+                for text in asked.look.texts_mut().chain(steps) {
                     *text = safe(text);
                 }
+                asked.later = *later;
                 // As it is written: a surface has to show what would mislead the owner.
                 asked.page = page.as_deref().cloned();
                 asked.agent.clone_from(agent);
@@ -837,12 +857,13 @@ impl Fold {
                 }
                 self.questions.insert(
                     question_id.clone(),
-                    (order, !look.is_beside && agent.is_none()),
+                    (order, !look.is_beside && !later && agent.is_none()),
                 );
             }
             EventPayload::QuestionResolved {
                 question_id,
                 outcome,
+                said,
             } => {
                 if let Some((order, _)) = self.questions.remove(question_id) {
                     self.change(order, |block| {
@@ -851,6 +872,23 @@ impl Fold {
                             asked.outcome = Some(*outcome);
                         }
                     });
+                }
+                if let Some(refusal) = said.as_ref().and_then(|said| said.refusal()) {
+                    let note = NoteBlock::new(NoteAbout::Other);
+                    self.add(BlockKind::Note(note), safe(&refusal));
+                }
+            }
+            EventPayload::QuestionAnswered {
+                msg_id,
+                question_id,
+                said,
+            } => {
+                if let Some(answer) = &said.answer {
+                    let name = safe(said.name());
+                    let text = format!("Your answer to {name}");
+                    let answer =
+                        AnswerBlock::new(msg_id.clone(), question_id.clone(), name, safe(answer));
+                    self.message(msg_id, BlockKind::Answer(answer), text);
                 }
             }
             // The line and what it is made of stay as they are written: a surface has to show
@@ -1831,7 +1869,8 @@ impl Fold {
             return self.change(asked.order, |block| block.text = text);
         }
         let is_question = matches!(news, WorkflowNews::Question { .. });
-        let order = self.add(BlockKind::Note(NoteBlock::new(NoteAbout::Other)), text);
+        let note = NoteBlock::new(NoteAbout::Other).with_workflow(news.note());
+        let order = self.add(BlockKind::Note(note), text);
         if is_question {
             self.workflow_asks = Some(WorkflowAsks {
                 order,

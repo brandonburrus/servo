@@ -95,6 +95,8 @@ pub(crate) enum Press {
     Key(KeyEvent),
     /// A choice of the question in the place of the prompt.
     Choice(usize),
+    /// The title of one of the questions that are asked together.
+    Step(usize),
     /// What is written beside those choices.
     Beside,
     /// A row of the list over the prompt, or in its place.

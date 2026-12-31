@@ -56,7 +56,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"servo-mac","version":"0.15.0"}}}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":5}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":7}}
 ```
 
 - **The number changes only when it must**, by the rule of [versions and
@@ -395,6 +395,25 @@ The owner's [widgets](widgets.md), for a settings page. What they show in a sess
 
 A change reaches every session that is open. None of these can be called from a command of the model, except `widgets.list`.
 
+### About automations and workflows
+
+The owner's [automations](automations.md), as `/automation` has them, and the [workflows](workflows.md) that a session could start.
+
+| Call | It gets | It gives |
+|---|---|---|
+| `automations.list` | none | Each one: `name`, what it is `about`, `when` it runs, its `state` (`on`, `off`, `changed`, or `broken`), `why` it is off, the runs that work now, the `last` one, the `next` times, and what it cost `today`. Beside them what all of them cost today, and the limit |
+| `automations.read` | `name` | One in full: its task or workflow, its scripts, its limits, the last runs, and the `facts` of its page without the parts that stand apart |
+| `automations.of` | `session` | Which automation started a session, what set it off, and the title of what was found. Empty for one that the owner started |
+| `automations.look` | `name` | The page that the owner has to see before it is on, the hosts that it did not reach before, and the `digest` of all of it |
+| `automations.turn_on` | `name`, `digest?` | What happens next, as a sentence. One that is not what was approved needs the digest of what was looked at |
+| `automations.turn_off`, `automations.remove` | `name` | `{}` |
+| `automations.run` | `name`, `past_limits?` | `started` with the session, or `full` with why, when a limit of the day is in the way |
+| `automations.test` | `name`, `digest?` | What its checks find now, and which of it is new. It starts nothing. A script that is not approved needs the digest |
+| `workflows.list` | `cwds?` | Each one of the owner and of these folders that are trusted: `name`, `about`, `inputs`, `limits`, its first `steps`, its `folder`, when it was last used, and what is wrong with its file |
+| `workflows.read` | `name`, `cwd?` | One with the `plan` of its steps, its files, and its past runs |
+
+A command of the model can list and read them, and none of the others. What is returned has secrets taken out. A workflow is started as the owner would type it, as `/<name>` in a session.
+
 ### About Servo
 
 Each takes `cwd` where the answer depends on the project.
@@ -437,7 +456,7 @@ shows the same conversation.
 
 | Method or notification | Holds |
 |---|---|
-| `session.view.open` | `limit?` (200 blocks). Answers the newest `blocks`, whether there are `older` and `newer` ones, the messages that wait in `queue` and `unsent`, and a `position`, the last event |
+| `session.view.open` | `limit?` (200 blocks). Answers the newest `blocks`, whether there are `older` and `newer` ones, the messages that wait in `queue` and `unsent`, the open questions before the first block in `waiting`, and a `position`, the last event |
 | `session.view.history` | One of `before`, `after`, or `around`, as in `sessions.read`, or none for the newest, and `limit?`, at most 1,000. Refused before `session.view.open` |
 | `session.view.block` | One block, whole. A block with an ID that is known replaces it |
 | `session.view.text` | A block's `id`, the `part` it adds to (`markdown`, `command`, or the `output`'s `end`), and what to `add`, while something is being written |
@@ -467,7 +486,7 @@ shows the same conversation.
 | `shell` | A `!` command, as `command` |
 | `agent` | An agent that ended, how, and what it said. One that starts is in the `counts` of the command that started it |
 | `hook` | What a hook gave the model, and which hook |
-| `question` | The request's ID, what is asked, a line of warning, the choices and whether they are all there is to answer, whether it takes an answer in the owner's `own_words` instead of one, the [page](automations.md#making-one) that has to be read first, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
+| `question` | The request's ID, what is asked, a line of warning, the choices and whether they are all there is to answer, whether it takes an answer in the owner's `own_words` instead of one, the [page](automations.md#making-one) that has to be read first, the [questions asked together, the recommended choice, the previews, and whether it waits](questions.md), and later how it ended: `answered`, `declined`, `cancelled`, or `withdrawn`. Not what the owner answered, which the [log holds only for one that waited](protocols.md#event-schema) |
 | `permission`, `sandbox` | The request's ID, what is asked, the agent and shell behind it, and later the answer. Who gave it is `user`, `policy`, or `hook` |
 | `grant` | The request's ID, what a job asks for (`listen`, with its `ports` and `command`), the agent behind it, and later the answer and who gave it |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
@@ -525,6 +544,7 @@ shows the same conversation.
 | `servers.give` | `servers`, the MCP servers of this client, in place of the ones given before. The answer has `waits` when a turn has to end first, and what came of each: its `command`, or why it is left out |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `jobs.list`, `jobs.log`, `jobs.stop` | The commands that run in the background, the end of what one printed, and an end to it. The terminal has `/jobs` for the same, which is a page and shows a job and its log apart |
+| `workflow.read`, `workflow.step`, `workflow.repair`, `workflow.stop`, `workflow.resume`, `workflow.save` | The newest run of a workflow in the session: its plan, each step and entry with how it stands, and what it cost, then one step in full. A failed step can run again or be skipped. `activity.workflow` says that one runs and where it is, and a `note` has `workflow` when it is a line about one |
 | `widgets` in `hello`, `widget.press`, `widget.page` | Whether this client draws [widgets](widgets.md). It then hears what they show with each change, and can press a button. A page has only its title, its command, and a `version` there. `widget.page` reads its rows |
 | `warnings` in the answer to `open` | What startup had to say. `sessions.open` gives the same ones for a session that it starts, so an app shows them once |
 

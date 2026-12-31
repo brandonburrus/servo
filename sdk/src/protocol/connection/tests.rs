@@ -39,7 +39,7 @@ fn the_greeting_is_pinned() {
     called(
         &Hello::new(ClientKind::Surface, "0.12.0"),
         "hello",
-        json!({"protocol": 5, "version": "0.12.0", "client": "surface"}),
+        json!({"protocol": 7, "version": "0.12.0", "client": "surface"}),
     );
     shaped(
         &Welcome::new(
@@ -53,7 +53,7 @@ fn the_greeting_is_pinned() {
                 .with_slash(1),
         ),
         json!({
-            "protocol": 5,
+            "protocol": 7,
             "version": "0.12.0",
             "session_id": "s",
             "running": {"turn": true, "queued": 2, "jobs": 1, "agents": 3, "slash": 1},

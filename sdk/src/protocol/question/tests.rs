@@ -15,6 +15,8 @@ fn a_question_records_the_redacted_text_and_its_call() {
         look: crate::protocol::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -49,6 +51,8 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
         look: crate::protocol::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -90,6 +94,8 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
             look: crate::protocol::QuestionLook::default(),
             page: None,
             agent: None,
+            steps: Vec::new(),
+            later: false,
         }
     );
 }
@@ -113,6 +119,8 @@ fn a_question_trims_metadata_and_keeps_the_question_exact() {
             own_words: false,
             look: QuestionLook::default(),
             page: None,
+            steps: Vec::new(),
+            later: false,
         }
     );
 }
@@ -143,6 +151,7 @@ fn a_question_resolution_carries_only_an_outcome() {
     let payload = EventPayload::QuestionResolved {
         question_id: QuestionId::from("q_1"),
         outcome: QuestionOutcome::Answered,
+        said: None,
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -239,6 +248,7 @@ fn a_resolved_question_records_no_answer_text() {
     let payload = EventPayload::QuestionResolved {
         question_id: QuestionId::from("q_1"),
         outcome: QuestionOutcome::Answered,
+        said: None,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(

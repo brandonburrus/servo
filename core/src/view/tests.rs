@@ -845,6 +845,34 @@ fn a_question_that_no_call_asked_outlives_the_turn() {
     assert_eq!(question(&mut script), BlockState::Done);
 }
 
+/// The model goes on without the answer, so much can follow the question.
+#[test]
+fn the_newest_page_has_what_waits_before_it() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    script.log(json!({
+        "type": "question.requested", "question_id": "q1", "call_id": "own",
+        "question": "What is it called?", "later": true,
+    }));
+    script.log(json!({"type": "turn.finished", "turn_id": "t", "reason": "completed"}));
+    script.says("Go on");
+    let waiting = |script: &Script, from| {
+        let mut fold = Fold::default();
+        script.events.iter().for_each(|event| fold.apply(event));
+        let page = read(fold.page(from, 1), &script.events);
+        (page.blocks.len(), page.waiting.len())
+    };
+    let before = |script: &mut Script| BlocksFrom::Before(script.blocks()[1].id);
+    assert_eq!(waiting(&script, BlocksFrom::Newest), (1, 1));
+    let older = before(&mut script);
+    assert_eq!(waiting(&script, older), (1, 0));
+    script.log(json!({
+        "type": "question.resolved", "question_id": "q1", "outcome": "declined",
+    }));
+    assert_eq!(waiting(&script, BlocksFrom::Newest), (1, 0));
+}
+
 #[test]
 fn a_question_ends_with_its_answer_or_with_the_turn() {
     let mut script = Script::new();

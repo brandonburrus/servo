@@ -25,7 +25,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1021** — Read all that a command printed in a dialog, and find text in it and in the whole conversation, older blocks included ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S1022** — Pin, rename, archive with a way back, export, and delete a session from the sidebar, group, sort, and filter the list, and show a card about a session beside its row ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S870** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change. Switch and make branches, and work in a new worktree ([what comes first](../../tech/mac-app.md#what-comes-first)).
-  - [ ] **S871** — Give a workspace a name, an icon, and a color, start a new project, start chats that belong to none, and make a chat a project.
+  - [x] **S871** — Give a workspace a name, an icon, and a color, start a new project, start chats that belong to none, and make a chat a project ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S872** — Find sessions, what was said in them, files, commands, and settings from one field with a shortcut ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [ ] **S873** — Dictate into the message field with the voice plugin.
   - [ ] **S874** — Change every setting of Servo and of the app in a settings window, with one page for each workspace that holds all about it: its look, what its `.servo.json` sets, and the project's own agents, skills, and MCP servers.
@@ -72,6 +72,10 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S1074** — Read, click, type, choose from the menu, and take a picture with `computer`, in the background, with small pictures unless `--full` is given, and passwords, file panels, and the questions of macOS left to the owner.
   - [ ] **S1075** — Turn it on for a session with `/computer-use`, mark the window that is in use, stop at once when the owner presses `Esc` twice in any app, and let the owner take over, after an approved mock.
   - [ ] **S1076** — Do the same for an app in the iOS Simulator.
+- [ ] **F234 — Automations and workflows in the Mac app** (M17) (P3) (after `F68`, `F100`, `F58`) ([spec](../../tech/mac-app.md#automations)). The owner approved the mocks on 2026-12-31.
+  - [x] **S1108** — List, read, try, turn on and off, run, and delete [automations](../../tech/mac-app.md#automations) in the app, with what changed shown before one is on again.
+  - [x] **S1109** — List, read, and start [workflows](../../tech/mac-app.md#workflows), and show and change the one that runs.
+  - [ ] **S1110** — Try both on a Mac by hand, in the window of the app.
 - [ ] **F165 — Panels** (M17) (P3) (after `F68`) ([ADR-0085](../../adr/0085-pages-and-panels-share-one-locked-frame.md), [spec](../../tech/canvases.md#panels))
   - [ ] **S747** — Show the pages of MCP servers (MCP Apps), with their calls decided by the permission rules.
   - [ ] **S748** — Let a plugin add a panel through the SDK that calls the plugin, follows the session, and keeps data.

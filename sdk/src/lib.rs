@@ -247,6 +247,10 @@ mod page_actions;
 #[cfg(feature = "plugin")]
 pub use page_actions::*;
 #[cfg(feature = "plugin")]
+mod others;
+#[cfg(feature = "plugin")]
+pub use others::*;
+#[cfg(feature = "plugin")]
 mod past;
 #[cfg(feature = "plugin")]
 pub use past::*;
@@ -258,6 +262,10 @@ pub use paths::*;
 mod permissions;
 #[cfg(feature = "plugin")]
 pub use permissions::*;
+#[cfg(feature = "plugin")]
+mod picture;
+#[cfg(feature = "plugin")]
+pub use picture::*;
 #[cfg(feature = "plugin")]
 mod plugin;
 #[cfg(feature = "plugin")]
@@ -368,6 +376,10 @@ mod update;
 pub use update::*;
 #[cfg(feature = "plugin")]
 pub mod usage_file;
+#[cfg(feature = "plugin")]
+mod workflow_runs;
+#[cfg(feature = "plugin")]
+pub use workflow_runs::*;
 #[cfg(feature = "plugin")]
 mod workflow_sources;
 #[cfg(feature = "plugin")]

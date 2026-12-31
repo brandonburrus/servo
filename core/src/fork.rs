@@ -158,6 +158,7 @@ pub(crate) fn cut(events: &[Event], asked: Option<u32>) -> Result<Cut, ForkRefus
             | EventPayload::OutsideMessage { .. }
             | EventPayload::DeveloperMessage { .. }
             | EventPayload::HookContext { .. }
+            | EventPayload::QuestionAnswered { .. }
             | EventPayload::TurnStarted { .. } => true,
             EventPayload::MessageQueued { queue_id, .. } => read.contains(queue_id),
             _ => false,

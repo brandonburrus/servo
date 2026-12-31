@@ -36,7 +36,7 @@ use tokio_util::sync::CancellationToken;
 
 use hosted::Hosted;
 pub(crate) use hosted::host;
-pub(crate) use mail::{Directed, Doorbell, Mail, Report, directions};
+pub(crate) use mail::{Directed, Doorbell, Mail, Report, Said, directions};
 use program::{Known, Working};
 use record::{Owed, Recorded};
 
@@ -1986,6 +1986,10 @@ impl ChildHandle for AgentHandle {
     async fn send(&self, message: &str) -> Result<AgentSent> {
         if message.trim().is_empty() {
             return Err(Error::Invalid("there is nothing to send".to_owned()));
+        }
+        let program = self.agent.cell().spec.program.as_ref().map(|it| it.name);
+        if let (By::Model, Some(program), Some(parent)) = (self.by, program, &self.parent) {
+            program::refuse_offline(parent, program)?;
         }
         let asked = Moment::now();
         let sent = loop {

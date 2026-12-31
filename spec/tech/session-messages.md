@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Messages between sessions
-description: "The planned session command: how one session asks, messages, and waits for another, the & mention, whose limits hold after a message, and how an exchange ends."
+description: "The session command: how one session asks, messages, and waits for another, the & mention, whose limits hold after a message, and how an exchange ends."
 tags: [spec, tech, sessions, tui, permissions]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 
 # Messages between sessions
 
-**Status**: Planned. The owner approved the [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) on 2026-12-31. The [texts for the model](#what-the-model-reads) still need approval · **Owner**: @brandonburrus
+**Status**: `session ls` and `session ask` are built. `send`, `wake <id>`, and `&` are planned, and so is all that [whose limits hold](#whose-limits-hold) says. The owner approved the [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) on 2026-12-31. The [texts for the model](#what-the-model-reads) of what is planned still need approval · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F231`) · **Decision**: [ADR-0172](../adr/0172-sessions-can-ask-and-message-each-other.md)
 
 Two sessions of one project often need something from each other: a decision that one of them made, or word that a shared type has changed. The model of
@@ -26,7 +26,7 @@ wake <id>
 
 | Command | What it does |
 |---|---|
-| `session ls` | Lists the other sessions of this project: ID, title, branch, state, and how many tokens the conversation has. The state is `working`, `needs the user`, `idle`, or `saved` |
+| `session ls` | Lists the other sessions of this project: ID, title, branch, state, and how many tokens the conversation has. The state is `working`, `needs the user`, `idle`, or `saved`. At most 30, newest activity first, with how many older ones there are |
 | `session ask` | Prints an answer from what the other session knows. That session isn't interrupted, and its model doesn't see the question |
 | `session send` | Puts a message into a session that is open. It is read before the next model request, or starts a turn when the session is idle |
 | [`wake <id>`](#waiting-for-a-session) | Starts a turn here once that session is finished |
@@ -45,11 +45,12 @@ wake <id>
 - **A copy answers.** It is made in memory, as for [`/btw`](sessions.md), from the other conversation up to its last settled point. It can run no command, and nothing of it is kept.
 - **The command waits** and prints the answer. Like any command that takes long, it [becomes a job](agent-loop.md) after a while.
 - **An open session** makes the copy in its own process, on its own model.
-- **For a saved one the asking process makes it** and starts no host, so the session stays saved and none of its hooks run. It takes the system prompt, the model, and the conversation from the log, and the provider from the owner's config alone. Nothing of that folder's config, plugins, or hooks is loaded. This is new work: today only a session that is open can be copied.
+- **For a saved one the asking process makes it** and starts no host, so the session stays saved and none of its hooks run. It takes the system prompt, the model, and the conversation from the log, and the provider from the config of the session that asks. Of that folder only the read rules are read, from a config that is trusted. No plugin or hook of it is loaded.
   When the provider isn't set up any more, the command fails and says so.
 - **The cost counts in the session that asks**, in its budget and in `/cost`, as a [side request](usage-records.md#side-questions-and-titles). It reads the whole conversation, cheap while the provider has that cached and at full price when it doesn't. The help says so, and `ls` shows the size.
-- **It ends.** The copy gets one request, and one more when it called a tool in place of answering. Unlike the owner's own side questions, each is refused once a limit of the asking session is reached.
-- **It opens no closed file.** The command is refused when that session's folder is closed to this one by a rule or `sandbox.read_deny`, or when this session has a read rule that the other hasn't, because the answer could quote what the rule closes. `ls` leaves out a session in a closed folder.
+- **An open session whose host can't answer** is read from its log too: one that has just gone, and one of a Servo that speaks another protocol.
+- **It ends.** The copy gets one request, and one more when it called a tool in place of answering. Unlike the owner's own side questions, each is refused once a limit of the asking session is reached. A question that is given up while an open session answers it is heard out, so that its cost counts.
+- **It opens no closed file.** The command is refused when that session's folder is closed to this one by a rule or `sandbox.read_deny`, or when this session has a read rule that the other hasn't, because the answer could quote what the rule closes. Rules are compared as they are written, and a stricter verdict there is enough. The paths count only for a session that a sandbox confines, for as long as it ran, so one that ran without a sandbox can't be asked by one that has closed paths. A saved session's limits are those of the config, never what the session that asks was started with. `ls` leaves out a session in a closed folder.
 - **The other session gets a quiet row** with the question, which its model never reads. A saved one gets none.
 
 ### Sending
@@ -112,7 +113,7 @@ A model wrote the message, perhaps after reading something hostile. So these rul
 Each message can start a turn, so two sessions could answer each other for as long as nobody looks. **After 20 messages between two sessions without a word from the owner in either, the next is refused** and both models are told to ask the owner. The owner's next message in either starts the count anew.
 
 - The session that would get the message counts, from its own log, in both directions. The sender says when its owner last wrote, so a word in either session counts. When the two have different limits, the lower one holds.
-- A last reply that a wake brings counts as a message. Questions have the same limit, counted in the session that asks.
+- A last reply that a wake brings counts as a message. Questions have the same limit for each session that is asked, counted in the log of the one that asks.
 - Each pair of sessions has its own count, so a ring of sessions ends too, only later.
 - Budgets and limits of each session hold as always.
 
@@ -125,7 +126,7 @@ Both keys are under [`experimental`](config.md) until the release that ships the
 | `session_messages` | `on` | `on`: the model sends when it sees a reason to. `named`: it sends only to a session that the owner named with `&` in their latest message, and `ls`, `ask`, and `wake` work as with `on`. `off`: no `session` command, no `&` list, and no wake for a session. Such a session isn't listed to others, can't be asked, and refuses messages |
 | `session_message_limit` | `20` | Messages between two sessions without the owner, from 1 to 1,000 |
 
-In the permission mode `manual`, `ask` and `send` ask first, with the whole text and the other session's title. `ls` and `wake` don't. In `auto` neither is reviewed, [as `agent send` isn't](auto-permissions.md). Every command that comes of a message is, in the session that runs it and under both sessions' limits.
+In the permission mode `manual`, `ask` and `send` ask first, with the whole text and the other session's title. With anything else on the line, the question shows the line. `ls` and `wake` don't. In `auto` neither is reviewed, [as `agent send` isn't](auto-permissions.md). Every command that comes of a message is, in the session that runs it and under both sessions' limits.
 
 ## What the owner sees
 
@@ -139,7 +140,7 @@ The [mock](https://claude.ai/artifact/4jU8UmfVXCrRCFr3vFPuii) has each screen fr
 
 ## What the model reads
 
-Drafts, which the owner approves before they merge.
+The summary, the help, the list, and what the copy is asked are in `core/src/others/`. The owner approved them word for word on 2026-12-31, so a change goes to them. What follows are drafts, which the owner approves before they merge.
 
 For a session named with `&`, after the message:
 
@@ -155,9 +156,9 @@ A message has the delimiters of every `outside.message`. A wake that fired says 
 
 ## Contracts
 
-- **On the [session connection](protocols.md#session-connection):** `session.ask {from, question}` answers with the text and its usage. `send` with `from` also takes the sender's `limits` and when its owner last wrote. `session.wait {from}` tells a host that another session waits for it, and `session.unwait` takes that back.
+- **On the [session connection](protocols.md#session-connection):** `session.ask {from, title, question, closed, again}` answers with how it ended, the text, and what its requests used. `closed` has the paths and rules that close files to a read in the session that asks, and `again` marks the one retry, which adds no second row. `send` with `from` also takes the sender's `limits` and when its owner last wrote. `session.wait {from}` tells a host that another session waits for it, and `session.unwait` takes that back.
 - **`limits`** has the mode, the entries with the checkout they are read from, whether the read-only list is on, the sandbox, the network, and the closed paths. It has no answers, no `allow` entries, and nothing that the owner said, all of which [`permissions.inherit`](protocols.md) does have. The host of the sender fills it in, never the model's command.
-- **In the log:** the message that arrives records the limits it brought, so they hold after a resume. `session.asked {from, question}` is the quiet row, and `session.sent {to}` is what the count needs. They change the event schema.
+- **In the log:** the message that arrives records the limits it brought, so they hold after a resume. `session.sent {to}` is what the count needs. That changes the event schema. `session.asked {from, title?, question, duration_ms, problem?}` is the quiet row, and `session.questioned {to}` counts a question. An older Servo keeps both without reading them, so they came without a new schema version. `session.resumed` has the `executor`, which tells whether a sandbox confined the session from there on.
 - **`WakeTrigger`** gets the kind `session`, with the ID and how it ended.
 - **`session` is a command of core**, as `wake` is. It adds no crate.
 

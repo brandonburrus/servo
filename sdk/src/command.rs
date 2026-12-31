@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -10,8 +10,8 @@ use tokio::io::AsyncWrite;
 
 use crate::CancellationToken;
 use crate::Result;
-use crate::attachment::Attachment;
-use crate::protocol::{Asked, CallId, QuestionRequest};
+use crate::picture::{Picture, ShownPicture};
+use crate::protocol::{Asked, CallId, QuestionId, QuestionOutcome, QuestionRequest};
 use crate::session::SessionOps;
 
 /// Everything the model can be told about a command without running it.
@@ -271,6 +271,14 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// Whether this command is left out of a run of an automation, which may act on a
+    /// stranger's text. It is absent from the index, shims, and dispatcher of a session that an
+    /// automation started. A run that goes on in another session finds it there, so the command
+    /// refuses by itself while [one is at work](crate::SessionRef::automation).
+    fn no_automation(&self) -> bool {
+        false
+    }
+
     /// What a session has to be [opened for](crate::NewSession::purpose) to have this command.
     /// It is absent from the index, shims, and dispatcher of every other session, of a fork
     /// of one that has it, and of the agents that one starts. A resume keeps it.
@@ -312,6 +320,12 @@ pub trait Command: Send + Sync {
     /// what the model is told in place of a question, about a call that cannot work.
     async fn preview(&self, _argv: &[String], _stdin: &[u8]) -> Result<Option<CommandPreview>> {
         Ok(None)
+    }
+
+    /// Whether the owner reads the [`preview`](Command::preview) in every session, in place of
+    /// the line, when the mode has them asked about this command.
+    fn shows_preview(&self) -> bool {
+        false
     }
 
     /// Whether this command, with the arguments after its name, may only be used
@@ -605,15 +619,40 @@ pub trait QuestionHost: Send + Sync {
 
     /// The command waits for the answer to a question that another command asked.
     fn waits_for_answer(&self) {}
+
+    /// Take back a question that waits. Says what became of it, which is
+    /// [`QuestionOutcome::Withdrawn`] when this call withdrew it, and nothing for one that
+    /// never waited.
+    fn take_back(&self, _question: &QuestionId) -> Option<QuestionOutcome> {
+        None
+    }
 }
+
+const NO_PICTURES: &str = "no model can see a picture from this command";
 
 /// The host service that hands a command's pictures to the model.
 ///
 /// The dispatcher supplies one for a model bash call. Command authors reach it through
-/// [`CommandIo::picture`], not by building this trait themselves.
+/// [`CommandIo::pictures`], not by building this trait themselves.
+#[async_trait]
 pub trait PictureHost: Send + Sync {
-    /// Take one picture, or say why not.
-    fn picture(&self, picture: Attachment) -> Result<()>;
+    /// Why no picture is taken at all, when none is.
+    fn refusal(&self) -> Option<String> {
+        None
+    }
+
+    /// Make each picture fit and take it, in this order, or say why not.
+    async fn pictures(&self, pictures: Vec<Picture>) -> Vec<Result<ShownPicture>>;
+}
+
+/// The host service that reads a file as a program of the call would.
+///
+/// The dispatcher supplies one for a model bash call. Command authors reach it through
+/// [`CommandIo::read_file`], not by building this trait themselves.
+#[async_trait]
+pub trait FileHost: Send + Sync {
+    /// The bytes of `path`, seen from the directory `cwd`. Fails for more than `most`.
+    async fn read_file(&self, cwd: &Path, path: &str, most: usize) -> Result<Vec<u8>>;
 }
 
 #[non_exhaustive]
@@ -622,6 +661,7 @@ pub struct CommandIo {
     stderr: Box<dyn AsyncWrite + Send + Unpin>,
     question_host: Option<Arc<dyn QuestionHost>>,
     picture_host: Option<Arc<dyn PictureHost>>,
+    file_host: Option<Arc<dyn FileHost>>,
 }
 
 impl CommandIo {
@@ -635,6 +675,7 @@ impl CommandIo {
             stderr: Box::new(stderr),
             question_host: None,
             picture_host: None,
+            file_host: None,
         }
     }
 
@@ -645,18 +686,68 @@ impl CommandIo {
         self
     }
 
-    /// Hand the model a picture together with this command's output.
+    /// Why the model can be shown no picture from here, when it cannot.
     ///
-    /// It is a PNG, JPEG, GIF, or WebP file, told by its first bytes. The command makes it
-    /// small enough first: what is over 1,568 pixels wide or high costs tokens or is refused.
-    /// Fails, with a reason that the model can be shown, for a model that takes no pictures,
-    /// in a job, outside a bash call, and for more than four in one call.
-    pub fn picture(&self, name: impl AsRef<str>, bytes: Vec<u8>) -> Result<()> {
+    /// A command that has to do work for its pictures asks this first. The reason can be
+    /// shown to the model: it takes no pictures, or the command is in a job.
+    #[must_use]
+    pub fn picture_refusal(&self) -> Option<String> {
         match &self.picture_host {
-            Some(host) => host.picture(Attachment::new(name.as_ref(), bytes)),
-            None => Err(crate::Error::Invalid(
-                "no model can see a picture from this command".to_owned(),
-            )),
+            Some(host) => host.refusal(),
+            None => Some(NO_PICTURES.to_owned()),
+        }
+    }
+
+    /// Hand the model pictures together with this command's output, in this order.
+    ///
+    /// Each is a PNG, JPEG, GIF, or WebP file, told by its first bytes. It is made small
+    /// enough here, so the command has no need to. The answer has an entry for each: where it
+    /// is among the call's pictures and its sizes, or a reason that the model can be shown.
+    /// Reasons are a model that takes no pictures, a job, a place outside a bash call, more
+    /// than four pictures in one call, and a file that is no picture or too large.
+    pub fn pictures(
+        &self,
+        pictures: Vec<Picture>,
+    ) -> impl std::future::Future<Output = Vec<Result<ShownPicture>>> + Send + use<> {
+        let host = self.picture_host.clone();
+        async move {
+            match host {
+                Some(host) => host.pictures(pictures).await,
+                None => pictures
+                    .iter()
+                    .map(|_| Err(crate::Error::Invalid(NO_PICTURES.to_owned())))
+                    .collect(),
+            }
+        }
+    }
+
+    /// Supply the host service that reads files as a program of the call would.
+    #[must_use]
+    pub fn with_file_host(mut self, host: Arc<dyn FileHost>) -> Self {
+        self.file_host = Some(host);
+        self
+    }
+
+    /// Read a file that the model named, as `cat` in the same bash call would.
+    ///
+    /// A command runs outside the sandbox. This reads through the session's executor
+    /// instead, so the sandbox and the user's file rules hold for `path`, which counts from
+    /// `cwd`. Fails, with a reason that the model can be shown, for a file that cannot be read,
+    /// one of more than `most` bytes, and outside a bash call.
+    pub fn read_file<'a>(
+        &self,
+        cwd: &'a Path,
+        path: &'a str,
+        most: usize,
+    ) -> impl std::future::Future<Output = Result<Vec<u8>>> + Send + use<'a> {
+        let host = self.file_host.clone();
+        async move {
+            match host {
+                Some(host) => host.read_file(cwd, path, most).await,
+                None => Err(crate::Error::Invalid(
+                    "files can only be read from here in a bash call".to_owned(),
+                )),
+            }
         }
     }
 
@@ -694,6 +785,12 @@ impl CommandIo {
         if let Some(host) = &self.question_host {
             host.waits_for_answer();
         }
+    }
+
+    /// Take back a question that waits, as [`QuestionHost::take_back`] does.
+    #[must_use]
+    pub fn take_back(&self, question: &QuestionId) -> Option<QuestionOutcome> {
+        self.question_host.as_ref()?.take_back(question)
     }
 
     /// Standard output.

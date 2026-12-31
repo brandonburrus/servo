@@ -198,7 +198,7 @@ $SERVO_HOME/run/servo-<uid>/<ulid>-<number>.sock
 ```
 
 The [host file](/reference/session-files/#host-files) of the session names the path, which
-falls back to `/tmp/servo-<uid>/` as the dispatcher's does. The protocol number is `5`, and a
+falls back to `/tmp/servo-<uid>/` as the dispatcher's does. The protocol number is `6`, and a
 host and a client work together when they speak the same one. Their Servo versions may differ.
 
 ### Who may connect
@@ -227,7 +227,7 @@ the sandbox is off.
 A session that opens in a terminal starts like this:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":5,"version":"0.12.0","client":"surface"}}
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":7,"version":"0.12.0","client":"surface"}}
 {"jsonrpc":"2.0","id":2,"method":"open","params":{"limit":400}}
 ```
 
@@ -271,6 +271,7 @@ A session that opens in a terminal starts like this:
 | `changes.file` | `set`, what `changes` answered with only one of its `files` | `kind` (`hunks`, `binary`, `filtered`, or `too_large`), and `hunks` for the first |
 | `spending` | None | `report?`, what the session and those below it [spent](/reference/plugin-sdk/spending/), or nothing when no plugin keeps count. Answered while a turn runs. |
 | `spending.totals` | None | `totals?`, the sums of that report: `cost?`, `cost_limit?`, and `messages`, the cost of each message by its ID |
+| `session.ask` | `from`, the session that asks, `title?`, `question`, `closed` `{paths?, rules?}`, what that one may not read, and `again?` for a second try | `end` (`complete`, `cut_off`, `refused`, `called_command`, or `failed`), `text`, and `used?`, what each request used. A copy of the session answers in one request. |
 | `leave` | None | `{}`. The session goes on. |
 | `stop` | None | `{}`. The session ends. |
 

@@ -1,10 +1,10 @@
 import type { Desk } from "./desk";
 import { Search } from "./search";
-import { type Item, STATES, type State } from "./sidebar";
+import { CHATS, type Item, STATES, type State } from "./sidebar";
 import { Store } from "./store";
 
 export type By = "state" | "workspace" | "date";
-export const BYS: Record<By, string> = { state: "State", workspace: "Workspace", date: "Date" };
+export const BYS: Record<By, string> = { state: "State", workspace: "Project", date: "Date" };
 
 export interface HallGroup {
   id: string;
@@ -37,7 +37,7 @@ export class Hall extends Store {
     Object.assign(this, change);
     this.most = PAGE;
     this.top = 0;
-    if ("text" in change || "root" in change) this.search.for(this.text, this.root);
+    if ("text" in change || "root" in change) this.search.for(this.text, this.root === CHATS ? null : this.root);
     this.changed();
   }
   more() {

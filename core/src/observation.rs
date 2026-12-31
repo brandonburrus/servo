@@ -455,6 +455,20 @@ impl<'a> Observation<'a> {
             EventPayload::SessionRenamed { title, .. } => new("session.renamed", LogLevel::Info)
                 .log("chars", title.chars().count() as u64)
                 .content(Some("title"), None, || title.as_str()),
+            EventPayload::SessionAsked {
+                from,
+                question,
+                duration_ms,
+                problem,
+                ..
+            } => new("session.asked", LogLevel::Info)
+                .log("from", from.as_str())
+                .log("duration_ms", *duration_ms)
+                .log("answered", problem.is_none())
+                .content(Some("question"), None, || question.as_str()),
+            EventPayload::SessionQuestioned { to } => {
+                new("session.questioned", LogLevel::Info).log("to", to.as_str())
+            }
             EventPayload::ContextEdit {
                 edit: ContextEdit { op, msg_ids, .. },
                 ..
@@ -908,9 +922,23 @@ impl<'a> Observation<'a> {
                 .content(Some("choices"), None, || {
                     (!choices.is_empty()).then(|| choices.join("\n"))
                 }),
+            EventPayload::QuestionAnswered {
+                msg_id,
+                question_id,
+                said,
+            } => new("question.answered", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("question_id", question_id.as_str())
+                .log("chars", said.content.chars().count() as u64)
+                .content(
+                    Some("content"),
+                    Some("servo.content.question_answer"),
+                    || said.content.as_str(),
+                ),
             EventPayload::QuestionResolved {
                 question_id,
                 outcome,
+                ..
             } => new("question.resolved", LogLevel::Info)
                 .log("question_id", question_id.as_str())
                 .log("outcome", outcome.as_str()),

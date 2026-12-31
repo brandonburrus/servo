@@ -1,0 +1,19 @@
+---
+source: plugins/tui/src/app/steps/tests.rs
+expression: "box_of(&drawn(&mut app, 80, 16))"
+---
+
+ ◆ Your answer to Naming
+   orders
+
+ ✦ You declined Naming. The model hears it with its next step.
+
+
+
+
+
+ ╭────────────────────────────────────────────────────────────────────────────╮
+ │ What's next?                                                             → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ a/model                                     Shift+Enter Newline  Ctrl+O Browse

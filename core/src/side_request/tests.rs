@@ -1,3 +1,4 @@
+use crate::aside::AsideSeed;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Mutex;
@@ -185,6 +186,7 @@ fn summarizer(provider: &Arc<Scripted>, profile: ReasoningProfile) -> Summarizer
             profile,
         }),
         retry: RetryPolicy::immediate(),
+        aside: AsideSeed::default(),
     }
 }
 
@@ -470,6 +472,7 @@ async fn ask_with(
             profile: ReasoningProfile::default(),
         }),
         retry: RetryPolicy::immediate(),
+        aside: AsideSeed::default(),
     };
     let free = || Pricing::per_mtok(0.0, 0.0).expect("a price");
     let priced = ["small"].map(|model| ("test", model)).into_iter();

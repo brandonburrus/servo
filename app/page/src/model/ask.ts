@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { daysOld, isOld } from "./browser/age";
+import { flowTitle } from "./flows";
 import { type Range, hasHidden, short, spelled, spelledWith } from "./seen";
 import { capital, sentence, sized } from "./words";
 
@@ -30,6 +31,17 @@ export interface Question {
   /** Whether what the owner writes in the field is an answer. */
   takesWords: boolean;
   allowsBlank: boolean;
+  /** The choice that the model recommends, counted from 0. */
+  recommended: number | null;
+  /** The choice that is in view first, counted from 0. */
+  first: number;
+  /** What each choice would look like, in their order, and empty where nothing is. Empty when none has any. */
+  previews: string[];
+}
+/** One of several questions that are asked together. */
+export interface Step extends Question {
+  title: string;
+  text: string;
 }
 
 /** Something that waits for the owner, as its card shows it. */
@@ -40,6 +52,10 @@ export interface Ask {
   /** The whole command, with everything in it visible. */
   command?: string;
   page?: string;
+  /** All that would be saved or turned on, in its parts. */
+  sheet?: { title: string; path: string[]; sections: Servo.QuestionSection[] };
+  /** The workflow that would start. */
+  flow?: Servo.WorkflowStart;
   /** What there is to know before answering, as Servo lays it out. */
   lines?: Servo.QuestionLine[];
   /** Its answers as buttons, when each is known. */
@@ -52,6 +68,10 @@ export interface Ask {
   /** From left to right. `No` is first. */
   choices: Choice[];
   question?: Question;
+  /** The questions, when it is several. `question` then only names all of them. */
+  steps?: Step[];
+  /** The model goes on without the answer, so it stays closed until the owner opens it. */
+  isLater?: boolean;
   rules: Rule[];
   ports?: number[];
   /** The folder that it runs in. */
@@ -114,19 +134,17 @@ const oneLine = (text: string) => spelled(text).replaceAll("\n", " ");
 function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   const ask = empty(it.order, spelled(it.question));
   if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
-  if (it.title && it.title !== it.question) ask.reasons.push(spelled(it.title));
+  if (it.title && it.title !== it.question && !it.steps?.length) ask.reasons.push(spelled(it.title));
+  if (it.workflow) ask.reasons.push(`The workflow ${flowTitle(it.workflow)} asks`);
   if (it.warning) ask.warning = spelled(it.warning);
   const choices = it.choices ?? [];
-  ask.question = {
-    id: it.question_id, choices, takesSeveral: !!it.multiple && !it.page,
-    notes: choices.map((_, n) => {
-      const said = [it.groups?.[n], it.about?.[n], it.details?.[n]];
-      return said.filter((one) => !!one).map((one) => spelled(one!)).join(" · ");
-    }),
-    picked: it.multiple && !it.page ? choices.filter((_, n) => it.picked?.includes(n)) : [],
-    takesWords: !it.page && !it.only_choices && !it.secret && (!choices.length || !!it.own_words),
-    allowsBlank: !!it.allow_blank,
-  };
+  ask.question = { ...questionOf(it.question_id, it), allowsBlank: !!it.allow_blank };
+  if (it.later) ask.isLater = true;
+  if (it.steps?.length) {
+    ask.steps = it.steps.map((one) => ({ ...questionOf(it.question_id, one), title: spelled(one.title), text: spelled(one.question) }));
+    ask.question.takesWords = false;
+  }
+  if (it.page) Object.assign(ask.question, { takesSeveral: false, picked: [], takesWords: false });
   // The field shows what is typed in it, and a secret is not to be shown.
   if (it.secret) ask.reasons.push("This app cannot hide what you type. Answer it in a terminal");
   if (it.lines?.length) ask.lines = it.lines;
@@ -135,12 +153,10 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
     ask.bar = bar;
     if (ask.lines?.some((line) => line.type === "row" && line.widget)) ask.reasons.push("Servo made this widget. This is what it shows");
   }
-  const page = it.page ? written(it.page) : null;
-  if (page) {
-    ask.page = page.text;
-    ask.marks = page.marks;
-  }
-  if ((it.page && !page) || !areKnown(ask.lines ?? [])) {
+  const { page } = it;
+  const isWhole = !page || areDrawn(page.sections);
+  if (page && isWhole) ask.sheet = { title: page.about, path: page.path, sections: page.sections };
+  if (!isWhole || !areKnown(ask.lines ?? [])) {
     // What it asks for is not all known, so only the choice that changes nothing is left. A page has it last.
     const no = it.page ? choices.length - 1 : choices.findIndex((one) => NOS.includes(one));
     ask.question.choices = choices.filter((_, n) => n === no);
@@ -152,24 +168,38 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   return ask;
 }
 
+function questionOf(id: Servo.QuestionId, it: Servo.QuestionStep | Servo.QuestionBlock): Question {
+  const choices = it.choices ?? [];
+  const recommended = it.recommended ?? null;
+  return {
+    id, choices, recommended, first: it.first || recommended || 0, takesSeveral: !!it.multiple,
+    notes: choices.map((_, n) => {
+      const said = [it.groups?.[n], it.about?.[n], it.details?.[n]];
+      return said.filter((one) => !!one).map((one) => spelled(one!)).join(" · ");
+    }),
+    picked: it.multiple ? choices.filter((_, n) => it.picked?.includes(n)) : [],
+    takesWords: !it.only_choices && !it.secret && (!choices.length || !!it.own_words),
+    allowsBlank: false,
+    previews: it.previews?.some(Boolean) ? choices.map((_, n) => it.previews![n] ?? "") : [],
+  };
+}
+
+/** Whether this version draws all that is in `sections`. A yes to what it leaves out would be a yes to something unseen. */
+export const areDrawn = (sections: Servo.QuestionSection[]) =>
+  sections.every(({ lines }) => lines.every((it) => ["field", "text", "note", "added", "removed"].includes(it.type)));
+
 /** Whether this version can show each of `lines` whole. */
 export const areKnown = (lines: Servo.QuestionLine[]) =>
   lines.every((it) => ["field", "text", "note", "added", "removed"].includes(it.type) || (it.type === "row" && it.row.every((one) => one.kind !== "unknown")));
 
-/**
- * `page` as text, or `null` when it has something that this version does not know. Only Servo's own
- * titles start at the edge, so that no text on the page can pass for one.
- */
-function written(page: Servo.QuestionPage): { text: string; marks: Range[] } | null {
-  return laidOut([page.path.join(" › "), page.about].map(oneLine).join("\n"), page.sections);
-}
 /** The program of a widget, or what changed in it, or `null` when this version can't show all that there is to know. */
 export function linesOfPage({ lines, sections }: Servo.WidgetOffer): string | null {
-  return areKnown(lines) ? (laidOut("", sections)?.text.trim() ?? null) : null;
+  return areKnown(lines) ? (laidOut(sections)?.trim() ?? null) : null;
 }
 
-function laidOut(text: string, sections: Servo.QuestionSection[]): { text: string; marks: Range[] } | null {
-  const marks: Range[] = [];
+/** Only Servo's own titles start at the edge, so that no text in `sections` can pass for one. */
+function laidOut(sections: Servo.QuestionSection[]): string | null {
+  let text = "";
   const add = (line: string, sign = "  ") => {
     for (const part of spelled(line).split("\n")) text += `\n${sign}${part}`;
   };
@@ -177,12 +207,7 @@ function laidOut(text: string, sections: Servo.QuestionSection[]): { text: strin
     text += `\n\n${oneLine(section.title)}`;
     for (const line of section.lines) {
       switch (line.type) {
-        case "field": {
-          const from = text.length + 3;
-          add(`${line.name}: ${line.value}`);
-          if (line.warns) marks.push({ from, to: text.length });
-          break;
-        }
+        case "field": add(`${line.name}: ${line.value}`); break;
         case "text":
         case "note": add(line.text); break;
         case "added": add(line.text, "  + "); break;
@@ -191,7 +216,7 @@ function laidOut(text: string, sections: Servo.QuestionSection[]): { text: strin
       }
     }
   }
-  return { text, marks };
+  return text;
 }
 
 function permission(
@@ -207,6 +232,19 @@ function permission(
   ask.command = shown.text;
   ask.marks = shown.marks;
   const { reasons } = ask;
+  const cause = items.length === 1 ? items[0]!.cause : null;
+  if (cause?.type === "start") {
+    // It is about what would begin, not about the line that begins it.
+    const { workflow: flow } = cause;
+    ask.title = flow ? `Start the workflow ${flowTitle(flow.workflow)}?` : spelled(cause.question);
+    delete ask.command;
+    ask.marks = [];
+    if (flow) {
+      ask.flow = flow;
+      if (flow.warning) ask.warning = spelled(sentence(flow.warning));
+      if (flow.description) reasons.push(spelled(sentence(flow.description)));
+    } else ask.page = cause.about.map(spelled).join("\n");
+  }
   if (it.agent) reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
   const dir = it.shell?.dir ?? it.agent?.dir ?? call?.dir;
   if (dir) {
@@ -215,7 +253,7 @@ function permission(
   }
   if (it.shell) reasons.push(`In the shell ${spelled(it.shell.name)}`);
   if (it.unreadable) reasons.push(`Servo could not read all of it: ${spelled(it.unreadable)}`);
-  for (const item of items) {
+  for (const item of cause?.type === "start" ? [] : items) {
     const why = because(item.cause);
     if (item.kind === "file" && item.path) {
       const does = item.access === "write" ? "writes" : "reads";
@@ -236,7 +274,7 @@ function permission(
       : [],
   );
   if (it.unreadable || !globs.length || globs.length !== items.length) {
-    ask.choices = [no, once];
+    ask.choices = ask.flow ? [{ ...no, name: "Cancel" }, { ...once, name: "Start" }] : [no, once];
     return ask;
   }
   const kept = unique(globs);
@@ -248,6 +286,12 @@ function permission(
     kind: "always", name: "Always", detail, answer: answer({ always: kept }),
   };
   ask.choices = items.every(canBeAlways) ? [no, always, session, once] : [no, session, once];
+  if (ask.flow) {
+    // Its name is all that is kept, and this card has it.
+    always.name = `Always allow ${flowTitle(ask.flow.workflow)}`;
+    ask.choices = [{ ...no, name: "Cancel" }, always, { ...once, name: "Start" }];
+    return ask;
+  }
   ask.rules = kept.map((pattern) => ({
     pattern, permission: it.permission_id,
     items: globs.flatMap((glob, at) => (JSON.stringify(glob) === JSON.stringify(pattern) ? [at] : [])),
@@ -258,7 +302,7 @@ function permission(
 /** Whether an entry in the owner's config can settle it. */
 const canBeAlways = (item: Servo.PermissionItem) =>
   item.kind === "command" && item.suggested != null &&
-  (item.cause.type === "mode" || item.cause.type === "reviewer");
+  (item.cause.type === "mode" || item.cause.type === "reviewer" || item.cause.type === "start");
 
 export const lead = ({ pattern }: Rule) =>
   pattern.kind !== "file" ? "From now on, allow"

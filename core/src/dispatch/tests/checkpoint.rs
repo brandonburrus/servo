@@ -154,6 +154,11 @@ impl World {
             around: around.clone(),
             clocks: Arc::clone(&clocks),
             offline: Arc::clone(&offline),
+            confinement: crate::dispatch::Confinement {
+                executor: Arc::new(crate::LocalExecutor::new()),
+                env: Vec::new(),
+                guard_dir: None,
+            },
         });
         Self {
             _home: home,

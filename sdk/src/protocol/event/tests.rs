@@ -674,6 +674,7 @@ fn a_resume_event_round_trips() {
         model: None,
         provider: None,
         reasoning_effort: None,
+        executor: None,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(json["type"], "session.resumed");
@@ -733,6 +734,7 @@ fn resume_records_an_effort_override_and_model_request_records_effort() {
         model: None,
         provider: None,
         reasoning_effort: Some(ReasoningEffort::parse("low").unwrap()),
+        executor: None,
     };
     let json = serde_json::to_value(&resume).unwrap();
     assert_eq!(json["reasoning_effort"], "low");
@@ -803,6 +805,7 @@ fn a_resume_event_keeps_the_model_override() {
         model: Some("gpt-5".to_owned()),
         provider: Some("local".to_owned()),
         reasoning_effort: None,
+        executor: None,
     };
     let json = serde_json::to_value(&payload).unwrap();
     assert_eq!(json["model"], "gpt-5");

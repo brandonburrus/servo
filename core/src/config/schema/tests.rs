@@ -1257,6 +1257,8 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("browser.sites", json!({"a.test": "allow"}), Narrow("{}"), Reload),
         ("app.bash_verbosity", json!("x"), UserOnly("app"), Reload),
         ("app.transcript_verbosity", json!("x"), UserOnly("app"), Reload),
+        ("session_messages", json!("off"), UserOnly("session_messages"), Reload),
+        ("session_message_limit", json!(5), UserOnly("session_message_limit"), Reload),
         ("theme", json!("x"), UserOnly("theme"), Restart),
         ("any", json!({}), Trust("any"), Reload),
         ("any.disabled", json!(true), UserOnly("any.disabled"), Reload),

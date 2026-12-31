@@ -25,7 +25,7 @@ import { PickedBar } from "./PickedBar";
 import { Description, Labels, MergeRow, PullButton, Reviewers, WhyFailed } from "./PullEdit";
 import { Face, Notes, PullIcon, Said, Stands, ThreadCard, When, AskToFix, askAbout, checkCount, nameOf } from "./PullParts";
 import { OpenLink } from "./Rich";
-import { IN_IT, type Mark, Tree, useAbove, useTree } from "./Tree";
+import { IN_IT, type Mark, Tree, layAt, useSide, useTree } from "./Tree";
 
 const age = (at: number) => (ago(at) === "now" ? "just now" : `${ago(at)} ago`);
 
@@ -46,7 +46,7 @@ export function Pulls({ at, place, host, isOpen: isShown, isWide }: { at: Conver
   // The list says which ones there are beside the session's own.
   useEffect(() => {
     if (isShown) void at.readMerge();
-  }, [at, isShown, number]);
+  }, [at, isShown, number, own?.state]);
   return number === null ? <List {...{ at, all, own }} /> : <One key={number} {...{ at, place, host, all, own, number, isWide }} />;
 }
 
@@ -557,7 +557,8 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
   const view = at.pulls;
   const { files, summary, left_out: more } = pull;
   const [hasTree, flipTree] = useTree();
-  const [own, isAbove] = useAbove();
+  const [own, side] = useSide();
+  const isAbove = side === "above";
   const [hasMenu, setMenu] = useState(false);
   const byPath = useMemo(() => new Map(files.map((it) => [it.path, it])), [files]);
   const nodes = treeOf(byPath.keys(), view.shut);
@@ -583,6 +584,7 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
   const notesOf = (some: Thread[]) => <Notes threads={some} me={me} url={summary.url} fix={fix ? (it) => fix([it]) : undefined} />;
   const notes = new Map([...placed.at].map(([line, some]) => [line, notesOf(some)]));
   const box = useRef<HTMLDivElement>(null);
+  const dots = useRef<HTMLButtonElement>(null);
   const [hasRoom, setRoom] = useState(false);
   useEffect(() => {
     const eye = new ResizeObserver(([it]) => setRoom(it!.contentRect.width >= TWO));
@@ -593,7 +595,7 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
   const excerpt = diff && picked && file ? excerptOf(diff, picked, file.path) : null;
   return (
     <>
-      <div ref={own} className="lh" style={{ position: "relative" }}>
+      <div ref={own} className={`lh ${side === "right" ? "trE" : ""}`} style={{ position: "relative" }}>
         <button
           type="button" className={`ib sm ${hasTree ? "on" : ""}`} aria-label="File tree" title={hasTree ? "Hide the file tree" : "Show the file tree"} aria-pressed={hasTree} onClick={flipTree}
         ><Icon of="TREE" /></button>
@@ -606,10 +608,10 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
             at.showPanel(true, "Changes");
           }}>Comment in Changes</button>
         )}
-        <button type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!diff} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
-        {hasMenu && <More close={() => setMenu(false)} find={() => at.inFile.open()} top={30} />}
+        <button ref={dots} type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!diff} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
+        {hasMenu && <More close={() => setMenu(false)} find={() => at.inFile.open()} button={() => dots.current} />}
       </div>
-      <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
+      <div style={layAt(side)}>
         {hasTree && <Tree isAbove={isAbove} nodes={nodes} chosen={file?.path ?? null} attach={() => null} edit={() => null} choose={(path) => view.choose(path)} fold={(folder) => view.fold(folder)} markOf={markOf} />}
         <div ref={box} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
           {file && (

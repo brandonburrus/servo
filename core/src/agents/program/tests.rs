@@ -340,6 +340,12 @@ async fn it_is_told_more_stopped_and_goes_on_with_its_own_conversation() {
         shown.contains("I wait").then_some(())
     })
     .await;
+    // A run without a network gives it no work either.
+    let offline = &top.hosting.place().offline;
+    offline.store(true, Ordering::SeqCst);
+    let refused = agent.send("use npm").await.unwrap_err().to_string();
+    assert!(refused.contains("needs the network"), "{refused}");
+    offline.store(false, Ordering::SeqCst);
     agent.send("use pnpm").await.unwrap();
     let outcome = agent.wait().await.unwrap();
     let answer = outcome.answer.unwrap();

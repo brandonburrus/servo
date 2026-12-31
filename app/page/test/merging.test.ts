@@ -108,3 +108,26 @@ test("what is chosen can become what each pull request starts with", async () =>
   expect(asked).toContainEqual(["config.set", { key: "auto_merge.reply", value: false }]);
   expect([it.usual.reply, it.isUsual(3)]).toEqual([false, true]);
 });
+
+test("there is something to create a pull request for once the branch has changes that its base lacks", async () => {
+  const files: Record<string, unknown[]> = { branch: [], uncommitted: [] };
+  const views = [{ kind: "session" }, { kind: "uncommitted" }, { kind: "branch" }];
+  const { it, at } = session({ "changes.views": () => ({ views }), changes: ({ view }: { view: { kind: string } }) => ({ files: files[view.kind] }) });
+  expect(it.hasWork).toBeNull();
+  await it.seeksWork();
+  expect(it.hasWork).toBe(false);
+  files.branch = [{ path: "a" }];
+  await it.seeksWork();
+  expect(it.hasWork).toBe(true);
+  // What was merged is there already, and new work counts again.
+  Object.assign(at, { pullHere: { state: "merged" } });
+  await it.seeksWork();
+  expect(it.hasWork).toBe(false);
+  files.uncommitted = [{ path: "b" }];
+  await it.seeksWork();
+  expect(it.hasWork).toBe(true);
+  // Without a repository there is nothing to compare.
+  views.length = 1;
+  await it.seeksWork();
+  expect(it.hasWork).toBe(false);
+});

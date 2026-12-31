@@ -2460,3 +2460,75 @@ async fn a_job_is_refused_a_port_that_the_web_interface_was_at() {
 
     assert!(refused.to_string().contains("is Servo's own"), "{refused}");
 }
+
+/// What the owner reads in place of a line has to be all that the line does.
+#[tokio::test]
+async fn a_command_speaks_for_a_line_only_when_nothing_else_is_on_it() {
+    use servo_agent_sdk::{Command, CommandIo, CommandSpec, Invocation, PermissionCause};
+
+    use crate::permissions::{Policy, Surroundings};
+
+    struct Spoken;
+
+    #[async_trait]
+    impl Command for Spoken {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("tool", "", "")
+        }
+
+        fn shows_preview(&self) -> bool {
+            true
+        }
+
+        async fn preview(
+            &self,
+            _: &[String],
+            _: &[u8],
+        ) -> servo_agent_sdk::Result<Option<servo_agent_sdk::CommandPreview>> {
+            Ok(Some(servo_agent_sdk::CommandPreview::new(
+                "Do it?",
+                Vec::new(),
+            )))
+        }
+
+        async fn invoke(&self, _: Invocation, _: CommandIo) -> servo_agent_sdk::Result<i32> {
+            Ok(0)
+        }
+    }
+
+    let hosted: std::collections::BTreeMap<String, Arc<dyn Command>> =
+        [("tool".to_owned(), Arc::new(Spoken) as _)].into();
+    let around = Surroundings {
+        dir: "/work".into(),
+        checkout: "/work".into(),
+        workspace: "/work".into(),
+        hosted: Arc::new(hosted.clone()),
+        ..Surroundings::default()
+    };
+    let policy = Policy {
+        mode: PermissionMode::Manual,
+        ..Policy::default()
+    };
+    for (line, speaks) in [
+        ("tool go 'a b'", true),
+        ("  tool go\n", true),
+        ("tool go; rm x", false),
+        // What only reads is no item, and still something else.
+        ("tool go; ls", false),
+        ("tool go; tool go", false),
+        ("tool go; tool stop", false),
+        ("A=1 tool go", false),
+        ("PATH=/tmp:$PATH tool go", false),
+        ("tool go > notes.md", false),
+        ("tool go | cat", false),
+        ("tool go &", false),
+    ] {
+        let mut examined = crate::permissions::examine(line, &policy, &around);
+        super::show_previews(&mut examined, Some(line), &hosted).await;
+        let shown = examined
+            .items
+            .iter()
+            .any(|item| matches!(item.cause, PermissionCause::Start { .. }));
+        assert_eq!(shown, speaks, "{line}");
+    }
+}

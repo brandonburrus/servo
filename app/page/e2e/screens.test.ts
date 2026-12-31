@@ -1,14 +1,44 @@
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { click, isLevel, open, page, until } from "./screens";
+import { click, isLevel, isUnder, open, page, until } from "./screens";
 
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
 test("the conversation, in every state", async () => {
-  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began"]) {
+  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat"]) {
     await open(`scene=${scene}`);
     await isLevel(scene);
   }
+});
+
+test("several questions are answered one after another, and one that waits is opened and closed", async () => {
+  await open("scene=questions");
+  await isLevel("the first of several questions");
+  await click(".ask .choice", "SQLite");
+  await until("the second has its preview beside it", () => {
+    const [list, preview] = [".qcols>div:first-child", ".qcols .qpv"].map((css) => document.querySelector(css)?.getBoundingClientRect());
+    return !!list && !!preview && preview.left > list.right && document.querySelector(".qpv")!.textContent!.includes("create table items");
+  });
+  await isLevel("a question with previews");
+  await page.size(700, 860);
+  await isLevel("a question with previews in a narrow window");
+  expect(await page.run(() => document.querySelector(".qcols .qpv")!.getBoundingClientRect().top - document.querySelector(".qcols>div")!.getBoundingClientRect().bottom)).toBeGreaterThan(0);
+  await page.size(1440, 900);
+  await click(".ask .choice", "One row for each order");
+  await until("the preview is that of the choice", () => document.querySelector(".qpv")!.textContent!.includes("items json"));
+  await click(".ask .ch.go", "Choose");
+  await click(".ask .ch", "Leave out");
+  await until("the summary says what is missing", () => document.querySelectorAll(".qsum .no").length === 1 && document.querySelector(".ask .ch.go")?.textContent === "Send 2 of 3");
+  await isLevel("the summary of the answers");
+
+  await open("scene=later");
+  await until("it is closed", () => !!document.querySelector(".qlater"));
+  await isLevel("a question that waits");
+  await click(".qlater .ch", "Answer");
+  await until("it is open", () => !document.querySelector(".qlater") && !!document.querySelector(".ask h2"));
+  await isLevel("a question that waited");
+  await click(".ask .tx", "Later");
+  await until("it is closed again", () => !!document.querySelector(".qlater"));
 });
 
 test("what a command began is a card, also where there is little room", async () => {
@@ -33,16 +63,118 @@ test("each menu, the search, and the page with all sessions", async () => {
     await page.press("Escape");
     await wait(250);
   }
+  await click('header button[aria-label="More"]');
+  await isLevel("what can be done with the session in view", true);
+  await page.press("Escape");
+  await wait(250);
   await click(".hgo");
   await isLevel("all sessions");
-  await click(".wsn");
-  await isLevel("the sessions of one workspace");
-  for (const name of ["Workspace", "State", "Group by"]) {
+  await click(".wsh:not(.chh) .wsn");
+  await isLevel("the sessions of one project");
+  for (const name of ["Project", "State", "Group by"]) {
     await click(`button[aria-label^="${name}:"]`);
     await isLevel(name, true);
     await page.press("Escape");
     await wait(250);
   }
+});
+
+test("menus stand under their buttons, at one distance", async () => {
+  await open("scene=thought");
+  await isUnder('.side1 button[aria-label="New"]');
+  await isUnder('button[aria-label="Group, sort and filter"]');
+  await isUnder('header .grp button[aria-label="More"]');
+  await isUnder('header .grp button[aria-label^="Branch"]');
+  await click('button[aria-label="Hide the sidebar"]');
+  await isUnder('header button[aria-label="New"]', "left");
+  await open("scene=agents");
+  await isUnder("[data-jobs]");
+});
+
+test("the buttons on a project's row have the same room on each side", async () => {
+  await open("scene=thought");
+  await page.move((await page.run(look, ".wsh:not(.chh)", null, false))!);
+  await until("they are there", () => getComputedStyle(document.querySelector(".wsh:hover .acts")!).opacity === "1");
+  await isLevel("a project under the pointer");
+});
+
+test("the chats have a section of their own, and one can become a project", async () => {
+  await open("scene=chat");
+  await page.move((await page.run(look, ".chh", null, false))!);
+  await until("its button is there", () => getComputedStyle(document.querySelector(".chh:hover .acts")!).opacity === "1");
+  await isLevel("the chats under the pointer");
+  // Its heading looks like that of the projects, and its rows begin where theirs do.
+  const lefts = await page.run(() => [".chh .wsn", ".sech .hgo", ".row .ttl"].map((it) => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(it)!);
+    return Math.round(range.getBoundingClientRect().left);
+  }));
+  expect(new Set(lefts).size).toBe(1);
+  expect(await page.run(() => !!document.querySelector('[aria-label="Show the side panel"], header [aria-label^="Branch"]'))).toBe(false);
+  const button = 'header button[aria-haspopup="dialog"]';
+  await isUnder(button, "left");
+  await click(button);
+  await page.type("Rate limits");
+  await page.press("Enter");
+  await until("it is a project with its files beside it", () => !document.querySelector('header button[aria-haspopup="dialog"]') && !!document.querySelector(".slot.panel:not(.shut)"));
+  await isLevel("a chat that became a project");
+  await open("scene=thought");
+  await page.move((await page.run(look, ".chh", null, false))!);
+  await click('button[aria-label="New chat"]');
+  await isLevel("a new chat");
+  await click('button[aria-label="Project"]');
+  await isLevel("where a new chat can go", true);
+  await page.press("Escape");
+  await click(".chh .wsn");
+  await isLevel("all chats");
+  await click('button[aria-label="Show the chats"]');
+  await isLevel("folded chats");
+});
+
+test("the first start offers a new project and a chat", async () => {
+  await open("scene=first");
+  await click(".pick1", "New project…");
+  await isLevel("a new project at the first start", true);
+  await page.press("Escape");
+  await until("the dialog closes", () => !document.querySelector("dialog[open]"));
+  await click(".pick1", "Just chat");
+  await isLevel("the provider without a folder");
+});
+
+test("projects fold: one alone, and all of them with their heading", async () => {
+  await open("scene=thought");
+  const tops = () => page.run(() => [...document.querySelectorAll(".wsh:not(.off,.chh)")].map((it) => it.getBoundingClientRect().top).sort((a, b) => a - b));
+  const count = (await tops()).length;
+  expect(count).toBeGreaterThan(2);
+  for (let n = 0; n < count; n++) await page.run((n) => document.querySelectorAll<HTMLElement>(".wsh:not(.chh) .wfo")[n]!.click(), n);
+  await isLevel("folded projects");
+  // Without sessions between them they stand like any rows.
+  const folded = await tops();
+  expect(folded.slice(1).map((it, n) => Math.round(it - folded[n]!))).toEqual(folded.slice(1).map(() => 28));
+  await click('button[aria-label="Show the projects"]');
+  await isLevel("all projects folded");
+  expect(await tops()).toEqual([]);
+  await click('button[aria-label="Show the projects"]');
+  await isLevel("projects shown again");
+  expect(await tops()).toEqual(folded);
+  // The three rows at the bottom are as wide as those of the list.
+  const widths = await page.run(() => [...document.querySelectorAll(".at-foot button, .wsh:not(.off)")].map((it) => it.getBoundingClientRect().width));
+  expect(new Set(widths).size).toBe(1);
+});
+
+test("the card beside a session has two lines of its latest reply", async () => {
+  await open("scene=thought");
+  await page.move((await page.run(look, ".row", "Rate limiter", false))!);
+  await until("the card is there", () => !!document.querySelector(".hcard.on .hsay"));
+  const { lines, ground } = await page.run(() => {
+    const it = document.querySelector<HTMLElement>(".hsay")!;
+    it.textContent = "Many words of a long reply. ".repeat(30);
+    const { lineHeight, backgroundColor } = getComputedStyle(it);
+    return { lines: it.clientHeight / parseFloat(lineHeight), ground: backgroundColor };
+  });
+  expect(lines).toBe(2);
+  expect(ground).toBe("rgba(0, 0, 0, 0)");
+  await page.move({ x: 900, y: 400 });
 });
 
 test("the list after an @ has files and agents, one heading for each, and one lit row", async () => {
@@ -102,8 +234,10 @@ test("the tabs of open files, and the list of all", async () => {
   await isLevel("many files");
   await page.move((await page.run(look, '.nd[title="src/router.rs"]', null, false))!);
   await isLevel("a file under the pointer");
-  await click('button[aria-label="All open files"]');
-  await isLevel("the list of all files", true);
+  await isUnder('button[aria-label="All open files"]');
+  await isUnder('aside button[aria-label="More"]');
+  await click("aside .segs .sg", "Changes");
+  await isUnder("aside .lh .tx[aria-expanded]", "left");
 });
 
 test("the inspector, in each view, form and width", async () => {

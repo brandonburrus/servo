@@ -40,6 +40,8 @@ mod surroundings;
 mod unattended;
 #[path = "connection/widgets.rs"]
 mod widgets;
+#[path = "connection/workflows.rs"]
+mod workflows;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -359,6 +361,7 @@ struct Owner {
     statuses: Vec<Arc<dyn StatusContribution>>,
     auto_merge: Option<Arc<dyn AutoMerge>>,
     known_jobs: Option<Arc<dyn SessionJobs>>,
+    known_workflows: Option<Arc<dyn servo_agent_sdk::SessionWorkflows>>,
     widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
 }
 
@@ -422,6 +425,13 @@ impl SessionSurfaces for Owner {
 
     fn jobs(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
         self.known_jobs.clone()
+    }
+
+    fn workflows(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_sdk::SessionWorkflows>> {
+        self.known_workflows.clone()
     }
 
     fn widgets(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn servo_agent_sdk::Widgets>> {
@@ -493,6 +503,7 @@ struct Contributed {
     auto_merge: Option<Arc<dyn AutoMerge>>,
     /// What knows its background jobs.
     known_jobs: Option<Arc<dyn SessionJobs>>,
+    known_workflows: Option<Arc<dyn servo_agent_sdk::SessionWorkflows>>,
     /// What runs the owner's widgets.
     widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
 }
@@ -588,6 +599,7 @@ impl Host {
             statuses: contributed.statuses,
             auto_merge: contributed.auto_merge,
             known_jobs: contributed.known_jobs,
+            known_workflows: contributed.known_workflows,
             widgets: contributed.widgets,
         });
         let mut frontend = owner.frontend();
@@ -1663,9 +1675,9 @@ impl Raw {
     }
 
     async fn greet(&mut self) {
-        let hello = serde_json::json!({"protocol": 5, "version": "x", "client": "script"});
+        let hello = serde_json::json!({"protocol": 7, "version": "x", "client": "script"});
         let welcome = self.call(1, "hello", hello).await;
-        assert_eq!(welcome["result"]["protocol"], 5, "{welcome}");
+        assert_eq!(welcome["result"]["protocol"], 7, "{welcome}");
     }
 }
 
@@ -1963,7 +1975,7 @@ async fn nothing_is_served_before_the_greeting() {
     let refused = raw.call(1, "send", serde_json::json!({"text": "go"})).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     raw.greet().await;
-    let again = serde_json::json!({"protocol": 5, "version": "x", "client": "script"});
+    let again = serde_json::json!({"protocol": 7, "version": "x", "client": "script"});
     let refused = raw.call(4, "hello", again).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     assert!(host.logged().is_empty());
@@ -2058,7 +2070,7 @@ async fn another_protocol_can_only_stop_the_host() {
     assert!(welcome.running.turn, "what stopping it would interrupt");
     let refused = client.call(SendInput::new("hi")).await;
     assert!(
-        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 5")),
+        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 7")),
         "{refused:?}"
     );
     client
@@ -2082,7 +2094,7 @@ async fn a_client_is_told_when_its_host_speaks_another_protocol() {
         let welcome = serde_json::json!({
             "jsonrpc": "2.0", "id": hello["id"],
             "result": {
-                "protocol": 7, "version": "0.1.0", "session_id": "old",
+                "protocol": servo_agent_sdk::protocol::connection::PROTOCOL + 1, "version": "0.1.0", "session_id": "old",
                 "running": {"turn": true, "queued": 1, "jobs": 2},
             },
         });

@@ -1,4 +1,4 @@
-import type { Conversation, Tab } from "./conversation";
+import { Conversation, type Tab } from "./conversation";
 import type { Desk } from "./desk";
 import { Hall } from "./hall";
 import { Inspector } from "./inspector";
@@ -6,15 +6,18 @@ import { runsHere } from "./own";
 import { NewProject } from "./project";
 import type * as Servo from "servo-protocol";
 import { Problem } from "./server";
-import { itemsOf } from "./sidebar";
+import { CHATS, itemsOf } from "./sidebar";
 import { type From, fromPull } from "./starts";
 import { Store } from "./store";
+
+/** A page of the owner's automations or workflows, or of one of them. `cwd` is the project that has the workflow. */
+export type Page = { is: "automations"; name?: string } | { is: "workflows"; name?: string; cwd?: string };
 
 /**
  * `agent` is the one of the session that was entered, and `inspect` the one whose steps the inspector shows, or nothing
  * for those of the session. A page with all sessions is known by its number, since it goes on as it was left.
  */
-type Spot = { root: string } | { session: string; agent?: string; inspect?: string } | { hall: number };
+type Spot = { page: Page } | { root: string } | { session: string; agent?: string; inspect?: string } | { hall: number };
 /** How many sessions stay read for the inspector. Servo keeps eight open for all of the app. */
 const INSPECTED = 3;
 const same = (a: Spot | null, b: Spot | null) => JSON.stringify(a) === JSON.stringify(b);
@@ -27,6 +30,8 @@ export class Place extends Store {
   areJobsOpen = false;
   /** The page with all sessions, which is in the place of a conversation. */
   hall: Hall | null = null;
+  /** The page of automations or workflows, which is there too. */
+  page: Page | null = null;
   /** What shows each step of the session, in the place of its conversation. */
   inspector: Inspector | null = null;
   private inspectors: Inspector[] = [];
@@ -50,12 +55,16 @@ export class Place extends Store {
   branchCalls = 0;
   /** The new project that the owner is asked about. */
   project: NewProject | null = null;
+  /** The project that the chat in view is about to become. */
+  chatProject: NewProject | null = null;
   quits: () => void = () => {};
   private past: Spot[] = [];
   private at = -1;
   private halls: Hall[] = [];
   /** The workspace that was in view last. */
   private last: string | null = null;
+  /** The same, without the chats. */
+  private lastFolder: string | null = null;
 
   constructor(readonly desk: Desk) {
     super();
@@ -72,6 +81,7 @@ export class Place extends Store {
 
   private get spot(): Spot | null {
     const it = this.conversation;
+    if (this.page) return { page: this.page };
     if (this.hall) return { hall: this.halls.indexOf(this.hall) };
     if (!it?.session) return it && { root: it.root };
     return { session: it.session, ...(this.agent ? { agent: this.agent.inside!.id } : {}), ...(this.inspector ? { inspect: this.inspector.level } : {}) };
@@ -145,9 +155,18 @@ export class Place extends Store {
     this.halls.push(new Hall(this.desk, root));
     this.go({ hall: this.halls.length - 1 });
   }
-  /** The workspace that is in view. */
+  /** Show the automations or the workflows, or one of them. */
+  toPage(page: Page) {
+    this.go({ page });
+  }
+  /** The workspace that is in view, or `CHATS`. */
   get root(): string | null {
-    return this.conversation?.root ?? this.hall?.root ?? this.last ?? this.desk.lists.groups[0]?.root ?? null;
+    return this.conversation?.root ?? this.hall?.root ?? this.last ?? this.desk.lists.groups[0]?.root ?? (this.desk.own.chats ? CHATS : null);
+  }
+  /** The workspace that is in view or was last, for what needs one. A chat has none. */
+  get folder(): string | null {
+    const { root } = this;
+    return root !== CHATS ? root : (this.lastFolder ?? this.desk.lists.groups[0]?.root ?? null);
   }
 
   /** What is in view when these are gone: the session used last, or a new one. */
@@ -159,6 +178,8 @@ export class Place extends Store {
     else this.new(now.root);
   }
   new(root: string) {
+    // One that was begun before can have had the side panel open, which nobody asked for now.
+    if (!this.conversation?.isPanelOpen) this.desk.newConversation(root).shutPanel();
     this.go({ root });
   }
 
@@ -218,17 +239,21 @@ export class Place extends Store {
   }
 
   private find = (spot: Spot) =>
-    "hall" in spot ? (this.halls[spot.hall] ?? null)
+    "page" in spot ? spot.page
+    : "hall" in spot ? (this.halls[spot.hall] ?? null)
     : "root" in spot ? this.desk.newConversation(spot.root) : this.desk.conversation(spot.session);
 
-  private show(next: Conversation | Hall, spot: Spot) {
+  private show(next: Conversation | Hall | Page, spot: Spot) {
     const old = this.conversation;
     const { agent: left } = this;
-    const at = next instanceof Hall ? null : next;
+    const at = next instanceof Conversation ? next : null;
     const agent = (at && "agent" in spot && spot.agent && at.agent(spot.agent)) || null;
-    if (next === (old ?? this.hall) && agent === left && !this.inspector && !("inspect" in spot)) return;
+    if (next === (old ?? this.hall ?? this.page) && agent === left && !this.inspector && !("inspect" in spot)) return;
+    this.lastFolder = this.folder;
     this.last = this.root;
+    this.chatProject = null;
     this.hall = next instanceof Hall ? next : null;
+    this.page = "page" in spot ? spot.page : null;
     this.conversation = at;
     this.agent = agent;
     if (at !== old) {
@@ -357,9 +382,23 @@ export class Place extends Store {
 
   /** Ask about a new project, or stop asking. */
   projects(asks: boolean) {
-    // The first start shows its own page.
-    if (asks && (this.project || this.desk.first)) return;
+    const { first } = this.desk;
+    // Past its first step the first start has a folder.
+    if (asks && (this.project || (first && (first.step !== "Folder" || first.isBusy)))) return;
     this.project = asks ? new NewProject(this) : null;
+    this.changed();
+  }
+
+  /** The chat in view, if it can become a project: it has begun, and is not busy. */
+  get canMakeProject(): boolean {
+    const at = this.conversation;
+    return !!at?.isChat && !!at.session && !at.isBlank && !at.isBusy;
+  }
+  /** Ask about the project that the chat in view is to become, or stop asking. */
+  makesProject(asks: boolean) {
+    if (asks && !this.canMakeProject) return;
+    if (asks && (this.agent || this.inspector)) this.enter(null);
+    this.chatProject = asks ? new NewProject(this, this.conversation) : null;
     this.changed();
   }
 }

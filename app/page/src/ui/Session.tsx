@@ -21,7 +21,9 @@ import { isShell } from "../model/typed";
 import * as Words from "../model/words";
 import { twins } from "../design/orbit.js";
 import { AgentsButton } from "./Agents";
-import { AskCard, NeedCard } from "./Cards";
+import { AskCard, LaterCard, NeedCard } from "./Cards";
+import { FlowButton } from "./FlowRun";
+import { FromAutomation } from "./FromAutomation";
 import { AttachedRow } from "./Attached";
 import { HandoffCard } from "./Began";
 import { FixCard, FixWaits } from "./FixCard";
@@ -75,7 +77,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
       {over.length > 0 && (
         <div className="wgtop"><div className="col" style={{ margin: "0 auto" }}><WidgetLines at={at} places={["top", "below_title"]} side="up1" isQuiet={isQuiet} /></div></div>
       )}
-      {!at.isBlank && <Talk at={at} above={over.reduce((sum, it) => sum + heightOf(it.line!.length), 0)} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
+      {!at.isBlank && <Talk desk={desk} place={place} at={at} above={over.reduce((sum, it) => sum + heightOf(it.line!.length), 0)} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
       <div
         className="dock"
         style={{ position: "absolute", left: 0, right: 0, bottom: at.isBlank ? "calc(50% - 90px)" : UNDER_DOCK, pointerEvents: "none" }}
@@ -89,11 +91,13 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
             </svg>
           </button>
+          <div className="pills"><FlowButton at={home} place={place} /></div>
           <AgentsButton at={home} place={place} />
           {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
-          <Grow show={!!(need || ask)} className="card">
+          <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
             {need ? <NeedCard at={home} need={need} />
-            : ask && <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />}
+            : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />
+            : home.waitsLater.length > 0 && <LaterCard at={home} all={home.waitsLater} />}
           </Grow>
           <NoticesOffer at={desk.notices} />
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
@@ -110,12 +114,12 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           {at.isBlank && (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
               <h2 style={{ margin: 0, fontSize: 24, lineHeight: "32px", fontWeight: 650, textAlign: "center", textWrap: "balance" }}>
-                New session in {desk.nameOf(at.root)}
+                {at.isChat ? "New chat" : `New session in ${desk.nameOf(at.root)}`}
               </h2>
             </div>
           )}
           <SaidLine at={home} />
-          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || ask)} />
+          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
@@ -186,10 +190,10 @@ const Waiting = ({ at, what, text, names = [], request, act, press }: { at: Conv
 );
 
 /** What was said, with its own scrolling. */
-function Talk({ at, above, dock, read, isAway, setAway, end }: {
+function Talk({ desk, place, at, above, dock, read, isAway, setAway, end }: {
   /** How high the widgets are that lie over its beginning. */
   above: number;
-  at: Conversation; dock: HTMLDivElement | null; read: React.RefObject<Reader | null>;
+  desk: Desk; place: Place; at: Conversation; dock: HTMLDivElement | null; read: React.RefObject<Reader | null>;
   isAway: boolean; setAway: (is: boolean) => void; end: number;
 }) {
   const transcript = useStore(at.transcript);
@@ -251,6 +255,7 @@ function Talk({ at, above, dock, read, isAway, setAway, end }: {
             if (button) read.current?.keep(button);
           }}
         >
+          {!at.inside && !transcript.hasOlder && at.session && <FromAutomation desk={desk} place={place} id={at.session} />}
           {at.isComing && !all.length && !begins.length && <ComingTalk />}
           {all.flatMap((it, n) => {
             const { row } = it;
@@ -404,6 +409,7 @@ function Box({ at, desk, place, offers, isAsking }: {
   const hint =
     answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
     : at.inside ? `Message ${spelled(at.title ?? "the agent")}`
+    : at.isBlank && at.isChat ? Words.curious(pick)
     : at.isBlank ? Words.opener(hour.getHours(), hour.getDay() % 6 === 0, pick)
     : Words.nudge(isWorking, pick);
   const stops = isWorking && !isAsking && isEmpty;
