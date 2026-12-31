@@ -442,8 +442,11 @@ fn help_says_what_it_is() {
     let slash = ReflectSlash::Refused;
     assert_eq!(
         (slash.name(), slash.usage(), slash.opens()),
-        ("reflect", "[review|setup]", true)
+        ("reflect", "[here|review|setup]", true)
     );
     assert!(slash.details().contains("/reflect setup"));
-    assert_eq!(slash.activity(), CommandActivity::new("Opening reflection"));
+    assert_eq!(
+        slash.activity(),
+        CommandActivity::new("Opening reflection").with_form("here", "Reading this session")
+    );
 }

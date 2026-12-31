@@ -11,6 +11,7 @@ use servo_agent_sdk::{
 };
 use tokio::time::MissedTickBehavior;
 
+use crate::here;
 use crate::kept::now;
 use crate::outside;
 use crate::page::{self, Drafts, Look, Offer, Offers, Redact};
@@ -27,6 +28,7 @@ const DETAILS: &str = "When nothing has happened in a session for a few hours, S
      [memory](/memory). What everybody in the project needs becomes a suggestion, for a line in \
      its instructions or for a command to deny or to ask about. A ticket that you corrected \
      becomes one too, when an MCP server can change it.\n\n\
+     - `/reflect here` reads the session that you are in at once, also while reflection is off\n\
      - `Enter` accepts a suggestion and makes the change, `e` edits it, and `d` declines it for \
      good\n\
      - `u` undoes a change to a memory, for good, or takes a declined suggestion back\n\
@@ -58,11 +60,11 @@ impl SlashCommand for ReflectSlash {
     }
 
     fn usage(&self) -> &str {
-        "[review|setup]"
+        "[here|review|setup]"
     }
 
     fn activity(&self) -> CommandActivity {
-        CommandActivity::new("Opening reflection")
+        CommandActivity::new("Opening reflection").with_form("here", "Reading this session")
     }
 
     fn opens(&self) -> bool {
@@ -80,18 +82,14 @@ impl SlashCommand for ReflectSlash {
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
         let tell = |text: &str| services.notice(NoticeKind::Feedback, text);
-        let (is_setup, is_review) = match args.trim() {
-            "" => (false, false),
-            "setup" => (true, false),
-            "review" => (false, true),
-            _ => {
-                tell(
-                    "/reflect opens a page, /reflect review talks its suggestions over, and \
-                     /reflect setup sets it up",
-                );
-                return Ok(());
-            }
-        };
+        let form = args.trim();
+        if !["", "here", "review", "setup"].contains(&form) {
+            tell(
+                "/reflect opens a page, /reflect here reads this session now, /reflect review \
+                 talks its suggestions over, and /reflect setup sets it up",
+            );
+            return Ok(());
+        }
         let Self::On(reflection) = self else {
             tell(
                 "Reflection is off here because you did not trust this project. Run servo trust \
@@ -99,8 +97,13 @@ impl SlashCommand for ReflectSlash {
             );
             return Ok(());
         };
-        if is_setup {
-            return setup::run(reflection, services, &session).await;
+        match form {
+            "setup" => return setup::run(reflection, services, &session).await,
+            "here" => {
+                here::run(reflection, services, session.as_ref()).await;
+                return Ok(());
+            }
+            _ => {}
         }
         let own = session.id();
         let redacts = Arc::clone(&session);
@@ -126,7 +129,7 @@ impl SlashCommand for ReflectSlash {
                 return Ok(());
             }
         };
-        if is_review {
+        if form == "review" {
             return up.review(services, look.first_offer()).await;
         }
         let Ok(page) = services.open_page(look.page()).await else {

@@ -200,7 +200,7 @@ fn an_empty_page_says_what_will_come_and_what_holds_it_up() {
     let mut off = settings();
     off.auto = false;
     let page = drawn(&look(&World::with(off)).page());
-    assert!(page.ends_with("Reflection is off, so no session is read. Setup turns it on."));
+    assert!(page.contains("Reflection is off, so no session is read by itself. Setup turns it on"));
 }
 
 #[test]

@@ -5,10 +5,11 @@ order: 38
 ---
 
 `/reflect` shows what [reflection](/reference/built-in-plugins/reflection/) made of the sessions it read in this
-project, and lets you decide on its suggestions. The page asks no model and sends nothing. Reflection is experimental, and off by default.
+project, and lets you decide on its suggestions. The page asks no model and sends nothing. [`/reflect here`](#here) reads the session you are in. Reflection is experimental, and off by default.
 
 ```text
 /reflect
+/reflect here
 /reflect review
 /reflect setup
 ```
@@ -51,6 +52,22 @@ than there is, an empty page says why, such as a daily limit that is used up.
 | `/` | Search |
 | `Ctrl+K` | List everything that can be done |
 | `Esc` | Close the page |
+
+## Here
+
+`/reflect here` reads the session you are in at once, without the wait for it to rest. It works while reflection is off
+too, and turns nothing on. You can go on working. The conversation says what came of it:
+
+```text
+This session was read: 1 memory, 2 suggestions. Look through it with /reflect
+```
+
+The text goes to the [same model](/reference/built-in-plugins/reflection/#who-receives-the-text) as in the background,
+and the cost counts toward the daily limit. When Servo reads another session at that time, this one comes after it. If
+you leave the session before it was read, run the command again when you are back.
+
+Run it again later, and only what is new in the session can lead to something. When nothing is new, no model is asked. A session without a message,
+one that is not saved, and one of an agent or an automation can't be read, and neither can a review.
 
 ## Review
 
