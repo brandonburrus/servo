@@ -2,14 +2,13 @@
 //! commands that a script called.
 
 use servo_agent_sdk::{EventPayload, HookPoint, InspectedStep, PagePart, Role};
+use servo_agent_sdk::{NETWORK_DENIED, NOT_ON_ALLOWLIST};
 
 use super::figures::{many, time};
 use super::sheets::toned;
 
 /// The record of a host that a command was kept from.
-const NETWORK_DENIED: &str = "network.denied";
 /// Why, in the words of the sandbox, when no rule names the host.
-const NOT_ALLOWED: &str = "not on allowlist";
 
 /// Whether `name` is one of the hooks of the person's config, and not a plugin.
 pub(super) fn is_handler(name: &str) -> bool {
@@ -134,12 +133,12 @@ pub(super) fn blocked_details(step: &InspectedStep) -> Vec<PagePart> {
         parts.push(PagePart::field(
             "Why",
             match *why {
-                NOT_ALLOWED => "It is not on the allowlist",
+                NOT_ON_ALLOWLIST => "It is not on the allowlist",
                 why => why,
             },
         ));
     }
-    if hosts.iter().any(|(_, why)| *why == NOT_ALLOWED) {
+    if hosts.iter().any(|(_, why)| *why == NOT_ON_ALLOWLIST) {
         parts.push(PagePart::note(
             "To let commands reach a host, add it to `sandbox.network.allow` in your config.",
         ));

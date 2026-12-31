@@ -1,5 +1,6 @@
 //! One read of the config layers, and the views taken from it.
 
+use servo_agent_sdk::CHOSEN_BY_PERMISSIONS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -133,7 +134,7 @@ pub(super) fn reviewer(
     };
     Ok(chosen.map(|(model, chosen_by)| {
         // The two roles name a model for this. The others name one to work with.
-        let meant = matches!(&*chosen_by, "model.permissions" | "model.decision");
+        let meant = matches!(&*chosen_by, CHOSEN_BY_PERMISSIONS | "model.decision");
         // What serves the model somewhere else may not serve the small one.
         let moved = set_in(&sources.env, "SERVO_BASE_URL");
         match small_beside(&model, providers).filter(|_| !meant && !moved) {

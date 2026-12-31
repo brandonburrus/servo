@@ -1,6 +1,7 @@
 //! Choosing the model that reviews commands in `auto`, and saying who is sent them with
 //! it before it is chosen.
 
+use servo_agent_sdk::CHOSEN_BY_PERMISSIONS;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
@@ -105,7 +106,7 @@ impl Choosing {
     fn is_current(&self, choice: &ReviewerChoice) -> bool {
         self.report.reviewer.as_ref().is_some_and(|reviewer| {
             reviewer.model == choice.model
-                && choice.fallback == (reviewer.chosen_by != "model.permissions")
+                && choice.fallback == (reviewer.chosen_by != CHOSEN_BY_PERMISSIONS)
         })
     }
 

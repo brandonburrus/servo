@@ -1,5 +1,6 @@
 //! The owner's own rules, as their config file holds them.
 
+use servo_agent_sdk::SERVO_HOME_DIR;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -10,9 +11,6 @@ use servo_agent_sdk::{
 
 const COMMANDS: &str = "permissions.commands";
 const FILES: &str = "permissions.files";
-
-/// What a project's own config files are called, whose rules are not the owner's.
-const PROJECT_FILE: &str = ".servo";
 
 /// The rules in the owner's config file.
 #[derive(Clone, Debug, Default)]
@@ -42,7 +40,7 @@ impl Owned {
     pub(super) fn holds(&self, entry: &PermissionEntry) -> bool {
         let elsewhere = entry.source.as_deref().is_some_and(|source| {
             let name = source.rsplit(['/', '\\']).next().unwrap_or(source);
-            name == "-c" || name.starts_with(PROJECT_FILE)
+            name == "-c" || name.starts_with(SERVO_HOME_DIR)
         });
         !elsewhere && self.has(&entry.pattern)
     }
