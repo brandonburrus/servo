@@ -3,7 +3,7 @@ import { Ui } from "./icons";
 
 /**
  * What stands where something is read: its shape, in bars. A spinner says that a session works, so nothing that
- * loads has one. It comes late, so what is there at once never flashes.
+ * loads has one. It comes 20 ms late (`SOON`), so what is there at once never flashes.
  */
 export function Coming({ label, className = "", style, children }: { label: string; className?: string; style?: CSSProperties; children: ReactNode }) {
   return <div className="soon" role="status" aria-label={label}><div aria-hidden className={`sk ${className}`} style={style}>{children}</div></div>;

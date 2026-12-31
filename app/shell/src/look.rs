@@ -4,7 +4,8 @@
 use crate::{commands::keep, menu::Marks};
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
-    NSApplication, NSToolbar, NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWindowToolbarStyle,
+    NSApplication, NSToolbar, NSVisualEffectView, NSWindow, NSWindowAnimationBehavior,
+    NSWindowStyleMask, NSWindowToolbarStyle,
 };
 use objc2_foundation::NSString;
 use serde::{Deserialize, Serialize};
@@ -12,14 +13,14 @@ use serde_json::{Map, Value};
 use std::{
     borrow::Cow,
     sync::{
-        Mutex,
+        Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 use tauri::{
     AppHandle, Emitter, LogicalPosition, Manager, Theme, TitleBarStyle, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    WebviewWindowBuilder, Window,
     http::{HeaderValue, Request, Response},
     utils::config::BackgroundThrottlingPolicy,
     window::{Effect, EffectState, EffectsBuilder},
@@ -304,29 +305,23 @@ fn native(title: &str) -> Option<Retained<NSWindow>> {
     windows.iter().find(|it| it.title().to_string() == title)
 }
 
-fn title(label: &str) -> &'static str {
-    if label == MAIN { TITLE } else { SETTINGS_TITLE }
-}
-
 /// Nobody sees a window that is as faint as this, but macOS counts it as one on the screen, so its page is painted.
 const FAINT: f64 = 0.01;
 
-/// Put a window on the screen for the first time, once its page has something to show or takes too long for
-/// that. WebKit paints nothing while a window is hidden, so it is faint until [`reveal`].
+/// Put the main window on the screen for the first time, once its page has something to show or takes too long
+/// for that. WebKit paints nothing while a window is hidden, so it is faint until [`reveal`].
 pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
     static IS_OPEN: AtomicBool = AtomicBool::new(false);
-    let is_main = window.label() == MAIN;
-    if (is_main && IS_OPEN.swap(true, Ordering::Relaxed)) || (!is_main && window.is_visible()?) {
+    if IS_OPEN.swap(true, Ordering::Relaxed) {
         return Ok(());
     }
     let it = window.clone();
     window.run_on_main_thread(move || {
-        if let Some(window) = native(title(it.label())) {
+        if let Some(window) = native(TITLE) {
             window.setAlphaValue(FAINT);
             // It gets its size while it is hidden, since macOS would show how it grows. Its button brings
             // back the size it was made with.
-            if is_main && !window.setFrameUsingName(&NSString::from_str(MAIN)) && !window.isZoomed()
-            {
+            if !window.setFrameUsingName(&NSString::from_str(MAIN)) && !window.isZoomed() {
                 window.zoom(None);
             }
         }
@@ -335,11 +330,10 @@ pub fn open(window: &WebviewWindow) -> tauri::Result<()> {
     })
 }
 
-/// Have a window that is on the screen seen, once its page is painted.
+/// Have the main window seen, once its page is painted.
 pub fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
-    let label = window.label().to_owned();
-    window.run_on_main_thread(move || {
-        if let Some(window) = native(title(&label)) {
+    window.run_on_main_thread(|| {
+        if let Some(window) = native(TITLE) {
             window.setAlphaValue(1.0);
         }
     })
@@ -386,19 +380,44 @@ pub fn front(app: &AppHandle) {
     }
 }
 
-/// Open the settings on `page`, or bring their window to the front. It is as large as the canvas has it.
-pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(SETTINGS) {
-        if let Some(page) = page {
-            window.emit_to(SETTINGS, "picked", format!("page-{page}"))?;
+/// What the settings were opened on, while their window is seen. An empty one is where they begin.
+#[derive(Default)]
+pub struct Opened(Mutex<Option<String>>);
+
+impl Opened {
+    fn set(&self, page: Option<String>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = page;
+    }
+
+    pub fn page(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Have the window of the settings ready before somebody asks for it: to make it and to read its page takes far
+/// longer than to show it.
+pub fn prepare(app: &AppHandle) -> tauri::Result<()> {
+    let it = app.clone();
+    // All that is done with this window is done there, so that it is never made twice.
+    app.run_on_main_thread(move || {
+        if let Err(error) = settings_window(&it) {
+            eprintln!("The settings are not ready yet: {error}");
         }
-        window.unminimize()?;
-        return window.set_focus();
+    })
+}
+
+/// The window of the settings, which nobody sees yet. It is as large as the canvas has it.
+fn settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    if let Some(window) = app.get_webview_window(SETTINGS) {
+        return Ok(window);
     }
     let window = WebviewWindowBuilder::new(
         app,
         SETTINGS,
-        WebviewUrl::App(address(page.unwrap_or_default()).into()),
+        WebviewUrl::App("index.html?settings=".into()),
     )
     .title(SETTINGS_TITLE)
     .inner_size(940.0, 780.0)
@@ -411,9 +430,15 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     .traffic_light_position(BUTTONS)
     .transparent(true)
     .visible(false)
+    // It has to be there at once, however long ago it was seen.
+    .background_throttling(BackgroundThrottlingPolicy::Disabled)
     .on_navigation(|url| url.scheme() == "tauri")
     .on_web_resource_request(guard)
     .build()?;
+    // macOS would have it grow for a fifth of a second.
+    if let Some(window) = native(SETTINGS_TITLE) {
+        window.setAnimationBehavior(NSWindowAnimationBehavior::None);
+    }
     corners(app)?;
     let look = app
         .state::<Mutex<Look>>()
@@ -425,36 +450,46 @@ pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     if let Err(error) = look.show(&window) {
         eprintln!("The settings have no glass: {error}");
     }
-    // Their page has something to show as soon as it can draw, so it need not ask for its window first.
-    open(&window)?;
-    open_anyway(&window);
-    Ok(())
+    Ok(window)
 }
 
-/// The settings on `page`, which can hold the path of a folder.
-fn address(page: &str) -> String {
-    let mut query = String::new();
-    for byte in page.bytes() {
-        match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'/' => query.push(byte.into()),
-            _ => query.push_str(&format!("%{byte:02X}")),
+/// Open the settings on `page`, or bring their window to the front.
+pub fn settings(app: &AppHandle, page: Option<String>) -> tauri::Result<()> {
+    let it = app.clone();
+    app.run_on_main_thread(move || {
+        if let Err(error) = open_settings(&it, page) {
+            eprintln!("The settings do not open: {error}");
         }
+    })
+}
+
+fn open_settings(app: &AppHandle, page: Option<String>) -> tauri::Result<()> {
+    let window = settings_window(app)?;
+    let opened = app.state::<Opened>();
+    if opened.page().is_none() {
+        let page = page.unwrap_or_default();
+        opened.set(Some(page.clone()));
+        window.emit_to(SETTINGS, "opens", page)?;
+    } else if let Some(page) = page {
+        window.emit_to(SETTINGS, "picked", format!("page-{page}"))?;
     }
-    format!("index.html?settings={query}")
+    // The window is seen at once, also before its page is drawn. What it shows follows a moment later.
+    window.unminimize()?;
+    window.show()?;
+    window.set_focus()
+}
+
+/// The owner closed the settings. Their window goes, and stays ready for the next time.
+pub fn close_settings(window: &Window) -> tauri::Result<()> {
+    window.hide()?;
+    window.state::<Opened>().set(None);
+    window.emit_to(SETTINGS, "opens", None::<String>)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn a_folder_of_any_name_reaches_the_settings() {
-        assert_eq!(
-            address("workspace/a b&c#ü"),
-            "index.html?settings=workspace/a%20b%26c%23%C3%BC"
-        );
-    }
 
     fn of(value: Value) -> Map<String, Value> {
         serde_json::from_value(value).unwrap()

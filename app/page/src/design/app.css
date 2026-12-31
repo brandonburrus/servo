@@ -104,7 +104,7 @@ header>.narrow{display:none!important}
 .fmenu .opts{border-radius:16px}
 .setw .srow .fld{font-variant-ligatures:none;flex:0 1 240px;width:auto!important}.setw .srow .fld.long{flex-basis:366px}.setw .srow .pair .fld{flex:1 1 0}.setw .srow .pair .fld+.fld{flex-grow:1.5}.setw .srow .area{display:block;min-height:168px;resize:vertical}
 .srow.adds{flex-wrap:wrap;gap:8px}.srow.adds .fld{flex:1 1 160px}
-.soon{display:contents}.soon>.sk{animation:skel .2s ease-out .25s backwards,sk 1.1s ease-in-out .45s infinite alternate}@keyframes skel{from{opacity:0}}@keyframes sk{to{opacity:.45}}
+.soon{display:contents}.soon>.sk{animation:skel 1ms linear 20ms backwards,sk 1.1s ease-in-out .45s infinite alternate}@keyframes skel{from{opacity:0}}@keyframes sk{to{opacity:.45}}
 .sk i{display:block;flex:none;max-width:100%;background:var(--skb)}.sv{--skb:rgba(255,255,255,.11)}.sv.light{--skb:rgba(74,55,20,.14)}.sk *{box-sizing:border-box}.sk .row,.sk .opt,.sk .srow,.sk .pick1,.sk .hit{pointer-events:none}
 .wait1{animation:sk 1.1s ease-in-out .3s infinite alternate}
 .soon>.skel.first{animation:sk 1.1s ease-in-out .45s infinite alternate}

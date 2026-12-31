@@ -5,7 +5,7 @@ import { Named } from "../model/named";
 import { useStore } from "../model/store";
 import type { Node } from "../model/tree";
 import { spelled } from "../model/seen";
-import { ComingText, ComingTree } from "./Coming";
+import { Bar, Coming, ComingText, ComingTree } from "./Coming";
 import { dragEdge } from "./grip";
 import { FileIcon } from "./FileIcon";
 import { Icon, Ui } from "./icons";
@@ -145,6 +145,9 @@ export function Tree({ nodes, chosen, isAbove, choose, keep, fold, markOf, isUns
     <Shown search={search?.of}>
       {nodes.map((it) => {
         if (it.kind === "note") return <div key={it.path} className="row nd note" style={{ "--depth": it.depth } as React.CSSProperties}><span style={{ width: 12, flex: "none" }} /><span className="cut">{it.name}</span></div>;
+        if (it.kind === "coming") return (
+          <Coming key={it.path} label={it.name}><div className="row nd" style={{ "--depth": it.depth } as React.CSSProperties}><span style={{ width: 12, flex: "none" }} /><Bar w={15} h={15} r={5} /><Bar w={86} /></div></Coming>
+        );
         const isFolder = it.kind === "folder";
         const mark = markOf(it);
         const shut = it.kind === "file" ? it.shut : undefined;

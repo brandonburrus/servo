@@ -74,6 +74,20 @@ export class Settings extends Store implements Listener {
     this.browsers = host.browsers ? new Browsers(host.browsers, () => this.changed()) : null;
   }
 
+  /** What the owner picks in the menus of the app, for the window as it is now. */
+  hears(heard: (name: string) => void) {
+    if (!this.picked) this.host.picks((name) => this.picked!(name));
+    this.picked = heard;
+  }
+  private picked: ((name: string) => void) | null = null;
+  private isStarted = false;
+  /** Once somebody looks at them. Servo stays when their window is closed, so that the next time all of it is there at once. */
+  begins() {
+    if (this.isStarted) return;
+    this.isStarted = true;
+    void this.start();
+  }
+
   start() {
     void this.host.fonts().then((it) => {
       this.fonts = it;

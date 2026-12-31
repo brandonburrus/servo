@@ -124,6 +124,12 @@ export class TauriHost implements Host {
   openSettings(page?: string) {
     void invoke("open_settings", { page });
   }
+  async opens(heard: (page: string | null) => void) {
+    await getCurrentWebviewWindow().listen<string | null>("opens", (it) => heard(it.payload));
+    // It can have been opened before the page could hear of it.
+    const page = await invoke<string | null>("settings_opened");
+    if (page !== null) heard(page);
+  }
   notifying() {
     return invoke<Standing | null>("notifying");
   }

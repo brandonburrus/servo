@@ -44,11 +44,13 @@ const web = host.isAway ? await import("./web") : null;
 await web?.enters(host as WebHost, looks, root);
 // A browser has the settings over the page.
 if (page !== null && !web) {
-  const [{ Settings }, { SettingsWindow }] = await settingsParts();
+  const [{ Settings }, { KeptSettings, SettingsWindow }] = await settingsParts();
   const settings = new Settings(host);
-  // Servo needs a moment to begin, and the page needs one to be drawn, so both go on at once.
-  void settings.start();
-  root.render(<SettingsWindow settings={settings} looks={looks} first={page} />);
+  if (host.opens) root.render(<KeptSettings settings={settings} looks={looks} first={page} />);
+  else {
+    void settings.start();
+    root.render(<SettingsWindow settings={settings} looks={looks} first={page} />);
+  }
 } else if (asked.has("quick") && host.panel) {
   const { QuickPanel } = await import("./ui/Quick");
   root.render(<QuickPanel panel={host.panel} host={host} looks={looks} />);

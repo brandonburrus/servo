@@ -7,7 +7,6 @@ import { spelled } from "../model/seen";
 import { nameOf } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { Bar, Coming } from "./Coming";
-import { useDrawn } from "./drawn";
 import { useLight } from "./light";
 import { ClearBrowser } from "./ClearBrowser";
 import { Details, Removing, titleOf as titleOfPart } from "./Details";
@@ -26,6 +25,21 @@ const WORKSPACE = "workspace/";
 /** A page that can be asked for, or the first. */
 const known = (name: string) => (isPage(name) || name.startsWith("provider/") || name.startsWith(BROWSER_OF) || name.startsWith(WORKSPACE) || partIn(name) ? name : "general");
 
+/**
+ * The settings in the window that the app has ready for them. It opens with what is there, which the first time is the
+ * shape of the page. When it is closed they go back to their start, and forget what was typed into a form.
+ */
+export function KeptSettings({ settings, looks, first }: { settings: Settings; looks: Looks; first: string }) {
+  const [at, setAt] = useState({ page: first, turn: 0 });
+  useEffect(() => {
+    settings.host.opens!((page) => {
+      if (page !== null) settings.begins();
+      if (page !== "") setAt(({ turn }) => ({ page: page ?? "", turn: turn + 1 }));
+    });
+  }, [settings]);
+  return <SettingsWindow key={at.turn} settings={settings} looks={looks} first={at.page} />;
+}
+
 /** The window for the settings: its pages at the left, and the one that is chosen beside them. `close` is for where it has no buttons. */
 export function SettingsWindow({ settings, looks, first, close }: { settings: Settings; looks: Looks; first: string; close?: () => void }) {
   useStore(settings);
@@ -42,7 +56,7 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
   };
 
   useEffect(() => {
-    settings.host.picks((name) => {
+    settings.hears((name) => {
       if (name.startsWith("page-")) go(name.slice(5));
       else if (name === "active") void settings.read();
       else if (name === "undo" || name === "redo") document.execCommand(name);
@@ -85,8 +99,6 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
   const page = under === null ? pages.find((it) => it.id === (part ? homeOf(part) : provider !== null ? "providers" : browsed !== null ? "browser" : at)) ?? pages[0]! : null;
   const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
-  // The window opens at once, with the shape of the page until Servo has said what is set.
-  useDrawn((isPainted) => settings.host.drawn(isPainted), true, 0);
   // How the app looks is known before anything is drawn.
   const isWaiting = !settings.isRead && !problem && (isSearch || page?.id !== "look");
 

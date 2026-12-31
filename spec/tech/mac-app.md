@@ -109,9 +109,12 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   [session's budget](#cost-and-budget) is planned below them.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
   where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
-- **A window appears with something in it.** The main one waits up to 0.7 s for its sessions and conversation, and then shows the logo. The settings
-  open at once with the shape of their page, and load only what they draw, not the whole app. One whose page never draws appears after 5 s.
-  Nobody sees a window until its page is painted.
+- **Every click and key shows something within 40 ms**, a skeleton where the rest takes longer. That holds for windows, pages, menus, folders, sessions, and commands,
+  and however slow Servo is. An answer that comes within 20 ms has no skeleton before it.
+- **The main window appears with the shape of its sidebar and conversation**, and with the logo when its sessions take longer than 0.7 s. It is seen once that is painted, and after 5 s at the latest.
+- **The windows of the settings and of the quick window are made before anybody asks for them**, since macOS needs most of the time to make one. That of the settings is made a second after the main window is there,
+  opens without a movement, and stays ready when it is closed. The first time it shows the shape of its page while its `servo rpc` starts. That one goes on, so later all of it is there at once. Closing the
+  settings takes them back to their first page and drops what was typed. They load only what they draw, not the whole app.
 - **Closing a window stops nothing.** Quitting while sessions work names them and asks: `Leave them
   working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
   terminal is always left. Logging out and restarting for an update leave everything without asking.
@@ -371,10 +374,10 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
 
 - **A spinner says that a session works**, or something that belongs to one, such as a job or a program in a terminal. What loads has a skeleton instead: gray bars in the shape of what comes,
-  which fade a little in and out. It shows only after a quarter of a second, so what is there at once doesn't flash, and `Reduce motion` keeps it still. What is read again stays as it is
+  which fade a little in and out. It shows after 20 ms, so what is there at once doesn't flash, and `Reduce motion` keeps it still. What is read again stays as it is
   while the arrows of its button fade in and out, and a wait for somebody, such as GitHub's answer to a sign-in, is said in words that do. The checks of a pull request run on GitHub, so one that runs has a still icon.
 
-**While the app starts**, the window shows Servo's logo in dots with a little depth, as
+**When the app takes longer than 0.7 s to start**, the window shows Servo's logo in dots with a little depth, as
 [the terminal draws it](../DESIGN.md): white, or in the text's color in light mode, fading to teal at the lower right.
 It is as large, as dim, and as slow as there: 384 points, one sway in 16 seconds, and one turn in 60. `Loading` pulses below it, until the sessions are there. With `Reduce motion` both are still.
 
