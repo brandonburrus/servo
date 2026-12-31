@@ -47,7 +47,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, files and workspaces | Chats, new projects |
 | 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
-| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, and `GitHub` are built |
+| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, `GitHub`, `Agents`, `Plugins`, `MCP servers`, and `Storage` are built |
 | 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without `Chats` and without starting the app at login |
 | 5, outside the window | Approving a command from a notification, and dictation |
 | 6, widgets (`S1063`, built) | [Widgets](widgets.md#in-the-mac-app) in the window, the question before one is on, and their page in the settings |
@@ -58,7 +58,7 @@ Until it carries its own, the app takes the `servo` beside it in its bundle, and
 The first start has no `New project…` or `Just chat` yet. They come with what they lead to.
 Until the rest of the settings, forks, and storage have their own places, each of their commands opens its page in a dialog, and `/cost` opens the inspector at `Cost and time`. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
 Of the changes, pictures side by side are not there, nor the way from a file to the step that changed it. A file opens in the editor at its start.
-Of the pull requests, the files of one commit alone are not there. The sidebar has the bolt of Auto-Merge only for sessions that were opened since the app started. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look and its folder.
+Of the pull requests, the files of one commit alone are not there. The sidebar has the bolt of Auto-Merge only for sessions that were opened since the app started. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look, its folder, and its agents and MCP servers. `Skills` has no page yet, since `servo rpc` has no calls about them.
 A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
@@ -887,6 +887,8 @@ What is on the pages below comes with the part of the app that it is about, so a
 - **Amounts and sizes are typed**, as in `$25`, `2.5m`, or 16 points. An empty limit means none.
 - **Every menu of models has all that a provider offers**, the newest first, with a line that opens the rest and a
   search over all of them. The themes are shown as small windows in the app's own colors.
+- **One subject has one icon everywhere**: that of its guide in the docs, which its command has too. An MCP server has the logo of the service that its host or its program names,
+  from a list in the app, and otherwise the logo of MCP. A line that adds something has a plus, so that the names in a list line up.
 
 The pages:
 
@@ -960,38 +962,40 @@ first start. Signed in, it has:
 
 The page has [the owner's config for agents](subagents.md) first, and then the owner's [definitions](subagents.md#definition-files). Each workspace's page has those of its project.
 
-- **`For all agents`**: how many run at once, how many levels of agents can start others, and from how many running ones Servo points it out.
+- **`For all agents`**: how many run at once, how many levels of agents can start others, and over how many running ones Servo points it out.
 - **`Stop an agent at`**: cost, tokens, and requests, for each agent that has no limit of its own.
 - **`Your agents`** come last, with `New agent`.
 - **`New agent` asks for** a name, when to use it, the model, whether it can change files (`Yes`, `In a worktree`, or `No`), a cost
   to stop at, and its instructions. It becomes `~/.servo/agents/<name>.md`, which the terminal uses too, or from a
   workspace's page the same file under the project's `.servo/agents/`.
-- **Agents can be changed and deleted here**, and [fields that the page does not show](rpc.md#about-agents) stay in the
+- **Agents can be changed and deleted here**, but not renamed. One in a folder of another tool has `Show in Finder` instead, and [fields that the page does not show](rpc.md#about-agents) stay in the
   file. A project's can be only while the project is trusted.
 
 ### Agent Plugins
 
-The page `Plugins` has three parts: the [Agent Plugins](agent-plugins.md) that the owner added, how those are updated, and the plugins that are built in.
+The page `Plugins` has three parts: the [Agent Plugins](agent-plugins.md) that the owner added, how those are updated, and the plugins that are built in. Of these it leaves out those that the app or a limit depends on, such as `commands`, `secrets`, `sandbox`, `reviewer`, and `budgeting`.
 
 - **A row has the name, the version, what the plugin brings** in one line, and whether it is on. One whose update needs [approval](agent-plugins.md#approval) says why, with
   `Review…`. One that was switched off because its files changed says so, with `What changed`.
 - **`Updates by themselves` is off at first**, and `Skip versions newer than` is 7 days, as in [updates](agent-plugins.md#updates).
 - **A click opens a page for one**: its version, source, and commit, how it is updated when that differs from the others, everything it brings, with the command of each
-  program, the variables that it may see, what Servo left out and why, and `Remove…`.
+  program, the variables that it may see, what Servo left out and why, and `Remove…`. A variable comes from the owner's shell or is not given. One that is a secret says so, and is set in config.
 - **Adding one has two steps.** The owner gives a repository or a folder, and `Look at it` fetches it and runs nothing. Then the page lists what they approve: each program with its
   arguments, the variables, the packages from npm, and the rest, with a warning on a program whose version is not fixed, such as `@latest`. Only `Approve and add` installs it, and nothing is pressed by `Return`.
 
 ### MCP servers
 
-- **A click on a server opens its page**: whether it is on, its connection with the reason when there is none, `Sign in…` or `Sign out`, its settings, its tools and prompts, and `Remove…`.
-- **The form for a new one has [everything that config has](mcp.md#configuration)**, and shows first what most need: a name, and `On the web` or `On this Mac`. The rest is folded under `More`.
+- **A click on a server opens its page**: whether it is on, whether it answers with the reason when it does not, `Sign in…` or `Sign out`, its settings, its tools and prompts, and `Remove…`.
+  The window has no session, so nothing is connected in it. `Check` starts the server, asks what it offers, and stops it, and that only happens on a click, because it runs outside the sandbox.
+- **One that a project brings is off until the owner approves it** on its page, which shows what it runs or connects to.
+- **The form for a new one has [everything that config has](mcp.md#configuration)**, and begins with what each needs: a name, and `On the web` or `On this Mac`.
   A server's JSON from its own instructions can be pasted, and fills in the form.
-- **On the web** it asks for the address and the protocol, Streamable HTTP or SSE, how to sign in, and headers. Signing in is what the server asks for, an app that the owner registered (`client_id`,
-  secret, scopes, and callback port), or none. An address without encryption has to be allowed with a switch.
+- **On the web** it asks for the address and the protocol, Streamable HTTP or SSE, how to sign in, and headers. Signing in is what the server asks for, or an app that the owner registered (`client_id`,
+  secret, scopes, and callback port). An address without encryption has to be allowed with a switch.
 - **On this Mac** it asks for the command, its arguments, its folder, and its variables.
 - **Both have** what the server is for, which the model reads, whether it starts when it is first needed or with the session, and after how long a call is given up.
 - **A header or variable can be a secret.** It is typed into a secure field and goes to the keychain, and config holds only [the reference to it](mcp.md#configuration).
-- **Servo connects and shows what the server offers** before anything is saved. It can be saved without that, for one that is not running.
+- **Servo connects and shows what the server offers** before anything is saved. One that does not answer can be added anyway.
 
 ### Storage
 
@@ -1003,7 +1007,7 @@ For [the limits on what sessions take](storage.md):
   `Free up now…` lists what goes and what is lost with it, before it removes anything.
 - **The largest sessions are listed**, each with `Trim…` and a choice between `Trim when unused` and `Always keep`, which is
   `keep`.
-- **What the limit does not cover is apart**: worktrees, which Servo never removes to save space, the speech model, and
+- **What the limit does not cover is apart**: worktrees, which Servo never removes to save space, the speech model, which `servo voice rm` removes, and
   Servo's logs.
 
 ### What is new
@@ -1217,7 +1221,7 @@ are there at first.
 | Inspector | Each view and form; a hash that does not match; an entered agent; a compaction; 10,000 steps |
 | Voice | Toggle and hold; refused; the download declined and interrupted; used by a terminal |
 | Agent Plugins and MCP servers | Each kind of part; an update that asks and one that does not; files that changed; a source that cannot be reached; pasted JSON, whole and broken; each way to sign in; a secret that is in no file, log, or answer; a server that does not answer |
-| Settings | Each page against `servo config`; an agent made, renamed, and deleted, for the owner and for a project, trusted and not; one with fields the page does not show, and a name that exists; each part of a workspace's page set and put back to the owner's, with the project still trusted; a looser choice refused; one that a flag decides; no key in a log |
+| Settings | Each page against `servo config`; an agent made, changed, and deleted, for the owner and for a project, trusted and not; one with fields the page does not show, and a name that exists; each part of a workspace's page set and put back to the owner's, with the project still trusted; a looser choice refused; one that a flag decides; no key in a log |
 | Window | Each part of the way in the toolbar, whole and cut; back and forward over agents, the inspector, and a deleted session; a session open in two windows and in the terminal; quitting with work going, each choice; restored after a restart |
 | Conversation | Every kind of block, and an unknown one; 10,000 messages; staying at the end and staying put; select across blocks; find in older ones; a reply of 1 MB |
 | Field | Send, steer, queue, take back, recall; every slash command and each `ui.*` call; drop and paste of each kind; a denied path; input methods for Chinese and Japanese |

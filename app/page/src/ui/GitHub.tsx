@@ -73,6 +73,7 @@ export function GitHubPage({ settings }: { settings: Settings }) {
             })}
             {via === "servo" ? (
               <div className="srow">
+                <span className="tile"><Logo provider="GitHub" size={19} /></span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span className="lb">Other repositories</span>
                   <span className="hp">Chosen on GitHub. An owner of an organization may have to agree</span>

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { agentRows, serverRows } from "../model/own-pages";
 import type { Settings } from "../model/settings";
 import { short, spelled } from "../model/seen";
 import { IconPicker } from "./IconPicker";
+import { Groups } from "./SettingRows";
 import { COLORS, SpaceIcon, isSpaceIcon } from "./icons";
 
 /** What a workspace is called and how it looks, in the settings. */
-export function Workspace({ settings, root }: { settings: Settings; root: string }) {
+export function Workspace({ settings, root, go }: { settings: Settings; root: string; go: (page: string) => void }) {
   const space = settings.spaces.find((it) => it.root === root);
   const [isOpen, setOpen] = useState(false);
   const [name, setName] = useState<string | null>(null);
@@ -21,6 +23,12 @@ export function Workspace({ settings, root }: { settings: Settings; root: string
   useEffect(() => () => {
     if (kept.current !== null) keeps.current();
   }, []);
+  const isUsed = settings.server.state.is === "ready" && space?.trusted === true;
+  useEffect(() => {
+    if (!isUsed) return;
+    void settings.agents.read(root);
+    void settings.servers.read(root);
+  }, [settings, root, isUsed]);
   if (!space) return settings.isRead ? <p className="none">This project is not in the app any more.</p> : null;
 
   const color = space.color && Object.hasOwn(COLORS, space.color) ? space.color : "gray";
@@ -67,6 +75,8 @@ export function Workspace({ settings, root }: { settings: Settings; root: string
           {!settings.host.isAway && <button type="button" className="ch lt" onClick={() => settings.host.reveal(root)}>Show in Finder</button>}
         </div>
       </div>
+      {isUsed ? <Groups groups={[{ name: "Agents", rows: agentRows(settings, root) }, { name: "MCP servers", rows: serverRows(settings, root) }]} go={go} />
+      : <p className="p2" style={{ margin: "0 14px" }}>Its agents and MCP servers are here once you trust it, which Servo asks in its first session.</p>}
     </>
   );
 }

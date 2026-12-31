@@ -57,7 +57,8 @@ export function crooked(): string[] {
   const found = new Map<string, string>();
   for (const it of document.querySelectorAll<HTMLElement>("body *")) {
     const box = it.getBoundingClientRect();
-    if (it.children.length < 2 || it.closest(FLOWS) || box.height > TALL || !inView(box) || !isSeen(it)) continue;
+    // Of a row that the window cuts off, a second line can be out of view.
+    if (it.children.length < 2 || it.closest(FLOWS) || box.height > TALL || !inView(box) || box.bottom > innerHeight || !isSeen(it)) continue;
     const { alignItems, display } = getComputedStyle(it);
     if (/flex/.test(display) && /start|end|baseline/.test(alignItems)) continue;
     const all = atomsOf(it);

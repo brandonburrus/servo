@@ -7,7 +7,11 @@ import { type Listener, Problem, Server } from "./server";
 import { setHome } from "./seen";
 import { type Own, ownSpaces } from "./sidebar";
 import { Store } from "./store";
+import { OwnAgents } from "./own-agents";
+import { OwnPackages } from "./own-packages";
+import { OwnServers } from "./own-servers";
 import { OwnWidgets } from "./own-widgets";
+import { Stored } from "./stored";
 
 export type Json = Servo.JsonValue;
 export type Rule = "allow" | "ask" | "deny";
@@ -22,6 +26,10 @@ export class Settings extends Store implements Listener {
   readonly server: Server;
   readonly github: GitHub;
   readonly widgets: OwnWidgets;
+  readonly agents: OwnAgents;
+  readonly packages: OwnPackages;
+  readonly servers: OwnServers;
+  readonly stored: Stored;
   /** Why Servo can't say what its settings are. */
   problem: Problem | null = null;
   app: Servo.AppSettings | null = null;
@@ -55,7 +63,13 @@ export class Settings extends Store implements Listener {
     this.server = new Server(host);
     this.server.listener = this;
     this.github = new GitHub(this.server, host, () => host.settingsChanged());
-    this.widgets = new OwnWidgets(this.server, () => host.settingsChanged(), () => this.changed());
+    const isOther = () => host.settingsChanged();
+    const changed = () => this.changed();
+    this.widgets = new OwnWidgets(this.server, isOther, changed);
+    this.agents = new OwnAgents(this.server, isOther, changed);
+    this.packages = new OwnPackages(this.server, isOther, changed);
+    this.servers = new OwnServers(this.server, (url) => host.openLink(url), isOther, changed);
+    this.stored = new Stored(this.server, isOther, changed);
     this.profiles = host.chromium && host.panel ? new Profiles(this.server, host.panel, () => this.changed()) : null;
     this.browsers = host.browsers ? new Browsers(host.browsers, () => this.changed()) : null;
   }
@@ -83,6 +97,7 @@ export class Settings extends Store implements Listener {
   }
   told(method: string, params: unknown) {
     if (method === "github.signed_in") this.github.told(params as Servo.GitHubSignedIn);
+    if (method === "mcp.signed_in") this.servers.signedIn(params as Servo.McpSignedIn);
     if (method === "workspaces.changed") void this.readSpaces();
   }
   /** No session is open here that could ask. */
@@ -92,6 +107,7 @@ export class Settings extends Store implements Listener {
   lost() {
     this.reading = null;
     this.github.cancel();
+    this.servers.lost();
   }
 
   get isRead() {
@@ -134,6 +150,9 @@ export class Settings extends Store implements Listener {
     void this.readModels();
     void this.readSpaces();
     void this.widgets.read();
+    void this.agents.read();
+    void this.packages.read();
+    void this.servers.read();
     void this.browsers?.read();
   }
 
@@ -227,7 +246,8 @@ export class Settings extends Store implements Listener {
   /** Show `value` at once, and take it back when Servo refuses it. `null` removes the setting. */
   set(key: string, value: Json | null) {
     const old = this.settings.get(key);
-    if (old) this.settings.set(key, { ...old, set: value });
+    // One that turns a plugin off is only listed once it is set.
+    if (old || key.endsWith(".disabled")) this.settings.set(key, { about: "", apply: "reload", kind: "switch", ...old, key, set: value });
     this.save(key, () =>
       value === null ? this.server.ask("config.unset", { key }) : this.server.ask("config.set", { key, value }),
     );

@@ -16,6 +16,7 @@ import { pulls } from "./scene-pulls";
 import { commands } from "./scene-commands";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene, user } from "./scene-data";
 import { tree } from "./scene-tree";
+import { owned } from "./scene-owned";
 import { SETTINGS } from "./scene-settings";
 import { shells } from "./scene-shells";
 import { widgets } from "./scene-widgets";
@@ -80,6 +81,8 @@ export class SceneHost implements Host {
     if (shown) return shown;
     // The scenes have other providers than the window for the settings.
     if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
+    const own = this.at.has("settings") && owned(method, params as Record<string, unknown>);
+    if (own) return own;
     const inSession = (params as { params?: { agent?: string } }).params ?? {};
     const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
     if (other) return other;
