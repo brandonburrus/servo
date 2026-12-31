@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 
 use servo_agent_sdk::{
     ApprovalBy, PermissionAnswer, PermissionDecision, PermissionMode, RegisteredHook,
-    ToolBeforeAnswer,
+    ToolBeforeAnswer, ToolBeforeInput,
 };
 
 use super::super::Session;

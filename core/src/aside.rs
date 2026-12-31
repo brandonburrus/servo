@@ -168,9 +168,9 @@ impl AsideSeed {
         session.set_context_policy(seed.context_policy);
         if seed.tools_disabled {
             session.disable_tools();
+        } else {
+            session.refuse_tools(seed.tools);
         }
-        session.copy_tools(seed.tools);
-        session.refuse_tools();
         session.answer_beside(seed.meter, purpose);
         let hosting = Hosting::new(id, depth, cwd)
             .with_model(session.shared_model())

@@ -156,11 +156,7 @@ impl OwnWork {
         if !owner.asks_now() {
             return Ok(None);
         }
-        question.question = redaction.redact_text(&question.question);
-        question.title = question.title.map(|title| redaction.redact_text(&title));
-        let look = &mut question.look;
-        look.warning = look.warning.take().map(|said| redaction.redact_text(&said));
-        for text in look.texts_mut() {
+        for text in question.texts_mut() {
             *text = redaction.redact_text(text);
         }
         let _asking = StayOpen::counted(&self.asking);

@@ -248,7 +248,7 @@ impl SessionStore {
                 })
                 .into());
             }
-            for blob in cited_blobs(&event.payload) {
+            for blob in event.payload.cited_blobs() {
                 files.insert(PathBuf::from(BLOBS_DIR).join(blob_name(blob)?));
             }
             // A request names the prompt it was sent with by hash alone, and a hook

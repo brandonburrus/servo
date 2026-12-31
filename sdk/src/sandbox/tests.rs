@@ -372,6 +372,32 @@ fn the_web_interface_keeps_the_ports_it_was_at() {
 }
 
 #[test]
+fn a_job_listens_on_no_port_that_it_could_not_be_allowed() {
+    let web = [DEFAULT_WEB_PORT, 7612];
+    let said = |ports: &[u16]| check_listen(ports, &web).map_err(|error| error.to_string());
+    assert_eq!(said(&[8000, 8001, 8002, 8003]), Ok(()));
+    for (ports, why) in [
+        (&[8000, 8000][..], "port 8000 was named twice"),
+        (&[0], "a job may not listen on port 0"),
+        (
+            &[80],
+            "port 80 is below 1024, which a job may not listen on",
+        ),
+        (
+            &[7612],
+            "port 7612 is Servo's own, which a job may not listen on",
+        ),
+        (
+            &[8000, 8001, 8002, 8003, 8004],
+            "a job may listen on at most 4 ports",
+        ),
+    ] {
+        let refused = said(ports).expect_err("refused");
+        assert!(refused.ends_with(why), "{refused}");
+    }
+}
+
+#[test]
 fn what_steers_git_is_known_by_where_it_is() {
     let is = |path: &str| steers_git(Path::new(path));
     for path in [

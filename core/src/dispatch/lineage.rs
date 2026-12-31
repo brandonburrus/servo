@@ -33,11 +33,6 @@ impl Default for Root {
 }
 
 impl Root {
-    /// One that every process counts as started by.
-    pub(crate) fn any() -> Self {
-        Self(Arc::new(AtomicU32::new(UNREPORTED)))
-    }
-
     /// A process is about to be spawned.
     pub(crate) fn starting(&self) {
         self.0.store(STARTING, Ordering::SeqCst);

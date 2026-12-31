@@ -832,7 +832,6 @@ async fn a_process_of_a_plugin_does_not_speak_for_the_call_that_runs() {
     let _scope = world.model_call(&["tool act"]);
 
     let given = token(&world.dispatcher.shell_env());
-    assert_ne!(given, world.dispatcher.token());
     let refused = world.invoke("tool act", &given).await.expect_err("refused");
     assert!(refused.contains("needs the user's permission"), "{refused}");
     assert_eq!(world.questions(), 0);

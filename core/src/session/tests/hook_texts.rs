@@ -70,6 +70,16 @@ pub(super) fn resumed(
     log: Vec<Event>,
     hooks: Vec<RegisteredHook>,
 ) -> Session {
+    resumed_in(&Keeps::default(), cwd, plays, log, hooks)
+}
+
+fn resumed_in(
+    keeps: &Keeps,
+    cwd: &Path,
+    plays: &Arc<Plays>,
+    log: Vec<Event>,
+    hooks: Vec<RegisteredHook>,
+) -> Session {
     let mut set = settings(cwd);
     set.hooks = hooks;
     Session::resume(
@@ -77,7 +87,7 @@ pub(super) fn resumed(
         instructed_prompt(),
         Arc::clone(plays) as Arc<dyn Provider>,
         Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
-        Emitter::new(Arc::new(Keeps::default())),
+        Emitter::new(Arc::new(keeps.clone())),
         &crate::recover::StoredLog::new(log),
         ResumeFindings::default(),
     )
@@ -141,8 +151,9 @@ async fn a_text_that_left_the_conversation_is_told_again() {
 
     let id = session.transcript.entries()[1].id.clone().expect("an id");
     let edit = ContextEdit::new(ContextOp::Drop, vec![id], None);
-    let edit = EventPayload::ContextEdit { edit };
-    session.transcript.apply(&edit);
+    // As a command does it, which has no hold of the session.
+    let edit = CommittedPayload::ContextEdit { edit };
+    session.emitter().commit(edit);
     sent(&mut session, "more").await;
 
     let texts = ["go", "prompt: a note", "one", "more", "prompt: a note"];
@@ -205,8 +216,8 @@ async fn a_plugins_note_is_servos_and_its_reminder_is_told_once() {
 
     let id = session.transcript.entries()[2].id.clone().expect("an id");
     let edit = ContextEdit::new(ContextOp::Drop, vec![id], None);
-    let edit = EventPayload::ContextEdit { edit };
-    session.transcript.apply(&edit);
+    let edit = CommittedPayload::ContextEdit { edit };
+    session.emitter().commit(edit);
     sent(&mut session, "third").await;
     let last = last_asked(&plays);
     assert_eq!(
@@ -458,4 +469,88 @@ async fn a_steered_message_gets_the_text_of_its_hook() {
         "prompt: about wait",
     ];
     assert_eq!(last_asked(&plays), texts);
+}
+
+/// Has one thing to say, and says it with each message until it was told.
+#[derive(Default)]
+struct Once(Arc<std::sync::atomic::AtomicBool>);
+
+#[async_trait]
+impl UserMessageHook for Once {
+    async fn call(
+        &self,
+        input: UserMessageInput,
+        _: &SessionCtx,
+    ) -> servo_agent_sdk::Result<UserMessageAnswer> {
+        if self.0.load(Ordering::Relaxed) {
+            return Ok(UserMessageAnswer::unchanged());
+        }
+        let told = Arc::clone(&self.0);
+        let patch = UserMessagePatch::new(input.input)
+            .with_note(Some("The files moved.".to_owned()))
+            .when_told(move || told.store(true, Ordering::Relaxed));
+        Ok(UserMessageAnswer::Continue { patch: Some(patch) })
+    }
+}
+
+#[tokio::test]
+async fn a_hook_hears_that_its_note_was_told_only_once_the_message_was_taken() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let plays = Plays::new(["one", "two"].map(|text| saying(text, FinishReason::STOP)));
+    let hooks = vec![
+        RegisteredHook::user_message("worktree", Arc::new(Once::default())),
+        handled("gate", HookPoint::UserMessage, |payload| {
+            match payload.prompt.as_deref() {
+                Some("bad") => block("no"),
+                _ => HookOutcome::Continue,
+            }
+        }),
+    ];
+    let mut session = opened(&cwd, &keeps, &plays, hooks);
+
+    assert_eq!(sent(&mut session, "bad").await, TurnReason::Stopped);
+    sent(&mut session, "good").await;
+    assert_eq!(last_asked(&plays), ["good", "The files moved."]);
+    sent(&mut session, "more").await;
+    let whole = ["good", "The files moved.", "one", "more"];
+    assert_eq!(last_asked(&plays), whole);
+}
+
+/// Asks the owner what a server wants to know.
+struct Elicits;
+
+#[async_trait]
+impl UserMessageHook for Elicits {
+    async fn call(
+        &self,
+        _: UserMessageInput,
+        ctx: &SessionCtx,
+    ) -> servo_agent_sdk::Result<UserMessageAnswer> {
+        let request = servo_agent_sdk::ElicitationRequest::new("github", "1", "url", "Sign in");
+        let _ = ctx.elicit(request).await;
+        Ok(UserMessageAnswer::unchanged())
+    }
+}
+
+/// A started session and a resumed one record what a server asked.
+#[tokio::test]
+async fn a_resumed_session_takes_what_a_server_asks_too() {
+    let cwd = std::env::temp_dir();
+    let hook = || vec![RegisteredHook::user_message("mcp", Arc::new(Elicits))];
+    let asked = |keeps: &Keeps| {
+        let asked =
+            |event: &Event| matches!(event.payload, EventPayload::McpElicitationRequested { .. });
+        keeps.events().iter().filter(|event| asked(event)).count()
+    };
+    let first = Keeps::default();
+    let plays = Plays::new(["one", "two"].map(|text| saying(text, FinishReason::STOP)));
+    let mut session = opened(&cwd, &first, &plays, hook());
+    sent(&mut session, "go").await;
+    assert_eq!(asked(&first), 1);
+
+    let second = Keeps::default();
+    let mut session = resumed_in(&second, &cwd, &plays, first.events(), hook());
+    sent(&mut session, "more").await;
+    assert_eq!(asked(&second), 1);
 }

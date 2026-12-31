@@ -90,12 +90,13 @@ impl UserMessageHook for Own {
         }
         let track = self.hub.track(ctx, &self.around);
         track.wrote();
-        let Some(facts) = track.tell() else {
+        let Some((text, facts)) = track.tell() else {
             return Ok(UserMessageAnswer::unchanged());
         };
-        Ok(UserMessageAnswer::Continue {
-            patch: Some(UserMessagePatch::new(input.input).with_note(Some(facts))),
-        })
+        let patch = UserMessagePatch::new(input.input)
+            .with_note(Some(text))
+            .when_told(move || track.told(&facts));
+        Ok(UserMessageAnswer::Continue { patch: Some(patch) })
     }
 }
 

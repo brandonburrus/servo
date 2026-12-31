@@ -921,7 +921,7 @@ impl Session {
         reply: Reply,
         interrupted: bool,
         cancel: &CancellationToken,
-    ) -> Result<Vec<ToolCall>> {
+    ) -> Vec<ToolCall> {
         // Redact before anything about the reply is written or shown: the parsed
         // reply blob, the event, the transcript, and the hooks all see the same
         // scrubbed reply, while the calls handed back to run keep their original
@@ -1034,6 +1034,6 @@ impl Session {
             .apply(&applied);
         self.transcript.apply(&applied);
         self.turn.announcing = None;
-        Ok(original_calls)
+        original_calls
     }
 }

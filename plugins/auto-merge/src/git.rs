@@ -17,7 +17,8 @@ use servo_agent_sdk::helpers::git::{Checkout, HostGit};
 use servo_agent_sdk::helpers::program;
 use servo_agent_sdk::{
     FileAccess, FileRule, GitHubRepository, GitHubWriter, PathGlob, PermissionAccess,
-    PermissionVerdict, SandboxPosture, SecretValue, SessionCtx, Signal, SpawnSpec, open_unlinked,
+    PermissionVerdict, RunLimits, SandboxPosture, SecretValue, SessionCtx, SpawnSpec,
+    open_unlinked,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
@@ -942,24 +943,15 @@ impl Exchange {
             .with_files(FileAccess::enforced(vec![own]))
             .with_own_state(Some(self.dir.clone()))
             .with_errors_apart(true);
-        let mut child = ctx.spawn(spec).await.map_err(|error| error.to_string())?;
-        let (output, errors) = (child.output(), child.errors());
-        let ended = tokio::time::timeout(Reach::Here.limit(), async {
-            let output = read(Some(output), 1024 * 1024);
-            let (output, errors) = tokio::join!(output, read(errors, 64 * 1024));
-            child.wait().await.map(|ended| (ended, output.0, errors.0))
-        })
-        .await;
-        // With whatever git left running.
-        let _ = child.signal_group(Signal::Kill);
-        let Ok(ended) = ended else {
-            let _ = child.wait().await;
-            return Err("git took too long in the project".to_owned());
-        };
-        let (ended, printed, errors) = ended.map_err(|error| error.to_string())?;
-        match ended.success() {
-            true => Ok(String::from_utf8_lossy(&printed).into_owned()),
-            false => Err(why(&String::from_utf8_lossy(&errors))),
+        let limits = RunLimits::new(Reach::Here.limit(), 1024 * 1024);
+        let ended = ctx.run_to_end(spec, limits).await;
+        let ended = ended.map_err(|error| error.to_string())?;
+        match ended.status {
+            None => Err("git took too long in the project".to_owned()),
+            Some(status) if status.success() => {
+                Ok(String::from_utf8_lossy(&ended.output).into_owned())
+            }
+            Some(_) => Err(why(&String::from_utf8_lossy(&ended.errors))),
         }
     }
 }
