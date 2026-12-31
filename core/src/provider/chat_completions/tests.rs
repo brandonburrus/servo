@@ -2730,7 +2730,7 @@ fn no_encoder_version_sends_output_annotations() {
         json!({ "paths": ["ANNOTATION-MARKER"] }),
     ));
 
-    for version in 1..=ENCODER_VERSION {
+    for &version in SUPPORTED_ENCODER_VERSIONS {
         let bytes = |req: &ModelRequest| {
             let Ok(wire) = encode_body_at(version, "test-model", &Map::new(), req) else {
                 panic!("version {version} encodes");
