@@ -74,6 +74,8 @@ pub(crate) struct Conversation {
     pub(crate) reviews: super::reviewing::Reviews,
     pub(crate) question: Option<Question>,
     pub(crate) questions: VecDeque<WaitingQuestion>,
+    /// The questions that wait while the model goes on, but for one that is open.
+    pub(crate) later: VecDeque<Box<Question>>,
     pub(crate) replaying: bool,
     /// The `seq` of the first event loaded, when the log has older ones.
     pub(crate) older: Option<u64>,
@@ -243,6 +245,7 @@ impl Conversation {
             agent_asks: VecDeque::new(),
             following: None,
             taking_agents: false,
+            later: VecDeque::new(),
             asked: HashMap::new(),
             mode: PermissionMode::default(),
             project_mode: None,
@@ -886,6 +889,7 @@ impl Conversation {
                 choices,
                 look,
                 agent,
+                steps,
                 // The page spells out what a terminal would act on, and does not take it out.
                 ..
             } => {
@@ -897,7 +901,15 @@ impl Conversation {
                 ] {
                     Self::safe_option(text);
                 }
-                for texts in [&mut look.about, &mut look.details, &mut look.groups] {
+                for step in steps {
+                    step.texts_mut().for_each(Self::safe);
+                }
+                for texts in [
+                    &mut look.about,
+                    &mut look.details,
+                    &mut look.groups,
+                    &mut look.previews,
+                ] {
                     texts.iter_mut().for_each(Self::safe);
                 }
                 Self::safe(question);
@@ -1467,7 +1479,9 @@ impl Conversation {
                 look,
                 page,
                 agent,
-                ..
+                steps,
+                later,
+                own_words: _,
             } => self.question_requested(WaitingQuestion {
                 id: question_id,
                 call_id,
@@ -1479,9 +1493,28 @@ impl Conversation {
                 allow_blank,
                 look,
                 page,
+                steps,
+                later,
             }),
-            EventPayload::QuestionResolved { question_id, .. } => {
-                self.question_resolved(question_id)
+            EventPayload::QuestionResolved {
+                question_id, said, ..
+            } => {
+                let refusal = said.as_ref().and_then(|said| said.refusal());
+                if let Some(refusal) = &refusal {
+                    self.feedback(refusal.clone());
+                }
+                self.question_resolved(question_id) || refusal.is_some()
+            }
+            EventPayload::QuestionAnswered { said, .. } => {
+                let Some(answer) = &said.answer else {
+                    return false;
+                };
+                self.reply = None;
+                self.push_block(Block::Answer {
+                    name: super::grant::safe_line(said.name()),
+                    answer: display_safe(answer).into_owned(),
+                });
+                true
             }
             _ => false,
         }
@@ -2261,6 +2294,10 @@ impl Conversation {
         // A plugin's step with keys of its own, such as setting web search up, is part of
         // its command, and not a question from the model that the summary counts.
         let counted = asked.look.decline.is_none() && self.count_question(&asked.call_id);
+        if asked.later {
+            self.waits_for_later(asked);
+            return true;
+        }
         if self.replaying {
             return counted;
         }
@@ -2277,10 +2314,12 @@ impl Conversation {
 
     /// Take an answered question down, wherever it was waiting.
     fn question_resolved(&mut self, question_id: QuestionId) -> bool {
+        let waited = self.later.len();
+        self.later.retain(|question| question.id != question_id);
+        let mut changed = self.later.len() != waited;
         if self.replaying {
-            return false;
+            return changed;
         }
-        let mut changed = false;
         if self
             .question
             .as_ref()
@@ -2336,7 +2375,7 @@ impl Conversation {
     /// turn.
     pub(crate) fn drop_turn_questions(&mut self) {
         self.question
-            .take_if(|question| !question.look.is_beside && question.agent.is_none());
+            .take_if(|it| !it.later && !it.look.is_beside && it.agent.is_none());
         self.questions
             .retain(|question| question.look.is_beside || question.agent.is_some());
         if self.question.is_none() && self.approval.is_none() {

@@ -21,7 +21,7 @@ import { isShell } from "../model/typed";
 import * as Words from "../model/words";
 import { twins } from "../design/orbit.js";
 import { AgentsButton } from "./Agents";
-import { AskCard, NeedCard } from "./Cards";
+import { AskCard, LaterCard, NeedCard } from "./Cards";
 import { AttachedRow } from "./Attached";
 import { HandoffCard } from "./Began";
 import { FixCard, FixWaits } from "./FixCard";
@@ -91,9 +91,10 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           </button>
           <AgentsButton at={home} place={place} />
           {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
-          <Grow show={!!(need || ask)} className="card">
+          <Grow show={isQuiet || home.waitsLater.length > 0} className="card">
             {need ? <NeedCard at={home} need={need} />
-            : ask && <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />}
+            : ask ? <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />
+            : home.waitsLater.length > 0 && <LaterCard at={home} all={home.waitsLater} />}
           </Grow>
           <NoticesOffer at={desk.notices} />
           {crash && <Notice problem={crash} act="Open again" press={() => home.again()} />}
@@ -115,7 +116,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
             </div>
           )}
           <SaidLine at={home} />
-          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || ask)} />
+          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || (ask && !ask.isLater))} />
           {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
           {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}

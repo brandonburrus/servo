@@ -65,6 +65,8 @@ fn asks_with(
         page,
         own_words: false,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     }));
     drawn(&mut app, 80, 24);
     app

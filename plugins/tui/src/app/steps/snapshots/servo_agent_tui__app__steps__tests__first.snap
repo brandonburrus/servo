@@ -1,0 +1,27 @@
+---
+source: plugins/tui/src/app/steps/tests.rs
+expression: "box_of(&drawn(&mut app, 70, 24))"
+---
+
+
+
+
+
+
+
+
+
+
+  ◜ Waiting for your answer
+ ╭─ Database ───────────────────────────────────────────────────────╮
+ │ ● Database   ○ Migration   ○ Naming                              │
+ │                                                                  │
+ │ Which database?                                                  │
+ │                                                                  │
+ │ SQLite                                                           │
+ │ Postgres                                                         │
+ │                                                                  │
+ │ Tab to add additional context.                                   │
+ ╰──────────────────────────────────────────────────────────────────╯
+
+ a/model        ↑↓ Move  Enter Next  Tab Context  → Skip  Esc Decline

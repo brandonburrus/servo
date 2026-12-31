@@ -3,7 +3,8 @@ import { Browser } from "./browser/browser";
 import { FROM, type Mark, Marks, joined, loadFor, readBeside, split } from "./browser/marks";
 import { type Attached, Attachments, FROM_GITHUB, type Given, type Remark } from "./attach";
 import { Branches } from "./branches";
-import { type Ask, type Choice, type Question, type Rule, answerWith, askOf, widgetIn } from "./ask";
+import { type Ask, type Choice, type Question, type Rule, type Step, answerWith, askOf, widgetIn } from "./ask";
+import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
 import { Changes } from "./changes";
 import type { Desk, Handoff } from "./desk";
 import { Files, isElsewhere, plainPath } from "./files";
@@ -101,8 +102,17 @@ export class Conversation extends Store {
   /** It is being read for the first time, so there is nothing of it to show yet. */
   isComing = false;
   isLoadingOlder = false;
-  /** What waits for the owner, the oldest first. */
+  /** What waits for the owner, the oldest first. What the model goes on without is there once the owner opened it, after the others. */
   asks: Ask[] = [];
+  /** The questions that the model goes on without, and that are closed. */
+  waitsLater: Ask[] = [];
+  /** The one of those that is open, with the message that was in the field before it. */
+  private opened: { id: Servo.QuestionId; draft: string } | null = null;
+  /** Those that the owner closed, the last one last. They wait behind the others. */
+  private closed: Servo.QuestionId[] = [];
+  /** How far the owner is in questions that have several steps, and what they typed to answer one that they closed. */
+  private steps = new Map<Servo.QuestionId, Steps>();
+  private typed = new Map<Servo.QuestionId, string>();
   queue: Servo.QueuedInput[] = [];
   unsent: Servo.UnsentInput[] = [];
   /** The newest turn, when it failed and nothing has happened since. */
@@ -347,7 +357,7 @@ export class Conversation extends Store {
   }
   /** The question that the field answers. */
   get answering(): Question | null {
-    const question = this.asks[0]?.question;
+    const question = this.asks[0] && this.questionIn(this.asks[0]);
     return question?.takesWords ? question : null;
   }
   get isNew() {
@@ -424,7 +434,7 @@ export class Conversation extends Store {
       if (it instanceof Problem) {
         this.comes(false);
         this.fail(it);
-      } else this.show(it.blocks, !!it.older);
+      } else this.show(it.blocks, !!it.older, it.waiting);
     });
   }
 
@@ -435,9 +445,9 @@ export class Conversation extends Store {
     this.changed();
   }
 
-  private show(blocks: Servo.Block[], older: boolean) {
+  private show(blocks: Servo.Block[], older: boolean, waiting?: Servo.Block[]) {
     blocks.forEach(this.arrives);
-    this.transcript.show(blocks, older);
+    this.transcript.show(blocks, older, waiting);
     this.isLoaded = true;
     this.isComing = false;
     this.read();
@@ -450,8 +460,8 @@ export class Conversation extends Store {
       this.transcript.lastBlock((it) =>
         it.kind === "command" && it.call_id === call ? it : undefined,
       );
-    const asks = this.transcript.waiting.flatMap((it) => askOf(it, ran) ?? []);
-    if (JSON.stringify(asks) !== JSON.stringify(this.asks)) this.asks = asks;
+    this.sorts(this.transcript.waiting.flatMap((it) => askOf(it, ran) ?? []));
+    const { asks } = this;
     if (asks.length && asks[0]!.order !== this.widgets.held?.order) this.widgets.lets();
     this.failed =
       this.inside || this.isWorking || this.isTrying
@@ -461,6 +471,34 @@ export class Conversation extends Store {
             return it.kind === "failure" ? failedBy(it, order) : null;
           }) ?? null);
     this.changed();
+  }
+
+  /** Tell what the turn waits for from what the model goes on without. */
+  private sorts(all: Ask[]) {
+    const idOf = (it: Ask) => it.question?.id;
+    const has = (id: Servo.QuestionId) => all.some((it) => idOf(it) === id);
+    for (const kept of [this.steps, this.typed]) for (const id of kept.keys()) if (!has(id)) kept.delete(id);
+    this.closed = this.closed.filter(has);
+    for (const it of all) {
+      // A message that was being typed as it came is no answer to it.
+      if (it.steps && !it.isLater && !this.steps.has(idOf(it)!)) this.steps.set(idOf(it)!, { ...begun(it.steps), aside: this.draft.trim() });
+    }
+    const { opened } = this;
+    if (opened && !has(opened.id)) this.takesBack();
+    const rank = (it: Ask) => this.closed.indexOf(idOf(it)!);
+    const isOpen = (it: Ask) => idOf(it) === this.opened?.id;
+    const asks = [...all.filter((it) => !it.isLater), ...all.filter((it) => it.isLater && isOpen(it))];
+    const later = all.filter((it) => it.isLater && !isOpen(it)).sort((a, b) => rank(a) - rank(b));
+    if (JSON.stringify(asks) !== JSON.stringify(this.asks)) this.asks = asks;
+    if (JSON.stringify(later) !== JSON.stringify(this.waitsLater)) this.waitsLater = later;
+  }
+
+  /** Put the message back that was in the field before a question was opened. */
+  private takesBack() {
+    const draft = this.opened?.draft;
+    this.opened = null;
+    // With what was typed since, which may be an answer that did not get there.
+    if (draft) this.write([draft, this.draft].filter(Boolean).join("\n\n"), "undone");
   }
 
   /** Load the blocks before the first one. */
@@ -664,7 +702,7 @@ export class Conversation extends Store {
           this.queue = it.queue ?? [];
           this.unsent = it.unsent ?? [];
           this.shown(this.queue.map((one) => one.id));
-          this.show(it.blocks, !!it.older);
+          this.show(it.blocks, !!it.older, it.waiting);
           this.refresh();
         }
         done();
@@ -772,6 +810,8 @@ export class Conversation extends Store {
     this.inView = true;
     this.activity = null;
     this.asks = [];
+    this.waitsLater = [];
+    this.takesBack();
     this.queue = [];
     this.slash.drop();
     this.jobs.drop();
@@ -810,7 +850,7 @@ export class Conversation extends Store {
     // Servo stores no session without a message, so this one would be gone.
     if (this.isBlank) return;
     if (this.browser?.isUsed) return;
-    if (this.asks.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
+    if (this.asks.length || this.waitsLater.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
     this.server.call("sessions.close", { handle }, () => {});
@@ -1831,9 +1871,9 @@ export class Conversation extends Store {
     }
     this.settles();
     this.write("");
-    const reply: Servo.QuestionReply = question.choices.length
-      ? { answered_choices: { choices: [], context: text } }
-      : { answered: text };
+    const reply = inWords(question, text);
+    const ask = this.asks[0];
+    if (ask?.steps) return this.go(ask, answered(this.stepsOf(ask), reply));
     this.server.callIn(this.handle, "answer", { question_id: question.id, reply }, (it) => {
       if (!(it instanceof Problem)) return;
       this.write([text, this.draft].filter(Boolean).join("\n\n"));
@@ -1841,7 +1881,66 @@ export class Conversation extends Store {
     });
   }
 
+  /** The question of `ask` that can be answered now: one of its steps, or none while their summary is there. */
+  questionIn(ask: Ask): Question | null {
+    return ask.steps ? (ask.steps[this.stepsOf(ask).at] ?? null) : (ask.question ?? null);
+  }
+  stepsOf(ask: Ask): Steps {
+    return this.steps.get(ask.question!.id) ?? begun(ask.steps ?? []);
+  }
+  private go(ask: Ask, to: Steps) {
+    this.steps.set(ask.question!.id, to);
+    if (!this.draft.trim()) this.write(wordsIn(to.replies[to.at] ?? null) ?? "");
+    this.changed();
+  }
+  /** What is in the field to answer the step of `ask` in view, which a message from before it is not. */
+  wordsFor(ask: Ask): string {
+    const text = this.draft.trim();
+    return text === this.stepsOf(ask).aside ? "" : text;
+  }
+  /** Show the step `at` of `ask`. What is in the field answers the one that is left, and comes back into it there. */
+  goes(ask: Ask, at: number) {
+    const steps = this.stepsOf(ask);
+    const { at: from, replies } = steps;
+    const question = this.questionIn(ask);
+    if (!question?.takesWords) return this.go(ask, { ...steps, at });
+    const text = this.wordsFor(ask);
+    const last = replies[from] ?? null;
+    // Words that the owner took out are no answer any more.
+    const reply = text ? inWords(question, text) : wordsIn(last) === null ? last : null;
+    if (text) this.write("");
+    this.go(ask, { ...steps, at, replies: replies.map((it, n) => (n === from ? reply : it)) });
+  }
+  /** Give the answers to all the questions of `ask`. */
+  sends(ask: Ask) {
+    this.give({ question_id: ask.question!.id, reply: { answered_steps: this.stepsOf(ask).replies } });
+  }
+
+  /** Open a question that the model goes on without. */
+  opensLater(ask: Ask) {
+    const { id } = ask.question!;
+    this.opened = { id, draft: this.draft };
+    this.write(this.typed.get(id) ?? "");
+    this.read();
+  }
+  /** Close it again. It goes on waiting, behind the others. */
+  closesLater(ask: Ask) {
+    const { id } = ask.question!;
+    if (this.opened?.id !== id) return;
+    this.typed.set(id, this.draft);
+    this.write("");
+    this.takesBack();
+    this.closed = [...this.closed.filter((it) => it !== id), id];
+    this.read();
+  }
+
   choose(question: Question, choices: string[]) {
+    const several = this.asks.find((it) => it.steps?.includes(question as Step));
+    if (several) {
+      const steps = this.stepsOf(several);
+      if (this.draft.trim() === wordsIn(steps.replies[steps.at] ?? null)) this.write("");
+      return this.go(several, answered(steps, { answered_choices: { choices, context: null } }));
+    }
     const ask = this.asks.find((it) => it.question === question);
     const widget = ask && widgetIn(ask);
     const isOn = !!widget && ask.bar!.yes.includes(choices[0]!);

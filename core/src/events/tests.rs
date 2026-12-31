@@ -1525,6 +1525,8 @@ async fn a_fanout_goes_on_from_a_moment_of_another() {
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     });
     let moment = theirs.watch(WatchFrom::Newest(9)).unwrap().moment;
     assert!(!moment.live.is_empty() && !moment.waiting.is_empty());

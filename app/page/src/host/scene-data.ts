@@ -378,6 +378,33 @@ export const SCENES: Record<string, Scene> = {
       items: [{ kind: "command", verdict: "ask", suggested: "cargo add *", cause: { type: "reviewer", reason: "this adds a dependency", flagged: 1 } as never }],
     }, { state: "live" })],
   },
+  /** Several questions of the model, one with what its choices would look like. */
+  questions: {
+    session: "deps", cost: 0.42e12, full: 21, isWorking: true,
+    blocks: [
+      user("Store the orders somewhere that survives a restart."), command("Look at how they are kept", "rg orders src"),
+      block("question", {
+        question_id: "q_1", call_id: "c", question: "Which database?", title: "Database", steps: [
+          { title: "Database", question: "Which database should the orders go to?", choices: ["SQLite", "PostgreSQL"], own_words: true, recommended: 0, details: ["One file beside the app, nothing to run.", "Needs a server, and takes writes from several machines."] },
+          {
+            title: "Table", question: "How should an order be stored?", choices: ["One row for each order", "One row for each item"], own_words: true, recommended: 1, first: 1,
+            details: ["The items are JSON in it.", "Items can be counted and searched."],
+            previews: ["```sql\ncreate table orders (\n  id integer primary key,\n  placed_at text not null,\n  items json not null\n);\n```", "```sql\ncreate table orders (\n  id integer primary key,\n  placed_at text not null\n);\n\ncreate table items (\n  order_id integer references orders (id),\n  sku text not null,\n  count integer not null\n);\n```"],
+          },
+          { title: "Naming", question: "What should the file be called?" },
+        ],
+      }, { state: "live" }),
+    ],
+  },
+  /** A question that the model goes on without. */
+  later: {
+    session: "deps", cost: 0.42e12, full: 21, isWorking: true,
+    blocks: [
+      user("Store the orders in SQLite."),
+      block("question", { question_id: "q_2", call_id: "c", question: "What should the table be called?", title: "Naming", later: true }, { state: "live" }),
+      reply("While you think about the name, I write the queries and the tests."),
+    ],
+  },
   /** For the browser, with a page that whoever draws it serves. */
   page: {
     session: "deps", cost: 0.62e12, full: 18,

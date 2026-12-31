@@ -1,6 +1,6 @@
 {
-  "protocol": 5,
-  "raised_after": "0.32.0",
+  "protocol": 6,
+  "raised_after": "0.33.1",
   "values": {
     "AgentProgram": [
       "claude-code",
@@ -436,7 +436,8 @@
     "QuestionOutcome": [
       "answered",
       "cancelled",
-      "declined"
+      "declined",
+      "withdrawn"
     ],
     "QuestionReply": [
       "cancelled",

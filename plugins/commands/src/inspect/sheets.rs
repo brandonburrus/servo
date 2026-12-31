@@ -4,7 +4,7 @@ use serde_json::Value;
 use servo_agent_sdk::{
     ApprovalDecision, AssistantBlock, COMPACTION_PURPOSE, ContentPart, EventPayload, InspectedStep,
     Message, PERMISSIONS_ID, PagePart, PromptSection, QuestionOutcome, REVIEW_PURPOSE,
-    ReviewResult, Role, SentRequest, Sheet, StepKind, ToolDefinition, hook_words,
+    ReviewResult, Role, SentRequest, Sheet, StepKind, ToolDefinition, hook_words, is_late_answer,
     protocol::ExecOutcome,
 };
 
@@ -948,10 +948,11 @@ impl Book {
                 parts.push(PagePart::text(
                     hook.map_or(content.as_str(), |(_, words)| words).to_owned(),
                 ));
-                hook.map_or_else(
-                    || "Agent's answer".to_owned(),
-                    |(name, _)| format!("Hook {name}"),
-                )
+                match hook {
+                    Some((name, _)) => format!("Hook {name}"),
+                    None if is_late_answer(content) => "Your answer".to_owned(),
+                    None => "Agent's answer".to_owned(),
+                }
             }
             Message::Assistant { blocks, .. } => {
                 for block in blocks {

@@ -664,6 +664,31 @@
       ],
       "description": "Answer the one request it names. A request that is not pending is refused."
     },
+    "AnswerBlock": {
+      "description": "The answer of a [`BlockKind::Answer`], where the model reads it.",
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "name": {
+          "description": "What the question is called: its title, or how it begins.",
+          "type": "string"
+        },
+        "question_id": {
+          "$ref": "#/$defs/QuestionId"
+        }
+      },
+      "required": [
+        "msg_id",
+        "question_id",
+        "name",
+        "answer"
+      ],
+      "type": "object"
+    },
     "AnswerError": {
       "description": "One reason an answer does not fit its schema.",
       "properties": {
@@ -1546,6 +1571,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/AnswerBlock",
+          "description": "What the owner answered to a question that waited while the model worked.",
+          "properties": {
+            "kind": {
+              "const": "answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/PermissionBlock",
           "properties": {
             "kind": {
@@ -1737,6 +1776,13 @@
           "default": false,
           "description": "Whether there are blocks before these.",
           "type": "boolean"
+        },
+        "waiting": {
+          "description": "Blocks before these that still wait for the owner, oldest first. Only the newest page\nhas them.",
+          "items": {
+            "$ref": "#/$defs/Block"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -4543,7 +4589,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 16,
+              "default": 17,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as the current schema.",
               "format": "uint32",
               "minimum": 0,
@@ -7051,6 +7097,10 @@
               "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
               "type": "boolean"
             },
+            "later": {
+              "description": "Whether the model works on while it waits. It then outlives its call, its turn,\nand the process.",
+              "type": "boolean"
+            },
             "lines": {
               "description": "What there is to know before answering, under the question's words.",
               "items": {
@@ -7093,11 +7143,27 @@
               },
               "type": "array"
             },
+            "previews": {
+              "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "question": {
               "type": "string"
             },
             "question_id": {
               "$ref": "#/$defs/QuestionId"
+            },
+            "recommended": {
+              "description": "The choice that the asker would take, counted from 0. It only sets a label: where the\nselection starts is [`first`](Self::first).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "refused": {
               "description": "Whether the warning says what was wrong with the answer before.",
@@ -7106,6 +7172,13 @@
             "secret": {
               "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
               "type": "boolean"
+            },
+            "steps": {
+              "description": "The questions that are asked together, when it is several.",
+              "items": {
+                "$ref": "#/$defs/QuestionStep"
+              },
+              "type": "array"
             },
             "submit": {
               "description": "What the key that answers does, in a word or two, such as `Check`.",
@@ -7148,12 +7221,72 @@
           "type": "object"
         },
         {
+          "description": "What the owner said to a question that [waited](QuestionRequest::later), as the model\nreads it and as a person is shown it. It has no secret that Servo knows.",
+          "properties": {
+            "answer": {
+              "description": "The answer. `None` when there is none, as when the owner declined.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "asked": {
+              "description": "The words of the question, which are the model's.",
+              "type": "string"
+            },
+            "content": {
+              "description": "What the model reads, which names the question.",
+              "type": "string"
+            },
+            "msg_id": {
+              "$ref": "#/$defs/MsgId"
+            },
+            "question_id": {
+              "$ref": "#/$defs/QuestionId"
+            },
+            "title": {
+              "description": "What the question is called.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "question.answered",
+              "type": "string"
+            },
+            "unattended": {
+              "description": "Whether nobody was there to answer, so that the owner said nothing.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "msg_id",
+            "question_id",
+            "content",
+            "asked"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "outcome": {
               "$ref": "#/$defs/QuestionOutcome"
             },
             "question_id": {
               "$ref": "#/$defs/QuestionId"
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LateAnswer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For one that waited while the model worked: what the model is told with its next\nrequest, in a `question.answered`. A log without that still owes it to the model."
             },
             "type": {
               "const": "question.resolved",
@@ -9973,6 +10106,42 @@
           "type": "string"
         }
       ]
+    },
+    "LateAnswer": {
+      "description": "What the owner said to a question that [waited](QuestionRequest::later), as the model\nreads it and as a person is shown it. It has no secret that Servo knows.",
+      "properties": {
+        "answer": {
+          "description": "The answer. `None` when there is none, as when the owner declined.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asked": {
+          "description": "The words of the question, which are the model's.",
+          "type": "string"
+        },
+        "content": {
+          "description": "What the model reads, which names the question.",
+          "type": "string"
+        },
+        "title": {
+          "description": "What the question is called.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unattended": {
+          "description": "Whether nobody was there to answer, so that the owner said nothing.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "content",
+        "asked"
+      ],
+      "type": "object"
     },
     "Leave": {
       "description": "Leave on purpose. A connection that ends without it is a lost terminal.",
@@ -13697,7 +13866,7 @@
       ]
     },
     "QuestionBlock": {
-      "description": "What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.",
+      "description": "What a [`BlockKind::Question`] asks the owner. The log has what they answered only for one\nthat waited while the model worked.",
       "properties": {
         "about": {
           "description": "What each choice does, in the order of the choices. Empty when they say it themselves.",
@@ -13760,6 +13929,10 @@
           "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
           "type": "boolean"
         },
+        "later": {
+          "description": "Whether the model works on while it waits.",
+          "type": "boolean"
+        },
         "lines": {
           "description": "What there is to know before answering, under the question's words.",
           "items": {
@@ -13813,11 +13986,27 @@
           },
           "type": "array"
         },
+        "previews": {
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "question": {
           "type": "string"
         },
         "question_id": {
           "$ref": "#/$defs/QuestionId"
+        },
+        "recommended": {
+          "description": "The choice that the asker would take, counted from 0. It only sets a label: where the\nselection starts is [`first`](Self::first).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "refused": {
           "description": "Whether the warning says what was wrong with the answer before.",
@@ -13826,6 +14015,13 @@
         "secret": {
           "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
           "type": "boolean"
+        },
+        "steps": {
+          "description": "The questions that are asked together, when it is several.",
+          "items": {
+            "$ref": "#/$defs/QuestionStep"
+          },
+          "type": "array"
         },
         "submit": {
           "description": "What the key that answers does, in a word or two, such as `Check`.",
@@ -14028,6 +14224,11 @@
           "const": "cancelled",
           "description": "The turn, call, or surface ended before an answer was resolved.",
           "type": "string"
+        },
+        {
+          "const": "withdrawn",
+          "description": "The model took back a question that waited.",
+          "type": "string"
         }
       ]
     },
@@ -14119,6 +14320,29 @@
           "type": "object"
         },
         {
+          "additionalProperties": false,
+          "description": "What the owner says to each of the [`steps`](QuestionRequest::steps) of a question, in\ntheir order. Each is an [`Answered`](Self::Answered), an\n[`AnsweredChoices`](Self::AnsweredChoices), or nothing for one that was left out. At\nleast one has an answer.",
+          "properties": {
+            "answered_steps": {
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/QuestionReply"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "answered_steps"
+          ],
+          "type": "object"
+        },
+        {
           "const": "declined",
           "description": "The owner declined to answer.",
           "type": "string"
@@ -14151,6 +14375,143 @@
       "required": [
         "title",
         "lines"
+      ],
+      "type": "object"
+    },
+    "QuestionStep": {
+      "description": "One of the questions that a [`QuestionRequest`] asks together.",
+      "properties": {
+        "about": {
+          "description": "What each choice does, in the order of the choices. Empty when they say it themselves.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decline": {
+          "description": "What the key that refuses does, such as `Back`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "details": {
+          "description": "What to say of each choice while the owner is on it, in the order of the choices.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "first": {
+          "description": "The choice that is selected first, counted from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "groups": {
+          "description": "The heading that each choice stands under, in the order of the choices. Choices that\nfollow each other under the same one share it, and an empty one is none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "is_beside": {
+          "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
+          "type": "boolean"
+        },
+        "lines": {
+          "description": "What there is to know before answering, under the question's words.",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "multiple": {
+          "type": "boolean"
+        },
+        "one_line": {
+          "description": "Whether a free-form answer is one line.",
+          "type": "boolean"
+        },
+        "only_choices": {
+          "description": "Whether the choices are all there is to answer, so that no field offers more.",
+          "type": "boolean"
+        },
+        "own_words": {
+          "description": "Whether the owner may answer in their own words instead of with a choice.",
+          "type": "boolean"
+        },
+        "picked": {
+          "description": "The choices that are picked before the owner changes anything, counted from 0. Only a\nquestion that takes several has any.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "previews": {
+          "description": "What each choice looks like, such as code or a layout, in the order of the choices.\nAn empty one is none. It is shown exactly as it is, but for a\n[fence](preview_of) around all of it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "type": "string"
+        },
+        "recommended": {
+          "description": "The choice that the asker would take, counted from 0. It only sets a label: where the\nselection starts is [`first`](Self::first).",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "refused": {
+          "description": "Whether the warning says what was wrong with the answer before.",
+          "type": "boolean"
+        },
+        "secret": {
+          "description": "Whether the answer is a secret, so that the field shows only how much was typed. A\nsurface that cannot hide it does not show the question.",
+          "type": "boolean"
+        },
+        "submit": {
+          "description": "What the key that answers does, in a word or two, such as `Check`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "What it is called among the others, on one line.",
+          "type": "string"
+        },
+        "warning": {
+          "description": "One line on what is not as usual about it, which stands out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "The workflow that the title begins with, as it is written there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "question"
       ],
       "type": "object"
     },
@@ -18120,6 +18481,13 @@
           },
           "type": "array"
         },
+        "waiting": {
+          "description": "Blocks before these that still wait for the owner, oldest first. Only the newest page\nhas them.",
+          "items": {
+            "$ref": "#/$defs/Block"
+          },
+          "type": "array"
+        },
         "warnings": {
           "description": "What there was to say of how the session started, for a client that did not see it start.",
           "items": {
@@ -19707,5 +20075,5 @@
       }
     }
   },
-  "protocol": 5
+  "protocol": 6
 }

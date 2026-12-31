@@ -95,6 +95,7 @@ impl App {
                     Some(Hover::place(area, Some("Choose")))
                 }
                 Press::Choice(_) => Some(Hover::place(area, Some("Select"))),
+                Press::Step(_) => Some(Hover::place(area, Some("Go there"))),
                 Press::Waiting(_) if front == Front::Prompt => {
                     Some(Hover::place(area, Some("Edit")))
                 }

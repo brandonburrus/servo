@@ -83,7 +83,7 @@ export function saidOf(row: { title?: string | null; running: Servo.Now }, event
     id: "words", name, hint: "Your answer", send: "Answer", deed: { does: "words" as const, question: id, hasChoices: choices.length > 0 },
   });
   // What the notice can't show whole is answered where it can be read.
-  const isWhole = !ask.warning && !ask.page && !ask.lines && !question.takesSeveral && choices.length <= MOST_CHOICES && !question.notes.some(Boolean) && ask.title.length <= MOST_TEXT &&
+  const isWhole = !ask.steps && !question.previews.length && !ask.warning && !ask.page && !ask.lines && !question.takesSeveral && choices.length <= MOST_CHOICES && !question.notes.some(Boolean) && ask.title.length <= MOST_TEXT &&
     choices.every((it) => [...oneLine(it)].length <= MOST_NAME);
   const own = question.takesWords ? [words(choices.length ? "Something else…" : "Answer…")] : [];
   if (!isWhole) return { title, body, acts: [open], ask: ask.order };
@@ -247,10 +247,10 @@ export class Notices extends Store {
 
   /** What waits in `session`: the newest question, or the one of `order`. */
   private async ask(session: string, order?: number): Promise<Ask | null> {
-    const { blocks } = await this.desk.server.ask("sessions.read", { id: session, limit: BLOCKS });
+    const { blocks, waiting = [] } = await this.desk.server.ask("sessions.read", { id: session, limit: BLOCKS });
     const ran = (call: Servo.CallId) =>
       blocks.findLast((it): it is Servo.BlockCommon & Servo.CommandBlock & { kind: "command" } => it.kind === "command" && it.call_id === call);
-    const block = blocks.findLast((it) => waits(it) && (order === undefined || it.order === order));
+    const block = [...waiting, ...blocks].findLast((it) => waits(it) && (order === undefined || it.order === order));
     return block ? askOf(block, ran) : null;
   }
 

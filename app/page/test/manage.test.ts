@@ -43,7 +43,7 @@ test("only a short command that hides nothing is answered without its card", () 
 
 test("only a short question with a few short choices is answered in the sidebar", () => {
   const ask = (title: string, choices: string[], more = {}) =>
-    ({ kind: "question", id: "1.0", order: 1, title, choices: [], question: { id: "q", choices, takesSeveral: false, ...more } }) as unknown as Ask;
+    ({ kind: "question", id: "1.0", order: 1, title, choices: [], question: { id: "q", choices, takesSeveral: false, previews: [], ...more } }) as unknown as Ask;
   // What is shown is spelled out, and what is sent is what Servo offered.
   expect(briefly(ask("Which one?", ["left", "ri\u202eght"]))!.choices).toEqual([
     { name: "left", answer: { question_id: "q", reply: { answered_choices: { choices: ["left"] } } } },

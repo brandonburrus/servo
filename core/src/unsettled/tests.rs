@@ -70,12 +70,32 @@ fn a_request_is_open_until_it_is_answered() {
 fn what_closes_a_request_answers_it() {
     for (asked, _) in requests() {
         let mut events = vec![asked.clone()];
-        let closing = Unsettled::in_log(&log(events.clone())).closing("nobody was there");
+        let closing = Unsettled::in_log(&log(events.clone())).closing("nobody was there", false);
         assert_eq!(closing.len(), 1, "{asked:?}");
         events.extend(closing);
         assert!(
             Unsettled::in_log(&log(events)).requests.is_empty(),
             "{asked:?} is still open"
         );
+    }
+}
+
+/// A question that no call waits for can still be answered by whoever goes on with the
+/// session, so a resume leaves it open, and only the end of the session closes it.
+#[test]
+fn a_question_for_later_can_be_left_open() {
+    for (mut asked, _) in requests() {
+        let is_question = match &mut asked {
+            CommittedPayload::QuestionRequested { later, .. } => {
+                *later = true;
+                true
+            }
+            _ => false,
+        };
+        let events = log(vec![asked]);
+        let open = Unsettled::in_log(&events);
+        assert_eq!(open.closing("nobody was there", false).len(), 1);
+        let left = open.closing("nobody was there", true).len();
+        assert_eq!(left, usize::from(!is_question));
     }
 }

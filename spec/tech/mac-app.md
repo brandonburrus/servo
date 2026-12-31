@@ -663,12 +663,15 @@ shown, the oldest first, with `1 of 3` when more wait.
 ### A question of the model
 
 - **The card has the question as its first line**, the title that the model gave it if there is one, and a button for each choice, one under
-  the other and in the model's order. A click answers. No choice is marked as the right one, since the model marks none. [Several questions, a recommended choice, and previews](questions.md) are planned.
+  the other and in the model's order. A click answers. The one that the model recommends says `Recommended` on its button.
+- **[Several questions](questions.md#several-questions)** are one card with a row of their titles. A click takes the answer and goes to the next, `Back` returns, `Skip` leaves one out, and a summary comes before they are sent.
+- **[Previews](questions.md#previews)** stand beside the choices, and below them in a narrow window. A click then only selects, and `Choose` answers.
+- **[A question that waits](questions.md#asking-and-working-on)** is a closed card above the message field. A click opens it, and `Later` closes it with the question still open.
 - **When several can be chosen**, each has a check mark, and `Answer` sends them. It cannot be pressed without one.
 - **The field answers too.** It says `Or answer in your own words`, or `Answer` when the question has no choices, and what is sent there is
   the answer, [also without a choice](rpc.md#what-the-session-connection-gains). An ordinary message can wait until then: nothing else goes on in the turn.
 - **`Skip`**, at the top right of the card, declines, and the model hears that. `Esc` does so only when the card has the keyboard.
-- **The answer stands in the conversation** as long as the window is open, under the question. The log has only that it was answered.
+- **The answer stands in the conversation** as long as the window is open, under the question. The log has only that it was answered, except for a question that waited, whose answer is a message.
 
 ## The panel
 

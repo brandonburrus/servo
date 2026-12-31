@@ -37,6 +37,8 @@ fn requested(id: &str) -> CommittedPayload {
         look: asked.look,
         page: asked.page,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     }
 }
 
@@ -751,6 +753,7 @@ fn the_end_of_a_session_records_what_became_of_each_question() {
             servo_agent_sdk::EventPayload::QuestionResolved {
                 question_id,
                 outcome,
+                said: None,
             } => Some((question_id.to_string(), *outcome)),
             _ => None,
         });

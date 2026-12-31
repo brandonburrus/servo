@@ -477,7 +477,10 @@ start selected, and `Space` clears one like any other.
 | `j` / `k`, <Kbd>↑</Kbd> / <Kbd>↓</Kbd> | Move the highlighted choice in a choice question, or move the cursor between lines in a free-form or context field. |
 | `Tab` / `Shift+Tab` | Move focus between the choices and the optional context field in a choice question. |
 | `Space` | Toggle the highlighted option in a multi-select question while the choices are focused. |
-| `Esc` | Decline the question (fixed). |
+| <Kbd>←</Kbd> / <Kbd>→</Kbd> | With [several questions](#several-questions), go to the one before or after. In a field, the cursor has to be at the start or the end of the text. |
+| `Shift+↑` / `Shift+↓`, and the keys that scroll by half a page | Scroll the preview of the highlighted choice, when it has one. |
+| `Esc` | Decline the question (fixed). Closes one that [can wait](#a-question-that-waits). |
+| `Ctrl+X` | Decline a question that can wait. |
 | `Ctrl+C` | Interrupt the running turn and cancel the question. |
 | Characters, `Backspace`, `Delete`, `Ctrl+W`, <Kbd>←</Kbd> / <Kbd>→</Kbd>, `Home` / `End` | Edit a free-form answer or the focused context field with the prompt's editing keys. Choice options ignore these keys. |
 | [Scrolling keys](#scrolling-everywhere) | Scroll the transcript behind the box. |
@@ -491,6 +494,27 @@ non-blank.
 
 The prompt's `submit_alternate` keys also submit.
 
+A choice that the model recommends has `recommended` behind it, and the highlight starts
+there. A preview is beside the choices from 100 columns on and below them in a narrower
+terminal, under the label `Preview`. What doesn't fit scrolls, and long lines are cut.
+
+### Several questions
+
+The model can ask up to four questions in one box. A row above the question has their
+titles, with `✓` before each that is answered. `Enter` takes an answer and goes on to the
+next question. The summary after the last one lists the answers and says `Not answered`
+where there is none. `Enter` sends them from there, and does nothing when none is answered.
+A key that is held down answers one question only.
+
+`Esc` declines all of them. Once one is answered, it has to be pressed twice.
+
+### A question that waits
+
+A question that the model asked with `ask-user --later` never opens by itself. A line above
+the prompt names it, or says how many wait, and `Ctrl+Y` opens the oldest. A click on the
+line does too. `Esc` closes it and it goes on waiting, behind the others. `Ctrl+X` declines it.
+What you typed as an answer is kept until you open it again, and so is the draft in the prompt.
+
 Status hints name the keys of each kind of question:
 
 | Question | Hints |
@@ -498,6 +522,8 @@ Status hints name the keys of each kind of question:
 | Free-form | `Enter Submit`, `Shift+Enter Newline`, `Esc Decline` |
 | Single-select | `↑↓ Move`, `Enter Choose`, `Tab Context`, `Esc Decline` |
 | Multi-select | `↑↓ Move`, `Space Toggle`, `Enter Submit`, `Tab Context`, `Esc Decline` |
+| One of several | `Enter Next` in place of `Choose` or `Submit`, and `← Back` and `→ Skip`, or `→ Next` where it is answered |
+| One that can wait | `Esc Later` and `Ctrl+X Decline` in place of `Esc Decline` |
 | Focused context | `Enter Submit`, `Shift+Enter Newline`, `Tab Choices`, `Esc Decline` |
 
 An approval, permission, or startup question takes precedence and hides this box without
@@ -896,7 +922,7 @@ changed: naming it in the file is a warning.
 | `search_prompts` | `ctrl+r` | | List [earlier prompts](#earlier-prompts) to use one again. In vim's NORMAL mode the default key is redo. |
 | `spelling` | `ctrl+s` | | Correct a [misspelled word](/reference/built-in-plugins/tui/#spelling). Press it again for the word before it. |
 | `attach_clipboard` | `ctrl+v` | | [Attach the image](/reference/built-in-plugins/tui/#attached-files) on the clipboard. |
-| `answer_agent` | `ctrl+y` | | Open the permission questions that agents wait on, and keep the draft. |
+| `answer_agent` | `ctrl+y` | | Open the permission questions that agents wait on, or else the model's question that waits, and keep the draft. |
 | `edit_first_queued` | `alt+up` | | Open the next message to be sent in the prompt. |
 | `edit_last_queued` | `alt+down` | | Open the newest waiting message in the prompt. |
 | `clear_queue` | `ctrl+x` | | Drop every message that is queued or not sent. |
@@ -977,7 +1003,8 @@ editing actions.
 |---|---|---|---|
 | `submit` | `enter` | Fixed | Submit the answer or choose the highlighted option. |
 | `newline` | `shift+enter` | Fixed | Insert a newline in a free-form answer or focused context field. |
-| `decline` | `esc` | Fixed | Decline the question. |
+| `decline` | `esc` | Fixed | Decline the question, or close one that can wait. |
+| `refuse` | `ctrl+x` | | Decline a question that can wait. |
 
 #### `aside`
 

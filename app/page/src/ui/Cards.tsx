@@ -1,8 +1,10 @@
 import type * as Servo from "servo-protocol";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { type Ask, type Rule, covers, lead, lookName } from "../model/ask";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type Ask, type Question, type Rule, covers, lead, lookName } from "../model/ask";
+import { colored } from "../model/colors";
 import type { Conversation } from "../model/conversation";
 import { type Range, short, spelled } from "../model/seen";
+import { type Steps, chosenIn, previewOf, saidIn, wordsIn } from "../model/steps";
 import { Icon, Ui } from "./icons";
 import { Pane } from "./Parts";
 import { QuestionLines } from "./QuestionLines";
@@ -12,8 +14,12 @@ const once = (act: () => void) => (event: React.MouseEvent) => {
   if (event.detail <= 1) act();
 };
 
-const Shell = ({ name, title, why, count, skip, children }: {
-  name: string; title: string; why: string[]; count?: number; skip?: (() => void) | undefined; children: ReactNode;
+const Shell = ({ name, title, why, count, skip, later, over, children }: {
+  name: string; title: string | null; why: string[]; count?: number; skip?: (() => void) | undefined; children: ReactNode;
+  /** Closes a question that goes on waiting. */
+  later?: (() => void) | undefined;
+  /** What stands above the title, when it is several questions. */
+  over?: ReactNode;
 }) => (
   <section
     className="glass ask" aria-label={name}
@@ -22,9 +28,11 @@ const Shell = ({ name, title, why, count, skip, children }: {
     <div style={{ display: "flex", flexDirection: "column", gap: 2, position: "relative" }}>
       <span style={{ position: "absolute", right: 0, top: -3, display: "flex", alignItems: "center", color: "var(--dim)", fontSize: 12 }}>
         {(count ?? 1) > 1 && <span style={{ padding: "0 8px", lineHeight: "28px" }}>1 of {count}</span>}
-        {skip && <button type="button" className="tx" title="Tell the model that you don't answer" onClick={once(skip)}>Skip</button>}
+        {later && <button type="button" className="tx" title="Close it, and answer later" onClick={once(later)}>Later</button>}
+        {skip && <button type="button" className="tx" title="Tell the model that you don't answer" onClick={once(skip)}>{over ? "Skip all" : "Skip"}</button>}
       </span>
-      <h2 style={{ margin: 0, paddingRight: 52, fontSize: 15, lineHeight: "21px", fontWeight: 600 }}>{title}</h2>
+      {over}
+      {title && <h2 style={{ margin: 0, paddingRight: over ? 0 : later ? 104 : 52, fontSize: 15, lineHeight: "21px", fontWeight: 600 }}>{title}</h2>}
       {why.length > 0 && (
         <span style={{ fontSize: 13, lineHeight: "19px", color: "var(--dim)", overflowWrap: "anywhere" }}>
           {why.map((it) => (/[.?!]$/.test(it) ? it : `${it}.`)).join(" ")}
@@ -63,7 +71,25 @@ interface Edit {
 }
 
 export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask; count: number; focus: number }) {
-  const [picked, setPicked] = useState<string[]>(ask.question?.picked ?? []);
+  const { question } = ask;
+  const shown = at.questionIn(ask);
+  const steps = ask.steps ? at.stepsOf(ask) : null;
+  const given = steps?.replies.filter(Boolean).length ?? 0;
+  const hasPreviews = !!shown?.previews.length;
+  // Another step begins with what was chosen in it before.
+  const starts = () => (steps && steps.replies[steps.at] ? chosenIn(steps.replies[steps.at]!) : (shown?.picked ?? []));
+  const placed = () => {
+    const chosen = shown && steps ? shown.choices.indexOf(starts()[0] ?? "") : -1;
+    return chosen >= 0 ? chosen : (shown?.first ?? 0);
+  };
+  const [picked, setPicked] = useState<string[]>(starts);
+  const [inView, setInView] = useState(placed);
+  const lastStep = useRef(steps?.at);
+  if (lastStep.current !== steps?.at) {
+    lastStep.current = steps?.at;
+    setPicked(starts());
+    setInView(placed());
+  }
   const [edits, setEdits] = useState<Edit[]>(() =>
     ask.rules.map((it) => ({ glob: it.pattern.pattern, isChecked: true, objection: null })),
   );
@@ -73,7 +99,6 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
     if (focus !== calls.current) own.current?.querySelector<HTMLElement>("button.ch, button.choice")?.focus();
     calls.current = focus;
   }, [focus]);
-  const { question } = ask;
   // What was asked first, which its program was shown for.
   const first = at.widgets.firstOf(ask);
   const [isBack, setBack] = useState(false);
@@ -99,7 +124,17 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
   return (
     <div ref={own}>
       <Shell
-        name="Servo is asking" title={ask.title} why={showsFirst ? first!.reasons : ask.reasons} count={count}
+        name="Servo is asking" title={steps ? (ask.steps![steps.at]?.text ?? null) : ask.title} why={showsFirst ? first!.reasons : ask.reasons} count={count}
+        later={ask.isLater ? () => at.closesLater(ask) : undefined}
+        over={steps && (
+          <div className="qts" role="group" aria-label="Questions">
+            {ask.steps!.map((it, n) => (
+              <button key={n} type="button" className={n === steps.at ? "on" : ""} aria-current={n === steps.at ? "step" : undefined} onClick={() => at.goes(ask, n)}>
+                {steps.replies[n] && <span aria-label="Answered">✓</span>}{it.title}
+              </button>
+            ))}
+          </div>
+        )}
         skip={question && !bar ? () => at.decline(question) : undefined}
       >
         {ask.old && <div className="aold"><Ui of="newer" size={15} />{ask.old}</div>}
@@ -129,40 +164,37 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
           </div>
         ) : question ? (
           <>
-            {question.choices.length > 0 && (
-              <div role="group" aria-label="Answers" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                {question.choices.map((it, n) => {
-                  const isOn = picked.includes(it);
-                  const pick = question.takesSeveral
-                    ? () => setPicked(isOn ? picked.filter((one) => one !== it) : [...picked, it])
-                    : once(() => at.choose(question, [it]));
-                  return (
-                    <button key={n} type="button" className="choice" onClick={pick} {...(question.takesSeveral ? { role: "checkbox", "aria-checked": isOn } : {})}>
-                      {question.takesSeveral && (
-                        <span className="li" style={{ display: "flex" }}>
-                          <span className={`bx ${isOn ? "on" : ""}`} style={{ marginTop: 0 }}>{isOn && <Icon of="TICK" />}</span>
-                        </span>
-                      )}
-                      <span style={{ flex: 1 }}>
-                        {spelled(it)}
-                        {question.notes[n] && <span style={{ display: "block", color: "var(--dim)", fontSize: 12.5, lineHeight: "18px" }}>{question.notes[n]}</span>}
-                      </span>
-                      {!question.takesSeveral && <Icon of="CHEV" />}
-                    </button>
-                  );
-                })}
-              </div>
+            {steps && !shown ? <Summary ask={ask} steps={steps} /> : shown && (
+              <Answers
+                key={steps?.at} question={shown} picked={picked} setPicked={setPicked} inView={inView} look={setInView}
+                given={steps ? steps.replies[steps.at] ?? null : null} choose={(choices) => at.choose(shown, choices)}
+              />
             )}
-            {question.takesSeveral && (
+            {(steps || shown?.takesSeveral || hasPreviews) && (
               <div className="askb">
-                <span style={{ flex: 1 }} />
-                <button
-                  type="button" className="ch go" disabled={!picked.length && !question.allowsBlank}
-                  // In the order that the model named them.
-                  onClick={once(() => at.choose(question, question.choices.filter((it) => picked.includes(it))))}
-                >
-                  Answer
-                </button>
+                <span style={{ flex: 1, color: "var(--need)", fontSize: 13 }}>{steps && !shown && !given ? "Nothing is answered yet." : ""}</span>
+                {steps && steps.at > 0 && <button type="button" className="ch" onClick={() => at.goes(ask, steps.at - 1)}>Back</button>}
+                {steps && shown && (
+                  <button type="button" className="ch" onClick={() => at.goes(ask, steps.at + 1)}>
+                    {steps.replies[steps.at] || (shown.takesWords && at.wordsFor(ask)) ? "Next" : "Leave out"}
+                  </button>
+                )}
+                {shown?.takesSeveral ? (
+                  <button
+                    type="button" className="ch go" disabled={!picked.length && !shown.allowsBlank}
+                    // In the order that the model named them.
+                    onClick={once(() => at.choose(shown, shown.choices.filter((it) => picked.includes(it))))}
+                  >
+                    {steps ? "Choose" : "Answer"}
+                  </button>
+                ) : shown && hasPreviews && (
+                  <button type="button" className="ch go" onClick={once(() => at.choose(shown, [shown.choices[inView]!]))}>Choose</button>
+                )}
+                {steps && !shown && (
+                  <button type="button" className="ch go" disabled={!given} onClick={once(() => at.sends(ask))}>
+                    {given && given < steps.replies.length ? `Send ${given} of ${steps.replies.length}` : "Send"}
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -177,6 +209,87 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
     </div>
   );
 }
+
+/** The choices of a question, and what they would look like when it says so. */
+function Answers({ question, picked, setPicked, inView, look, given, choose }: {
+  question: Question; picked: string[]; setPicked: (to: string[]) => void; inView: number; look: (at: number) => void;
+  given: Steps["replies"][number]; choose: (choices: string[]) => void;
+}) {
+  const { choices, takesSeveral, previews, recommended, notes } = question;
+  const chosen = chosenIn(given);
+  const words = wordsIn(given);
+  const list = choices.length > 0 && (
+    <div role="group" aria-label="Answers" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      {choices.map((it, n) => {
+        const isOn = picked.includes(it);
+        const pick = () => {
+          look(n);
+          if (takesSeveral) setPicked(isOn ? picked.filter((one) => one !== it) : [...picked, it]);
+        };
+        const isMarked = !takesSeveral && (previews.length ? n === inView : chosen.includes(it));
+        return (
+          <button
+            key={n} type="button" className={`choice ${isMarked ? "on" : ""}`} onClick={takesSeveral || previews.length ? pick : once(() => choose([it]))}
+            {...(takesSeveral ? { role: "checkbox", "aria-checked": isOn } : previews.length ? { "aria-pressed": n === inView } : {})}
+          >
+            {takesSeveral && (
+              <span className="li" style={{ display: "flex" }}>
+                <span className={`bx ${isOn ? "on" : ""}`} style={{ marginTop: 0 }}>{isOn && <Icon of="TICK" />}</span>
+              </span>
+            )}
+            <span style={{ flex: 1 }}>
+              {spelled(it)}
+              {notes[n] && <span style={{ display: "block", color: "var(--dim)", fontSize: 12.5, lineHeight: "18px" }}>{notes[n]}</span>}
+            </span>
+            {n === recommended && <em>Recommended</em>}
+            {!takesSeveral && !previews.length && <Icon of="CHEV" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+  return (
+    <>
+      {previews.length ? <div className="qcols">{list}<Preview text={previews[inView] ?? ""} /></div> : list}
+      {words && <div className="qpv"><small>Your answer</small><p>{spelled(words)}</p></div>}
+    </>
+  );
+}
+
+function Preview({ text }: { text: string }) {
+  const lines = useMemo(() => {
+    const it = previewOf(text);
+    return colored(spelled(it.text), it.language);
+  }, [text]);
+  return (
+    <div className="qpv">
+      <small>Preview</small>
+      <pre tabIndex={0} aria-label="Preview">
+        {lines.map((line, n) => (
+          <div key={n}>{line.map((it, m) => <span key={m} style={it.color ? { color: `var(${it.color})` } : {}}>{it.text}</span>)}</div>
+        ))}
+      </pre>
+    </div>
+  );
+}
+
+const Summary = ({ ask, steps }: { ask: Ask; steps: Steps }) => (
+  <dl className="qsum">
+    {ask.steps!.map((it, n) => {
+      const said = saidIn(steps.replies[n] ?? null);
+      return <div key={n}><dt>{it.title}</dt><dd {...(said ? {} : { className: "no" })}>{said ?? "Not answered"}</dd></div>;
+    })}
+  </dl>
+);
+
+/** A question that the model goes on without, until the owner opens it. */
+export const LaterCard = ({ at, all }: { at: Conversation; all: Ask[] }) => (
+  <section className="glass ask qlater" aria-label="A question waits for you">
+    <strong>{all[0]!.title}</strong>
+    {all.length > 1 && <span>1 of {all.length}</span>}
+    <button type="button" className="ch" onClick={once(() => at.opensLater(all[0]!))}>Answer</button>
+  </section>
+);
 
 function RuleRow({ at, rule, edit, change }: { at: Conversation; rule: Rule; edit: Edit; change: (edit: Edit) => void }) {
   const latest = useRef(change);

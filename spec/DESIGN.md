@@ -1191,7 +1191,13 @@ directly above it shows a spinner and dim `Waiting for your answer` in place of
 the turn's ordinary status, unless an OS keychain wait takes the row with
 `Waiting for you to unlock the keychain`.
 
-[Several questions in one box, a recommended choice, previews, and a question that waits](tech/questions.md) are planned.
+[Several questions in one box, a recommended choice, previews, and a question that waits](tech/questions.md) add to the box:
+
+- **The row of titles** has one mark for each question in `ACCENT`: `✓` answered, `●` in view, `○` still to come. The title in view is bold and the others are `DIM`.
+- **The summary** is titled `Your answers`. `Not answered` is in the alert tone, so that nobody sends it by mistake.
+- **`recommended`** stands `DIM` behind its choice, and gives way first when the row is too narrow.
+- **A preview** has the label `Preview` in `DIM`, and stands beside the choices from 100 columns on and below them in a narrower terminal.
+- **A question that waits** is one row above the prompt field, `Naming waits for your answer  Ctrl+Y Answer`.
 
 - **The question shares the box with its answer or choices.** The question is
   drawn in the prose tone after terminal instructions are stripped and is wrapped

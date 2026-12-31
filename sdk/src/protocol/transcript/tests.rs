@@ -70,6 +70,8 @@ fn an_owner_question_is_held_without_its_direction_overrides() {
         look: crate::protocol::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     });
 
     let asked = &transcript.snapshot().questions[0];

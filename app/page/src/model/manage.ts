@@ -360,8 +360,9 @@ export class Manage extends Store {
   private async asks(id: string): Promise<Ask | null> {
     const page = await this.server.ask("sessions.read", { id, limit: LOOKED_AT });
     const read = new Transcript(false);
-    read.show(page.blocks, !!page.older);
-    const [first] = read.waiting;
+    read.show(page.blocks, !!page.older, page.waiting);
+    // One that the model goes on without holds nothing up.
+    const first = read.waiting.find((it) => !(it.kind === "question" && it.later)) ?? read.waiting[0];
     if (!first) return null;
     return askOf(first, (call) => read.lastBlock((it) => (it.kind === "command" && it.call_id === call ? it : undefined)));
   }
@@ -430,7 +431,7 @@ export interface Brief {
 }
 export function briefly(ask: Ask | null): Brief | null {
   const it = ask?.question;
-  if (!ask || !it || it.takesSeveral || ask.page || ask.lines || ask.warning || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
+  if (!ask || !it || it.takesSeveral || it.previews.length || ask.steps || ask.page || ask.lines || ask.warning || ask.title.length > BRIEF.text || ask.title.includes("\n")) return null;
   if (it.choices.length < 2 || it.choices.length > BRIEF.choices) return null;
   const names = it.choices.map(spelled);
   if (names.some((name) => name.length > BRIEF.choice || name.includes("\n"))) return null;
