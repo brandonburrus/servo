@@ -8343,6 +8343,10 @@
           "default": false,
           "description": "Whether every background job is stopped too.",
           "type": "boolean"
+        },
+        "run": {
+          "description": "Whether the run that began with a message's [terms](MessageBody::terms) ends too, with\nthe agents and jobs that it started. It can wait for those while no turn is running.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -9845,6 +9849,10 @@
         "jobs": {
           "default": false,
           "description": "Whether every background job is stopped too.",
+          "type": "boolean"
+        },
+        "run": {
+          "description": "Whether the run that began with a message's [terms](MessageBody::terms) ends too, with\nthe agents and jobs that it started. It can wait for those while no turn is running.",
           "type": "boolean"
         }
       },

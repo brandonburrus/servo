@@ -220,6 +220,10 @@ impl Hosts {
         loop {
             let mut unreached = None;
             if let Some(host) = self.host_of(id).await? {
+                // The commands of a program's agent run in one program, which is another then.
+                if start.given.agent.is_some() {
+                    return Err(self.held(id).await?);
+                }
                 match self.join(&host, start, first).await? {
                     Ok(joined) => return Ok(joined),
                     Err(error) => unreached = Some(error),

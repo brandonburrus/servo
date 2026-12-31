@@ -1141,6 +1141,9 @@ pub struct CloseSession {
     /// turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub end: bool,
+    /// Delete the session once it has ended, with the folder it had for itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delete: bool,
 }
 
 impl CloseSession {
@@ -1149,7 +1152,14 @@ impl CloseSession {
         Self {
             handle: handle.into(),
             end: false,
+            delete: false,
         }
+    }
+
+    #[must_use]
+    pub fn with_delete(mut self, delete: bool) -> Self {
+        self.delete = delete;
+        self
     }
 
     #[must_use]

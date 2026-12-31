@@ -109,3 +109,27 @@ fn a_schema_has_no_names_of_rust_types() {
     let asks = asks.ask();
     assert!(asks.told.subtools[0].asks);
 }
+
+#[tokio::test]
+async fn a_function_that_panics_before_it_waits_ends_only_the_call() {
+    let panics = |(): ()| {
+        assert!(std::env::var_os("NO_SUCH_VARIABLE").is_some(), "a detail");
+        async { Ok::<_, String>(()) }
+    };
+    let ended = done(Tool::new("one", "One.", panics), None, json!({}), call()).await;
+    assert!(ended.is_error && !ended.text.contains("detail"));
+}
+
+#[test]
+fn a_group_that_asks_asks_for_each_of_its_subtools() {
+    let give = |(): ()| async { Ok::<_, String>(()) };
+    let more = || Tool::new("more", "More.", give);
+    let of = |tool: Tool| {
+        let below = tool.told.subtools.iter();
+        below.map(|it| it.asks).collect::<Vec<_>>()
+    };
+    let group = || Tool::group("shop", "Shop.").subtool("find", "Find one.", give);
+    assert_eq!(of(group().with_subtool(more().ask())), [false, true]);
+    assert_eq!(of(group().ask().with_subtool(more())), [true, true]);
+    assert_eq!(of(group().with_subtool(more()).ask()), [true, true]);
+}

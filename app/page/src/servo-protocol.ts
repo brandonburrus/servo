@@ -1672,6 +1672,8 @@ export interface CloseRecords {
 
 /** Let go of a session, which goes on without this app. Its handle is good for nothing after. */
 export interface CloseSession {
+  /** Delete the session once it has ended, with the folder it had for itself. */
+  delete?: boolean;
   /**
    * End the session too when nobody else has it open, and otherwise only interrupt its
    * turn.
@@ -5193,6 +5195,11 @@ export interface InstalledPackages {
 export interface Interrupt {
   /** Whether every background job is stopped too. */
   jobs?: boolean;
+  /**
+   * Whether the run that began with a message's [terms](MessageBody::terms) ends too, with
+   * the agents and jobs that it started. It can wait for those while no turn is running.
+   */
+  run?: boolean;
 }
 
 /**

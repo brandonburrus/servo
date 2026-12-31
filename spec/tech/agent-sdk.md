@@ -56,10 +56,12 @@ let session = agent.session().await?;
 let answer = session.ask("Where is order A-1001?").await?;
 ```
 
-- **An agent is a description**, and a session is one conversation of it. Many sessions can run at once.
+- **An agent is a description**, and a session is one conversation of it. Up to 64 can be open at once in one `servo`, and the next is refused
+  with `ErrorCode::TooMany`.
 - **`ask` gives the final answer**, once the agents and jobs that the model waits for are done. `start` gives the events on the way. Both are on the agent too, for a conversation of one message.
 - **`ask_for::<T>`** gives an answer in the shape of a type, held to its JSON Schema.
-- **`interrupt`** stops the turn, and with it the tool that runs.
+- **`interrupt`** ends the run: its turn, the tool that runs, and the subagents and jobs that it started, also while only those are at work.
+- **What a type says about a number**, such as a range, goes into its description, and nothing checks it. Some providers refuse such a rule in a schema.
 
 ## The developer's own tools
 
@@ -93,13 +95,14 @@ class Orders:
 | Python | `@tool` on a function | `@tool` on a class, `@subtool` on its methods |
 
 - **The name** follows the rule for [commands](plugin-system.md), `^[a-z][a-z0-9-]{1,31}$`. In Python `find_order` becomes `find-order`. A name of one letter or over 32, or that is taken twice, or is one of the commands of Servo that the agent has
-  is an error when its first session opens.
+  is an error when its first session opens. So is a name that a shell answers itself, such as `test`, when the agent has a shell.
 - **The schema comes from the types**: `Deserialize` and `JsonSchema` in Rust, the annotations in Python, the `input` in TypeScript. It becomes flags and `--help` by the same rules as
   a tool of an [MCP server](mcp.md), and `--json` takes what no flag can say. A parameter named `json` is refused.
 - **Servo checks the arguments against the schema** before the program is called. The model gets a mistake as an error it can correct.
 - **What the function returns is printed**: text as it is, the rest as JSON. An error exits with `1`, and its text goes to the model, so it should not hold what the user may not read.
 - **It runs in the developer's program, outside any sandbox**, with everything that program can do. Two calls can run at once.
-- **Calling one needs no permission question.** The developer offered it. `.ask()` on a tool sends each call to the permission handler first.
+- **Calling one needs no permission question.** The developer offered it. `.ask()` on a tool sends each call to the permission handler first, and on a group it holds for every subtool. A
+  [rule](permissions.md) that denies the call still refuses it without a question.
 - **The user's identity belongs to the session, not to an argument.** `agent.session_with(context)` keeps a value that each tool receives and the model does not see. An `--id` of a customer that the model
   fills in is chosen by whoever writes to it.
 
@@ -128,6 +131,8 @@ whose container is the boundary. Then `bash` can do all that the program's user 
 
 - **The reads are a list** (`ReadScope::Only`), not everything apart from what is closed, as in a coding session. That scope lets a command write to its scratch folder only, so a writable workspace needs an
   addition to the executors. It also shows the folder of the session, with its log and notes. For an agent only its `outputs/` is shown, since the rest has instructions and what tools returned.
+- **What the agent writes in a workspace opens nothing for the next session.** The skill folders in it cannot be written, moved, or replaced, and one that is reached through a link in the workspace is refused. A
+  `.git` file that names a repository elsewhere is not followed, so a linked worktree has no history there.
 - **In a workspace, the project's own files are data.** Its `AGENTS.md`, `.servo.json`, skills, hooks, and MCP servers are not read. `ContextFiles` reads the first.
 - **A line that is one call of one of the agent's commands runs**, apart from `job start`, which runs another program, and a tool that asks. Any other is decided by the [permission mode](permissions.md), which is `manual` until the developer sets another. A question goes to
   `.on_permission(handler)`. Without a handler it is refused.
@@ -163,7 +168,8 @@ A developer who wants another kind of memory writes a tool named `memory`. That 
 
 The developer often has Servo installed too. An agent shares nothing with it.
 
-- **A home of its own.** By default it is a temporary folder that goes with the program. `.home(path)` keeps sessions, so that `agent.resume(id)` can go on with one, and memory. Nothing is read from `~/.servo`, `~/.agents`, or `~/.claude`.
+- **A home of its own.** By default it is a temporary folder that goes with the program, and a session is deleted once it ends. `.home(path)` keeps sessions, so that `agent.resume(id)` can go on with one, and memory. A
+  session is open in one place at a time. Nothing is read from `~/.servo`, `~/.agents`, or `~/.claude`.
 - **Keys** come from the environment variable that is usual for the provider, one that the developer names, or `.api_key(...)`. The SDK reads the variable itself, starts `servo` without it, and sends the key over the connection. So no program that Servo starts inherits it, `git` included. It is not written to disk and needs no keychain.
 - **The system prompt** starts with the developer's instructions in place of Servo's introduction. What stays is how to use `bash` and the list of commands.
 - **No updates, no telemetry, and no questions about trust** in such a process.
@@ -182,6 +188,8 @@ A stranger can spend the developer's money. One run ends after 50 model requests
 | `session.commands.offer` | To Servo | This client runs the tools of the description, for as long as it is connected |
 | `session.command.run` | To the program | One call of a tool: `call`, `command`, `subcommand?`, `arguments`. Answered with `text` and `is_error` |
 | `session.command.cancel` | To the program | The turn was interrupted, or the call took too long |
+| `session.interrupt` with `run` | To Servo | Ends the run that a message with `terms` began, with its subagents and jobs. Without it only the turn stops |
+| `sessions.close` with `delete` | To Servo | Deletes the session once it has ended |
 | `session.send` with `terms` | To Servo | The limits of one run, whether somebody answers its questions, and `output_schema` for a typed answer |
 
 - A call goes only to the connection that offered to run them. The host waits for it as `browser.run` does for the app.

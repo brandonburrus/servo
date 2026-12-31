@@ -102,7 +102,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.tell` | `on` | `{}`. While it is on, and until this process ends, the app tells the owner what running sessions want of them, and [hosts show no notification of the system](detached-sessions.md#while-nobody-is-attached). `event` of `sessions.watch` has what to tell |
-| `sessions.close` | `handle`, `end?` | `{}`. Leaves it running, as `/detach` does. With `end`, it ends when no other surface has it open, and otherwise only its turn is interrupted |
+| `sessions.close` | `handle`, `end?`, `delete?` | `{}`. Leaves it running, as `/detach` does. With `end`, it ends when no other surface has it open, and otherwise only its turn is interrupted. With `delete` too, it is deleted once it has ended |
 | `sessions.stop` | `id` | `{}` |
 | `sessions.search` | `text`, `project?`, `since?`, `limit?` (50) | `sessions`, each with its row as `session`, its `matches`, and how many `more`, and the `skipped`. Another search ends the one before, which answers what it found with `cut: true` |
 | `sessions.rename` | `id`, `name` | `title`, the name as it is kept |

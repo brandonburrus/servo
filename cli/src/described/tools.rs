@@ -98,7 +98,7 @@ struct Leaf {
 }
 
 impl Leaf {
-    fn of(tool: &DescribedTool, called: &str) -> Result<Self> {
+    fn of(tool: &DescribedTool, called: &str, asks: bool) -> Result<Self> {
         let input = Input::of(&tool.input)
             .map_err(|why| Error::Invalid(format!("the input of the tool {called} {why}")))?;
         let mut help = format!("{called}\n\n{}\n", tool.about.trim());
@@ -106,11 +106,7 @@ impl Leaf {
             Part::About => line(text, ABOUT_MOST),
             _ => text.to_owned(),
         }));
-        Ok(Self {
-            input,
-            asks: tool.asks,
-            help,
-        })
+        Ok(Self { input, asks, help })
     }
 }
 
@@ -134,7 +130,7 @@ impl ToolCommand {
             .find(|text| !text.is_empty());
         let summary = summary.unwrap_or_default();
         if tool.subtools.is_empty() {
-            let leaf = Leaf::of(tool, &tool.name)?;
+            let leaf = Leaf::of(tool, &tool.name, tool.asks)?;
             return Ok(Self {
                 spec: CommandSpec::new(&tool.name, summary, &leaf.help),
                 shape: Shape::Leaf(leaf),
@@ -143,7 +139,10 @@ impl ToolCommand {
         }
         let below = tool.subtools.iter().map(|subtool| {
             let called = format!("{} {}", tool.name, subtool.name);
-            Ok((subtool.name.clone(), Leaf::of(subtool, &called)?))
+            Ok((
+                subtool.name.clone(),
+                Leaf::of(subtool, &called, tool.asks || subtool.asks)?,
+            ))
         });
         let below = below.collect::<Result<Vec<_>>>()?;
         let mut help = format!("{} <subcommand>\n\n{}\n\n", tool.name, tool.about.trim());

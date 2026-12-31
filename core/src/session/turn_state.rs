@@ -56,6 +56,8 @@ pub(crate) enum CancelCause {
     /// Somebody interrupted it, or whoever asked for its answer went away.
     #[default]
     Interrupt,
+    /// Somebody interrupted the run that it is in.
+    RunInterrupted,
     /// The session ends.
     SessionEnd,
     /// The time of the run that it is in is up.
@@ -72,7 +74,7 @@ impl CancelSource {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = cause;
     }
 
-    pub(super) fn get(&self) -> CancelCause {
+    pub(crate) fn get(&self) -> CancelCause {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

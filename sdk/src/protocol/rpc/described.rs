@@ -59,6 +59,18 @@ pub struct DescribedAgent {
 }
 
 impl DescribedAgent {
+    /// Whether it has the command of Servo with this name, of those that go by name.
+    #[must_use]
+    pub fn has_command(&self, name: &str) -> bool {
+        self.commands.iter().any(|command| command == name)
+    }
+
+    /// Whether it starts what goes on by itself, so that it can wait for that.
+    #[must_use]
+    pub fn has_to_wait(&self) -> bool {
+        self.has_command("job") || !self.subagents.is_empty()
+    }
+
     #[must_use]
     pub fn new(model: impl Into<String>, instructions: impl Into<String>) -> Self {
         Self {

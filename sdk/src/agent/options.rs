@@ -119,7 +119,8 @@ impl fmt::Debug for Question {
 pub struct Reply(QuestionReply);
 
 impl Reply {
-    /// An answer in the person's own words.
+    /// An answer in the person's own words, also to a question that offers choices. An empty one
+    /// is [no answer](Self::declined).
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
         Self(QuestionReply::Answered(text.into()))
@@ -141,8 +142,43 @@ impl Reply {
         Self(QuestionReply::Declined)
     }
 
-    pub(super) fn wire(self) -> QuestionReply {
-        self.0
+    /// This as Servo takes it for a question that offers `choices`. What does not fit there, as
+    /// when a person writes something else, is an answer in their own words.
+    pub(super) fn wire(self, choices: &[String], multiple: bool) -> QuestionReply {
+        let text = match self.0 {
+            QuestionReply::Answered(text) if choices.contains(&text) => {
+                return QuestionReply::AnsweredChoices {
+                    choices: vec![text],
+                    context: None,
+                };
+            }
+            QuestionReply::Answered(text) => text,
+            QuestionReply::AnsweredChoices { choices: given, .. } => {
+                let mut once: Vec<String> = Vec::new();
+                for choice in given {
+                    if !once.contains(&choice) {
+                        once.push(choice);
+                    }
+                }
+                let fits = once.iter().all(|choice| choices.contains(choice));
+                if fits && (once.len() == 1 || multiple && !once.is_empty()) {
+                    return QuestionReply::AnsweredChoices {
+                        choices: once,
+                        context: None,
+                    };
+                }
+                once.join(", ")
+            }
+            other => return other,
+        };
+        match (text.trim().is_empty(), choices.is_empty()) {
+            (true, _) => QuestionReply::Declined,
+            (false, true) => QuestionReply::Answered(text),
+            (false, false) => QuestionReply::AnsweredChoices {
+                choices: Vec::new(),
+                context: Some(text),
+            },
+        }
     }
 }
 

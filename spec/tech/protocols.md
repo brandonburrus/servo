@@ -345,7 +345,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `complete` | `kind: "arguments"`, `command`, `typed` | The same, from the command itself, with the same limits. Nothing the command would show or send comes of it, and one that fails has no rows. Refused for a command the session does not have |
 | `attachment` | `name`, `data_b64` | `attachment_id`, `name`, `kind`, `bytes`, `sha256`. The file is checked here, and kept for this client until a message names it, 128 MiB in all |
 | `attachment.release` | `attachment_id` | `{}`. Lets go of a file that no message will name. One that is gone already is no error |
-| `interrupt` | `jobs?` | `{}` |
+| `interrupt` | `jobs?`, `run?` | `{}`. With `run`, the [run](agent-sdk.md#what-servo-rpc-gains) that a message with `terms` began ends too, with the agents and jobs it started |
 | `shell` | `command` | `shell_id` |
 | `set` | `{"model": …}`, `{"effort": …}` (null clears it), `{"name": …}`, or `{"mode": …}` (a [permission mode](permissions.md#modes)) | `{}` |
 | `reload` | none | the `ReloadReport` |

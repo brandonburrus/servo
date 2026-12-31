@@ -1207,10 +1207,14 @@ pub struct Interrupt {
     /// Whether every background job is stopped too.
     #[serde(default)]
     pub jobs: bool,
+    /// Whether the run that began with a message's [terms](MessageBody::terms) ends too, with
+    /// the agents and jobs that it started. It can wait for those while no turn is running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run: bool,
 }
 
 impl Interrupt {
-    with_fields!(with_jobs => jobs: bool);
+    with_fields!(with_jobs => jobs: bool, with_run => run: bool);
 }
 
 /// Run a command for the person, outside any turn.

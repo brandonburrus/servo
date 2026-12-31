@@ -1215,7 +1215,10 @@ impl Served {
                     // Another client can have had the session moved meanwhile.
                     session = shared.running().await;
                 }
-                session.interrupt().await?;
+                match asked.run {
+                    true => session.interrupt_run().await?,
+                    false => session.interrupt().await?,
+                }
                 if asked.jobs
                     && let Some(background) = session.background()
                 {

@@ -29,7 +29,8 @@ impl Place {
         use std::os::unix::fs::PermissionsExt;
         let place = Self(tempfile::tempdir().expect("a folder"));
         let script = format!(
-            "#!/bin/sh\nSERVO_MODELS_DEV_URL= exec '{}' \"$@\"\n",
+            "#!/bin/sh\necho \"$SERVO_HOME\" > '{}'\nSERVO_MODELS_DEV_URL= exec '{}' \"$@\"\n",
+            place.path().join("home-of-servo").display(),
             harness::binary("servo").display()
         );
         let servo = place.servo();
@@ -44,6 +45,17 @@ impl Place {
 
     fn servo(&self) -> PathBuf {
         self.path().join("servo")
+    }
+
+    /// The sessions that the last `servo` of this place keeps.
+    fn sessions(&self) -> Vec<String> {
+        let home = std::fs::read_to_string(self.path().join("home-of-servo")).expect("it began");
+        let sessions = std::fs::read_dir(Path::new(home.trim()).join("sessions"));
+        let names = sessions.into_iter().flatten().flatten();
+        names
+            .filter(|entry| entry.path().is_dir())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
     }
 
     fn agent(&self, mock: &Mock) -> Agent {
@@ -573,6 +585,149 @@ async fn a_shell_without_a_sandbox_is_that_of_the_program() {
     let home = std::env::var("HOME").expect("a home");
     assert!(said.contains("of the developer"), "{said}");
     assert!(said.contains(&home), "{said}");
+}
+
+#[tokio::test]
+async fn an_interrupt_stops_the_subagents_of_the_run_too() {
+    let place = Place::new();
+    let mock = Mock::start(vec![
+        runs("agent start --agent researcher 'Find order 7'"),
+        says("I asked."),
+        to("Find order 7", never()),
+        says("Hello again."),
+    ]);
+    let agent = place
+        .agent(&mock)
+        .with(Subagents::new().define(researcher()));
+    let session = soon("a session", agent.session()).await.expect("it opens");
+    let run = session.start("Where is it?").await.expect("it starts");
+    let asked = async {
+        while mock.requests().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    soon("the subagent", asked).await;
+    // Its own turn can be over by now, and it waits for the subagent.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    run.interrupt();
+    let ended = soon("an end", run.answer()).await;
+    assert_eq!(ended, Err(Error::Interrupted));
+    let answer = soon("an answer", session.ask("Hello?")).await;
+    assert_eq!(answer.expect("an answer").text, "Hello again.");
+}
+
+#[tokio::test]
+async fn a_run_that_is_over_holds_nobody_up() {
+    let place = Place::new();
+    let mock = Mock::start(vec![says("one"), says("two")]);
+    let agent = place.agent(&mock);
+    let session = soon("a session", agent.session()).await.expect("it opens");
+    let mut run = session.start("hi").await.expect("it starts");
+    while soon("an event", run.next()).await.is_some() {}
+    let answer = soon("an answer", session.ask("again")).await;
+    assert_eq!(answer.expect("an answer").text, "two");
+    assert_eq!(run.answer().await.expect("an answer").text, "one");
+}
+
+#[tokio::test]
+async fn a_handler_that_panics_or_answers_beside_the_choices_ends_nothing() {
+    let place = Place::new();
+    let mock = Mock::start(vec![
+        runs("refund --id 1"),
+        runs("ask-user --choice red --choice blue 'Which one?'"),
+        runs("ask-user 'And why?'"),
+        says("done"),
+    ]);
+    let refund = Tool::new("refund", "Give money back.", |_: FindOrder| async {
+        Ok::<_, String>("paid")
+    });
+    let agent = place
+        .agent(&mock)
+        .tool(refund.ask())
+        .on_permission(|asked| async move {
+            assert!(asked.line.is_empty(), "a bug of the program's");
+            Decision::Allow
+        })
+        .on_question(|asked: Question| async move {
+            assert!(!asked.choices.is_empty(), "a bug of the program's");
+            Says::text("neither, green")
+        });
+    let answer = soon("an answer", agent.ask("go")).await;
+    assert_eq!(answer.expect("an answer").text, "done");
+    let said = outputs(&mock);
+    assert!(!said[0].contains("paid"), "{}", said[0]);
+    assert!(said[1].contains("neither, green"), "{}", said[1]);
+    assert!(!said[2].starts_with("exit=0"), "{}", said[2]);
+}
+
+#[tokio::test]
+async fn a_name_that_the_agent_does_not_have_is_free_and_one_of_the_shell_is_not() {
+    let place = Place::new();
+    let mock = Mock::start(vec![runs("ask-user"), says("done")]);
+    let tool = |name: &str| {
+        let name = name.to_owned();
+        let said = format!("mine: {name}");
+        Tool::new(name, "Mine.", move |(): ()| {
+            let said = said.clone();
+            async move { Ok::<_, String>(said) }
+        })
+    };
+    let agent = place.agent(&mock).tool(tool("ask-user"));
+    let answer = soon("an answer", agent.ask("go")).await;
+    assert_eq!(answer.expect("an answer").text, "done");
+    let said = outputs(&mock);
+    assert!(said[0].contains("mine: ask-user"), "{}", said[0]);
+
+    let shell = agent
+        .tool(tool("test"))
+        .shell(Shell::scratch().unsandboxed());
+    let error = soon("a session", shell.session()).await;
+    let error = error.expect_err("it is refused").to_string();
+    assert!(error.contains("a test of its own"), "{error}");
+}
+
+#[tokio::test]
+async fn a_session_is_open_once_and_kept_only_in_a_kept_home() {
+    let place = Place::new();
+    let mock = Mock::start(vec![says("one"), says("two")]);
+    let agent = place.agent(&mock).home(place.path().join("home"));
+    let session = soon("a session", agent.session()).await.expect("it opens");
+    session.ask("hi").await.expect("an answer");
+    let id = session.id().clone();
+    let error = soon("a session", agent.resume(&id)).await;
+    let error = error.expect_err("it is open").to_string();
+    assert!(error.contains("open"), "{error}");
+    soon("an end", session.close()).await.expect("it ends");
+    assert_eq!(place.sessions(), [id.to_string()]);
+
+    let agent = place.agent(&mock);
+    let session = soon("a session", agent.session()).await.expect("it opens");
+    session.ask("hi").await.expect("an answer");
+    assert_eq!(place.sessions().len(), 1);
+    soon("an end", session.close()).await.expect("it ends");
+    assert_eq!(place.sessions(), [""; 0]);
+}
+
+#[tokio::test]
+async fn an_opening_that_is_dropped_leaves_no_session() {
+    let place = Place::new();
+    let mock = Mock::start(vec![says("one")]);
+    let agent = place.agent(&mock);
+    let first = soon("a session", agent.session()).await.expect("it opens");
+    for wait in [0, 5, 20, 60] {
+        let wait = Duration::from_millis(wait);
+        let _ = tokio::time::timeout(wait, agent.session()).await;
+    }
+    let one_is_left = async {
+        while place.sessions().len() != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    // One that was dropped can still be on its way.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    soon("the end of the others", one_is_left).await;
+    let answer = soon("an answer", first.ask("hi")).await;
+    assert_eq!(answer.expect("an answer").text, "one");
 }
 
 /// What the model read first, at request `at`.

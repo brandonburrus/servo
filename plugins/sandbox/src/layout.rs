@@ -63,7 +63,7 @@ impl Only {
     /// What `context` lets commands read, when that is a list.
     fn of(
         context: &ExecutorContext,
-        session: Option<&PathBuf>,
+        (workspace, session, servo_home): (&PathBuf, Option<&PathBuf>, Option<&PathBuf>),
         writable: &[PathBuf],
     ) -> Option<Self> {
         match &context.reads {
@@ -73,7 +73,7 @@ impl Only {
                 Some(only)
             }
             ReadScope::Workspace(reads) => {
-                let work = [context.workspace.clone()];
+                let work = [workspace.clone()];
                 let mut only = Self::new(reads.iter().chain(&work).chain(writable));
                 let shown = [OUTPUTS_DIR, BIN_DIR];
                 only.of_session.extend(
@@ -81,6 +81,11 @@ impl Only {
                         .iter()
                         .flat_map(|dir| shown.map(|name| dir.join(name))),
                 );
+                // One that is in the Servo home is closed with that, and only a writable one is
+                // opened again as such.
+                let in_home = servo_home.and_then(|home| own_folder(workspace, home));
+                only.of_session
+                    .extend(in_home.filter(|_| context.read_only));
                 only.in_workspace = true;
                 Some(only)
             }
@@ -529,6 +534,10 @@ impl Layout {
         let own_session = context.session_dir.as_ref().map(|path| normalized(path));
         let (history, project) = if context.read_only {
             (Vec::new(), project_roots(&workspace))
+        } else if matches!(context.reads, ReadScope::Workspace(_)) {
+            // Whoever writes in the workspace is a stranger, who can write a repository there
+            // that points anywhere.
+            (Vec::new(), Vec::new())
         } else {
             (linked_worktree_writes(&workspace), Vec::new())
         };
@@ -548,6 +557,20 @@ impl Layout {
                 let path = session.join(name);
                 write_denied.push(path.clone());
                 push_entry_with_ancestors(&mut write_denied_entries, &path);
+            }
+        }
+        // What is read besides the workspace can be inside of it. The next session reads that
+        // again, and must find the same there.
+        if let ReadScope::Workspace(reads) = &context.reads {
+            for read in reads {
+                let (path, links) = follow_links(read);
+                let within = links.into_iter().chain([path.clone()]);
+                for place in within.filter(|place| place.starts_with(&workspace)) {
+                    push_entry_with_ancestors(&mut write_denied_entries, &place);
+                }
+                if path.starts_with(&workspace) {
+                    write_denied.push(path);
+                }
             }
         }
         if let Some(home) = &context.home {
@@ -676,7 +699,11 @@ impl Layout {
         let caches = Caches::new(context, servo_home.as_deref());
         writable.extend(caches.own.clone());
         writable.dedup();
-        let only = Only::of(context, own_session.as_ref(), &writable);
+        let only = Only::of(
+            context,
+            (&workspace, own_session.as_ref(), servo_home.as_ref()),
+            &writable,
+        );
         let mut write_denied_patterns = git_write_patterns(&workspace);
         write_denied_patterns.extend(project_file_pattern(&workspace));
         let own_locks: Vec<PathBuf> = own_session

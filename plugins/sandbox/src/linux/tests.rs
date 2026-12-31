@@ -1001,6 +1001,80 @@ async fn a_command_held_to_its_workspace_sees_that_and_what_its_session_put_out(
     );
 }
 
+/// What it could do for the session after it, which trusts what it finds.
+#[tokio::test]
+async fn a_command_held_to_its_workspace_prepares_nothing_for_the_next() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    home.write("work/kept/skills/returns/SKILL.md", "ordinary");
+    git(&home.at("other"), &["init", "-q"]);
+    git(&home.at("other"), &["add", "file"]);
+    git(&home.at("other"), &["commit", "-qm", "first"]);
+    let reads = vec![home.work().join("kept/skills")];
+    let context = home
+        .context()
+        .with_policy(NetworkPolicy::default().with_mode(NetworkMode::Off))
+        .with_reads(ReadScope::Workspace(reads));
+    let executor = created(&context);
+    let works = ["cat kept/skills/returns/SKILL.md", "echo x > sub/new"];
+    assert_each(&home, &executor, true, &works).await;
+    let refused = [
+        "echo x > kept/skills/returns/SKILL.md",
+        "echo x > kept/skills/new",
+        "mv kept/skills aside",
+        "mv kept aside",
+    ];
+    assert_each(&home, &executor, false, &refused).await;
+
+    // A repository in the workspace that says its history is elsewhere.
+    std::fs::remove_dir_all(home.at("work/.git")).expect("removed");
+    let elsewhere = home.at("other/.git");
+    home.write("work/.git", &format!("gitdir: {}\n", elsewhere.display()));
+    let executor = created(&context);
+    let refused = [
+        "cat ~/other/.git/HEAD",
+        "ls ~/other/.git/objects",
+        "cat ~/other/file",
+        "echo x > ~/other/.git/config",
+        "git log",
+    ];
+    assert_each(&home, &executor, false, &refused).await;
+}
+
+/// The folder that Servo keeps for a session, which is in its own home, while the agent may
+/// only look.
+#[tokio::test]
+async fn a_read_only_command_still_reads_the_folder_of_a_session_with_no_project() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    home.write(".servo/app/chats/s/file", "ordinary");
+    home.write(".servo/app/chats/other/file", "another user's");
+    let mut context = home
+        .context()
+        .with_reads(ReadScope::Workspace(Vec::new()))
+        .with_read_only(true);
+    context.workspace = home.at(".servo/app/chats/s");
+    let executor = created(&context);
+    let passes = async |line: &str| {
+        let mut spec = home.spec(line);
+        spec.cwd.clone_from(&context.workspace);
+        run(&executor, spec).await.0
+    };
+    assert!(passes("cat file && ls").await);
+    for line in [
+        "echo x > file",
+        "echo x > new",
+        "cat ../other/file",
+        "ls ../other",
+    ] {
+        assert!(!passes(line).await, "{line}");
+    }
+}
+
 /// What `line` was refused, as `operation target` with the home left out.
 async fn refused(home: &Home, executor: &Arc<dyn Executor>, line: &str) -> Vec<Denial> {
     let mut child = executor.spawn(home.spec(line)).expect("started");

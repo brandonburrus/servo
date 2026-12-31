@@ -160,6 +160,16 @@ fn what_cannot_be_built_says_why() {
             "one of Servo's commands",
         ),
         (
+            agent().with_tools(vec![tool("wake")]),
+            "one of Servo's commands",
+        ),
+        (
+            agent()
+                .with_shell(Some(shell()))
+                .with_tools(vec![tool("time")]),
+            "the shell of the agent has a time",
+        ),
+        (
             agent().with_tools(vec![tool("one"), tool("one")]),
             "two tools named one",
         ),
@@ -207,6 +217,8 @@ fn what_cannot_be_built_says_why() {
     assert!(check(&one).is_ok());
     // A name of Servo's is free while the agent does not have that command.
     assert!(check(&agent().with_tools(vec![tool("memory")])).is_ok());
+    // And one of a shell's, without one.
+    assert!(check(&agent().with_tools(vec![tool("time")])).is_ok());
 }
 
 #[test]
@@ -223,4 +235,33 @@ fn a_provider_that_servo_knows_needs_nothing_said_of_it() {
     let elsewhere = json!({"providers.anthropic.base_url": "http://127.0.0.1:1"});
     let elsewhere = elsewhere.as_object().expect("an object").clone();
     assert!(!has_preset(&agent().with_settings(elsewhere)));
+}
+
+/// Whoever writes in the workspace could have it lead anywhere, and the next session reads what
+/// is there.
+#[test]
+fn a_folder_of_skills_is_not_reached_through_a_link_that_the_agent_can_change() {
+    let place = tempfile::tempdir().expect("a folder");
+    let at = |path: &str| place.path().join(path);
+    for folder in ["work/own", "beside/skills"] {
+        std::fs::create_dir_all(at(folder)).expect("made");
+    }
+    for (link, to) in [
+        ("work/linked", "../beside/skills"),
+        ("work/up", "../beside"),
+        ("through", "work/linked"),
+        ("outside", "beside/skills"),
+    ] {
+        std::os::unix::fs::symlink(to, at(link)).expect("a link");
+    }
+    let shell = DescribedShell::new().with_workspace(Some(at("work")));
+    let of = |shell: &DescribedShell, folder: &str| shell::check_skills(shell, &[at(folder)]);
+    for folder in ["work/linked", "work/up/skills", "through"] {
+        let refused = of(&shell, folder).expect_err(folder);
+        assert!(refused.message().contains("through a link"), "{folder}");
+        assert!(of(&shell.clone().with_read_only(true), folder).is_ok());
+    }
+    for folder in ["work/own", "beside/skills", "outside"] {
+        assert!(of(&shell, folder).is_ok(), "{folder}");
+    }
 }

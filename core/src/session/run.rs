@@ -399,6 +399,17 @@ impl Session {
         }
     }
 
+    /// Whoever began the run in this session wants no more of it. What it started is stopped,
+    /// also where no turn is left to stop.
+    pub(crate) fn run_interrupted(&mut self) {
+        if self.run.as_ref().is_some_and(|run| run.others.is_some()) {
+            self.end_run(Went {
+                reason: TurnReason::Interrupted,
+                stopped_by: None,
+            });
+        }
+    }
+
     /// The time of the run is up. What it started is stopped, because no limit holds that.
     pub(crate) fn run_out_of_time(&mut self) {
         let Some(run) = &mut self.run else {

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use servo_agent_core::{
-    ConfigOverride, Preset, ProjectConfigPolicy, Reach, Sources, parse_config_key,
+    ConfigOverride, Preset, ProjectConfigPolicy, Reach, Sources, is_shell_word, parse_config_key,
 };
 use servo_agent_sdk::protocol::connection::GivenServer;
 use servo_agent_sdk::protocol::rpc::{
@@ -66,8 +66,7 @@ fn commands(agent: &DescribedAgent) -> Vec<(&'static str, &'static str)> {
         commands.push(("fetch", SEARCH));
         commands.extend(web.search.iter().map(|_| ("search", SEARCH)));
     }
-    // It waits for these two.
-    if commands.iter().any(|(_, id)| [JOBS, AGENTS].contains(id)) {
+    if agent.has_to_wait() {
         commands.push(("wake", "core"));
     }
     commands
@@ -200,6 +199,7 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
     }
     if let Some(shell) = &agent.shell {
         shell::check(shell)?;
+        shell::check_skills(shell, &agent.skills)?;
     } else if agent.commands.iter().any(|name| name == JOB) {
         return Err(Fail::new(
             "an agent without a shell cannot have jobs, which run any program",
@@ -217,6 +217,16 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
     check_web(agent.web.as_ref())?;
     check_servers(&agent.mcp_servers)?;
     check_tools(&agent.tools, None)?;
+    let is_the_shells = |tool: &&DescribedTool| agent.shell.is_some() && is_shell_word(&tool.name);
+    if let Some(tool) = agent.tools.iter().find(is_the_shells) {
+        return Err(Fail::new(
+            format!(
+                "the shell of the agent has a {} of its own, so the tool could not be called",
+                tool.name
+            ),
+            "give the tool another name",
+        ));
+    }
     if !agent.mcp_servers.is_empty()
         && let Some(tool) = agent
             .tools
@@ -229,7 +239,10 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
         )));
     }
     let commands = commands(agent);
-    let taken = |tool: &&DescribedTool| commands.iter().any(|(name, _)| *name == tool.name);
+    // Wherever commands are listed `wake` goes by its name, with what there is to wait for.
+    let taken = |tool: &&DescribedTool| {
+        tool.name == "wake" || commands.iter().any(|(name, _)| *name == tool.name)
+    };
     if let Some(tool) = agent.tools.iter().find(taken) {
         let problem = format!(
             "the name of the tool {} is one of Servo's commands",

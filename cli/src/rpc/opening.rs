@@ -261,6 +261,14 @@ impl App {
         Ok(Ok((start, warning, search)))
     }
 
+    /// Delete the session `id`, once its host has ended.
+    pub(super) async fn delete_ended(&self, id: &SessionId) -> Result<()> {
+        self.alone(&self.hosts, &Which::Id(id.clone())).await?;
+        let deletion = self.library.deletion(id).await.map_err(refusal)?;
+        self.library.delete(&deletion).await.map_err(refusal)?;
+        Ok(())
+    }
+
     /// Fail when the session `which` runs already, which is another program's then: the
     /// commands of its agent run in one. One that is ending is waited for.
     async fn alone(&self, hosts: &Hosts, which: &Which) -> Result<()> {

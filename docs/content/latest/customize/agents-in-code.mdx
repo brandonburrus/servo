@@ -58,8 +58,9 @@ session.ask("Which tires fit a 28 inch wheel?").await?;
 let answer = session.ask("And for winter?").await?;
 ```
 
-Many sessions can be open at once. A session ends when you drop it, and all of them
-end with your program, even if it is killed.
+Up to 64 sessions of one agent can be open at once. A session ends when you drop it, and
+all of them end with your program, even if it is killed. An ended session is deleted, unless
+you [name a folder](#add-parts-of-servo) to keep it in.
 
 ## Give it something to do
 
@@ -96,7 +97,7 @@ user may not see.
 
 For several commands on one subject, use `Tool::group("orders", "Look up and change
 orders.")` and add each with `.subtool(...)`. The model then writes `orders cancel --id
-A-1001`.
+A-1001`. An `.ask()` on the group holds for all of its commands.
 
 ## Take the user from the session
 
@@ -182,6 +183,9 @@ If the agent needs to run programs, open a shell:
   cannot run, the session does not open.
 - A command in the shell that does more than read goes to `on_permission`. To let them all
   run, use `.permissions(PermissionMode::All)`.
+- Git has no history to show in a workspace that is a linked worktree, since that is stored
+  outside the folder.
+- A tool cannot have the name of a word that the shell answers itself, such as `test` or `time`.
 - `.unsandboxed()` runs the shell without a sandbox. The model can then do all that your
   program can, and read its keys. Use it only in a container that has nothing to lose.
 
@@ -201,17 +205,22 @@ Each of these is off until you add it with `.with(...)`:
 ```rust
 let agent = agent
     .home("./agent-data")
-    .with(Memory::for_user(customer_id))
     .with(Web::new().allow_hosts(["docs.example.com"]))
     .with(Subagents::new().define(Subagent::new(
         "researcher",
         "Finds facts in the documentation.",
         "Answer from the documentation only, and name the page.",
     )));
+
+// For each customer who writes:
+let for_customer = agent.clone().with(Memory::for_user(customer_id));
 ```
 
-- Memory is kept in the agent's folder, which is a temporary one unless you name it with
-  `.home(path)`. With a folder, `agent.resume(&id)` also goes on with an earlier session.
+- Memory and sessions are kept in the folder that you name with `.home(path)`. Without one,
+  sessions are deleted when they end, and memory when your program ends. With one,
+  `agent.resume(&id)` goes on with an earlier session.
+- Name the folder once, and clone the agent for each user, as above. Each call of `.home(...)`
+  starts another `servo`, and only one program at a time can use a folder.
 - A user can have `Web` open an address with parts of the conversation in it. Name the hosts
   when the conversation holds anything private.
 - An MCP server runs outside the sandbox.
@@ -235,7 +244,8 @@ struct Triage {
 let triage: Triage = session.ask_for("Triage this message: ...").await?;
 ```
 
-The model has to support structured output.
+The model has to support structured output. Limits on a number, such as `range(min = 1)`, are
+told to the model but not checked, because some providers refuse them.
 
 To show progress, use `start`, and read what happens until the answer is there:
 
@@ -254,7 +264,7 @@ let answer = run.answer().await?;
 `Event::Again` means that a request failed and is sent once more, so the text since the last
 command comes again from its start.
 
-`run.interrupt()` stops it, along with the tool that is running.
+`run.interrupt()` stops it, along with the tool, the subagents, and the jobs that work on it.
 
 ## Limit what it spends
 

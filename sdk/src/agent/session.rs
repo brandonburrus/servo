@@ -3,16 +3,21 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
+use futures::FutureExt as _;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use tokio::sync::{OwnedMutexGuard, mpsc};
+use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
+use tokio::task::AbortHandle;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::error::{Error, Result};
-use super::options::{Decision, Handlers, Limits, Permission, Question, Reply};
+use super::options::{Decision, Handlers, Limits, Permission, Question};
 use super::program::Program;
 use super::tool::{self, Context, Tool};
 use crate::protocol::connection::{
@@ -24,7 +29,13 @@ use crate::protocol::{
     AnswerResult, AssistantBlock, EventPayload, PermissionCause, QuestionReply, SessionId,
     StopKind, StoppedBy, TransientPayload, TurnReason,
 };
-use crate::{PermissionAnswer, StreamItem, Warning};
+use crate::{ErrorCode, PermissionAnswer, StreamItem, Warning};
+
+/// How long what a run started may take to stop after it, before the next can begin.
+const TO_REST: Duration = Duration::from_secs(10);
+
+/// How long until it is tried again.
+const NEXT_TRY: Duration = Duration::from_millis(50);
 
 /// What a session said that somebody here does something about.
 #[derive(Debug)]
@@ -68,6 +79,8 @@ pub struct Session {
     asks: bool,
     /// What the run that goes on says. One run at a time has it.
     turns: Arc<tokio::sync::Mutex<Turns>>,
+    /// Says that a message did not get there, among what the session says.
+    tell: mpsc::WeakUnboundedSender<Said>,
 }
 
 /// Where a session is open.
@@ -80,8 +93,9 @@ struct At {
 impl Drop for At {
     fn drop(&mut self) {
         self.program.forget(&self.handle);
-        let close = CloseSession::new(&self.handle).with_end(true);
-        let _ = self.program.send(CloseSession::METHOD, json!(close));
+        let _ = self
+            .program
+            .send(CloseSession::METHOD, json!(self.closing()));
     }
 }
 
@@ -101,6 +115,8 @@ enum Said {
     /// Why a request failed.
     Problem(String),
     Over(std::result::Result<Option<AnswerResult>, Stopped>),
+    /// The message was refused, so no run began.
+    Unsent,
 }
 
 /// How a run ended that did not get to its end.
@@ -119,6 +135,7 @@ pub enum Event {
     /// More of what the model thinks, for one that says.
     Thinking(String),
     /// The model runs a command.
+    #[non_exhaustive]
     Command {
         /// The line.
         line: String,
@@ -126,6 +143,7 @@ pub enum Event {
         about: String,
     },
     /// The command is done.
+    #[non_exhaustive]
     Output {
         /// What it printed, as the model reads it.
         text: String,
@@ -179,12 +197,14 @@ impl Session {
                 at_work: false,
             })),
             at: Arc::clone(&at),
+            tell: tell.downgrade(),
         };
         let serving = Serving {
             program: Arc::downgrade(&at.program),
             handle: at.handle.clone(),
             with,
             running: Arc::default(),
+            asking: Mutex::default(),
             tell,
         };
         tokio::spawn(serving.serve(heard));
@@ -214,7 +234,8 @@ impl Session {
 
     /// Say `text`, and wait for an answer that has the shape of `T`.
     ///
-    /// The model has to support structured output.
+    /// The model has to support structured output. It is told what a number may be, where the
+    /// type says that, and nothing checks it: some providers take no such rule.
     ///
     /// # Errors
     ///
@@ -223,7 +244,7 @@ impl Session {
     where
         T: DeserializeOwned + JsonSchema,
     {
-        let schema = strict(tool::schema_of::<T>());
+        let schema = strict(plain(tool::schema_of::<T>()));
         let typed = Typed::<T>(
             self.begin_run(text.into(), Some(schema)).await?,
             PhantomData,
@@ -245,7 +266,7 @@ impl Session {
         // One that was dropped was interrupted, and is over in a moment.
         while turns.at_work {
             match turns.said.recv().await {
-                Some(Said::Over(_)) => turns.at_work = false,
+                Some(Said::Over(_) | Said::Unsent) => turns.at_work = false,
                 Some(_) => {}
                 None => return Err(self.at.gone()),
             }
@@ -258,27 +279,33 @@ impl Session {
         turns.at_work = true;
         let mut run = Run {
             at: Arc::clone(&self.at),
-            turns,
+            turns: Some(turns),
             answer: String::new(),
             problem: None,
             ended: None,
         };
-        let message = SendInput::of(message);
-        let sent = self.at.program.call_in(&self.at.handle, &message);
-        if let Err(error) = sent.await {
-            run.turns.at_work = false;
+        let (answer, answered) = oneshot::channel();
+        let sending = Sending {
+            at: Arc::clone(&self.at),
+            message: SendInput::of(message),
+            tell: self.tell.clone(),
+        };
+        // In a task, because whoever comes next has to know whether a run began.
+        tokio::spawn(sending.send(answer));
+        if let Err(error) = answered.await.unwrap_or_else(|_| Err(self.at.gone())) {
+            run.is_over();
             return Err(error);
         }
         Ok(run)
     }
 
-    /// Stop what is being answered, and the tool that runs for it.
+    /// Stop what is being answered, with the tools, subagents, and jobs that work on it.
     ///
     /// # Errors
     ///
     /// When the session is gone.
     pub async fn interrupt(&self) -> Result<()> {
-        let interrupt = Interrupt::default();
+        let interrupt = Interrupt::default().with_run(true);
         let stopped = self.at.program.call_in(&self.at.handle, &interrupt);
         stopped.await.map(drop)
     }
@@ -289,8 +316,7 @@ impl Session {
     ///
     /// When the session is gone already.
     pub async fn close(self) -> Result<()> {
-        let close = CloseSession::new(&self.at.handle).with_end(true);
-        self.at.program.call(&close).await.map(drop)
+        self.at.program.call(&self.at.closing()).await.map(drop)
     }
 }
 
@@ -302,10 +328,57 @@ impl At {
         }
     }
 
+    /// What ends it, and deletes it where nobody could go on with it.
+    fn closing(&self) -> CloseSession {
+        CloseSession::new(&self.handle)
+            .with_end(true)
+            .with_delete(!self.program.keeps())
+    }
+
     fn interrupt(&self) {
         let method = format!("{IN_SESSION}{}", Interrupt::METHOD);
-        let params = json!({"handle": self.handle, "params": Interrupt::default()});
+        let params = json!({"handle": self.handle, "params": Interrupt::default().with_run(true)});
         let _ = self.program.send(&method, params);
+    }
+}
+
+/// A message on its way to a session.
+struct Sending {
+    at: Arc<At>,
+    message: SendInput,
+    tell: mpsc::WeakUnboundedSender<Said>,
+}
+
+impl Sending {
+    /// Send it, and say in `answer` how that went.
+    async fn send(self, answer: oneshot::Sender<Result<()>>) {
+        let give_up = Instant::now() + TO_REST;
+        let sent = loop {
+            // Nobody waits for it any more, and nobody would read the answer.
+            if answer.is_closed() {
+                break Err(Error::Interrupted);
+            }
+            let sent = self.at.program.call_in(&self.at.handle, &self.message);
+            match sent.await {
+                // What the last run started is still being stopped.
+                Err(Error::Refused {
+                    code: ErrorCode::Busy,
+                    ..
+                }) if Instant::now() < give_up => tokio::time::sleep(NEXT_TRY).await,
+                Err(error) => break Err(error),
+                Ok(_) => break Ok(()),
+            }
+        };
+        if sent.is_err()
+            && let Some(tell) = self.tell.upgrade()
+        {
+            let _ = tell.send(Said::Unsent);
+        }
+        let began = sent.is_ok();
+        if answer.send(sent).is_err() && began {
+            // The interrupt of whoever left can have been there before the message.
+            self.at.interrupt();
+        }
     }
 }
 
@@ -313,7 +386,8 @@ impl At {
 #[derive(Debug)]
 pub struct Run {
     at: Arc<At>,
-    turns: OwnedMutexGuard<Turns>,
+    /// What the session says, until this is over. Then the next one can have it.
+    turns: Option<OwnedMutexGuard<Turns>>,
     /// The text of the last whole reply.
     answer: String,
     problem: Option<String>,
@@ -325,22 +399,29 @@ impl Run {
     ///
     /// Dropping this before it is done loses nothing, so it can be one branch of a `select!`.
     pub async fn next(&mut self) -> Option<Event> {
-        while self.ended.is_none() {
-            match self.turns.said.recv().await {
+        while let Some(turns) = &mut self.turns {
+            match turns.said.recv().await {
                 Some(Said::Event(event)) => return Some(event),
                 Some(Said::Reply(text)) => self.answer = text,
                 Some(Said::Problem(why)) => self.problem = Some(why),
                 Some(Said::Over(how)) => {
-                    self.turns.at_work = false;
+                    self.is_over();
                     self.ended = Some(how.map_err(|how| self.why(how)));
                 }
-                None => {
-                    self.turns.at_work = false;
-                    self.ended = Some(Err(self.at.gone()));
+                None | Some(Said::Unsent) => {
+                    self.is_over();
+                    let why = self.problem.take().map(Error::Gone);
+                    self.ended = Some(Err(why.unwrap_or_else(|| self.at.gone())));
                 }
             }
         }
         None
+    }
+
+    fn is_over(&mut self) {
+        if let Some(mut turns) = self.turns.take() {
+            turns.at_work = false;
+        }
     }
 
     /// Wait for the answer.
@@ -355,7 +436,7 @@ impl Run {
         })
     }
 
-    /// Stop it, and the tool that runs for it. It then ends with [`Error::Interrupted`].
+    /// Stop it, with the tools, subagents, and jobs that work on it. It then ends with [`Error::Interrupted`].
     pub fn interrupt(&self) {
         self.at.interrupt();
     }
@@ -383,7 +464,7 @@ impl Run {
 
 impl Drop for Run {
     fn drop(&mut self) {
-        if self.turns.at_work {
+        if self.turns.is_some() {
             self.at.interrupt();
         }
     }
@@ -412,7 +493,105 @@ impl<T: DeserializeOwned> Typed<T> {
     }
 }
 
-/// The formats of text that providers know. Servo checks the answer, whatever they leave out.
+/// How deep one type is written into another. More than any that is not made to be so.
+const DEEPEST: usize = 16;
+
+/// `schema` with every object written out in one place. A type that is written into another, as
+/// with `serde`'s `tag` and `flatten`, leaves the fields of one object in two schemas, and each
+/// would forbid those of the other once it is [strict].
+fn plain(schema: Map<String, Value>) -> Map<String, Value> {
+    let defined = match schema.get("$defs") {
+        Some(Value::Object(defined)) => defined.clone(),
+        _ => Map::new(),
+    };
+    in_one_place(schema, &defined, 0)
+}
+
+fn in_one_place(
+    mut schema: Map<String, Value>,
+    defined: &Map<String, Value>,
+    depth: usize,
+) -> Map<String, Value> {
+    if depth > DEEPEST {
+        return schema;
+    }
+    if schema.contains_key("properties")
+        && let Some(Value::String(to)) = schema.get("$ref")
+        && let Some(Value::Object(there)) = to
+            .strip_prefix("#/$defs/")
+            .and_then(|name| defined.get(name))
+    {
+        let there = there.clone();
+        schema.remove("$ref");
+        schema = both(there, schema);
+        return in_one_place(schema, defined, depth + 1);
+    }
+    let of_many = ["oneOf", "anyOf"]
+        .into_iter()
+        .find(|key| schema.contains_key(*key));
+    if let Some(key) = of_many
+        && schema.contains_key("properties")
+        && let Some(Value::Array(many)) = schema.remove(key)
+    {
+        let own = [
+            "properties",
+            "required",
+            "type",
+            "additionalProperties",
+            "unevaluatedProperties",
+        ]
+        .into_iter()
+        .filter_map(|key| Some((key.to_owned(), schema.remove(key)?)))
+        .collect::<Map<_, _>>();
+        let many = many.into_iter().map(|one| match one {
+            Value::Object(one) => {
+                Value::Object(in_one_place(both(one, own.clone()), defined, depth + 1))
+            }
+            other => other,
+        });
+        schema.insert(key.to_owned(), many.collect());
+        return schema;
+    }
+    for (key, value) in &mut schema {
+        match (key.as_str(), value) {
+            ("properties" | "$defs", Value::Object(named)) => {
+                for value in named.values_mut() {
+                    make(value, |it| in_one_place(it, defined, depth));
+                }
+            }
+            ("oneOf" | "anyOf" | "allOf" | "prefixItems", Value::Array(items)) => {
+                for value in items {
+                    make(value, |it| in_one_place(it, defined, depth));
+                }
+            }
+            ("items" | "additionalProperties", value) => {
+                make(value, |it| in_one_place(it, defined, depth));
+            }
+            _ => {}
+        }
+    }
+    schema
+}
+
+/// The object that has the fields of `one` and of `other`, whose words win.
+fn both(mut one: Map<String, Value>, other: Map<String, Value>) -> Map<String, Value> {
+    for (key, value) in other {
+        match (one.get_mut(&key), value) {
+            (Some(Value::Object(there)), Value::Object(more)) if key == "properties" => {
+                there.extend(more);
+            }
+            (Some(Value::Array(there)), Value::Array(more)) if key == "required" => {
+                there.extend(more);
+            }
+            (_, value) => {
+                one.insert(key, value);
+            }
+        }
+    }
+    one
+}
+
+/// The formats of text that providers know.
 const FORMATS: [&str; 9] = [
     "date-time",
     "time",
@@ -428,9 +607,8 @@ const FORMATS: [&str; 9] = [
 /// `schema` as providers take it for an answer: every object names each of its properties and
 /// has no others, and nothing in it is a rule that some of them refuse.
 fn strict(mut schema: Map<String, Value>) -> Map<String, Value> {
-    for rule in ["minimum", "maximum", "title"] {
-        schema.remove(rule);
-    }
+    schema.remove("title");
+    tell_limits(&mut schema);
     let format = schema.get("format").and_then(Value::as_str);
     if format.is_some_and(|format| !FORMATS.contains(&format)) {
         schema.remove("format");
@@ -458,9 +636,43 @@ fn strict(mut schema: Map<String, Value>) -> Map<String, Value> {
     schema
 }
 
+/// Say in words what a number may be, in place of a rule that some providers refuse. What its
+/// type allows anyway is left out.
+fn tell_limits(schema: &mut Map<String, Value>) {
+    let usual = match schema.get("format").and_then(Value::as_str) {
+        Some("uint8") => [Some(0), Some(i64::from(u8::MAX))],
+        Some("uint16") => [Some(0), Some(i64::from(u16::MAX))],
+        Some("int8") => [Some(i64::from(i8::MIN)), Some(i64::from(i8::MAX))],
+        Some("int16") => [Some(i64::from(i16::MIN)), Some(i64::from(i16::MAX))],
+        Some(format) if format.starts_with("uint") => [Some(0), None],
+        _ => [None, None],
+    };
+    let rules = [("minimum", "at least"), ("maximum", "at most")];
+    let told = rules
+        .into_iter()
+        .zip(usual)
+        .filter_map(|((rule, words), usual)| {
+            let limit = schema.remove(rule)?;
+            (limit.as_i64() != usual || usual.is_none()).then(|| format!("{words} {limit}"))
+        });
+    let told: Vec<_> = told.collect();
+    if told.is_empty() {
+        return;
+    }
+    let about = schema.get("description").and_then(Value::as_str);
+    let about = about.map(|about| format!("{about} ")).unwrap_or_default();
+    let about = format!("{about}({})", told.join(", "));
+    schema.insert("description".to_owned(), json!(about));
+}
+
 fn make_strict(value: &mut Value) {
+    make(value, strict);
+}
+
+/// Change the schema `value` by `change`, when it is more than yes or no.
+fn make(value: &mut Value, change: impl FnOnce(Map<String, Value>) -> Map<String, Value>) {
     if let Value::Object(inner) = value {
-        *inner = strict(std::mem::take(inner));
+        *inner = change(std::mem::take(inner));
     }
 }
 
@@ -471,6 +683,8 @@ struct Serving {
     with: With,
     /// What stops each tool that runs, by the number of its call.
     running: Arc<Mutex<BTreeMap<u64, CancellationToken>>>,
+    /// What ends the handler of each question that is up, by the ID of the question.
+    asking: Mutex<BTreeMap<String, AbortHandle>>,
     tell: mpsc::UnboundedSender<Said>,
 }
 
@@ -494,6 +708,7 @@ impl Serving {
             }
         }
         // Nobody waits for what they return.
+        self.asks_nothing();
         for cancel in self.running().values() {
             cancel.cancel();
         }
@@ -522,8 +737,31 @@ impl Serving {
         });
     }
 
+    /// Nothing that was asked is waited for any more.
+    fn asks_nothing(&self) {
+        let asking = std::mem::take(&mut *self.asking());
+        asking.values().for_each(AbortHandle::abort);
+    }
+
+    fn asking(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, AbortHandle>> {
+        self.asking.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The question `id` is answered, or taken back.
+    fn is_settled(&self, id: &str) {
+        if let Some(handler) = self.asking().remove(id) {
+            handler.abort();
+        }
+    }
+
     fn event(&self, event: EventPayload) {
         match event {
+            EventPayload::PermissionResolved { permission_id, .. } => {
+                self.is_settled(permission_id.as_str());
+            }
+            EventPayload::QuestionResolved { question_id, .. } => {
+                self.is_settled(question_id.as_str());
+            }
             EventPayload::Transient(TransientPayload::ModelDelta {
                 text, reasoning, ..
             }) => {
@@ -559,6 +797,7 @@ impl Serving {
                 result,
                 ..
             } => {
+                self.asks_nothing();
                 let how = match reason {
                     TurnReason::Completed => Ok(result),
                     reason => Err(Stopped {
@@ -597,10 +836,10 @@ impl Serving {
                     context: self.with.context.clone(),
                 };
                 let handler = self.with.handlers.permission.clone();
-                self.replies(async move {
+                self.replies(permission_id.to_string(), async move {
                     let decided = match handler {
                         // One that panics did not say yes.
-                        Some(handler) => tokio::spawn(handler(asked))
+                        Some(handler) => outcome(async move { handler(asked).await })
                             .await
                             .unwrap_or(Decision::Deny(None)),
                         None => Decision::Deny(None),
@@ -629,17 +868,20 @@ impl Serving {
                     context: self.with.context.clone(),
                 };
                 let handler = self.with.handlers.question.clone();
-                self.replies(async move {
+                let offered = asked.choices.clone();
+                self.replies(question_id.to_string(), async move {
                     let reply = match handler {
-                        Some(handler) => tokio::spawn(handler(asked)).await.ok(),
+                        Some(handler) => outcome(async move { handler(asked).await }).await,
                         None => None,
                     };
-                    let reply = reply.map_or(QuestionReply::Unavailable, Reply::wire);
+                    let reply = reply.map_or(QuestionReply::Unavailable, |reply| {
+                        reply.wire(&offered, multiple)
+                    });
                     Answered::Question { question_id, reply }
                 });
             }
             EventPayload::ApprovalRequested { approval_id, .. } => {
-                self.replies(async move {
+                self.replies(approval_id.to_string(), async move {
                     Answered::Approval {
                         approval_id,
                         decision: crate::ApprovalDecision::Deny,
@@ -647,7 +889,7 @@ impl Serving {
                 });
             }
             EventPayload::GrantRequested { grant_id, .. } => {
-                self.replies(async move {
+                self.replies(grant_id.to_string(), async move {
                     Answered::Grant {
                         grant_id,
                         decision: crate::protocol::GrantDecision::Deny,
@@ -658,16 +900,34 @@ impl Serving {
         }
     }
 
-    fn replies(&self, answer: impl Future<Output = Answered> + Send + 'static) {
+    /// Answer the question `id` with what comes of `answer`.
+    fn replies(&self, id: String, answer: impl Future<Output = Answered> + Send + 'static) {
         let (program, handle) = (self.program.clone(), self.handle.clone());
-        tokio::spawn(async move {
+        let replying = tokio::spawn(async move {
             let answer = answer.await;
-            if let Some(program) = program.upgrade() {
-                // One that was answered or taken back meanwhile is refused.
-                let _ = program.call_in(&handle, &answer).await;
+            let Some(program) = program.upgrade() else {
+                return;
+            };
+            let taken = program.call_in(&handle, &answer).await;
+            // One that was answered or taken back meanwhile is refused, and so is this then. Any
+            // other must not be waited for.
+            if taken.is_err()
+                && let Answered::Question { question_id, .. } = answer
+            {
+                let none = Answered::Question {
+                    question_id,
+                    reply: QuestionReply::Unavailable,
+                };
+                let _ = program.call_in(&handle, &none).await;
             }
         });
+        self.asking().insert(id, replying.abort_handle());
     }
+}
+
+/// What comes of `handler`, or nothing when it panics.
+async fn outcome<T>(handler: impl Future<Output = T>) -> Option<T> {
+    AssertUnwindSafe(handler).catch_unwind().await.ok()
 }
 
 #[cfg(test)]

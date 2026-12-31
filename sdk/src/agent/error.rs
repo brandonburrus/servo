@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::ErrorCode;
 use crate::protocol::{AnswerError, RpcError};
 
 /// Why an agent could not be run, or did not answer.
@@ -11,6 +12,7 @@ pub enum Error {
     /// There is no `servo` to run it, or it could not be started.
     NoServo(String),
     /// The `servo` that was found is not of this crate's version.
+    #[non_exhaustive]
     WrongServo {
         /// The version of the program.
         found: String,
@@ -18,7 +20,11 @@ pub enum Error {
         wanted: String,
     },
     /// Servo refused what it was asked for.
+    #[non_exhaustive]
     Refused {
+        /// What kind of refusal it is, such as [`ErrorCode::TooMany`] when as many sessions are
+        /// open as can be.
+        code: ErrorCode,
         /// What is wrong.
         problem: String,
         /// What to do about it.
@@ -31,6 +37,7 @@ pub enum Error {
     /// The run was interrupted.
     Interrupted,
     /// The answer does not have the shape that was asked for.
+    #[non_exhaustive]
     Misfit {
         /// What the model answered instead.
         answer: String,
@@ -58,8 +65,8 @@ impl fmt::Display for Error {
                 "this program needs servo {wanted}, and the one that was found is {found}. \
                  Install it with: cargo install servo-agent --version {VERSION}"
             ),
-            Self::Refused { problem, hint } if hint.is_empty() => f.write_str(problem),
-            Self::Refused { problem, hint } => write!(f, "{problem} ({hint})"),
+            Self::Refused { problem, hint, .. } if hint.is_empty() => f.write_str(problem),
+            Self::Refused { problem, hint, .. } => write!(f, "{problem} ({hint})"),
             Self::Limit(which) => write!(f, "the run was stopped: {which}"),
             Self::Failed(why) => write!(f, "the run failed: {why}"),
             Self::Interrupted => f.write_str("the run was interrupted"),
@@ -79,8 +86,10 @@ pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl From<RpcError> for Error {
     fn from(error: RpcError) -> Self {
+        let code = error.data.as_ref().map(|data| data.code);
         let hint = error.data.and_then(|data| data.hint).unwrap_or_default();
         Self::Refused {
+            code: code.unwrap_or(ErrorCode::Other),
             problem: error.message,
             hint,
         }

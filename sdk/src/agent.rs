@@ -68,6 +68,7 @@ use self::options::Handlers;
 use self::program::Program;
 use self::session::With;
 use self::tool::Context;
+use crate::ErrorCode;
 pub use crate::protocol::PermissionMode;
 use crate::protocol::SessionId;
 use crate::protocol::rpc::{
@@ -175,6 +176,9 @@ macro_rules! agent {
 
             /// Decide what the model may run when that is not decided yet, such as a
             /// [`Tool`] that [asks](Tool::ask). Without a handler it is refused.
+            ///
+            /// It can take as long as a person needs. It is dropped once its answer does not
+            /// count any more, as when the run is interrupted.
             #[must_use]
             pub fn on_permission<Fut>(
                 mut self,
@@ -207,8 +211,11 @@ macro_rules! agent {
             }
 
             /// Keep the sessions in the folder `path`, so that [`resume`](Self::resume) can go on
-            /// with one later. Without this they are in a temporary folder that goes with the
-            /// agent.
+            /// with one later. Without this each is deleted once it ends, and the rest, such as
+            /// what [`Memory`] holds, goes with the agent.
+            ///
+            /// Name it once, and clone the agent for what differs from user to user: each call
+            /// of this starts another `servo`.
             ///
             /// One program at a time uses a folder. Your own `~/.servo` is not one for an agent.
             #[must_use]
@@ -335,7 +342,8 @@ impl Agent {
     }
 
     /// Let the model ask whoever it talks to, with its `ask-user` command, and have `handler`
-    /// get the answer.
+    /// get the answer. The handler is dropped once the question is over, as when the run is
+    /// interrupted.
     #[must_use]
     pub fn on_question<Fut>(
         mut self,
@@ -453,19 +461,33 @@ impl Parts {
             (None, None) => Which::New(StartSession::chat()),
         };
         let program = self.program().await?;
-        let open = OpenSession::new(which).with_agent(Some(described));
-        let opened = match program.call(&open).await? {
-            Opening::Opened(opened) => opened,
-            Opening::Needs(need) => return Err(needs(&need)),
-        };
         let with = With {
             limits: self.limits,
             tools: self.tools.clone().into(),
             handlers: self.handlers.clone(),
             context,
         };
-        Session::begin(program, opened.handle, opened.id, with).await
+        // In a task, so that a session is closed that opens after nobody waits for it any more.
+        let opening = tokio::spawn(begin(program, which, described, with));
+        opening
+            .await
+            .unwrap_or_else(|error| Err(Error::Gone(error.to_string())))
     }
+}
+
+/// Open the session `which` in `program`.
+async fn begin(
+    program: Arc<Program>,
+    which: Which,
+    described: DescribedAgent,
+    with: With,
+) -> Result<Session> {
+    let open = OpenSession::new(which).with_agent(Some(described));
+    let opened = match program.call(&open).await? {
+        Opening::Opened(opened) => opened,
+        Opening::Needs(need) => return Err(needs(&need)),
+    };
+    Session::begin(program, opened.handle, opened.id, with).await
 }
 
 /// The variables that the key of `provider` is looked for in, the first one first.
@@ -504,6 +526,7 @@ fn needs(need: &Need) -> Error {
         ),
     };
     Error::Refused {
+        code: ErrorCode::NotAvailable,
         problem: problem.to_owned(),
         hint: hint.to_owned(),
     }

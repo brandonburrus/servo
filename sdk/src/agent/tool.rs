@@ -177,7 +177,8 @@ impl Tool {
 
     /// Add `subtool`, such as one that [asks](Self::ask), under its own name.
     #[must_use]
-    pub fn with_subtool(mut self, subtool: Self) -> Self {
+    pub fn with_subtool(mut self, mut subtool: Self) -> Self {
+        subtool.told.asks |= self.told.asks;
         if let Some(run) = subtool.run {
             self.below.insert(subtool.told.name.clone(), run);
         }
@@ -185,7 +186,8 @@ impl Tool {
         self
     }
 
-    /// Ask the permission handler before each call.
+    /// Ask the permission handler before each call. On a [`group`](Self::group) this holds for
+    /// all of its subcommands, whenever they are added.
     #[must_use]
     pub fn ask(mut self) -> Self {
         self.told.asks = true;
@@ -267,7 +269,8 @@ pub(super) async fn run(tools: &[Tool], asked: RunCommand, call: Call) -> Comman
     };
     let cancel = call.cancel.clone();
     // A task of its own, so that a panic ends only this call.
-    let mut running = tokio::spawn(run(asked.arguments, call));
+    let run = Arc::clone(run);
+    let mut running = tokio::spawn(async move { run(asked.arguments, call).await });
     let ended = tokio::select! {
         ended = &mut running => Some(ended),
         () = cancel.cancelled() => None,

@@ -497,6 +497,62 @@ async fn a_command_that_always_asks_asks_for_each_call_in_every_mode() {
 }
 
 #[tokio::test]
+async fn an_entry_stops_a_command_that_always_asks_without_a_question() {
+    let entries = [("tool pay", PermissionVerdict::Deny)];
+    let world = World::new(&config(PermissionMode::All, &entries), true);
+    let scope = world.model_call(&[]);
+    let ran = world.invoke("tool pay 5", &token(scope.env())).await;
+    assert!(ran.expect_err("refused").contains("refused by the entry"));
+    assert_eq!(world.questions(), 0);
+}
+
+#[tokio::test]
+async fn a_job_does_not_ask_twice_for_a_command_that_always_asks() {
+    let world = World::new(&config(PermissionMode::All, &[]), true);
+    let passes = JobPasses {
+        read_only: false,
+        permissions: Arc::clone(&world.permissions),
+        dispatcher: Arc::downgrade(&world.dispatcher),
+    };
+    let job = passes.issue(None);
+    let held = token(&job.env);
+    let refusing = async {
+        let id = world.question().await;
+        let no = PermissionAnswer::deny(None);
+        let answered = world.owner.resolve_permission(&id, no);
+        answered.expect("the question is pending");
+    };
+    let (ran, ()) = tokio::join!(world.invoke("tool pay 5", &held), refusing);
+    assert!(ran.expect_err("refused").contains("the user refused"));
+    let again = world.invoke("tool pay 6", &held).await;
+    assert!(again.expect_err("refused").contains("refused this job"));
+    assert_eq!(world.questions(), 1);
+}
+
+#[tokio::test]
+async fn a_name_that_a_shell_answers_itself_is_not_the_command_of_the_agent() {
+    for (reach, wanted) in [
+        (Reach::Commands, PermissionVerdict::Allow),
+        (Reach::CommandsAndShell, PermissionVerdict::Ask),
+    ] {
+        let mut world = World::new(&config(PermissionMode::Manual, &[]), true);
+        world.gate.reach = reach;
+        let mut around = world.around.clone();
+        let mut hosted = (*around.hosted).clone();
+        for name in ["command", "time"] {
+            hosted.insert(name.to_owned(), Arc::new(Tool));
+        }
+        around.hosted = hosted.into();
+        for line in ["command touch file", "time touch file"] {
+            let cancel = CancellationToken::new();
+            let read = world.gate.examine(line, around.clone(), &cancel).await;
+            let read = read.expect("it is read");
+            assert_eq!(read.verdict(), wanted, "{line}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_owners_no_is_what_the_script_is_told() {
     let world = World::new(&config(PermissionMode::Manual, &[]), true);
     let scope = world.model_call(&[]);

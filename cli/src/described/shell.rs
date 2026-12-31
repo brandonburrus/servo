@@ -63,6 +63,49 @@ pub(super) fn check(shell: &DescribedShell) -> Result<(), Fail> {
     }
 }
 
+/// Whether the agent, with `shell`, cannot change where the folders `skills` are. The next session
+/// reads them again, and everything in a folder that a link in the workspace leads to.
+pub(super) fn check_skills(shell: &DescribedShell, skills: &[PathBuf]) -> Result<(), Fail> {
+    let writable = shell.workspace.as_ref();
+    let writable = writable.filter(|_| !shell.read_only && !shell.unsandboxed);
+    let Some(workspace) = writable.and_then(|folder| folder.canonicalize().ok()) else {
+        return Ok(());
+    };
+    match skills
+        .iter()
+        .find(|folder| is_through_a_link(folder, &workspace, 0))
+    {
+        None => Ok(()),
+        Some(folder) => Err(Fail::new(
+            format!(
+                "the skills in {} are reached through a link in the workspace, which the agent \
+                 can change",
+                folder.display()
+            ),
+            "give the folder that the link leads to",
+        )),
+    }
+}
+
+/// How many links in a row are followed. A system follows no more.
+const LINKS_MOST: usize = 40;
+
+/// Whether a link inside the real folder `workspace` is on the way to `path`.
+fn is_through_a_link(path: &Path, workspace: &Path, followed: usize) -> bool {
+    if followed > LINKS_MOST {
+        return true;
+    }
+    path.ancestors().any(|place| {
+        let (Ok(to), Some(parent)) = (place.read_link(), place.parent()) else {
+            return false;
+        };
+        let is_inside = parent
+            .canonicalize()
+            .is_ok_and(|parent| parent.starts_with(workspace));
+        is_inside || is_through_a_link(&parent.join(to), workspace, followed + 1)
+    })
+}
+
 /// Whether each of `hosts` is one that a rule can be about.
 pub(super) fn check_hosts(hosts: &[String]) -> Result<(), Fail> {
     match hosts.iter().find(|host| HostPort::parse(host).is_none()) {

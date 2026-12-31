@@ -69,7 +69,7 @@ pub(super) struct Program {
     /// The process, when this started one.
     process: Mutex<Option<Child>>,
     /// Removed once the process is gone.
-    _home: Option<Arc<Home>>,
+    home: Option<Arc<Home>>,
 }
 
 /// What the task has that reads.
@@ -133,6 +133,9 @@ impl Program {
         command
             .env("HOME", user_home.unwrap_or_else(|| home.path.clone()))
             .env("SERVO_HOME", &home.path)
+            // What a terminal tells a whole group, such as with Ctrl-C, is for this program to
+            // act on. That ends when its input does.
+            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -160,7 +163,7 @@ impl Program {
     }
 
     /// Speak to the `servo rpc` that says `output` and hears `lines`.
-    fn connected(
+    pub(super) fn connected(
         output: impl AsyncRead + Send + Unpin + 'static,
         out: mpsc::UnboundedSender<String>,
         process: Option<Child>,
@@ -173,7 +176,7 @@ impl Program {
             shared,
             last: AtomicU64::new(0),
             process: Mutex::new(process),
-            _home: home,
+            home,
         })
     }
 
@@ -193,6 +196,11 @@ impl Program {
             });
         }
         Ok(())
+    }
+
+    /// Whether its sessions are kept once they have ended.
+    pub(super) fn keeps(&self) -> bool {
+        self.home.as_ref().is_none_or(|home| !home.is_temporary)
     }
 
     /// Whether it can still be spoken to.

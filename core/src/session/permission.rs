@@ -237,7 +237,7 @@ impl Gate {
             );
             return Some(refused(line, why));
         }
-        let is_own = self.reach != Reach::Any && is_own_command(line, &around);
+        let is_own = self.reach != Reach::Any && is_own_command(line, &around, self.reach);
         if self.reach == Reach::Commands && !is_own {
             return Some(refused(line, without_shell(&around)));
         }
@@ -832,6 +832,16 @@ impl Checkpoint {
             if !live {
                 return Err("the command that started it is over".to_owned());
             }
+            // No answer opens what a rule closes.
+            let answers = self.gate.permissions.follow_answers();
+            let examined = self.gate.examine_command(argv, around(), cancel).await;
+            if let Some(examined) = examined
+                && examined.verdict() == PermissionVerdict::Deny
+            {
+                return self
+                    .settled(caller, argv, (examined, answers), around(), cancel)
+                    .await;
+            }
             return self
                 .ask_about(caller, command.as_ref(), (argv, stdin), around(), cancel)
                 .await;
@@ -855,10 +865,21 @@ impl Checkpoint {
             )));
         }
         if examined.verdict() == PermissionVerdict::Ask && caller.refused.load(Ordering::SeqCst) {
-            return Err(
-                "the user refused this job already, so it is not asked for again".to_owned(),
-            );
+            return Err(REFUSED_ALREADY.to_owned());
         }
+        self.settled(caller, argv, (examined, answers), around, cancel)
+            .await
+    }
+
+    /// What becomes of `argv` once it is `examined`.
+    async fn settled(
+        &self,
+        caller: &Caller,
+        argv: &[String],
+        (examined, answers): (Examined, watch::Receiver<()>),
+        around: Surroundings,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
         // The call is not using its time while the owner decides.
         let _pause = caller
             .call_id
@@ -946,6 +967,9 @@ impl Checkpoint {
         cancel: &CancellationToken,
     ) -> Result<(), String> {
         let redact = |text: &str| self.gate.desk.redaction.redact_text(text);
+        if caller.refused.load(Ordering::SeqCst) {
+            return Err(REFUSED_ALREADY.to_owned());
+        }
         let line = shown(argv);
         let words = argv.get(1..).unwrap_or_default();
         let preview = command.preview(words, stdin).await;
@@ -981,6 +1005,9 @@ impl Checkpoint {
             Settled::Runs(_) => Ok(()),
             Settled::Refused(refusal) => {
                 let told = not_run(&refusal.reason);
+                if caller.origin == Origin::Job && refusal.by_owner {
+                    caller.refused.store(true, Ordering::SeqCst);
+                }
                 self.gate.permissions.note_unanswered(refusal);
                 Err(told)
             }
@@ -988,6 +1015,9 @@ impl Checkpoint {
         }
     }
 }
+
+/// What a job reads that asks for something after a refusal.
+const REFUSED_ALREADY: &str = "the user refused this job already, so it is not asked for again";
 
 /// A line that is not run, because of `why`.
 fn refused(line: &str, why: String) -> Examined {
@@ -999,9 +1029,13 @@ fn refused(line: &str, why: String) -> Examined {
     refused
 }
 
-/// Whether `line` is one command of the session, written out, that starts no other.
-fn is_own_command(line: &str, around: &Surroundings) -> bool {
+/// Whether `line` is one command of the session, written out, that starts no other. Where there
+/// is a shell, that answers some names itself.
+fn is_own_command(line: &str, around: &Surroundings, reach: Reach) -> bool {
     literal(line).is_some_and(|read| {
+        if reach == Reach::CommandsAndShell && crate::plugins::is_shell_word(read.name()) {
+            return false;
+        }
         let command = around.hosted.get(read.name());
         command.is_some_and(|command| command.starts(&read.words[1..]).is_none())
     })

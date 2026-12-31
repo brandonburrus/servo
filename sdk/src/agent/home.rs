@@ -1,13 +1,22 @@
 //! Where the `servo` of an agent keeps its files.
 
+use std::fs::File;
 use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// How the folders begin that go with a program. Its process number follows.
+/// How the folders begin that go with a program.
 const PREFIX: &str = "servo-agent-";
+
+/// The file in such a folder that is locked while its program runs. A process number does not
+/// say that: programs in two containers can share a folder and not see each other.
+const LOCK: &str = "in-use";
+
+/// How old a folder is before it can count as left. The file is made right after it, and locked
+/// right after that.
+const JUST_MADE: Duration = Duration::from_secs(10);
 
 /// How often a folder is removed, while something still writes into it.
 const TRIES: u32 = 10;
@@ -16,7 +25,9 @@ const TRIES: u32 = 10;
 #[derive(Debug)]
 pub(super) struct Home {
     pub(super) path: PathBuf,
-    is_temporary: bool,
+    pub(super) is_temporary: bool,
+    /// Locked for as long as this is there, for one that is temporary.
+    _lock: Option<File>,
 }
 
 impl Home {
@@ -30,6 +41,7 @@ impl Home {
         Ok(Self {
             path,
             is_temporary: false,
+            _lock: None,
         })
     }
 
@@ -41,9 +53,12 @@ impl Home {
             let path = folder.join(name());
             match std::fs::DirBuilder::new().mode(0o700).create(&path) {
                 Ok(()) => {
+                    let lock = File::create(path.join(LOCK))?;
+                    lock.lock()?;
                     return Ok(Self {
                         path,
                         is_temporary: true,
+                        _lock: Some(lock),
                     });
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -88,20 +103,26 @@ fn remove_left(folder: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let pid = name.to_str().and_then(|name| name.strip_prefix(PREFIX));
-        let pid = pid.and_then(|rest| rest.split('-').next()?.parse().ok());
+        let is_one = name.to_str().is_some_and(|name| name.starts_with(PREFIX));
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if is_folder && pid.is_some_and(is_gone) {
+        if is_one && is_folder && is_left(&entry) {
             // Another person's cannot be removed, and is theirs to clean up.
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
 }
 
-/// Whether no process has the number `pid`.
-fn is_gone(pid: i32) -> bool {
-    let asked = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None);
-    pid > 0 && asked == Err(nix::errno::Errno::ESRCH)
+/// Whether the program that made the folder `entry` is gone.
+fn is_left(entry: &std::fs::DirEntry) -> bool {
+    let changed = entry.metadata().and_then(|about| about.modified());
+    let age = changed.ok().and_then(|changed| changed.elapsed().ok());
+    if age.is_none_or(|age| age < JUST_MADE) {
+        return false;
+    }
+    match File::open(entry.path().join(LOCK)) {
+        Ok(lock) => lock.try_lock().is_ok(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
 }
 
 #[cfg(test)]

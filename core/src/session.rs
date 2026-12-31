@@ -3704,7 +3704,7 @@ impl Session {
     fn interrupt_source(&self) -> &'static str {
         match self.cancel_source.get() {
             CancelCause::SessionEnd => "session_end",
-            CancelCause::Interrupt | CancelCause::OutOfTime => "turn",
+            CancelCause::Interrupt | CancelCause::RunInterrupted | CancelCause::OutOfTime => "turn",
         }
     }
 
@@ -4294,7 +4294,9 @@ impl Session {
         }
         match self.cancel_source.get() {
             CancelCause::SessionEnd => {}
-            CancelCause::Interrupt => self.withdraw(origin.queue_id(), Withdrawal::Interrupted),
+            CancelCause::Interrupt | CancelCause::RunInterrupted => {
+                self.withdraw(origin.queue_id(), Withdrawal::Interrupted);
+            }
             CancelCause::OutOfTime => self.withdraw(origin.queue_id(), Withdrawal::Refused),
         }
         self.turn_started(turn_id);

@@ -119,3 +119,38 @@ fn what_servo_needs_is_told_as_something_to_do() {
     };
     assert!(hint(&Need::Provider).contains("api_key"));
 }
+
+#[test]
+fn a_reply_that_fits_no_choice_is_in_the_persons_own_words() {
+    use crate::protocol::QuestionReply::{self, Answered, AnsweredChoices, Declined};
+    let offered = ["red".to_owned(), "blue".to_owned()];
+    let chosen = |choices: &[&str]| AnsweredChoices {
+        choices: choices.iter().map(|&it| it.to_owned()).collect(),
+        context: None,
+    };
+    let own = |text: &str| AnsweredChoices {
+        choices: Vec::new(),
+        context: Some(text.to_owned()),
+    };
+    let one = |reply: Reply| reply.wire(&offered, false);
+    let many = |reply: Reply| reply.wire(&offered, true);
+    let open = |reply: Reply| reply.wire(&[], false);
+    let cases: [(QuestionReply, QuestionReply); 10] = [
+        (one(Reply::text("red")), chosen(&["red"])),
+        (one(Reply::text("green")), own("green")),
+        (one(Reply::choices(["red", "red"])), chosen(&["red"])),
+        (one(Reply::choices(["red", "blue"])), own("red, blue")),
+        (one(Reply::choices(["green"])), own("green")),
+        (
+            many(Reply::choices(["red", "blue"])),
+            chosen(&["red", "blue"]),
+        ),
+        (many(Reply::choices([""; 0])), Declined),
+        (open(Reply::choices(["red"])), Answered("red".to_owned())),
+        (open(Reply::text(" ")), Declined),
+        (one(Reply::declined()), Declined),
+    ];
+    for (at, (got, wanted)) in cases.into_iter().enumerate() {
+        assert_eq!(got, wanted, "case {at}");
+    }
+}
