@@ -3,8 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use tokio_util::sync::CancellationToken;
+
+use crate::browsers::AWAY;
 
 /// How many can be at the door at once.
 const DOOR_MOST: usize = 20;
@@ -12,6 +15,9 @@ const DOOR_MOST: usize = 20;
 const KNOWN_MOST: usize = 20;
 /// How many pages can be open.
 const PAGES_MOST: usize = 32;
+/// A page that was not known to be there for this long was not, although its connection held: the
+/// computer slept. The connection of a page on the same computer goes on as if nothing was.
+const SLEPT: Duration = Duration::from_secs(AWAY);
 
 #[derive(Debug, Default)]
 struct All {
@@ -20,6 +26,9 @@ struct All {
     /// Those that are known, by the ID of their browser, and are not in.
     known: BTreeMap<u64, (String, CancellationToken)>,
     pages: BTreeMap<u64, (String, CancellationToken)>,
+    /// When each page that is asked for it was last known to be there, by the clock on the wall,
+    /// which goes on while the computer sleeps.
+    awake: BTreeMap<u64, SystemTime>,
 }
 
 #[derive(Debug, Default)]
@@ -80,13 +89,29 @@ impl Rooms {
         known.for_each(|(_, ends)| ends.cancel());
     }
 
-    /// The browsers that have a page open. One that was not let in yet has none.
+    /// End those that are known and not in, as what they were asked for has changed.
+    pub(crate) fn end_known(&self) {
+        let all = self.all();
+        all.known.values().for_each(|(_, ends)| ends.cancel());
+    }
+
+    /// The browsers that have a page open. One that was not let in yet has none, and a page that
+    /// was ended or that slept is gone, also before it noticed.
     pub(crate) fn there(&self) -> BTreeSet<String> {
-        self.all()
-            .pages
-            .values()
+        let all = self.all();
+        all.awake
+            .iter()
+            .filter(|(_, last)| !has_slept(**last))
+            .filter_map(|(number, _)| all.pages.get(number))
+            .filter(|(_, ends)| !ends.is_cancelled())
             .map(|(browser, _)| browser.clone())
             .collect()
+    }
+
+    /// Have the pages that are there be last seen at `then`.
+    #[cfg(test)]
+    pub(crate) fn pretend(&self, then: SystemTime) {
+        self.all().awake.values_mut().for_each(|it| *it = then);
     }
 
     fn all(&self) -> MutexGuard<'_, All> {
@@ -116,12 +141,37 @@ impl Room {
         let Some(known) = all.known.remove(&self.number) else {
             return false;
         };
-        if all.pages.len() >= PAGES_MOST {
+        if known.1.is_cancelled() || all.pages.len() >= PAGES_MOST {
             return false;
         }
         all.pages.insert(self.number, known);
         true
     }
+
+    /// Say that this page is there now. It answers whether it was all the time since it last did,
+    /// and once it was not it stays gone.
+    pub(crate) fn is_awake(&self) -> bool {
+        let mut all = self.rooms.all();
+        let now = SystemTime::now();
+        let last = all.awake.entry(self.number).or_insert(now);
+        if has_slept(*last) {
+            return false;
+        }
+        *last = now;
+        true
+    }
+
+    /// When it was last known to be there: now, or before the computer slept. It is nothing for a
+    /// connection that never said so.
+    pub(crate) fn last(&self) -> Option<SystemTime> {
+        self.rooms.all().awake.get(&self.number)?;
+        self.is_awake();
+        self.rooms.all().awake.get(&self.number).copied()
+    }
+}
+
+fn has_slept(last: SystemTime) -> bool {
+    last.elapsed().is_ok_and(|it| it >= SLEPT)
 }
 
 impl Drop for Room {
@@ -130,6 +180,7 @@ impl Drop for Room {
         all.door.remove(&self.number);
         all.known.remove(&self.number);
         all.pages.remove(&self.number);
+        all.awake.remove(&self.number);
     }
 }
 
@@ -139,7 +190,7 @@ mod tests {
 
     fn comes_in(room: &Room, browser: &str) -> bool {
         room.is_of(browser);
-        room.enter()
+        room.enter() && room.is_awake()
     }
 
     #[test]
@@ -150,6 +201,9 @@ mod tests {
         room.is_of("a");
         assert!(rooms.there().is_empty());
         assert!(room.enter());
+        assert!(rooms.there().is_empty(), "it says so itself");
+        assert_eq!(room.last(), None);
+        assert!(room.is_awake());
         assert_eq!(rooms.there(), BTreeSet::from(["a".to_owned()]));
 
         // Those that wait for a password take no page, and make room for each other.
@@ -177,13 +231,43 @@ mod tests {
     #[test]
     fn pages_have_an_end_and_leave_their_place() {
         let rooms = Arc::new(Rooms::default());
-        let pages: Vec<Room> = (0..PAGES_MOST).map(|_| rooms.wait()).collect();
-        assert!(pages.iter().all(|it| comes_in(it, "b")));
+        let pages: Vec<Room> = (0..PAGES_MOST)
+            .map(|_| {
+                let room = rooms.wait();
+                assert!(comes_in(&room, "b"));
+                room
+            })
+            .collect();
         let more = rooms.wait();
         assert!(!comes_in(&more, "b"));
         drop(pages);
         assert!(rooms.there().is_empty());
         assert!(comes_in(&rooms.wait(), "b"));
+    }
+
+    #[test]
+    fn a_page_was_there_until_the_computer_slept() {
+        let rooms = Arc::new(Rooms::default());
+        let (one, other) = (rooms.wait(), rooms.wait());
+        assert!(comes_in(&one, "a") && comes_in(&other, "b"));
+        assert!(one.last().expect("it is in").elapsed().expect("past") < SLEPT);
+        let before = SystemTime::now() - SLEPT * 2;
+        rooms.pretend(before);
+        // Nobody waits for the page to notice.
+        assert!(rooms.there().is_empty());
+        assert!(!one.is_awake() && !one.is_awake());
+        assert_eq!(one.last(), Some(before));
+    }
+
+    #[test]
+    fn what_was_asked_of_those_that_wait_can_end() {
+        let rooms = Arc::new(Rooms::default());
+        let (page, waits) = (rooms.wait(), rooms.wait());
+        assert!(comes_in(&page, "a"));
+        waits.is_of("a");
+        rooms.end_known();
+        assert!(waits.ends.is_cancelled() && !page.ends.is_cancelled());
+        assert!(!waits.enter(), "also when it was just let in");
     }
 
     #[test]

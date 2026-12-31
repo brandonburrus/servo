@@ -137,6 +137,8 @@ export class Conversation extends Store {
     return this.isChat ? null : this.shells;
   }
   agents: Servo.AgentInfo[] = [];
+  /** Whether the open session has said which agents it has, which it does a moment after it opened. */
+  hasListed = false;
   readonly jobs = new Jobs(this.inSession);
   /** The newest run of a workflow in it. */
   readonly flow = new FlowRun(this.inSession, (text) => this.desk.manage.tell(text));
@@ -593,6 +595,7 @@ export class Conversation extends Store {
   private async reallyOpen(answers?: Servo.Answers): Promise<string> {
     const wasNew = this.isNew;
     this.beganHere ||= wasNew;
+    this.hasListed = false;
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
@@ -941,6 +944,7 @@ export class Conversation extends Store {
     }
     if (state.agents) {
       this.agents = state.agents.list;
+      this.hasListed = true;
       for (const it of this.agents) this.within.get(it.id)?.isAs(it);
     }
     if (state.jobs) this.jobs.run(state.jobs);
