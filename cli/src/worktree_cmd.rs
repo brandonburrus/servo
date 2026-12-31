@@ -17,7 +17,7 @@ use servo_agent_plugin_worktree::{assess, counts_of, git, removed_message};
 use crate::args::{Fail, WorktreeArgs};
 use crate::bare_hooks::{BareHooks, Removal, Said};
 use crate::sandbox::SandboxPaths;
-use crate::table::{Gives, column};
+use crate::table::{Gives, column, printable_json};
 use crate::verbs::Verb;
 use crate::worktree::Worktrees;
 use crate::{app, manager, sessions, style, table};
@@ -165,7 +165,10 @@ fn ls(context: &Context, json: bool, out: &mut dyn Write) -> Result<u8, Fail> {
                 })
             })
             .collect();
-        format!("{}\n", sorted(serde_json::Value::Array(rows)))
+        format!(
+            "{}\n",
+            printable_json(sorted(serde_json::Value::Array(rows)).to_string())
+        )
     } else {
         let headers = vec![
             column("PATH", Gives::Start),
