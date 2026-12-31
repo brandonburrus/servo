@@ -547,6 +547,22 @@
     {
       "type": "object",
       "properties": {
+        "command": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.only_command"
+        }
+      },
+      "required": [
+        "type",
+        "command"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "content": {
           "type": "array",
           "items": {

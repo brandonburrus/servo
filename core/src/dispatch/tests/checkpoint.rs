@@ -71,6 +71,11 @@ struct World {
 
 impl World {
     fn new(config: &PermissionsConfig, asks: bool) -> Self {
+        Self::with_only(config, asks, None)
+    }
+
+    /// One whose model can run only the command `only`, when there is one.
+    fn with_only(config: &PermissionsConfig, asks: bool, only: Option<&str>) -> Self {
         let home = tempfile::tempdir().expect("temp dir");
         let log = QuestionLog::default();
         let emitter = Emitter::new(Arc::new(log.clone()));
@@ -100,7 +105,7 @@ impl World {
                     ids: Ids::new(),
                 },
                 agent: None,
-                only: None,
+                only: only.map(Into::into),
                 seat: None,
                 hooks: crate::HookChain::new(
                     &[],
@@ -270,6 +275,62 @@ async fn a_script_that_reaches_a_command_no_line_showed_waits_for_the_owner() {
     let spent = clock.clock().elapsed();
     tokio::time::sleep(Duration::from_millis(5)).await;
     assert!(clock.clock().elapsed() > spent, "and runs again after");
+}
+
+/// Neither the mode nor an entry answers for the owner, who sees what would run.
+#[tokio::test]
+async fn the_one_command_of_a_session_asks_before_each_call_that_acts() {
+    let allows = config(
+        PermissionMode::All,
+        &[("tool act", PermissionVerdict::Allow)],
+    );
+    let world = World::with_only(&allows, true, Some("tool"));
+    let scope = world.model_call(&["tool look", "tool act"]);
+    let held = token(scope.env());
+    let ran = world.invoke("tool look", &held).await;
+    assert_eq!(ran.as_deref(), Ok("ran look for call_1"));
+    assert_eq!(world.questions(), 0, "it only reads");
+
+    let answering = async {
+        let id = world.question().await;
+        let once = PermissionAnswer::Once;
+        world.owner.resolve_permission(&id, once).expect("pending");
+    };
+    let (ran, ()) = tokio::join!(world.invoke("tool act", &held), answering);
+    assert_eq!(ran.as_deref(), Ok("ran act for call_1"));
+    let asked = events(&world.log)
+        .into_iter()
+        .find_map(|event| match event {
+            EventPayload::PermissionRequested { items, .. } => Some(items),
+            _ => None,
+        });
+    let asked = format!("{asked:?}");
+    assert!(
+        asked.contains("Run it?") && asked.contains("tool act"),
+        "{asked}"
+    );
+
+    // What no line showed never runs, and neither does one whose call is over.
+    let ran = world.invoke("tool other", &held).await;
+    assert!(ran.expect_err("refused").contains("own command line"));
+    drop(scope);
+    assert!(world.invoke("tool act", &held).await.is_err());
+    assert_eq!(world.questions(), 1);
+}
+
+#[tokio::test]
+async fn the_one_command_of_a_session_does_nothing_without_an_answer() {
+    let allows = config(PermissionMode::All, &[]);
+    let world = World::with_only(&allows, false, Some("tool"));
+    let scope = world.model_call(&["tool act"]);
+    let ran = world.invoke("tool act", &token(scope.env())).await;
+    assert!(ran.is_err(), "{ran:?}");
+
+    let other = World::with_only(&allows, true, Some("mcp-jira"));
+    let scope = other.model_call(&["tool act"]);
+    let ran = other.invoke("tool act", &token(scope.env())).await;
+    assert!(ran.expect_err("refused").contains("cannot run `tool act`"));
+    assert_eq!(other.questions(), 0);
 }
 
 #[tokio::test]

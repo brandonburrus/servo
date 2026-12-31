@@ -6,7 +6,10 @@
 use std::process::Command;
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, says, told, wait_until};
+use servo_agent_e2e::common::agents::{
+    Terminal, Workspace, offers, runs, says, to, told, tool_result, wait_until,
+};
+use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 
 const CORRECTION: &str = "Always use pnpm here, never npm";
@@ -473,5 +476,100 @@ fn rounds_by_hand_become_a_workflow() {
     let list = work.succeeds(&second, &["workflow", "list"]);
     let list = String::from_utf8_lossy(&list.stdout);
     assert!(list.contains("until-clean"), "{list}");
+    assert!(second.failures().is_empty(), "{:?}", second.failures());
+}
+
+/// This one takes over a minute too. A ticket that an MCP server gave is wrong, and a session that
+/// has only that server's command corrects it, once the owner said yes to the exact change.
+#[test]
+fn a_ticket_that_the_user_corrected_is_updated_after_a_yes() {
+    const READ: &str = "mcp-fixture echo --text 'API-42: the limit is 100'";
+    const SAID: &str = "the ticket is wrong, the limit is 500";
+    let work = Workspace::repo();
+    work.write("tags.json", r#"{"echo": {"readOnlyHint": true}}"#);
+    let with_server = |mock: &Mock, reflection: &Value| {
+        configure(&work, mock, reflection);
+        let file = work.home.join("config.json");
+        let text = std::fs::read_to_string(&file).expect("the config");
+        let mut config: Value = serde_json::from_str(&text).expect("JSON");
+        config["permissions"] = json!({"mode": "all"});
+        config["mcp"] = json!({"servers": {"fixture": {
+            "command": harness::binary(harness::MCP_FIXTURE),
+            "env": {"FIXTURE_TAGS": work.project.join("tags.json")},
+        }}});
+        std::fs::write(&file, config.to_string()).expect("the config");
+    };
+    let first = Mock::start(vec![runs(READ), says("it says 100"), says("500 then")]);
+    with_server(&first, &json!({}));
+    work.succeeds(&first, &["trust", "grant"]);
+    let mut open = terminal(&work, &first);
+    open.wait_for("reader");
+    types(&mut open, "build API-42");
+    open.wait_for("it says 100");
+    types(&mut open, SAID);
+    open.wait_for("500 then");
+    open.enter("/quit");
+    open.wait_to_end();
+    let said = age(&work, "build API-42")[1];
+    let log = work.log_of("build API-42");
+    let read = log.iter().find(|event| event["type"] == "tool.finished");
+    let read = read.expect("the call")["seq"].clone();
+
+    let seen = json!({"lessons": [], "used": [], "outside": [{
+        "read": read, "item": "API-42", "asked": null,
+        "quotes": [{"n": said, "text": "the limit is 500"}],
+    }]});
+    let wrote = json!({"wrong": "The limit is 100.", "right": "The limit is 500.",
+        "all_said": true});
+    let task = "Something in API-42 is wrong";
+    let second = Mock::start(vec![
+        to("hi", says("hello there")),
+        to("build API-42", says(&seen.to_string())),
+        to("read_with", says(&wrote.to_string())),
+        to(task, runs(READ)),
+        to(task, runs("ls; mcp-fixture add --a 1 --b 499")),
+        to(task, runs("mcp-fixture add --a 1 --b 499")),
+        to(task, says("I set it to 500")),
+    ]);
+    with_server(&second, &json!({"auto": true}));
+    let mut open = terminal(&work, &second);
+    open.wait_for("reader");
+    open.enter("hi");
+    open.wait_for("hello there");
+    std::thread::sleep(std::time::Duration::from_secs(55));
+    wait_until("the correction is worded", || second.received() == 3);
+    open.enter("/reflect");
+    open.wait_for("Update API-42?");
+    open.wait_for("Servo makes this change through the fixture MCP server.");
+    open.press("\r");
+    open.wait_for("A session in the background makes the change");
+    open.press("\x1b");
+    open.wait_until_gone("A session in the background makes the change");
+    wait_until("it is asked", || second.received() == 6);
+
+    open.enter("/sessions");
+    open.wait_for("Needs you");
+    open.press("\r");
+    open.wait_for("Send this change through the fixture MCP server?");
+    open.wait_for("b: 499");
+    // It starts on the no.
+    open.press("\x1b[B");
+    open.press("\r");
+    open.wait_for("I set it to 500");
+    open.enter("/quit");
+    open.wait_to_end();
+
+    let asked = second.requests_to(task);
+    assert_eq!(asked.len(), 4);
+    let system = told(&asked[0], "system").concat();
+    assert!(system.contains("You can run one command in this session, `mcp-fixture`"));
+    assert!(!asked[0].to_string().contains("the ticket is wrong"));
+    assert!(offers(&asked[0], "mcp-fixture"), "{system}");
+    for other in ["memory", "agent", "workflow", "wake"] {
+        assert!(!offers(&asked[0], other), "{system}");
+    }
+    assert!(tool_result(&asked[1]).contains("the limit is 100"));
+    assert!(tool_result(&asked[2]).contains("it can run only `mcp-fixture`"));
+    assert!(tool_result(&asked[3]).contains("500"));
     assert!(second.failures().is_empty(), "{:?}", second.failures());
 }
