@@ -22,6 +22,7 @@ pub const OPEN_MOST: usize = 1024;
 
 /// Why nothing more can be read. Each one ends the connection.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum FrameError {
     Io(io::Error),
     /// A line is over this many bytes.

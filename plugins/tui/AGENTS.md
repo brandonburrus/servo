@@ -60,9 +60,9 @@ gotcha there unless it spans files.
 - **A file is completed by the session too** (`files.rs`). `Attended::follow_files`
   has one question out at most and polls it once before the frame, so a session in
   this process answers in the frame of the key. Never wait for it anywhere else.
-- **An `@name` of an agent is part of the message**, and the surface only marks it
-  (`mention::agents`). The names come with the list, or are asked for by themselves for a line
-  from the history (`App::wants_names`).
+- **An agent that a line names is told by the session's model**, and the line stays the model's. The
+  names come with the list of files, or are asked for by themselves for a line from the history
+  (`App::wants_names`).
 - **A line that names a skill is on screen before it is read** (`App::echoed`). Its
   files are put under it when the `user.message` comes, and a `skill_not_loaded`
   warning means it failed: `conversation.rs` finds the line for both.

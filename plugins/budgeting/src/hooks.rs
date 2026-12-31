@@ -122,10 +122,10 @@ fn uncounted(limits: &[SpendLimit]) -> Option<&'static str> {
         first.source
     };
     Some(match source {
-        LimitSource::Config => "budgeting.limits.tokens and budgeting.limits.cost",
         LimitSource::Given => "the limits the agent was started with",
         LimitSource::Run => "--max-tokens and --max-cost",
         LimitSource::Chosen => "the session's budget",
+        _ => "budgeting.limits.tokens and budgeting.limits.cost",
     })
 }
 
@@ -248,7 +248,7 @@ fn uncheckable_cost(
         LimitSource::Run => (UNPRICED_RUN_SUFFIX, RERUN_PRICED),
         LimitSource::Given => (UNPRICED_GIVEN_SUFFIX, PRICE_GIVEN),
         LimitSource::Chosen => (UNPRICED_CHOSEN_SUFFIX, PRICE_CHOSEN),
-        LimitSource::Config => (UNPRICED_COST_SUFFIX, PRICE),
+        _ => (UNPRICED_COST_SUFFIX, PRICE),
     };
     let reason = match ctx.info().model {
         Some(model) => format!(
@@ -293,7 +293,6 @@ const CHECK_LOG: &str = "check that the session log is readable, or remove the l
 /// How a person goes on after `reached`.
 fn hint(reached: &LimitReached) -> &'static str {
     match reached.source {
-        LimitSource::Config => RAISE,
         LimitSource::Given => RESTART,
         LimitSource::Chosen => RAISE_CHOSEN,
         LimitSource::Run => match reached.kind {
@@ -301,6 +300,7 @@ fn hint(reached: &LimitReached) -> &'static str {
             SpendKind::Tokens => RERUN_TOKENS,
             _ => RERUN_COST,
         },
+        _ => RAISE,
     }
 }
 
