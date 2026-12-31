@@ -833,7 +833,7 @@ impl WorktreeCommand {
         } = removing;
         let payload = HookPayload::worktree_remove(
             &entry.path,
-            &dir,
+            dir,
             self.root.as_deref(),
             entry.branch.as_deref(),
         );
