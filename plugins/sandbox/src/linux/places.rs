@@ -292,8 +292,8 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
     for name in names_in(&worktrees) {
         let entry = worktrees.join(name);
         view.set(&entry, Kind::Open);
-        for name in WORKTREE_STEERS {
-            view.set(&entry.join(name), Kind::Fixed);
+        for path in steers_worktree(&entry) {
+            view.set(&path, Kind::Fixed);
         }
     }
     // A submodule can have a path for a name, and submodules of its own.
@@ -308,6 +308,38 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
             }
         }
     }
+}
+
+/// What in the `entry` of a linked worktree decides what git does there.
+///
+/// Without `locked` while git makes the worktree. Git removes that one by itself then, and
+/// bubblewrap starts no command once a file that it is to mount is gone. Leaving it out opens
+/// nothing: a command can write that name anyway in an entry that has no such file.
+fn steers_worktree(entry: &Path) -> Vec<PathBuf> {
+    let is_made = !is_being_made(entry);
+    WORKTREE_STEERS
+        .iter()
+        .filter(|name| is_made || **name != "locked")
+        .map(|name| entry.join(name))
+        .collect()
+}
+
+/// Whether git still makes the worktree of `entry`. It writes `gitdir` right after `locked`.
+fn is_being_made(entry: &Path) -> bool {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    if entry.join("gitdir").symlink_metadata().is_err() {
+        return true;
+    }
+    // A command can have put anything there, and a pipe would never answer.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(entry.join("locked"));
+    let mut said = Vec::new();
+    file.is_ok_and(|file| file.take(64).read_to_end(&mut said).is_ok())
+        && said.trim_ascii() == b"initializing"
 }
 
 /// Call `with` for `path`, or for each file below it, until it says to stop. Links are not

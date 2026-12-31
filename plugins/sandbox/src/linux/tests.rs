@@ -550,6 +550,31 @@ async fn a_linked_worktree_commits_and_leaves_the_other_checkout_alone() {
     }
 }
 
+/// Bubblewrap starts nothing when a file goes away that it is to mount, and git makes and
+/// removes one with each worktree.
+#[tokio::test]
+async fn commands_run_while_git_makes_worktrees_beside_them() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let executor = home.executor();
+    let work = home.work();
+    let making = std::thread::spawn(move || {
+        for number in 0..40 {
+            let (branch, folder) = (format!("b{number}"), format!("../made-{number}"));
+            git(&work, &["worktree", "add", "-q", "-b", &branch, &folder]);
+        }
+    });
+    let mut ran = 0;
+    while !making.is_finished() || ran == 0 {
+        let (ok, output) = run(&executor, home.spec("true")).await;
+        assert!(ok, "after {ran}: {output}");
+        ran += 1;
+    }
+    making.join().expect("the worktrees are made");
+}
+
 #[tokio::test]
 async fn a_nested_repository_keeps_its_hooks_and_a_project_that_is_the_home_its_secrets() {
     if !can_run() {
