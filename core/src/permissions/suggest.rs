@@ -16,23 +16,28 @@ const PLAIN: [&str; 62] = [
 /// Package runners, where the word after `run` is what matters.
 const RUNNERS: [&str; 4] = ["bun", "npm", "pnpm", "yarn"];
 
-/// A glob for a command: its name and its subcommand, or its name alone. `None`
-/// when no glob names it. `name` is how the command is named in it.
+/// A glob for a command: its name and its subcommand, with the options between them, or its
+/// name alone. `None` when no glob names it. `name` is how the command is named in it.
 pub(super) fn suggested(name: &str, words: &[Option<String>]) -> Option<String> {
     let program = name.rsplit('/').next().unwrap_or(name);
     if program == "fetch" {
         return site(name, words);
     }
     let mut parts = vec![name];
-    if !PLAIN.contains(&program) {
-        let most = if RUNNERS.contains(&program) && word(words, 1) == Some("run") {
-            2
-        } else {
-            1
-        };
-        parts.extend((1..=most).map_while(|at| word(words, at).filter(|it| is_subcommand(it))));
+    if !PLAIN.contains(&program)
+        && let Some(mut last) = subcommand(words)
+    {
+        let runs = RUNNERS.contains(&program) && word(words, last) == Some("run");
+        if runs && word(words, last + 1).is_some_and(is_subcommand) {
+            last += 1;
+        }
+        for at in 1..=last {
+            parts.push(word(words, at)?);
+        }
     }
-    if parts[0].contains('*') || parts[0].contains(char::is_whitespace) {
+    let odd =
+        |part: &&str| part.is_empty() || part.contains('*') || part.contains(char::is_whitespace);
+    if parts.iter().any(odd) {
         return None;
     }
     let glob = parts.join(" ");
@@ -40,6 +45,26 @@ pub(super) fn suggested(name: &str, words: &[Option<String>]) -> Option<String> 
     CommandGlob::parse(&glob)
         .is_ok_and(|glob| glob.covers(words))
         .then_some(glob)
+}
+
+/// Where the subcommand is. The word after an option can be its value, so then it is the word
+/// after that, when that reads as one too: a glob that says too much only asks again.
+fn subcommand(words: &[Option<String>]) -> Option<usize> {
+    let reads = |at: usize| word(words, at).is_some_and(is_subcommand);
+    let is_option = |at: usize| word(words, at).is_some_and(|word| word.starts_with(['-', '+']));
+    let mut at = 1;
+    while is_option(at) {
+        let has_value = word(words, at).is_some_and(|it| it.starts_with('-') && !it.contains('='));
+        at += 1;
+        if has_value && !is_option(at) {
+            if is_option(at + 1) {
+                at += 1;
+                continue;
+            }
+            return [at + 1, at].into_iter().find(|&at| reads(at));
+        }
+    }
+    reads(at).then_some(at)
 }
 
 fn word(words: &[Option<String>], at: usize) -> Option<&str> {

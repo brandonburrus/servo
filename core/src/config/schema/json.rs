@@ -11,7 +11,8 @@ use serde_json::{Map, Value, json};
 use servo_agent_sdk::Plugin;
 use servo_agent_sdk::json::sorted;
 
-use super::super::SCHEMA_URL;
+use super::super::rows::{ENTRIES, LONGEST_RUN, SLOWEST};
+use super::super::{MIN_MAX_WIDTH, SCHEMA_URL};
 use super::{
     CORE_ROOTS, Default, Entry, Form, LEGACY_ROOTS, Node, PLUGIN, ROOTS, Scope, WRAPPER_ROOTS,
 };
@@ -166,7 +167,7 @@ fn form_schema(form: Form) -> Value {
         Form::Token(values) => json!({ "type": "string", "enum": values }),
         Form::SignedInteger => json!({ "type": "integer" }),
         Form::Width => json!({
-            "anyOf": [{ "type": "integer", "minimum": 60 }, { "type": "string", "enum": ["full"] }]
+            "anyOf": [{ "type": "integer", "minimum": MIN_MAX_WIDTH }, { "type": "string", "enum": ["full"] }]
         }),
         Form::Theme => json!({
             "anyOf": [
@@ -180,7 +181,7 @@ fn form_schema(form: Form) -> Value {
         }),
         Form::RowEntries => json!({
             "type": "array",
-            "maxItems": 8,
+            "maxItems": ENTRIES,
             "items": {
                 "anyOf": [
                     { "type": "string" },
@@ -189,9 +190,9 @@ fn form_schema(form: Form) -> Value {
                         "properties": {
                             "command": { "type": "string" },
                             "args": { "type": "array", "items": { "type": "string" } },
-                            "refresh_s": { "type": "integer", "minimum": 1, "maximum": 3600 },
-                            "every_s": { "type": "integer", "minimum": 1, "maximum": 3600 },
-                            "timeout_s": { "type": "integer", "minimum": 1, "maximum": 30 },
+                            "refresh_s": { "type": "integer", "minimum": 1, "maximum": SLOWEST },
+                            "every_s": { "type": "integer", "minimum": 1, "maximum": SLOWEST },
+                            "timeout_s": { "type": "integer", "minimum": 1, "maximum": LONGEST_RUN },
                         },
                         "required": ["command"],
                         "additionalProperties": false,

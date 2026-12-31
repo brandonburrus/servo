@@ -1488,7 +1488,9 @@ impl SessionDriver for Driven {
 
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
         reached_itself(&self.hosted.id())?;
-        self.permissions.forget(pattern)
+        let permissions = Arc::clone(&self.permissions);
+        let pattern = pattern.map(str::to_owned);
+        off_the_runtime(move || permissions.forget(pattern.as_deref())).await
     }
 
     async fn resolve_grant(&self, grant_id: &GrantId, decision: GrantDecision) -> Result<()> {

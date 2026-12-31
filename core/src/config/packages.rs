@@ -46,15 +46,35 @@ pub fn load_packages_config(sources: &Sources) -> Result<PackagesConfig, ConfigE
     extract_packages(&json!({ PACKAGES: merged }), &Origins::new())
 }
 
-/// The block at the root of `file` over the one under `experimental`.
+/// The block at the root of `file` over what this build takes of the one under `experimental`,
+/// as every other read of the config has it.
 fn settings_of(file: &Value) -> Value {
     let block = |file: &Value| match file.get(PACKAGES) {
         Some(Value::Object(block)) => Value::Object(block.clone()),
         _ => Value::Object(Map::new()),
     };
-    let mut merged = file.get(ROOT).map_or_else(|| json!({}), block);
+    let mut merged = file
+        .get(ROOT)
+        .map_or_else(|| json!({}), |file| taken(block(file)));
     files::merge(&mut merged, block(file));
     merged
+}
+
+/// `block` without the settings that this build cannot read.
+fn taken(mut block: Value) -> Value {
+    while let Err((key, _)) = PackagesConfig::read(&block) {
+        let (last, folders) = key.split_last().expect("a setting has a name");
+        let folder = folders
+            .iter()
+            .try_fold(&mut block, |folder, name| folder.get_mut(name));
+        let removed = folder
+            .and_then(Value::as_object_mut)
+            .and_then(|folder| folder.remove(last));
+        if removed.is_none() {
+            return json!({});
+        }
+    }
+    block
 }
 
 /// Turn the package `name` off or on in the user config.
@@ -82,11 +102,18 @@ pub fn change_package(
     below: &[&str],
     value: Option<&Value>,
 ) -> Result<ConfigEdit, ConfigError> {
-    let key = key(&[&["overrides", name], below].concat());
+    let path = [&["overrides", name], below].concat();
+    let key = key(&path);
     match value {
-        Some(value) => set_user_key_if(sources, &key, value, |config| {
-            extract_packages(&json!({ PACKAGES: settings_of(config) }), &Origins::new()).map(drop)
-        }),
+        Some(value) => {
+            // By itself, because a wrong one in the file is only passed over.
+            let path = [&[PACKAGES], &path[..]].concat();
+            let path: Vec<String> = path.into_iter().map(str::to_owned).collect();
+            let mut setting = json!({});
+            insert_at(&mut setting, &path, value.clone());
+            extract_packages(&setting, &Origins::new())?;
+            set_user_key_if(sources, &key, value, |_| Ok(()))
+        }
         None => unset_user_key_if(sources, &key, |_| Ok(())),
     }
 }
@@ -174,6 +201,27 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_of_a_later_build_is_left_out_and_the_rest_applies() {
+        let dir = tempfile::tempdir().unwrap();
+        let sources = sources(&dir);
+        let file = dir.path().join("config.json");
+        let packages = json!({
+            "auto_update": "weekly",
+            "min_age_days": 3,
+            "overrides": { "a": { "disabled": true, "env": { "PLUGIN_ROOT": "x", "TOKEN": "y" } } },
+        });
+        let text = json!({ "experimental": { "packages": packages } }).to_string();
+        fs::write(&file, text).unwrap();
+        let config = load_packages_config(&sources).unwrap();
+        assert!(!config.auto_update && config.is_disabled("a"));
+        assert_eq!(config.min_age_days, 3);
+        assert_eq!(config.overrides["a"].env.len(), 1);
+
+        let wrong = json!("weekly");
+        change_package(&sources, "a", &["auto_update"], Some(&wrong)).unwrap_err();
+    }
+
+    #[test]
     fn the_root_wins_and_a_flag_wins_over_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut sources = sources(&dir);
@@ -192,8 +240,7 @@ mod tests {
     fn a_wrong_setting_names_its_key() {
         let dir = tempfile::tempdir().unwrap();
         let sources = sources(&dir);
-        let file =
-            json!({ "experimental": { "packages": { "overrides": { "a": { "env": 1 } } } } });
+        let file = json!({ "packages": { "overrides": { "a": { "env": 1 } } } });
         fs::write(sources.user_config.as_ref().unwrap(), file.to_string()).unwrap();
         let error = load_packages_config(&sources).unwrap_err();
         assert!(

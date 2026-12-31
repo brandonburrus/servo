@@ -114,7 +114,7 @@ pub(super) fn edits(
             }
         }
     }
-    // A folder that has moved can carry a link to where a later command writes.
+    // What has moved can be a link, or carry one, to where a later command reads or writes.
     (edits > 0 && !(paths.moves_folder && edits > 1)).then_some(paths.named)
 }
 
@@ -131,7 +131,8 @@ struct Paths<'a> {
     around: &'a Surroundings,
     links: &'a Links,
     named: Vec<PathBuf>,
-    /// A whole folder is copied or moved.
+    /// A whole folder is copied or moved, or a link, which leads elsewhere from its new
+    /// place.
     moves_folder: bool,
 }
 
@@ -175,7 +176,7 @@ impl Paths<'_> {
                 let source = place.join(word.known()?);
                 self.path(&source)?;
                 let folder = source.is_dir();
-                self.moves_folder |= folder;
+                self.moves_folder |= folder || source.is_symlink();
                 // `a/.` and `..` land under names that are not in the line.
                 let lands = if into {
                     let written = word.known()?.trim_end_matches('/');

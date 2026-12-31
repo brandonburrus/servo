@@ -1,34 +1,33 @@
 //! How the surface looks, as config sets it.
 
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use servo_agent_sdk::{Logo, Presentation, PromptLights, Rows, ThinkingVerbosity};
+use servo_agent_sdk::{Presentation, PromptLights};
 
 use crate::app::App;
 
-/// The settings of a [`Presentation`] that only drawing reads.
+/// The settings that drawing reads, as they were read last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Look {
     /// Which reading of `rows` this is, so that the programs they name start afresh with
     /// each.
     pub(crate) read: u64,
-    /// The title line and the status line.
-    pub(crate) rows: Rows,
-    /// The most columns of the conversation, or none for all there are.
-    pub(crate) max_width: Option<u16>,
-    pub(crate) thinking: ThinkingVerbosity,
-    pub(crate) tips: bool,
-    /// Whether new text fades in, and what is only news fades out.
-    pub(crate) motion: bool,
-    /// Whether the terminal's tab says how the session stands.
-    pub(crate) tab: bool,
-    /// Whether misspelled words of a message are marked.
-    pub(crate) spelling: bool,
-    /// The lights around the prompt.
-    pub(crate) lights: PromptLights,
-    pub(crate) logo: Logo,
-    /// The most options a completion list shows at once. With none there is no list.
-    pub(crate) max_completions: usize,
+    shown: Presentation,
+}
+
+impl Deref for Look {
+    type Target = Presentation;
+
+    fn deref(&self) -> &Presentation {
+        &self.shown
+    }
+}
+
+impl DerefMut for Look {
+    fn deref_mut(&mut self) -> &mut Presentation {
+        &mut self.shown
+    }
 }
 
 impl Default for Look {
@@ -48,16 +47,7 @@ impl Look {
         static READ: AtomicU64 = AtomicU64::new(0);
         Self {
             read: READ.fetch_add(1, Ordering::Relaxed),
-            rows: presentation.rows.clone(),
-            max_width: presentation.max_width,
-            thinking: presentation.thinking,
-            tips: presentation.tips,
-            motion: presentation.motion,
-            tab: presentation.tab_status,
-            spelling: presentation.spelling,
-            lights: presentation.prompt_lights,
-            logo: presentation.logo,
-            max_completions: presentation.max_completions.into(),
+            shown: presentation.clone(),
         }
     }
 }
