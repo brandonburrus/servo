@@ -48,14 +48,11 @@ model, change `critic_model` in your own config, or remove it to be asked again:
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "agents": { "critic_model": "openai/gpt-6.2-sol" }
-  }
+  "agents": { "critic_model": "openai/gpt-6.2-sol" }
 }
 ```
 
-The setting is [experimental](/reference/configuration/config-json/#experimental), so it
-works only there. A project cannot set it.
+A project cannot set it.
 
 ## What the critic gets
 
