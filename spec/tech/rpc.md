@@ -56,7 +56,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"servo-mac","version":"0.15.0"}}}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":6}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"0.15.0","home":"/Users/me/.servo","user_home":"/Users/me","session_protocol":7}}
 ```
 
 - **The number changes only when it must**, by the rule of [versions and

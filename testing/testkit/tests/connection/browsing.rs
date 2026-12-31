@@ -14,7 +14,7 @@ struct App(BufReader<DuplexStream>);
 impl App {
     async fn connect(host: &Host) -> Self {
         let mut app = Self(BufReader::new(host.accept().0));
-        let hello = json!({"protocol": 6, "client": "surface", "version": "1.2.3"});
+        let hello = json!({"protocol": 7, "client": "surface", "version": "1.2.3"});
         app.call(1, "hello", hello).await;
         app.until(|line| line["id"] == 1 && line.get("result").is_some())
             .await;

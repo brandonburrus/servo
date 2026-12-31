@@ -188,6 +188,13 @@
           "format": "uint64",
           "minimum": 0
         },
+        "executor": {
+          "description": "The executor commands run under from here on. Absent in a log written before it\nwas kept.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "description": "Present only when this run's model differs from the one the log\nrecorded, which is what `-m` on a resume does.",
           "type": [
@@ -461,6 +468,62 @@
       "required": [
         "type",
         "title"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "from": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "problem": {
+          "description": "Why there was no answer, when there was none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "question": {
+          "type": "string"
+        },
+        "title": {
+          "description": "What that session was called then.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "session.asked"
+        }
+      },
+      "required": [
+        "type",
+        "from",
+        "question",
+        "duration_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "to": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "type": {
+          "type": "string",
+          "const": "session.questioned"
+        }
+      },
+      "required": [
+        "type",
+        "to"
       ]
     },
     {

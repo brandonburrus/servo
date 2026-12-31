@@ -105,6 +105,8 @@ pub(crate) enum NoteKind {
     Wake,
     /// What became of the session's goal.
     Goal(GoalNote),
+    /// Another session of the user's asked this one something.
+    Asked { answered: bool, duration_ms: u64 },
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.

@@ -18,6 +18,7 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::aside::AsideSeed;
 use crate::backup::{NO_PRICE, no_backup_worked, too_small};
 use crate::config::ReasoningProfile;
 use crate::metering::{Answered, Meter, Sending, Try, side_id};
@@ -32,6 +33,8 @@ use crate::session::{CONTENT_FILTER_FINISH, ModelChoice, Providers};
 pub(crate) struct Summarizer {
     pub(crate) providers: Arc<dyn Providers>,
     pub(crate) retry: RetryPolicy,
+    /// What a copy of the session is made of.
+    pub(crate) aside: AsideSeed,
 }
 
 /// What came back: the text, and why it ended when the endpoint said.

@@ -1045,6 +1045,7 @@ fn session_resumed(model: Option<&str>) -> CommittedPayload {
         model: model.map(ToOwned::to_owned),
         provider: None,
         reasoning_effort: None,
+        executor: None,
     }
 }
 

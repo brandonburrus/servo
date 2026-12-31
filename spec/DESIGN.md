@@ -25,6 +25,8 @@ colors:
   warn-amber-paper: "#7d5c0a"
   workflow: "#5d5bff"
   workflow-paper: "#1f1aa8"
+  session: "#f08bb8"
+  session-paper: "#a8326f"
   github-open: "#3fb950"
   github-open-paper: "#1a7f37"
   github-merged: "#a371f7"
@@ -251,6 +253,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `ClaudeCode` | `#d97757` | `#b04a28` | the same of `@claude-code`, in Claude's orange |
 | `Codex` | `#7a9dff` | `#3941ff` | the same of `@codex`, in the blue of its icon |
 | `Workflow` | `#5d5bff` | `#1f1aa8` | everything that is a workflow: the `❯` of a line about it, its name in the conversation, over the prompt, and on a page, and a typed `/<name>` with the names of its inputs |
+| `Session` | `#f08bb8` | `#a8326f` | another session of the user's: the `&` in front of its name |
 | `GithubOpen` | `#3fb950` | `#1a7f37` | the number of an issue or a pull request that is open on GitHub: in the prompt, on its completion row, in the turn it became, and in the row under it |
 | `GithubMerged` | `#a371f7` | `#8250df` | the same of a pull request that is merged, and of an issue that is closed because it is done |
 | `GithubClosed` | `#f85149` | `#cf222e` | the same of a pull request that was closed and not merged |
@@ -263,7 +266,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 **Contrast.** Against the page, `dark` (`#17151c`) / `light` (`#fdf6e3`): prose
 14.77 / 15.39, dim 6.27 / 6.20, faint 3.93 / 4.97, accent 8.19 / 5.13, user 9.13 /
 5.78, queued 7.76 / 5.46, steer 7.32 / 6.38, alert 5.61 / 6.06, warn 9.04 / 5.71,
-heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, Claude Code 5.80 / 5.05, Codex 6.98 / 5.77, workflow 3.80 / 10.99, paste 9.66 / 5.20,
+heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, Claude Code 5.80 / 5.05, Codex 6.98 / 5.77, workflow 3.80 / 10.99, session 7.83 / 5.81, paste 9.66 / 5.20,
 shell 8.72 / 5.80, GitHub's open 7.12 / 4.71, merged 5.40 / 4.68, and closed 5.40 / 4.96. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.51 / 4.75 on the band). Prose on the band is 13.19 / 14.72 and on the
 selected row 11.43 / 13.25, and dim is 5.60 / 5.93 on the band and 4.86 / 5.34 on
@@ -276,7 +279,7 @@ second surface competing with the words on it.
 
 ### Themes
 
-A theme is a complete table: twenty role tones, fourteen code-group tones (see
+A theme is a complete table: 23 role tones, fourteen code-group tones (see
 [Markdown](#markdown)), and a page that may be absent. Five are built in, and their
 names are reserved, as is `auto`.
 
@@ -303,7 +306,7 @@ the page, the band and the selected row (the lowest is 7.30 in `dark` and 7.06 i
 4.5:1 against all three (4.73 and 4.74), and every code group holds 7:1 against the
 page (7.30 and 7.32). Prose is 21.00 against the page. The fills sit a step off it:
 the band `#151515` and the selected row `#2a2a2a` on black, `#f0f0f0` and
-`#d9d9d9` on white. A workflow is `#b3b3ff` / `#15108a`. GitHub's hues are moved as the others are: open `#2bd853` / `#024c1a`, merged `#d3abff` / `#512598`, closed `#ffa19f` / `#86061d`.
+`#d9d9d9` on white. A workflow is `#b3b3ff` / `#15108a`, and a session `#ffadd2` / `#7a1048`. GitHub's hues are moved as the others are: open `#2bd853` / `#024c1a`, merged `#d3abff` / `#512598`, closed `#ffa19f` / `#86061d`.
 
 **Code tones.** `light` clears 4.58:1 against its page
 for every code group. `dark` keeps the editor scheme's hues exactly and is not held
@@ -336,7 +339,7 @@ and the `✓` of a command that exited 0. Blue is the send
 control, odd headings and mentions. Cyan is the model's `$`, the spinner, inline code, a typed
 slash command and the `/` shortcut, never a command's outcome. Orange is a queued
 send and shell mode. Purple is an agent, blue
-indigo a workflow, and a gray lavender a held paste. The number of an issue or a pull request has GitHub's own green, purple, and red, which nothing else takes.
+indigo a workflow, pink another session, and a gray lavender a held paste. The number of an issue or a pull request has GitHub's own green, purple, and red, which nothing else takes.
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
 selected completion row. Only `/diff` has another, the tint of a changed line and of the words in it that differ, which
@@ -507,6 +510,7 @@ is a glyph.
 | `🝔` | reserved for future agent/subagent messages, in a purple tone; not emitted yet |
 | `↵` | an activation note: the harness woke itself from a background event |
 | `❯` | in the workflow indigo: a line about a workflow, such as its start, a step that failed, or its end |
+| `&` | in the pink of sessions: what another session of the user's asked this one, with `✓` and the time that the answer took at the right, or `✗` when there was none. The words are `DIM` |
 | `│` then `└→` | in `DIM`: rows that belong to a line about a workflow, joined to its `❯`. Their words, and those beside `❯`, stand one column further right than in other blocks |
 | `#` | in `DIM`, or `FAINT` on a page: before the number of a workflow step, with a space ahead of it (`Judge #2`) |
 | `?` | the surface waiting on an answer |

@@ -3,7 +3,7 @@
 use servo_agent_sdk::{
     AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, HookPoint,
     InspectedStep, ModelNames, PermissionDecision, PromptPart, ReqId, ReviewResult, StepKind,
-    Withdrawal, display_safe, format_usd,
+    Withdrawal, asked_line, display_safe, format_usd,
 };
 use servo_agent_sdk::{ErrorKind, Role, protocol::ExecOutcome};
 
@@ -303,6 +303,12 @@ pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
             Told::new("The system prompt was written again, with its changes in it")
         }
         EventPayload::SessionMoved { to, .. } => Told::new(format!("Moved to {to}")),
+        EventPayload::SessionAsked {
+            title, question, ..
+        } => Told::new(names.text(&asked_line(title.as_deref(), question))),
+        EventPayload::SessionQuestioned { to } => {
+            Told::new(format!("Session {to} was asked something"))
+        }
         EventPayload::ForkTaken { to, files, .. } => Told::new(match files.len() {
             1 => format!("1 file was taken into {to}"),
             count => format!("{count} files were taken into {to}"),

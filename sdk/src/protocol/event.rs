@@ -1481,6 +1481,8 @@ macro_rules! event_payload {
                 | Self::RunEnded { .. }
                 | Self::PluginEvent { .. }
                 | Self::SessionMoved { .. }
+                | Self::SessionAsked { .. }
+                | Self::SessionQuestioned { .. }
                 | Self::Notice { .. }
                 | Self::PermissionReviewed { .. }
                 | Self::Transient(_)
@@ -1751,6 +1753,10 @@ event_payload! {
         /// effort in place.
         @serde(default, skip_serializing_if = "Option::is_none")
         reasoning_effort: Option<ReasoningEffort>,
+        /// The executor commands run under from here on. Absent in a log written before it
+        /// was kept.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        executor: Option<String>,
     },
     /// The model this session asks changed mid-run.
     ///
@@ -1842,6 +1848,24 @@ event_payload! {
         /// The name came from the summarizer model, not from a person.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         generated: bool,
+    },
+    /// The model of another session of the owner's asked something, and a copy of this one
+    /// answered. This session's model reads neither.
+    SessionAsked("session.asked") {
+        from: SessionId,
+        /// What that session was called then.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        title: Option<String>,
+        question: String,
+        duration_ms: u64,
+        /// Why there was no answer, when there was none.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        problem: Option<String>,
+    },
+    /// This session's model asked the session `to`. How often it did without a word from the
+    /// owner is counted by these.
+    SessionQuestioned("session.questioned") {
+        to: SessionId,
     },
     /// The owner gave a stored, closed session another folder. Its folder is the
     /// `to` of the last one, else that of `session.created`, which is never

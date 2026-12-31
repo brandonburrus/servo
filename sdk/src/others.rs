@@ -1,0 +1,130 @@
+//! The other sessions of the owner's, as one of them reaches them.
+//!
+//! The contract is `spec/tech/session-messages.md`.
+
+use async_trait::async_trait;
+
+use crate::error::Result;
+use crate::protocol::SessionId;
+
+/// The sessions that a session can ask. See
+/// [`SessionOps::other_sessions`](crate::SessionOps::other_sessions).
+#[async_trait]
+pub trait OtherSessions: Send + Sync {
+    /// Those of this project, or with `all` of every project, newest activity first.
+    async fn list(&self, all: bool) -> Result<OthersListed>;
+
+    /// What the session that `id` starts knows about `question`. It is not interrupted, since a
+    /// copy of it answers. One of another project is refused without `all`.
+    async fn ask(&self, id: &str, question: &str, all: bool) -> Result<String>;
+}
+
+/// What [`OtherSessions::list`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OthersListed {
+    pub sessions: Vec<OtherSession>,
+    /// How many older ones were left out.
+    pub older: usize,
+}
+
+impl OthersListed {
+    #[must_use]
+    pub fn new(sessions: Vec<OtherSession>, older: usize) -> Self {
+        Self { sessions, older }
+    }
+}
+
+/// The longest question that [`asked_line`] has whole, in characters.
+const QUESTION_SHOWN: usize = 300;
+
+/// The line that tells the owner that the session called `title` asked this one something.
+#[must_use]
+pub fn asked_line(title: Option<&str>, question: &str) -> String {
+    let words: Vec<&str> = question.split_whitespace().collect();
+    let mut question = words.join(" ");
+    if let Some((end, _)) = question.char_indices().nth(QUESTION_SHOWN) {
+        question.truncate(end);
+        question.push('…');
+    }
+    format!("{} asked: {question}", title.unwrap_or("Another session"))
+}
+
+/// One of the owner's sessions, as another one sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OtherSession {
+    pub id: SessionId,
+    /// The shortest start of the ID that no other session has, of at least 6 characters.
+    pub short: String,
+    pub title: Option<String>,
+    /// The folder it works in.
+    pub cwd: String,
+    /// The branch checked out there now.
+    pub branch: Option<String>,
+    pub state: OtherState,
+    /// How many tokens its conversation has, when that is known.
+    pub tokens: Option<u64>,
+}
+
+impl OtherSession {
+    #[must_use]
+    pub fn new(
+        id: SessionId,
+        short: impl Into<String>,
+        cwd: impl Into<String>,
+        state: OtherState,
+    ) -> Self {
+        Self {
+            id,
+            short: short.into(),
+            title: None,
+            cwd: cwd.into(),
+            branch: None,
+            state,
+            tokens: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_title(mut self, title: Option<String>) -> Self {
+        self.title = title;
+        self
+    }
+
+    #[must_use]
+    pub fn with_branch(mut self, branch: Option<String>) -> Self {
+        self.branch = branch;
+        self
+    }
+
+    #[must_use]
+    pub fn with_tokens(mut self, tokens: Option<u64>) -> Self {
+        self.tokens = tokens;
+        self
+    }
+}
+
+/// What one of the owner's sessions is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OtherState {
+    Working,
+    /// Something in it waits for the owner's answer.
+    NeedsUser,
+    Idle,
+    /// No process has it open.
+    Saved,
+}
+
+impl OtherState {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::NeedsUser => "needs the user",
+            Self::Idle => "idle",
+            Self::Saved => "saved",
+        }
+    }
+}

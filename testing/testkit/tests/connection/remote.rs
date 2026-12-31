@@ -159,7 +159,7 @@ async fn a_host_of_another_protocol_is_not_joined() {
         let welcome = serde_json::json!({
             "jsonrpc": "2.0", "id": hello["id"],
             "result": {
-                "protocol": 7, "version": "9.9.9", "session_id": "old",
+                "protocol": 8, "version": "9.9.9", "session_id": "old",
                 "running": {"turn": false, "queued": 0, "jobs": 0},
             },
         });
@@ -1254,7 +1254,7 @@ impl Mute {
                 let method = call["method"].as_str().unwrap().to_owned();
                 let answer = match method.as_str() {
                     "hello" => serde_json::json!({
-                        "protocol": 6, "version": "1.2.3", "session_id": "sess_mute",
+                        "protocol": 7, "version": "1.2.3", "session_id": "sess_mute",
                         "running": {"turn": false, "queued": 0, "jobs": 0},
                     }),
                     "open" => serde_json::to_value(&moment).unwrap(),

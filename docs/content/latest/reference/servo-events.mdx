@@ -107,6 +107,7 @@ A stored session was opened again.
 | `system_prompt_sha256`, `system_prompt_blob` | The system prompt of this run. |
 | `model?`, `provider?` | Present only when this run's differ from the log's. |
 | `reasoning_effort?` | Present only when `--effort` or `--thinking` replaced the recorded override, or set a level the log did not yet remember for the model in use. |
+| `executor?` | What this run's commands run in. `none` is no sandbox. |
 
 A stored override that the model does not support is cleared by a `reasoning.changed`
 that follows, with no effort in it.
@@ -152,6 +153,27 @@ and the one it left without a `hash`.
 | `generated?` | `true` for a title the summarizer wrote. |
 
 The latest name a person gave is the session's title, else the latest generated one.
+
+#### `session.asked`
+
+Another session asked this one something, and a copy of this one answered. Its model reads
+neither. The cost is in the log of the session that asked.
+
+| Field | Meaning |
+|---|---|
+| `from` | The session that asked. |
+| `title?` | What that session was called then. |
+| `question` | What it asked. |
+| `duration_ms` | How long the answer took. |
+| `problem?` | Why there was no answer. |
+
+#### `session.questioned`
+
+This session asked another one something.
+
+| Field | Meaning |
+|---|---|
+| `to` | The session that it asked. |
 
 #### `session.moved`
 
@@ -506,7 +528,7 @@ turn, and nothing of it is in the transcript.
 | Field | Meaning |
 |---|---|
 | `req_id` | The request. |
-| `purpose` | `compaction` for a compaction summary, `review` for a [permission review](#permissionreviewed), `title` for the session's title, `btw` for a [side question](/reference/slash-commands/btw/), or `handoff` for the message of a [handoff](/reference/slash-commands/handoff/). |
+| `purpose` | `compaction` for a compaction summary, `review` for a [permission review](#permissionreviewed), `title` for the session's title, `btw` for a [side question](/reference/slash-commands/btw/), `handoff` for the message of a [handoff](/reference/slash-commands/handoff/), or `ask` for a [question to another session](/docs/use/sessions/#let-one-session-ask-another). |
 | `provider`, `model` | What it asked. |
 | `finish_reason`, `usage`, `latency_ms` | As in `model.response`. |
 | `cache_ttl?` | As in `model.request`. |

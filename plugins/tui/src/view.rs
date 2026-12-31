@@ -1614,6 +1614,9 @@ const ACTIVATED: char = '↵';
 /// stands.
 const GOAL: char = '◎';
 
+/// The mark of another session of the user's: `&` (AMPERSAND, U+0026), in its own pink.
+const SESSION: char = '&';
+
 /// The mark the surface takes when it is waiting on the person: `?` (QUESTION
 /// MARK, U+003F), ASCII and one cell.
 const ASKED: char = '?';
@@ -3983,6 +3986,8 @@ struct Ink {
     /// Claude Code and Codex.
     programs: [Style; 2],
     workflow: Style,
+    /// Another session.
+    session: Style,
     /// What GitHub draws as open, as merged, and as closed.
     github: [Style; 3],
     alert: Style,
@@ -4014,6 +4019,7 @@ impl Ink {
             agent: palette.style(Role::Agent),
             programs: [Role::ClaudeCode, Role::Codex].map(|role| palette.style(role)),
             workflow: palette.style(Role::Workflow),
+            session: palette.style(Role::Session),
             github: [Role::GithubOpen, Role::GithubMerged, Role::GithubClosed]
                 .map(|role| palette.style(role)),
             alert: palette.style(Role::Alert),
@@ -7398,9 +7404,44 @@ pub(crate) fn plain_feedback(text: &str) -> String {
 
 /// A marked note: the machine's own working, a question, a compaction outcome,
 /// or a harness wake.
+/// What another session asked, with how that went at the right edge, as a command has it.
+fn asked_lines(
+    out: &mut Vec<Line<'static>>,
+    (answered, duration_ms): (bool, u64),
+    text: &str,
+    width: usize,
+    ink: Ink,
+) {
+    let mark = if answered { "✓" } else { "✗" };
+    let went = format!("{mark} {}", elapsed(duration_ms));
+    let edge = Span::raw(went.as_str()).width() + 2;
+    let body = width.saturating_sub(MARK + edge).max(1);
+    for (at, row) in prompt_lines(text, body).into_iter().enumerate() {
+        if at > 0 {
+            let indent = Span::raw(" ".repeat(MARK));
+            out.push(Line::from(vec![indent, Span::styled(row, ink.dim)]));
+            continue;
+        }
+        let gap =
+            (width.saturating_sub(MARK)).saturating_sub(Span::raw(row.as_str()).width() + edge - 2);
+        let mut spans = lead(SESSION, ink.session);
+        spans.push(Span::styled(row, ink.dim));
+        spans.push(Span::raw(" ".repeat(gap)));
+        spans.push(Span::styled(went.clone(), ink.dim));
+        out.push(Line::from(spans));
+    }
+}
+
 fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: usize, ink: Ink) {
     if let NoteKind::Goal(note) = kind {
         return goal_lines(out, note, text, width, ink);
+    }
+    if let NoteKind::Asked {
+        answered,
+        duration_ms,
+    } = kind
+    {
+        return asked_lines(out, (answered, duration_ms), text, width, ink);
     }
     let text = plain_feedback(text);
     let body = width.saturating_sub(MARK).max(1);
@@ -7409,7 +7450,7 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
     let once = match kind {
         NoteKind::Compaction => Some(COMPACTED),
         NoteKind::Feedback => Some(HINT),
-        NoteKind::Question | NoteKind::Wake | NoteKind::Goal(_) => None,
+        NoteKind::Question | NoteKind::Wake | NoteKind::Goal(_) | NoteKind::Asked { .. } => None,
     };
     if let Some(mark) = once {
         let marks = web_marks(&text, ink);
@@ -7435,7 +7476,7 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
             ink.accent,
             ink.dim.add_modifier(Modifier::ITALIC),
         ),
-        NoteKind::Feedback | NoteKind::Compaction | NoteKind::Goal(_) => {
+        NoteKind::Feedback | NoteKind::Compaction | NoteKind::Goal(_) | NoteKind::Asked { .. } => {
             unreachable!("handled above")
         }
     };
