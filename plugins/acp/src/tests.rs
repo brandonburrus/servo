@@ -1134,6 +1134,9 @@ async fn a_question_for_later_is_asked_when_the_turn_is_over() {
             _ => json!({"action": "decline"}),
         };
         talk.editor.reply(&form, answer).await;
+        // Servo's next words come by another way, so the answer has to be read before them.
+        let read = talk.begin("no/such/call", json!({})).await;
+        talk.editor.answer_to(read).await;
     }
     let answer = talk.servo.heard("session.answer").await;
     assert!(
