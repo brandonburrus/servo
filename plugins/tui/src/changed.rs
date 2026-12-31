@@ -19,7 +19,7 @@ pub(crate) mod draw;
 
 /// What a tab becomes: a terminal's own tab stop would count from the edge of the
 /// screen and not from where the line starts.
-const TAB: &str = "    ";
+use crate::cells::TAB;
 
 /// The most lines that are colored. A file with more is one nobody reads by its colors.
 pub(crate) const MOST_COLORED: usize = 8_000;

@@ -24,6 +24,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::cells::clusters;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -34,7 +35,7 @@ use servo_agent_sdk::{
     Page, PageAct, PageAnswer, PageContent, PageDetail, PagePart, PageQuestion, is_invisible,
 };
 use tokio::sync::oneshot;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::browser::{Ask, Browser, Got, Question, Said, draw_question};
 use crate::clicks::Clicks;
@@ -58,10 +59,7 @@ const MIN_HEIGHT: u16 = 5;
 /// is better than drawing nothing.
 pub(crate) const UNKNOWN: &str = "This page holds something this surface cannot show.";
 
-/// What a tab becomes. A terminal's own tab stop is its business and not the
-/// page's, so the width a tab takes is the same everywhere and a wrapped line is
-/// the width it was measured at.
-pub(crate) const TAB: &str = "    ";
+pub(crate) use crate::cells::TAB;
 
 /// The fewest cells a column that is not the last is cut down to before the last
 /// column is cut further: a column of two letters and an ellipsis says nothing.
@@ -1246,35 +1244,6 @@ pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
         lines.push(line);
     }
     lines
-}
-
-/// The most characters that follow a base in one cluster: a run of combining marks
-/// longer than this is not one symbol, and measuring it as one would be quadratic in
-/// the length of a line of nothing else.
-const CLUSTER: usize = 32;
-
-/// `line` as the pieces it can be broken between: each character that takes a cell
-/// with the characters that take none after it, a variation selector or a combining
-/// mark, which belong to it.
-fn clusters(line: &str) -> impl Iterator<Item = &str> {
-    let mut start = 0;
-    let mut chars = line.char_indices().peekable();
-    std::iter::from_fn(move || {
-        let (_, first) = chars.next()?;
-        let mut end = start + first.len_utf8();
-        let mut followers = 0;
-        while let Some(&(at, next)) = chars.peek() {
-            if UnicodeWidthChar::width(next).unwrap_or(0) > 0 || followers == CLUSTER {
-                break;
-            }
-            chars.next();
-            end = at + next.len_utf8();
-            followers += 1;
-        }
-        let cluster = &line[start..end];
-        start = end;
-        Some(cluster)
-    })
 }
 
 /// `text` with every character a terminal would act on spelled out in place of

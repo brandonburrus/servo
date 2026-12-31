@@ -5904,6 +5904,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
         drawn.push(Line::from(spans));
     }
     drawn.push(field_edge('╰', '╯', width, border));
+    spread(&mut drawn);
     frame.render_widget(Paragraph::new(drawn), area);
     // A border that says something, such as that the line goes to the shell, keeps its color.
     let (lights, kind) = view.lights;
@@ -6155,10 +6156,10 @@ fn elapsed(ms: u64) -> String {
 
 /// `text` in at most `room` cells, ended with an ellipsis when it does not fit.
 ///
-/// Counted the way the terminal counts, one character at a time, so the result is
-/// never wider than the room it was given and never splits a character in half.
+/// Counted the way the terminal counts, so the result is never wider than the room it
+/// was given and never splits a symbol in half.
 pub(crate) fn clip(text: &str, room: usize) -> String {
-    if Span::raw(text).width() <= room {
+    if cells(text) <= room {
         return text.to_owned();
     }
     if room == 0 {
@@ -6167,9 +6168,7 @@ pub(crate) fn clip(text: &str, room: usize) -> String {
     // The ellipsis is a cell of its own, so the text keeps `room - 1`.
     let mut out = String::new();
     let mut used = 0;
-    for character in text.chars() {
-        let mut buffer = [0u8; 4];
-        let width = Span::raw(character.encode_utf8(&mut buffer).to_owned()).width();
+    for (character, width) in crate::cells::steps(text) {
         if used + width > room - 1 {
             break;
         }
@@ -6722,8 +6721,55 @@ fn block_lines(
 }
 
 /// One block's lines, keeping the streaming thought's bounded tail in `stream`.
+/// The rows of a block, ready to draw.
 #[allow(clippy::too_many_arguments)]
 fn block_lines_stream(
+    out: &mut Vec<Line<'static>>,
+    block: &Block,
+    width: usize,
+    ink: Ink,
+    commands: CommandLevel,
+    live: usize,
+    expanded: bool,
+    suppress_thought: bool,
+    hide_timers: bool,
+    thinking_as: ThinkingVerbosity,
+    stream: &mut ThoughtStream,
+    cache: &mut MarkdownCache,
+) -> usize {
+    let before = out.len();
+    let arrived = block_rows(
+        out,
+        block,
+        width,
+        ink,
+        commands,
+        live,
+        expanded,
+        suppress_thought,
+        hide_timers,
+        thinking_as,
+        stream,
+        cache,
+    );
+    spread(&mut out[before..]);
+    arrived
+}
+
+/// Write the tabs of `lines` as the spaces they were measured as, since the renderer
+/// draws a tab as nothing.
+fn spread(lines: &mut [Line<'_>]) {
+    for line in lines {
+        for span in &mut line.spans {
+            if span.content.contains('\t') {
+                span.content = span.content.replace('\t', crate::cells::TAB).into();
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn block_rows(
     out: &mut Vec<Line<'static>>,
     block: &Block,
     width: usize,
@@ -8238,8 +8284,10 @@ fn wrap_cells_guarded<T: Copy>(
     let mut current: Vec<(char, T)> = Vec::new();
     let mut used = 0usize;
     let mut index = 0usize;
+    let text: String = cells.iter().map(|&(ch, _)| ch).collect();
+    let wides: Vec<usize> = crate::cells::steps(&text).map(|(_, wide)| wide).collect();
     while let Some(&(ch, style)) = cells.get(index) {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        let wide = wides[index];
         if used + wide > width && used > 0 {
             // If the overflow is a word, start it on the next row when the
             // current row has a space to end on. A space that overflows stays
@@ -8252,10 +8300,7 @@ fn wrap_cells_guarded<T: Copy>(
                 .filter(|&at| at > guard);
             if let Some(at) = split {
                 let tail = current.split_off(at);
-                used = tail
-                    .iter()
-                    .map(|&(c, _)| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
-                    .sum();
+                used = wides[index - tail.len()..index].iter().sum();
                 rows.push(std::mem::take(&mut current));
                 current = tail;
                 continue;
@@ -8277,8 +8322,8 @@ fn wrap_cells_guarded<T: Copy>(
 fn clamp_styled(cells: &[(char, Style)], width: usize) -> Vec<(char, Style)> {
     let mut out = Vec::new();
     let mut used = 0usize;
-    for &(ch, style) in cells {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    let text: String = cells.iter().map(|&(ch, _)| ch).collect();
+    for (&(ch, style), (_, wide)) in cells.iter().zip(crate::cells::steps(&text)) {
         if used + wide > width {
             out.push(('…', style));
             break;
@@ -8339,9 +8384,7 @@ pub(crate) fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize
 /// How many cells a line occupies, which is what the terminal measures: a
 /// character wider than one cell takes more of the row than it is long.
 fn cells(line: &str) -> usize {
-    line.chars()
-        .map(|ch| unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0))
-        .sum()
+    crate::cells::width(line)
 }
 
 /// How many rows the prompt needs, capped at what the layout gives it.
@@ -8389,12 +8432,13 @@ pub(crate) fn one_line(text: &str, width: usize) -> String {
 /// stop short of the whole line.
 fn prompt_clamp(line: &str, width: usize) -> (&str, bool) {
     let mut used = 0usize;
-    for (at, ch) in line.char_indices() {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    let mut at = 0;
+    for (ch, wide) in crate::cells::steps(line) {
         if used + wide > width {
             return (&line[..at], true);
         }
         used += wide;
+        at += ch.len_utf8();
     }
     (line, false)
 }
@@ -8402,8 +8446,7 @@ fn prompt_clamp(line: &str, width: usize) -> (&str, bool) {
 fn clamp(line: &str, width: usize) -> String {
     let mut out = String::new();
     let mut used = 0usize;
-    for ch in line.chars() {
-        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    for (ch, wide) in crate::cells::steps(line) {
         if used + wide > width {
             out.push('…');
             break;

@@ -495,3 +495,25 @@ fn a_style_is_written_as_its_numbers() {
     );
     assert_eq!(codes(Style::new().fg(Color::Reset)), "");
 }
+
+/// A character reference is decoded after the text was cleaned, so what it names is
+/// cleaned again, and a tab takes its four cells.
+#[test]
+fn nothing_a_reply_spells_reaches_the_terminal() {
+    let (mut run, window) = output(plain(), true, true, (60, 30));
+    let reply = "a&#27;]52;c;QQ==&#7;b &#x202E;c [d](x&#27;[2Je) `&#27;`\n\n```\n\tf\n```";
+    for event in [
+        said(1, "go"),
+        begun(),
+        replied(reply),
+        over(TurnReason::Completed),
+    ] {
+        assert!(run.event(&event));
+        run.draw();
+    }
+    let raw = window.raw();
+    assert!(!raw.contains("\x1b]52"), "{raw:?}");
+    assert!(!raw.contains("\x1b[2J"), "{raw:?}");
+    assert!(!raw.contains(['\u{7}', '\u{202e}', '\t']), "{raw:?}");
+    assert!(window.text().contains("a]52;c;QQ==b c"), "{}", window.text());
+}

@@ -28,6 +28,7 @@ use super::{
     turning, wrap_styled,
 };
 use crate::app::{Block, Conversation, ToolState};
+use crate::cells;
 use crate::links;
 use crate::markdown::MarkdownCache;
 
@@ -760,6 +761,9 @@ fn escaped(out: &mut String, row: &Line<'static>) {
             true => span.content.trim_end(),
             false => &span.content,
         };
+        // The last step before the bytes reach the terminal, so nothing it would act
+        // on gets there, whatever laid the row out.
+        let text = &*cells::drawn(text);
         if text.is_empty() {
             continue;
         }
