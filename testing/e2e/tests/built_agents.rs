@@ -373,6 +373,39 @@ async fn the_program_decides_what_a_tool_that_asks_may_do_and_answers_questions(
 }
 
 #[tokio::test]
+async fn questions_that_are_asked_together_or_for_later_are_answered_one_by_one() {
+    let place = Place::new();
+    let mock = Mock::start(vec![
+        runs(
+            "ask-user -t Color -c red -c blue 'Which color?' --and -t Size 'Which size?' \
+             --and -t Name 'Whose name?'",
+        ),
+        runs("ask-user --later 'Which size?'"),
+        runs("ask-user -t One 'Whose name?' --and -t Two 'Whose name?'"),
+        says("done"),
+    ]);
+    let agent = place
+        .agent(&mock)
+        .on_question(|asked: Question| async move {
+            match asked.text.as_str() {
+                "Which color?" => Says::choices(asked.choices.into_iter().skip(1)),
+                "Which size?" => Says::text("56 cm"),
+                _ => Says::declined(),
+            }
+        });
+    let answer = soon("an answer", agent.ask("go")).await;
+    assert_eq!(answer.expect("an answer").text, "done");
+    let together = read_at(&mock, 1);
+    for part in ["[Color]", "blue", "[Size]", "56 cm", "(not answered)"] {
+        assert!(together.contains(part), "{part}: {together}");
+    }
+    // It is in the output of the call, since nobody reads what a turn of its own would say.
+    assert!(read_at(&mock, 2).contains("56 cm"), "{}", read_at(&mock, 2));
+    let declined = read_at(&mock, 3);
+    assert!(declined.contains("declined to answer"), "{declined}");
+}
+
+#[tokio::test]
 async fn a_session_in_a_kept_home_goes_on_in_another_program() {
     let place = Place::new();
     let mock = Mock::start(vec![says("one"), says("two")]);

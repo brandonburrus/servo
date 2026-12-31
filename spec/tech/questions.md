@@ -118,6 +118,7 @@ q_7 is waiting for the user. Go on with what does not depend on it. The answer c
 - **A session with one that waits isn't [finished](detached-sessions.md)**, and needs the owner in `/sessions`, in notifications, and in the Mac app. Its work goes on.
 - **With nobody attached** [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached) holds as for every question, so `refuse` declines those that wait when the last surface leaves.
 - **Whoever can't use `ask-user` can't use this**: agents, jobs, and `servo run` without `--detach`.
+- **An [agent in code](agent-sdk.md) waits for every answer**, also with `--later`. Its program reads the answer to its own message, and nobody would read a turn that a late one starts. The handler gets questions that are asked together one after the other.
 
 **The answer is information and approves nothing**, as [today](../adr/0035-owner-questions.md). It has a kind of its own in the log and is never a message that the owner typed. So nothing that goes by the owner's own words takes it for one:
 the [reviewer's](auto-permissions.md#what-the-reviewer-sees) list of those, the addresses that `fetch` may open, [reflection](reflection.md), and the limit on wakes that a message of the owner resets. The reviewer gets it as it gets other answers, with the full words of each question, marked as the model's. It lifts no flag and no refusal.

@@ -2661,7 +2661,9 @@ impl Plugin for CorePlugin {
         let agent = config.host().extension::<servo_agent_sdk::GivenAgent>();
         let described = agent.as_ref().map(|agent| agent.described());
         if described.is_none_or(|agent| agent.has_command(crate::ask_user::SPEC_NAME)) {
-            registry.command(std::sync::Arc::new(crate::ask_user::AskUser));
+            registry.command(std::sync::Arc::new(crate::ask_user::AskUser {
+                always_waits: described.is_some(),
+            }));
         }
         if described.is_none() {
             registry.command(std::sync::Arc::new(crate::view_image::ViewImage));

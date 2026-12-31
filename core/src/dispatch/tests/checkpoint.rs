@@ -105,7 +105,7 @@ impl World {
                 Some(home.path().join("bin")),
                 &registered(vec![
                     Arc::new(Tool),
-                    Arc::new(AskUser),
+                    Arc::new(AskUser::default()),
                     Arc::new(Wake),
                     probe(),
                 ]),

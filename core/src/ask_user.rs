@@ -174,7 +174,13 @@ impl Offered {
 }
 
 /// The `ask-user` command, hosted in-process by the core plugin.
-pub(crate) struct AskUser;
+#[derive(Default)]
+pub(crate) struct AskUser {
+    /// Whether every question waits for its answer, also with `--later`. A program that runs an
+    /// agent reads the answer to its own message, and not that of a turn which a late answer
+    /// would start.
+    pub(crate) always_waits: bool,
+}
 
 impl AskUser {
     /// The command's registered name and help text.
@@ -348,10 +354,11 @@ impl Command for AskUser {
         let outcome = if let Some(outcome) = Self::take_back(&invocation.argv, &io) {
             outcome.map_err(|Problem(error)| error)
         } else {
-            let request = match Self::request(&invocation.argv) {
+            let mut request = match Self::request(&invocation.argv) {
                 Ok(request) => request,
                 Err(error) => return usage_error(io, &error).await,
             };
+            request.later &= !self.always_waits;
             match io.ask_question(&request).await {
                 Ok(Asked::Waits(id)) => Ok(format!(
                     "{id} is waiting for the user. Go on with what does not depend on it. The \

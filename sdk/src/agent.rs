@@ -340,7 +340,8 @@ impl Agent {
     }
 
     /// Let the model ask whoever it talks to, with its `ask-user` command, and have `handler`
-    /// get the answer. The handler is dropped once the question is over, as when the run is
+    /// get the answer. It gets questions that are asked together one after the other, and the run
+    /// always waits for them. The handler is dropped once the question is over, as when the run is
     /// interrupted.
     #[must_use]
     pub fn on_question<Fut>(

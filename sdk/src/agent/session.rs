@@ -20,7 +20,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::error::{Error, Result};
-use super::options::{Decision, Handlers, Limits, Permission, Question};
+use super::options::{Decision, Handlers, Limits, OnQuestion, Permission, Question};
 use super::program::Program;
 use super::tool::{self, Context, Tool};
 use crate::protocol::connection::{
@@ -906,24 +906,29 @@ impl Serving {
                 question,
                 choices,
                 multiple,
+                steps,
                 ..
             } => {
-                let asked = Question {
-                    text: question,
+                let context = self.with.context.clone();
+                let ask = move |text, choices, multiple| Question {
+                    text,
                     choices,
                     multiple,
-                    context: self.with.context.clone(),
+                    context: context.clone(),
                 };
                 let handler = self.with.handlers.question.clone();
-                let offered = asked.choices.clone();
                 self.replies(question_id.to_string(), async move {
-                    let reply = match handler {
-                        Some(handler) => outcome(async move { handler(asked).await }).await,
-                        None => None,
+                    let reply = if steps.is_empty() {
+                        answered(handler.as_ref(), ask(question, choices, multiple)).await
+                    } else {
+                        // One after the other, as a person is asked.
+                        let mut replies = Vec::new();
+                        for step in steps {
+                            let asked = ask(step.question, step.choices, step.multiple);
+                            replies.push(answered(handler.as_ref(), asked).await);
+                        }
+                        together(replies)
                     };
-                    let reply = reply.map_or(QuestionReply::Unavailable, |reply| {
-                        reply.wire(&offered, multiple)
-                    });
                     Answered::Question { question_id, reply }
                 });
             }
@@ -969,6 +974,36 @@ impl Serving {
             }
         });
         self.asking().insert(id, replying.abort_handle());
+    }
+}
+
+/// What `handler` says to `asked`. There is no answer without one, or from one that panics.
+async fn answered(handler: Option<&OnQuestion>, asked: Question) -> QuestionReply {
+    let Some(handler) = handler.cloned() else {
+        return QuestionReply::Unavailable;
+    };
+    let (offered, multiple) = (asked.choices.clone(), asked.multiple);
+    let reply = outcome(async move { handler(asked).await }).await;
+    reply.map_or(QuestionReply::Unavailable, |reply| {
+        reply.wire(&offered, multiple)
+    })
+}
+
+/// The answer to questions that were asked together, from that to each. It is one as soon as
+/// one of them has an answer.
+fn together(replies: Vec<QuestionReply>) -> QuestionReply {
+    let is_answer = |reply: &QuestionReply| {
+        !matches!(reply, QuestionReply::Declined | QuestionReply::Unavailable)
+    };
+    if replies.iter().any(is_answer) {
+        let replies = replies.into_iter();
+        return QuestionReply::AnsweredSteps(
+            replies.map(|reply| Some(reply).filter(is_answer)).collect(),
+        );
+    }
+    match replies.contains(&QuestionReply::Declined) {
+        true => QuestionReply::Declined,
+        false => QuestionReply::Unavailable,
     }
 }
 
