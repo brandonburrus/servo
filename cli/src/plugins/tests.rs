@@ -875,6 +875,12 @@ fn the_build_links_the_reflection_plugin() {
     assert!(own.is_some() && keeper < own, "{ids:?}");
 }
 
+/// The `plan` plugin is linked in every build.
+#[test]
+fn the_build_links_the_plan_plugin() {
+    assert!(ids().contains(&servo_agent_plugin_plan::ID), "{:?}", ids());
+}
+
 /// The `goals` plugin is linked in every build.
 #[test]
 fn the_build_links_the_goals_plugin() {

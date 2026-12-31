@@ -3996,6 +3996,7 @@ dependencies = [
  "servo-agent-plugin-jobs",
  "servo-agent-plugin-mcp",
  "servo-agent-plugin-memory",
+ "servo-agent-plugin-plan",
  "servo-agent-plugin-reflection",
  "servo-agent-plugin-reviewer",
  "servo-agent-plugin-sandbox",
@@ -4362,6 +4363,20 @@ dependencies = [
  "serde_json",
  "servo-agent-sdk",
  "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "servo-agent-plugin-plan"
+version = "0.33.2"
+dependencies = [
+ "async-trait",
+ "futures",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
  "tempfile",
  "tokio",
 ]
