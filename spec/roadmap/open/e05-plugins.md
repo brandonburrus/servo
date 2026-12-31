@@ -47,8 +47,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.
 - [ ] **F176 — Loops (deferred)** (M20) (P4)
   - [ ] **S800** — Parked by the owner on 2026-12-28, until a use turns up that nothing else covers. Looking at something again after a while is `wake --in` (`F206`), work that comes back every day is an automation (`F100`), and work that goes on until it is done is a goal (`F175`). What would be left is repeating a prompt in one conversation, which grows with each round.
-- [ ] **F218 — Critic** (M21) (P5) (after `F54`) ([spec](../../tech/critic.md))
-  - [ ] **S1041** — Look for problems in a plan or a change with `/critic`, in a read-only agent on a model from another company, which only the owner starts.
 - [ ] **F223 — Claude Code and Codex as agents** (M20) (P4) (after `F54`) ([ADR-0167](../../adr/0167-an-agent-can-be-another-program.md), [spec](../../tech/program-agents.md))
   - [ ] **S1054** — Prove with the real programs that a task, a question about a command, a message on the way, a stop, and a continuation work, whether either runs inside Servo's sandbox, and what OpenAI's terms say. The ADR is accepted or dropped on this.
   - [ ] **S1055** — Ask the owner once in each project, with what Servo doesn't guard, let only the model's own line start one, and have `auto` review its task.

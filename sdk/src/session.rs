@@ -125,6 +125,31 @@ pub struct ChildSpec {
     /// spends counts toward the limits of that job too.
     #[serde(skip)]
     pub job: Option<String>,
+    /// What the agent reads with its task and the session that starts it does not, because it
+    /// has that already. It is in the log of the agent alone.
+    #[serde(skip)]
+    pub brief: AgentBrief,
+}
+
+/// What an agent reads after its task, from [`ChildSpec::brief`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AgentBrief {
+    /// More of the message that holds the task, with the authority that the task has. Empty
+    /// for no more.
+    pub text: String,
+    /// What comes with that message and is not from the owner.
+    pub beside: Vec<crate::OutsideText>,
+}
+
+impl AgentBrief {
+    #[must_use]
+    pub fn new(text: impl Into<String>, beside: Vec<crate::OutsideText>) -> Self {
+        Self {
+            text: text.into(),
+            beside,
+        }
+    }
 }
 
 /// A worktree that a plugin asked for.
@@ -201,6 +226,7 @@ impl ChildSpec {
             assignment: None,
             step: None,
             job: None,
+            brief: AgentBrief::default(),
         }
     }
 
@@ -220,6 +246,7 @@ impl ChildSpec {
         with_assignment => assignment: Option<Assignment>,
         with_step => step: Option<String>,
         with_job => job: Option<String>,
+        with_brief => brief: AgentBrief,
     );
 
     /// Run the child on a system prompt of its own.

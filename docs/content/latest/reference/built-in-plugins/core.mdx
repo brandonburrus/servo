@@ -23,13 +23,15 @@ disabled.
   prints the answer as ordinary output:
 
   ```text
-  ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...
+  ask-user [-t <title>] [-c|-s <choice> [-d <detail>]]... [-m] [--] <question>...
   ```
 
   | Option | What it does |
   |---|---|
   | `-t`, `--title <title>`, `--title=<title>` | Sets the box title instead of `Question`. |
   | `-c`, `--choice <choice>`, `--choice=<choice>` | Offers a one-line choice. May repeat. |
+  | `-s`, `--selected <choice>`, `--selected=<choice>` | Offers a choice that starts selected. Requires `--multiple`. |
+  | `-d`, `--detail <text>`, `--detail=<text>` | Says more about the choice before it. The person sees it while they are on that choice. |
   | `-m`, `--multiple` | Makes the question multi-select. Requires at least one choice. |
 
   Titles and choices are trimmed, must be non-blank and single-line, and choices

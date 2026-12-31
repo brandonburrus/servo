@@ -516,7 +516,7 @@ shows the same conversation.
 what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
-`ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`.
+`ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`. One that can set up a provider also answers `ui.provider`.
 
 The [canvases](canvases.md#how-it-fits-together) add calls of their own to the session connection, a block of the kind
 `canvas`, and `wants` in the rows of `sessions.watch`. They come with `F68`.

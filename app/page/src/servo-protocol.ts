@@ -3478,8 +3478,15 @@ export interface EventQuestionRequested {
   choices?: string[];
   /** What the key that refuses does, such as `Back`. */
   decline?: string | null;
+  /** What to say of each choice while the owner is on it, in the order of the choices. */
+  details?: string[];
   /** The choice that is selected first, counted from 0. */
   first?: number;
+  /**
+   * The heading that each choice stands under, in the order of the choices. Choices that
+   * follow each other under the same one share it, and an empty one is none.
+   */
+  groups?: string[];
   /**
    * Whether it waits on when the turn that runs beside it ends, because no call of that
    * turn asked it. The host says so.
@@ -3493,6 +3500,11 @@ export interface EventQuestionRequested {
   /** Whether the owner may answer in their own words instead of with a choice. */
   own_words?: boolean;
   page?: QuestionPage | null;
+  /**
+   * The choices that are picked before the owner changes anything, counted from 0. Only a
+   * question that takes several has any.
+   */
+  picked?: number[];
   question: string;
   question_id: QuestionId;
   /** Whether the warning says what was wrong with the answer before. */
@@ -7292,6 +7304,14 @@ export interface ProviderChoices {
   providers: ProviderChoice[];
 }
 
+/**
+ * What the config calls the provider that was set up, or nothing when the person backed
+ * out.
+ */
+export interface ProviderChosen {
+  name?: string | null;
+}
+
 /** The configured providers. */
 export interface ProviderList {
   /**
@@ -7557,8 +7577,15 @@ export interface QuestionBlock {
   choices?: string[];
   /** What the key that refuses does, such as `Back`. */
   decline?: string | null;
+  /** What to say of each choice while the owner is on it, in the order of the choices. */
+  details?: string[];
   /** The choice that is selected first, counted from 0. */
   first?: number;
+  /**
+   * The heading that each choice stands under, in the order of the choices. Choices that
+   * follow each other under the same one share it, and an empty one is none.
+   */
+  groups?: string[];
   /**
    * Whether it waits on when the turn that runs beside it ends, because no call of that
    * turn asked it. The host says so.
@@ -7578,6 +7605,11 @@ export interface QuestionBlock {
    * nothing.
    */
   page?: QuestionPage | null;
+  /**
+   * The choices that are picked before the owner changes anything, counted from 0. Only a
+   * question that takes several has any.
+   */
+  picked?: number[];
   question: string;
   question_id: QuestionId;
   /** Whether the warning says what was wrong with the answer before. */
@@ -9082,6 +9114,13 @@ export interface SetSetting {
   key: string;
   scope?: ConfigScope;
   value: JsonValue;
+}
+
+/**
+ * Lead the person through setting a provider up, for a slash command that offers its models
+ * next.
+ */
+export interface SetUpProvider {
 }
 
 /** Change what a project is called and how it is shown. What is left out stays as it is. */
@@ -10901,5 +10940,6 @@ export interface SessionQuestions {
   "ui.page": { params: ShowPage; reply: EmptyResult };
   "ui.page.ask": { params: AskOnPage; reply: PageAnswered };
   "ui.pick": { params: PickParams; reply: PickResult };
+  "ui.provider": { params: SetUpProvider; reply: ProviderChosen };
   "ui.switch": { params: SwitchTo; reply: Switched };
 }
