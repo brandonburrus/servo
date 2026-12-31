@@ -167,7 +167,7 @@ tasks:
 
 Sessions are one JSON file each, and listing 2,000 of them takes 1.4 seconds.
 
-![The new tables](tables.png)
+![Time to list 2,000 sessions](startup.png)
 
 The [measurements](timings.md) say why an index alone isn't enough.
 ```
@@ -211,6 +211,7 @@ propose  Shows the user a plan. FILE is Markdown in $SESSION/scratch with a titl
          Say what you found, what you would do and why, and what you left out. Make each task
          something you can check, and put tasks below a task when it has parts. The user reads the
          plan with the pictures and Markdown files that it links to, so put long details there.
+         Draw diagrams as mermaid, not as pictures.
          It doesn't wait. End your turn: the answer comes as a message.
 done     Marks tasks as done, by number. Put it behind the command that proves it:
          cargo test && plan done 1.2
@@ -281,7 +282,8 @@ The owner asked for it on the whole screen, because a plan can be long.
 
 - **Its parts are tabs**: the plan, its tasks, and each file that it links to. `Tab` goes to the next one, and a link in the plan opens the tab of its file. Each part keeps its place.
 - **All of it has the [regular Markdown look](../DESIGN.md)**, the linked Markdown files and the words of the tasks too.
-- **Pictures are drawn** where the terminal [shows images](terminal-attachments.md). Elsewhere the tab has the name and the size, and `o` opens the picture in the owner's viewer. That copy is a file of Servo's, and nothing but a picture is opened so.
+- **A `mermaid` block is drawn by the renderer that replies use**, as the owner asked, and none is made into a picture.
+- **Pictures are embedded where the plan has them**, and have a tab, where the terminal [shows images](terminal-attachments.md). Elsewhere the plan has the name as a link, and the tab has the name and the size, and `o` opens the picture in the owner's viewer. That copy is a file of Servo's, and nothing but a picture is opened so.
 - **`Enter` opens the three answers** in a box over the end of the plan, with a field for a note, so that no single key approves. A click only marks one.
 - **`Esc` closes it and the plan waits**, with a line above the field. `Ctrl+Y` opens it again.
 - **It doesn't open over a draft** or another question, and takes no key in its first moment.
@@ -345,7 +347,7 @@ Proposed here, and open:
 | Switching | In the middle of a turn; a job and an agent that run already, and `agent send` to that agent; an agent started in plan mode, after the approval; the owner's `!` line; `/reload`, a crash, a resume, and a fork in plan mode; the plugin turned off in between; the system prompt and the command list are the same bytes before and after |
 | Proposing | No title, no tasks, 101 tasks, four levels, a colon in a task, a long one; a link out of the scratch folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
 | Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `/plan cancel` before and after a plan, idle and in the middle of a turn; the model asks to leave, with each answer, twice, and then proposes a plan; a held `Enter`; a draft in the field |
-| The review | A plan of 2,000 lines; each tab with its place kept; a terminal with and without images; a picture that can't be read; a narrow terminal with 20 files; a link to a file that isn't part of it |
+| The review | A plan of 2,000 lines; each tab with its place kept; a terminal with and without images; a picture that can't be read; a `mermaid` block that is drawn, and one that can't be; a narrow terminal with 20 files; a link to a file that isn't part of it |
 | Tasks | Each mark, an unknown number, several numbers; a mark on one with tasks below; one added below a task that was done; all done; a compaction; each reminder and each reason for none; a second plan |
 | Scratch | Kept after the end and a resume; trimmed; a fork below and above the limit; an agent reads its parent's; mode `0700` |
 | The whole way | The real binary: `/plan`, a write that is refused, a build that runs, a plan sent back, approved, and carried out with every task marked |
