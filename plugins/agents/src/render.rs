@@ -4,7 +4,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{AgentInfo, display_safe, format_usd, read_only_mark};
+use servo_agent_sdk::{
+    AgentInfo, AgentProgram, FoundProgram, ProgramInfo, display_safe, format_usd, read_only_mark,
+};
 
 use crate::definition::Definition;
 
@@ -26,11 +28,13 @@ const DESCRIPTION_MAX: usize = 120;
 /// One line for `agent list`, with its fields separated by tabs.
 pub(crate) fn line(info: &AgentInfo, now_ms: u64, redact: Redact<'_>) -> String {
     let mut fields = cells(info, now_ms, redact).to_vec();
-    fields[3].push_str(if info.requests == 1 {
-        " request"
-    } else {
-        " requests"
-    });
+    if info.program.is_none() {
+        fields[3].push_str(if info.requests == 1 {
+            " request"
+        } else {
+            " requests"
+        });
+    }
     fields.extend(notes(info, redact));
     fields.join("\t")
 }
@@ -69,6 +73,28 @@ pub(crate) fn definition_row(
     format!("| {} |", cells.join(" | "))
 }
 
+/// One row of the table of definitions, for another program.
+pub(crate) fn program_row(program: &FoundProgram) -> String {
+    let (name, description) = (program.name.as_str(), program_description(program.name));
+    format!("| {name} | its own | {description} | its own |")
+}
+
+/// What a program is, for a person.
+pub(crate) fn program_description(program: AgentProgram) -> String {
+    format!(
+        "Your own {}, with its own sign-in and plan",
+        program.title()
+    )
+}
+
+/// What `info` was started from, by the name that starts another.
+pub(crate) fn definition(info: &AgentInfo) -> Option<&str> {
+    let program = info.program.as_ref();
+    program
+        .map(|it| it.program.name.as_str())
+        .or(info.definition.as_deref())
+}
+
 /// The first sentence of `text`, cut at a word when it goes on for too long.
 fn sentence(text: &str) -> String {
     let first = match text.find(". ") {
@@ -93,6 +119,7 @@ pub(crate) fn object(info: &AgentInfo, redact: Redact<'_>) -> Value {
         "reason": text(&info.reason),
         "task": redact(&info.task),
         "definition": info.definition,
+        "program": info.program.as_ref().map(program),
         "session_id": info.session_id,
         "depth": info.depth,
         "model": info.model,
@@ -114,6 +141,17 @@ pub(crate) fn object(info: &AgentInfo, redact: Redact<'_>) -> Value {
     })
 }
 
+fn program(info: &ProgramInfo) -> Value {
+    json!({
+        "name": info.program.name.as_str(),
+        "version": info.program.version,
+        "on_plan": info.program.on_plan,
+        "session_id": info.session,
+        "input_tokens": info.input_tokens,
+        "output_tokens": info.output_tokens,
+    })
+}
+
 /// The id, label, state, requests, cost, and time an agent has taken.
 fn cells(info: &AgentInfo, now_ms: u64, redact: Redact<'_>) -> [String; 6] {
     let until = info.ended_at_ms.unwrap_or(now_ms);
@@ -121,9 +159,15 @@ fn cells(info: &AgentInfo, now_ms: u64, redact: Redact<'_>) -> [String; 6] {
         info.id.clone(),
         one_line(&info.label, redact),
         info.state.to_string(),
-        info.requests.to_string(),
-        info.cost_micros
-            .map_or_else(|| "-".to_owned(), |micros| format_usd(usd(micros))),
+        match info.program {
+            Some(_) => "-".to_owned(),
+            None => info.requests.to_string(),
+        },
+        match (&info.program, info.cost_micros) {
+            (Some(program), _) => program.program.paid_by().to_owned(),
+            (None, Some(micros)) => format_usd(usd(micros)),
+            (None, None) => "-".to_owned(),
+        },
         elapsed(until.saturating_sub(info.started_at_ms) / 1000),
     ]
 }
@@ -137,10 +181,29 @@ fn notes(info: &AgentInfo, redact: Redact<'_>) -> Vec<String> {
         &info.reason
     };
     let text = |text: &Option<String>| text.as_deref().map(|text| one_line(text, redact));
-    [read_only, text(&info.branch), text(now)]
-        .into_iter()
-        .flatten()
-        .collect()
+    let program = info.program.as_ref();
+    let version = program.map(|it| format!("{} {}", it.program.name.title(), it.program.version));
+    let tokens = program
+        .filter(|it| it.input_tokens > 0 || it.output_tokens > 0)
+        .map(|it| {
+            let (input, output) = (it.input_tokens, it.output_tokens);
+            format!("{input} tokens in, {output} out")
+        });
+    // Only one that has ended can go on elsewhere.
+    let opens = program
+        .filter(|_| !info.state.is_live())
+        .and_then(|it| Some(format!("open it with {}", it.opens_with()?)));
+    [
+        version,
+        read_only,
+        text(&info.branch),
+        text(now),
+        tokens,
+        opens,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Text that cannot break a line of a list, or act on the terminal that shows it.

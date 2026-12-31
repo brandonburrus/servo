@@ -268,6 +268,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         adornments: crate::adornments::builtin_slice(),
         background_jobs: 0,
         live_agents: 0,
+        working: Vec::new(),
         force_stop: false,
         commands: CommandLevel::Command,
         widgets: &[],
@@ -8724,6 +8725,7 @@ fn a_question_withholds_timers_and_resolving_it_restores_them() {
             words: "Fine.".to_owned(),
             state: Some(AgentState::Finished),
             took_ms: Some(3_240),
+            program: None,
             expanded: false,
         },
         Block::Reply {
@@ -9516,6 +9518,7 @@ fn an_agents_answer_is_drawn_as_a_commands_output_is() {
         words: words.to_owned(),
         state,
         took_ms: Some(3_240),
+        program: None,
         expanded,
     };
     let report = |expanded| {

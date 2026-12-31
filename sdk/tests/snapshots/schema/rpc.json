@@ -209,6 +209,14 @@
       ],
       "type": "object"
     },
+    "AgentProgram": {
+      "description": "A program that can be an agent.",
+      "enum": [
+        "claude-code",
+        "codex"
+      ],
+      "type": "string"
+    },
     "AgentState": {
       "description": "Where an agent is in its life.",
       "oneOf": [
@@ -613,6 +621,17 @@
         "label": {
           "description": "What it is called: a name and never a sentence, since a model chose it.",
           "type": "string"
+        },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentProgram"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The other program that it is. What it asks is its own question, about something that\nServo does not run."
         }
       },
       "required": [
@@ -2465,6 +2484,17 @@
         "no_tools": {
           "type": "boolean"
         },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProgramVersion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The program that it is, in place of a session."
+        },
         "read_only": {
           "type": "boolean"
         },
@@ -4265,7 +4295,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 15,
+              "default": 16,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -12918,6 +12948,26 @@
       ],
       "type": "object"
     },
+    "ProgramVersion": {
+      "description": "A program that is an agent, as the log records it.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/AgentProgram"
+        },
+        "on_plan": {
+          "description": "Whether a plan of the owner pays for it, by what it says of its sign-in.",
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
     "PromptAdornmentSpan": {
       "description": "One styled span of a prompt adornment.\n\nText is a single line of printable characters. A surface may flatten control\ncharacters to spaces so an adornment cannot draw outside the row it was given.",
       "properties": {
@@ -15365,6 +15415,16 @@
         {
           "const": "agent",
           "description": "What somebody else does or decides: the name of an agent and the mark of its work,\nthe reviewer, and on a page what another level sets.",
+          "type": "string"
+        },
+        {
+          "const": "claude_code",
+          "description": "Claude Code, as an agent of Servo.",
+          "type": "string"
+        },
+        {
+          "const": "codex",
+          "description": "Codex, as an agent of Servo.",
           "type": "string"
         },
         {

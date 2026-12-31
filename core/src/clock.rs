@@ -34,6 +34,17 @@ pub(crate) fn local_clock(ts: &str) -> Option<String> {
     Some(format!("{}", zoned.strftime("%H:%M:%S")))
 }
 
+/// `seconds` since the Unix epoch as somebody here says it: `14:00` within a day, and with
+/// the date after that.
+#[must_use]
+pub(crate) fn local_moment(seconds: u64) -> Option<String> {
+    let instant = jiff::Timestamp::from_second(i64::try_from(seconds).ok()?).ok()?;
+    let zoned = instant.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let is_near = seconds.saturating_mul(1000) < now_ms().saturating_add(24 * 60 * 60 * 1000);
+    let spelled = if is_near { "%H:%M" } else { "%H:%M on %B %-d" };
+    Some(format!("{}", zoned.strftime(spelled)))
+}
+
 /// Now, in milliseconds since the Unix epoch.
 #[must_use]
 pub(crate) fn now_ms() -> u64 {

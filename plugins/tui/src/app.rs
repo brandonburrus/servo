@@ -10,6 +10,7 @@ use crossterm::event::{
 };
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
+use servo_agent_sdk::ProgramVersion;
 use servo_agent_sdk::display_safe;
 use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, ShownWidget, WorkflowNews};
 use servo_agent_sdk::{
@@ -381,6 +382,8 @@ pub(crate) enum Block {
         /// How it ended, when its end was seen.
         state: Option<AgentState>,
         took_ms: Option<u64>,
+        /// The other program that answered, whose name comes first in `title`.
+        program: Option<ProgramVersion>,
         expanded: bool,
     },
     /// Markdown a slash command printed.
@@ -717,8 +720,10 @@ pub(crate) fn groupable(block: &Block) -> bool {
         } => text.trim().is_empty() && !reasoning.trim().is_empty(),
         Block::Tool(tool) => !tool.person && tool.state != ToolState::Stopped,
         Block::Skill { .. } => true,
-        // Any other end is news.
-        Block::Report { state, .. } => *state == Some(AgentState::Finished),
+        // Any other end is news, and so is what somebody's plan paid for.
+        Block::Report { state, program, .. } => {
+            *state == Some(AgentState::Finished) && program.is_none()
+        }
         _ => false,
     }
 }

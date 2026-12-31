@@ -9,10 +9,10 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{GRANTS_FILE, lock_beside};
+use servo_agent_sdk::{AgentProgram, GRANTS_FILE, ProgramPlace, lock_beside};
 
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, atomic_write, lock_exclusive};
 
@@ -24,6 +24,60 @@ const LISTEN: &str = "listen";
 
 /// The sites that a browser may open for a project.
 const SITES: &str = "sites";
+
+/// The programs that agents of a project may be.
+const PROGRAMS: &str = "programs";
+
+/// What the owner said of a program for one project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ProgramGrant {
+    name: AgentProgram,
+    place: ProgramPlace,
+}
+
+/// Which programs the owner lets be agents, for each project.
+#[derive(Clone, Debug)]
+pub struct ProgramGrants(GrantsStore);
+
+impl ProgramGrants {
+    /// Those kept in `servo_home`.
+    #[must_use]
+    pub fn at(servo_home: &Path) -> Self {
+        Self(GrantsStore::at(servo_home))
+    }
+
+    /// Where `program` may work for the project at `root`. A broken file allows nothing.
+    #[must_use]
+    pub fn allowed(&self, root: &Path, program: AgentProgram) -> Option<ProgramPlace> {
+        let grants: Vec<ProgramGrant> = read(&self.0.path)
+            .ok()
+            .and_then(|value| stored_in(&value, root, PROGRAMS))?;
+        let grant = grants.into_iter().find(|grant| grant.name == program)?;
+        Some(grant.place)
+    }
+
+    /// Let `program` work at `place` for the project at `root`.
+    ///
+    /// # Errors
+    ///
+    /// Why the file could not be read or replaced.
+    pub fn allow(
+        &self,
+        root: &Path,
+        program: AgentProgram,
+        place: ProgramPlace,
+    ) -> Result<(), String> {
+        self.0
+            .edit(root, PROGRAMS, |grants: &mut Vec<ProgramGrant>| {
+                grants.retain(|grant| grant.name != program);
+                grants.push(ProgramGrant {
+                    name: program,
+                    place,
+                });
+                true
+            })
+    }
+}
 
 /// When each of them was allowed.
 const SITE_DATES: &str = "site_dates";
