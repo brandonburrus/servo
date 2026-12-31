@@ -5,7 +5,7 @@ import { click, isLevel, isUnder, open, page, until } from "./screens";
 /** The screens that no other `screens-*.test.ts` has. A new screen, menu, or dialog gets a line in one of them. */
 
 test("the conversation, in every state", async () => {
-  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began"]) {
+  for (const scene of ["first", "nomodel", "refused", "thought", "working", "files", "agents", "agent-asks", "asking", "question", "failed", "trust", "gfm", "reading", "page", "began", "chat"]) {
     await open(`scene=${scene}`);
     await isLevel(scene);
   }
@@ -69,7 +69,7 @@ test("each menu, the search, and the page with all sessions", async () => {
   await wait(250);
   await click(".hgo");
   await isLevel("all sessions");
-  await click(".wsn");
+  await click(".wsh:not(.chh) .wsn");
   await isLevel("the sessions of one project");
   for (const name of ["Project", "State", "Group by"]) {
     await click(`button[aria-label^="${name}:"]`);
@@ -93,17 +93,60 @@ test("menus stand under their buttons, at one distance", async () => {
 
 test("the buttons on a project's row have the same room on each side", async () => {
   await open("scene=thought");
-  await page.move((await page.run(look, ".wsh", null, false))!);
+  await page.move((await page.run(look, ".wsh:not(.chh)", null, false))!);
   await until("they are there", () => getComputedStyle(document.querySelector(".wsh:hover .acts")!).opacity === "1");
   await isLevel("a project under the pointer");
 });
 
+test("the chats have a section of their own, and one can become a project", async () => {
+  await open("scene=chat");
+  await page.move((await page.run(look, ".chh", null, false))!);
+  await until("its button is there", () => getComputedStyle(document.querySelector(".chh:hover .acts")!).opacity === "1");
+  await isLevel("the chats under the pointer");
+  // Its heading looks like that of the projects, and its rows begin where theirs do.
+  const lefts = await page.run(() => [".chh .wsn", ".sech .hgo", ".row .ttl"].map((it) => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(it)!);
+    return Math.round(range.getBoundingClientRect().left);
+  }));
+  expect(new Set(lefts).size).toBe(1);
+  expect(await page.run(() => !!document.querySelector('[aria-label="Show the side panel"], header [aria-label^="Branch"]'))).toBe(false);
+  const button = 'header button[aria-haspopup="dialog"]';
+  await isUnder(button, "left");
+  await click(button);
+  await page.type("Rate limits");
+  await page.press("Enter");
+  await until("it is a project with its files beside it", () => !document.querySelector('header button[aria-haspopup="dialog"]') && !!document.querySelector(".slot.panel:not(.shut)"));
+  await isLevel("a chat that became a project");
+  await open("scene=thought");
+  await page.move((await page.run(look, ".chh", null, false))!);
+  await click('button[aria-label="New chat"]');
+  await isLevel("a new chat");
+  await click('button[aria-label="Project"]');
+  await isLevel("where a new chat can go", true);
+  await page.press("Escape");
+  await click(".chh .wsn");
+  await isLevel("all chats");
+  await click('button[aria-label="Show the chats"]');
+  await isLevel("folded chats");
+});
+
+test("the first start offers a new project and a chat", async () => {
+  await open("scene=first");
+  await click(".pick1", "New project…");
+  await isLevel("a new project at the first start", true);
+  await page.press("Escape");
+  await until("the dialog closes", () => !document.querySelector("dialog[open]"));
+  await click(".pick1", "Just chat");
+  await isLevel("the provider without a folder");
+});
+
 test("projects fold: one alone, and all of them with their heading", async () => {
   await open("scene=thought");
-  const tops = () => page.run(() => [...document.querySelectorAll(".wsh:not(.off)")].map((it) => it.getBoundingClientRect().top).sort((a, b) => a - b));
+  const tops = () => page.run(() => [...document.querySelectorAll(".wsh:not(.off,.chh)")].map((it) => it.getBoundingClientRect().top).sort((a, b) => a - b));
   const count = (await tops()).length;
   expect(count).toBeGreaterThan(2);
-  for (let n = 0; n < count; n++) await page.run((n) => document.querySelectorAll<HTMLElement>(".wfo")[n]!.click(), n);
+  for (let n = 0; n < count; n++) await page.run((n) => document.querySelectorAll<HTMLElement>(".wsh:not(.chh) .wfo")[n]!.click(), n);
   await isLevel("folded projects");
   // Without sessions between them they stand like any rows.
   const folded = await tops();

@@ -1,6 +1,6 @@
 import type { Desk } from "./desk";
 import { Search } from "./search";
-import { type Item, STATES, type State } from "./sidebar";
+import { CHATS, type Item, STATES, type State } from "./sidebar";
 import { Store } from "./store";
 
 export type By = "state" | "workspace" | "date";
@@ -37,7 +37,7 @@ export class Hall extends Store {
     Object.assign(this, change);
     this.most = PAGE;
     this.top = 0;
-    if ("text" in change || "root" in change) this.search.for(this.text, this.root);
+    if ("text" in change || "root" in change) this.search.for(this.text, this.root === CHATS ? null : this.root);
     this.changed();
   }
   more() {
