@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use jiff::{Timestamp, ZonedDateTime};
+use servo_agent_sdk::helpers::files::FileLock;
 use servo_agent_sdk::{
     BrowserCell, QuestionLine, QuestionPage, QuestionSection, Role, RunHost, RunOutlook, Runner,
     SESSION_TMP_DIR, SESSIONS_DIR, SessionId,
@@ -192,6 +193,7 @@ impl Automations {
                 store,
                 host,
                 day_cost_micros,
+                awake_since: None,
             },
         })
     }
@@ -448,7 +450,7 @@ impl Automations {
             return store.write(&draft, bytes).map_err(said);
         }
         self.put(proposal)?;
-        let forgotten = store.change(|state| {
+        let forgotten = store.change_now(|state| {
             // What was approved earlier is not in the file any more, and the owner knows.
             if let Some(entry) = state.automations.get_mut(&proposal.name) {
                 entry.approved = None;
@@ -498,14 +500,14 @@ impl Automations {
             scripts: proposal.scripts.clone(),
             gh: proposal.gh.clone(),
         };
-        self.desk.turn_on(name, approved, now).map_err(said)?;
+        self.desk.turn_on(name, approved, now).await.map_err(said)?;
         // After it is on, because a service that finds none that is on goes away.
         let installed = {
-            let _alone = self.store().lock(INSTALLING).map_err(said)?;
+            let _alone = self.store().lock(INSTALLING).await.map_err(said)?;
             self.desk.host.install_service().await
         };
         if let Err(error) = installed {
-            let off = self.desk.turn_off(name, "", false).await;
+            let off = self.desk.turn_off(name).await;
             off.map_err(said)?;
             return Err(format!(
                 "{name} is saved, and off, because its background service could not be \
@@ -530,7 +532,7 @@ impl Automations {
     pub async fn turn_off(&self, name: &str) -> Result<bool, String> {
         let state = self.known(name)?;
         let on = state.automations.get(name).is_some_and(|entry| entry.on);
-        self.desk.turn_off(name, "", false).await.map_err(said)?;
+        self.desk.turn_off(name).await.map_err(said)?;
         self.rest().await?;
         Ok(on)
     }
@@ -543,7 +545,7 @@ impl Automations {
     pub async fn remove(&self, name: &str) -> Result<(), String> {
         self.known(name)?;
         let store = self.store();
-        self.desk.turn_off(name, "", false).await.map_err(said)?;
+        self.desk.turn_off(name).await.map_err(said)?;
         let mut gone = vec![store.file(name), store.draft(name), store.log_file(name)];
         let mut others = Vec::new();
         for other in self.names()?.iter().filter(|other| *other != name) {
@@ -579,7 +581,7 @@ impl Automations {
                 state.automations.remove(name);
             }
         });
-        forgotten.map_err(said)?;
+        forgotten.await.map_err(said)?;
         self.rest().await
     }
 
@@ -620,7 +622,7 @@ impl Automations {
             let names: Vec<_> = state.automations.keys().cloned().collect();
             (state.greeted.replace(now), names)
         };
-        let (before, names) = store.change(greeted).map_err(said)?;
+        let (before, names) = store.change_now(greeted).map_err(said)?;
         let (mut ran, mut unfinished) = (0_usize, 0_usize);
         for name in names {
             for line in store.read_log(&name).map_err(said)? {
@@ -698,6 +700,14 @@ impl Automations {
         }
     }
 
+    /// The same for the service, which has looked without a break since `awake_since`. A time
+    /// that has come after that is not late, however long the look before took.
+    #[must_use]
+    pub fn awake_since(mut self, awake_since: Option<Timestamp>) -> Self {
+        self.desk.awake_since = awake_since;
+        self
+    }
+
     /// What the service does each time something is to be done.
     ///
     /// # Errors
@@ -749,13 +759,13 @@ impl Automations {
     /// # Errors
     ///
     /// When the lock cannot be used.
-    pub fn serve_alone(&self) -> Result<Option<fs::File>, String> {
+    pub fn serve_alone(&self) -> Result<Option<FileLock>, String> {
         self.store().try_lock(SERVING).map_err(said)
     }
 
     /// Take the service away once nothing is on and nothing runs.
     async fn rest(&self) -> Result<(), String> {
-        let _alone = self.store().lock(INSTALLING).map_err(said)?;
+        let _alone = self.store().lock(INSTALLING).await.map_err(said)?;
         let state = self.state()?;
         let busy = |entry: &Entry| entry.on || !entry.runs.is_empty();
         if state.automations.values().any(busy) {
@@ -786,6 +796,11 @@ impl Automations {
     /// All of them as they stand, those that need the owner first.
     pub(crate) async fn all(&self, now: &ZonedDateTime) -> Result<(Vec<Listed>, Day), String> {
         self.look(now).await;
+        self.kept(now)
+    }
+
+    /// The same without a look at the runs, which reads everything that they did.
+    pub(crate) fn kept(&self, now: &ZonedDateTime) -> Result<(Vec<Listed>, Day), String> {
         let state = self.state()?;
         let mut all = Vec::new();
         for name in self.names()? {
@@ -836,7 +851,7 @@ impl Automations {
             scripts
         });
         let scripts = scripts.unwrap_or_default();
-        let memories = self.store().memories(name);
+        let memories = self.store().memories(name).map_err(said)?;
         let checked = memories.last().map(|(at, last)| (at, last.clone()));
         let mut log = self.store().read_log(name).map_err(said)?;
         log.reverse();
