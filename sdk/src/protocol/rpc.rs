@@ -57,7 +57,7 @@ pub use browser::{
     ForgetBrowserSite, JobPort, KeepBrowserTabs, ReadBrowserProjects, ReadBrowserTabs,
     TakeDownload, TakenDownload,
 };
-pub use described::{DescribedAgent, DescribedTool, SecretKey};
+pub use described::{DescribedAgent, DescribedShell, DescribedTool, SecretKey};
 pub use github::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
     ReadGitHub, SignInToGitHub, SignOutOfGitHub,

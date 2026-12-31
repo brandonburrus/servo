@@ -922,6 +922,85 @@ async fn a_closed_command_reads_its_list_and_writes_its_temporary_files() {
     assert!(!run(&executor, ask(other)).await.0);
 }
 
+/// What the shell of an agent that a program built gets.
+#[tokio::test]
+async fn a_command_held_to_its_workspace_sees_that_and_what_its_session_put_out() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    for name in ["outputs/bash-1.txt", "bin/find-order", "notes/today"] {
+        home.write(&format!(".servo/sessions/s/{name}"), "held");
+    }
+    home.write(".servo/sessions/s/run/record.guard", "{}");
+    home.write("given/file", "ordinary");
+    std::os::unix::fs::symlink(home.at("other/file"), home.work().join("out")).expect("a link");
+    let context = home
+        .context()
+        .with_policy(NetworkPolicy::default().with_mode(NetworkMode::Off))
+        .with_reads(ReadScope::Workspace(vec![home.at("given")]));
+    let passes = async |context: &ExecutorContext, cwd: PathBuf, lines: &[&str]| {
+        let executor = created(context);
+        let mut passed = Vec::new();
+        for line in lines {
+            let mut spec = home.spec(line).with_grant(Some(Grant::Unsandboxed));
+            spec.cwd.clone_from(&cwd);
+            if run(&executor, spec).await.0 {
+                passed.push((*line).to_owned());
+            }
+        }
+        passed
+    };
+    let allowed = [
+        "cat file sub/file ~/given/file && echo x > new && git status",
+        "cat ~/.servo/sessions/s/outputs/bash-1.txt ~/.servo/sessions/s/bin/find-order",
+        "echo x > ~/.servo/sessions/s/tmp/kept && cat /tmp/kept",
+    ];
+    assert_eq!(passes(&context, home.work(), &allowed).await, allowed);
+    let refused = [
+        "cat out",
+        "cat ~/other/file",
+        "cat ~/.bashrc",
+        "cat ~/.ssh/id_ed25519.pub",
+        "cat /etc/passwd",
+        "ls ~/.servo/config.json ~/.agents",
+        "cat ~/.servo/sessions/s/events.jsonl",
+        "cat ~/.servo/sessions/s/notes/today",
+        "cat ~/.servo/sessions/s/run/record.guard",
+        "cat ~/.servo/sessions/other/events.jsonl",
+        "echo x > ~/given/file",
+        "echo x > ~/.servo/sessions/s/outputs/bash-1.txt",
+        "echo x > .servo.json",
+        "echo x >> .git/config",
+        "echo x > .git/hooks/post-commit",
+        "echo x > ~/other/new",
+    ];
+    let none: [&str; 0] = [];
+    assert_eq!(passes(&context, home.work(), &refused).await, none);
+
+    let read_only = context.clone().with_read_only(true);
+    let lines = ["cat file", "echo x > /tmp/more", "echo x > file", "rm new"];
+    assert_eq!(passes(&read_only, home.work(), &lines).await, lines[..2]);
+
+    // Of a session with no project it is the folder that Servo keeps for it.
+    home.write(".servo/app/chats/s/file", "ordinary");
+    home.write(".servo/app/chats/other/file", "another user's");
+    let mut chat = context;
+    chat.workspace = home.at(".servo/app/chats/s");
+    let lines = [
+        "cat file && echo x > new",
+        "ls ~/given",
+        "cat ../other/file",
+        "cat ~/work/file",
+        "cat ~/.servo/config.json",
+        "echo x > ../new",
+    ];
+    assert_eq!(
+        passes(&chat, home.at(".servo/app/chats/s"), &lines).await,
+        lines[..2]
+    );
+}
+
 /// What `line` was refused, as `operation target` with the home left out.
 async fn refused(home: &Home, executor: &Arc<dyn Executor>, line: &str) -> Vec<Denial> {
     let mut child = executor.spawn(home.spec(line)).expect("started");

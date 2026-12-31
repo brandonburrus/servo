@@ -210,6 +210,14 @@ impl App {
                 return Err(refusal(Error::Invalid(problem)));
             }
         };
+        if let (Some(agent), Some(dir)) = (agent, &dir)
+            && !crate::described::shell::fits(agent.described(), &self.home, dir)
+        {
+            return Err(refusal(Error::Invalid(format!(
+                "the shell of this agent does not work in {}, which is the folder of the session",
+                dir.display()
+            ))));
+        }
         // A folder that is gone is for the host to complain of.
         let Settled {
             walk,

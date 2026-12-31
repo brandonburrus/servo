@@ -1157,13 +1157,15 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             "fix the skills in the agent definition, or add the skill",
         ));
     }
+    let described = prepared.overrides.agent.as_ref().map(Offered::of);
     // What a command of a read-only session starts has no write access either.
     let read_only = resumed.as_ref().is_some_and(|resumed| resumed.read_only)
         || run_as.as_ref().is_some_and(|spec| spec.read_only)
         || asked_read_only
         || (read_only_if_held && prepared.enforces_read_only())
         || recorded_read_only
-        || start.parent.as_ref().is_some_and(Inherited::read_only);
+        || start.parent.as_ref().is_some_and(Inherited::read_only)
+        || described.as_ref().is_some_and(Offered::is_read_only);
     let enforced = read_only && prepared.enforces_read_only();
     #[cfg(target_os = "linux")]
     if resumed.is_none() && start.parent.is_none() {
@@ -1173,7 +1175,6 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     if read_only && !enforced && resumed.is_none() {
         warnings.push(unenforced_read_only(&prepared));
     }
-    let described = prepared.overrides.agent.as_ref().map(Offered::of);
     let role = match &resumed {
         Some(resumed) => crate::plan::Role::Child {
             base: resumed.base.clone(),
@@ -1339,7 +1340,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     if let Some(only) = only_command.filter(|_| recorded_only_command.is_none()) {
         session.record_only_command(&only);
     }
-    if read_only && resumed.is_none() && !recorded_read_only {
+    // An agent of a program is described anew each time.
+    if read_only && resumed.is_none() && !recorded_read_only && described.is_none() {
         session.record_read_only();
     }
     if let Some(name) = &name {

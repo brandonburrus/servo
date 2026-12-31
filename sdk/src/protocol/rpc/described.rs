@@ -31,6 +31,9 @@ pub struct DescribedAgent {
     /// Settings by their key, such as `memory.approve`. They are all the config there is.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub settings: Map<String, Value>,
+    /// The shell it has. Without one, `bash` runs the commands of the agent and nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<DescribedShell>,
     /// The key of its provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<SecretKey>,
@@ -51,7 +54,48 @@ impl DescribedAgent {
         with_commands => commands: Vec<String>,
         with_skills => skills: Vec<PathBuf>,
         with_settings => settings: Map<String, Value>,
+        with_shell => shell: Option<DescribedShell>,
         with_key => key: Option<SecretKey>,
+    );
+}
+
+/// What a shell of an agent reaches: the programs of the system, the folder it works in, and one
+/// for temporary files.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct DescribedShell {
+    /// The folder it works in, which is also that of the session. Without one the session is a
+    /// chat, with an empty folder of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PathBuf>,
+    /// Whether it cannot write there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+    /// The hosts it reaches, as `example.com`, `example.com:443`, or `*.example.com`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_hosts: Vec<String>,
+    /// Whether it runs without a sandbox, with everything that the user of the program can do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsandboxed: bool,
+    /// The home folder of whoever runs the program, where keys and the like stay closed also
+    /// when the workspace is above them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<PathBuf>,
+}
+
+impl DescribedShell {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    with_fields!(
+        with_workspace => workspace: Option<PathBuf>,
+        with_read_only => read_only: bool,
+        with_allow_hosts => allow_hosts: Vec<String>,
+        with_unsandboxed => unsandboxed: bool,
+        with_home => home: Option<PathBuf>,
     );
 }
 

@@ -1045,8 +1045,16 @@ impl Prepared {
     ) -> Shell {
         let mut settings = ShellSettings::from_config(&self.config, workspace);
         settings.home = user_home(&self.env);
-        // Nothing is told of a file that nothing in the session can look into.
         let agent = self.overrides.agent.as_ref();
+        // Its home is a folder that the sandbox closes.
+        if agent.is_some_and(|agent| Offered::of(agent).has_sandbox())
+            && let Some(temporary) = session.map(servo_agent_core::OpenSession::temp_dir)
+        {
+            let home = temporary.display().to_string();
+            settings.extra_env.push(("HOME".to_owned(), home));
+            settings.home = Some(temporary);
+        }
+        // Nothing is told of a file that nothing in the session can look into.
         let can_read = agent.is_none_or(|agent| Offered::of(agent).can_read());
         let outputs = session.filter(|_| can_read);
         settings.outputs_dir = outputs.map(servo_agent_core::OpenSession::outputs_dir);
@@ -1120,6 +1128,10 @@ impl Prepared {
             .executor_context_with_redaction(workspace, session, emitter, boundary)
             .with_file_rules(held.file_rules)
             .with_read_only(held.read_only);
+        let context = match &self.overrides.agent {
+            Some(agent) => crate::described::shell::held(context, agent.described()),
+            None => context,
+        };
         let mode = &self.config.sandbox.mode;
         let first = create_executor(&self.plugins, mode, &context)?;
         let (Some(in_force), Some(registered)) = (held.in_force, self.plugins.executor(mode))
@@ -1192,7 +1204,11 @@ impl Prepared {
                 redactor: std::sync::Arc::clone(&redactor),
             }) as std::sync::Arc<dyn AuditSink>
         });
-        let home = user_home(&self.env);
+        // The home of an agent is a folder for its sessions, and has nothing to protect.
+        let agent = self.overrides.agent.as_ref();
+        let shell = agent.and_then(|agent| agent.described().shell.as_ref());
+        let home = shell.and_then(|shell| shell.home.clone());
+        let home = home.or_else(|| user_home(&self.env));
         let read_deny =
             servo_agent_sdk::resolve_read_deny(home.as_deref(), &self.config.sandbox.read_deny);
         servo_agent_sdk::ExecutorContext::new(

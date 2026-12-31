@@ -32,7 +32,7 @@
 //! ```
 //!
 //! With nothing else set, the model can run the commands of its agent and nothing else: there is
-//! no shell, no file, and no network.
+//! no shell, no file, and no network. A [`Shell`] opens as much as you name.
 //!
 //! All of this needs a Tokio runtime with its time and I/O drivers on.
 
@@ -50,11 +50,13 @@ mod home;
 mod options;
 mod program;
 mod session;
+mod shell;
 mod tool;
 
 pub use error::{Error, Result};
 pub use options::{Decision, Limits, Permission, Question, Reply};
 pub use session::{Answer, Event, Run, Session};
+pub use shell::Shell;
 pub use tool::{Call, Handler, Tool, WithArgs, WithCall};
 
 use self::home::Home;
@@ -62,6 +64,7 @@ use self::options::Handlers;
 use self::program::Program;
 use self::session::With;
 use self::tool::Context;
+pub use crate::protocol::PermissionMode;
 use crate::protocol::SessionId;
 use crate::protocol::rpc::{
     DescribedAgent, Need, OpenSession, Opening, SecretKey, StartSession, Which,
@@ -91,6 +94,7 @@ struct Parts {
     tools: Vec<Tool>,
     skills: Vec<PathBuf>,
     settings: Map<String, Value>,
+    shell: Option<Shell>,
     key: Key,
     limits: Limits,
     handlers: Handlers,
@@ -127,6 +131,26 @@ macro_rules! agent {
             pub fn tool(mut self, tool: Tool) -> Self {
                 self.0.tools.push(tool);
                 self
+            }
+
+            /// Give the model a real shell. Without this, `bash` runs the commands of the agent
+            /// and nothing else.
+            #[must_use]
+            pub fn shell(mut self, shell: Shell) -> Self {
+                self.0.shell = Some(shell);
+                self.0.running = Arc::default();
+                self
+            }
+
+            /// Which lines of the shell run at once. Without this it is
+            /// [`PermissionMode::Manual`], which asks
+            /// [`on_permission`](Self::on_permission) about each line that does more than read.
+            ///
+            /// The agent's own commands run in every mode, but for a [`Tool`] that
+            /// [asks](Tool::ask).
+            #[must_use]
+            pub fn permissions(self, mode: PermissionMode) -> Self {
+                self.setting("permissions.mode", mode.as_str())
             }
 
             /// What each run may use. Without this it is [`Limits::default`].
@@ -321,6 +345,7 @@ impl Parts {
             tools: Vec::new(),
             skills: Vec::new(),
             settings: Map::new(),
+            shell: None,
             key: Key::Usual,
             limits: Limits::default(),
             handlers: Handlers::default(),
@@ -340,7 +365,8 @@ impl Parts {
         if self.handlers.question.is_some() {
             commands.push(ASK_USER.to_owned());
         }
-        if !self.is_loop {
+        // A shell has programs for that.
+        if !self.is_loop && self.shell.is_none() {
             commands.push(READ.to_owned());
         }
         let skills = self.skills.iter().map(std::path::absolute);
@@ -352,6 +378,7 @@ impl Parts {
             .with_commands(commands)
             .with_skills(skills)
             .with_settings(self.settings.clone())
+            .with_shell(self.shell.as_ref().map(Shell::described).transpose()?)
             .with_key(self.key()?))
     }
 
@@ -388,16 +415,22 @@ impl Parts {
             Error::NoServo(format!("the folder for its files cannot be made: {error}"))
         })?;
         let program = self.program.as_deref();
-        let program = Program::start(program, Arc::new(home), None).await?;
+        // Without a sandbox its commands are those of whoever runs this.
+        let is_open = self.shell.as_ref().is_some_and(|shell| shell.unsandboxed);
+        let user_home = is_open.then(shell::user_home).flatten();
+        let program = Program::start(program, Arc::new(home), user_home).await?;
         *running = Some(Arc::clone(&program));
         Ok(program)
     }
 
     async fn open(&self, id: Option<&SessionId>, context: Option<Context>) -> Result<Session> {
         let described = self.described()?;
-        let which = match id {
-            Some(id) => Which::Id(id.clone()),
-            None => Which::New(StartSession::chat()),
+        let workspace = described.shell.as_ref();
+        let workspace = workspace.and_then(|shell| shell.workspace.clone());
+        let which = match (id, workspace) {
+            (Some(id), _) => Which::Id(id.clone()),
+            (None, Some(workspace)) => Which::New(StartSession::new(workspace)),
+            (None, None) => Which::New(StartSession::chat()),
         };
         let program = self.program().await?;
         let open = OpenSession::new(which).with_agent(Some(described));

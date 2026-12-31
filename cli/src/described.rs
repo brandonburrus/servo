@@ -5,6 +5,7 @@
 //! not in it by itself.
 
 mod read;
+pub(crate) mod shell;
 mod tools;
 
 use std::collections::BTreeSet;
@@ -17,6 +18,7 @@ use servo_agent_sdk::{CommandSpec, GivenAgent, Plugin};
 
 use crate::args::Fail;
 use crate::plugins;
+use servo_agent_plugin_sandbox::PLUGIN_ID as SANDBOX;
 use servo_agent_plugin_skills::PLUGIN_ID as SKILLS;
 
 /// Where a key that came with a description is looked up. It is no variable of any process.
@@ -66,6 +68,8 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
         set(&["session", "auto_title"], json!(false)),
         set(&["session", "output_instructions"], json!("")),
         set(&["update", "check"], json!(false)),
+        // Whoever answers for the owner is a program, so nothing is let through without it.
+        set(&["permissions", "mode"], json!("manual")),
     ];
     if !agent.skills.is_empty() {
         settings.push(set(&[SKILLS, "global_dirs"], json!(agent.skills)));
@@ -82,6 +86,8 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
             value: value.clone(),
         });
     }
+    let of_sandbox = shell::settings(agent.shell.as_ref()).into_iter();
+    settings.extend(of_sandbox.map(|(key, value)| set(&["sandbox", key], value)));
     // Last, so that no setting turns a plugin on, or keeps a session that nobody has.
     settings.push(set(&["session", "on_disconnect"], json!("stop")));
     settings.extend(off);
@@ -91,7 +97,8 @@ fn settings(agent: &DescribedAgent) -> Result<Vec<ConfigOverride>, Fail> {
 fn wanted_plugins(agent: &DescribedAgent) -> BTreeSet<&'static str> {
     let of = |name: &String| COMMANDS.iter().find(|(command, _)| command == name);
     let theirs = agent.commands.iter().filter_map(of).map(|(_, id)| *id);
-    ALWAYS.into_iter().chain(theirs).collect()
+    let sandbox = agent.shell.iter().map(|_| SANDBOX);
+    ALWAYS.into_iter().chain(theirs).chain(sandbox).collect()
 }
 
 /// Whether `agent` can be built, asked before anything is started for it.
@@ -111,6 +118,9 @@ pub(crate) fn check(agent: &DescribedAgent) -> Result<(), Fail> {
     if let Some(folder) = agent.skills.iter().find(|folder| !folder.is_dir()) {
         let problem = format!("there is no folder {} for skills", folder.display());
         return Err(refused(problem));
+    }
+    if let Some(shell) = &agent.shell {
+        shell::check(shell)?;
     }
     check_tools(&agent.tools, None)?;
     let taken = |tool: &&DescribedTool| COMMANDS.iter().any(|(name, _)| *name == tool.name);
@@ -178,6 +188,9 @@ pub(crate) fn plugin(agent: &GivenAgent) -> Arc<dyn Plugin> {
 pub(crate) struct Offered {
     pub(crate) instructions: String,
     names: BTreeSet<String>,
+    has_shell: bool,
+    unsandboxed: bool,
+    read_only: bool,
 }
 
 impl Offered {
@@ -187,6 +200,9 @@ impl Offered {
         Self {
             instructions: agent.instructions.clone(),
             names: agent.commands.iter().cloned().chain(tools).collect(),
+            has_shell: agent.shell.is_some(),
+            unsandboxed: agent.shell.as_ref().is_some_and(|shell| shell.unsandboxed),
+            read_only: agent.shell.as_ref().is_some_and(|shell| shell.read_only),
         }
     }
 
@@ -200,9 +216,22 @@ impl Offered {
         self.reach() != Reach::Commands || self.has(read::NAME)
     }
 
+    /// Whether a sandbox holds its shell to what was opened.
+    pub(crate) fn has_sandbox(&self) -> bool {
+        self.has_shell && !self.unsandboxed
+    }
+
+    /// Whether it cannot write in its workspace.
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
     /// What a line of its `bash` can run.
     pub(crate) fn reach(&self) -> Reach {
-        Reach::Commands
+        match self.has_shell {
+            true => Reach::CommandsAndShell,
+            false => Reach::Commands,
+        }
     }
 }
 
