@@ -34,7 +34,7 @@ pub(super) type Lines = BTreeMap<u64, Arc<str>>;
 
 /// One log to take apart.
 pub(super) struct Log<'a> {
-    pub(super) events: &'a Arc<Vec<Event>>,
+    pub(super) events: &'a Arc<[Arc<Event>]>,
     pub(super) lines: &'a Lines,
     /// The session's directory, which has the blobs its records cite. A session that keeps
     /// no log has none.
@@ -50,7 +50,11 @@ impl Log<'_> {
         let events = Arc::clone(self.events);
         let reviews = dir.join(KEPT_DIR);
         SentRequests::new(move |seq| {
-            replay::sent(&dir, &events, seq)
+            // Rebuilding a request takes the events in one stretch, which is copied for as
+            // long as that takes.
+            let until = events.iter().take_while(|event| event.seq() <= Some(seq));
+            let log: Vec<Event> = until.map(|event| Event::clone(event)).collect();
+            replay::sent(&dir, &log, seq)
                 .map_err(|error| servo_agent_sdk::Error::Other(error.to_string()))
         })
         .with_reviews(move |req_id| sent_review(&reviews, req_id))
@@ -120,7 +124,7 @@ fn unsent_thinking(steps: &mut [InspectedStep]) {
 ///
 /// It reads the edits the way [`EditContextPolicy`](servo_agent_sdk::EditContextPolicy)
 /// applies them, so what is said to be gone is what the model is not sent.
-fn replaced(steps: &mut [InspectedStep], events: &[Event]) {
+fn replaced(steps: &mut [InspectedStep], events: &[Arc<Event>]) {
     let mut edits: Vec<(u64, usize)> = Vec::new();
     for (at, step) in steps.iter().enumerate() {
         for (event, record) in step.events.iter().zip(&step.records) {
@@ -136,7 +140,7 @@ fn replaced(steps: &mut [InspectedStep], events: &[Event]) {
     let sizes = super::sizes(events);
     let by_seq: HashMap<u64, &Event> = events
         .iter()
-        .filter_map(|event| Some((event.seq()?, event)))
+        .filter_map(|event| Some((event.seq()?, &**event)))
         .collect();
     let mut pinned: HashSet<&MsgId> = HashSet::new();
     // Which edit has a message, as its place in `edits`.
@@ -241,8 +245,8 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn read(&mut self, event: &Event, first_tools: Option<&Option<BlobRef>>) {
-        let event = Arc::new(event.clone());
+    fn read(&mut self, event: &Arc<Event>, first_tools: Option<&Option<BlobRef>>) {
+        let event = Arc::clone(event);
         let over = match &event.payload {
             EventPayload::TurnStarted { .. } | EventPayload::SessionResumed { .. } => true,
             // One that has its summaries ends with whatever is done next. Until then, a
