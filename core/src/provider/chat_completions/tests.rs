@@ -5355,3 +5355,78 @@ async fn an_error_message_is_redacted_without_its_control_characters() {
     assert!(shown.contains("bad key"), "{shown}");
     assert!(!shown.contains("sk-test"), "{shown}");
 }
+
+/// What a request for a stream gives when the endpoint answers it with `body`.
+async fn answered_with(body: &str) -> (Vec<ModelDelta>, Option<Error>) {
+    let (base_url, _server) = serve_once(format!(
+        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    ))
+    .await;
+    let provider = served(&base_url);
+    let wire = provider.encode(&request()).expect("encodes");
+    let mut stream = provider
+        .send(wire, CancellationToken::new())
+        .await
+        .expect("sends");
+    let mut deltas = Vec::new();
+    while let Some(item) = futures::StreamExt::next(&mut stream).await {
+        match item {
+            Ok(delta) => deltas.push(delta),
+            Err(error) => return (deltas, Some(error)),
+        }
+    }
+    (deltas, None)
+}
+
+#[tokio::test]
+async fn a_whole_reply_in_place_of_a_stream_is_read() {
+    let body =
+        "\n{\"choices\":[{\"message\":{\"content\":\"hi\"},\n\n\"finish_reason\":\"stop\"}]}";
+    let (deltas, error) = answered_with(body).await;
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(deltas[0], ModelDelta::Text(TextDelta::new("hi")));
+    assert!(
+        matches!(&deltas[1], ModelDelta::Finish { .. }),
+        "{deltas:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_that_is_no_stream_is_shown_and_not_asked_for_again() {
+    for (body, said) in [
+        (
+            r#"{"error":{"message":"model not available","code":"model_not_found"}}"#,
+            "model not available",
+        ),
+        (r#"{"detail": "no such route"}"#, "no such route"),
+        ("<html>\n\n<p>Sign in to the proxy</p></html>", "<html>"),
+        ("upstream: unavailable", "upstream: unavailable"),
+    ] {
+        let (deltas, error) = answered_with(body).await;
+        let error = error.expect("no reply");
+        assert!(deltas.is_empty(), "{deltas:?}");
+        assert!(error.to_string().contains(said), "{error}");
+        assert!(!error.is_retryable(), "{error}");
+    }
+}
+
+/// The same cut is the same failure wherever in an event it falls.
+#[tokio::test]
+async fn a_stream_that_ends_inside_an_event_is_a_broken_stream() {
+    for body in [
+        "",
+        ": waiting\n\n",
+        "da",
+        "data: {\"choices\":[{\"del",
+        "data: {\"choices\":[]}\n\ndata: [DO",
+    ] {
+        let (_, error) = answered_with(body).await;
+        let error = error.expect("no reply");
+        assert!(error.is_retryable(), "{body}: {error}");
+        assert!(
+            error.to_string().contains("without a completion signal"),
+            "{body}: {error}"
+        );
+    }
+}

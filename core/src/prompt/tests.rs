@@ -669,8 +669,72 @@ async fn a_command_that_comes_and_goes_moves_what_is_after_the_index() {
         (prompt.text(), prompt.sections(), prompt.sizes()),
         (with.text(), with.sections(), with.sizes())
     );
+    assert_eq!(prompt.shared(), with.shared());
     prompt.lists(&browser, false);
     assert_eq!(prompt, without);
+}
+
+/// The first command brings the block of the index with it, and the last one takes it away.
+#[tokio::test]
+async fn the_index_comes_with_its_first_command_and_goes_with_its_last() {
+    let contributions = with_base(registry("agents_md", vec![Stub::text("root", 150)]));
+    let about = HostBlock {
+        id: "agent.about".to_owned(),
+        order: 1_000,
+        text: "You are an agent.".to_owned(),
+    };
+    let render = async |commands: &[IndexEntry]| {
+        let said = Said {
+            added: std::slice::from_ref(&about),
+            ..Said::default()
+        };
+        let limit = SYSTEM_PROMPT_WARN_LIMIT;
+        render_with_blocks(&env(), &contributions, commands, limit, said).await
+    };
+    let browser = IndexEntry::new("browser", "Use a web page.");
+    let without = render(&[]).await;
+    let with = render(std::slice::from_ref(&browser)).await;
+
+    let mut prompt = without.clone();
+    prompt.lists(&browser, true);
+    assert_eq!(prompt.text(), with.text());
+    assert_eq!(prompt.sections(), with.sections());
+    assert_eq!(prompt.sizes(), with.sizes());
+    assert_eq!(prompt.shared(), with.shared());
+    prompt.lists(&browser, false);
+    assert_eq!(prompt, without);
+
+    let mut alone = render_with_blocks(
+        &env(),
+        &Contributions::default(),
+        std::slice::from_ref(&browser),
+        SYSTEM_PROMPT_WARN_LIMIT,
+        Said::default(),
+    )
+    .await;
+    alone.lists(&browser, false);
+    assert_eq!(alone.text(), CLOSING);
+    alone.lists(&browser, true);
+    assert!(alone.text().starts_with(INDEX_INTRODUCTION));
+    assert!(alone.text().ends_with(&format!("web page.\n\n{CLOSING}")));
+}
+
+#[tokio::test]
+async fn a_layout_that_does_not_fit_its_text_is_not_used() {
+    let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT).await;
+    let layout = prompt.layout().expect("rendered here");
+    let whole = prompt.recorded(prompt.text().to_owned(), &layout);
+    assert_eq!(whole.expect("fits").sections(), prompt.sections());
+
+    let cut = &prompt.text()[..prompt.text().len() / 2];
+    assert_eq!(prompt.recorded(cut.to_owned(), &layout), None);
+    let copy = prompt.copied("é", Some(&layout));
+    assert_eq!(copy.shared(), None);
+    assert_eq!(copy.rewritten(|_| {}), copy);
+
+    let mut swapped = layout.clone();
+    swapped.sections.reverse();
+    assert_eq!(prompt.recorded(prompt.text().to_owned(), &swapped), None);
 }
 
 /// Two checkouts of a project are told the same up to where they work, so a provider
