@@ -206,34 +206,11 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
     servo_agent_sdk::Transcript::from_events(events).into_snapshot()
 }
 
-pub(crate) fn is_history(payload: &EventPayload) -> bool {
-    matches!(
-        payload,
-        EventPayload::TurnStarted { .. }
-            | EventPayload::TurnFinished { .. }
-            | EventPayload::CommandReaped { .. }
-            | EventPayload::Warning { .. }
-            | EventPayload::ModelError { .. }
-            | EventPayload::ModelRetry { .. }
-            | EventPayload::ContextEdit { .. }
-            | EventPayload::ApprovalRequested { .. }
-            | EventPayload::ApprovalResolved { .. }
-            | EventPayload::QuestionRequested { .. }
-            | EventPayload::QuestionResolved { .. }
-    )
-}
-
 /// Add what `payload` says about the session's history, which is everything a
 /// snapshot holds besides the session's identity and transcript.
 ///
 /// Shared by [`fold`] and the live session, so a context policy sees the history
 /// a reader of the log would.
-pub(crate) fn record(snapshot: &mut SessionSnapshot, payload: impl Into<EventPayload>) {
-    let payload = payload.into();
-    record_ref(snapshot, &payload);
-}
-
-/// Add what `payload` says about the session's history, borrowing it.
 pub(crate) fn record_ref(snapshot: &mut SessionSnapshot, payload: &EventPayload) {
     match payload {
         EventPayload::TurnStarted { turn_id } => {

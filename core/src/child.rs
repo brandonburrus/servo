@@ -1743,7 +1743,7 @@ impl SessionOps for CurrentSession {
     // next request is the one that carries it. Neither waits for the turn.
     async fn context(&self) -> Result<ContextInfo> {
         let mut info = self.lineage.hosting.context.get();
-        info.edits = self.lineage.emitter.history().edits;
+        info.edits = self.lineage.emitter.edits();
         Ok(info)
     }
 

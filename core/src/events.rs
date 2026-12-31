@@ -27,11 +27,13 @@ mod viewing;
 
 use crate::attention::by_owner;
 use crate::clock::utc_now;
-use crate::fold::{is_history, record};
+use crate::fold::record_ref;
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
 use crate::metering::{Gauge, Outstanding};
+use crate::store::StoreError;
 use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
 use crate::title::retitle;
+use crate::warn_once::WarnOnce;
 use history::{History, Recorded, Span, Starts, fitting};
 
 pub(crate) use history::LogSpan;
@@ -225,6 +227,8 @@ impl Emitter {
         earlier.retries.append(&mut history.retries);
         earlier.reaped.append(&mut history.reaped);
         earlier.edits.append(&mut history.edits);
+        earlier.approvals.append(&mut history.approvals);
+        earlier.questions.append(&mut history.questions);
         *history = earlier;
     }
 
@@ -232,6 +236,16 @@ impl Emitter {
     /// edits committed so far, in a snapshot that says nothing else.
     pub(crate) fn history(&self) -> SessionSnapshot {
         self.history_guard().clone()
+    }
+
+    /// The context edits committed so far.
+    pub(crate) fn edits(&self) -> Vec<servo_agent_sdk::ContextEdit> {
+        self.history_guard().edits.clone()
+    }
+
+    /// How many context edits were committed so far.
+    pub(crate) fn edit_count(&self) -> usize {
+        self.history_guard().edits.len()
     }
 
     /// How the newest turn ended, if there is one and it has.
@@ -324,8 +338,7 @@ impl Emitter {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         // One conversion serves both the observers and the history, and only
-        // events that need either pay for it; the history takes its own clone
-        // only when it keeps the payload.
+        // events that need either pay for it.
         let observed = (attachment.is_some()
             || logging.is_some()
             || follower.is_some()
@@ -345,9 +358,7 @@ impl Emitter {
                 follower(&payload);
             }
             self.gauge().note(&payload);
-            if is_history(&payload) {
-                record(&mut self.history_guard(), payload.clone());
-            }
+            record_ref(&mut self.history_guard(), &payload);
             if let Some(attachment) = attachment {
                 attachment
                     .trace
@@ -436,9 +447,6 @@ impl Emitter {
         if !attachment.deliver_warning {
             return;
         }
-        if !attachment.log.claim_warning(&attachment.session) {
-            return;
-        }
         let payload = CommittedPayload::Warning {
             code: LOGGING_WARNING_CODE.to_owned(),
             message: crate::logging::LOGGING_WARNING_MESSAGE.to_owned(),
@@ -447,10 +455,13 @@ impl Emitter {
                     .to_owned(),
             ),
         };
-        if self.commit_durable(payload).is_some() {
-            attachment.log.consume_warning(&attachment.session);
-        } else {
-            attachment.log.release_warning(&attachment.session);
+        self.tell_once(attachment.log.warning(), &attachment.session, payload);
+    }
+
+    /// Commit `payload`, which tells `warning`, unless another session does or did.
+    fn tell_once(&self, warning: &WarnOnce, session: &SessionId, payload: CommittedPayload) {
+        if warning.claim(session) {
+            warning.settle(session, self.commit_durable(payload).is_some());
         }
     }
 
@@ -469,22 +480,15 @@ impl Emitter {
         if !attachment.deliver_warning {
             return;
         }
-        let Some(message) = attachment.telemetry.claim_warning(&attachment.session) else {
-            return;
-        };
         let payload = CommittedPayload::Warning {
             code: TELEMETRY_WARNING_CODE.to_owned(),
-            message: message.to_owned(),
+            message: crate::telemetry::TELEMETRY_WARNING_MESSAGE.to_owned(),
             hint: Some(
                 "check the otlp endpoint configuration and that the collector is reachable"
                     .to_owned(),
             ),
         };
-        if self.commit_durable(payload).is_some() {
-            attachment.telemetry.consume_warning(&attachment.session);
-        } else {
-            attachment.telemetry.release_warning(&attachment.session);
-        }
+        self.tell_once(attachment.telemetry.warning(), &attachment.session, payload);
     }
 
     /// Flush and close this session's spans. The wait is bounded and yields to
@@ -697,8 +701,9 @@ fn is_logging_warning(payload: &EventPayload) -> bool {
     )
 }
 
-/// Whether a committed payload is history, without converting it first.
-fn is_history_committed(payload: &CommittedPayload) -> bool {
+/// Whether [`record_ref`] would add a committed payload to the history, without converting it
+/// first. A test holds the two to each other for every kind of event.
+pub(crate) fn is_history_committed(payload: &CommittedPayload) -> bool {
     matches!(
         payload,
         CommittedPayload::TurnStarted { .. }
@@ -854,28 +859,35 @@ fn page_start(at: impl Fn(usize) -> Starts, end: usize, limit: usize) -> usize {
         .unwrap_or(0)
 }
 
-/// The page of about `limit` of the newest `events`, or fewer that are long, which are all
-/// that a log holds.
-pub(crate) fn newest_page(mut events: Vec<Event>, limit: usize) -> HistoryPage {
-    let start = page_start(|at| Starts::of(&events[at].payload), events.len(), limit);
-    let events: Vec<_> = events.drain(start..).map(Arc::new).collect();
-    page_of(&events, start > 0)
-}
-
-/// The page of about `limit` of `events` around the one numbered `seq`, or fewer that are
-/// long. It starts where a page may, so what is there can be folded on its own.
-pub(crate) fn around_page(mut events: Vec<Event>, seq: u64, limit: usize) -> HistoryPage {
-    let through = events.partition_point(|event| event.seq().is_none_or(|at| at <= seq));
-    let start = page_start(|at| Starts::of(&events[at].payload), through, limit / 2);
-    let before: Vec<_> = events.drain(start..through).map(Arc::new).collect();
-    let mut page = page_of(&before, start > 0);
+/// The page of about `limit` events of the log at `path`, or fewer that are long: the newest,
+/// or those around the one numbered `around`. It starts where a page may, so what is there can
+/// be folded on its own.
+///
+/// Only the events of the page are held, however long the log is.
+pub(crate) fn stored_page(
+    path: &Path,
+    around: Option<u64>,
+    limit: usize,
+) -> Result<HistoryPage, StoreError> {
+    let log = History::of_log(path)?;
+    let (through, before, after) = match around {
+        Some(seq) => (log.up_to(seq), limit / 2, limit / 2),
+        None => (log.len(), limit, 0),
+    };
+    let start = page_start(|at| log.starts(at), through, before);
+    let start = log.fits_from(start, through);
+    // What comes after it is counted by itself.
+    let from = if around.is_some() { through } else { log.len() };
     let mut size = 0;
-    let after = events.drain(start..).take(limit / 2).take_while(|event| {
-        size += written(event);
+    let more = (from..log.len()).take(after).take_while(|at| {
+        size += log.old_size(*at);
         size <= PAGE_BYTES
     });
-    page.events.extend(after);
-    page
+    let end = from + more.count();
+    let events = log
+        .stored_span(start, end, path)
+        .map_err(|error| StoreError::io(path, error))?;
+    Ok(HistoryPage::new(events, start > 0))
 }
 
 /// Whether this event opens a turn or a person's command, so nothing before it is

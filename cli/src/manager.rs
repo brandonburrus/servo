@@ -970,8 +970,7 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<SessionMeta> {
     // index it reads the workspace from is the one the store keeps beside the log,
     // so this is a read of the meta and not a second pass over the history.
     let opening = assemble::opening(Some(&request), Some(&here)).ok()?;
-    let opened = opening.locked?.into_session().ok()?;
-    Some(opened.meta())
+    opening.locked?.meta().ok()
 }
 
 pub(crate) fn workspace(path: &Path) -> Result<String> {

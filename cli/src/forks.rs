@@ -454,8 +454,7 @@ pub(crate) fn tidy(store: &SessionStore, id: &SessionId, overrides: &Given) {
     let work = || -> Option<()> {
         // Whoever opens it from here on waits for this, or has it already.
         let locked = crate::agent::lock(store, id).ok()?;
-        let open = locked.into_session().ok()?;
-        let own = Own::worked_in(&open.meta())?;
+        let own = Own::worked_in(&locked.meta().ok()?)?;
         let others = store.list(None).ok()?;
         let needed = others.entries.iter().chain(&others.unsaved).any(|other| {
             let source = other

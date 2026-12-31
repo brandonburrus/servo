@@ -30,14 +30,9 @@ fn approvals_are_history_so_a_live_snapshot_keeps_them() {
         decision: servo_agent_sdk::ApprovalDecision::Deny,
         by: servo_agent_sdk::ApprovalBy::Policy,
     };
-    assert!(
-        is_history(&EventPayload::from(asked.clone()))
-            && is_history(&EventPayload::from(answered.clone()))
-    );
-
     let mut live = SessionSnapshot::default();
-    record(&mut live, asked.clone());
-    record(&mut live, answered.clone());
+    record_ref(&mut live, &EventPayload::from(asked.clone()));
+    record_ref(&mut live, &EventPayload::from(answered.clone()));
 
     let folded = fold(
         [asked, answered]
@@ -1146,7 +1141,7 @@ fn an_escalation_is_stripped_of_terminal_control_sequences_when_folded() {
     };
 
     let mut live = SessionSnapshot::default();
-    record(&mut live, asked);
+    record_ref(&mut live, &EventPayload::from(asked));
 
     let detail = format!("{:?}", live.approvals[0].detail);
     assert!(
@@ -1183,4 +1178,22 @@ fn an_owner_question_is_cleaned_where_a_surface_reads_it() {
     assert_eq!(asked.question, "delete it?\nsecond line");
     assert_eq!(asked.title.as_deref(), Some("Confirm"));
     assert_eq!(asked.choices, ["No", "Yes"]);
+}
+
+/// The live session asks whether an event is history before it converts it, and has to agree
+/// with the fold of a log about every kind.
+#[test]
+fn the_live_session_records_what_the_fold_of_a_log_does() {
+    let mut snapshot = SessionSnapshot::default();
+    for event in crate::observation::every_event() {
+        let kind = event["type"].clone();
+        let payload: CommittedPayload = serde_json::from_value(event).expect("a payload");
+        let before = snapshot.clone();
+        record_ref(&mut snapshot, &EventPayload::from(payload.clone()));
+        assert_eq!(
+            crate::events::is_history_committed(&payload),
+            snapshot != before,
+            "{kind}"
+        );
+    }
 }

@@ -84,8 +84,10 @@ mod title;
 mod titler;
 mod tree;
 mod trust;
+mod unsettled;
 mod view;
 mod wake;
+mod warn_once;
 mod workspaces;
 
 #[cfg(feature = "fuzz")]
@@ -220,6 +222,7 @@ pub use trust::{
     PendingSearch, ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk,
     RunTrust, Standing, TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };
+pub use unsettled::OwnerRequest;
 pub use view::StoredConversation;
 pub use wake::has_something_to_wake_on;
 pub use workspaces::{WorkspaceMark, WorkspaceMarks, WorkspacesError};

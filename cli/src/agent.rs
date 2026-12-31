@@ -459,10 +459,7 @@ impl ChildSessions {
             // read, as they are for a session a person resumes.
             let locked = lock(&store, &copied)?;
             let (left_behind, _, unsettled, _) = crate::run::reconcile(&locked);
-            let mut open = locked
-                .into_session()
-                .and_then(OpenSession::scan)
-                .map_err(sessions::fail)?;
+            let mut open = locked.into_session().map_err(sessions::fail)?;
             open.forget_reaped();
             let log = open.take_log();
             Ok(Stored {

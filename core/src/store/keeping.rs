@@ -20,15 +20,6 @@ const LOCK: &str = "usage.lock";
 const PATIENCE: Duration = Duration::from_secs(5);
 
 impl SessionStore {
-    /// Save what the session `id` used beside its log, for a report to read without
-    /// the log. The caller holds the session's lock, so the log cannot change under it.
-    ///
-    /// A session that sent nothing saves an empty list. A log that cannot be read
-    /// leaves no file, so the report reads it and says what is wrong with it.
-    pub fn save_usage(&self, id: &SessionId) -> Result<(), StoreError> {
-        save_usage(&self.dir(id)?)
-    }
-
     /// Save what the session `id` used beside its log when no process holds it.
     ///
     /// Takes the lock without waiting. An open session, a log that cannot be read, or a
@@ -166,7 +157,7 @@ pub(crate) fn keep(home: &Path, usage: &KeptUsage) -> io::Result<()> {
     let folder = path.parent().unwrap_or(home);
     ensure_private_dir(folder)?;
     let is_new = !path.exists();
-    let mut file = durable::open_log(&path)?;
+    let mut file = durable::open_to_append(&path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

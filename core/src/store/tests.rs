@@ -583,19 +583,10 @@ fn a_session_a_resume_opened_survives_a_log_that_will_not_read() {
     fs::write(&kept, b"the output").expect("a captured file");
     fs::remove_file(dir.join(EVENTS_FILE)).expect("lose the log");
 
-    // The index is enough to describe the session, so this handle comes back
-    // with the directory already there — the one a discard must not take.
-    let session = store
-        .open_locked(&id)
-        .expect("the cached index describes the session");
-    assert_eq!(session.dir(), dir.as_path());
-    drop(session);
-    assert!(kept.exists(), "an existing session kept its files");
-
-    // The scan is where the missing log surfaces, and the handle that found
-    // it takes nothing with it either.
+    // Reading the session is where the missing log surfaces, and what found
+    // it takes nothing with it.
     let locked = store.lock_only(&id).expect("the lock comes back");
-    let scanned = locked.into_session().and_then(OpenSession::scan);
+    let scanned = locked.into_session();
     assert!(
         matches!(scanned, Err(StoreError::NotInitialized(_))),
         "{scanned:?}"
@@ -1478,7 +1469,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     // A valid cached index does not make the newer log listable.
     let (cached_id, cached_dir) = golden_session(&store);
     let cached_meta = store.open(&cached_id).expect("golden open").meta().clone();
-    write_meta(&cached_dir, &cached_meta).expect("seed cached meta");
+    write_meta(&cached_dir, &cached_meta, Sync::Full).expect("seed cached meta");
     fs::write(
             cached_dir.join(EVENTS_FILE),
             b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":99,\"servo_version\":\"9.9.9\"}\n",
@@ -1693,9 +1684,7 @@ fn listing_puts_recent_activity_first_and_filters_by_directory() {
     let there = store.create(new_session("/there")).expect("create");
     let there_id = there.meta().id.clone();
     append(there.dir(), &jsonl(&[created(&there_id, "/there")]));
-    there
-        .update_meta(|meta| meta.updated_at = "2026-12-09T12:00:00.000Z".to_owned())
-        .expect("update");
+    dated_by_index(&there, "2026-12-09T12:00:00.000Z");
     drop(there);
 
     append(
@@ -1754,7 +1743,7 @@ fn a_listing_that_remembers_the_last_one_sees_every_change() {
     // A cached entry that changes without its log.
     let mut meta = read_meta(&second_dir).expect("meta");
     meta.cwd = "/moved".to_owned();
-    write_meta(&second_dir, &meta).expect("write");
+    write_meta(&second_dir, &meta, Sync::Full).expect("write");
     assert!(same("a new cache").iter().any(|meta| meta.cwd == "/moved"));
 
     fs::write(first_dir.join(EVENTS_FILE), "not a log\n").expect("write");
@@ -1833,9 +1822,7 @@ fn a_resume_dates_a_session_by_its_log_not_by_a_stale_index() {
         .write(user(2, "the one that moved on"))
         .expect("write");
     drop(events);
-    used_last
-        .update_meta(|meta| meta.updated_at = "2026-12-09T09:00:00.000Z".to_owned())
-        .expect("stale index");
+    dated_by_index(&used_last, "2026-12-09T09:00:00.000Z");
     drop(used_last);
 
     // A session the cache says is newer, whose log stops an event earlier.
@@ -1880,9 +1867,7 @@ fn a_session_whose_log_cannot_be_read_still_lets_a_resume_choose() {
     let unreadable = store.create(new_session("/work")).expect("create");
     let unreadable_id = unreadable.meta().id.clone();
     let dir = unreadable.dir().to_path_buf();
-    unreadable
-        .update_meta(|meta| meta.updated_at = "2026-12-09T11:00:00.000Z".to_owned())
-        .expect("index");
+    dated_by_index(&unreadable, "2026-12-09T11:00:00.000Z");
     // Planted while the handle is open, because a handle that closes on a
     // directory with no committed event takes the directory with it.
     fs::create_dir(dir.join(EVENTS_FILE)).expect("a directory in the log's place");
@@ -2315,7 +2300,7 @@ fn an_index_holding_a_bidi_title_is_listed_without_it() {
     // An index an earlier build wrote, which a listing reads without the log.
     let mut stale = read_meta(&dir).expect("read index");
     stale.title = Some("old\u{202e} name".to_owned());
-    write_meta(&dir, &stale).expect("write stale index");
+    write_meta(&dir, &stale, Sync::Full).expect("write stale index");
 
     let listed = store.list(None).expect("a listing");
     assert_eq!(listed.entries[0].title.as_deref(), Some("old name"));
@@ -2339,7 +2324,7 @@ fn open_replaces_a_stale_index_with_what_the_log_says() {
     stale.provider = "wrong-provider".to_owned();
     stale.title = Some("wrong title".to_owned());
     stale.status = SessionStatus::Active;
-    write_meta(&dir, &stale).expect("write stale index");
+    write_meta(&dir, &stale, Sync::Full).expect("write stale index");
 
     let reopened = store.open(&id).expect("open");
     let meta = reopened.meta();
@@ -2517,15 +2502,16 @@ fn a_session_is_locked_and_described_before_its_log_is_read() {
 
     // The lock and the index still come back, so the caller has a directory
     // to reconcile `run/` in before it has to report the unreadable log.
-    let locked = store
-        .open_locked(&id)
-        .expect("an index is enough to describe a session");
+    let locked = store.lock_only(&id).expect("the lock needs neither");
     assert_eq!(locked.dir(), dir.as_path());
-    assert_eq!(locked.meta().cwd, "/work");
-    assert!(locked.events().is_empty(), "the log has not been read yet");
+    let meta = locked.meta().expect("an index is enough to describe it");
+    assert_eq!(meta.cwd, "/work");
 
-    // And the scan is where the corruption surfaces, after that work is done.
-    assert!(matches!(locked.scan(), Err(StoreError::Corrupt { .. })));
+    // And the read is where the corruption surfaces, after that work is done.
+    assert!(matches!(
+        locked.into_session(),
+        Err(StoreError::Corrupt { .. })
+    ));
 }
 
 #[test]
@@ -3220,11 +3206,6 @@ fn a_session_says_where_it_keeps_what_it_owns() {
     assert!(
         matches!(remembered.as_slice(), [(Reaped::Gone, None)]),
         "what this process reached is written where the next resume looks: {remembered:?}"
-    );
-    locked.forget_reaped();
-    assert!(
-        locked.pending_reaped().expect("read").is_empty(),
-        "and is forgotten once it has been recorded"
     );
 }
 
@@ -5150,7 +5131,7 @@ proptest! {
 /// A resume moves the history out to its one owner rather than copying it, and
 /// the handle it came from goes on holding none.
 #[test]
-fn a_taken_log_is_not_kept_or_read_again() {
+fn a_taken_log_is_not_kept_and_what_is_written_follows_it() {
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     append(&dir, &jsonl(&[created(&id, "/work"), user(2, "hello")]));
@@ -5160,25 +5141,68 @@ fn a_taken_log_is_not_kept_or_read_again() {
     assert_eq!(log.events.len(), 2);
     assert!(open.events().is_empty());
 
-    let open = open.scan().expect("a taken log is not scanned again");
-    assert!(open.events().is_empty());
+    // The next record follows the last one of the log all the same.
+    let title = CommittedPayload::SessionRenamed {
+        title: "after it".to_owned(),
+        generated: false,
+    };
+    store.record(open, title).expect("written");
+    let reopened = store.open(&id).expect("the log is whole");
+    assert_eq!(reopened.events().len(), 3);
 }
 
+/// What a session says of itself without its index comes from its log.
 #[test]
-fn taking_an_unread_log_leaves_it_to_be_read() {
+fn a_locked_session_without_an_index_is_described_by_its_log() {
     let (_home, store) = store();
-    let open = store.create(new_session("/work")).expect("create");
-    let id = open.meta().id.clone();
-    let events = Arc::new(open);
-    let sink = events.sink(Arc::new(DiscardEvents));
-    sink.write(created(&id, "/work")).expect("write");
-    drop(sink);
-    drop(events);
+    let (id, dir) = leftover(&store);
+    append(&dir, &jsonl(&[created(&id, "/work"), user(2, "hello")]));
+    let _ = fs::remove_file(dir.join(META_FILE));
 
-    let mut locked = store.open_locked(&id).expect("locked");
-    assert!(locked.take_log().events.is_empty());
+    let locked = store.lock_only(&id).expect("the lock");
 
-    assert_eq!(locked.scan().expect("scan").events().len(), 1);
+    assert_eq!(locked.meta().expect("its log tells").cwd, "/work");
+    assert!(!dir.join(META_FILE).exists(), "only an open writes it");
+}
+
+/// Whoever starts many sessions looks at the first line of each log, and something else may be
+/// in the place of one.
+#[test]
+fn only_a_file_is_read_for_what_began_a_session() {
+    let (_home, store) = store();
+    let (id, dir) = leftover(&store);
+    let log = dir.join(EVENTS_FILE);
+    let _ = fs::remove_file(&log);
+    nix::unistd::mkfifo(&log, nix::sys::stat::Mode::S_IRWXU).expect("a pipe");
+    assert_eq!(store.begun_by(&id), (false, None));
+
+    fs::remove_file(&log).expect("removed");
+    std::os::unix::fs::symlink("/dev/zero", &log).expect("a link");
+    assert_eq!(store.begun_by(&id), (false, None));
+}
+
+/// A probe of the lock has it for a moment, which is no reason to say that somebody works in
+/// the session.
+#[test]
+fn a_lock_that_is_only_looked_at_is_not_held() {
+    let (_home, store) = store();
+    let (id, dir) = leftover(&store);
+    drop(store.lock_only(&id).expect("it is free"));
+    let file = File::open(dir.join(LOCK_FILE)).expect("the lock file");
+    let probe = Flock::lock(file, FlockArg::LockSharedNonblock).expect("a probe");
+    let looked = thread::spawn(move || {
+        thread::sleep(Duration::from_micros(200));
+        drop(probe);
+    });
+    store.lock_now(&id).expect("the probe is over");
+    looked.join().expect("it ended");
+}
+
+/// The index of `session` says that it was used at `ts`, whatever its log says.
+fn dated_by_index(session: &OpenSession, ts: &str) {
+    let mut meta = session.meta();
+    ts.clone_into(&mut meta.updated_at);
+    write_meta(session.dir(), &meta, Sync::Full).expect("a stale index");
 }
 
 /// Lines longer than any read buffer still come back whole, and only the tail

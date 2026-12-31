@@ -27,17 +27,16 @@
 //! process opening the session learns who has it instead of interleaving with it.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::Reaped;
+use servo_agent_sdk::helpers::files::{Replace, Sync};
 use servo_agent_sdk::{
     BlobRef, ChildKind, CommittedPayload, EVENT_SCHEMA_VERSION, Event, EventPayload, Forked,
     ForkedFrom, LogReadError, Logged, MIN_EVENT_SCHEMA_VERSION, SessionId, SessionMeta,
@@ -45,7 +44,7 @@ use servo_agent_sdk::{
 };
 
 use crate::clock::utc_now;
-use crate::durable;
+use crate::durable::{self, open_private, open_regular};
 use crate::events::EventSink;
 use crate::fold::safe_string;
 use crate::fork::{Cut, ForkRefusal, cited_blobs, cited_prompt, cut, settled};
@@ -75,7 +74,7 @@ mod forking;
 mod index;
 mod keeping;
 mod locking;
-pub(super) mod open;
+mod open;
 mod projection;
 mod sidecars;
 mod standing;
@@ -84,6 +83,7 @@ mod unsaved;
 pub(crate) use beside::BesideLog;
 pub(crate) use blobs::read_blob_in;
 use blobs::{blob_matches, blob_name, blob_path_in};
+use catalog::listed_meta;
 pub use chats::{NewChat, chats_folder, copy_files, is_chat, is_in_chats};
 #[cfg(test)]
 use codec::RawRecords;
@@ -95,12 +95,12 @@ use codec::{
     LogRecord, each_event, each_line, gate_log_header, gate_schema_line, read_log,
     read_log_for_fork, spill_file, spill_name, truncate, write_log,
 };
-pub(crate) use codec::{last_activity, parse_event, raw_records};
+pub(crate) use codec::{Outline, each_outline, last_activity, parse_event, raw_records};
 use deleting::remove_session;
 pub(crate) use deleting::remove_tree;
 use files::{
-    copy_private, has_committed_event, is_initialized, open_log, open_private, same_workspace,
-    sync_dir, validate_id, verify_private_dir,
+    copy_private, has_committed_event, is_initialized, same_workspace, sync_dir, validate_id,
+    verify_private_dir,
 };
 pub(crate) use files::{
     create_dir_private, create_new_dir_private, ensure_private_dir, ensure_session_tmp,
@@ -116,9 +116,8 @@ pub(crate) use keeping::{discard_usage, keep, requests_of, save_usage, today};
 pub(crate) use locking::is_at;
 use locking::{Discard, SessionLock, claim, held_by};
 pub use locking::{LockedDir, OpenSession, TurnLock};
-use projection::{
-    Rebuilt, activity_ts, apply, read_meta, rebuild_meta, scan, write_meta, write_meta_cache,
-};
+use open::{Entry, LogFile};
+use projection::{Rebuilt, activity_ts, apply, read_meta, rebuild_meta, scan, write_meta};
 use sidecars::{
     DroppedRecord, clear_dropped, clear_reaped, read_dropped, read_pid, read_reaped, write_dropped,
     write_reaped,
@@ -130,8 +129,7 @@ use unsaved::{is_unsaved, mark_unsaved, unsaved_top};
 ///
 /// The answer is the last event's timestamp, so the search runs backwards from
 /// the end over this window: a log grows without bound, and a selection must
-/// not read it whole. An event larger than the window dates its session by the
-/// cache instead, which is what a selection does for a log it cannot read.
+/// not read it whole. The window grows until it holds the last event.
 const TAIL_BYTES: u64 = 4 * 1024;
 
 /// The largest session-owned file a plain read will load into memory.
@@ -234,7 +232,7 @@ impl StoreError {
         }
     }
 
-    fn io(path: &Path, source: io::Error) -> Self {
+    pub(crate) fn io(path: &Path, source: io::Error) -> Self {
         Self::Io {
             path: path.to_path_buf(),
             source,
