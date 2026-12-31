@@ -21,7 +21,7 @@ export interface Setup {
   replies?: Reply[];
   /** The permission mode of Servo's config. In `all` nothing is asked. */
   mode?: string;
-  /** More of Servo's config. */
+  /** What else Servo's config says. */
   config?: object;
   /** Files of the project, by their paths. */
   files?: Record<string, string>;
