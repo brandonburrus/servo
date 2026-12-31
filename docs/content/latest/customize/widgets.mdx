@@ -1,0 +1,82 @@
+---
+title: Widgets
+description: "Have Servo make a small program that adds a line, a few words, a page, or a slash command to the terminal, and decide what it may read and reach."
+order: 46
+---
+
+A widget puts something of your own on Servo's screen, such as what this week has cost, whether the checks of your pull
+request passed, or how long the current turn has been running. You say what you want to see, and Servo writes the small
+program that shows it.
+
+Widgets are drawn in the terminal. They need a [sandbox](/docs/use/sandbox/), which macOS has by default and Linux has
+once you turn it on.
+
+## Make one
+
+1. Say what it should show:
+
+   ```text
+   /widgets new a line above the message field with what I spent today and this week
+   ```
+
+2. Servo writes the program, tries it, and mends what is wrong with it.
+3. You are asked whether it may be on. The question shows the line as it will look, and what the widget reads, the sites
+   it reaches, and the program it runs. Choose `Look at the program` to read all of it first.
+4. Choose `Turn it on`. The line appears, with the widget's name at its right end.
+
+To change a widget later, say so with the word in it: "make the costs widget show the month too". You are asked again
+before the new version is on.
+
+## What a widget can add
+
+| It adds | For example |
+|---|---|
+| A line, up to 4 rows high | `Checks  test failed  lint passed   Ask why` |
+| A few words beside the model's name | `$3.10 today` |
+| A page that its command opens | Every check of the pull request, with how long it took |
+| A slash command | `/staging`, which says what is deployed |
+
+A line can have buttons. One of them can put text in your message field, and you decide whether to send it. Click a
+button to press it.
+
+## Move, turn off, or remove one
+
+Run `/widgets` for the list of them.
+
+| Key | Action |
+|---|---|
+| `Space` | Turn the widget on or off |
+| `m` | Move its line to another of the five places: the very top, below the title line, above or below the message field, or the very bottom |
+| `x` | Remove it with its files |
+
+Up to 8 widgets can be on, and 5 of them can have a line. When the terminal is low, or you type a long message, lines
+make way for the conversation.
+
+## What it may see and do
+
+You decide when you turn it on, and Servo's sandbox holds it to that.
+
+- It reads only what the question names. Your project's files are one of those things, and files that git ignores are
+  left out even then.
+- It reaches only the sites that the question names.
+- A widget that wants to read your messages, or what commands print, can be turned on without them.
+- It can't answer a permission question, read what you type, send a message, or see your secrets.
+
+A widget that reads something and reaches a site could send what it reads there. The question says so when that is the
+case. While Servo asks you something, lines lose their colors and buttons, so that nothing beside the question asks for
+your attention.
+
+## If it does not work
+
+- **`Widgets run only in a sandbox`.** On Linux, install bubblewrap and set `sandbox.mode` to `linux`. See
+  [Sandbox](/docs/use/sandbox/).
+- **The widget went away.** Look at `/widgets`. When its files changed since you turned it on, it stays off until you
+  have seen what is different. After three failures it stays off until you run `/reload`.
+- **The line is missing, and `/widgets` says it is on.** The terminal may be too low for it. Make the window taller, or
+  move the widget higher up in the list by turning the others off.
+
+## Next
+
+- [`/widgets`](/reference/slash-commands/widgets/)
+- [Widgets plugin](/reference/built-in-plugins/widgets/), for the format of a widget and every limit
+- [Sandbox](/docs/use/sandbox/)

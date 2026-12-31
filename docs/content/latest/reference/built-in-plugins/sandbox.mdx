@@ -67,7 +67,7 @@ Protected paths are denied for read and write:
 | From | Paths |
 |---|---|
 | The user's home (`HOME`, falling back to the account home when unset or empty) | `~/.ssh`, `~/.gnupg`, and `~/Library/Keychains` |
-| The Servo home (`SERVO_HOME`, defaulting to `~/.servo`) | `secrets.json`, `credentials.json`, `deleted`, `run`, `locks`, `packages-data`, and every `*.lock` file directly in it |
+| The Servo home (`SERVO_HOME`, defaulting to `~/.servo`) | `secrets.json`, `credentials.json`, `deleted`, `run`, `locks`, `packages-data`, `widget-state`, and every `*.lock` file directly in it |
 
 Three kinds of file in `~/.ssh` can be read, because `ssh` and git read them before they
 ask for a key: `config`, `known_hosts`, and public keys (`*.pub`). The folder cannot be
@@ -78,7 +78,7 @@ These can be read and never written, whatever a rerun grants:
 - In the Servo home:
 
   `config.json`, `keybinds.json`, `trust.json`, `trust-files.json`, `grants.json`,
-  `workspaces.json`, `sessions`, `usage`, `history`, `logs`, `automations`, `plugins`
+  `workspaces.json`, `sessions`, `usage`, `history`, `logs`, `automations`, `widgets`, `plugins`
 
   `plugins` holds [memory](/reference/built-in-plugins/memory/). Lock files in these folders cannot
   be read.
