@@ -299,6 +299,11 @@ impl Repo {
             .arg(&self.git_dir)
             .arg("--work-tree")
             .arg(&self.work_tree);
+        // The repository's own config has these too. A git that this one starts in another
+        // repository reads that one's config, and takes only what is given here.
+        for setting in ["core.fsmonitor=false", "core.hooksPath=/dev/null"] {
+            command.args(["-c", setting]);
+        }
         if let Some(excludes) = &self.excludes {
             let mut setting = OsString::from("core.excludesFile=");
             setting.push(excludes);
