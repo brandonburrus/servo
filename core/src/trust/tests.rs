@@ -440,6 +440,20 @@ fn what_is_trusted_by_name_has_no_entry_to_approve() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_store_that_is_kept_elsewhere_is_read_through_its_link() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let content = content(project.path());
+    let store = store(dir.path());
+    store.grant(&content).expect("grant");
+    let elsewhere = dir.path().join("elsewhere.json");
+    fs::rename(store.path(), &elsewhere).expect("moved");
+    std::os::unix::fs::symlink(&elsewhere, store.path()).expect("a link");
+    assert!(store.status(&content).expect("status"));
+}
+
 #[test]
 fn trust_that_ended_is_not_renewed() {
     let dir = tempfile::tempdir().expect("temp dir");

@@ -52,7 +52,8 @@ class GitHub:
                 self.releases.append(body)
                 return body
             case ["releases"]:
-                return self.releases
+                size, page = (int(part.split("=")[1]) for part in path.split("?")[1].split("&"))
+                return self.releases[(page - 1) * size : page * size]
             case ["releases", "tags", tag]:
                 return next(entry for entry in self.releases if entry["tag_name"] == tag)
             case ["git", "matching-refs", "tags", tag]:
@@ -195,6 +196,12 @@ class StartTests(StepsTestCase):
         self.release(draft=False)
         self.assertIn("already published", self.start())
         self.assertEqual((self.github.made, self.github.started), ([], []))
+
+    def test_a_release_behind_many_newer_ones_is_found(self) -> None:
+        self.release(draft=False)
+        self.github.releases[:0] = [{"tag_name": f"v9.0.{n}"} for n in range(steps.PAGE)]
+        self.assertIn("already published", self.start())
+        self.assertEqual(self.github.made, [])
 
     def test_a_tag_on_another_commit_stops_it_before_the_draft(self) -> None:
         self.github.tags["v1.2.3"] = OTHER
