@@ -113,7 +113,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           {at.isBlank && (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
               <h2 style={{ margin: 0, fontSize: 24, lineHeight: "32px", fontWeight: 650, textAlign: "center", textWrap: "balance" }}>
-                New session in {desk.nameOf(at.root)}
+                {at.isChat ? "New chat" : `New session in ${desk.nameOf(at.root)}`}
               </h2>
             </div>
           )}
@@ -408,6 +408,7 @@ function Box({ at, desk, place, offers, isAsking }: {
   const hint =
     answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
     : at.inside ? `Message ${spelled(at.title ?? "the agent")}`
+    : at.isBlank && at.isChat ? Words.curious(pick)
     : at.isBlank ? Words.opener(hour.getHours(), hour.getDay() % 6 === 0, pick)
     : Words.nudge(isWorking, pick);
   const stops = isWorking && !isAsking && isEmpty;

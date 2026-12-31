@@ -664,6 +664,33 @@
       ],
       "description": "Answer the one request it names. A request that is not pending is refused."
     },
+    "AnswerEnd": {
+      "description": "How the answer of a [`SessionAnswer`] ended.",
+      "oneOf": [
+        {
+          "enum": [
+            "complete",
+            "refused"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "cut_off",
+          "description": "The model reached its output limit, so the end is missing.",
+          "type": "string"
+        },
+        {
+          "const": "called_command",
+          "description": "The model called a command in place of answering. It ran nothing.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "There is no answer. Also what this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
     "AnswerError": {
       "description": "One reason an answer does not fit its schema.",
       "properties": {
@@ -950,6 +977,39 @@
       },
       "required": [
         "answer"
+      ],
+      "type": "object"
+    },
+    "AskSession": {
+      "description": "Have a copy of this session answer what the model of another session of the owner's asks,\nas [`SessionDriver::answer_other`](crate::SessionDriver::answer_other) does.\n\nThe session goes on undisturbed and its model reads neither. It records\n`session.asked`, and nothing of what the copy used, which the session that asks counts as\nits own. Closing the connection stops the copy.",
+      "properties": {
+        "again": {
+          "description": "Whether the answer to the call before was a command, so that this one is the last try.",
+          "type": "boolean"
+        },
+        "closed": {
+          "$ref": "#/$defs/ReadLimits",
+          "description": "What the session that asks may not read. A session that may read any of it refuses,\nbecause its answer could quote that."
+        },
+        "from": {
+          "$ref": "#/$defs/SessionId",
+          "description": "The session that asks."
+        },
+        "question": {
+          "type": "string"
+        },
+        "title": {
+          "description": "What that one is called.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "question",
+        "closed"
       ],
       "type": "object"
     },
@@ -4512,6 +4572,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "executor": {
+              "description": "The executor commands run under from here on. Absent in a log written before it\nwas kept.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "model": {
               "description": "Present only when this run's model differs from the one the log\nrecorded, which is what `-m` on a resume does.",
               "type": [
@@ -4785,6 +4852,62 @@
           "required": [
             "type",
             "title"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "duration_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "problem": {
+              "description": "Why there was no answer, when there was none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "question": {
+              "type": "string"
+            },
+            "title": {
+              "description": "What that session was called then.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "session.asked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "question",
+            "duration_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "to": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "type": {
+              "const": "session.questioned",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "to"
           ],
           "type": "object"
         },
@@ -14529,6 +14652,26 @@
       "description": "Read the background jobs of the session. The ids of those that run are in its state, so a\nsurface asks again when these change.",
       "type": "object"
     },
+    "ReadLimits": {
+      "description": "What a session may not read.",
+      "properties": {
+        "paths": {
+          "description": "Paths that are closed with all that is below them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "description": "The `ask` and `deny` entries about reading files, as they are written.",
+          "items": {
+            "$ref": "#/$defs/ReadRule"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ReadModels": {
       "description": "Read the models the session could ask, as\n[`SessionDriver::models`](crate::SessionDriver::models) does.",
       "properties": {
@@ -14568,6 +14711,22 @@
       },
       "required": [
         "seq"
+      ],
+      "type": "object"
+    },
+    "ReadRule": {
+      "description": "One entry about reading files.",
+      "properties": {
+        "pattern": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/PermissionVerdict"
+        }
+      },
+      "required": [
+        "pattern",
+        "verdict"
       ],
       "type": "object"
     },
@@ -14874,6 +15033,49 @@
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
     },
+    "RequestUsed": {
+      "description": "What one request used that another session pays for.",
+      "properties": {
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheTtl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finish": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FinishReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the reply ended. Absent for one that was cut off, whose usage is an estimate."
+        },
+        "latency_ms": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "model": {
+          "$ref": "#/$defs/ModelRef"
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "model",
+        "usage"
+      ],
+      "type": "object"
+    },
     "ResumeWorkflow": {
       "description": "Go on with a run that is interrupted or that a limit holds up.",
       "type": "object"
@@ -15132,6 +15334,11 @@
         {
           "const": "workflow",
           "description": "Everything that is a workflow: its name, and the mark of each line about it.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "Another session of the owner's: the `&` in front of its name.",
           "type": "string"
         },
         {
@@ -15960,6 +16167,30 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "SessionAnswer": {
+      "description": "What came of [`AskSession`].",
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/AnswerEnd"
+        },
+        "text": {
+          "description": "The answer, or with [`AnswerEnd::Failed`] what went wrong.",
+          "type": "string"
+        },
+        "used": {
+          "description": "What the copy used, one for each request that went out.",
+          "items": {
+            "$ref": "#/$defs/RequestUsed"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "end",
+        "text"
       ],
       "type": "object"
     },
@@ -19938,6 +20169,15 @@
         "$ref": "#/$defs/ServersGiven"
       }
     },
+    "session.ask": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/AskSession"
+      },
+      "reply": {
+        "$ref": "#/$defs/SessionAnswer"
+      }
+    },
     "session.handoff": {
       "from": "client",
       "params": {
@@ -20352,5 +20592,5 @@
       }
     }
   },
-  "protocol": 5
+  "protocol": 6
 }

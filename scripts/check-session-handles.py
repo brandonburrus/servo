@@ -39,18 +39,18 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "rename record_take context edit_context log_warning warn_owner start_turn "
             "apply_config_later log_event ask_owner plugin_settings save_plugin_settings "
             "tell_owner goes_on stay_open context_text ask_summarizer own_model "
-            "past_sessions complete complete_reference"
+            "past_sessions other_sessions complete complete_reference"
         ),
     },
     "core/src/child.rs::ChildSession": {
         "SessionDriver": (
-            "steer ephemeral_fork handoff resolve_approval permissions check_permissions "
-            "check_glob set_permission_mode set_budget forget_permission resolve_grant "
-            "resolve_permission resolve_permission_always resolve_question watch history "
-            "set_in_view view take_queued drop_queued send_unsent retry_turn models "
-            "reload apply_config run_shell system_prompt inspect change_views changes "
-            "spending_report spending_totals context_use read_output read_blob widgets "
-            "press_widget file_changes"
+            "steer ephemeral_fork handoff answer_other resolve_approval permissions "
+            "check_permissions check_glob set_permission_mode set_budget forget_permission "
+            "resolve_grant resolve_permission resolve_permission_always resolve_question "
+            "watch history set_in_view view take_queued drop_queued send_unsent retry_turn "
+            "models reload apply_config run_shell system_prompt inspect change_views "
+            "changes spending_report spending_totals context_use read_output read_blob "
+            "widgets press_widget file_changes"
         ),
     },
     "core/src/actor.rs::Driven": {
@@ -69,9 +69,9 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "read_only only_command work_origin allowed_by_name context edit_context "
             "log_warning warn_owner start_turn apply_config_later log_event ask_owner "
             "plugin_settings save_plugin_settings tell_owner goes_on stay_open "
-            "context_text ask_summarizer own_model past_sessions"
+            "context_text ask_summarizer own_model past_sessions other_sessions"
         ),
-        "SessionDriver": "ephemeral_fork forget_permission view inspect",
+        "SessionDriver": "ephemeral_fork answer_other forget_permission view inspect",
     },
     "core/src/connection/services.rs::Services": {
         "FrontendServices": (

@@ -3168,6 +3168,44 @@ fn the_sites_of_the_browser_are_the_owners_and_a_project_can_only_deny() {
     assert_eq!(config.sites[3], rule("d.test", false));
 }
 
+/// Until a release has them, they are read under `experimental` alone.
+#[test]
+fn messages_between_sessions_are_on_unless_the_user_says_otherwise() {
+    let messages = |settings: serde_json::Value| {
+        let (_dir, sources) = with_experimental(settings);
+        load(&sources, None).expect("loads").session.messages
+    };
+    let normal = messages(json!({}));
+    assert_eq!((normal.mode, normal.limit), (SessionMessageMode::On, 20));
+    for (word, wanted) in [
+        ("on", SessionMessageMode::On),
+        ("named", SessionMessageMode::Named),
+        ("off", SessionMessageMode::Off),
+    ] {
+        let set = messages(json!({"session_messages": word, "session_message_limit": 5}));
+        assert_eq!((set.mode, set.limit), (wanted, 5), "{word}");
+        assert_eq!(set.is_off(), word == "off");
+    }
+}
+
+fn with_experimental(settings: serde_json::Value) -> (tempfile::TempDir, Sources) {
+    let dir = tree(&[(
+        "home/config.json",
+        &json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": { "base_url": "https://x.test/v1", "api_key_env": "K" }
+            },
+            "experimental": settings
+        })
+        .to_string(),
+    )]);
+    let sources = Sources::new(dir.path())
+        .with_user_config(dir.path().join("home/config.json"))
+        .with_env("K", "v");
+    (dir, sources)
+}
+
 #[test]
 fn a_lost_terminal_leaves_its_session_running_unless_the_user_says_not_to() {
     assert_eq!(SessionConfig::default().on_disconnect, OnDisconnect::Detach);

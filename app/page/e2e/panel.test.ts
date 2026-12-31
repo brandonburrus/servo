@@ -56,7 +56,7 @@ test("a new session leaves the side panel closed, also when it was open in one t
     await app.send("Hi");
     await app.says("Hello.");
     const begin = async () => {
-      await app.hover(".wsh");
+      await app.hover(".wsh:not(.chh)");
       await app.click('.wsh button[aria-label^="New session in"]');
       await app.box("h2", "New session in work");
     };

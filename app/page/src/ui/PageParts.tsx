@@ -12,7 +12,7 @@ import { OpenLink, Rich } from "./Rich";
 
 const TONES: Record<string, string> = {
   prose: "--ink", heading: "--ink", accent: "--accent", key: "--accent", steer: "--accent", user: "--accent", paste: "--c2",
-  queued: "--need", warn: "--need", alert: "--bad", agent: "--c3", workflow: "--c4", shell: "--c8",
+  queued: "--need", warn: "--need", alert: "--bad", agent: "--c3", workflow: "--c4", session: "--c13", shell: "--c8",
   github_open: "--ok", github_merged: "--c3", github_closed: "--bad",
 };
 export const toneOf = (role: Servo.Role | null | undefined) => `var(${TONES[role ?? "dim"] ?? "--dim"})`;

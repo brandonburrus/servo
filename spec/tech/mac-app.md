@@ -45,10 +45,10 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 3, finding and managing sessions (`S1022`, `S979`, `S872`, built) | Pinning, renaming, archiving, exporting, and deleting a session, how the sidebar is grouped, sorted, and filtered, the card beside a row, the page with all sessions, `⌘K`, and a workspace's name, icon, and color |
 | 2, everyday work (`S358`, built) | [`servo app`](#servo-app) |
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
-| 3, files and workspaces | Chats, new projects |
+| 3, chats and projects (`S871`, built) | [Chats](#chats) without a workspace, making one a project, and [new projects](#a-new-project) |
 | 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, and `GitHub` are built |
-| 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without `Chats` and without starting the app at login |
+| 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without starting the app at login |
 | 5, outside the window | Approving a command from a notification, and dictation |
 | 6, widgets (`S1063`, built) | [Widgets](widgets.md#in-the-mac-app) in the window, the question before one is on, and their page in the settings |
 | 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
@@ -56,7 +56,6 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 6, everything else | Cost and budgets, forks, storage, and what is new |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
-The first start has no `New project…` or `Just chat` yet. They come with what they lead to.
 Until the rest of the settings, forks, and storage have their own places, each of their commands opens its page in a dialog, and `/cost` opens the inspector at `Cost and time`. `/branch` and `/worktree` open the branch menu, or their page where there is no branch. `/config` opens the settings window.
 Of the changes, pictures side by side are not there, nor the way from a file to the step that changed it. A file opens in the editor at its start.
 Of the pull requests, the files of one commit alone are not there. The sidebar has the bolt of Auto-Merge only for sessions that were opened since the app started. A file that `⌘K` finds opens in `Files`, or in the editor while no session is in view, and a match in a conversation opens the session there. A workspace's page in the settings has its look and its folder.
@@ -147,7 +146,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **`Pinned` is next**, with the sessions that the owner pinned. Then come all others, under `Projects` and grouped by
   workspace. A workspace is a project as the [sessions screen](sessions-screen.md#the-screen) has it:
   a repository with all of its worktrees, or a folder.
-- **`Chats` stands between them**, planned with [chats](#chats), which belong to no workspace. `Pinned`, `Chats`, and `Projects` each have an icon before their name.
+- **`Chats` stands between them**, with the [chats](#chats), which belong to no workspace. It stays a section of its own however the sessions are grouped, folds with a click on its icon, and starts a chat with the `+` that shows under the pointer. `Pinned`, `Chats`, and `Projects` each have an icon before their name.
 - **A row is a title with its marks at the right.** The last one says whether the session needs
   the owner, works, is finished, or has failed, and is not there when it has nothing to do. Before it is the one of
   [its pull request](#pull-requests). Under the headings nothing stands before a title. A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
@@ -246,11 +245,12 @@ the toolbar, and never on the name. A setting turns icons and colors off.
 ### Chats
 
 A chat is a session without a workspace, to ask or try something. It has the same field, model, and
-inspector, and no branch, files, terminal, or pull requests, and no panel until a [canvas](canvases.md) opens one. It works in an
+inspector, and no branch, files, terminal, browser, or pull requests. It has a panel only while there is something to show in it:
+agents, a workflow, the page of a widget, or a planned [canvas](canvases.md). A file that it names opens in the owner's editor. It works in an
 empty folder of its own under `~/.servo/app/chats/`, without Git, which Servo makes and deletes with it
 ([ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)).
 
-**A chat can become a project.** `Make a project` stands in the toolbar where a session has its branch,
+**A chat can become a project.** `Make a project` stands beside its name in the toolbar,
 and is in [search](#search-everything) too.
 
 - **It asks for three things**, each with a default, so `Return` is enough: the name, which starts as the

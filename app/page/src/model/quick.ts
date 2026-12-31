@@ -3,7 +3,7 @@ import type { Desk } from "./desk";
 import type { Place } from "./place";
 import { short, spelled } from "./seen";
 import { Problem } from "./server";
-import type { Item } from "./sidebar";
+import { CHATS, type Item } from "./sidebar";
 import { COMMAND, isShell } from "./typed";
 import type { Forgets, Forgot } from "./browser/profiles";
 import { told } from "./words";
@@ -34,7 +34,7 @@ export interface QuickRow extends Target {
 export interface Known {
   needs: QuickRow[];
   works: QuickRow[];
-  /** A new session in each workspace, with the one used last at the front. */
+  /** A new session in each workspace and in the chats, with the one used last at the front. */
   fresh: Target[];
 }
 /** What the owner brings from another app: a folder, or text that is selected there. */
@@ -226,7 +226,7 @@ export class Quick {
     if (desk.first) return { text: "Servo isn’t set up yet. Your text stays here.", act: "Set it up" };
     if (isShell(text) || COMMAND.test(text)) return { text: "Commands run in the window of a session.", act: "Open Servo" };
     if (to.session && desk.item(to.session)?.state === "needsYou") return WAITS;
-    const it = to.session ? desk.conversation(to.session) : Conversation.begun(to.root, to.root, null, desk);
+    const it = to.session ? desk.conversation(to.session) : Conversation.begun(to.root, to.root === CHATS ? "" : to.root, null, desk);
     if (!it) return { text: "This session is not there any more.", act: "Open Servo" };
     if (it.stage.is === "needs") return WAITS;
     await it.reply(text, quote && [{ from: sourceOf(quote.from), text: quote.text }]);
@@ -258,7 +258,7 @@ export function sourceOf(app: string | null): string {
 export const WAITS: Refusal = { text: "This session waits for you. Answer that in the window first.", act: "Open" };
 
 /** The sessions that need the owner or work, and the workspaces. */
-export function knownOf(desk: Pick<Desk, "items" | "space" | "lists">): Known {
+export function knownOf(desk: Pick<Desk, "items" | "space" | "lists" | "own">): Known {
   const items = desk.items();
   const lookOf = (root: string) => {
     const { icon, color } = desk.space(root);
@@ -269,6 +269,8 @@ export function knownOf(desk: Pick<Desk, "items" | "space" | "lists">): Known {
     line: it.state === "needsYou" && it.line ? spelled(it.line) : null, since: it.since ?? it.used,
   });
   const roots = desk.lists.groups.filter((it) => !it.isMissing).map((it) => it.root);
+  // Before the first start is over there is neither.
+  if (roots.length || desk.own.chats) roots.push(CHATS);
   const last = items.find((it) => roots.includes(it.root))?.root;
   const ordered = last ? [last, ...roots.filter((it) => it !== last)] : roots;
   return {

@@ -21,12 +21,14 @@ mod responses;
 mod systemone;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use futures::stream::{BoxStream, StreamExt};
 use reqwest::header::{HeaderMap, HeaderValue};
+use servo_agent_sdk::protocol::connection::ReadLimits;
 use servo_agent_sdk::{
     ContentPart, DecisionFactory, Error, ModelDelta, ModelOffers, OwnChoice, Provider,
     ProviderEndpoint, ProviderError, ProviderFactory, ProviderOpaque, Result, SecretError,
@@ -36,7 +38,7 @@ use servo_agent_sdk::{
 use self::api::built_in;
 use crate::config::{
     BackupSwitch, CacheMode, Config, Cutoff, Endpoint, KeySource, ModelListing, ResolvedModel,
-    ReviewerModel, SYSTEMONE_API,
+    ReviewerModel, SYSTEMONE_API, SessionMessages,
 };
 use crate::decision::{Judge, JudgeKind};
 use crate::own_model::OwnServed;
@@ -502,7 +504,18 @@ pub struct ConfiguredProviders {
     conversation: Arc<str>,
     /// The stored keys that were read already, so reading one again surprises nobody.
     read: Arc<Mutex<BTreeSet<String>>>,
+    folders: Option<Folders>,
 }
+
+/// What reads the settings of other folders than the session's own.
+#[derive(Clone)]
+struct Folders {
+    user_home: Option<PathBuf>,
+    read_limits: Arc<ReadLimitsIn>,
+}
+
+/// What a session in a folder may not read, unless the settings there cannot be read.
+pub type ReadLimitsIn = dyn Fn(&Path) -> Option<ReadLimits> + Send + Sync;
 
 /// A provider table holds the environment it resolves against, and that
 /// environment holds API keys. The derived `Debug` would print every one of them,
@@ -559,7 +572,23 @@ impl ConfiguredProviders {
             redaction,
             conversation: Arc::from("servo"),
             read: Arc::default(),
+            folders: None,
         }
+    }
+
+    /// Find out what a session in another folder may not read with `read_limits`.
+    /// `user_home` is the owner's home folder.
+    #[must_use]
+    pub fn with_folders(
+        mut self,
+        user_home: Option<PathBuf>,
+        read_limits: Arc<ReadLimitsIn>,
+    ) -> Self {
+        self.folders = Some(Folders {
+            user_home,
+            read_limits,
+        });
+        self
     }
 
     /// Use `redaction` as the shared boundary this table seeds as credentials
@@ -1178,6 +1207,18 @@ impl Providers for ConfiguredProviders {
 
     fn home(&self) -> Option<std::path::PathBuf> {
         ConfiguredProviders::home(self)
+    }
+
+    fn user_home(&self) -> Option<PathBuf> {
+        self.folders.as_ref()?.user_home.clone()
+    }
+
+    fn session_messages(&self) -> SessionMessages {
+        self.config.session.messages
+    }
+
+    fn read_limits_in(&self, folder: &Path) -> Option<ReadLimits> {
+        (self.folders.as_ref()?.read_limits)(folder)
     }
 
     fn own_model(&self, choice: &OwnChoice) -> Result<OwnServed> {

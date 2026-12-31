@@ -455,6 +455,20 @@ impl<'a> Observation<'a> {
             EventPayload::SessionRenamed { title, .. } => new("session.renamed", LogLevel::Info)
                 .log("chars", title.chars().count() as u64)
                 .content(Some("title"), None, || title.as_str()),
+            EventPayload::SessionAsked {
+                from,
+                question,
+                duration_ms,
+                problem,
+                ..
+            } => new("session.asked", LogLevel::Info)
+                .log("from", from.as_str())
+                .log("duration_ms", *duration_ms)
+                .log("answered", problem.is_none())
+                .content(Some("question"), None, || question.as_str()),
+            EventPayload::SessionQuestioned { to } => {
+                new("session.questioned", LogLevel::Info).log("to", to.as_str())
+            }
             EventPayload::ContextEdit {
                 edit: ContextEdit { op, msg_ids, .. },
                 ..
