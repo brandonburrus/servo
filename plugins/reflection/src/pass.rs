@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    AgentSourcesHandle, ContextSourcesHandle, KnownWorkflow, Memories, MemoryEdit, MemoryHandle,
-    MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelRef, NoDraft, OwnChoice, OwnModel,
-    OwnRequest, PastPart, PastSession, PastSessions, PastWhat, ReplyEnd, SessionCtx, SessionId,
-    SessionMemory, SessionOps, WorkflowSources, WorkflowSourcesHandle,
+    AgentSourcesHandle, ContextSourcesHandle, KnownServer, KnownWorkflow, McpSourcesHandle,
+    Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore,
+    ModelRef, NoDraft, OwnChoice, OwnModel, OwnRequest, PastPart, PastSession, PastSessions,
+    PastWhat, ReplyEnd, SessionCtx, SessionId, SessionMemory, SessionOps, WorkflowSources,
+    WorkflowSourcesHandle,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -18,6 +19,7 @@ use crate::by_hand::{self, Noted, Plan, Time, Written};
 use crate::helpers::{self, Defines};
 use crate::kept::{About, Did, Kept, Outcome, Pass, Shown, now};
 use crate::observe::{self, Lesson};
+use crate::outside::{self, Became};
 use crate::settings::{Change, Settings};
 use crate::suggest::{self, Does, Offered, Project, Suggestion};
 use crate::text::Text;
@@ -162,6 +164,7 @@ pub(crate) struct Reflection {
     pub(crate) context: ContextSourcesHandle,
     pub(crate) workflows: WorkflowSourcesHandle,
     pub(crate) agents: AgentSourcesHandle,
+    pub(crate) servers: McpSourcesHandle,
     pub(crate) hub: Arc<Hub>,
 }
 
@@ -227,15 +230,23 @@ fn room(model: &dyn OwnModel) -> u64 {
     }
 }
 
+/// What a pass looks for besides lessons.
+struct Looks {
+    flows: Option<Flows>,
+    defines: Option<Defines>,
+    /// The MCP servers, when something outside the project may be corrected.
+    servers: Option<Vec<KnownServer>>,
+}
+
 fn observing(
     text: &Text,
     memories: &Memories,
     start: &[SessionMemory],
     noted: &[Noted],
-    flows: Option<&Flows>,
-    defines: Option<&Defines>,
+    looks: &Looks,
 ) -> OwnRequest {
-    let helpers = defines.is_some();
+    let (flows, helpers) = (looks.flows.as_ref(), looks.defines.is_some());
+    let outside = looks.servers.is_some();
     let plans = flows.map(|flows| &*flows.there);
     let input = observe::input(text, memories, start, noted, plans, helpers);
     let mut instructions = observe::INSTRUCTIONS.to_owned();
@@ -243,11 +254,12 @@ fn observing(
         (flows.is_some() || helpers, by_hand::TOLD),
         (flows.is_some(), by_hand::LOOKS),
         (helpers, helpers::LOOKS),
+        (outside, outside::LOOKS),
     ] {
         instructions.push_str(if is_on { more } else { "" });
     }
     OwnRequest::new(PURPOSE, instructions, input)
-        .with_schema(Some(observe::schema(flows.is_some(), helpers)))
+        .with_schema(Some(observe::schema(flows.is_some(), helpers, outside)))
         .with_max_output_tokens(ANSWER)
 }
 
@@ -288,14 +300,14 @@ fn defining(input: String) -> OwnRequest {
         .with_max_output_tokens(ANSWER)
 }
 
+fn correcting(input: String) -> OwnRequest {
+    OwnRequest::new(PURPOSE, outside::INSTRUCTIONS, input)
+        .with_schema(Some(outside::schema()))
+        .with_max_output_tokens(ANSWER)
+}
+
 /// The most that a whole pass costs that starts with `first`. `None` without a known price.
-fn most(
-    model: &dyn OwnModel,
-    first: &OwnRequest,
-    asks: Asks,
-    flows: Option<&Flows>,
-    defines: Option<&Defines>,
-) -> Option<u64> {
+fn most(model: &dyn OwnModel, first: &OwnRequest, asks: Asks, looks: &Looks) -> Option<u64> {
     let evidence = "x".repeat(EVIDENCE);
     let later = Kind::ALL.map(|kind| model.most(&writing(kind, asks, evidence.clone())));
     let later: Option<u64> = later.into_iter().sum();
@@ -303,21 +315,28 @@ fn most(
         true => model.most(&placing("x".repeat(EVIDENCE + suggest::CONTEXT)))?,
         false => 0,
     };
-    let flow = match flows {
+    let flow = match &looks.flows {
         Some(flows) => {
             let input = "x".repeat(by_hand::EVIDENCE + by_hand::THERE);
             model.most(&flowing(flows.sources.as_ref(), input))? * TRIES
         }
         None => 0,
     };
-    let define = match defines {
+    let define = match &looks.defines {
         Some(_) => {
             let input = "x".repeat(helpers::EVIDENCE + by_hand::THERE);
             model.most(&defining(input))? * TRIES
         }
         None => 0,
     };
-    Some(model.most(first)? + later? + places + flow + define)
+    let correct = match &looks.servers {
+        Some(_) => {
+            let many = u64::try_from(outside::MOST).unwrap_or(u64::MAX);
+            model.most(&correcting("x".repeat(EVIDENCE)))? * many
+        }
+        None => 0,
+    };
+    Some(model.most(first)? + later? + places + flow + define + correct)
 }
 
 /// What a session's lessons became.
@@ -366,11 +385,14 @@ impl Reflection {
         let mut there = self.kept.suggestions(&self.project);
         let has_flows = self.workflows.sources().is_some();
         let has_agents = self.agents.sources().is_some();
+        let has_servers = self.servers.sources().is_some();
         there.retain(|one| {
             let kind = one.kind();
             self.may(kind)
                 && (kind != Change::Workflows || has_flows)
                 && (kind != Change::Agents || has_agents)
+                && (kind != Change::Outside || has_servers)
+                && !one.is_old()
         });
         there
     }
@@ -404,6 +426,16 @@ impl Reflection {
             })
         });
         read.await.map_err(failed)
+    }
+
+    /// The MCP servers, when something that one gave may be corrected.
+    async fn servers(&self) -> Result<Option<Vec<KnownServer>>, NotRead> {
+        let sources = self.servers.sources().filter(|_| self.may(Change::Outside));
+        let Some(sources) = sources else {
+            return Ok(None);
+        };
+        let read = tokio::task::spawn_blocking(move || sources.find());
+        read.await.map(Some).map_err(failed)
     }
 
     /// What came up once in this project.
@@ -612,9 +644,20 @@ impl Reflection {
         let model = model.as_ref();
         let sessions = session.past_sessions().map_err(failed)?;
         let mut text = sessions.read(&past.id).await.map_err(failed)?;
-        let (flows, defines) = (self.flows().await?, self.defines().await?);
+        let looks = Looks {
+            flows: self.flows().await?,
+            defines: self.defines().await?,
+            servers: self.servers().await?,
+        };
         let mut noted = Vec::new();
-        if flows.is_some() || defines.is_some() {
+        if looks.servers.is_none() {
+            for part in &mut text.parts {
+                if let PastWhat::Command(command) = &mut part.what {
+                    command.given = None;
+                }
+            }
+        }
+        if looks.flows.is_some() || looks.defines.is_some() {
             noted = self.noted().await?;
         } else {
             // What agents were told is read for nothing else.
@@ -630,15 +673,8 @@ impl Reflection {
         let memories = suggest::with_known(&memories, &self.kept.suggestions(&self.project));
         let asks = self.asks();
         let start = store.at_start(&past.id).await.map_err(failed)?;
-        let first = observing(
-            &text,
-            &memories,
-            &start,
-            &noted,
-            flows.as_ref(),
-            defines.as_ref(),
-        );
-        let most = most(model, &first, asks, flows.as_ref(), defines.as_ref());
+        let first = observing(&text, &memories, &start, &noted, &looks);
+        let most = most(model, &first, asks, &looks);
         let most = most.ok_or_else(|| NotRead::NoPrice(named(&model.model())))?;
         if most > self.left() {
             return Err(NotRead::Limit);
@@ -652,8 +688,26 @@ impl Reflection {
             Ok::<_, NotRead>(said)
         };
         let said = ask(first).await?;
-        let checked = observe::check(&said, &text).ok_or(NotRead::NoUse)?;
+        let mut checked = observe::check(&said, &text).ok_or(NotRead::NoUse)?;
         let mut dropped = checked.dropped;
+        let mut corrected = Vec::new();
+        if let Some(servers) = &looks.servers {
+            let (found, more) = outside::check(&said, &text, servers);
+            dropped.extend(more);
+            for wrong in found {
+                let said = ask(correcting(wrong.input())).await?;
+                match wrong.read(&said, servers).ok_or(NotRead::NoUse)? {
+                    Ok(became) => {
+                        // It goes there, and is no lesson besides.
+                        checked
+                            .lessons
+                            .retain(|lesson| !lesson.is_from(&wrong.quotes));
+                        corrected.push((wrong, became));
+                    }
+                    Err(why) => dropped.push(why),
+                }
+            }
+        }
         let needed = Needed::of(checked.lessons, &checked.used, &memories, &start);
         dropped.extend(needed.known.iter().map(|_| write::KNOWN));
         let Needed {
@@ -690,7 +744,19 @@ impl Reflection {
             let said = ask(request).await?;
             self.place(&past.id, lines, said, &mut sorted).await?;
         }
-        if let Some(flows) = &flows {
+        for (wrong, became) in corrected {
+            match became {
+                Became::Fix(fix) => sorted.suggest(&past.id, Does::Correct(fix), &wrong.shown()),
+                Became::Note(about, why) => {
+                    let name = format!("{} {}", wrong.server(), wrong.item);
+                    match write::noted(&name, &about, why, wrong.shown(), &mut taken) {
+                        Ok(outcome) => sorted.notes.push(outcome),
+                        Err(why) => sorted.dropped.push(why),
+                    }
+                }
+            }
+        }
+        if let Some(flows) = &looks.flows {
             // The others come up again when they matter.
             for plan in by_hand::check(&said, &text).iter().take(1) {
                 let sessions = sessions.as_ref();
@@ -737,7 +803,7 @@ impl Reflection {
                 }
             }
         }
-        if let Some(defines) = &defines {
+        if let Some(defines) = &looks.defines {
             for plan in helpers::check(&said, &text).iter().take(1) {
                 let sessions = sessions.as_ref();
                 let times = self.times(sessions, past, &text, plan, &mut noted);

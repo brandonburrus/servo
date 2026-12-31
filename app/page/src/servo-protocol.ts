@@ -496,6 +496,13 @@ export interface Aside {
   title: string;
 }
 
+/** A session that starts to work with nobody looking at it. */
+export interface AsideSession {
+  session: NewSession;
+  /** Its first message. */
+  task: string;
+}
+
 /** Whether a run may do what it wants. The person is asked when nothing settles it. */
 export interface AskForBrowser {
   run: number;
@@ -2714,6 +2721,11 @@ export interface EventSessionReadOnly {
   type: "session.read_only";
 }
 
+export interface EventSessionOnlyCommand {
+  type: "session.only_command";
+  command: string;
+}
+
 export interface EventUserMessage {
   type: "user.message";
   content: ContentPart[];
@@ -3753,6 +3765,7 @@ export type Event = EventCommon & (
   | EventForkTaken
   | EventForkUntaken
   | EventSessionReadOnly
+  | EventSessionOnlyCommand
   | EventUserMessage
   | EventOutsideMessage
   | EventMessageQueued
@@ -4710,6 +4723,8 @@ export type HelpTopic =
   | "files"
   /** Agents, jobs, and whatever else goes on while the person does something else. */
   | "background"
+  /** What Servo remembers, and what it learns from past sessions. */
+  | "memory"
   /** What may run, and what it can reach. */
   | "permissions"
   /** Settings, colours, keys, plugins, and Servo itself. */
@@ -5612,6 +5627,12 @@ export interface NewSession {
   cwd?: string | null;
   /** The session whose `/handoff` wrote its first message. */
   handed_off_from?: SessionId | null;
+  /**
+   * The one command that its model can run, such as `mcp-jira`. It has no other, no
+   * program, and nothing that plugins add to a session, and the owner is asked before each
+   * call that does more than read, whatever their permissions say. A resume keeps it.
+   */
+  only_command?: string | null;
   /**
    * What a plugin opens it for, in a word that the plugin chose. It has the
    * [commands for that](crate::Command::purpose), which no other session has.
@@ -9756,6 +9777,8 @@ export interface StartSession {
   handed_off_from?: SessionId | null;
   mode?: PermissionMode | null;
   model?: string | null;
+  /** The one command that its model can run, as `ui.switch` said. */
+  only_command?: string | null;
   /** What a plugin asked for it for, as `ui.switch` said. */
   purpose?: string | null;
   /** Whether it only reads, where the sandbox can hold it to that. */
@@ -10054,6 +10077,14 @@ export interface SwitchToNew extends NewSession {
 }
 
 /**
+ * One that does not exist yet and works on a task in the background. The surface goes on
+ * showing what it shows, and says when that session needs the person.
+ */
+export interface SwitchToAside extends AsideSession {
+  type: "aside";
+}
+
+/**
  * The session a slash command asks the surface to show next.
  *
  * It names the session rather than carrying one, so a command asks the same way
@@ -10061,7 +10092,8 @@ export interface SwitchToNew extends NewSession {
  */
 export type SwitchTo =
   | SwitchToStored
-  | SwitchToNew;
+  | SwitchToNew
+  | SwitchToAside;
 
 /** The session `FrontendServices::switch_to` opened. */
 export interface Switched {

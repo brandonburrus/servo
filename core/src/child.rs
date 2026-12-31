@@ -86,6 +86,8 @@ pub struct Place {
     pub agents: AgentTable,
     /// Whether it has no write access to its project.
     pub read_only: bool,
+    /// The one command that its model can run, when it was started like that.
+    pub only_command: Option<Arc<str>>,
     /// The depth it was itself held to when it was started. `None` for a top session.
     pub max_depth: Option<u8>,
     /// What the top session calls it, when it is an agent with only agents above it.
@@ -1607,6 +1609,10 @@ impl SessionOps for CurrentSession {
         self.lineage.hosting.place.read_only
     }
 
+    fn only_command(&self) -> Option<Arc<str>> {
+        self.lineage.hosting.place.only_command.clone()
+    }
+
     fn work_origin(&self) -> Option<WorkOrigin> {
         Some(self.lineage.hosting.work_origin())
     }
@@ -2079,6 +2085,10 @@ impl SessionOps for ChildSession {
         self.lineage.hosting.place.read_only
     }
 
+    fn only_command(&self) -> Option<Arc<str>> {
+        self.lineage.hosting.place.only_command.clone()
+    }
+
     fn work_origin(&self) -> Option<WorkOrigin> {
         Some(self.lineage.hosting.work_origin())
     }
@@ -2378,6 +2388,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         seat: None,
         agents: AgentTable::default(),
         read_only: above.read_only,
+        only_command: above.only_command.clone(),
         max_depth: above.max_depth,
         agent: None,
         top: Some(lineage.hosting.top()),

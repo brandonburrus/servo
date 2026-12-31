@@ -386,3 +386,45 @@ fn only_a_review_has_the_command() {
     let asks = |word: &str| command.model_only(&[Some(word.to_owned())]);
     assert_eq!([asks("show"), asks("--help")], [true, false]);
 }
+
+#[tokio::test]
+async fn what_is_right_outside_is_the_users_to_say() {
+    let (world, _) = world();
+    let kept = &world.reflection.kept;
+    let fix = suggest::Fix {
+        item: "API-42".to_owned(),
+        command: "mcp-jira".to_owned(),
+        wrong: "The limit is 100.".to_owned(),
+        right: "The limit is 500.".to_owned(),
+    };
+    kept.change_suggestions("/work/shop", |there| {
+        there[0].does = Does::Correct(fix.clone());
+    })
+    .unwrap();
+    let waiting = world.reflection.waiting();
+    let ours = waiting
+        .iter()
+        .find(|one| one.does == Does::Correct(fix.clone()));
+    let id = short(ours.unwrap()).to_owned();
+    let (_, shown) = runs(&world, &["show", &id], "").await;
+    assert!(shown.contains("makes through an MCP server"), "{shown}");
+    assert!(
+        shown.contains("- The limit is 100.\n+ The limit is 500."),
+        "{shown}"
+    );
+    for argv in [
+        vec!["revise", &id],
+        vec!["revise", &id, "--as", "context_files"],
+    ] {
+        let (code, said) = runs(&world, &argv, "The limit is 600.").await;
+        assert_eq!(code, 1);
+        assert!(
+            said.contains("only the user can change what is right"),
+            "{said}"
+        );
+    }
+    let (code, _) = runs(&world, &["revise", &id, "--as", "outside"], "x").await;
+    assert_eq!(code, 2);
+    let (code, said) = runs(&world, &["note", &id, "It is 500 for now only"], "").await;
+    assert_eq!(code, 0, "{said}");
+}

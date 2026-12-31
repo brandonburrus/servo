@@ -219,7 +219,9 @@ impl Hub {
         let says = {
             let live = lock(&room.live);
             let live = live.iter().find(|live| live.on.kept.name == widget);
+            // One that just went off stays listed for a moment, and nothing listens to it.
             live.map(|live| live.says.clone())
+                .filter(|says| !says.is_closed())
         };
         let Some(says) = says else {
             return Err(match lock(&room.failed).get(widget) {
@@ -699,9 +701,9 @@ impl Keeps {
                     ),
                     "ask Servo to fix it, or look at /widgets",
                 );
-                let _ = self.session.log_warning(ID, &warning).await;
                 // Its rows go, and so does whoever waits for it.
                 drop(says);
+                let _ = self.session.log_warning(ID, &warning).await;
                 self.room.poke.notify_one();
                 return;
             }

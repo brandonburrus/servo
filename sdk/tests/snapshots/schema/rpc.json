@@ -4604,6 +4604,22 @@
         },
         {
           "properties": {
+            "command": {
+              "type": "string"
+            },
+            "type": {
+              "const": "session.only_command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "content": {
               "items": {
                 "$ref": "#/$defs/ContentPart"
@@ -16682,6 +16698,13 @@
           ]
         },
         "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "only_command": {
+          "description": "The one command that its model can run, as `ui.switch` said.",
           "type": [
             "string",
             "null"

@@ -6944,6 +6944,31 @@ fn running_tool() -> Tool {
     tool
 }
 
+/// What a failed command printed is in the way of a reader who has the answer. It is one
+/// key away.
+#[test]
+fn a_failed_command_folds_and_opens_as_one_that_failed() {
+    let mut failed = finished("no such file\n");
+    failed.state = ToolState::Failed;
+    failed.exit = Some(2);
+    let blocks = vec![pure_thought(1_200, "Look first."), Block::Tool(failed)];
+    let status = Status::Idle;
+    let mut screen = view(&blocks, &status);
+    screen.transcript = TranscriptVerbosity::Condensed;
+    let closed = drawn_at(&screen, 80, 16);
+    assert!(
+        closed.contains("Thought for 1.2s, then: run the tests"),
+        "{closed}"
+    );
+    assert!(!closed.contains("no such file"), "{closed}");
+    let first = group_open(0);
+    screen.opened = &first;
+    let open = drawn_at(&screen, 80, 16);
+    for part in ["✗", "(exit 2)", "no such file"] {
+        assert!(open.contains(part), "{part}: {open}");
+    }
+}
+
 /// A closed group of pure thinking and clean commands is one line in the
 /// condensed transcript: the detail is folded, and the sentence says what it
 /// added up to.

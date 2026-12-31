@@ -9,6 +9,7 @@ use servo_agent_sdk::{KeptMemory, KnownWorkflow, Memories, PastWhat, SessionMemo
 
 use crate::by_hand::{self, Noted};
 use crate::helpers;
+use crate::outside;
 use crate::text::{self, Text};
 use crate::weaken::masked;
 
@@ -63,8 +64,9 @@ pub(crate) const INSTRUCTIONS: &str = "You read one session of a coding agent ag
      \"costly\": {\"n\": 12, \"text\": \"...\"} or null}], \"used\": [{\"name\": \"its-name\", \
      \"n\": 12, \"text\": \"...\" or null}]}. `quotes` is empty for `commands`.";
 
-/// The schema of the answer, with room for plans and helpers when they are looked for.
-pub(crate) fn schema(plans: bool, helpers: bool) -> Value {
+/// The schema of the answer, with room for plans, helpers, and what is wrong outside when they
+/// are looked for.
+pub(crate) fn schema(plans: bool, helpers: bool, outside: bool) -> Value {
     let number = json!({ "type": ["integer", "null"] });
     let name = json!({ "type": ["string", "null"] });
     let quote = json!({
@@ -105,6 +107,10 @@ pub(crate) fn schema(plans: bool, helpers: bool) -> Value {
     if helpers {
         schema["properties"]["helpers"] = helpers::seen_schema();
         required.push("helpers");
+    }
+    if outside {
+        schema["properties"]["outside"] = outside::seen_schema();
+        required.push("outside");
     }
     schema["required"] = json!(required);
     schema
@@ -258,6 +264,18 @@ pub(crate) struct Lesson {
     pub(crate) known: Option<String>,
     /// Whether the owner typed that forgetting it is costly.
     pub(crate) costly: bool,
+}
+
+impl Lesson {
+    /// Whether it rests on some of `quotes`, or on words around one of them.
+    pub(crate) fn is_from(&self, quotes: &[String]) -> bool {
+        let Evidence::Said { quotes: own, .. } = &self.from else {
+            return false;
+        };
+        let is_same = |one: &String, other: &String| text::has(one, other) || text::has(other, one);
+        own.iter()
+            .any(|one| quotes.iter().any(|other| is_same(one, other)))
+    }
 }
 
 /// What is left of an answer.

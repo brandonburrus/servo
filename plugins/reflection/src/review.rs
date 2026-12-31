@@ -105,6 +105,10 @@ fn kind_in_words(suggestion: &Suggestion) -> &'static str {
         Does::Workflow(_) => "a new workflow for the project",
         Does::Agent(helper) if helper.old.is_some() => "a change to an agent definition",
         Does::Agent(_) => "a new agent definition for the project",
+        Does::Correct(_) => {
+            "a correction of something outside the project, which a session of its own makes \
+             through an MCP server"
+        }
         Does::Remove { .. } => "an entry to take out of the project's instructions",
         _ => "a line in the project's instructions",
     }
@@ -178,6 +182,7 @@ impl Reflection {
                 let word = if *denies { "deny" } else { "ask" };
                 return format!(".servo.json\n+ {word} {}", plain(pattern));
             }
+            Does::Correct(fix) => return in_diff(Path::new(""), &[fix.edit()]),
             Does::Line { .. } | Does::Remove { .. } => self.project(),
         };
         let Some(project) = project else {
@@ -250,6 +255,16 @@ impl Reflection {
                     let _ = writeln!(text, "\"{}\"", plain(&message));
                 }
             }
+            Some(Shown::Agreed { asked, said }) => {
+                let _ = writeln!(
+                    text,
+                    "\nWhat a model asked in an earlier session:\n{}\n\nWhat the user answered:",
+                    plain(&asked)
+                );
+                for message in said {
+                    let _ = writeln!(text, "\"{}\"", plain(&message));
+                }
+            }
             Some(Shown::Asked { what, said, .. }) => {
                 let _ = writeln!(
                     text,
@@ -302,6 +317,15 @@ impl Reflection {
                 let said: Vec<String> = said.iter().map(|it| plain(it)).collect();
                 let said = fenced("text", &said.join("\n"));
                 let _ = write!(text, "\nYou asked for it by hand:\n\n{said}");
+            }
+            Some(Shown::Agreed { asked, said }) => {
+                let said: Vec<String> = said.iter().map(|it| plain(it)).collect();
+                let _ = write!(
+                    text,
+                    "\nThe model asked:\n\n{}\nYou said:\n\n{}",
+                    fenced("text", &plain(&asked)),
+                    fenced("text", &said.join("\n"))
+                );
             }
             Some(Shown::Ran { failed, passed }) => {
                 let _ = write!(
@@ -521,7 +545,7 @@ fn revised(now: &Does, kind: Change, text: &str) -> Outcome<Does> {
             folder: None,
             instead_of: Some(from.clone()),
         },
-        Does::Rule { .. } | Does::Workflow(_) | Does::Agent(_) => Does::Line {
+        Does::Rule { .. } | Does::Workflow(_) | Does::Agent(_) | Does::Correct(_) => Does::Line {
             line,
             folder: None,
             instead_of: None,
@@ -595,6 +619,13 @@ impl Call {
     fn revise(&self, id: &str, kind: Option<Change>) -> Outcome<String> {
         self.may_write()?;
         let now = self.find(id)?;
+        if matches!(now.does, Does::Correct(_)) {
+            // Others read it under the owner's name.
+            return Err(refused(
+                "only the user can change what is right there: they can edit it with e in \
+                 /reflect",
+            ));
+        }
         let kind = kind.unwrap_or(now.kind());
         if !self.reflection.may(kind) {
             return Err(refused(

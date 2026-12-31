@@ -231,6 +231,25 @@ fn no_topic_is_listed_twice() {
 }
 
 #[test]
+fn memory_has_a_topic_of_its_own() {
+    let mut all = docs();
+    all.push(doc("reflect", HelpTopic::Memory, "What it learned"));
+    all.push(doc("memory", HelpTopic::Memory, "What it remembers"));
+    let seen = Seen::of(all, 130, 40);
+    let topic = seen
+        .screen
+        .topics
+        .iter()
+        .find(|topic| topic.name == "Memory");
+    let items = topic
+        .expect("the topic")
+        .items
+        .iter()
+        .map(|item| &*item.name);
+    assert_eq!(items.collect::<Vec<_>>(), ["/memory", "/reflect"]);
+}
+
+#[test]
 fn enter_goes_into_a_topic_and_then_writes_the_command() {
     let mut seen = Seen::wide();
     seen.go(&[DOWN, DOWN, ENTER]);

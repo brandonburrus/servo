@@ -697,6 +697,11 @@ pub trait SessionOps: SessionRef {
     fn read_only(&self) -> bool {
         false
     }
+    /// The one command that the model of this session can run, when it was
+    /// [started like that](crate::NewSession::only_command).
+    fn only_command(&self) -> Option<Arc<str>> {
+        None
+    }
     /// Whose work the running turn is, or `None` for a handle that cannot say.
     fn work_origin(&self) -> Option<WorkOrigin> {
         None

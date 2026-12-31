@@ -1902,7 +1902,7 @@
           "type": "boolean"
         },
         "changes": {
-          "description": "What reflection may change or suggest: `memory` for your memories, `context_files` for lines in files such as `AGENTS.md`, `permissions` for commands to deny or to ask about, `workflows` for work of several steps that you directed by hand, and `agents` for definitions of helpers that you keep describing. Only memories are changed without asking. Only your own config can set it.",
+          "description": "What reflection may change or suggest: `memory` for your memories, `context_files` for lines in files such as `AGENTS.md`, `permissions` for commands to deny or to ask about, `workflows` for work of several steps that you directed by hand, `agents` for definitions of helpers that you keep describing, and `outside` for something that is wrong in a ticket or a page that an MCP server gave. Only memories are changed without asking. Only your own config can set it.",
           "items": {
             "description": "A kind of change that reflection makes or suggests.",
             "oneOf": [
@@ -1929,6 +1929,11 @@
               {
                 "const": "agents",
                 "description": "Agent definitions for helpers that you keep describing.",
+                "type": "string"
+              },
+              {
+                "const": "outside",
+                "description": "Corrections of something outside the project, such as a ticket, through an MCP server.",
                 "type": "string"
               }
             ]

@@ -783,6 +783,8 @@ pub(crate) struct Reader {
     pub(crate) owner: bool,
     /// Whether it is a step of a workflow that hands back results.
     pub(crate) step: bool,
+    /// Whether it has nothing in it that plugins add.
+    pub(crate) bare: bool,
 }
 
 impl Prepared {
@@ -829,6 +831,7 @@ impl Prepared {
                 base,
                 added,
                 output_instructions: self.config.session.output_instructions.as_deref(),
+                bare: reader.bare,
             },
         ))
     }

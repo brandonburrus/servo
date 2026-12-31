@@ -207,6 +207,8 @@ job.
 - `SwitchTo::Stored(StoredSession::new(id))`, for a stored session's id or a prefix that
   names one
 - `SwitchTo::New(NewSession)`
+- `SwitchTo::Aside(AsideSession::new(new_session, task))`, for a new session that starts on
+  `task` in the background, while the one on screen stays
 
 The session is opened before it answers, so a command hears `Error::Locked` for one another
 process is writing. The frontend says the warnings the session was opened with, and what the
@@ -315,7 +317,7 @@ frontend that runs it, as the terminal's `/theme` and `/copy` do.
 
 `SlashCommandOptions::topic` takes a `HelpTopic`, which is the group that `/help` lists the command in:
 
-`Sessions`, `Conversation`, `Model`, `Files`, `Background`, `Permissions`, `Setup`
+`Sessions`, `Conversation`, `Model`, `Files`, `Background`, `Memory`, `Permissions`, `Setup`
 
 A command without one is listed under Other:
 
@@ -762,8 +764,8 @@ nothing carries or a file that does not load instead of substituting a default.
 | Type | Surface |
 |---|---|
 | `StoredSession` | `new(id)`; a stored session a command passes to `switch_to`, by id or unambiguous prefix |
-| `NewSession` | `default()`, `with_cwd(path)`, `with_worktree(Option<String>)`, `without_worktree()`, `with_purpose(&str)`, `with_read_only(bool)`; what a command passes to `switch_to`. With a purpose, the session has the commands whose `Command::purpose` is the same word. `read_only` holds where the sandbox can enforce it, and is ignored elsewhere. `cwd` unset is the manager's own directory |
-| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`, `unsaved()`, `with_open(OpenOptions)`; `purpose` and `read_only` are those of `NewSession`; `worktree` is `WorktreeChoice::Auto` unless set, and `unsaved` marks a session that is deleted when the run ends |
+| `NewSession` | `default()`, `with_cwd(path)`, `with_worktree(Option<String>)`, `without_worktree()`, `with_purpose(&str)`, `with_read_only(bool)`, `with_only_command(&str)`; what a command passes to `switch_to`. With a purpose, the session has the commands whose `Command::purpose` is the same word. `read_only` holds where the sandbox can enforce it, and is ignored elsewhere. With `only_command` the model can run that command and nothing else, nothing that plugins add to a session is in it, and the person is asked before each call that does more than read ([`Command::preview`](/reference/plugin-sdk/commands/#commands)). Such a session starts only on its own machine. `cwd` unset is the manager's own directory |
+| `CreateOpts` | `none()`, `with_cwd(PathBuf)`, `with_model(&str)`, `with_worktree(Option<String>)`, `without_worktree()`, `unsaved()`, `with_open(OpenOptions)`; `purpose`, `read_only`, and `only_command` are those of `NewSession`; `worktree` is `WorktreeChoice::Auto` unless set, and `unsaved` marks a session that is deleted when the run ends |
 | `WorktreeChoice` | `Auto` follows `worktree.auto` on the first prompt; `Off` works in `cwd` whatever the setting; `New(Option<String>)` creates a worktree branched from `cwd`'s HEAD now, named or random |
 | `Placed` | `Kept { note: Option<String> }` or `Moved { opened: Opened, note: String }`, from `before_first_send` |
 | `WorktreeRemoved` | `path`, `branch` (the branch it had checked out, if any), `branch_deleted`, and `kept_because` (why the branch stayed, when it did) |

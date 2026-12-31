@@ -34,7 +34,7 @@ threads-required = 'num-test-threads'
 
 # The longest tests go first. One that starts last keeps a whole CI job waiting for it.
 [[profile.default.overrides]]
-filter = 'package(servo-agent-e2e) and (test(/^voice::spoken_words/) or test(/^paging::a_long_session/) or test(what_was_corrected_once))'
+filter = 'package(servo-agent-e2e) and (test(/^voice::spoken_words/) or test(/^paging::a_long_session/) or test(what_was_corrected_once) or test(a_ticket_that_the_user_corrected))'
 priority = 100
 
 # `task test:e2e` builds the MCP plugin too, for its fixture server, and runs the
