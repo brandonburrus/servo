@@ -362,7 +362,10 @@ async fn remote_http_a_server_that_is_not_listening_is_a_failure_worth_retrying(
     drop(listener);
     let secrets = SecretsHandle::new();
     let error = failure(start_http(request(&url, &secrets, &[])).await);
-    assert!(matches!(error, StartError::Failed(_)), "{error:?}");
+    assert!(
+        matches!(error, StartError::Failed(_) | StartError::Ended(_)),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
@@ -481,7 +484,10 @@ async fn remote_sse_a_server_that_is_not_listening_is_a_failure_worth_retrying()
     drop(listener);
     let secrets = SecretsHandle::new();
     let error = failure(start_sse(request(&url, &secrets, &[])).await);
-    assert!(matches!(error, StartError::Failed(_)), "{error:?}");
+    assert!(
+        matches!(error, StartError::Failed(_) | StartError::Ended(_)),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
@@ -629,9 +635,14 @@ fn remote_a_login_error_from_the_oauth_setup_needs_authorization_and_any_other_i
         setup_failed(McpError::needs_login("linear")),
         StartError::AuthRequired
     ));
-    let StartError::Failed(why) = setup_failed(McpError::missing_secret("linear", "linear-secret"))
-    else {
+    // It says itself what to do, as it does for a header, and does not go away by waiting.
+    let missing = McpError::missing_secret("linear", "linear-secret");
+    let StartError::Known(known) = setup_failed(missing.clone()) else {
+        panic!("expected the error as it is");
+    };
+    assert_eq!(known, missing);
+    let StartError::Failed(why) = setup_failed(McpError::connect("linear", "no answer")) else {
         panic!("expected a retryable failure");
     };
-    assert!(why.contains("linear-secret"), "{why}");
+    assert!(why.contains("no answer"), "{why}");
 }

@@ -17,6 +17,7 @@ use crate::live::Moment;
 use crate::run::{Record, Run, State};
 use crate::value::Value;
 use servo_agent_sdk::SharedWorktree;
+use servo_agent_sdk::helpers::files::{Replace, Sync};
 use servo_agent_sdk::protocol::AgentWorktree;
 
 /// Why a run ended that was cut off.
@@ -238,9 +239,9 @@ pub(crate) fn next(runs: &Path) -> io::Result<(u32, PathBuf)> {
 /// Write down how a run is, whole or not at all.
 pub(crate) fn save(run: &Path, stored: &Stored) -> io::Result<()> {
     let text = serde_json::to_vec(stored)?;
-    let new = run.join("run.json.new");
-    fs::write(&new, text)?;
-    fs::rename(new, run.join(STATE))
+    Replace::new(&run.join(STATE))
+        .synced(Sync::BeforeLog)
+        .write(&text)
 }
 
 /// Read a run that is not going. One that was, when it was written, has been interrupted since
@@ -271,17 +272,40 @@ pub(crate) fn load(runs: &Path, number: u32) -> io::Result<Moment> {
     })
 }
 
-/// The newest run in `runs`, with its folder.
-pub(crate) fn last(runs: &Path) -> Option<(PathBuf, Stored)> {
-    let number = *numbers(runs).last()?;
-    let stored = load(runs, number).ok()?.stored;
-    Some((runs.join(number.to_string()), stored))
+/// The numbers of the runs in `runs` that were written down, the newest first. A start that was
+/// cut off before its run began leaves a folder without a record, which is none.
+fn written(runs: &Path) -> impl Iterator<Item = u32> {
+    let is_written = move |number: &u32| runs.join(number.to_string()).join(STATE).exists();
+    numbers(runs).into_iter().rev().filter(is_written)
+}
+
+/// The newest run in `runs` that can be read.
+pub(crate) fn newest(runs: &Path) -> Option<Moment> {
+    written(runs).find_map(|number| load(runs, number).ok())
+}
+
+/// Why the newest run in `runs` cannot be read, as a sentence, when it cannot.
+pub(crate) fn unreadable(runs: &Path) -> Option<String> {
+    let number = written(runs).next()?;
+    let error = load(runs, number).err()?;
+    Some(format!("run {number} cannot be read: {error}"))
+}
+
+/// Remove what starts have left in `runs` that were cut off before their run began. No other
+/// start may be at work.
+pub(crate) fn clear(runs: &Path) {
+    for number in numbers(runs) {
+        let dir = runs.join(number.to_string());
+        if matches!(dir.join(STATE).try_exists(), Ok(false)) {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
 }
 
 /// The newest run in `runs`, when it is interrupted, and whether that is news: it was going
 /// when Servo exited without a word. It is written down then, so it is news once.
 pub(crate) fn interrupted(runs: &Path) -> Option<(Moment, bool)> {
-    let number = *numbers(runs).last()?;
+    let number = written(runs).next()?;
     let dir = runs.join(number.to_string());
     let moment = load(runs, number).ok()?;
     if !moment.run.state().is_paused() {

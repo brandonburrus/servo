@@ -748,6 +748,12 @@ impl Confinement {
         self.executor.info().sandboxed
     }
 
+    /// Whether a process of this one can do and sees exactly what one of `other` does.
+    #[must_use]
+    pub fn is_like(&self, other: &Self) -> bool {
+        self.env == other.env && self.executor.posture() == other.executor.posture()
+    }
+
     /// Start a process as the session's commands are, with the environment of those and
     /// what `spec` says on top. Nothing ends it but the caller.
     ///

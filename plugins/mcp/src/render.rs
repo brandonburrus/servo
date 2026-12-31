@@ -217,21 +217,42 @@ pub(crate) fn tool_list_matching(
         );
     }
     if with_usage {
-        let command = format!("mcp-{server}");
-        let _ = write!(
-            out,
-            "\nUsage:\n  \
-             {command} --all                         list every tool\n  \
-             {command} --grep <pattern>              list tools whose name or description matches\n  \
-             {command} --resources                   list what can be read, with --grep and --all too\n  \
-             {command} --read <address>              read one resource\n  \
-             {command} <tool> --help                 show a tool's description and input schema\n  \
-             {command} <tool> --json '<object>'      call a tool with a JSON object\n  \
-             {command} <tool> --json -               call a tool with a JSON object from stdin\n  \
-             {command} <tool> --<property> <value>   call a tool with scalar properties\n"
-        );
+        let _ = write!(out, "\nUsage:\n{}", usage(&format!("mcp-{server}")));
     }
     out
+}
+
+/// What a server's command takes besides nothing at all, and what each does.
+const FORMS: [(&str, &str); 8] = [
+    ("--all", "list every tool"),
+    (
+        "--grep <pattern>",
+        "list tools whose name or description matches",
+    ),
+    (
+        "--resources",
+        "list what can be read, with --grep and --all too",
+    ),
+    ("--read <address>", "read one resource"),
+    (
+        "<tool> --help",
+        "show a tool's description and input schema",
+    ),
+    ("<tool> --json '<object>'", "call a tool with a JSON object"),
+    (
+        "<tool> --json -",
+        "call a tool with a JSON object from stdin",
+    ),
+    (
+        "<tool> --<property> <value>",
+        "call a tool with scalar properties",
+    ),
+];
+
+/// One line for each form of the command called `name`.
+pub(crate) fn usage(name: &str) -> String {
+    let lines = FORMS.map(|(form, does)| format!("  {name} {form:<27}  {does}\n"));
+    lines.concat()
 }
 
 /// The listing `mcp-<server> --resources` prints: a header, then one line per resource,
