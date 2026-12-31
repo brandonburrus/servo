@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_sdk::helpers::git::{Checkout, HostGit};
 use servo_agent_sdk::helpers::program;
 use servo_agent_sdk::{
     FileAccess, FileRule, GitHubRepository, GitHubWriter, PathGlob, PermissionAccess,
@@ -872,32 +872,7 @@ pub(crate) async fn format_of(ctx: &SessionCtx, home: &Path) -> Result<ObjectFor
 
 /// The branch that the checkout around `cwd` is on.
 pub(crate) fn branch_of(cwd: &Path) -> Option<String> {
-    let dot = cwd
-        .ancestors()
-        .map(|dir| dir.join(".git"))
-        .find(|dot| dot.exists())?;
-    let dir = if dot.is_dir() {
-        dot
-    } else {
-        // A worktree has a file there, which says where the rest is.
-        let says = std::fs::read_to_string(&dot).ok()?;
-        dot.parent()?
-            .join(says.trim().strip_prefix("gitdir:")?.trim())
-    };
-    let head = std::fs::read_to_string(dir.join("HEAD")).ok()?;
-    let branch = head.trim_end().strip_prefix("ref: refs/heads/")?;
-    is_branch(branch).then(|| branch.to_owned())
-}
-
-/// Whether `name` can be the name of a branch and nothing else.
-fn is_branch(name: &str) -> bool {
-    let odd = |letter: char| letter.is_control() || " ~^:?*[\\".contains(letter);
-    !name.is_empty()
-        && name.len() <= 255
-        && !name.starts_with(['-', '/', '.'])
-        && !name.contains("..")
-        && !name.contains("@{")
-        && !name.contains(odd)
+    Checkout::around(cwd).ok()??.branch
 }
 
 /// Prints the addresses of the project's remotes.

@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::{OpenPage, SecretValue};
+use crate::{OpenPage, SecretValue, SessionRef};
 
 /// One repository of a GitHub host.
 ///
@@ -140,6 +140,13 @@ pub trait GitHubReader: Send + Sync + 'static {
     /// The answer to a GraphQL `query` that takes the repository as `$owner` and `$name`,
     /// and a number as `$number` when there is one. Anything but a query is refused.
     async fn query(&self, query: &str, number: Option<u64>) -> Result<Value, GitHubProblem>;
+
+    /// The branches that `session` or an agent of it left a commit or a push on, or opened a
+    /// pull request for, the last one last. Also those of a worktree that a command only named.
+    fn worked_on(&self, session: &dyn SessionRef) -> Vec<String> {
+        let _ = session;
+        Vec::new()
+    }
 
     /// The end of the log of the Actions job `job`, at most `most` bytes of it.
     async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem>;

@@ -375,3 +375,22 @@ async fn one_that_the_owner_only_wants_opened_is_not_followed() {
     assert!(state.opening.is_none() && state.kept.followed.is_empty());
     assert!(state.kept.numbers.contains(&330));
 }
+
+#[tokio::test]
+async fn one_that_was_worked_on_in_another_folder_is_the_sessions() {
+    let world = World::new();
+    world.opened(330, "elsewhere");
+    git(&world.project, &["checkout", "--quiet", "main"]);
+    let track = world.track().await;
+    track.on_branch(&world.project);
+    track.look().await.expect("GitHub answers");
+    assert!(!track.state().pulls.contains_key(&330));
+    world
+        .hall
+        .worked
+        .lock()
+        .unwrap()
+        .push("elsewhere".to_owned());
+    track.look().await.expect("GitHub answers");
+    assert!(track.state().pulls.contains_key(&330));
+}

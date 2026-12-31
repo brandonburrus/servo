@@ -280,11 +280,6 @@ fn a_checkout_says_its_branch() {
     git(&tree, &["checkout", "--quiet", "--detach"]);
     assert_eq!(branch_of(&tree), None);
     assert_eq!(branch_of(Path::new("/")), None);
-    for name in [
-        "", "-x", "a b", "a..b", "a:b", "a*", "a\\b", "x@{1}", "a\u{7}",
-    ] {
-        assert!(!is_branch(name), "{name:?}");
-    }
 }
 
 #[tokio::test]

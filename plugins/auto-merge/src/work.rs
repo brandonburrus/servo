@@ -174,16 +174,26 @@ impl Track {
     ///
     /// GitHub could not be asked, and may be again after that long.
     pub(crate) async fn look(self: &Arc<Self>) -> Result<(), Duration> {
-        let Ok((reader, _)) = self.able().await else {
-            return Err(SHOWN);
+        let reader = match self.able().await {
+            Ok((reader, _)) => reader,
+            Err(why) => {
+                if self.state().elsewhere {
+                    self.pause_all(&why);
+                }
+                return Err(SHOWN);
+            }
         };
+        let worked = self.ctx.session().map(|own| reader.worked_on(&*own));
         let (branches, numbers) = {
             let state = self.state();
             let default = state
                 .place
                 .as_ref()
                 .map(|place| place.default_branch.clone());
-            let mut branches = state.kept.branches.clone();
+            // Those that were checked out count as the last ones.
+            let mut branches = worked.unwrap_or_default();
+            branches.retain(|branch| !state.kept.branches.contains(branch));
+            branches.extend(state.kept.branches.iter().cloned());
             branches.retain(|branch| Some(branch) != default.as_ref());
             // What was merged or closed stays so, for all that is shown of it.
             let known = |number: &&u64| state.pulls.get(number).is_none_or(Pull::is_open);
@@ -203,13 +213,30 @@ impl Track {
             Ok(named) => pulls.extend(named),
             Err(problem) => return Err(self.unanswered(&problem)),
         }
-        let offers = self.update(|state| {
-            state.looked = Some(Instant::now());
+        let (offers, gone) = self.update(|state| {
+            let first = state.looked.replace(Instant::now()).is_none();
             state.problem = None;
             let default = place.default_branch.clone();
             let owner = place.owner.clone();
             state.place = Some(place);
             let mut fresh = Vec::new();
+            // Those that it doesn't have. One that is followed is asked for again, once the
+            // owner has said so.
+            let there: BTreeSet<u64> = pulls.iter().map(|pull| pull.number).collect();
+            let mut gone: Vec<u64> = numbers;
+            // One that was just opened can still be unknown there.
+            gone.retain(|number| {
+                !there.contains(number)
+                    && (first
+                        || state.pulls.contains_key(number)
+                        || state.kept.followed.contains_key(number))
+            });
+            for number in &gone {
+                state.pulls.remove(number);
+                if !state.kept.followed.contains_key(number) {
+                    state.kept.numbers.remove(number);
+                }
+            }
             for pull in pulls {
                 let own = pull.branch != default && !pull.forked;
                 if !own {
@@ -239,8 +266,11 @@ impl Track {
             }
             state.kept.looked = true;
             fresh.retain(|number| !state.kept.followed.contains_key(number));
-            fresh
+            (fresh, gone)
         });
+        for number in gone {
+            self.pause(number, "GitHub no longer has it");
+        }
         // Until the owner has chosen what it does, it is not theirs yet.
         if self.hub.config().defaults.is_some() {
             for number in offers {
@@ -275,6 +305,14 @@ impl Track {
         Ok(pulls)
     }
 
+    /// Pause everything that is followed.
+    fn pause_all(&self, why: &str) {
+        let numbers: Vec<u64> = self.state().kept.followed.keys().copied().collect();
+        for number in numbers {
+            self.pause(number, why);
+        }
+    }
+
     fn unanswered(self: &Arc<Self>, problem: &GitHubProblem) -> Duration {
         let says = problem.to_string();
         let late = self.update(|state| {
@@ -286,17 +324,10 @@ impl Track {
                 }
                 none => none.insert((Instant::now(), says.clone())).0,
             };
-            if since.elapsed() < PATIENCE {
-                return Vec::new();
-            }
-            let followed = state.kept.followed.values();
-            followed
-                .filter(|one| one.paused.is_none())
-                .map(|one| one.number)
-                .collect()
+            since.elapsed() >= PATIENCE
         });
-        for number in late {
-            self.pause(number, &format!("GitHub can't be asked: {says}"));
+        if late {
+            self.pause_all(&format!("GitHub can't be asked: {says}"));
         }
         match problem {
             GitHubProblem::RateLimit => LIMITED,

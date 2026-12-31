@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -251,7 +251,7 @@ impl Track {
         files::private_dir(&home)?;
         let file = home.join(FILE);
         if *stuck {
-            move_aside(&file)?;
+            files::set_aside(&file)?;
             *stuck = false;
         }
         files::replace(&file, &serde_json::to_vec(&Kept { goal })?)
@@ -1009,7 +1009,7 @@ fn read_or_move(ctx: &SessionCtx, path: &Path) -> (Option<Kept>, bool) {
         Ok(kept) => return (kept, false),
         Err(error) => error,
     };
-    let (hint, stuck) = match move_aside(path) {
+    let (hint, stuck) = match files::set_aside(path) {
         Ok(aside) => (
             format!("it was moved to {}. /goal sets a goal", aside.display()),
             false,
@@ -1025,20 +1025,6 @@ fn read_or_move(ctx: &SessionCtx, path: &Path) -> (Option<Kept>, bool) {
         &hint,
     );
     (None, stuck)
-}
-
-/// Rename the file at `path` to a `.broken` name beside it that nothing has yet.
-fn move_aside(path: &Path) -> io::Result<PathBuf> {
-    let beside = |number: u32| match number {
-        0 => path.with_file_name(format!("{FILE}.broken")),
-        _ => path.with_file_name(format!("{FILE}.{number}.broken")),
-    };
-    let free = (0..100)
-        .map(beside)
-        .find(|aside| aside.symlink_metadata().is_err())
-        .ok_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists))?;
-    std::fs::rename(path, &free)?;
-    Ok(free)
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
