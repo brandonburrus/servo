@@ -1,0 +1,25 @@
+name: Cache try
+on: { push: { branches: ["agents/project-thread-j2goze"] } }
+permissions: { contents: read, actions: read }
+jobs:
+  first:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - uses: ./.github/actions/rust
+        with: { name: try, workspace: .cache-try, save: "true" }
+      - run: ls -la .cache-try/target/debug/deps || true; cargo build --manifest-path .cache-try/Cargo.toml --locked
+      - run: python3 scripts/prune-caches.py --dry-run
+        env: { GH_TOKEN: "${{ github.token }}" }
+  second:
+    needs: first
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - uses: ./.github/actions/rust
+        with: { name: try, workspace: .cache-try, save: "true" }
+      - run: cargo build --manifest-path .cache-try/Cargo.toml --locked
