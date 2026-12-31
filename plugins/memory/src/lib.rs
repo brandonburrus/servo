@@ -145,6 +145,10 @@ impl OpeningText for Opening {
         ) {
             return None;
         }
+        // Somebody else can have a say in what such a run does and answers.
+        if session.is_offline() {
+            return None;
+        }
         let memory = Arc::clone(&self.0);
         let read = tokio::task::spawn_blocking(move || {
             let store = &memory.store;

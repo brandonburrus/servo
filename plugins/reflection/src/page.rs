@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use servo_agent_sdk::helpers::grouped::{self, Grouped};
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, Memories,
-    MemoryBy, Page, PageAction, PageKey, PagePart, PastSession, PromptAdornmentSpan, Role,
-    SessionId, Sheet, display_safe,
+    Browser, BrowserCell, BrowserRow, BrowserView, Memories, MemoryBy, Page, PageAction, PageKey,
+    PagePart, PastSession, PromptAdornmentSpan, Role, SessionId, display_safe,
 };
 
 use crate::kept::{Did, Outcome, Pass, Shown};
@@ -35,7 +35,7 @@ pub(crate) type Redact = dyn Fn(&str) -> String + Send + Sync;
 
 /// How a lesson stands now, which the owner can have changed in `/memory`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stands {
+pub(crate) enum Stands {
     /// The memory says it, or is gone.
     Is,
     Waits,
@@ -55,7 +55,7 @@ pub(crate) struct Offer {
 
 /// What a row is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Of {
+pub(crate) enum Of {
     Reading(PastSession, &'static str),
     Lesson(PastSession, Outcome, Stands, i64),
     Session(PastSession, Pass),
@@ -408,29 +408,8 @@ impl Look {
             .with_actions(actions)
     }
 
-    /// The rows under their headings, and what each stands for.
-    fn rows(&self) -> (Vec<BrowserRow>, Vec<Option<usize>>) {
-        let (mut rows, mut of) = (Vec::new(), Vec::new());
-        for group in Group::ALL {
-            let label = rows.len();
-            for (at, one) in self.all.iter().enumerate() {
-                if one.group() != group {
-                    continue;
-                }
-                if rows.len() == label {
-                    let title = BrowserRow::new(group.title(), BrowserCell::default(), vec![0]);
-                    rows.push(title.with_kind(BrowserRowKind::Label));
-                    of.push(None);
-                }
-                rows.push(self.row(one).with_under(Some(label)));
-                of.push(Some(at));
-            }
-        }
-        (rows, of)
-    }
-
     pub(crate) fn page(&self) -> Page {
-        let (rows, of) = self.rows();
+        let (rows, source) = grouped::rows(self.clone(), &Group::ALL.map(Group::title));
         let mut empty = vec![
             PagePart::text("Nothing to look at yet."),
             PagePart::text(""),
@@ -466,10 +445,6 @@ impl Look {
             )])
             .with_facts(vec![BrowserCell::new(today, Role::Dim)])
             .with_empty(empty);
-        let source = Rows {
-            look: self.clone(),
-            of,
-        };
         Page::browser("Reflection", browser, source)
     }
 
@@ -1031,26 +1006,27 @@ impl Of {
     }
 }
 
-struct Rows {
-    look: Look,
-    /// What each row stands for. A heading has nothing.
-    of: Vec<Option<usize>>,
-}
+impl Grouped for Look {
+    type One = Of;
 
-impl BrowserSource for Rows {
-    fn read(&self, row: usize, _: Sheet) -> Vec<PagePart> {
-        let at = self.of.get(row).copied().flatten();
-        let of = at.and_then(|at| self.look.all.get(at));
-        of.map_or_else(Vec::new, |of| self.look.details(of))
+    fn all(&self) -> &[Of] {
+        &self.all
     }
 
-    fn find(&self, text: &str) -> Vec<usize> {
-        let text = text.to_lowercase();
-        let says = |row: &usize| {
-            let at = self.of.get(*row).copied().flatten();
-            at.is_some_and(|at| self.look.all[at].has(&text))
-        };
-        (0..self.of.len()).filter(says).collect()
+    fn heading(&self, one: &Of) -> &'static str {
+        one.group().title()
+    }
+
+    fn row(&self, one: &Of) -> BrowserRow {
+        self.row(one)
+    }
+
+    fn details(&self, one: &Of) -> Vec<PagePart> {
+        self.details(one)
+    }
+
+    fn has(&self, one: &Of, text: &str) -> bool {
+        one.has(text)
     }
 }
 

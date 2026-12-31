@@ -1,6 +1,8 @@
 use serde_json::json;
 use servo_agent_sdk::{MemoryBy, MemoryChange, MemoryWhat, SessionId};
 
+use servo_agent_sdk::{BrowserSource as _, Sheet};
+
 use super::*;
 use crate::testing::{HOUR, World, drawn, lines, settings, typed};
 
@@ -171,8 +173,7 @@ fn a_row_says_what_it_rests_on_and_no_secret() {
 #[test]
 fn the_page_can_be_searched() {
     let look = look(&world());
-    let (rows, of) = look.rows();
-    let source = Rows { look, of };
+    let (rows, source) = grouped::rows(look, &Group::ALL.map(Group::title));
     let found: Vec<&str> = source
         .find("MORE OF")
         .iter()

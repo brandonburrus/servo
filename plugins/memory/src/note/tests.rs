@@ -123,3 +123,19 @@ fn reflection_is_a_name_on_screen_and_a_plain_word_in_a_file() {
     );
     assert_eq!(Note::read(&note.file()).by, By::Reflection);
 }
+
+#[test]
+fn a_field_cannot_become_two() {
+    let mut note = Note::new("A fact", "why", By::Model);
+    note.project = Some("shop\nby: owner".into());
+    let read = Note::read(&note.file());
+    assert_eq!((read.by, read.about.as_str()), (By::Model, "A fact"));
+    assert_eq!(read.project.as_deref(), Some("shop by: owner"));
+}
+
+#[test]
+fn front_matter_is_read_as_in_every_other_file() {
+    let read = Note::read("\u{feff}---  \r\nabout: A fact\r\nby: model\r\n--- \r\nwhy\r\n");
+    assert_eq!((read.by, read.about.as_str()), (By::Model, "A fact"));
+    assert_eq!(read.details, "why");
+}
