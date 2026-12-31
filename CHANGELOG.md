@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-31
+
+### Added
+
+- **Skills from reflection.** With reflection on, a job of several steps that the model worked out
+  twice becomes a suggestion for a skill, or for a change to one that covers it already.
+- **Hooks from reflection.** Type that a command has to run every time, such as a formatter, and
+  reflection suggests a hook that runs it at the end of each turn. It takes only a command that
+  passed in that session.
+- **A question when a line did not help.** You accepted a line for `AGENTS.md`, the model runs a
+  command against it all the same, and you have to say it again. Reflection then suggests asking you
+  before that command. `/reflect` lists such lines under `Did not help`.
+- **Hook commands by name.** The `command` of a hook can be the name of a program on your `PATH`,
+  such as `task`. It had to be an absolute path.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.32.** Plugins and applications built against
+  `servo-agent-sdk` 0.31 need to depend on 0.32 and be rebuilt to work with this release.
+- **Breaking: `/auto-merge` always asks the model.** Without a pull request, the model gets a turn
+  to commit the work and open one, also when the work is in another worktree. Servo used to answer
+  that there was nothing to open one with. If that is so, the model now tells you.
+- **Auto-Merge finds the model's pull request.** When the model opens one in its own way after
+  `/auto-merge`, such as with `gh pr create`, Auto-Merge follows it once the turn ends.
+- **More kinds of suggestions by default.** With reflection on, `reflection.changes` now has
+  `skills` and `hooks` too. If you set the list yourself, add them to get these suggestions.
+
+### Fixed
+
+- **Commands start when a worktree is unlocked.** On Linux, a command in the sandbox could fail to
+  start in the moment that git unlocked a worktree. For two seconds after a worktree inside the
+  project is locked, commands can't commit in it.
+
 ## [0.31.1] - 2026-12-31
 
 ### Changed
@@ -2741,7 +2774,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.31.1...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/brandonburrus/servo/compare/v0.31.1...v0.32.0
 [0.31.1]: https://github.com/brandonburrus/servo/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/brandonburrus/servo/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/brandonburrus/servo/compare/v0.29.0...v0.30.0
