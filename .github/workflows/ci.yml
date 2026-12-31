@@ -213,8 +213,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.app == 'true'
     runs-on: ubuntu-latest
-    # It takes about 9 minutes, and more on a day when the packages come slowly.
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
