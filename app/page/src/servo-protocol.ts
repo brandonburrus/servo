@@ -385,6 +385,18 @@ export type Answer =
   | AnswerAnswer
   | AnswerDecision;
 
+/** How the answer of a `SessionAnswer` ended. */
+export type AnswerEnd =
+  | "complete"
+  | "refused"
+  /** The model reached its output limit, so the end is missing. */
+  | "cut_off"
+  /** The model called a command in place of answering. It ran nothing. */
+  | "called_command"
+  /** There is no answer. Also what this build does not know. */
+  | "failed"
+  | NewerWord;
+
 /** One reason an answer does not fit its schema. */
 export interface AnswerError {
   message: string;
@@ -576,6 +588,29 @@ export interface AskParams {
 /** The result of `METHOD_UI_ASK`. */
 export interface AskResult {
   answer: string;
+}
+
+/**
+ * Have a copy of this session answer what the model of another session of the owner's asks,
+ * as `SessionDriver::answer_other` does.
+ *
+ * The session goes on undisturbed and its model reads neither. It records
+ * `session.asked`, and nothing of what the copy used, which the session that asks counts as
+ * its own. Closing the connection stops the copy.
+ */
+export interface AskSession {
+  /** Whether the answer to the call before was a command, so that this one is the last try. */
+  again?: boolean;
+  /**
+   * What the session that asks may not read. A session that may read any of it refuses,
+   * because its answer could quote that.
+   */
+  closed: ReadLimits;
+  /** The session that asks. */
+  from: SessionId;
+  question: string;
+  /** What that one is called. */
+  title?: string | null;
 }
 
 /** The agent a permission question comes from. */
@@ -2571,8 +2606,8 @@ export interface DescribedAgent {
   model: string;
   /** Settings by their key, such as `memory.approve`. They are all the config there is. */
   settings?: { [key: string]: JsonValue };
-  /** The shell it has. Without one, `bash` runs the commands of the agent and nothing else. */
-  shell?: DescribedShell | null;
+  /** The shell it has, whose folder is an empty one when nothing is said of it. */
+  shell?: DescribedShell;
   /** The folders that its skills are in, each with one folder for a skill. */
   skills?: string[];
   /** The agents that it can start with its `agent` command. */
@@ -3030,6 +3065,11 @@ export interface EventSessionResumed {
   /** Bytes dropped from a torn tail, so a reader can say a line was lost. */
   dropped_bytes: number;
   /**
+   * The executor commands run under from here on. Absent in a log written before it
+   * was kept.
+   */
+  executor?: string | null;
+  /**
    * Present only when this run's model differs from the one the log
    * recorded, which is what `-m` on a resume does.
    */
@@ -3146,6 +3186,22 @@ export interface EventSessionRenamed {
    * to the length a title is shown at.
    */
   title: string;
+}
+
+export interface EventSessionAsked {
+  type: "session.asked";
+  duration_ms: number;
+  from: SessionId;
+  /** Why there was no answer, when there was none. */
+  problem?: string | null;
+  question: string;
+  /** What that session was called then. */
+  title?: string | null;
+}
+
+export interface EventSessionQuestioned {
+  type: "session.questioned";
+  to: SessionId;
 }
 
 export interface EventSessionMoved {
@@ -4218,6 +4274,8 @@ export type Event = EventCommon & (
   | EventPromptRenewed
   | EventReasoningChanged
   | EventSessionRenamed
+  | EventSessionAsked
+  | EventSessionQuestioned
   | EventSessionMoved
   | EventForkTaken
   | EventForkUntaken
@@ -8793,6 +8851,14 @@ export interface ReadJobLog {
 export interface ReadJobs {
 }
 
+/** What a session may not read. */
+export interface ReadLimits {
+  /** Paths that are closed with all that is below them. */
+  paths?: string[];
+  /** The `ask` and `deny` entries about reading files, as they are written. */
+  rules?: ReadRule[];
+}
+
 /**
  * Read the models the session could ask, as
  * `SessionDriver::models` does.
@@ -8835,6 +8901,12 @@ export interface ReadRecords {
   /** Counted from zero. */
   row: number;
   sheet: Sheet;
+}
+
+/** One entry about reading files. */
+export interface ReadRule {
+  pattern: string;
+  verdict: PermissionVerdict;
 }
 
 /**
@@ -9143,6 +9215,16 @@ export interface ReportedAgent {
 /** Identifies one attempt to call the model. A retry gets a new `req_id`. */
 export type ReqId = string;
 
+/** What one request used that another session pays for. */
+export interface RequestUsed {
+  cache_ttl?: CacheTtl | null;
+  /** Why the reply ended. Absent for one that was cut off, whose usage is an estimate. */
+  finish?: FinishReason | null;
+  latency_ms?: number;
+  model: ModelRef;
+  usage: Usage;
+}
+
 /** Have a check run again, by its `PullCheck::job`. */
 export interface RerunCheck {
   job: number;
@@ -9322,6 +9404,8 @@ export type Role =
   | "codex"
   /** Everything that is a workflow: its name, and the mark of each line about it. */
   | "workflow"
+  /** Another session of the owner's: the `&` in front of its name. */
+  | "session"
   /** What is open on GitHub: the number of an issue or a pull request. */
   | "github_open"
   /** What is merged on GitHub, or closed because it is done. */
@@ -9795,6 +9879,15 @@ export interface ServoCommand {
   action?: string | null;
   /** Its name, such as `job`. That of an MCP server starts with `mcp-`. */
   name: string;
+}
+
+/** What came of `AskSession`. */
+export interface SessionAnswer {
+  end: AnswerEnd;
+  /** The answer, or with `AnswerEnd::Failed` what went wrong. */
+  text: string;
+  /** What the copy used, one for each request that went out. */
+  used?: RequestUsed[];
 }
 
 /** What a card about a session says beyond its row. What is not known is left out. */
@@ -12349,6 +12442,7 @@ export interface SessionCalls {
   "reload": { params: Reload; reply: ReloadReport };
   "send": { params: SendInput; reply: Sent };
   "servers.give": { params: GiveServers; reply: ServersGiven };
+  "session.ask": { params: AskSession; reply: SessionAnswer };
   "session.handoff": { params: WriteHandoff; reply: HandoffDraft };
   "session.handoff.stop": { params: StopHandoff; reply: EmptyResult };
   "session.models": { params: ReadModels; reply: ModelOffers };

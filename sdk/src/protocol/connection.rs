@@ -41,10 +41,11 @@ use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
 use crate::permissions::{GlobCheck, PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::Excerpt;
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
-    ForkTake, NoticeKind, OutsideText, PermissionId, PermissionMode, PickParams, PickResult,
-    QuestionId, QuestionReply, QueueId, RunTerms, RunningWorkflow, SessionId, ShownWidget,
-    StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, WidgetAnswer, WidgetPage, id_type,
+    ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CacheTtl, CallId, ContextUse,
+    EmptyResult, FinishReason, ForkTake, ModelRef, NoticeKind, OutsideText, PermissionId,
+    PermissionMode, PermissionVerdict, PickParams, PickResult, QuestionId, QuestionReply, QueueId,
+    RunTerms, RunningWorkflow, SessionId, ShownWidget, StoppedBy, SubmitParams, TurnId, TurnReason,
+    Usage, WarnParams, WidgetAnswer, WidgetPage, id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -75,7 +76,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;
@@ -299,6 +300,7 @@ methods! {
         ReadModels => "session.models" -> ModelOffers,
         WriteHandoff => "session.handoff" -> HandoffDraft,
         StopHandoff => "session.handoff.stop" -> EmptyResult,
+        AskSession => "session.ask" -> SessionAnswer,
         ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus [in_place],
         StartAutoMerge => "auto_merge.start" -> AutoMergeStarted [changes],
         OpenOwnPull => "auto_merge.open" -> EmptyResult [changes],
@@ -2132,6 +2134,179 @@ impl StopHandoff {
     #[must_use]
     pub fn new() -> Self {
         Self {}
+    }
+}
+
+/// Have a copy of this session answer what the model of another session of the owner's asks,
+/// as [`SessionDriver::answer_other`](crate::SessionDriver::answer_other) does.
+///
+/// The session goes on undisturbed and its model reads neither. It records
+/// `session.asked`, and nothing of what the copy used, which the session that asks counts as
+/// its own. Closing the connection stops the copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AskSession {
+    /// The session that asks.
+    pub from: SessionId,
+    /// What that one is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub question: String,
+    /// Whether the answer to the call before was a command, so that this one is the last try.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    /// What the session that asks may not read. A session that may read any of it refuses,
+    /// because its answer could quote that.
+    pub closed: ReadLimits,
+}
+
+impl AskSession {
+    #[must_use]
+    pub fn new(from: SessionId, question: impl Into<String>, closed: ReadLimits) -> Self {
+        Self {
+            from,
+            title: None,
+            question: question.into(),
+            again: false,
+            closed,
+        }
+    }
+
+    #[must_use]
+    pub fn with_title(mut self, title: Option<String>) -> Self {
+        self.title = title;
+        self
+    }
+
+    #[must_use]
+    pub fn with_again(mut self, again: bool) -> Self {
+        self.again = again;
+        self
+    }
+}
+
+/// What a session may not read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadLimits {
+    /// Paths that are closed with all that is below them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<PathBuf>,
+    /// The `ask` and `deny` entries about reading files, as they are written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<ReadRule>,
+}
+
+impl ReadLimits {
+    #[must_use]
+    pub fn new(paths: Vec<PathBuf>, rules: Vec<ReadRule>) -> Self {
+        Self { paths, rules }
+    }
+}
+
+/// One entry about reading files.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadRule {
+    pub pattern: String,
+    pub verdict: PermissionVerdict,
+}
+
+impl ReadRule {
+    #[must_use]
+    pub fn new(pattern: impl Into<String>, verdict: PermissionVerdict) -> Self {
+        Self {
+            pattern: pattern.into(),
+            verdict,
+        }
+    }
+}
+
+/// What came of [`AskSession`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SessionAnswer {
+    pub end: AnswerEnd,
+    /// The answer, or with [`AnswerEnd::Failed`] what went wrong.
+    pub text: String,
+    /// What the copy used, one for each request that went out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used: Vec<RequestUsed>,
+}
+
+impl SessionAnswer {
+    #[must_use]
+    pub fn new(end: AnswerEnd, text: impl Into<String>, used: Vec<RequestUsed>) -> Self {
+        Self {
+            end,
+            text: text.into(),
+            used,
+        }
+    }
+}
+
+/// How the answer of a [`SessionAnswer`] ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AnswerEnd {
+    Complete,
+    /// The model reached its output limit, so the end is missing.
+    CutOff,
+    Refused,
+    /// The model called a command in place of answering. It ran nothing.
+    CalledCommand,
+    /// There is no answer. Also what this build does not know.
+    #[default]
+    #[serde(other)]
+    Failed,
+}
+
+/// What one request used that another session pays for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RequestUsed {
+    pub model: ModelRef,
+    pub usage: Usage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_ttl: Option<CacheTtl>,
+    /// Why the reply ended. Absent for one that was cut off, whose usage is an estimate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<FinishReason>,
+    #[serde(default)]
+    pub latency_ms: u64,
+}
+
+impl RequestUsed {
+    #[must_use]
+    pub fn new(model: ModelRef, usage: Usage) -> Self {
+        Self {
+            model,
+            usage,
+            cache_ttl: None,
+            finish: None,
+            latency_ms: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn with_cache_ttl(mut self, cache_ttl: Option<CacheTtl>) -> Self {
+        self.cache_ttl = cache_ttl;
+        self
+    }
+
+    /// Its reply came to its end, for the reason `finish`, after `latency_ms`.
+    #[must_use]
+    pub fn finished(mut self, finish: FinishReason, latency_ms: u64) -> Self {
+        self.finish = Some(finish);
+        self.latency_ms = latency_ms;
+        self
     }
 }
 

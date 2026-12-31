@@ -15,17 +15,17 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::Widgets;
 use servo_agent_sdk::protocol::connection::{
-    ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, Attach, AttachmentId, Call,
-    CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data,
-    DeliveryKind, Departed, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History,
-    INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, MessageBody, NOT_GREETED, OfferBrowser,
-    OfferCommands, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob,
-    ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
-    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn,
-    RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted,
-    SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
-    StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen,
-    Welcome, WriteHandoff,
+    ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, AskSession, Attach,
+    AttachmentId, Call, CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind,
+    CloseAside, Complete, Data, DeliveryKind, Departed, DropQueued, FindInPage, ForAgent,
+    GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, MessageBody,
+    NOT_GREETED, OfferBrowser, OfferCommands, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present,
+    PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail,
+    ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment,
+    Reload, RetryTurn, RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget,
+    ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput,
+    Steered, Stop, StopHandoff, StoredRequest, SurfaceEnv, TakeQueued, Taken, UNKNOWN_METHOD,
+    ViewClose, ViewOpen, Welcome, WriteHandoff,
 };
 use servo_agent_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -1419,6 +1419,9 @@ impl Served {
                     })
                 })
             }
+            AskSession::METHOD => self.run(id, params, |asked: AskSession| async move {
+                session.answer_other(&asked).await
+            }),
             StopHandoff::METHOD => Some(answered::<StopHandoff>(
                 id,
                 parsed::<StopHandoff>(params).map(|_| {

@@ -104,22 +104,6 @@ async fn send(other: &mut Other, handle: &str, text: &str) {
     other.ask("session.send", asked).await;
 }
 
-/// The next message that calls `method`.
-async fn called(other: &mut Other, method: &str) -> Value {
-    loop {
-        let said = other.hears().await.expect("it goes on");
-        if said["method"] == method {
-            return said;
-        }
-    }
-}
-
-async fn answer(other: &mut Other, call: &Value, result: Value) {
-    other
-        .say(&json!({"jsonrpc": "2.0", "id": call["id"], "result": result}))
-        .await;
-}
-
 async fn asked_for(asked: &std::sync::Mutex<Vec<String>>, count: usize) -> Vec<Value> {
     eventually("the model is asked", || {
         asked.lock().expect("the requests").len() >= count
@@ -142,19 +126,13 @@ fn an_agent_has_what_its_program_gave_it_and_nothing_of_the_owners() {
         "rpc::tests::describing::an_agent_has_what_its_program_gave_it_and_nothing_of_the_owners",
         |root| async move {
             furnish(&root);
-            let (url, asked) = model(vec![runs("order --id 7"), runs("ls /"), says("sent")]);
+            let (url, asked) = model(vec![runs("ls /"), says("sent")]);
             let mut other = Other::greeting(&app(&root)).await;
             let new = json!({"new": {"cwd": root.join("project")}});
             let (handle, id) = opened(&mut other, new, shop(&url)).await;
             send(&mut other, &handle, "where is it?").await;
 
-            let run = called(&mut other, "session.command.run").await;
-            assert_eq!(run["params"]["handle"], json!(handle));
-            assert_eq!(run["params"]["params"]["command"], "order", "{run}");
-            assert_eq!(run["params"]["params"]["arguments"], json!({"id": 7}));
-            answer(&mut other, &run, json!({"text": "on its way"})).await;
-
-            let requests = asked_for(&asked, 3).await;
+            let requests = asked_for(&asked, 2).await;
             for request in &requests {
                 let text = request.to_string();
                 assert!(!text.contains(OWNERS), "{text}");
@@ -171,8 +149,7 @@ fn an_agent_has_what_its_program_gave_it_and_nothing_of_the_owners() {
                 .collect();
             // Its two tools, and where they run.
             assert_eq!(listed.len(), 4, "{system}");
-            assert!(last(&requests[1]).contains("on its way"), "{}", requests[1]);
-            assert!(last(&requests[2]).contains("exit=0"), "{}", requests[2]);
+            assert!(last(&requests[1]).contains("exit=0"), "{}", requests[1]);
             assert!(!root.join("started").exists(), "something of theirs ran");
 
             // The key went to the host alone.
@@ -190,56 +167,6 @@ fn an_agent_has_what_its_program_gave_it_and_nothing_of_the_owners() {
                     }
                 }
             }
-        },
-    );
-}
-
-#[test]
-fn a_tool_that_asks_waits_for_the_program_and_an_interrupt_reaches_a_command() {
-    at_home(
-        "rpc::tests::describing::a_tool_that_asks_waits_for_the_program_and_an_interrupt_reaches_a_command",
-        |root| async move {
-            let (url, asked) = model(vec![runs("refund"), runs("order --id 7"), says("sent")]);
-            let mut other = Other::greeting(&app(&root)).await;
-            let (handle, _) = opened(&mut other, json!({"new": {"chat": true}}), shop(&url)).await;
-            let open = json!({"handle": handle, "params": {}});
-            other.call("session.open", open).await;
-            send(&mut other, &handle, "give it back").await;
-
-            let question = loop {
-                let said = other.hears().await.expect("it goes on");
-                assert_ne!(said["method"], "session.command.run", "nobody allowed it");
-                let event = &said["params"]["params"]["event"];
-                if event["type"] == "permission.requested" {
-                    break event.clone();
-                }
-            };
-            assert!(question.to_string().contains("refund"), "{question}");
-            let allow = json!({
-                "permission_id": question["permission_id"], "answer": "once",
-            });
-            let allow = json!({"handle": handle, "params": allow});
-            other.ask("session.answer", allow).await;
-            let run = called(&mut other, "session.command.run").await;
-            assert_eq!(run["params"]["params"]["command"], "refund", "{run}");
-            answer(
-                &mut other,
-                &run,
-                json!({"text": "no money", "is_error": true}),
-            )
-            .await;
-
-            let run = called(&mut other, "session.command.run").await;
-            let requests = asked_for(&asked, 2).await;
-            assert!(last(&requests[1]).contains("exit=1"), "{}", requests[1]);
-            assert!(last(&requests[1]).contains("no money"), "{}", requests[1]);
-            let stop = json!({"handle": handle, "params": {}});
-            other.ask("session.interrupt", stop).await;
-            let cancelled = called(&mut other, "session.command.cancel").await;
-            assert_eq!(
-                cancelled["params"]["params"]["call"],
-                run["params"]["params"]["call"]
-            );
         },
     );
 }

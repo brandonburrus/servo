@@ -1153,6 +1153,16 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot read other sessions".to_owned(),
         ))
     }
+    /// The other sessions of the owner's, for the command that asks them.
+    ///
+    /// # Errors
+    ///
+    /// The session has none to ask, as an agent and a run of an automation.
+    fn other_sessions(&self) -> Result<Arc<dyn crate::OtherSessions>> {
+        Err(crate::Error::Invalid(
+            "this session cannot ask other sessions".to_owned(),
+        ))
+    }
     /// The files and directories of the session's workspace that finish `typed`, which is
     /// what a person typed after an `@`, without the quotes around it.
     ///
@@ -1330,6 +1340,24 @@ pub trait SessionDriver: SessionOps {
         let _ = (next, to);
         Err(crate::Error::Invalid(
             "this session cannot be handed off".to_owned(),
+        ))
+    }
+    /// Have a copy of this session, as [`ephemeral_fork`](Self::ephemeral_fork) makes one,
+    /// answer what the model of another session of the owner's asks. The copy makes one
+    /// request, and what it used is in the answer and in no log of this session.
+    ///
+    /// # Errors
+    ///
+    /// The session cannot be asked: it has not said anything yet, takes no questions, is an
+    /// agent or a run of an automation, or may read what the one that asks may not. A request
+    /// that failed is an answer, since it can have cost something.
+    async fn answer_other(
+        &self,
+        asked: &crate::protocol::connection::AskSession,
+    ) -> Result<crate::protocol::connection::SessionAnswer> {
+        let _ = asked;
+        Err(crate::Error::Invalid(
+            "this session cannot be asked".to_owned(),
         ))
     }
     /// Answer the pending request named `approval_id`. A request that is not
@@ -2371,6 +2399,9 @@ pub const BTW_PURPOSE: &str = "btw";
 /// The purpose of a request for the message that hands the work to a fresh session.
 pub const HANDOFF_PURPOSE: &str = "handoff";
 
+/// The purpose of a request that answers what this session asked of another one.
+pub const ASK_PURPOSE: &str = "ask";
+
 /// The purpose of a request for the session's title.
 pub const TITLE_PURPOSE: &str = "title";
 
@@ -2378,12 +2409,13 @@ pub const TITLE_PURPOSE: &str = "title";
 /// reports and toward limits. What it used counts either way.
 ///
 /// That number is about the model at work, so what it leaves out is what nobody asked of
-/// that model: a review, a title, a side question, and a handoff.
+/// that model: a review, a title, a side question, a handoff, and a question to another
+/// session.
 #[must_use]
 pub fn counts_as_request(purpose: Option<&str>) -> bool {
     !matches!(
         purpose,
-        Some(crate::REVIEW_PURPOSE | BTW_PURPOSE | HANDOFF_PURPOSE | TITLE_PURPOSE)
+        Some(crate::REVIEW_PURPOSE | BTW_PURPOSE | HANDOFF_PURPOSE | ASK_PURPOSE | TITLE_PURPOSE)
     )
 }
 

@@ -156,6 +156,11 @@ impl Manager {
         self.own_session_config().on_ask_detached
     }
 
+    /// Whether the user turned messages between sessions off.
+    pub(crate) fn takes_no_messages(&self) -> bool {
+        self.own_session_config().messages.is_off()
+    }
+
     fn own_session_config(&self) -> SessionConfig {
         let sources = self.user_sources();
         load_session_config(&sources.with_project_config(ProjectConfigPolicy::UserOnly))

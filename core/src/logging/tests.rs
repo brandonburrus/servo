@@ -805,6 +805,7 @@ fn reasoning_events_record_the_effort_they_use() {
             model: None,
             provider: None,
             reasoning_effort: Some(low.clone()),
+            executor: None,
         },
     );
     handle.observe(

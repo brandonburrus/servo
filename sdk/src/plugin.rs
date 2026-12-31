@@ -1232,6 +1232,13 @@ impl Contributions {
         &self.commands
     }
 
+    /// Take the command `name` out, which the owner turned off with a setting of the host's.
+    #[cfg(any(feature = "host", test))]
+    pub fn drop_command(&mut self, name: &str) {
+        self.commands
+            .retain(|registered| registered.spec().name != name);
+    }
+
     /// Every prompt block, in the order the plugins registered them.
     #[must_use]
     pub fn prompts(&self) -> &[RegisteredPrompt] {

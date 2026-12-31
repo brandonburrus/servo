@@ -54,6 +54,8 @@ pub enum Role {
     Codex,
     /// Everything that is a workflow: its name, and the mark of each line about it.
     Workflow,
+    /// Another session of the owner's: the `&` in front of its name.
+    Session,
     /// What is open on GitHub: the number of an issue or a pull request.
     GithubOpen,
     /// What is merged on GitHub, or closed because it is done.
@@ -73,7 +75,7 @@ pub enum Role {
 
 impl Role {
     /// Every role.
-    pub const ALL: [Role; 23] = [
+    pub const ALL: [Role; 24] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -90,6 +92,7 @@ impl Role {
         Role::ClaudeCode,
         Role::Codex,
         Role::Workflow,
+        Role::Session,
         Role::GithubOpen,
         Role::GithubMerged,
         Role::GithubClosed,
@@ -101,7 +104,7 @@ impl Role {
 
     /// The roles every theme gives a tone, which is every role but
     /// [`Role::Page`].
-    pub const TONED: [Role; 22] = [
+    pub const TONED: [Role; 23] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -118,6 +121,7 @@ impl Role {
         Role::ClaudeCode,
         Role::Codex,
         Role::Workflow,
+        Role::Session,
         Role::GithubOpen,
         Role::GithubMerged,
         Role::GithubClosed,
@@ -157,6 +161,7 @@ impl Role {
             Role::ClaudeCode => "claude_code",
             Role::Codex => "codex",
             Role::Workflow => "workflow",
+            Role::Session => "session",
             Role::GithubOpen => "github_open",
             Role::GithubMerged => "github_merged",
             Role::GithubClosed => "github_closed",
@@ -337,7 +342,7 @@ pub struct Theme {
     pub(crate) ground: Ground,
     pub(crate) slots_only: bool,
     page: Option<Rgb>,
-    roles: [Rgb; 22],
+    roles: [Rgb; 23],
     code: [Rgb; 14],
     /// The themes for a dark page and for a light one, when this one follows the terminal's.
     pair: Option<Arc<[Theme; 2]>>,

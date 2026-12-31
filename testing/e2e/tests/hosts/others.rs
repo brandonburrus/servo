@@ -1,0 +1,277 @@
+//! One session asks another what it knows.
+
+use super::commands::DOWN;
+use super::terminal::Terminal;
+use super::*;
+
+const QUESTION: &str = "Which store did you choose, and why?";
+/// What the copy is asked begins with this.
+const FRAME: &str = "Another session of the user's has a question for this one.";
+
+/// A terminal whose session has settled on a store, and the start of its ID.
+fn knows(home: &Home, mock: &Mock) -> (Terminal, String) {
+    let args = ["-p", "choose a store for the limiter"];
+    let mut terminal = Terminal::open(home.path(), mock, &args);
+    terminal.wait_for("Redis it is.");
+    terminal.wait_until_idle();
+    let id = home.host().session.to_string();
+    (terminal, id)
+}
+
+fn ask(id: &str) -> String {
+    format!("session ask {id} \"{QUESTION}\"")
+}
+
+/// The log of the session `id`.
+fn log(home: &Home, id: &str) -> String {
+    let folders = std::fs::read_dir(home.servo().join("sessions")).expect("sessions");
+    let folder = folders
+        .map(|entry| entry.expect("an entry").path())
+        .find(|path| path.to_string_lossy().contains(id))
+        .expect("the session has a folder");
+    std::fs::read_to_string(folder.join("events.jsonl")).expect("a log")
+}
+
+#[test]
+fn an_open_session_answers_from_a_copy_and_its_model_never_reads_the_question() {
+    let home = Home::new();
+    let theirs = Mock::start(vec![
+        says("Redis it is."),
+        says("Redis, because it counts across machines."),
+        says("Tests are next."),
+    ]);
+    let (mut there, id) = knows(&home, &theirs);
+    let ours = Mock::start(vec![
+        calls("session ls"),
+        calls(&ask(&id)),
+        says("So it is Redis."),
+    ]);
+    let mut here = Terminal::open(home.path(), &ours, &["-p", "find out about the store"]);
+    here.wait_for("So it is Redis.");
+    here.wait_until_idle();
+
+    let asked = ours.requests();
+    let listed = asked[1].to_string();
+    assert!(
+        listed.contains("BRANCH") && listed.contains("idle"),
+        "{listed}"
+    );
+    let told = asked[2].to_string();
+    assert!(told.contains("it counts across machines"), "{told}");
+
+    // The copy has the whole conversation, and the question last.
+    let copy = theirs.requests()[1].clone();
+    let messages = copy["messages"].as_array().expect("messages");
+    let last = messages.last().expect("a question").to_string();
+    assert!(last.contains(FRAME) && last.contains(QUESTION), "{last}");
+    assert!(copy.to_string().contains("choose a store for the limiter"));
+
+    there.catch_up();
+    there.wait_for("asked: Which store did you choose");
+    there.type_at("go on");
+    there.press_until("\r", "Tests are next.");
+    there.wait_until_idle();
+    let after = theirs.requests()[2].to_string();
+    assert!(!after.contains(QUESTION), "{after}");
+
+    // Whoever asks pays.
+    let our_id = home
+        .hosts()
+        .into_iter()
+        .map(|host| host.session.to_string())
+        .find(|other| *other != id)
+        .expect("two run");
+    let (paid, theirs_log) = (log(&home, &our_id), log(&home, &id));
+    assert!(paid.contains(r#""purpose":"ask""#), "{paid}");
+    assert!(!theirs_log.contains(r#""purpose":"ask""#), "{theirs_log}");
+    assert!(theirs_log.contains("session.asked"), "{theirs_log}");
+    assert!(ours.failures().is_empty() && theirs.failures().is_empty());
+    drop((here, there));
+    home.stop_all();
+}
+
+#[test]
+fn a_saved_session_is_read_from_its_log_and_stays_saved() {
+    let home = Home::new();
+    let theirs = Mock::start(vec![says("Redis it is.")]);
+    let (there, id) = knows(&home, &theirs);
+    drop(there);
+    home.stop_all();
+    let before = log(&home, &id);
+
+    let ours = Mock::start(vec![
+        calls(&ask(&id)),
+        // One that calls a command is asked again, once.
+        calls("cat notes.md"),
+        says("Redis, because it counts across machines."),
+        says("So it is Redis."),
+    ]);
+    let mut here = Terminal::open(home.path(), &ours, &["-p", "find out about the store"]);
+    here.wait_for("So it is Redis.");
+    here.wait_until_idle();
+    let asked = ours.requests();
+    assert!(
+        asked[1]
+            .to_string()
+            .contains("choose a store for the limiter")
+    );
+    let again = asked[2].to_string();
+    assert!(again.contains("Your last try called a command."), "{again}");
+    assert!(asked[3].to_string().contains("it counts across machines"));
+    assert_eq!(home.hosts().len(), 1);
+    assert_eq!(log(&home, &id), before);
+    assert!(ours.failures().is_empty(), "{:?}", ours.failures());
+    drop(here);
+    home.stop_all();
+}
+
+#[test]
+fn a_question_too_many_is_refused_until_the_user_writes() {
+    let home = Home::new();
+    let config = r#"{"experimental": {"session_message_limit": 1}}"#;
+    std::fs::write(home.servo().join("config.json"), config).expect("a config");
+    let theirs = Mock::start(vec![says("Redis it is.")]);
+    let (there, id) = knows(&home, &theirs);
+    drop(there);
+    home.stop_all();
+    let ours = Mock::start(vec![
+        calls(&ask(&id)),
+        says("Redis."),
+        calls(&ask(&id)),
+        says("That was one too many."),
+    ]);
+    let mut here = Terminal::open(home.path(), &ours, &["-p", "find out about the store"]);
+    here.wait_for("That was one too many.");
+    here.wait_until_idle();
+    let told = ours.requests()[3].to_string();
+    assert!(told.contains("which is the limit"), "{told}");
+    drop(here);
+    home.stop_all();
+}
+
+#[test]
+fn manual_shows_the_whole_question_and_lists_without_one() {
+    let home = Home::new();
+    let theirs = Mock::start(vec![says("Redis it is."), says("Redis.")]);
+    let (there, id) = knows(&home, &theirs);
+    let ours = Mock::start(vec![
+        calls("session ls"),
+        calls(&ask(&id)),
+        says("So it is Redis."),
+    ]);
+    let args = ["--permissions", "manual", "-p", "find out about the store"];
+    let mut here = Terminal::open(home.path(), &ours, &args);
+    here.wait_for("Ask another session?");
+    here.wait_for(QUESTION);
+    assert_eq!(theirs.received(), 1);
+    here.mark(DOWN, "Once");
+    here.press_until_gone("\r", "Ask another session?");
+    here.wait_for("So it is Redis.");
+    here.wait_until_idle();
+    drop((here, there));
+    home.stop_all();
+}
+
+/// One answer runs the whole line.
+#[test]
+fn manual_shows_what_else_is_on_the_line_of_a_question() {
+    let home = Home::new();
+    let theirs = Mock::start(vec![says("Redis it is.")]);
+    let (there, id) = knows(&home, &theirs);
+    let line = format!("{}; touch made.txt", ask(&id));
+    let ours = Mock::start(vec![calls(&line), says("Then not.")]);
+    let args = ["--permissions", "manual", "-p", "find out about the store"];
+    let mut here = Terminal::open(home.path(), &ours, &args);
+    here.wait_for("Run this command?");
+    here.wait_for("touch made.txt");
+    drop((here, there));
+    home.stop_all();
+}
+
+/// Its own limits count, and not what the session that asks was started with.
+#[test]
+fn a_saved_session_could_read_what_is_closed_to_this_one() {
+    let home = Home::new();
+    let theirs = Mock::start(vec![says("Redis it is.")]);
+    let (there, id) = knows(&home, &theirs);
+    drop(there);
+    home.stop_all();
+    let ours = Mock::start(vec![calls(&ask(&id)), says("Then not.")]);
+    let rule = r#"permissions.files={"clients/**": {"read": "deny"}}"#;
+    let args = ["-c", rule, "-p", "find out about the store"];
+    let mut here = Terminal::open(home.path(), &ours, &args);
+    here.wait_for("Then not.");
+    let told = ours.requests()[1].to_string();
+    assert!(
+        told.contains("this session has a rule about reading"),
+        "{told}"
+    );
+    here.wait_until_idle();
+    drop(here);
+    home.stop_all();
+}
+
+/// Whoever asks pays for the request, also when nobody waits for its answer.
+#[test]
+fn a_question_that_is_given_up_still_counts_here() {
+    let home = Home::new();
+    let theirs = Mock::start(vec![says("Redis it is."), slowly().0]);
+    let (there, id) = knows(&home, &theirs);
+    let ours = Mock::start(vec![
+        calls(&format!("timeout 1 {}", ask(&id))),
+        says("It took too long."),
+    ]);
+    let mut here = Terminal::open(home.path(), &ours, &["-p", "find out about the store"]);
+    here.wait_for("It took too long.");
+    let our_id = home
+        .hosts()
+        .into_iter()
+        .map(|host| host.session.to_string())
+        .find(|other| *other != id)
+        .expect("two run");
+    eventually("what it used is counted", || {
+        log(&home, &our_id).contains(r#""purpose":"ask""#)
+    });
+    here.wait_until_idle();
+    drop((here, there));
+    home.stop_all();
+}
+
+#[test]
+fn a_user_who_turned_messages_off_has_no_command_and_is_not_found() {
+    let home = Home::new();
+    let config = home.servo().join("config.json");
+    std::fs::write(&config, r#"{"experimental": {"session_messages": "off"}}"#).expect("a config");
+    let theirs = Mock::start(vec![says("Redis it is.")]);
+    let (there, id) = knows(&home, &theirs);
+    let prompt = theirs.requests()[0].to_string();
+    assert!(!prompt.contains("- session:"), "{prompt}");
+
+    std::fs::remove_file(&config).expect("the config goes");
+    let ours = Mock::start(vec![calls(&ask(&id)), says("It takes none.")]);
+    let mut here = Terminal::open(home.path(), &ours, &["-p", "find out about the store"]);
+    here.wait_for("It takes none.");
+    let asked = ours.requests();
+    assert!(asked[0].to_string().contains("session: Use when another"));
+    let told = asked[1].to_string();
+    assert!(told.contains("takes no questions"), "{told}");
+    here.wait_until_idle();
+    drop((here, there));
+    home.stop_all();
+}
+
+/// Nobody would watch it there.
+#[test]
+fn a_run_has_no_other_sessions() {
+    let home = Home::new();
+    let mock = Mock::start(vec![calls("session ls"), says("Then not.")]);
+    let ran = home.servo_at(home.path(), &mock, &["run", "look around"]);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "Then not.\n");
+    let requests = mock.requests();
+    assert!(
+        !requests[0]
+            .to_string()
+            .contains("session: Use when another")
+    );
+    assert!(!requests[1].to_string().contains("TOKENS"));
+}

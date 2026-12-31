@@ -190,6 +190,35 @@ fn a_line_records_each_model_only_place_with_its_known_words() {
     );
 }
 
+/// What answers runs no command, so there is nothing to review.
+#[test]
+fn a_question_to_another_session_waits_for_the_user_in_manual_and_for_nobody_in_auto() {
+    let session = crate::others::Sessions::new(None);
+    let hosted = std::collections::BTreeMap::from([(
+        "session".to_owned(),
+        std::sync::Arc::new(session) as std::sync::Arc<dyn servo_agent_sdk::Command>,
+    )]);
+    let around = Surroundings {
+        hosted: std::sync::Arc::new(hosted),
+        ..around()
+    };
+    let asked = |mode, line: &str| {
+        let policy = Policy {
+            mode,
+            ..Policy::default()
+        };
+        let examined = examine(line, &policy, &around);
+        examined.verdict() == PermissionVerdict::Ask
+    };
+    let line = r#"session ask 01K3TA "Why Redis?""#;
+    assert!(asked(PermissionMode::Manual, line));
+    assert!(!asked(PermissionMode::Auto, line));
+    assert!(asked(
+        PermissionMode::Auto,
+        &format!("{line} > /etc/answer")
+    ));
+}
+
 /// A command speaks for itself, or needs no review, only when the line cannot make its name
 /// that of another program.
 #[test]

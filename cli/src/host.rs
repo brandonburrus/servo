@@ -554,6 +554,7 @@ impl Host {
             surfaces: 0,
             attended: false,
             automation: self.started_by.is_some(),
+            no_messages: self.manager.takes_no_messages(),
             news: None,
         };
         let file = {

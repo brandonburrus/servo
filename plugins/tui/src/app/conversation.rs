@@ -4,7 +4,7 @@ use super::*;
 use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::{
     Change, HookPoint, Machine, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
-    StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, is_opening_text,
+    StoppedBy, Transcript, agent_answers, asked_line, ended_caption, hook_caption, is_opening_text,
     memory_touches, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
 };
 use servo_agent_sdk::{GrantRequest, ReasoningBlock, TextBlock};
@@ -694,6 +694,12 @@ impl Conversation {
                 Self::safe(reason);
             }
             EventPayload::SessionRenamed { title, .. } => Self::safe(title),
+            EventPayload::SessionAsked {
+                title, question, ..
+            } => {
+                Self::safe_option(title);
+                Self::safe(question);
+            }
             EventPayload::UserMessage { content, typed, .. } => {
                 Self::safe_option(typed);
                 for part in content {
@@ -1301,6 +1307,22 @@ impl Conversation {
             }
             EventPayload::Transient(TransientPayload::QueueChanged { queue, unsent }) => {
                 self.queue_changed(queue, unsent);
+                true
+            }
+            EventPayload::SessionAsked {
+                title,
+                question,
+                duration_ms,
+                problem,
+                ..
+            } => {
+                self.push_block(Block::Note {
+                    kind: NoteKind::Asked {
+                        answered: problem.is_none(),
+                        duration_ms,
+                    },
+                    text: asked_line(title.as_deref(), &question),
+                });
                 true
             }
             EventPayload::MessageWithdrawn { queue_id, why } => {

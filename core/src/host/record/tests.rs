@@ -21,6 +21,7 @@ pub(in crate::host) fn record(session: &str) -> HostRecord {
         surfaces: 0,
         attended: false,
         automation: false,
+        no_messages: false,
         news: None,
     }
 }

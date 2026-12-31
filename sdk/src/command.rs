@@ -271,6 +271,14 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// Whether this command is left out of a run of an automation, which may act on a
+    /// stranger's text. It is absent from the index, shims, and dispatcher of a session that an
+    /// automation started. A run that goes on in another session finds it there, so the command
+    /// refuses by itself while [one is at work](crate::SessionRef::automation).
+    fn no_automation(&self) -> bool {
+        false
+    }
+
     /// What a session has to be [opened for](crate::NewSession::purpose) to have this command.
     /// It is absent from the index, shims, and dispatcher of every other session, of a fork
     /// of one that has it, and of the agents that one starts. A resume keeps it.
@@ -318,6 +326,12 @@ pub trait Command: Send + Sync {
     /// and the rules say. They read the [`preview`](Command::preview) of it, and an answer
     /// holds for that one call.
     fn always_asks(&self, _argv: &[String]) -> bool {
+        false
+    }
+
+    /// Whether the owner reads the [`preview`](Command::preview) in every session, in place of
+    /// the line, when the mode has them asked about this command.
+    fn shows_preview(&self) -> bool {
         false
     }
 

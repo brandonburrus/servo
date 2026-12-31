@@ -4434,15 +4434,9 @@
           "type": "object"
         },
         "shell": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DescribedShell"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The shell it has. Without one, `bash` runs the commands of the agent and nothing else."
+          "$ref": "#/$defs/DescribedShell",
+          "default": {},
+          "description": "The shell it has, whose folder is an empty one when nothing is said of it."
         },
         "skills": {
           "description": "The folders that its skills are in, each with one folder for a skill.",
@@ -5284,6 +5278,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "executor": {
+              "description": "The executor commands run under from here on. Absent in a log written before it\nwas kept.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "model": {
               "description": "Present only when this run's model differs from the one the log\nrecorded, which is what `-m` on a resume does.",
               "type": [
@@ -5557,6 +5558,62 @@
           "required": [
             "type",
             "title"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "duration_ms": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "problem": {
+              "description": "Why there was no answer, when there was none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "question": {
+              "type": "string"
+            },
+            "title": {
+              "description": "What that session was called then.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "session.asked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "question",
+            "duration_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "to": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "type": {
+              "const": "session.questioned",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "to"
           ],
           "type": "object"
         },
@@ -17061,6 +17118,11 @@
         {
           "const": "workflow",
           "description": "Everything that is a workflow: its name, and the mark of each line about it.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "Another session of the owner's: the `&` in front of its name.",
           "type": "string"
         },
         {

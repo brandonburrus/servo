@@ -336,6 +336,8 @@ impl Role {
                     "refused, because nobody can answer a question here"
                 } else if registered.automation_only() && !self.automation() {
                     "refused, because only the run of an automation itself can use it"
+                } else if registered.command().no_automation() && self.automation() {
+                    "refused, because the run of an automation cannot use it"
                 } else if registered.command().purpose().is_some()
                     && registered.command().purpose() != self.purpose()
                 {

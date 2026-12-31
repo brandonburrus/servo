@@ -23,6 +23,7 @@ mod remote;
 mod server;
 mod services;
 mod state;
+pub(crate) use state::branch_at;
 mod wire;
 
 pub use attendance::{Attendance, Door, Left};

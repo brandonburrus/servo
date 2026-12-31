@@ -283,12 +283,12 @@ async fn what_ends_a_run_early_is_said() {
 #[tokio::test]
 async fn an_interrupt_and_a_dropped_run_stop_the_function() {
     let place = Place::new();
-    let mock = Mock::start(vec![runs("wait"), runs("wait"), says("done")]);
+    let mock = Mock::start(vec![runs("hold"), runs("hold"), says("done")]);
     let (begun, stopped) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let counts = (Arc::clone(&begun), Arc::clone(&stopped));
     let agent = place
         .agent(&mock)
-        .tool(Tool::new("wait", "Wait.", move |(): (), call: Call| {
+        .tool(Tool::new("hold", "Wait.", move |(): (), call: Call| {
             let (begun, stopped) = (Arc::clone(&counts.0), Arc::clone(&counts.1));
             async move {
                 begun.fetch_add(1, Ordering::SeqCst);
