@@ -17,20 +17,26 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// spelling rather than a servo-defined enum that would go stale.
 ///
 /// Non-exhaustive so a later field does not break a plugin that builds one.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
 #[non_exhaustive]
 pub struct ApiError {
     /// The error's `type`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// The error's `code`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     /// The request parameter the error blames, when it names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub param: Option<String>,
     /// The kind of failure this is, in the words the log uses for every API.
     ///
     /// The provider states it, because only the provider can read its API's own
     /// codes. Without it the log records `quota` or `context_length` where the
     /// strings above say so, and `http_status` otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<ErrorKind>,
 }
 
@@ -214,11 +220,20 @@ impl Error {
             other => (other.to_string(), None),
         };
         ErrorEnvelope {
-            code: self.kind(),
-            message,
             hint,
-            retryable: self.is_retryable(),
             status: self.status(),
+            retry_after_ms: match self {
+                Self::Status { retry_after_ms, .. } => *retry_after_ms,
+                _ => None,
+            },
+            api_error: self.api_error().cloned().map(Box::new),
+            plugin: match self {
+                Self::Plugin { plugin, point, .. } => {
+                    Some(FailedPlugin::new(plugin, point.clone()))
+                }
+                _ => None,
+            },
+            ..ErrorEnvelope::new(self.kind(), message, self.is_retryable())
         }
     }
 
@@ -451,11 +466,72 @@ pub struct ErrorEnvelope {
     /// HTTP status, for a provider refusal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
+    /// The earliest time worth another try, when the provider named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_ms: Option<u64>,
+    /// What the provider said of its refusal, beside the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_error: Option<Box<ApiError>>,
+    /// The plugin that failed, for a failure of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<FailedPlugin>,
+}
+
+/// Which plugin an [`ErrorEnvelope`] is of, and where it failed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FailedPlugin {
+    pub id: String,
+    /// The point or command, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<String>,
+}
+
+impl FailedPlugin {
+    #[must_use]
+    pub fn new(id: impl Into<String>, point: Option<String>) -> Self {
+        Self {
+            id: id.into(),
+            point,
+        }
+    }
+
+    /// What the printed error starts with.
+    fn prefix(&self) -> String {
+        match &self.point {
+            Some(point) => format!("plugin {} at {point}: ", self.id),
+            None => format!("plugin {}: ", self.id),
+        }
+    }
+}
+
+impl ErrorEnvelope {
+    /// An envelope that says only this much.
+    #[must_use]
+    pub fn new(code: ErrorCode, message: impl Into<String>, retryable: bool) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            hint: None,
+            retryable,
+            status: None,
+            retry_after_ms: None,
+            api_error: None,
+            plugin: None,
+        }
+    }
+
+    /// The same envelope with what can be done about it.
+    #[must_use]
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
 }
 
 impl From<ErrorEnvelope> for Error {
-    /// The error on this side of the wire. An envelope keeps the class, the message,
-    /// the hint, and whether to try again, and nothing else an error may have carried.
+    /// The error on this side of the wire, which answers what it did on the other.
     fn from(envelope: ErrorEnvelope) -> Self {
         let ErrorEnvelope {
             code,
@@ -463,6 +539,9 @@ impl From<ErrorEnvelope> for Error {
             hint,
             retryable,
             status,
+            retry_after_ms,
+            api_error: said,
+            plugin,
         } = envelope;
         // The message is the printed error, which names its class first.
         let bare = |class: &str| message.strip_prefix(class).unwrap_or(&message).to_owned();
@@ -484,16 +563,26 @@ impl From<ErrorEnvelope> for Error {
                 Self::Status {
                     status,
                     message: bare(&format!("HTTP {status}: ")),
-                    retry_after_ms: None,
-                    // The one reason a 429 is not worth another try.
+                    retry_after_ms,
+                    // The one reason a 429 is not worth another try, where nothing is said.
                     api_error: match status {
-                        429 if !retryable => api_error(None, Some(QUOTA.to_owned()), None),
-                        _ => None,
+                        429 if !retryable && said.is_none() => {
+                            api_error(None, Some(QUOTA.to_owned()), None)
+                        }
+                        _ => said,
                     },
                 }
             }
             ErrorCode::Busy => Self::Busy(message.clone()),
             ErrorCode::NotAvailable => Self::NotAvailable(message.clone()),
+            ErrorCode::Plugin if plugin.is_some() => {
+                let plugin = plugin.unwrap_or_else(|| FailedPlugin::new("", None));
+                Self::Plugin {
+                    message: bare(&plugin.prefix()),
+                    plugin: plugin.id,
+                    point: plugin.point,
+                }
+            }
             _ => Self::Other(message.clone()),
         };
         // A peer of another version may know that what this one would try again is final.
@@ -561,11 +650,8 @@ impl ProviderError {
     #[must_use]
     pub fn envelope(&self) -> ErrorEnvelope {
         ErrorEnvelope {
-            code: self.kind(),
-            message: self.to_string(),
-            hint: None,
-            retryable: self.is_retryable(),
             status: self.status(),
+            ..ErrorEnvelope::new(self.kind(), self.to_string(), self.is_retryable())
         }
     }
 

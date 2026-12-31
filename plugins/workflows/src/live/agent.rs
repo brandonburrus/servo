@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AgentOutcome, AgentState, Assigner, Assignment, Attachment, ChildHandle, ChildSpec,
-    HandBackError, Invocation, Result, SessionOps, StepAgent,
+    AgentOutcome, AgentState, AgentWorkspace, Assigner, Assignment, Attachment, ChildHandle,
+    ChildSpec, HandBackError, Invocation, Result, SessionOps, StepAgent,
 };
 
 use super::{Live, Worker, kept};
@@ -130,7 +130,9 @@ impl Live {
             .with_label(Some(session.redact_text(&label)))
             .with_step(Some(name))
             .with_job(Some(job))
-            .with_shared_worktree(tree.map(|tree| tree.worktree))
+            .with_workspace(tree.map_or(AgentWorkspace::Given, |tree| {
+                AgentWorkspace::Shared(tree.worktree)
+            }))
             .with_assignment(Some(assignment));
         session.start_child(spec).await
     }

@@ -388,5 +388,7 @@ pub trait SpendingSource: Send + Sync {
     async fn report(&self, session: &dyn SessionOps) -> Result<SpendingReport>;
 }
 
+crate::service::services!(dyn SpendingSource => "a source of what was spent");
+
 #[cfg(test)]
 mod tests;

@@ -291,7 +291,7 @@ async fn reader(
     let Some(set) = loaded(app, root).await? else {
         return Ok(Err(NoPulls::Untrusted));
     };
-    let reader = set.contributions().github_reader().ok_or(NoPulls::Off);
+    let reader = set.contributed().ok_or(NoPulls::Off);
     Ok(reader.map(|reader| (reader, set.redaction())))
 }
 

@@ -17,10 +17,10 @@ use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
-    AgentProgram, AgentState, CommittedPayload, ContentPart, Error, Event, Executor as _,
-    PermissionCause, PermissionItem, PermissionVerdict, ProgramLaunch, ProgramNews, ProgramPlace,
-    ProgramQuestion, ProgramStep, ProgramVersion, ProgramWants, QuestionReply, QuestionRequest,
-    Result, Signal, SpawnSpec, Stdin, TurnReason,
+    AgentProgram, AgentState, AgentWorkspace, ChildSpec, CommittedPayload, ContentPart, Error,
+    Event, Executor as _, PermissionCause, PermissionItem, PermissionVerdict, ProgramLaunch,
+    ProgramNews, ProgramPlace, ProgramQuestion, ProgramStep, ProgramVersion, ProgramWants,
+    QuestionReply, QuestionRequest, Result, Signal, SpawnSpec, Stdin, TurnReason,
 };
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
@@ -33,7 +33,7 @@ pub(super) use log::Known;
 use log::Log;
 
 use super::{Agent, Ending, listed, stopped, uncommitted_words};
-use crate::child::{ChildRequest, Lineage, Place, ProgramFound, ProgramOpen, spec_from};
+use crate::child::{ChildRequest, Lineage, Place, ProgramFound, ProgramOpen};
 use crate::events::Fanout;
 use crate::exec::LocalExecutor;
 use crate::outside::fenced;
@@ -183,14 +183,20 @@ async fn ask_first(
 /// Whether the program that `agent` is can go on, as what is installed now.
 pub(super) async fn admit_again(lineage: &Lineage, agent: &Agent) -> Result<ProgramVersion> {
     let recorded = agent.cell().spec.clone();
-    let spec = spec_from(&recorded, String::new());
+    let spec = ChildSpec::recorded(&recorded, String::new());
     let program = spec
         .program
         .ok_or_else(|| Error::Other("the agent is no program".to_owned()))?;
     let lent = lineage.lend();
     let depth = lineage.hosting.depth().saturating_add(1);
     let request = lineage.request(&lent, &spec, depth, Place::default());
-    admit(lineage, &request, program, &mut spec.worktree.clone()).await
+    admit(
+        lineage,
+        &request,
+        program,
+        &mut (spec.workspace == AgentWorkspace::Own),
+    )
+    .await
 }
 
 /// What the file of agent `number` of `session` has.
@@ -308,7 +314,7 @@ impl<'a> Run<'a> {
             cell.known = Some(log.known().clone());
             cell.task.clone()
         };
-        let spec = spec_from(&recorded, task.clone());
+        let spec = ChildSpec::recorded(&recorded, task.clone());
         let lent = lineage.lend();
         let depth = hosting.depth().saturating_add(1);
         let session = log.known().session.clone();
