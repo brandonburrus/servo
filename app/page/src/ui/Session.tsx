@@ -36,6 +36,8 @@ import { FixKey } from "./Start";
 import { Message, RowView, Told, wholes } from "./Rows";
 import { Sheets } from "./Sheets";
 import { Under } from "./Under";
+import { WidgetLines } from "./Widgets";
+import { heightOf } from "../model/widgets";
 
 const NONE: never[] = [];
 /** From the top of the dock to the end of the last message, with room for the number of agents. */
@@ -57,12 +59,21 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
   useEffect(load, [at, at.isNew ? at.root : null, desk.changes]);
 
   const need = home.stage.is === "needs" ? home.stage.need : null;
-  const ask = need ? null : (home.asks[0] ?? null);
+  const homeWidgets = useStore(home.widgets);
+  const ask = need ? null : (home.asks[0] ?? homeWidgets.held);
   const crash = home.stage.is === "crashed" ? (home.stage.problem ?? new Problem("This session stopped without a word")) : null;
+
+  const widgets = useStore(at.widgets);
+  const hasWidgets = !at.inside && !at.isBlank;
+  const isQuiet = !!(need || ask);
+  const over = hasWidgets ? widgets.linesIn("top", "below_title") : NONE;
 
   return (
     <>
-      {!at.isBlank && <Talk at={at} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
+      {over.length > 0 && (
+        <div className="wgtop"><div className="col" style={{ margin: "0 auto" }}><WidgetLines at={at} places={["top", "below_title"]} side="up1" isQuiet={isQuiet} /></div></div>
+      )}
+      {!at.isBlank && <Talk at={at} above={over.reduce((sum, it) => sum + heightOf(it.line!.length), 0)} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
       <div
         className="dock"
         style={{ position: "absolute", left: 0, right: 0, bottom: at.isBlank ? "calc(50% - 90px)" : UNDER_DOCK, pointerEvents: "none" }}
@@ -77,6 +88,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
             </svg>
           </button>
           <AgentsButton at={home} place={place} />
+          {hasWidgets && <WidgetLines at={at} places={["above_field"]} side="up1" isQuiet={isQuiet} />}
           <Grow show={!!(need || ask)} className="card">
             {need ? <NeedCard at={home} need={need} />
             : ask && <AskCard key={ask.order} at={home} ask={ask} count={home.asks.length} focus={place.cardCalls} />}
@@ -102,7 +114,9 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           )}
           <SaidLine at={home} />
           <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || ask)} />
+          {hasWidgets && <WidgetLines at={at} places={["below_field"]} side="dn1" isQuiet={isQuiet} />}
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
+          {hasWidgets && <WidgetLines at={at} places={["bottom"]} side="dn1" isQuiet={isQuiet} />}
         </div>
       </div>
       {home.fixes && <FixKey at={home} server={desk.server} />}
@@ -170,7 +184,9 @@ const Waiting = ({ at, what, text, names = [], request, act, press }: { at: Conv
 );
 
 /** What was said, with its own scrolling. */
-function Talk({ at, dock, read, isAway, setAway, end }: {
+function Talk({ at, above, dock, read, isAway, setAway, end }: {
+  /** How high the widgets are that lie over its beginning. */
+  above: number;
   at: Conversation; dock: HTMLDivElement | null; read: React.RefObject<Reader | null>;
   isAway: boolean; setAway: (is: boolean) => void; end: number;
 }) {
@@ -221,7 +237,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
         <div
           className="col" role="log" aria-label="Conversation"
-          style={{ margin: "0 auto", paddingTop: 80, display: "flex", flexDirection: "column", gap: 22 }}
+          style={{ margin: "0 auto", paddingTop: 80 + above, display: "flex", flexDirection: "column", gap: 22 }}
           onClickCapture={(event) => {
             const button = (event.target as Element).closest("button[aria-expanded],summary");
             if (button) read.current?.keep(button);

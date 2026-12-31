@@ -227,6 +227,17 @@ export class Place extends Store {
     this.changed();
   }
 
+  /** Begin a message with `text`: in the session that is shown, or in a new one when something is written there. */
+  writes(text: string) {
+    this.leaveInspector();
+    if (this.agent) this.enter(null);
+    const at = this.conversation;
+    if (!at || at.draft.trim()) this.newHere();
+    const to = this.conversation;
+    if (to && !to.draft.trim()) to.write(text);
+    this.toField();
+  }
+
   /** Show a part of the side panel. */
   toTab(tab: Tab) {
     this.leaveInspector();

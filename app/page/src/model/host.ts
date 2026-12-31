@@ -68,6 +68,8 @@ export interface Host {
   show(): void;
   /** Servo's settings are not what they were, so what shows sessions reads them again. */
   settingsChanged(): void;
+  /** Leave the settings, and put `text` in the message field. `picks` of the main window hears `write` and the text. */
+  writeMessage(text: string): void;
   /** The Chromium of the app, where it has one. */
   readonly chromium?: Chromium;
   /** The menu bar and the panel over other apps, where there are some. */

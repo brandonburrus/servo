@@ -344,6 +344,8 @@ export class Shell {
       case "quick_ground":
         this.asked.push(args.part ? "glass" : "no glass");
         return;
+      // It goes to the main window, as a choice of the menu does.
+      case "write_message": return this.windows[0]!.emit("picked", `write ${args.text}`);
       // The page is drawn, so the window can show itself.
       case "drawn": return;
       case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide":

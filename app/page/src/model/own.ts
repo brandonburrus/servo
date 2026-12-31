@@ -78,6 +78,9 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
     case "config":
       place.desk.host.openSettings();
       return true;
+    case "widgets":
+      place.desk.host.openSettings("widgets");
+      return true;
     case "quit":
       place.quits();
       return true;

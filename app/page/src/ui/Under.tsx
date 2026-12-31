@@ -9,6 +9,7 @@ import { MODES, cost, effortName } from "../model/words";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
 import { Heading, More, Search, useLit } from "./menus";
+import { WidgetEntries } from "./Widgets";
 
 interface Option {
   id: string;
@@ -261,6 +262,7 @@ export function Under({ at, desk, place, offers, load }: {
           button("Project", "tink", <><SpaceIcon icon={space.icon ?? null} color={space.color ?? null} size={15} />{desk.nameOf(at.root)}</>)
         ) : (
           <>
+            {!inside && !at.isBlank && <WidgetEntries at={at} />}
             {info?.cost_micros != null && (
               <span className="tx" title="What this agent and those below it cost" style={{ fontVariantNumeric: "tabular-nums" }}>{cost(info.cost_micros * 1e6)}</span>
             )}

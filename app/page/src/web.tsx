@@ -1,5 +1,5 @@
 import { createRoot, type Root } from "react-dom/client";
-import { Out, settingsPage, type WebHost } from "./host/web";
+import { Out, WRITES, settingsPage, type WebHost } from "./host/web";
 import type { Desk, Own } from "./model/desk";
 import { Folders } from "./model/folders";
 import type { Looks } from "./model/look";
@@ -112,6 +112,7 @@ export function settles(host: WebHost, looks: Looks) {
     show();
   };
   addEventListener("popstate", show);
+  addEventListener(WRITES, close);
   show();
 }
 
