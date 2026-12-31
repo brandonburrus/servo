@@ -14,7 +14,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::AgentWorktree;
+use servo_agent_sdk::{AgentWorktree, WORKTREE_MARK};
 
 use super::guard::OFFLINE;
 use super::include::unchanged;
@@ -44,10 +44,6 @@ pub(super) const TAKEN: &str = "taken/";
 /// What the first line of a branch's reflog says when Servo made the branch.
 const MADE: &str = "servo: made for an agent";
 const MADE_FOR_FORK: &str = "servo: made for a fork";
-
-/// What a worktree is locked with while its files are being written or removed. What
-/// is missing from one is nobody's work.
-const MARK: &str = "servo is making or removing this worktree";
 
 /// What every git command run for an agent is told. Nothing here waits for a person,
 /// and nothing goes on by itself afterwards.
@@ -685,7 +681,7 @@ fn is_marked(path: &Path) -> bool {
     Checkout::detect(path)
         .filter(|checkout| checkout.root == path)
         .and_then(|checkout| read_small(&checkout.git_dir.join("locked")))
-        .is_some_and(|locked| locked.trim() == MARK)
+        .is_some_and(|locked| locked.trim() == WORKTREE_MARK)
 }
 
 fn count(number: usize, one: &str) -> String {
@@ -1324,7 +1320,7 @@ impl<'a> Tree<'a> {
             "--no-checkout",
             "--lock",
             "--reason",
-            MARK,
+            WORKTREE_MARK,
             "--",
             &place.to_string_lossy(),
             branch,
@@ -1452,7 +1448,7 @@ impl<'a> Tree<'a> {
         // A removal that is cut short must not look like files the agent deleted.
         if !is_marked(path) {
             self.repo
-                .git(&["worktree", "lock", "--reason", MARK, &at])?;
+                .git(&["worktree", "lock", "--reason", WORKTREE_MARK, &at])?;
         }
         // Forced, because the check git makes otherwise would run the repository's
         // filters out here. Twice, because it is locked.
