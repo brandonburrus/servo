@@ -64,6 +64,8 @@ pub(crate) struct Pull {
     /// The branch it goes into.
     pub(crate) base: String,
     pub(crate) by: String,
+    /// When it was opened, by GitHub's clock.
+    pub(crate) opened_ms: Option<u64>,
     /// Whether GitHub can merge it without a conflict. `None` while it works that out.
     pub(crate) merges: Option<bool>,
     pub(crate) in_the_way: InTheWay,
@@ -241,7 +243,7 @@ pub(crate) struct Talk {
 }
 
 const PULL: &str = "fragment pull on PullRequest { id number title state isDraft isCrossRepository \
-headRefName headRefOid baseRefName author { login } mergeable mergeStateStatus reviewDecision \
+headRefName headRefOid baseRefName createdAt author { login } mergeable mergeStateStatus reviewDecision \
 autoMergeRequest { enabledAt } isInMergeQueue mergeCommit { oid } \
 reviewRequests(first: 1) { totalCount } reviewThreads(first: 100) { nodes { isResolved } } \
 commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { \
@@ -438,6 +440,7 @@ struct RawPull {
     head_ref_name: String,
     head_ref_oid: String,
     base_ref_name: String,
+    created_at: Option<jiff::Timestamp>,
     author: Option<Login>,
     mergeable: String,
     merge_state_status: String,
@@ -474,6 +477,9 @@ impl RawPull {
             head: self.head_ref_oid,
             base: self.base_ref_name,
             by: Login::who(self.author).name,
+            opened_ms: self
+                .created_at
+                .and_then(|at| u64::try_from(at.as_millisecond()).ok()),
             merges: match self.mergeable.as_str() {
                 "MERGEABLE" => Some(true),
                 "CONFLICTING" => Some(false),

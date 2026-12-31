@@ -54,7 +54,7 @@ const shownBy = (name: string, id: object | string, text: string): Mention =>
   ({ isFolder: false, isTerminal: true, path: null, lines: null, name, tip: "From a terminal", held: { id, read: async () => ({ is: "words", text }) } });
 
 /** What Servo keeps of a message. */
-type Kept = Pick<Servo.UserBlock, "files" | "attachments"> & {
+type Kept = Pick<Servo.UserBlock, "agents" | "files" | "attachments"> & {
   /** What went with it, by where it came from. */
   beside?: ReadonlyMap<string, string>;
 };
@@ -88,7 +88,8 @@ export function saidIn(text: string, files: Attached[], kept?: Kept, pictures?: 
   return namesOf(text).flatMap((it) => {
     const own = files.find((one) => one.tag === text.slice(it.from, it.end) || one.tag === text.slice(it.from, it.to));
     const mention = own ? mentionOf(own) : kept && sentMention(it, kept, pictures, used);
-    return mention || (it.sign === "#" && kept?.files?.some((one) => one.path === `#${it.path}`)) ? [{ ...it, mention }] : [];
+    const isKnown = it.sign === "#" ? kept?.files?.some((one) => one.path === `#${it.path}`) : kept?.agents?.includes(it.path);
+    return mention || isKnown ? [{ ...it, mention }] : [];
   });
 }
 

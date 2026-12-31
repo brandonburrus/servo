@@ -11,15 +11,17 @@ use crate::ID;
 use crate::ask::Ask;
 use crate::brief::{self, checks_say, quoted, to_open};
 use crate::events::{in_the_way, sort};
-use crate::git::{Compared, branch_of, has_work, read_file};
+use crate::git::{Compared, New, branch_of, read_file};
 use crate::pull::{self, Pull};
 use crate::settings::{Merge, Settings};
-use crate::track::{Answer, Cause, Followed, Opening, Track};
+use crate::track::{Answer, Cause, Followed, Opening, State, Track};
 use crate::work::{Wait, Way, push_failed};
 use crate::write::harmless;
 
 /// How many of the branches that the session was on are kept.
 const BRANCHES: usize = 20;
+/// How many addresses that commands printed are looked at.
+const NAMED: usize = 20;
 
 impl Track {
     /// The session, or an agent of it, works in the checkout around `cwd`.
@@ -49,13 +51,13 @@ impl Track {
         }
     }
 
-    pub(crate) fn turn_ended(&self, turn: &TurnId, reason: TurnReason) {
+    pub(crate) fn turn_ended(self: &Arc<Self>, turn: &TurnId, reason: TurnReason) {
         self.say_posted();
         let cost = self
             .ctx
             .spending()
             .and_then(|spending| spending.cost_micros());
-        let (ended, opens) = self.update(|state| {
+        let (ended, opened) = self.update(|state| {
             state.turn = None;
             state.mentioned.clear();
             let ended = state.running.take_if(|run| run.turn == *turn);
@@ -72,9 +74,10 @@ impl Track {
             for number in followed {
                 *state.unpushed.entry(number).or_default() |= own == Some(number);
             }
-            let opening = state.opening.as_ref();
+            let opening = state.opening.as_mut();
             let opening = opening.filter(|opening| opening.turn == *turn);
-            (ended, opening.map(|opening| opening.settings.is_some()))
+            let was_to_open = opening.map(|opening| opening.over = true).is_some();
+            (ended, was_to_open)
         });
         if let Some(run) = ended {
             match reason {
@@ -85,13 +88,122 @@ impl Track {
                 _ => {}
             }
         }
-        if let Some(merges) = opens {
-            self.note(match merges {
-                true => "No pull request is open yet. Auto-Merge starts once the model opens it",
-                false => "No pull request is open yet. The model can still open it",
-            });
+        if opened {
+            // It looks for one that the model opened in its own way.
+            self.work();
         }
         self.hurry();
+    }
+
+    /// A command of the session, or of an agent of it, printed `text`. The address of a pull
+    /// request in it says where to look for one that the owner asked for, and no more than that.
+    pub(crate) fn printed(&self, text: &str) {
+        let mut state = self.state();
+        let State {
+            opening: Some(opening),
+            repository: Some(repository),
+            ..
+        } = &mut *state
+        else {
+            return;
+        };
+        // All but the number.
+        let address = repository.pull_url(0).to_lowercase();
+        let address = address.trim_end_matches('0');
+        for after in text.to_lowercase().split(address).skip(1) {
+            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+            if let Ok(number) = after[..digits].parse()
+                && opening.named.len() < NAMED
+            {
+                opening.named.insert(number);
+            }
+        }
+    }
+
+    /// Follow what the model opened in its own way when it was asked for a pull request, once no
+    /// turn runs. With `over` its turn had ended before GitHub was asked, so the owner hears when
+    /// there is none.
+    pub(crate) async fn take_up(self: &Arc<Self>, over: bool) {
+        let taken = self.update(|state| {
+            if state.turn.is_some() {
+                return None;
+            }
+            let opening = state.opening.as_mut()?;
+            let says = over && std::mem::take(&mut opening.over);
+            let (found, settings) = (std::mem::take(&mut opening.found), opening.settings);
+            if !found.is_empty() {
+                state.opening = None;
+            }
+            Some((found, settings, says))
+        });
+        let Some((found, settings, says)) = taken else {
+            return;
+        };
+        if found.is_empty() && says {
+            self.note(match settings {
+                Some(_) => "No pull request is open yet. Auto-Merge starts once there is one",
+                None => "No pull request is open yet. The model can still open it",
+            });
+        }
+        for number in found {
+            let done = match settings {
+                Some(settings) => self.follow_found(number, settings).await,
+                None => Ok(false),
+            };
+            match done {
+                Ok(true) => {}
+                Ok(false) => self.offer(number),
+                Err(why) => self.note(&format!(
+                    "Auto-Merge was not turned on for #{number}: {why}. /auto-merge {number} \
+                     tries again"
+                )),
+            }
+        }
+    }
+
+    /// Say that there is a new one, which the owner can have followed.
+    pub(crate) fn offer(&self, number: u64) {
+        self.note(&format!("Opened #{number}. /auto-merge {number} tracks it"));
+    }
+
+    /// Follow `number`, which Servo did not open. Gives `false` when there is something about it
+    /// that the owner has to agree to first.
+    async fn follow_found(
+        self: &Arc<Self>,
+        number: u64,
+        settings: Settings,
+    ) -> Result<bool, String> {
+        let (reader, repository) = self.able().await?;
+        let way = Way { reader, repository };
+        let pull = self.state().pulls.get(&number).cloned();
+        let pull = pull.ok_or("it is not known")?;
+        if pull.set_to_merge || !self.doubts(&way, &pull).await?.is_empty() {
+            return Ok(false);
+        }
+        let checks = match self.brings(&way, &pull).await {
+            Ok(new) => new.changes_checks(),
+            Err(_) => Some("What it changes couldn't be looked at".to_owned()),
+        };
+        self.note(&format!(
+            "Opened #{number} {}",
+            self.ctx.redact(&pull.title)
+        ));
+        self.follow(number, settings).await?;
+        self.update(|state| {
+            if let Some(one) = state.kept.followed.get_mut(&number) {
+                one.doubts.extend(checks);
+            }
+        });
+        Ok(true)
+    }
+
+    /// The commits that `pull` has on GitHub and its base branch lacks.
+    async fn brings(self: &Arc<Self>, way: &Way, pull: &Pull) -> Result<New, String> {
+        let store = self.store(way).await.map_err(Wait::says)?;
+        store.fetch(&[&pull.branch, &pull.base]).await?;
+        let tip = store.tip(&pull.branch).await?;
+        let base = store.tip(&pull.base).await?;
+        store.since(&tip, &base, &base).await
     }
 
     /// An agent's turn is over, which can leave commits as the session's own can.
@@ -269,19 +381,6 @@ impl Track {
         text
     }
 
-    /// Whether there is something that a new pull request could hold.
-    pub(crate) async fn has_work(&self) -> bool {
-        let base = self
-            .state()
-            .place
-            .as_ref()
-            .map(|place| place.default_branch.clone());
-        match (self.home(), base) {
-            (Ok(home), Some(base)) => has_work(&self.ctx, &home, &base).await,
-            _ => true,
-        }
-    }
-
     /// Have the model prepare a pull request, which `settings` are for once it is there.
     pub(crate) async fn prepare(
         &self,
@@ -313,11 +412,7 @@ impl Track {
         let turn = OwnTurn::new(ID, title, text);
         let turn = session.start_turn(turn).await;
         let turn = turn.map_err(|error| error.to_string())?;
-        self.state().opening = Some(Opening {
-            turn,
-            settings,
-            draft,
-        });
+        self.state().opening = Some(Opening::new(turn, settings, draft));
         Ok(())
     }
 

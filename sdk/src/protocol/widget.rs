@@ -179,6 +179,97 @@ pub struct ShownWidget {
     /// What it shows beside the model. Empty for one that shows nothing there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entry: WidgetRow,
+    /// Its page, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<WidgetTab>,
+}
+
+/// The page of a widget, for a surface that has it beside the conversation. What is on it is
+/// read with [`ReadWidgetPage`](super::connection::ReadWidgetPage).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WidgetTab {
+    pub title: String,
+    /// The slash command that opens it.
+    pub command: String,
+    /// Another number whenever something else is on it.
+    pub version: u64,
+}
+
+impl WidgetTab {
+    #[must_use]
+    pub fn new(title: impl Into<String>, command: impl Into<String>, version: u64) -> Self {
+        Self {
+            title: title.into(),
+            command: command.into(),
+            version,
+        }
+    }
+}
+
+/// What is on the page of a widget.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WidgetPage {
+    /// One line about all of it. It can be empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    pub rows: Vec<WidgetPageRow>,
+}
+
+impl WidgetPage {
+    #[must_use]
+    pub fn new(summary: impl Into<String>, rows: Vec<WidgetPageRow>) -> Self {
+        Self {
+            summary: summary.into(),
+            rows,
+        }
+    }
+
+    /// Every text on it that the widget wrote.
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let pieces = self.rows.iter_mut().flat_map(|row| {
+            let rows = row.row.iter_mut().chain(row.detail.iter_mut().flatten());
+            rows.chain(&mut row.button)
+        });
+        [&mut self.summary]
+            .into_iter()
+            .chain(pieces.flat_map(WidgetPiece::texts_mut))
+    }
+}
+
+/// A row of a widget's page that can be selected.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WidgetPageRow {
+    pub id: String,
+    pub row: WidgetRow,
+    /// What there is to read while it is selected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detail: Vec<WidgetRow>,
+    /// The button that belongs to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<WidgetPiece>,
+}
+
+impl WidgetPageRow {
+    #[must_use]
+    pub fn new(id: impl Into<String>, row: WidgetRow) -> Self {
+        Self {
+            id: id.into(),
+            row,
+            detail: Vec::new(),
+            button: None,
+        }
+    }
+
+    with_fields!(
+        with_detail => detail: Vec<WidgetRow>,
+        with_button => button: Option<WidgetPiece>,
+    );
 }
 
 impl ShownWidget {
@@ -189,12 +280,14 @@ impl ShownWidget {
             place,
             line: Vec::new(),
             entry: Vec::new(),
+            page: None,
         }
     }
 
     with_fields!(
         with_line => line: Vec<WidgetRow>,
         with_entry => entry: WidgetRow,
+        with_page => page: Option<WidgetTab>,
     );
 
     /// Every text in it that the widget wrote.
@@ -260,6 +353,16 @@ mod tests {
         let said = serde_json::to_string(&shown).unwrap();
         // The name of the widget and the id of a button are what they are found by.
         assert_eq!(said.matches("\"x\"").count(), 2, "{said}");
+        assert_eq!(said.matches("\"-\"").count(), 4, "{said}");
+
+        let row = WidgetPageRow::new("id", vec![WidgetPiece::text("x", None)])
+            .with_detail(vec![vec![WidgetPiece::text("x", None)]])
+            .with_button(Some(WidgetPiece::text("x", None)));
+        let mut page = WidgetPage::new("x", vec![row]);
+        for text in page.texts_mut() {
+            *text = "-".to_owned();
+        }
+        let said = serde_json::to_string(&page).unwrap();
         assert_eq!(said.matches("\"-\"").count(), 4, "{said}");
     }
 }

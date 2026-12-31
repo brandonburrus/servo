@@ -54,6 +54,8 @@ one line. Don't praise, don't restate the work, and don't suggest style.
 
 **It is the one built-in agent.** [Subagents](subagents.md#out-of-scope) leaves others out, because they would steer how the owner works. This one does nothing until the owner calls it.
 
+**The log has what it was started for**, as [`command.ran`](protocols.md): the model, and by count what it reads.
+
 **Left out**: starting by itself after a plan or an edit, several critics at once, and a model that steps into a running turn.
 
 **Tests**: several providers, one provider, a provider set up on the way and one given up, a configured model without a key, the owner's own `critic`, no changes to look at, an attempt to write. They ran against scripted model servers, and no real model has been the critic yet.

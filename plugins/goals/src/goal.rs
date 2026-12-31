@@ -1,6 +1,8 @@
 //! A goal, and what is known of it. All of it outlives the process.
 
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::SessionCtx;
+use servo_agent_sdk::protocol::{GoalFacts, GoalState};
 
 use crate::evidence::Evidence;
 use crate::words;
@@ -164,6 +166,27 @@ impl Goal {
         self.refused = 0;
         self.at_limit = false;
         self.stand(Stands::Working, now);
+    }
+
+    /// How it stands, for the owner's conversation.
+    pub(crate) fn facts(&self, ctx: &SessionCtx) -> GoalFacts {
+        let mut facts = GoalFacts::default();
+        facts.goal = ctx.redact(&self.text);
+        facts.check = self.check.as_ref().map(|check| ctx.redact(check));
+        facts.checked = self.checked;
+        facts.state = match self.stands {
+            Stands::Working => GoalState::Working,
+            Stands::Waiting => GoalState::Waiting,
+            Stands::NeedsInput => GoalState::NeedsInput,
+            Stands::Paused => GoalState::Paused,
+            Stands::Met => GoalState::Met,
+            Stands::Ended => GoalState::Ended,
+        };
+        facts.turns = self.worked;
+        facts.most_turns = self.most_turns;
+        facts.cost_micros = self.priced.then_some(self.spent);
+        facts.most_cost_micros = self.most_cost;
+        facts
     }
 
     pub(crate) fn begin_turn(&mut self, id: String) {

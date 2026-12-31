@@ -71,11 +71,17 @@ ticked. `Right` goes to the settings, which then hold for this start only.
 | `h` | Hand a comment to the model that Servo keeps from it, because its author can't write to the repository. |
 | `x` | Turn Auto-Merge off for this one. |
 
+## When there is no pull request
+
+`/auto-merge` asks the model to commit the work and open one, and follows it from there. It also finds one that the
+model opened in its own way, such as with `gh pr create`, when the turn ends. If there is nothing to open one with, the
+model tells you.
+
 ## When it can't start
 
 | It says | What to do |
 |---|---|
-| `There is no pull request, and nothing to open one with` | Make a change first. |
+| `No pull request is open yet. Auto-Merge starts once there is one` | Read why the model opened none. Auto-Merge starts by itself when it opens one later in the session. |
 | `#7 is not an open pull request of this session` | Name one from the list, or check its branch out in this session. |
 | `Auto-Merge works in the session that you started, not in an agent's` | Use it in the main session. |
 

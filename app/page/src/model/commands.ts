@@ -5,7 +5,7 @@ import { type Asked, type Drawing, type Offer, type Source, fitting } from "./of
 import { effortName, sentence } from "./words";
 
 const ICONS: Record<string, string> = { ...ui, ...guides };
-const drawing = (icon: string): Drawing => ({ path: ICONS[icon] ?? ui.slash, isSolid: icon === "brand-mcp" });
+const drawing = (icon: string): Extract<Drawing, { path: string }> => ({ path: ICONS[icon] ?? ui.slash, isSolid: icon === "brand-mcp" });
 
 interface Known {
   name: string;
@@ -21,6 +21,7 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "fork", icon: "git-fork", note: "Try another direction in a copy" },
     { name: "rename", icon: "pencil", note: "Give this session a name" },
     { name: "goal", icon: "goal", note: "Say what has to be true at the end" },
+    { name: "critic", icon: "eye", note: "Have another company’s model look for problems" },
     { name: "btw", icon: "messages-square", note: "Ask a side question" },
     { name: "compact", icon: "arrows-to-axis-dashed-horizontal", note: "Summarize older work to make room" },
     { name: "copy", icon: "copy", note: "Copy the last reply" },
@@ -50,6 +51,7 @@ const KNOWN: [group: string, commands: Known[]][] = [
     { name: "permissions", icon: "check-check", note: "Change what may run" },
     { name: "sandbox", icon: "scan-box", note: "See what commands can reach" },
     { name: "mcp", icon: "brand-mcp", note: "MCP servers and what they offer" },
+    { name: "widgets", icon: "widget", note: "Small programs that show something" },
     { name: "plugin", icon: "cpu", note: "Turn plugins on or off" },
     { name: "automation", icon: "clock-fading", note: "Tasks that start by themselves" },
     { name: "github", icon: "git-pull-request", note: "Sign in to GitHub, or out" },
@@ -63,9 +65,13 @@ const KNOWN: [group: string, commands: Known[]][] = [
 /** What the app has menus of its own for, or what only a terminal needs. */
 const HIDDEN = new Set(["sessions", "theme", "keybinds", "help", "detach", "quit", "voice", "import", "update"]);
 
+/** The icon of a command that the app knows. */
+export function iconOf(name: string): ReturnType<typeof drawing> | null {
+  const icon = KNOWN.flatMap(([, all]) => all).find((it) => it.name === name)?.icon;
+  return icon ? drawing(icon) : null;
+}
 /** The icon beside what a command says. */
-export const drawingOf = (name: string): Drawing =>
-  drawing(KNOWN.flatMap(([, all]) => all).find((it) => it.name === name)?.icon ?? "slash");
+export const drawingOf = (name: string): Drawing => iconOf(name) ?? drawing("slash");
 
 /** Commands that need something after their name, so `Return` writes the name and does not run them. */
 const NEEDS = new Set(["rename", "btw", "effort"]);

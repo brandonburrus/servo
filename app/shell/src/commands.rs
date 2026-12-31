@@ -269,6 +269,18 @@ pub async fn settings_changed(app: AppHandle) -> Answer<()> {
         .map_err(|error| error.to_string())
 }
 
+/// Put `text` in the message field of the main window, which comes to the front in place of the settings.
+#[tauri::command]
+pub async fn write_message(app: AppHandle, text: String) -> Answer<()> {
+    app.emit_to(look::MAIN, "picked", format!("write {text}"))
+        .map_err(|error| error.to_string())?;
+    look::front(&app);
+    match app.get_webview_window(look::SETTINGS) {
+        Some(settings) => settings.close().map_err(|error| error.to_string()),
+        None => Ok(()),
+    }
+}
+
 #[tauri::command]
 pub async fn show(app: AppHandle) {
     look::front(&app);

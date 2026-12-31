@@ -22,14 +22,14 @@ const since = (at: number) => {
 };
 
 /** Who changed a file and when, by the last command that did. Null when nobody can tell. */
-export function changedBy(causes: Servo.ChangeCause[] | null | undefined): { text: string; at_ms: number | null } | null {
+export function changedBy(causes: Servo.ChangeCause[] | null | undefined): { text: string; at_ms: number | null; call?: string | null } | null {
   if (!causes) return null;
   const last = causes.at(-1);
   if (!last) return { text: "Changed before this session", at_ms: null };
   const command = causes.findLast((it) => it.label);
   if (!command) return { text: `Changed by you or another program, ${since(last.at_ms)}`, at_ms: last.at_ms };
   const text = `Changed by “${spelled(command.label)}”, ${since(command.at_ms)}`;
-  return { text: command === last ? text : `${text}, and after that by you or another program`, at_ms: command.at_ms };
+  return { text: command === last ? text : `${text}, and after that by you or another program`, at_ms: command.at_ms, call: command.call ?? null };
 }
 
 /** What stands in the place of lines that can't be shown. */

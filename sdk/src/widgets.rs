@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::protocol::{ShownWidget, WidgetAnswer};
+use crate::protocol::{ShownWidget, WidgetAnswer, WidgetPage};
 use crate::{ExecChild, Executor, Result, SessionHandle};
 
 /// Runs the owner's widgets for the sessions that are on a screen.
@@ -33,6 +33,13 @@ pub trait Widgets: Send + Sync + 'static {
         widget: &str,
         id: &str,
     ) -> Result<WidgetAnswer>;
+
+    /// What is on the page of `widget` now.
+    ///
+    /// # Errors
+    ///
+    /// The widget is not on, or has no page.
+    fn page(&self, session: &dyn SessionHandle, widget: &str) -> Result<WidgetPage>;
 }
 
 /// What the plugin that runs widgets asks of its host.
@@ -76,7 +83,8 @@ pub struct WidgetRun {
     pub files: PathBuf,
     /// The only folder that it can write.
     pub state: PathBuf,
-    /// Where the session works.
+    /// Where the session works. It is empty when there is none, as for a widget that the owner
+    /// looks at in an app.
     pub cwd: PathBuf,
     /// The project, when the widget may read it.
     pub project: Option<PathBuf>,

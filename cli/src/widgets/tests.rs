@@ -88,6 +88,10 @@ fn a_widget_is_held_to_what_the_owner_said_yes_to() {
                 &["-c", "import json, time; print('python')"],
             ));
             assert_eq!(said, "python\n");
+            // An app looks at a widget outside of every session.
+            let args = vec!["-c".to_owned(), "echo alone".to_owned()];
+            let alone = WidgetRun::new("sh", &whole, &files, &state, "").with_args(args);
+            assert_eq!(says(alone), "alone\n");
             // What a command could have put there does not run.
             let own = project.join("tool");
             fs::write(&own, "#!/bin/sh\necho own").expect("written");

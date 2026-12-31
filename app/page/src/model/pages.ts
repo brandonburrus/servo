@@ -5,7 +5,8 @@ import { type Listing, choicesOf, usable } from "./listing";
 import { type Rule, type RuleKind, Settings } from "./settings";
 import type { Browsers } from "./browsers";
 import { short, spelled } from "./seen";
-import { MODES, ago, cost, effortName, sized, told as inWords } from "./words";
+import { PLACES } from "./widgets";
+import { MODES, ago, capital, cost, effortName, sentence, sized, told as inWords } from "./words";
 
 export interface Choice extends Listing {
   provider?: string;
@@ -43,9 +44,13 @@ export interface Row {
   help?: string | undefined;
   /** Why the last change was refused, or what is wrong. */
   bad?: string | undefined;
+  /** What more there is to say of it, and what deserves a second look. */
+  more?: { text: string; warns?: string | undefined };
+  /** What the owner should do about it. */
+  warn?: string;
   provider?: string;
   isCode?: boolean;
-  icon?: "app-window" | "lock-keyhole" | "globe" | "noentry" | "cookie" | "newer";
+  icon?: "app-window" | "lock-keyhole" | "globe" | "noentry" | "cookie" | "newer" | "triangle-alert";
   /** The icon stands for something to look at. */
   isWarning?: boolean;
   /** The workspace that it is about, by its icon. */
@@ -57,6 +62,8 @@ export interface Row {
   isFixed?: boolean;
   /** What its button does: lead to a page, or something of its own. */
   act?: { name: string; go: string } | { name: string; run: () => void };
+  /** Whether it is on, beside a control for something else of it. */
+  flip?: { on: boolean; set: (on: boolean) => void };
   remove?: () => void;
 }
 /** A line that adds one more to a list. */
@@ -80,12 +87,16 @@ export interface Page {
   name: string;
   /** Its logo stands in the place of an icon. */
   logo?: string;
-  icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet" | "globe";
+  icon: "settings" | "palette" | "bell" | "brain-cog" | "graph-star" | "shield" | "wallet" | "globe" | "widget";
   groups: Group[];
+  /** What there is to know about the whole page. */
+  foot?: string;
+  /** The button beside its title. */
+  act?: { name: string; run: () => void };
 }
-export type PageId = "general" | "look" | "notices" | "browser" | "browsers" | "models" | "providers" | "permissions" | "budgets" | "github";
+export type PageId = "general" | "look" | "notices" | "browser" | "browsers" | "widgets" | "models" | "providers" | "permissions" | "budgets" | "github";
 /** What a page is asked for with, and the page it is. One provider's own page is `provider/<name>`. */
-export const PAGES: readonly PageId[] = ["general", "look", "notices", "browser", "browsers", "models", "providers", "permissions", "budgets", "github"];
+export const PAGES: readonly PageId[] = ["general", "look", "notices", "browser", "browsers", "widgets", "models", "providers", "permissions", "budgets", "github"];
 
 const RULES: Choice[] = [
   { id: "allow", name: "Allow" }, { id: "ask", name: "Ask" }, { id: "deny", name: "Deny" },
@@ -542,6 +553,11 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     { id: "notices", name: "Notifications", icon: "bell", groups: notices },
     ...(it.profiles ? [{ id: "browser", name: "Browser", icon: "globe", groups: browserPage(it, look, prefer) } satisfies Page] : []),
     ...(browsers ? [{ id: "browsers", name: "Browsers", icon: "globe", groups: browsers } satisfies Page] : []),
+    {
+      id: "widgets", name: "Widgets", icon: "widget", groups: widgetsPage(it),
+      foot: "A widget runs in the sandbox. It can’t answer permission questions, read keys, or send a message for you.",
+      ...(it.widgets.all?.unavailable == null ? { act: { name: "New widget", run: () => it.host.writeMessage("/widgets new ") } } : {}),
+    },
     { id: "models", name: "Models", icon: "brain-cog", groups: modelRows },
     { id: "providers", name: "Providers", icon: "graph-star", groups: providers },
     { id: "permissions", name: "Permissions", icon: "shield", groups: permissions },
@@ -563,6 +579,53 @@ const day = (at: string) => {
   const isThisYear = date.getFullYear() === new Date().getFullYear();
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(isThisYear ? {} : { year: "numeric" }) });
 };
+
+/** What a widget shows, such as `Line and page`. Where its line stands is in the menu beside that. */
+const kindsOf = (shows: string) => {
+  const kinds = ["line", "entry", "page"].filter((it) => new RegExp(`\\ban? ${it}\\b`, "iu").test(shows));
+  return kinds.length ? capital(kinds.join(" and ")) : shows;
+};
+
+/** The owner's widgets: what each is for and may do, whether it is on, and where its line stands. */
+function widgetsPage({ widgets }: Settings): Group[] {
+  const { all, problem } = widgets;
+  if (!all) return problem ? [{ name: "", rows: [{ id: "widgets", label: "Widgets", bad: inWords(problem) }] }] : [];
+  const rows = all.widgets.map((one): Row => {
+    const refusal = widgets.refusal(one.name);
+    const fact = (name: string) => one.facts?.find((it): it is Servo.QuestionLineField => it.type === "field" && it.name === name);
+    const [shows, reads, reaches] = [fact("Shows"), fact("Reads"), fact("Reaches")];
+    const small = (text: string) => (/^[A-Z][a-z ]/.test(text) ? text[0]!.toLowerCase() + text.slice(1) : text);
+    const row: Row = {
+      id: `widget ${one.name}`, label: spelled(one.name), help: one.about ? spelled(one.about) : undefined,
+      bad: (refusal && inWords(refusal)) ?? (one.problem ? inWords({ message: "Its files can’t be used", hint: sentence(spelled(one.problem).replaceAll("`", "")) }) : undefined),
+      ...(shows && reads && reaches ? {
+        more: {
+          text: `${kindsOf(spelled(shows.value))}. Reads: ${small(spelled(reads.value))}${one.without_messages ? ", but not your messages" : ""}. ${reaches.warns ? "" : "Reaches no site"}`,
+          warns: reaches.warns ? `Reaches ${spelled(reaches.value)}` : undefined,
+        },
+      } : {}),
+      remove: () => widgets.asksToRemove(one.name),
+    };
+    if (one.place != null)
+      row.control = {
+        is: "menu", at: one.place, choices: PLACES.map(([id, name]) => ({ id, name })), set: (id) => widgets.set({ name: one.name, place: id as Servo.WidgetPlace }),
+      };
+    const look = { name: "Look at it", run: () => widgets.looksAt(one.name) };
+    switch (one.state) {
+      case "on":
+      case "off": return { ...row, flip: { on: one.state === "on", set: (on) => widgets.set({ name: one.name, on }) } };
+      case "changed": return { ...row, act: look, warn: "Its files changed, so it is off until you look at it again" };
+      case "new": return { ...row, act: look, warn: "It is off until you look at it" };
+      default: return row;
+    }
+  });
+  return [
+    ...(all.unavailable == null ? [] : [{
+      name: "", rows: [{ id: "widgets off", label: "No widget can run on this computer", help: sentence(spelled(all.unavailable)), icon: "triangle-alert", isWarning: true }],
+    } satisfies Group]),
+    { name: "Your widgets", rows: rows.length ? rows : [{ id: "widgets none", label: "No widgets yet", help: "Say what you want to see, and Servo makes one" }] },
+  ];
+}
 
 /** The browser of the app: whether there is one, what each project has in it, and how old it is. */
 function browserPage(it: Settings, look: Look, prefer: (change: LookChange) => void): Group[] {

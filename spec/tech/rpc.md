@@ -270,7 +270,7 @@ It starts no host.
 
 | Method | Params | Answer |
 |---|---|---|
-| `inspect.open` | `id` | `inspect`, a handle, with the `views`, the `rows` with the time and cost of each, and the totals, in the form of a page of type `browser` |
+| `inspect.open` | `id` | `inspect`, a handle, with the `views`, the `rows` with the time and cost of each, and the totals, in the form of a page of type `browser`. The `id` of a command's row ends in `:` and its `call_id` |
 | `inspect.read` | `inspect`, `row`, `sheet` (`details`, `records`, `request`, `request_body`, `review`, or `review_body`) | `parts`, as from `page.detail` |
 | `inspect.find` | `inspect`, `text` | `rows` |
 | `inspect.close` | `inspect` | `{}` |
@@ -380,6 +380,20 @@ follows their rules, and only names what the terminal can do already. A session 
 - **Removing or replacing a server of the owner deletes the values that were given for it.** Those of a project's server stay, since another checkout can use them.
 - **A project's server is only written while the project is trusted**, and stays approved for exactly that change. Saving one that waited for approval approves it.
 
+### About widgets
+
+The owner's [widgets](widgets.md), for a settings page. What they show in a session comes over [its connection](#what-the-session-connection-gains).
+
+| Method | Params | Answer |
+|---|---|---|
+| `widgets.list` | none | Each one: `name`, `state` (`on`, `off`, `changed`, `new`, or `broken` with its `problem`), what it is about, its `place`, and the `facts` of its question. `unavailable?` says why none can run on this machine. It starts none |
+| `widgets.look` | `name` | What the owner has to know before it is on: the `lines` of the question, the program or what changed in it as `sections`, and the `digest` of these files. It is tried first, without its sites |
+| `widgets.turn_on` | `name`, `digest`, `without_messages?` | `{}`. Files that no longer have that digest are refused |
+| `widgets.set` | `name`, `on?`, `place?` | `{}`. One that is new or changed is turned on only with `widgets.turn_on` |
+| `widgets.remove` | `name` | `{}`. Its files and what it saved are deleted |
+
+A change reaches every session that is open. None of these can be called from a command of the model, except `widgets.list`.
+
 ### About Servo
 
 Each takes `cwd` where the answer depends on the project.
@@ -443,7 +457,7 @@ shows the same conversation.
 
 | Kind | Holds |
 |---|---|
-| `user` | What the owner sent: its `message`, the `files`, resources, and issues that it names, each with its `kind`, skills and agents by name, and whether it steered |
+| `user` | What the owner sent: its `message`, the `files`, resources, and issues that it names, each with its `kind`, skills and agents by name, and whether it steered. For a slash command that started something, `command` says what and how it stands now, by its `kind`: `critic`, `auto_merge`, `goal`, or `workflow`. It has no `msg_id` when the command sent the model nothing. `handed_off` is what was typed after `/handoff`, on the message that it wrote |
 | `outside` | A message that is not the owner's, and who sent it. It is never drawn as the owner's words |
 | `skill` | A skill that the agent loaded, by name |
 | `reply` | Markdown, and in `cut` why it stops short, when it does |
@@ -510,6 +524,7 @@ shows the same conversation.
 | `servers.give` | `servers`, the MCP servers of this client, in place of the ones given before. The answer has `waits` when a turn has to end first, and what came of each: its `command`, or why it is left out |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `jobs.list`, `jobs.log`, `jobs.stop` | The commands that run in the background, the end of what one printed, and an end to it. The terminal has `/jobs` for the same, which is a page and shows a job and its log apart |
+| `widgets` in `hello`, `widget.press`, `widget.page` | Whether this client draws [widgets](widgets.md). It then hears what they show with each change, and can press a button. A page has only its title, its command, and a `version` there. `widget.page` reads its rows |
 | `warnings` in the answer to `open` | What startup had to say. `sessions.open` gives the same ones for a session that it starts, so an app shows them once |
 
 `output.read`, `blob.read`, `present`, `send_id`, `servers.give`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, `jobs.*`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer

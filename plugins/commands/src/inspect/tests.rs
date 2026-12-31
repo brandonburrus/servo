@@ -386,7 +386,7 @@ fn an_app_is_told_who_let_each_command_run() {
     };
     let plain = Book::new(inspection.clone(), &prices(), None);
     assert_eq!(allowed(&plain.browser()), ["You said no", "Blocked"]);
-    let told = Book::new(inspection, &prices(), None).with_who();
+    let told = Book::new(inspection, &prices(), None).for_app();
     assert_eq!(
         allowed(&told.browser()),
         [
@@ -449,6 +449,39 @@ fn a_request_that_made_two_steps_is_counted_once() {
             "One request made 2 steps",
         ],
     );
+}
+
+/// An app also shows how full a step left the context, which commands of a session a row is,
+/// and nothing of that is in the terminal.
+#[test]
+fn an_app_is_told_what_a_step_added_and_which_call_it_was() {
+    let mut inspection = inspection();
+    let mut last = reply(40, "large", "Done.");
+    let mut said: Value = serde_json::to_value(&*last.events[1]).expect("an event");
+    said["usage"] = json!({"input_tokens": 31_000, "output_tokens": 820});
+    last.events[1] = Arc::new(serde_json::from_value(said).expect("an event"));
+    inspection.steps.push(under(last, 8));
+    let row = inspection.steps.len() - 1;
+
+    let told = Book::new(inspection.clone(), &prices(), None).for_app();
+    says(
+        &told.read(row, Sheet::Details),
+        &["Context after = 31.8k", "Added = 29.7k"],
+    );
+    let ids = |book: &Book| -> Vec<String> {
+        let rows = book.browser().rows.into_iter();
+        rows.map(|row| row.id).filter(|id| !id.is_empty()).collect()
+    };
+    assert!(
+        ids(&told).iter().any(|id| id.ends_with(":c")),
+        "{:?}",
+        ids(&told)
+    );
+
+    let plain = Book::new(inspection, &prices(), None);
+    let parts = format!("{:?}", plain.read(row, Sheet::Details));
+    assert!(!parts.contains("Context after"), "{parts}");
+    assert_eq!(ids(&plain), Vec::<String>::new());
 }
 
 /// A model with no known price costs an unknown amount, not nothing, and a total that

@@ -19,6 +19,7 @@
 mod agent;
 mod answer;
 mod approval;
+mod command;
 #[cfg(feature = "plugin")]
 pub mod connection;
 mod context;
@@ -57,6 +58,10 @@ pub use answer::{AnswerError, AnswerResult};
 pub use approval::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalRecord, Capabilities, Denial,
     ESCALATION_KIND, Escalation, Grant, NetworkGrant,
+};
+pub use command::{
+    AutoMergeFacts, CommandFacts, CommandNews, CriticFacts, GoalFacts, GoalState, WhoMerges,
+    WorkflowFacts,
 };
 pub use context::{ContextEntry, ContextInfo, ContextUse};
 pub use dispatch::{
@@ -131,7 +136,7 @@ pub use transcript::{
 };
 pub use widget::{
     ShownWidget, WIDGET_PIECES_MOST, WIDGET_ROWS_MOST, WIDGET_TEXT_MOST, WidgetAnswer, WidgetColor,
-    WidgetPiece, WidgetPlace, WidgetPress, WidgetRow,
+    WidgetPage, WidgetPageRow, WidgetPiece, WidgetPlace, WidgetPress, WidgetRow, WidgetTab,
 };
 pub use workflow::{
     RunningWorkflow, WORKFLOW_STARTED, WorkflowAt, WorkflowGiven, WorkflowInk, WorkflowNews,

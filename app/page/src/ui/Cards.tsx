@@ -1,10 +1,11 @@
 import type * as Servo from "servo-protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { type Ask, type Rule, covers, lead } from "../model/ask";
+import { type Ask, type Rule, covers, lead, lookName } from "../model/ask";
 import type { Conversation } from "../model/conversation";
 import { type Range, short, spelled } from "../model/seen";
 import { Icon, Ui } from "./icons";
 import { Pane } from "./Parts";
+import { QuestionLines } from "./QuestionLines";
 
 /** The second press of a double click belongs to the card that is gone. */
 const once = (act: () => void) => (event: React.MouseEvent) => {
@@ -73,6 +74,12 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
     calls.current = focus;
   }, [focus]);
   const { question } = ask;
+  // What was asked first, which its program was shown for.
+  const first = at.widgets.firstOf(ask);
+  const [isBack, setBack] = useState(false);
+  const showsFirst = isBack && !!first;
+  const { bar } = ask;
+  const pick = (choice: string) => once(() => at.choose(question!, [choice]));
   const areGood = edits.every((it) => it.isChecked && !it.objection);
   const [no, ...others] = ask.choices;
   const button = (choice: Ask["choices"][number], isLast: boolean) => {
@@ -92,12 +99,13 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
   return (
     <div ref={own}>
       <Shell
-        name="Servo is asking" title={ask.title} why={ask.reasons} count={count}
-        skip={question && (() => at.decline(question))}
+        name="Servo is asking" title={ask.title} why={showsFirst ? first!.reasons : ask.reasons} count={count}
+        skip={question && !bar ? () => at.decline(question) : undefined}
       >
         {ask.old && <div className="aold"><Ui of="newer" size={15} />{ask.old}</div>}
         {ask.warning && <span style={{ color: "var(--need)", lineHeight: "19px" }}>{ask.warning}</span>}
-        {ask.page && <Paper text={ask.page} marks={ask.marks} isPage />}
+        {showsFirst ? <QuestionLines lines={first!.lines!} /> : ask.lines && <QuestionLines lines={ask.lines} />}
+        {ask.page && !showsFirst && <Paper text={ask.page} marks={ask.marks} isPage />}
         {ask.command && <Paper text={ask.command} marks={ask.page ? [] : ask.marks} />}
         {ask.ports && <div className="ports"><span>{ask.ports.map((it) => <b key={it}>localhost:{it}</b>)}</span></div>}
         {ask.rules.length > 0 && (
@@ -110,7 +118,16 @@ export function AskCard({ at, ask, count, focus }: { at: Conversation; ask: Ask;
             ))}
           </div>
         )}
-        {question ? (
+        {bar ? (
+          <div className="askb">
+            <button type="button" className="ch" onClick={pick(bar.no)}>{bar.no}</button>
+            <span className="wgas">
+            {bar.look ? <button type="button" className="ch" onClick={once(() => at.looksInto(ask))}>{lookName(bar.look)}</button>
+            : first && <button type="button" className="ch" onClick={() => setBack(!isBack)}>{isBack ? lookName(first.bar!.look!) : "Back"}</button>}
+            {bar.yes.map((it) => <button key={it} type="button" className={`ch ${it === "Turn it on" ? "go" : ""}`} onClick={pick(it)}>{it}</button>)}
+            </span>
+          </div>
+        ) : question ? (
           <>
             {question.choices.length > 0 && (
               <div role="group" aria-label="Answers" style={{ display: "flex", flexDirection: "column", gap: 4 }}>

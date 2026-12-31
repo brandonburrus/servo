@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
+import { beganBy } from "../src/model/began";
 import { groupsOf } from "../src/model/browse";
 import type { Conversation } from "../src/model/conversation";
 import { Place } from "../src/model/place";
@@ -120,7 +121,7 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       expect([again.question.form!.field, again.question.form!.fields![0]!.text]).toEqual([2, "It works"]);
       it.slash.answer(again, { answer: { filled: { typed: ["It works", "", "$5", "1"], on: [], picked: [] } } });
       await until("the turn begins", () => linesOf(it).some((line) => line.startsWith("user:")));
-      expect(linesOf(it)[0]).toBe("user: It works");
+      expect(linesOf(it)[0]).toBe("user: /goal It works");
       expect(it.slash.sheets).toEqual([]);
       // Servo reports a failure when it stops a session in the middle of a goal's turn.
       await until("the goal rests", () => !it.isWorking && linesOf(it).at(-1)?.startsWith("end") === true);
@@ -134,6 +135,8 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       const { it } = await begin(world);
       say(it, "/tidy the tests");
       await until("the turn ends", () => linesOf(it).at(-1)?.startsWith("end") === true);
+      // The model reads the skill, and the conversation keeps what was typed for it.
+      expect(world.requests()[0]).toContain("Long words for the model.");
       const row = it.transcript.rows[0]!;
       expect(row.kind === "block" && row.block.kind === "user" && typedIn(row.block.message)).toBe("/tidy the tests");
     }));
@@ -205,5 +208,35 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       const row = it.transcript.rows.find((one) => one.kind === "block" && one.block.kind === "shell")!;
       expect(row).toMatchObject({ block: { command: "echo hi; exit 3", exit_code: 3, output: { end: "hi\n" } } });
       expect([it.draft, it.notice]).toEqual(["", null]);
+    }));
+
+  test("leaves the message of a goal, which says how the goal stands", () =>
+    inWorld([{ run: ["sleep 60"] }], async (world) => {
+      const { it, desk } = await begin(world);
+      say(it, "/goal the tests pass");
+      const goal = () => it.transcript.loaded.flatMap(({ block }) => (block.kind === "user" ? [beganBy(typedIn(block.message), block.command)] : []));
+      await until("it is there", () => goal()[0]?.used !== undefined);
+      expect(goal()).toMatchObject([{ title: "/goal", words: "The tests pass", side: "Working", used: { turns: "Turn 1 of 50" } }]);
+      say(it, "/goal end");
+      await until("it has ended", () => goal()[0]?.side === "Ended");
+      expect(goal()).toHaveLength(1);
+      // As it was stored.
+      const { blocks } = await desk.server.ask("sessions.read", { id: it.session! });
+      expect(blocks.find((one) => one.kind === "user")).toMatchObject({ command: { kind: "goal", state: "ended" } });
+    }));
+
+  test("shows where the work was handed off to, and what for", () =>
+    inWorld([{ text: "First." }, { text: "Second." }], async (world) => {
+      const { it, desk, place } = await begin(world);
+      say(it, "Hello");
+      await until("the turn ends", () => linesOf(it).at(-1) === "end: completed");
+      expect(it.handoffs).toEqual([]);
+      // As a terminal does it.
+      const { opened } = (await desk.server.ask("sessions.open", { new: { cwd: world.project, handed_off_from: it.session! } })) as { opened: Servo.OpenedSession };
+      await desk.server.askIn(opened.handle, "send", { text: "Go on with the page. All about it is here.", typed: "the page" });
+      await until("it is there", () => it.handoffs.length === 1);
+      await until("it says what for", () => it.handoffs[0]?.words === "the page");
+      it.goesTo(opened.id);
+      await until("it is shown", () => place.conversation?.session === opened.id);
     }));
 });

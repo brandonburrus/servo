@@ -126,7 +126,7 @@ export function Hall({ hall, desk, place }: { hall: Model; desk: Desk; place: Pl
       {menu && (
         <>
           <button type="button" className="veil" aria-label="Close" onClick={() => setMenu(null)} onContextMenu={(event) => { event.preventDefault(); setMenu(null); }} />
-          <RowMenu desk={desk} item={menu.item} x={menu.x} y={menu.y} at="all" close={() => setMenu(null)} />
+          <RowMenu desk={desk} place={place} item={menu.item} x={menu.x} y={menu.y} at="all" close={() => setMenu(null)} />
         </>
       )}
     </>

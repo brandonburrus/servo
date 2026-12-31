@@ -5,7 +5,7 @@ import { jsonLines } from "../model/json-lines";
 import type { Place } from "../model/place";
 import { output, spelled } from "../model/seen";
 import { Problem } from "../model/server";
-import { type Section, type Sent, detailsOf, reviewOf, sectionsOf, sentOf, verdictOf } from "../model/sheet";
+import { type Section, type Sent, detailsOf, figuresOf, reviewOf, sectionsOf, sentOf, verdictOf } from "../model/sheet";
 import { useStore } from "../model/store";
 import { Again as Arrows, ComingRows, ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
@@ -330,10 +330,7 @@ function bodyOf(parts: Servo.PagePart[]): string | null {
 }
 
 function Details({ it, step }: { it: ReturnType<typeof detailsOf>; step: Step }) {
-  const facts: Servo.PagePartField[] = [
-    ...(step.isCompaction ? [["Took", step.took], ["Cost", step.cost]].filter(([, value]) => value).map(([name, value]): Servo.PagePartField => ({ type: "field", name: name!, value: value!, tone: "prose" })) : []),
-    ...it.facts,
-  ];
+  const facts = figuresOf(it.facts, { ...step, isTold: !!step.flag });
   return (
     <>
       <Facts of={facts} />
