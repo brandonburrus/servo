@@ -801,7 +801,7 @@ impl Shadow {
         create_private_dir(&git_dir)?;
         if !git_dir.join("HEAD").is_file() {
             // Alternates are only usable between repositories of one format.
-            git::init_bare(&git_dir, git::object_format(&common)?)?;
+            git::init_bare(&root, &git_dir, git::object_format(&root, &common)?)?;
         }
         let repo = Repo::new(
             git_dir.clone(),
@@ -1665,7 +1665,7 @@ impl Shadow {
             args.extend(["-p", parent]);
         }
         args.extend(["-F", "-"]);
-        let mut command = self.repo.command(&args);
+        let mut command = self.repo.command(&args)?;
         let when = format!("{at} +0000");
         command
             .env("GIT_AUTHOR_DATE", &when)
