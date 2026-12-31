@@ -2,10 +2,12 @@
 
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read as _, Result};
-use std::path::{Component, Path};
+use std::path::Path;
 
-use nix::fcntl::{OFlag, open, openat};
+use nix::fcntl::open;
 use nix::sys::stat::Mode;
+
+use crate::helpers::files::{passing, walk};
 
 /// The bytes of the file at `file` below `folder`, when it is a regular file of at most
 /// `most` bytes and nothing between `folder` and it is a link: see [`open_unlinked`].
@@ -33,25 +35,12 @@ pub fn read_unlinked(folder: &Path, file: &Path, most: u64) -> Result<Vec<u8>> {
 ///
 /// There is no such file, or it cannot be read.
 pub fn open_unlinked(folder: &Path, file: &Path) -> Result<File> {
-    let pass = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
-    let mut held = open(folder, pass, Mode::empty())?;
-    let mut names = file.components().peekable();
-    while let Some(name) = names.next() {
-        let Component::Normal(name) = name else {
-            return Err(refused("it is not a path below the folder"));
-        };
-        if names.peek().is_some() {
-            held = openat(&held, name, pass | OFlag::O_NOFOLLOW, Mode::empty())?;
-            continue;
-        }
-        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
-        let file = File::from(openat(&held, name, flags, Mode::empty())?);
-        return match file.metadata()?.is_file() {
-            true => Ok(file),
-            false => Err(refused("it is not a file")),
-        };
+    let held = File::from(open(folder, passing(), Mode::empty())?);
+    let file = walk(held, file, &mut |_| Ok(()))?;
+    match file.metadata()?.is_file() {
+        true => Ok(file),
+        false => Err(refused("it is not a file")),
     }
-    Err(refused("it names no file"))
 }
 
 fn refused(why: &str) -> Error {
