@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use super::permission::{Asked, Gate, Refusal, item_as_text};
 use crate::decision::Asking;
 use crate::metering::Meter;
-use crate::permissions::{Before, Flag, Surroundings, ToReview, Tried, remembered_as};
+use crate::permissions::{Before, Flag, Surroundings, ToReview, Tried, is_closed, remembered_as};
 use crate::review::Reviewing;
 use crate::review::seen::{Seen, branch, read_scripts};
 use crate::tree::Tree;
@@ -341,9 +341,12 @@ impl Gate {
         } else {
             Vec::new()
         };
-        let checkout = around.checkout.clone();
+        let protected = posture.protected_paths.clone();
+        let (policy, place) = (self.permissions.policy(), around.clone());
         let (scripts, branch) = tokio::task::spawn_blocking(move || {
-            (read_scripts(&files, &checkout), branch(&checkout))
+            let closed = |file: &Path| is_closed(file, &protected, &policy, &place);
+            let scripts = read_scripts(&files, &place.checkout, closed);
+            (scripts, branch(&place.checkout))
         })
         .await
         .unwrap_or_default();

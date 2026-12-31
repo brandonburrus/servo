@@ -556,8 +556,8 @@ impl Snapshot {
             )
             .map_err(|refusal| failed(&refusal.problem))?;
         // The sandbox cannot read what a session keeps.
-        let pack = scratch.dir.join("pack");
-        fs::write(&pack, packed).map_err(|error| failed(&error.to_string()))?;
+        let pack = scratch.write("pack", packed);
+        let pack = pack.map_err(|error| failed(&error.to_string()))?;
         let line = format!(
             "{} < {}",
             repo.line(&["index-pack", "--stdin"]),

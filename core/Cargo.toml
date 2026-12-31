@@ -44,7 +44,7 @@ reqwest.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk = { workspace = true, features = ["front-matter", "helpers", "host", "palette", "pricing", "process"] }
+servo-agent-sdk = { workspace = true, features = ["files", "front-matter", "helpers", "host", "palette", "pricing", "process"] }
 subtle.workspace = true
 tokio = { workspace = true, features = [
     "process",

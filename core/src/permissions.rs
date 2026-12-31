@@ -66,7 +66,7 @@ pub(crate) use line::LineInput;
 pub use lineage::Lineage;
 pub(crate) use literal::literal;
 pub(crate) use policy::{Allowed, Policy};
-pub(crate) use refused::{Refused, sort as sort_refused};
+pub(crate) use refused::{Refused, is_closed, sort as sort_refused};
 pub(crate) use sites::files_to_give;
 pub use state::Permissions;
 pub(crate) use state::Remembered;
