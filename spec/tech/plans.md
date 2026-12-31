@@ -34,7 +34,7 @@ stay with the session until each one is done or dropped.
 ```
 /plan                    start, or open the plan that there is
 /plan <what>             start, and send <what>
-/plan cancel             end plan mode, or give up the tasks that are left
+/plan cancel             leave plan mode at any time, or give up the tasks that are left
 ```
 
 A plan ends in one of three ways:
@@ -46,7 +46,8 @@ A plan ends in one of three ways:
 | **Cancel** | Plan mode ends. The model hears of it with the owner's next message, and starts nothing |
 
 - **There is no plain "reject".** The model would not know what to do next.
-- **The model can take back a plan that it started itself**, with `plan cancel <why>`, until it has proposed one. After that, and after `/plan`, only the owner ends it.
+- **The owner can leave at any time** with `/plan cancel`, also before there is a plan and while a turn runs. Before there is a plan, the model goes on with the request without one, and is told so before its next request or with the owner's next message. After one was proposed, nothing is started.
+- **The model has to ask.** `plan cancel <why>` shows the owner the reason, with `Leave plan mode` and `Keep planning`. When they agree, the model goes on without a plan. When they don't, it isn't to ask again for that request. The question waits and is answered as a proposed plan is, and a plan that is proposed takes its place. It is the same whoever started plan mode.
 - **`/plan` while a turn runs** holds from the next command, and the model is told before its next request.
 - **What runs already goes on**: a background job or an agent that was started with write access keeps it. The line that says that plan mode is on names them, for the owner and the model.
 - **One plan at a time.** Starting another while tasks are left is allowed, and approving it replaces them.
@@ -219,9 +220,10 @@ wait     Says that a task can't go on. WHY says what it waits for.
 open     Takes back done, drop, or wait.
 add      Adds a task that the plan missed, at the end or below another.
 show     Prints the plan's tasks and where its text is.
-cancel   Turns plan mode off again, when you started it and have not proposed a plan.
+cancel   Asks the user to leave plan mode without a plan, for example when the work turned out to
+         be small. WHY is shown to them. End your turn: the answer comes as a message.
 
-Only the user can approve a plan.
+Only the user can approve a plan or end plan mode.
 
 Exit codes: 0 on success, 2 for bad usage, 1 when it is refused and for anything else.
 ```
@@ -322,7 +324,7 @@ The owner asked for it on the whole screen, because a plan can be long.
 
 ## For the owner to decide
 
-Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; the words of the line that starts plan mode.
+Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; the words of the line that starts plan mode; `/plan cancel` at any time, and that the model has to ask to leave.
 
 Proposed here, and open:
 
@@ -330,7 +332,7 @@ Proposed here, and open:
 2. **Outside git the whole folder is held** where the sandbox runs, and not only by instruction as they first asked.
 3. **An ignored folder is writable and a single ignored file isn't.**
 4. `Approve`, `Send back`, and `Cancel` with no plain reject, the frozen copy, one reminder that doesn't block, Markdown and images first, and no tasks without a plan.
-5. **The model can take back its own plan** before it has proposed one.
+5. **What a cancel means**: before there is a plan the model goes on without one, and after one was proposed it starts nothing.
 6. **The texts** for the model, which are in the mock.
 
 ## Testing
@@ -342,7 +344,7 @@ Proposed here, and open:
 | Who starts | Each value of the setting; an agent, `servo run` with and without `--detach`, an automation in a session of its own and in one that is in plan mode; an open goal; `ask` with a no |
 | Switching | In the middle of a turn; a job and an agent that run already, and `agent send` to that agent; an agent started in plan mode, after the approval; the owner's `!` line; `/reload`, a crash, a resume, and a fork in plan mode; the plugin turned off in between; the system prompt and the command list are the same bytes before and after |
 | Proposing | No title, no tasks, 101 tasks, four levels, a colon in a task, a long one; a link out of the scratch folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
-| Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `plan cancel` before and after proposing, and after `/plan`; a held `Enter`; a draft in the field |
+| Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `/plan cancel` before and after a plan, idle and in the middle of a turn; the model asks to leave, with each answer, twice, and then proposes a plan; a held `Enter`; a draft in the field |
 | The review | A plan of 2,000 lines; each tab with its place kept; a terminal with and without images; a picture that can't be read; a narrow terminal with 20 files; a link to a file that isn't part of it |
 | Tasks | Each mark, an unknown number, several numbers; a mark on one with tasks below; one added below a task that was done; all done; a compaction; each reminder and each reason for none; a second plan |
 | Scratch | Kept after the end and a resume; trimmed; a fork below and above the limit; an agent reads its parent's; mode `0700` |
