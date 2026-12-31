@@ -21,8 +21,6 @@ use crate::decision::{Kept, kept_at};
 use crate::replay;
 use crate::session::KEPT_DIR;
 
-/// What the sandbox calls the record of a host it kept a command from.
-
 /// The code of the warning that follows a turn that failed.
 const TURN_FAILED: &str = "turn.failed";
 

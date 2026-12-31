@@ -8,8 +8,6 @@ use super::figures::{many, time};
 use super::sheets::toned;
 
 /// The record of a host that a command was kept from.
-/// Why, in the words of the sandbox, when no rule names the host.
-
 /// Whether `name` is one of the hooks of the person's config, and not a plugin.
 pub(super) fn is_handler(name: &str) -> bool {
     ["command#", "http#"]

@@ -12,8 +12,6 @@ use super::figures::{time, tokens};
 use super::sheets::toned;
 use super::words::{asked_reviewer, first};
 
-/// The question that a yes to excuses a harm.
-
 /// Why a command ran that nobody was asked about, as a sentence.
 pub(super) fn ran_because(allowed: &Allowance) -> String {
     let auto = allowed.mode == Some(PermissionMode::Auto);
