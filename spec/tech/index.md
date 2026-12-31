@@ -44,7 +44,7 @@ the topic that owns the contract you are changing.
 * [Subagents](subagents.md) - The agents plugin: the `agent` command, agents as background jobs, definition files, read-only agents, worktrees, shared budgets, and the `/agents` page.
 * [Long commands](long-commands.md) - What happens when a `bash` call reaches the default time limit: it goes on as a background job, with its output, its permissions, and a wake.
 * [Wakes](wakes.md) - The `wake` command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once.
-* [Messages between sessions](session-messages.md) - The planned `session` command: how one session asks, messages, and waits for another, the `&` mention, whose limits hold after a message, and how an exchange ends.
+* [Messages between sessions](session-messages.md) - The `session` command: how one session asks, and, planned, messages and waits for another, the `&` mention, whose limits hold after a message, and how an exchange ends.
 * [Agent mentions](agent-mentions.md) - The `@agent` mention in the prompt field: what counts as one, and what the main session, which does the delegating, is told.
 * [Critic](critic.md) - `/critic`, a read-only agent on a model from another company that looks for problems in a plan or a change when the owner asks.
 * [Claude Code and Codex as agents](program-agents.md) - @claude-code and @codex: how a session hands a task to the owner's own Claude Code or Codex, what Servo can and can't guard there, and how the answer comes back.

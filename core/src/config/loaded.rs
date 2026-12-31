@@ -744,6 +744,7 @@ impl LoadedConfig {
             sandbox_mode: settings.sandbox.mode.clone(),
         };
         PromptSetup {
+            messages: settings.session.messages,
             budgets: settings.budgets.clone(),
             output_instructions: settings.session.output_instructions.clone(),
             plugins: settings.plugins.clone(),

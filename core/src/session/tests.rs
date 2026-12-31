@@ -245,6 +245,7 @@ async fn a_close_before_the_first_turn_leaves_the_resumed_trace_open() {
         model: None,
         provider: None,
         reasoning_effort: None,
+        executor: None,
     });
 
     session

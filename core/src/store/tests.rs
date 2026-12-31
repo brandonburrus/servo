@@ -805,6 +805,7 @@ fn a_truncated_tail_is_recorded_in_the_session_directory() {
                 model: None,
                 provider: None,
                 reasoning_effort: None,
+                executor: None,
             },
         ))
         .expect("write");
@@ -2471,6 +2472,7 @@ fn a_resume_override_reaches_the_index() {
                 model: Some("b/model".to_owned()),
                 provider: Some("b".to_owned()),
                 reasoning_effort: None,
+                executor: None,
             },
         ))
         .expect("write");
@@ -3854,6 +3856,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
             model: Some("m2".to_owned()),
             provider: Some("p2".to_owned()),
             reasoning_effort: None,
+            executor: None,
         },
     ))
     .expect("write");
@@ -5309,6 +5312,7 @@ fn a_dropped_count_is_kept_while_the_resume_record_cannot_be_synced() {
                 model: None,
                 provider: None,
                 reasoning_effort: None,
+                executor: None,
             },
         ))
         .expect("the record is appended");

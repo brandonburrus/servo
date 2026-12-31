@@ -69,6 +69,7 @@ pub use names::*;
 mod observation;
 mod outside;
 pub use outside::*;
+mod others;
 mod own_model;
 pub use own_model::*;
 pub mod packages;
@@ -138,14 +139,15 @@ pub use config::{
     ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
     REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
     RequestParam, ResolvedModel, ResponseFormat, ReviewerModel, RoleDiagnosis, RuntimeSelection,
-    SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey,
-    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, TuiStart, UpdateConfig,
-    add_project_hook, add_project_rule, approve_plugin_entry, are_default_dirs, change_package,
-    check_linux_sandbox, default_sandbox_mode, diagnose as diagnose_config, draft_project_hook,
-    draft_project_rule, edit_plugin_setting, edit_project_key, forget_package, grant_to_package,
-    in_repository, is_sandbox_missing, list_themes, load, load_app_config, load_packages_config,
-    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_session_config,
-    load_theme, load_tui_config, load_with, load_with_report, packages_key, project_config_files,
+    SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig, SessionMessageMode, SessionMessages,
+    Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior,
+    TuiConfig, TuiStart, UpdateConfig, add_project_hook, add_project_rule, approve_plugin_entry,
+    are_default_dirs, change_package, check_linux_sandbox, default_sandbox_mode,
+    diagnose as diagnose_config, draft_project_hook, draft_project_rule, edit_plugin_setting,
+    edit_project_key, forget_package, grant_to_package, in_repository, is_sandbox_missing,
+    list_themes, load, load_app_config, load_packages_config, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
+    load_tui_config, load_with, load_with_report, packages_key, project_config_files,
     refresh_models_dev, replace_file, set_package_disabled, set_plugin_disabled,
     write_project_part,
 };
@@ -169,6 +171,7 @@ pub use fold::{fold, tool_result_text};
 pub use hooks::{
     DEFAULT_HOOK_TIMEOUT, HandlerFault, HandlersRun, HookChain, HookFaults, Verdict, run_handlers,
 };
+pub use others::closing;
 pub use permissions::{
     ExplainedPart, Explanation, Inherited, Lineage, PermissionPlace, Permissions,
     explain_permissions,
@@ -178,6 +181,7 @@ pub use prompt::{
     IndexEntry, Prompt, SYSTEM_PROMPT_WARN_HINT, SYSTEM_PROMPT_WARN_LIMIT, Said, Size,
     estimate_tokens, render, render_with, render_with_blocks,
 };
+pub use provider::ReadLimitsIn;
 pub use provider::{
     ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, GenerateContentFactory,
     InteractionsFactory, KeyVerdict, MessagesFactory, Probe, ProbeAnswer, ProbeOutcome,

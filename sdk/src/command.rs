@@ -271,6 +271,14 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// Whether this command is left out of a run of an automation, which may act on a
+    /// stranger's text. It is absent from the index, shims, and dispatcher of a session that an
+    /// automation started. A run that goes on in another session finds it there, so the command
+    /// refuses by itself while [one is at work](crate::SessionRef::automation).
+    fn no_automation(&self) -> bool {
+        false
+    }
+
     /// What a session has to be [opened for](crate::NewSession::purpose) to have this command.
     /// It is absent from the index, shims, and dispatcher of every other session, of a fork
     /// of one that has it, and of the agents that one starts. A resume keeps it.
@@ -312,6 +320,12 @@ pub trait Command: Send + Sync {
     /// what the model is told in place of a question, about a call that cannot work.
     async fn preview(&self, _argv: &[String], _stdin: &[u8]) -> Result<Option<CommandPreview>> {
         Ok(None)
+    }
+
+    /// Whether the owner reads the [`preview`](Command::preview) in every session, in place of
+    /// the line, when the mode has them asked about this command.
+    fn shows_preview(&self) -> bool {
+        false
     }
 
     /// Whether this command, with the arguments after its name, may only be used

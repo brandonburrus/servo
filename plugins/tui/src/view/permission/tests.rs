@@ -590,3 +590,22 @@ fn other_work_is_asked_about_in_lines() {
     let narrow = drawn(&mut app, 24, 30);
     assert!(narrow.contains("Raise the limit"), "{narrow}");
 }
+
+/// One answer runs all of a line, so what else is on it can't stay out of the box.
+#[test]
+fn a_line_with_more_on_it_is_shown_in_place_of_what_would_start() {
+    let cause = PermissionCause::start("Ask another session?", vec!["Why Redis?".to_owned()]);
+    let line = "session ask 01K3TA why; rm notes.md";
+    let items = vec![
+        command(line, "session ask 01K3TA why", cause),
+        command(
+            line,
+            "rm notes.md",
+            PermissionCause::mode(servo_agent_sdk::PermissionMode::Manual, None),
+        ),
+    ];
+    let mut app = standing(Asking::about(line, items));
+    let screen = boxed(&drawn(&mut app, 80, 30));
+    assert!(screen.contains("Run this command?"), "{screen}");
+    assert!(screen.contains("rm notes.md"), "{screen}");
+}

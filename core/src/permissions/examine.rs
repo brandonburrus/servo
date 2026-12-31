@@ -503,7 +503,7 @@ impl<'a> Check<'a> {
     fn can_say(&self, command: &LineCommand) -> bool {
         let words = command.argv();
         command.quiet
-            && !self.only_starts_agent(command)
+            && !self.only_hands_on(command)
             && self.around.hosted.contains_key(command.name())
             && words.iter().all(Option::is_some)
             && matches!(
@@ -512,14 +512,30 @@ impl<'a> Check<'a> {
             )
     }
 
-    /// Whether a command hands work to an agent and does nothing else. In `auto` that
-    /// needs no review, because each command the agent runs is checked.
-    fn only_starts_agent(&self, command: &LineCommand) -> bool {
+    /// Whether a command hands work to an agent, or a question to another session, and does
+    /// nothing else. In `auto` that needs no review, because each command the agent runs is
+    /// checked, and what answers a question runs none.
+    fn only_hands_on(&self, command: &LineCommand) -> bool {
         self.policy.mode == PermissionMode::Auto
             && !self.around.commands_altered()
             && !self.tools.on_changed_path()
             && command.quiet
-            && command.name() == "agent"
+            && (self.only_starts_agent(command) || self.only_asks_session(command))
+    }
+
+    fn only_asks_session(&self, command: &LineCommand) -> bool {
+        command.name() == crate::others::COMMAND
+            && !self.reading.assigns
+            && self.around.hosted.contains_key(crate::others::COMMAND)
+            && command
+                .words
+                .get(1)
+                .and_then(Word::known)
+                .is_some_and(|verb| verb == "ask")
+    }
+
+    fn only_starts_agent(&self, command: &LineCommand) -> bool {
+        command.name() == "agent"
             // Nothing checks what an agent that is another program runs.
             && self
                 .around
@@ -566,7 +582,7 @@ impl<'a> Check<'a> {
         };
         let mut git_reads = false;
         if matches!(cause, PermissionCause::Mode { .. }) {
-            if self.only_starts_agent(command) {
+            if self.only_hands_on(command) {
                 examined.allow(self.policy.allowance(AllowedBy::Mode));
                 return;
             }
