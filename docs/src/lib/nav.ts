@@ -15,6 +15,7 @@ import {
   parseDocKey,
   parseVersionedEntryId,
   nestNavEntries,
+  referenceGroups,
   routeForVersion,
   SECTION_DESCRIPTIONS,
   SECTION_ICONS,
@@ -101,8 +102,7 @@ export function sectionNavGroups(entries: DocEntry[], version: string, section: 
   const sorted = [...items].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
   const release = assertKnownVersion(manifest, version);
   const nested = nestNavEntries(sorted);
-  const withSdkApi = section === 'reference' ? appendPluginSdkApiLink(nested, release) : nested;
-  return [{ area: section, label: SECTION_LABELS[section], items: withSdkApi }];
+  return referenceGroups(appendPluginSdkApiLink(nested, release));
 }
 
 /** The parts of the current manual, as `/llms.txt` lists them. */

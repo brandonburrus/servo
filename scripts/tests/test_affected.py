@@ -150,7 +150,7 @@ class SelectTest(unittest.TestCase):
                 path = f"docs/content/latest/reference/configuration/{page}.mdx"
                 self.assertEqual(self.plan(path)["unit"], ["core", "cli"])
         # Its examples are run.
-        guide = self.plan("docs/content/latest/customize/agents-in-code.mdx")
+        guide = self.plan("docs/content/latest/reference/agents-in-code.mdx")
         self.assertTrue(guide["e2e"])
         self.assertEqual(self.plan("docs/src/lib/nav.ts")["unit"], [])
 

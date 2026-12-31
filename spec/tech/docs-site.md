@@ -51,7 +51,8 @@ first three split the documentation pages, and each shows only its own sidebar:
 - **Reference** (`reference/`): manual pages served at
   `/reference/<slug>/`, with nested pages under `reference/architecture/` and
   `reference/configuration/`. The first page in order is
-  `reference/architecture`.
+  `reference/architecture`. `REFERENCE_GROUPS` gives pages a heading of their own
+  below the others: Programmatic Agents has `reference/agents-in-code`.
 - **Changelog** (`/changelog/`): release notes. The landing page has cards for
   Guides, Reference, and Changelog, and its button opens Get Started.
 

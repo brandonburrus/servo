@@ -170,7 +170,6 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
         ],
       },
       { label: 'Connections', pages: ['customize/github', 'customize/secrets'] },
-      { label: 'Your Own Programs', pages: ['customize/agents-in-code'] },
       { label: 'Look and Feel', pages: ['customize/themes', 'customize/keybinds', 'customize/tui', 'customize/widgets'] },
     ],
   },
@@ -305,6 +304,24 @@ export function sectionLandingHref(groups: NavGroup[]): string {
   const first = groups.flatMap((group) => group.items)[0];
   if (!first) throw new Error('section has no pages to land on');
   return first.href;
+}
+
+/** Reference pages that have a heading of their own in the sidebar, below the others. */
+const REFERENCE_GROUPS: readonly DocTabGroup[] = [
+  { label: 'Programmatic Agents', pages: ['reference/agents-in-code'] },
+];
+
+/** The sidebar of Reference, from its top-level entries. A group without a page here is left out. */
+export function referenceGroups(items: NavEntry[]): NavGroup[] {
+  const own = new Set(REFERENCE_GROUPS.flatMap(({ pages }) => pages));
+  const groups = [
+    { label: SECTION_LABELS.reference, items: items.filter(({ slug }) => !own.has(slug)) },
+    ...REFERENCE_GROUPS.map(({ label, pages }) => ({
+      label,
+      items: pages.flatMap((page) => items.filter(({ slug }) => slug === page)),
+    })),
+  ];
+  return groups.filter((group) => group.items.length > 0).map((group) => ({ area: 'reference', ...group }));
 }
 
 /** Nests entries beneath the closest existing ancestor slug, preserving sorted order. */
