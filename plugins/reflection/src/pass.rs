@@ -68,9 +68,12 @@ pub(crate) const FILES: &str = "files";
 
 /// How often a workflow is written, when the first one does not work.
 const TRIES: u64 = 2;
+/// The most plans of one kind that a pass takes from a session.
+const MOST_PLANS: usize = 5;
 const ONCE: &str = "you directed it by hand only once so far";
 const DID_ONCE: &str = "such a job came up only once so far";
 const HELPED_ONCE: &str = "you asked for such an agent only once so far";
+const LATER: &str = "another one from the same session came first";
 
 /// The pass that runs in this process.
 #[derive(Clone, Debug)]
@@ -622,15 +625,17 @@ impl Reflection {
     }
 
     /// What of `plan` counts: each time that it was directed, the one in `text` last, and the
-    /// day of each. `None` when it came up once only, which is then noted.
+    /// day of each. Else why it has to wait, and then it is noted: it came up once only, or it
+    /// does not have its turn, because one of each kind is written in a pass.
     async fn times(
         &self,
         sessions: &dyn PastSessions,
         past: &PastSession,
         text: &Text,
         plan: &Plan,
+        has_turn: bool,
         noted: &mut Vec<Noted>,
-    ) -> Result<Option<Vec<(Time, i64)>>, NotRead> {
+    ) -> Result<Result<Vec<(Time, i64)>, &'static str>, NotRead> {
         let same = plan.before.as_ref();
         let same = same.and_then(|id| {
             let is_it = |one: &Noted| one.id == *id && one.came == plan.came;
@@ -671,14 +676,18 @@ impl Reflection {
             times.push(last);
         }
         let is_enough = plan.has_rounds || times.len() > 1;
-        if !is_enough && let Some(messages) = plan.times.last() {
-            let kind = match plan.came {
-                Came::Directed => "",
-                Came::Helper => "-helper",
-                Came::Job => "-job",
-            };
+        let (kind, once) = match plan.came {
+            Came::Directed => ("", ONCE),
+            Came::Helper => ("-helper", HELPED_ONCE),
+            Came::Job => ("-job", DID_ONCE),
+        };
+        let has_to_wait = !(is_enough && has_turn);
+        if has_to_wait && let Some(messages) = plan.times.last() {
+            let id = format!("{}-{}{kind}", past.id, messages[0]);
+            // The same time, noted by an earlier pass.
+            noted.retain(|one| one.id != id);
             noted.push(Noted {
-                id: format!("{}-{}{kind}", past.id, messages[0]),
+                id,
                 what: plan.what.clone(),
                 session: past.id.to_string(),
                 messages: messages.clone(),
@@ -688,7 +697,11 @@ impl Reflection {
         }
         let kept = self.kept.note(&self.project, noted.clone());
         kept.map_err(|error| failed(format!("the notebook could not be written: {error}")))?;
-        Ok(is_enough.then_some(times))
+        Ok(match has_to_wait {
+            false => Ok(times),
+            true if is_enough => Err(LATER),
+            true => Err(once),
+        })
     }
 
     /// Keep `suggested`, but for what is there already or was declined.
@@ -932,13 +945,17 @@ impl Reflection {
             }
         }
         if let Some(flows) = &looks.flows {
-            // The others come up again when they matter.
-            for plan in by_hand::check(&said, &text).iter().take(1) {
+            let (mut tries, mut is_written) = (0, false);
+            for plan in by_hand::check(&said, &text).into_iter().take(MOST_PLANS) {
+                let has_turn = !is_written && tries < TRIES;
                 let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, plan, &mut noted);
-                let Some(times) = times.await? else {
-                    sorted.dropped.push(ONCE);
-                    continue;
+                let times = self.times(sessions, past, &text, &plan, has_turn, &mut noted);
+                let times = match times.await? {
+                    Ok(times) => times,
+                    Err(why) => {
+                        sorted.dropped.push(why);
+                        continue;
+                    }
                 };
                 let (times, days): (Vec<Time>, Vec<i64>) = times.into_iter().unzip();
                 let evidence = by_hand::Evidence {
@@ -949,7 +966,6 @@ impl Reflection {
                 };
                 let sources = flows.sources.as_ref();
                 let mut wrong: Option<(String, String)> = None;
-                let mut tries = 0;
                 let flow = loop {
                     let was = wrong.as_ref().map(|(text, why)| (&**text, &**why));
                     let said = ask(flowing(sources, evidence.input(was))).await?;
@@ -963,6 +979,7 @@ impl Reflection {
                         Written::Wrong { text, why } => wrong = Some((text, why)),
                     }
                 };
+                is_written = flow.is_ok();
                 match (flow, times.last()) {
                     (Ok(flow), Some(last)) => {
                         let from = Shown::Directed {
@@ -979,12 +996,17 @@ impl Reflection {
             }
         }
         if let Some(defines) = &looks.defines {
-            for plan in helpers::check(&said, &text).iter().take(1) {
+            let (mut tries, mut is_written) = (0, false);
+            for plan in helpers::check(&said, &text).into_iter().take(MOST_PLANS) {
+                let has_turn = !is_written && tries < TRIES;
                 let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, plan, &mut noted);
-                let Some(times) = times.await? else {
-                    sorted.dropped.push(HELPED_ONCE);
-                    continue;
+                let times = self.times(sessions, past, &text, &plan, has_turn, &mut noted);
+                let times = match times.await? {
+                    Ok(times) => times,
+                    Err(why) => {
+                        sorted.dropped.push(why);
+                        continue;
+                    }
                 };
                 let (times, days): (Vec<Time>, Vec<i64>) = times.into_iter().unzip();
                 let evidence = helpers::Evidence {
@@ -996,7 +1018,6 @@ impl Reflection {
                     declined: crate::declined(&memories),
                 };
                 let mut wrong: Option<(String, String)> = None;
-                let mut tries = 0;
                 let helper = loop {
                     let was = wrong.as_ref().map(|(text, why)| (&**text, &**why));
                     let said = ask(defining(evidence.input(was))).await?;
@@ -1010,6 +1031,7 @@ impl Reflection {
                         helpers::Written::Wrong(why) => wrong = Some((said, why)),
                     }
                 };
+                is_written = helper.is_ok();
                 match (helper, times.last()) {
                     (Ok(helper), Some(last)) => {
                         let from = Shown::Asked {
@@ -1025,12 +1047,17 @@ impl Reflection {
             }
         }
         if let Some(skills) = &looks.skills {
-            for plan in jobs::check(&said, &text).iter().take(1) {
+            let (mut tries, mut is_written) = (0, false);
+            for plan in jobs::check(&said, &text).into_iter().take(MOST_PLANS) {
+                let has_turn = !is_written && tries < TRIES;
                 let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, plan, &mut noted);
-                let Some(times) = times.await? else {
-                    sorted.dropped.push(DID_ONCE);
-                    continue;
+                let times = self.times(sessions, past, &text, &plan, has_turn, &mut noted);
+                let times = match times.await? {
+                    Ok(times) => times,
+                    Err(why) => {
+                        sorted.dropped.push(why);
+                        continue;
+                    }
                 };
                 let (times, days): (Vec<Time>, Vec<i64>) = times.into_iter().unzip();
                 let evidence = jobs::Evidence {
@@ -1040,7 +1067,6 @@ impl Reflection {
                     declined: crate::declined(&memories),
                 };
                 let mut wrong: Option<(String, String)> = None;
-                let mut tries = 0;
                 let skill = loop {
                     let was = wrong.as_ref().map(|(text, why)| (&**text, &**why));
                     let said = ask(skilling(evidence.input(was))).await?;
@@ -1054,6 +1080,7 @@ impl Reflection {
                         jobs::Written::Wrong(why) => wrong = Some((said, why)),
                     }
                 };
+                is_written = skill.is_ok();
                 match (skill, times.last()) {
                     (Ok(skill), Some(last)) => {
                         let from = Shown::Job {

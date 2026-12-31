@@ -361,3 +361,91 @@ fn a_notebook_of_before_is_read() {
     assert_eq!(noted(json!({ "helper": true })), Came::Helper);
     assert_eq!(noted(json!({ "came": "job" })), Came::Job);
 }
+
+/// One entry for each of `plans`: its times, its rounds, and the entry of the notebook.
+fn several(plans: &[(Value, Value, Option<&str>)]) -> Value {
+    let plans: Vec<Value> = plans
+        .iter()
+        .enumerate()
+        .map(|(at, (times, rounds, before))| {
+            json!({ "what": format!("Plan {at}"), "times": times, "rounds": rounds,
+                "before": before })
+        })
+        .collect();
+    json!({ "lessons": [], "used": [], "by_hand": plans })
+}
+
+/// The first came up once, and what comes after it counts all the same.
+#[tokio::test]
+async fn every_plan_of_a_session_is_taken_up() {
+    let world = world();
+    let kept = &world.reflection.kept;
+    let mut parts = rounds();
+    parts.extend(stages(20));
+    parts.extend(stages(30));
+    let past = world.had("ses_1", 5 * HOUR, parts);
+    let none = json!([]);
+    world.says(&several(&[
+        (json!([[20]]), none.clone(), None),
+        (json!([[1, 4, 7]]), json!([1, 4, 7]), None),
+        (json!([[30]]), none, None),
+    ]));
+    world.says(&wrote(None, LOOP));
+    read(&world, &past).await;
+    assert_eq!(flow(&world.reflection.suggestions()[0]).name, "until-clean");
+    let noted = kept.noted("/work/shop").unwrap();
+    let noted: Vec<_> = noted.iter().map(|one| &*one.messages).collect();
+    assert_eq!(noted, [&[20][..], &[30]]);
+}
+
+/// Only one is written in a pass. The other waits, and is suggested when it comes up again.
+#[tokio::test]
+async fn a_second_plan_that_is_enough_waits_for_its_turn() {
+    let world = world();
+    let kept = &world.reflection.kept;
+    let mut parts = rounds();
+    parts.extend(stages(20));
+    parts.extend(stages(30));
+    let first = world.had("ses_1", 9 * HOUR, parts);
+    world.says(&several(&[
+        (json!([[1, 4, 7]]), json!([1, 4, 7]), None),
+        (json!([[20], [30]]), json!([]), None),
+    ]));
+    world.says(&wrote(None, LOOP));
+    read(&world, &first).await;
+    assert_eq!(world.asked().len(), 2);
+    assert_eq!(world.reflection.suggestions().len(), 1);
+    assert!(dropped(&world, &first).contains("another one from the same session"));
+    let noted = kept.noted("/work/shop").unwrap();
+    assert_eq!((noted.len(), &*noted[0].messages), (1, &[30][..]));
+
+    let second = world.had("ses_2", 5 * HOUR, stages(1));
+    let id = noted[0].id.clone();
+    world.says(&several(&[(json!([[1]]), json!([]), Some(&id))]));
+    let text = LOOP.replace("\n- run: npm test", "");
+    world.says(&wrote(None, &text.replace("until-clean", "plan-first")));
+    read(&world, &second).await;
+    assert_eq!(world.reflection.suggestions().len(), 2);
+    assert!(kept.noted("/work/shop").unwrap().is_empty());
+}
+
+/// One that needs nothing leaves its turn to the next, within the tries of one pass.
+#[tokio::test]
+async fn a_plan_that_comes_to_nothing_leaves_its_turn() {
+    let world = world();
+    let mut parts = rounds();
+    parts.extend(stages(20));
+    parts.extend(stages(30));
+    let past = world.had("ses_1", 5 * HOUR, parts);
+    let enough = || (json!([[20], [30]]), json!([]), None);
+    world.says(&several(&[
+        (json!([[1, 4, 7]]), json!([1, 4, 7]), None),
+        enough(),
+        enough(),
+    ]));
+    world.says(&wrote(Some("ship"), ""));
+    world.says(&wrote(None, &LOOP.replace("\n- run: npm test", "")));
+    read(&world, &past).await;
+    assert_eq!(world.asked().len(), 3);
+    assert_eq!(world.reflection.suggestions().len(), 1);
+}

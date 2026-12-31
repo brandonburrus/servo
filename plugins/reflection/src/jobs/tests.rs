@@ -250,3 +250,21 @@ async fn one_that_is_there_is_changed_or_left_alone() {
     let asked = world.asked();
     assert!(asked[asked.len() - 2].input.contains("A skill release: "));
 }
+
+#[tokio::test]
+async fn every_job_of_a_session_is_taken_up() {
+    let world = world();
+    let parts = [did_at(1), did_at(11), did_at(21)].concat();
+    let past = world.had("ses_1", 5 * HOUR, parts);
+    let ran = |at: u64| vec![at + 2, at + 4, at + 5];
+    let one = |what: &str, times: Value| json!({ "what": what, "times": times, "before": null });
+    world.says(&json!({ "lessons": [], "used": [], "jobs": [
+        one("Something else", json!([ran(1)])),
+        one("Add a field to a wire type", json!([ran(11), ran(21)])),
+    ] }));
+    world.says(&wrote(None, "wire-field", "Adds a field"));
+    assert!(read(&world, &past).await.contains("only once so far"));
+    assert_eq!(skill(&world.reflection.suggestions()[0]).name, "wire-field");
+    let noted = world.reflection.kept.noted("/work/shop").unwrap();
+    assert_eq!((noted.len(), &*noted[0].messages), (1, &ran(1)[..]));
+}
