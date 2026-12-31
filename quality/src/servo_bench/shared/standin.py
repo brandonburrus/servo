@@ -47,9 +47,21 @@ def _reply(said: str | Bash) -> dict[str, Any]:
 class StandIn:
     """Answers Chat Completions, whole or streamed, until it is closed."""
 
-    def __init__(self, brain: Brain, host: str = "127.0.0.1", seen_at: str | None = None) -> None:
+    def __init__(
+        self,
+        brain: Brain,
+        host: str = "127.0.0.1",
+        seen_at: str | None = None,
+        *,
+        free: bool = False,
+    ) -> None:
         # Where containers find this machine, when that is another address.
         self._seen_at = seen_at or host
+        # For one beside a real model, whose cost is what counts.
+        self._pricing = {
+            "input_per_mtok": 0.0 if free else 1.0,
+            "output_per_mtok": 0.0 if free else 10.0,
+        }
         self.requests: list[dict[str, Any]] = []
         requests = self.requests
 
@@ -105,7 +117,7 @@ class StandIn:
                 "api": "chat_completions",
                 "base_url": self.url,
                 "api_key_env": "STANDIN_KEY",
-                "pricing": {"input_per_mtok": 1.0, "output_per_mtok": 10.0},
+                "pricing": self._pricing,
             }
         }
 
