@@ -235,8 +235,9 @@ fixed wording of [notifications](visibility.md#notifications):
 
 - **By the system**: `osascript` on macOS and `notify-send` on Linux, where there is a desktop. On
   macOS it appears under the name of Script Editor, because a command-line program cannot use its
-  own. The title and the line are arguments of the program and never part of a script. Nothing is said
-  when the program is missing or fails. An app that shows notifications of its own, such as the
+  own. The title and the line are arguments of the program and never part of a script. `notify-send` is
+  taken only from a folder that the session's commands cannot write. Nothing is said when the program is
+  missing or fails. An app that shows notifications of its own, such as the
   [Mac app](mac-app.md#notifications), does this instead while it runs. It says so with
   [`sessions.tell`](rpc.md), which holds a shared lock on `~/.servo/run/teller.lock`, and hosts send none
   while anyone holds that. The system frees the lock when the app is gone.
@@ -647,6 +648,7 @@ rest stay.
   manager (`StartTransientUnit` with its own process, through `busctl`; `cli/src/login.rs`). It moves
   itself, in place of being started by `systemd-run --user --scope`, because that cannot give it its
   name and would hold up every start. It has to be done before it has a child, which would stay behind.
+  `busctl` and `loginctl` are taken only from folders outside the project.
 - **A host moves only when logind would end it.** The service manager ends with the user's last login
   unless `loginctl enable-linger` is on. Without `KillUserProcesses` the scope of a login goes on after that, so
   there a host stays where it is.

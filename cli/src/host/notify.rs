@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use servo_agent_core::host::{HostNews, NewsKind, Teller};
+use servo_agent_sdk::helpers::program;
 use servo_agent_sdk::{
     AttentionKind, EventPayload, Notifications, OwnerNotice, OwnerNotices, RunTells, SessionHandle,
     TransientPayload,
@@ -231,12 +232,13 @@ impl Program {
         Self::NotifySend
     };
 
-    fn command(self, title: &str, line: &str) -> Command {
+    /// `None` when there is no program that may be run, and the notification is lost.
+    fn command(self, title: &str, line: &str) -> Option<Command> {
         self.named(BY_NAME.load(Ordering::Relaxed), title, line)
     }
 
     /// The command, whose program is found on `PATH` when it is run `by_name`.
-    fn named(self, by_name: bool, title: &str, line: &str) -> Command {
+    fn named(self, by_name: bool, title: &str, line: &str) -> Option<Command> {
         let (name, how): (_, &[&str]) = match self {
             // The text is what the script is given and never a part of it.
             Self::Osascript => (
@@ -258,7 +260,13 @@ impl Program {
             ),
             Self::NotifySend => ("notify-send", &["--app-name=Servo"]),
         };
-        let mut command = Command::new(name);
+        // A session's folders are kept out of the search for every host.
+        let mut command = match self {
+            Self::NotifySend if !by_name => {
+                Command::from(program::command(name, Path::new("/")).ok()?)
+            }
+            _ => Command::new(name),
+        };
         command
             .args(how)
             // A title can start as an option does, and `-e` would be another script.
@@ -271,14 +279,16 @@ impl Program {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        command
+        Some(command)
     }
 }
 
 #[async_trait]
 impl Notify for Program {
     async fn notify(&self, title: &str, line: &str) {
-        run(self.command(title, line), PATIENCE).await;
+        if let Some(command) = self.command(title, line) {
+            run(command, PATIENCE).await;
+        }
     }
 }
 

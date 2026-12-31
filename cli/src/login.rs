@@ -12,6 +12,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nix::unistd::getuid;
+use servo_agent_sdk::helpers::program;
 
 use crate::doctor::{ProbeOutcome, run_bounded};
 
@@ -85,12 +86,18 @@ fn scope() -> String {
     format!("servo-session-{}-{now}.scope", std::process::id())
 }
 
+/// The command that asks `program` of systemd's, when there is one that the commands of a
+/// session in the folder that this process was started in cannot have put there.
+fn asking(program: &str, args: &[&str]) -> Option<Command> {
+    let work = std::env::current_dir().unwrap_or_else(|_| "/".into());
+    let mut command = program::command(program, &work).ok()?;
+    command.args(args);
+    Some(command)
+}
+
 /// What a program of systemd's answers, or nothing when it cannot.
 fn ask(program: &str, args: &[&str]) -> Option<String> {
-    let mut command = Command::new(program);
-    // No program is to be found by a relative entry of `PATH` in the project.
-    command.args(args).current_dir("/");
-    match run_bounded(command) {
+    match run_bounded(asking(program, args)?) {
         ProbeOutcome::Output {
             success: true,
             stdout,
