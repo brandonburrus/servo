@@ -457,12 +457,13 @@ async fn a_host_that_is_lost_before_it_listed_its_agents_is_an_error() {
 }
 
 /// A host of another build may tell something this one knows by name and cannot read. That it
-/// was told anything has to reach the surface.
+/// was told anything has to reach the surface, which it does with the next event.
 #[tokio::test]
 async fn what_the_host_tells_and_nobody_can_read_counts_as_lost() {
     let (mut host, session) = Scripted::join().await;
-    let mut events = session.events();
+    let mut events = session.subscribe(None).await.expect("it is open");
     let unread = serde_json::json!({
+        "type": "event",
         "event": {
             "type": "grant.requested", "seq": 1, "ts": "1970-01-01T00:00:00.000Z",
             "id": "g1", "request": {"kind": "from_a_later_build"},
@@ -471,6 +472,10 @@ async fn what_the_host_tells_and_nobody_can_read_counts_as_lost() {
     host.say(&[
         tell("a.later.method", unread.clone()),
         tell("event", unread),
+        tell(
+            "event",
+            serde_json::json!({"type": "event", "event": logged(2)}),
+        ),
     ])
     .await;
     let item = soon("something is said", events.next()).await;

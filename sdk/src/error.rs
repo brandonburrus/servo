@@ -229,7 +229,7 @@ impl Error {
             api_error: self.api_error().cloned().map(Box::new),
             plugin: match self {
                 Self::Plugin { plugin, point, .. } => {
-                    Some(FailedPlugin::new(plugin, point.clone()))
+                    Some(Box::new(FailedPlugin::new(plugin, point.clone())))
                 }
                 _ => None,
             },
@@ -474,7 +474,7 @@ pub struct ErrorEnvelope {
     pub api_error: Option<Box<ApiError>>,
     /// The plugin that failed, for a failure of one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plugin: Option<FailedPlugin>,
+    pub plugin: Option<Box<FailedPlugin>>,
 }
 
 /// Which plugin an [`ErrorEnvelope`] is of, and where it failed.
@@ -576,7 +576,7 @@ impl From<ErrorEnvelope> for Error {
             ErrorCode::Busy => Self::Busy(message.clone()),
             ErrorCode::NotAvailable => Self::NotAvailable(message.clone()),
             ErrorCode::Plugin if plugin.is_some() => {
-                let plugin = plugin.unwrap_or_else(|| FailedPlugin::new("", None));
+                let plugin = plugin.map_or_else(|| FailedPlugin::new("", None), |plugin| *plugin);
                 Self::Plugin {
                     message: bare(&plugin.prefix()),
                     plugin: plugin.id,

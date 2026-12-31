@@ -182,6 +182,7 @@ mod service;
 mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
+#[cfg(feature = "plugin")]
 mod skill_sources;
 #[cfg(feature = "plugin")]
 mod snippet;
@@ -529,6 +530,7 @@ pub use session::{
     SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed,
     WatchFrom, Watched, WorkOrigin, WorktreeLeft, counts_as_request,
 };
+#[cfg(feature = "plugin")]
 pub use skill_sources::{KnownSkill, SkillDraft, SkillSources};
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};

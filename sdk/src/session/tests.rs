@@ -569,8 +569,10 @@ fn an_agent_is_refused_two_things_that_exclude_each_other() {
 #[test]
 fn an_agent_comes_back_from_its_record_as_it_was_asked_for() {
     let shared = AgentWorktree::new("/src", "agents/x", "abc", None).with_shared(true);
-    let mut limits = SpendLimits::default();
-    limits.requests = Some(3);
+    let limits = SpendLimits {
+        requests: Some(3),
+        ..SpendLimits::default()
+    };
     let mut asked = ChildSpec::new("look")
         .with_system_prompt("prompt")
         .with_model("a/b")

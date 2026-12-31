@@ -1122,7 +1122,6 @@ impl Contributions {
 
     /// Whatever two plugins both install although a build has at most one of it, with the
     /// first plugin and the second.
-    #[must_use]
     #[cfg(any(feature = "host", test))]
     pub fn doubled_services(&self) -> impl Iterator<Item = (&'static str, &str, &str)> {
         self.services.doubled()
