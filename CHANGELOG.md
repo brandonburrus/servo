@@ -18,9 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next, and you edit it before anything gets it. Then a new session, an agent, or a workflow starts
   with that message and nothing else.
 - **Claude Code and Codex as agents.** If you have them installed, ask for `@claude-code` or
-  `@codex` as for any other agent. Their own plan pays for the work, and what they ask permission
-  for comes up in Servo. They work by their own settings, outside Servo's permissions and sandbox,
-  so Servo asks before it starts one in a project.
+  `@codex` as for any other agent. The model is told about them only when you name one. Their own
+  plan pays for the work, and what they ask permission for comes up in Servo. They work by their own
+  settings, outside Servo's permissions and sandbox, so Servo asks before it starts one in a
+  project.
 - **Widgets in the terminal.** `/widgets new` has Servo write a small program that adds a line, a
   few words, a page, or a slash command, such as what you spent today. You see what it reads and
   reaches before you turn it on, and it runs in the sandbox.
