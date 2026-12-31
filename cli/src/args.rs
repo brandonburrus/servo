@@ -1538,6 +1538,12 @@ pub(crate) fn parse_invocation(
             terminal.check()?;
             break (Command::Tui(terminal), &verbs::BARE);
         };
+        if let Some(option) = StartOption::of(&arg) {
+            if let Some(named) = option.read(&mut parser, &mut terminal)? {
+                about_session.get_or_insert(named);
+            }
+            continue;
+        }
         match arg {
             Short('r') | Long("resume") => {
                 if terminal.resume.is_some() {
@@ -1545,56 +1551,9 @@ pub(crate) fn parse_invocation(
                 }
                 terminal.resume = Some(reopen(&mut parser)?);
             }
-            Short('P') | Long("permissions") => {
-                terminal.permissions = Some(permission_mode(&mut parser)?);
-                about_session.get_or_insert(("--permissions", "--permissions manual"));
-            }
-            Short('p') | Long("prompt") => first_prompt(&mut terminal.prompt, &mut parser)?,
-            Short('m') | Long("model") => {
-                terminal.model = Some(model_name(&mut parser)?);
-                about_session.get_or_insert(("--model", "--model <model>"));
-            }
-            Short('e') | Long("effort") | Long("thinking") => {
-                set_effort(&mut terminal.effort, &mut parser)?;
-                about_session.get_or_insert(("--effort", "--effort <level>"));
-            }
-            Short('w') | Long("worktree") => {
-                new_worktree(&mut terminal.worktree, &mut parser)?;
-                about_session.get_or_insert(("--worktree", "--worktree"));
-            }
-            Short('W') | Long("no-worktree") => {
-                no_worktree(&mut terminal.worktree)?;
-                about_session.get_or_insert(("--no-worktree", "--no-worktree"));
-            }
-            Short('b') | Long("base") => {
-                worktree_base(&mut terminal.base, &mut parser)?;
-                about_session.get_or_insert(("--base", "--worktree --base <ref>"));
-            }
-            Short('f') | Long("fork") => {
-                terminal.fork = true;
-                about_session.get_or_insert(("--fork", "-r --fork"));
-            }
-            Short('A') | Long("agent") => {
-                agent_name(&mut terminal.agent, &mut parser)?;
-                about_session.get_or_insert(("--agent", "--agent <name>"));
-            }
-            Short('i') | Long("attach") => {
-                terminal.attach.push(attached_file(&mut parser)?);
-                about_session.get_or_insert(("--attach", "--attach <path>"));
-            }
-            Short('R') | Long("read-only") => {
-                terminal.read_only = true;
-                about_session.get_or_insert(("--read-only", "--read-only"));
-            }
-            Short('S') | Long("simple") => {
-                terminal.simple = true;
-                about_session.get_or_insert(("--simple", "--simple"));
-            }
             Short('s') | Long("sessions") => {
                 terminal.sessions = true;
             }
-            Short('n') | Long("name") => session_name(&mut terminal.name, &mut parser)?,
-            Long("on") => machine_name(&mut terminal.on, &mut parser)?,
             Long("cwd") => set_cwd(&mut cwd, &mut parser)?,
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
@@ -1651,6 +1610,16 @@ pub(crate) fn parse_invocation(
             other => return Err(other.unexpected().into()),
         }
     };
+    let mut command = command;
+    if let Command::Session(SessionArgs::Resume(resume)) = &mut command
+        && resume.on.is_some()
+    {
+        // As for bare `servo --on`, the folder is one of the other machine.
+        resume.folder = cwd.take();
+        if resume.folder.is_some() && matches!(resume.resume, Some(Reopen::Named(_))) {
+            return Err(folder_of_a_session());
+        }
+    }
     let invocation = Invocation {
         overrides,
         cwd,
@@ -3172,24 +3141,12 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut resume = None;
     let mut terminal = TerminalArgs::default();
     while let Some(arg) = parser.next()? {
+        if let Some(option) = StartOption::of(&arg) {
+            option.read(parser, &mut terminal)?;
+            continue;
+        }
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionResume)),
-            Short('p') | Long("prompt") => first_prompt(&mut terminal.prompt, parser)?,
-            Short('P') | Long("permissions") => {
-                terminal.permissions = Some(permission_mode(parser)?)
-            }
-            Short('m') | Long("model") => terminal.model = Some(model_name(parser)?),
-            Short('e') | Long("effort") | Long("thinking") => {
-                set_effort(&mut terminal.effort, parser)?
-            }
-            Short('w') | Long("worktree") => new_worktree(&mut terminal.worktree, parser)?,
-            Short('W') | Long("no-worktree") => no_worktree(&mut terminal.worktree)?,
-            Short('f') | Long("fork") => terminal.fork = true,
-            Short('A') | Long("agent") => agent_name(&mut terminal.agent, parser)?,
-            Short('i') | Long("attach") => terminal.attach.push(attached_file(parser)?),
-            Short('n') | Long("name") => session_name(&mut terminal.name, parser)?,
-            Short('R') | Long("read-only") => terminal.read_only = true,
-            Short('S') | Long("simple") => terminal.simple = true,
             Value(value) => {
                 if resume.is_some() {
                     return Err(Fail::new(
@@ -3205,6 +3162,116 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     terminal.resume = Some(resume.unwrap_or(Reopen::Latest));
     terminal.check()?;
     Ok(Command::Session(SessionArgs::Resume(terminal)))
+}
+
+/// An option that bare `servo` and `servo session resume` both take, so that the two
+/// spellings of a resume are one operation.
+#[derive(Clone, Copy, Debug)]
+enum StartOption {
+    Prompt,
+    Permissions,
+    Model,
+    Effort,
+    Worktree,
+    NoWorktree,
+    Base,
+    Fork,
+    Agent,
+    Attach,
+    ReadOnly,
+    Simple,
+    Name,
+    On,
+}
+
+impl StartOption {
+    fn of(arg: &lexopt::Arg<'_>) -> Option<Self> {
+        Some(match arg {
+            Short('p') | Long("prompt") => Self::Prompt,
+            Short('P') | Long("permissions") => Self::Permissions,
+            Short('m') | Long("model") => Self::Model,
+            Short('e') | Long("effort") | Long("thinking") => Self::Effort,
+            Short('w') | Long("worktree") => Self::Worktree,
+            Short('W') | Long("no-worktree") => Self::NoWorktree,
+            Short('b') | Long("base") => Self::Base,
+            Short('f') | Long("fork") => Self::Fork,
+            Short('A') | Long("agent") => Self::Agent,
+            Short('i') | Long("attach") => Self::Attach,
+            Short('R') | Long("read-only") => Self::ReadOnly,
+            Short('S') | Long("simple") => Self::Simple,
+            Short('n') | Long("name") => Self::Name,
+            Long("on") => Self::On,
+            _ => return None,
+        })
+    }
+
+    /// Take the option into `terminal`. For one that is about the session which opens,
+    /// gives its name and how to write it.
+    fn read(
+        self,
+        parser: &mut lexopt::Parser,
+        terminal: &mut TerminalArgs,
+    ) -> Result<Option<(&'static str, &'static str)>, Fail> {
+        let named = match self {
+            Self::Prompt => {
+                first_prompt(&mut terminal.prompt, parser)?;
+                return Ok(None);
+            }
+            Self::Name => {
+                session_name(&mut terminal.name, parser)?;
+                return Ok(None);
+            }
+            Self::On => {
+                machine_name(&mut terminal.on, parser)?;
+                return Ok(None);
+            }
+            Self::Permissions => {
+                terminal.permissions = Some(permission_mode(parser)?);
+                ("--permissions", "--permissions manual")
+            }
+            Self::Model => {
+                terminal.model = Some(model_name(parser)?);
+                ("--model", "--model <model>")
+            }
+            Self::Effort => {
+                set_effort(&mut terminal.effort, parser)?;
+                ("--effort", "--effort <level>")
+            }
+            Self::Worktree => {
+                new_worktree(&mut terminal.worktree, parser)?;
+                ("--worktree", "--worktree")
+            }
+            Self::NoWorktree => {
+                no_worktree(&mut terminal.worktree)?;
+                ("--no-worktree", "--no-worktree")
+            }
+            Self::Base => {
+                worktree_base(&mut terminal.base, parser)?;
+                ("--base", "--worktree --base <ref>")
+            }
+            Self::Fork => {
+                terminal.fork = true;
+                ("--fork", "-r --fork")
+            }
+            Self::Agent => {
+                agent_name(&mut terminal.agent, parser)?;
+                ("--agent", "--agent <name>")
+            }
+            Self::Attach => {
+                terminal.attach.push(attached_file(parser)?);
+                ("--attach", "--attach <path>")
+            }
+            Self::ReadOnly => {
+                terminal.read_only = true;
+                ("--read-only", "--read-only")
+            }
+            Self::Simple => {
+                terminal.simple = true;
+                ("--simple", "--simple")
+            }
+        };
+        Ok(Some(named))
+    }
 }
 
 /// The line `--prompt` sends once the terminal is open.
@@ -5393,6 +5460,9 @@ Options:
   -R, --read-only         Let no command write to the project from now on
   -S, --simple            Continue without skills, hooks, MCP servers, instruction
                           files, and agents
+  -b, --base <ref>        With --fork and --worktree: start the branch at this
+                          branch, tag, or commit
+      --on <machine>      Resume on another machine, reached over ssh
 
 Words that name several sessions list them and exit 2; a child session resumes by
 its id while the session that started it is still stored.
