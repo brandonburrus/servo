@@ -84,7 +84,7 @@ fn a_limit_above_names_its_session_and_the_sessions_own_does_not() {
     let above = SpendLimit::new(Some(SessionId::from("sess_1")), true, cap)
         .reached(used)
         .expect("reached");
-    assert!(above.given);
+    assert_eq!(above.source, LimitSource::Given);
     assert_eq!(
         above.to_string(),
         "2 of 2 requests, the limit on session sess_1 above"
@@ -102,9 +102,9 @@ fn a_limit_on_a_run_names_the_run_and_never_a_session() {
     let cap = SpendCap::new(Some(3), Some(100), None);
     for above in [None, Some(SessionId::from("sess_1"))] {
         let limit = SpendLimit::for_run(above.clone(), cap);
-        assert_eq!((limit.run, limit.given), (true, false));
+        assert_eq!(limit.source, LimitSource::Run);
         let reached = limit.reached(Spend::new(3, 0, 0)).expect("reached");
-        assert!(reached.run);
+        assert_eq!(reached.source, LimitSource::Run);
         assert_eq!(reached.above, above, "a reader can still tell whose it is");
         assert_eq!(
             reached.to_string(),
@@ -135,11 +135,11 @@ fn a_limit_on_a_run_is_reached_at_the_cap_and_never_when_it_is_empty() {
 #[test]
 fn any_other_limit_is_not_one_on_a_run() {
     let limit = own(SpendCap::new(Some(1), None, None));
-    assert!(!limit.run);
+    assert_ne!(limit.source, LimitSource::Run);
     assert!(
         limit
             .reached(Spend::new(1, 0, 0))
-            .is_some_and(|reached| !reached.run)
+            .is_some_and(|reached| reached.source != LimitSource::Run)
     );
 }
 

@@ -535,7 +535,7 @@ pub use skill_sources::{KnownSkill, SkillDraft, SkillSources, SkillSourcesHandle
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
 #[cfg(feature = "plugin")]
 pub use spend::{
-    COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,
+    COST_UNITS_PER_USD, LimitReached, LimitSource, Spend, SpendCap, SpendKind, SpendLimit, Spending,
     format_count, format_usd,
 };
 #[cfg(feature = "plugin")]

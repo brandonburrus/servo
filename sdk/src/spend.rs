@@ -116,33 +116,40 @@ impl From<SpendLimits> for SpendCap {
     }
 }
 
+/// Where a limit was set, which decides what it is called and how it is raised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitSource {
+    /// In the session's config.
+    Config,
+    /// Where the session was started, as an agent's limits are.
+    Given,
+    /// As an option of this process's run, so what was used before the run does not count
+    /// toward it.
+    Run,
+    /// By the person, for that session alone, in place of the cost limit in its config.
+    Chosen,
+}
+
 /// One limit a session's requests have to fit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SpendLimit {
     /// The session it is on, when that is one above the session that asks.
     pub above: Option<SessionId>,
-    /// Whether it was given where that session was started, rather than in its config.
-    pub given: bool,
-    /// Whether it is on what this process's run spends, so what was used before the
-    /// run does not count toward it.
-    pub run: bool,
-    /// Whether the person set it for that session alone, in place of the cost limit in its
-    /// config.
-    pub chosen: bool,
+    /// Where it was set.
+    pub source: LimitSource,
     pub cap: SpendCap,
 }
 
 impl SpendLimit {
     #[must_use]
     pub const fn new(above: Option<SessionId>, given: bool, cap: SpendCap) -> Self {
-        Self {
-            above,
-            given,
-            run: false,
-            chosen: false,
-            cap,
-        }
+        let source = if given {
+            LimitSource::Given
+        } else {
+            LimitSource::Config
+        };
+        Self { above, source, cap }
     }
 
     /// A limit that the person set for one session. `above` is that session, when it is one
@@ -151,9 +158,7 @@ impl SpendLimit {
     pub const fn chosen(above: Option<SessionId>, cap: SpendCap) -> Self {
         Self {
             above,
-            given: false,
-            run: false,
-            chosen: true,
+            source: LimitSource::Chosen,
             cap,
         }
     }
@@ -164,9 +169,7 @@ impl SpendLimit {
     pub const fn for_run(above: Option<SessionId>, cap: SpendCap) -> Self {
         Self {
             above,
-            given: false,
-            run: true,
-            chosen: false,
+            source: LimitSource::Run,
             cap,
         }
     }
@@ -226,9 +229,7 @@ impl SpendLimit {
             cap,
             estimated,
             above: self.above.clone(),
-            given: self.given,
-            run: self.run,
-            chosen: self.chosen,
+            source: self.source,
         }
     }
 }
@@ -257,12 +258,8 @@ pub struct LimitReached {
     pub estimated: bool,
     /// See [`SpendLimit::above`].
     pub above: Option<SessionId>,
-    /// See [`SpendLimit::given`].
-    pub given: bool,
-    /// See [`SpendLimit::run`].
-    pub run: bool,
-    /// See [`SpendLimit::chosen`].
-    pub chosen: bool,
+    /// See [`SpendLimit::source`].
+    pub source: LimitSource,
 }
 
 impl fmt::Display for LimitReached {
@@ -298,7 +295,7 @@ impl fmt::Display for LimitReached {
             ),
         }?;
         match &self.above {
-            _ if self.run => f.write_str(", the limit on this run"),
+            _ if self.source == LimitSource::Run => f.write_str(", the limit on this run"),
             Some(above) => write!(f, ", the limit on session {above} above"),
             None => Ok(()),
         }

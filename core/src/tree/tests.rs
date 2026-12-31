@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{ModelRef, Pricing, Usage};
+use servo_agent_sdk::{LimitSource, ModelRef, Pricing, Usage};
 
 use super::accounts::Spent;
 use super::*;
@@ -308,7 +308,7 @@ fn an_agents_larger_limit_does_not_lift_the_one_above_it() {
 
     let reached = tree.reserve(&agent, None).expect("the limit above");
     assert_eq!(reached.above.as_ref(), Some(&top));
-    assert!(!reached.given);
+    assert_eq!(reached.source, LimitSource::Config);
     assert_eq!(
         reached.to_string(),
         "2 of 2 requests, the limit on session top above"
@@ -328,7 +328,7 @@ fn the_reason_names_the_nearest_session_whose_limit_is_reached() {
     ask(&tree, &below, bill("m", 0, 0));
 
     let own = tree.limit_reached(&below).expect("its own");
-    assert!(own.given);
+    assert_eq!(own.source, LimitSource::Given);
     assert_eq!(own.to_string(), "2 of 2 requests");
     assert_eq!(said(tree.limit_reached(&agent)), "3 of 3 requests");
     assert_eq!(said(tree.limit_reached(&top)), "nothing");
@@ -341,7 +341,7 @@ fn the_reason_names_the_nearest_session_whose_limit_is_reached() {
     assert_eq!(
         tree.limits(&below)
             .iter()
-            .map(|limit| (limit.above.clone(), limit.given))
+            .map(|limit| (limit.above.clone(), limit.source == LimitSource::Given))
             .collect::<Vec<_>>(),
         [
             (None, true),
@@ -623,7 +623,7 @@ fn the_limit_on_the_run_is_listed_first_for_the_session_it_is_on() {
         ]
     );
     tree.limit_run(&top, FREE);
-    assert!(tree.limits(&agent).iter().all(|limit| !limit.run));
+    assert!(tree.limits(&agent).iter().all(|limit| limit.source != LimitSource::Run));
 }
 
 fn cost(micros: u64) -> SpendCap {

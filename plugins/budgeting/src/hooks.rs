@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::TurnId;
 use servo_agent_sdk::{
-    LimitReached, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
+    LimitReached, LimitSource, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, ModelResponseAnswer,
     ModelResponseHook, ModelResponseInput, PriceTable, Pricing, Result, SessionCtx, SpendKind,
     SpendLimit, Spending, StopKind, TurnStartAnswer, TurnStartHook, TurnStartInput,
 };
@@ -109,21 +109,20 @@ fn limit_size(limits: &[SpendLimit]) -> bool {
 }
 
 /// What to call the ones of `limits` that a reply with no usage does not count toward,
-/// when there are any.
+/// when there are any. The config's keys, when one of them is from the config.
 fn uncounted(limits: &[SpendLimit]) -> Option<&'static str> {
-    if !limit_size(limits) {
-        return None;
-    }
-    let all = |which: fn(&SpendLimit) -> bool| {
-        let mut sized = limits.iter().filter(|limit| limit.cap.limits_size());
-        sized.all(which)
-    };
-    Some(if all(|limit| limit.run) {
-        "--max-tokens and --max-cost"
-    } else if all(|limit| limit.chosen) {
-        "the session's budget"
+    let mut sized = limits.iter().filter(|limit| limit.cap.limits_size());
+    let first = sized.clone().next()?;
+    let source = if sized.any(|limit| limit.source == LimitSource::Config) {
+        LimitSource::Config
     } else {
-        "budgeting.limits.tokens and budgeting.limits.cost"
+        first.source
+    };
+    Some(match source {
+        LimitSource::Config => "budgeting.limits.tokens and budgeting.limits.cost",
+        LimitSource::Given => "the limits the agent was started with",
+        LimitSource::Run => "--max-tokens and --max-cost",
+        LimitSource::Chosen => "the session's budget",
     })
 }
 
@@ -242,14 +241,11 @@ fn uncheckable_cost(
     if price_of(config, ctx).is_some() {
         return None;
     }
-    let (suffix, hint) = if limit.run {
-        (UNPRICED_RUN_SUFFIX, RERUN_PRICED)
-    } else if limit.given {
-        (UNPRICED_GIVEN_SUFFIX, PRICE)
-    } else if limit.chosen {
-        (UNPRICED_CHOSEN_SUFFIX, PRICE_CHOSEN)
-    } else {
-        (UNPRICED_COST_SUFFIX, PRICE)
+    let (suffix, hint) = match limit.source {
+        LimitSource::Run => (UNPRICED_RUN_SUFFIX, RERUN_PRICED),
+        LimitSource::Given => (UNPRICED_GIVEN_SUFFIX, PRICE_GIVEN),
+        LimitSource::Chosen => (UNPRICED_CHOSEN_SUFFIX, PRICE_CHOSEN),
+        LimitSource::Config => (UNPRICED_COST_SUFFIX, PRICE),
     };
     let reason = match ctx.info().model {
         Some(model) => format!(
@@ -280,6 +276,10 @@ const RAISE_CHOSEN: &str = "give the session a higher budget, or none, in the ap
 const PRICE_CHOSEN: &str = "set a price for the model under \
                             providers.<id>.models.<model>.pricing, or take the budget off the \
                             session in the app that set it";
+/// [`PRICE`] for a limit an agent was started with.
+const PRICE_GIVEN: &str = "set a price for the model under \
+                           providers.<id>.models.<model>.pricing, or start another agent with no \
+                           cost limit";
 /// Raising a cost cap does nothing for a model with no price.
 const PRICE: &str = "set a price for the model under providers.<id>.models.<model>.pricing or \
                      remove budgeting.limits.cost, then resume the session with servo run -r";
@@ -289,17 +289,15 @@ const CHECK_LOG: &str = "check that the session log is readable, or remove the l
 
 /// How a person goes on after `reached`.
 fn hint(reached: &LimitReached) -> &'static str {
-    if !reached.run {
-        return match (reached.given, reached.chosen) {
-            (true, _) => RESTART,
-            (_, true) => RAISE_CHOSEN,
-            _ => RAISE,
-        };
-    }
-    match reached.kind {
-        SpendKind::Requests => RERUN_REQUESTS,
-        SpendKind::Tokens => RERUN_TOKENS,
-        _ => RERUN_COST,
+    match reached.source {
+        LimitSource::Config => RAISE,
+        LimitSource::Given => RESTART,
+        LimitSource::Chosen => RAISE_CHOSEN,
+        LimitSource::Run => match reached.kind {
+            SpendKind::Requests => RERUN_REQUESTS,
+            SpendKind::Tokens => RERUN_TOKENS,
+            _ => RERUN_COST,
+        },
     }
 }
 
