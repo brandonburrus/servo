@@ -38,6 +38,28 @@ pub fn display_safe(text: &str) -> Cow<'_, str> {
     clean(text, true)
 }
 
+/// `text` on one line that is [`display_safe`], with at most `most` characters.
+#[must_use]
+pub fn one_line(text: &str, most: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let line = display_safe(&words.join(" ")).trim().to_owned();
+    if line.chars().count() <= most {
+        return line;
+    }
+    let cut = line.chars().take(most.saturating_sub(1));
+    cut.chain(['…']).collect()
+}
+
+/// The last `most` bytes of `text` at most, from the start of a character.
+#[must_use]
+pub fn end_of(text: &str, most: usize) -> &str {
+    let mut from = text.len().saturating_sub(most);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    &text[from..]
+}
+
 /// Whether `text` has only visible ASCII, spaces, tabs, and line feeds, which need no
 /// care anywhere. Most text does, and this tells many bytes at a time.
 #[must_use]

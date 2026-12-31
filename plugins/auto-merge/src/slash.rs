@@ -13,7 +13,7 @@ use servo_agent_sdk::{
 use crate::form::{self, For};
 use crate::pages;
 use crate::pull::Pull;
-use crate::settings::{ID, Merge, Settings};
+use crate::settings::{ID, Merge, Settings, Switch};
 use crate::track::{Around, Hub, Track};
 use crate::words::{self, Asked};
 use crate::work::Way;
@@ -526,15 +526,9 @@ fn listed(numbers: &[u64]) -> String {
 
 /// Write `settings` to the owner's config.
 async fn write(config: &dyn ConfigAdmin, settings: Settings) -> Said<()> {
-    let on = |on: bool| on.to_string();
-    let keys = [
-        ("conflicts", on(settings.conflicts)),
-        ("ci", on(settings.ci)),
-        ("comments", on(settings.comments)),
-        ("resolve", on(settings.resolve)),
-        ("reply", on(settings.reply)),
-        ("merge", settings.merge.name().to_owned()),
-    ];
+    let switches = Switch::ALL.map(|switch| (switch.name(), settings.has(switch).to_string()));
+    let merge = ("merge", settings.merge.name().to_owned());
+    let keys = switches.into_iter().chain([merge]);
     for (key, value) in keys {
         let place = format!("{ID}.{key}");
         let set = config.config_set(&place, &value).await;

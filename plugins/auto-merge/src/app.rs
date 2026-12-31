@@ -41,17 +41,26 @@ fn failed(why: String) -> RpcError {
 
 impl From<Settings> for AutoMergeSettings {
     fn from(settings: Settings) -> Self {
-        let merge = match settings.merge {
+        // Every one by name, so that none is forgotten.
+        let Settings {
+            conflicts,
+            ci,
+            comments,
+            resolve,
+            reply,
+            merge,
+        } = settings;
+        let merge = match merge {
             Merge::None => WhoMerges::None,
             Merge::Ask => WhoMerges::Ask,
             Merge::Auto => WhoMerges::Auto,
         };
         Self::new(merge)
-            .with_conflicts(settings.conflicts)
-            .with_ci(settings.ci)
-            .with_comments(settings.comments)
-            .with_resolve(settings.resolve)
-            .with_reply(settings.reply)
+            .with_conflicts(conflicts)
+            .with_ci(ci)
+            .with_comments(comments)
+            .with_resolve(resolve)
+            .with_reply(reply)
     }
 }
 

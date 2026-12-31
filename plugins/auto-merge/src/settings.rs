@@ -63,6 +63,41 @@ impl Merge {
     }
 }
 
+/// One of the settings that are on or off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Switch {
+    Conflicts,
+    Ci,
+    Comments,
+    Resolve,
+    Reply,
+}
+
+impl Switch {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Conflicts,
+        Self::Ci,
+        Self::Comments,
+        Self::Resolve,
+        Self::Reply,
+    ];
+
+    /// Its key in the config, which is also the word that turns it on.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Conflicts => "conflicts",
+            Self::Ci => "ci",
+            Self::Comments => "comments",
+            Self::Resolve => "resolve",
+            Self::Reply => "reply",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|switch| switch.name() == name)
+    }
+}
+
 /// What wakes the model for a pull request, what it may post in a turn that Servo starts, and
 /// who merges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +133,27 @@ impl Settings {
         reply: false,
         merge: Merge::None,
     };
+
+    pub(crate) const fn has(self, switch: Switch) -> bool {
+        match switch {
+            Switch::Conflicts => self.conflicts,
+            Switch::Ci => self.ci,
+            Switch::Comments => self.comments,
+            Switch::Resolve => self.resolve,
+            Switch::Reply => self.reply,
+        }
+    }
+
+    pub(crate) const fn set(&mut self, switch: Switch, on: bool) {
+        let held = match switch {
+            Switch::Conflicts => &mut self.conflicts,
+            Switch::Ci => &mut self.ci,
+            Switch::Comments => &mut self.comments,
+            Switch::Resolve => &mut self.resolve,
+            Switch::Reply => &mut self.reply,
+        };
+        *held = on;
+    }
 
     /// What it does, for a sentence that ends with it: `looks after failed checks, doesn't
     /// merge`.

@@ -5,23 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use servo_agent_sdk::{GitHubProblem, GitHubReader, GithubState, display_safe};
+pub(crate) use servo_agent_sdk::one_line as line;
+use servo_agent_sdk::{GitHubProblem, GitHubReader, GithubState};
 
 /// The most branches that are asked about at once, the last ones that were worked on.
 const BRANCHES: usize = 20;
 
 /// How many characters of a name that GitHub has are shown.
 const NAME: usize = 100;
-
-/// `text` on one line that draws as itself, with at most `most` characters.
-pub(crate) fn line(text: &str, most: usize) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let line = display_safe(&words.join(" ")).trim().to_owned();
-    if line.chars().count() <= most {
-        return line;
-    }
-    line.chars().take(most - 1).chain(['…']).collect()
-}
 
 /// A short form of a commit's ID.
 pub(crate) fn short(oid: &str) -> &str {
