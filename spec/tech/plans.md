@@ -1,0 +1,329 @@
+---
+type: Technical Spec
+title: Plans
+description: "The planned plan mode: how a session is kept from changing the project until the owner approves a plan, what can still be written, the tasks that come out of a plan, when the model is reminded of them, and a scratch folder that is kept with the session."
+tags: [spec, tech, plugins, sandbox, sessions, tui]
+status: draft
+generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
+---
+
+# Plans
+
+**Status**: Planned. The owner had the idea on 2026-12-31 and has not approved this design, its screens, or its texts for the model. What is [not decided by them](#for-the-owner-to-decide) is listed at the end · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F116`) · **Decisions**: [ADR-0175](../adr/0175-plan-mode-holds-what-git-would-show.md)
+
+In plan mode the model looks around, writes a plan, and can't change the project. The owner approves the plan, sends it back, or cancels it. The tasks of an approved plan
+stay with the session until each one is done or dropped.
+
+## Constraints
+
+- **Only the owner approves a plan.** Neither the model, a message, nor time does.
+- **A plan holds the project's files, and nothing else.** It is no new permission mode. Every command is still under the [permissions](permissions.md) of the session.
+- **Approving a plan allows no command.** The words in it are the model's.
+- **The tool, the system prompt, and the list of commands stay as they are** when plan mode starts and ends, so the prompt cache holds.
+- **Tasks exist only as part of a plan.**
+- **It is removable.** Without the plugin there is no `/plan`, no `plan` command, and no text for the model.
+
+## Starting and ending
+
+| Who | How |
+|---|---|
+| The owner | `/plan` starts plan mode, and `/plan <what>` also sends that as their message |
+| The model | `plan start <why>`. The command list tells it to do so before work that isn't trivial |
+
+```
+/plan                    start, or open the plan that there is
+/plan <what>             start, and send <what>
+/plan cancel             end plan mode, or give up the tasks that are left
+```
+
+A plan ends in one of three ways:
+
+| Answer | What happens |
+|---|---|
+| **Approve**, with a note if the owner has one | Plan mode ends, the tasks are kept, and the model starts on them |
+| **Send back**, with what to change | Plan mode goes on, and the model works on the plan |
+| **Cancel** | Plan mode ends. The model hears of it with the owner's next message, and starts nothing |
+
+- **There is no plain "reject".** The model would not know what to do next.
+- **The model can take back a plan that it started itself**, with `plan cancel <why>`, until it has proposed one. After that, and after `/plan`, only the owner ends it.
+- **`/plan` while a turn runs** holds from the next command, and the model is told before its next request.
+- **What runs already goes on**: a background job or an agent that was started with write access keeps it. The line that says that plan mode is on names them, for the owner and the model.
+- **One plan at a time.** Starting another while tasks are left is allowed, and approving it replaces them.
+
+### When the model may start one
+
+The setting is experimental until the feature is released, and user-only.
+
+```jsonc
+"plan": { "model_starts": "allow" }
+```
+
+| Value | What the model can do |
+|---|---|
+| `allow` (default) | Start by itself |
+| `ask` | `plan start` asks the owner first. When they say no, it goes on without a plan, and isn't to ask again for that request |
+| `never` | Nothing. `plan` is not in the command list, `plan start` is refused, and the model learns of the command with the message that `/plan` adds, as with [`goal`](goals.md#the-goal-command) |
+
+**It never starts one**
+
+- where it can't use `ask-user`: in an agent, a job, and `servo run` without `--detach`, since nobody would answer;
+- in a run of an [automation](automations.md), also one that goes on in an existing session. When that session is in plan mode, the run is held to it and can't propose;
+- while a [goal](goals.md) is open, because the owner asked for work without them. `/plan` still works there, and the goal waits for the answer.
+
+## What can be written
+
+The rule: **no command of the model makes a change that git would show.** The [sandbox](executors.md) enforces it as it holds [read-only sessions](executors.md) today, with the differences below.
+
+| Place | In plan mode |
+|---|---|
+| Files that git tracks, and new ones that it would list | Read-only |
+| `.git`, so also commits, stashes, branches, and fetches | Read-only |
+| [A folder that git ignores as a whole](#ignored-folders), such as `target/` and `node_modules/` | Writable, so builds and tests run as always |
+| A single ignored file, such as `.env` or `local.db` | Read-only |
+| The [scratch folder](#the-scratch-folder) and the temporary folder | Writable |
+| Servo's package caches | As before. A read-only session can't write them, and a build in plan mode has to fetch what it needs |
+| Anywhere else | As before |
+
+- **No question opens the project.** A refused write there is never offered as a grant, and an unsandboxed rerun stays held, as in a read-only session.
+- **Servo's own commands** are held as in a read-only session: one that doesn't honor read-only is refused, and [MCP tools go by their tags](subagents.md#read-only-agents). `context`, `memory`, `job`, and `wake` work there today. `ask-user` and `goal` don't yet, and both change nothing in the project, so they are to honor it.
+- **An agent that starts now is read-only**, and stays so after the plan is approved. Claude Code and Codex [can't be held](program-agents.md), so they are refused.
+- **No new work for an old agent.** `agent send` to one that can write is refused, and so are `workflow redo` and `resume`. A workflow that runs already goes on, its later steps included.
+- **A project's MCP server that runs already** keeps the access it was started with, so only the tags of its tools hold it.
+- **The owner isn't held.** Their `!` lines, slash commands such as `/undo`, and editor work as always.
+- **The rest of the line that starts plan mode isn't held**, because its process runs already. The help says to run `plan start` alone.
+
+### Outside git, and without a sandbox
+
+| Where | What holds |
+|---|---|
+| A git repository, with the sandbox on | The table above |
+| A folder without git, with the sandbox on | The whole folder is read-only. Nothing is known to be ignored, so build output has to go to the scratch folder |
+| The sandbox is off, or can't run | Nothing. The model is told not to change the project, and the owner sees `not enforced`. [`/diff`](visibility.md) shows what changed anyway |
+
+**What no row covers** is a change that isn't in the project's files: `git push` of commits that exist, a deploy, a message, a row in a database. The model is told to leave those alone, and the permissions decide as always.
+
+### Ignored folders
+
+Servo asks git when plan mode starts, and again when a session that is in it is opened:
+
+```sh
+git status --porcelain -z --ignored=matching --untracked-files=all
+```
+
+It takes the lines that begin with `!!` and end with a slash. With `matching`, git names a folder only when a pattern covers the folder itself, so a new file in it is ignored too. The other modes, and
+`git ls-files --directory`, also name a folder in which everything happens to be ignored today, such as a `logs/` with only `*.log` files in it.
+
+Servo opens such a folder, but not one that
+
+- is outside the session's folder. In a session that was started in a subfolder, the rest of the checkout stays closed;
+- is a repository or a worktree, or has one within two levels, because git would show the change there;
+- is reached through a symbolic link;
+- holds, or lies in, a path that is [closed to every command](executors.md#macos-containment) or that none can write, such as `~/.ssh` in a home folder that is a repository;
+- is named `.servo`, `.agents`, `.claude`, or `.cursor`, which hold instructions and settings for agents.
+
+Rules on file names hold inside an opened folder as they do elsewhere, for `.servo.json` and the metadata of a nested `.git`.
+
+- **An ignored folder isn't safe to write**, only invisible to git. It can hold data that nobody has a copy of, and Servo can't tell `target/` from `data/`. An ordinary session can write it too.
+- **A folder that doesn't exist yet can't be made**, such as `target/` in a new worktree. The model is told to send the output to the scratch folder, for example with `CARGO_TARGET_DIR`.
+- **The folder itself can't be removed or replaced.** The pattern `target/` covers a folder and not a file or a link of that name, so git would show either. `cargo clean` empties `target/` and then reports an error.
+- **When git doesn't answer within 5 seconds**, nothing is opened, and the model is told the same.
+- **The list can't be widened from inside**, because each file that it depends on is read-only: `.gitignore`, `.git/info/exclude`, and one that ignores itself, as in `.venv/`, of which only the folders below it are opened.
+- **What stays possible**: a file in an ignored folder that is a hard link to a tracked one, as some package managers make for the packages of a workspace. Writing to it changes both.
+
+Tried on Linux on 2026-12-31. With the project mounted read-only and `target/` writable on top, a write to a source file, to `.env`, and to a new folder, a hard link into `target/`, the removal of `target/`, and a commit all failed, and a write in `target/` worked. Git's answer was tried with folders of each kind above. Nothing is tried on macOS.
+
+## The scratch folder
+
+Each session gets `$SESSION/scratch`, for what matters to its work and doesn't belong in the project: plans, notes, sketches, sample data.
+
+| | `$TMPDIR` | `$SESSION/scratch` |
+|---|---|---|
+| Kept | Until the session ends | As long as the session, also after a resume |
+| For | What a program throws away | What the model or the owner wants to read again |
+
+- **It is there in every session**, not only in plan mode, and always writable. The system prompt names it in one line.
+- **It is mode `0700`**, and counts toward [`session_limit` and `limit`](storage.md) as `scratch`. It is trimmed last, after 30 days without use like the other extras, never while the session is open, and goes with the session.
+- **A fork gets a copy**, up to 100 MiB. Beyond that it starts empty, and the model is told where the original is.
+- **An agent has its own.** It can read its parent's, whose path the parent passes on.
+- **Servo moves nothing there** from the temporary folder.
+
+## A plan
+
+A plan is a Markdown file in the scratch folder, with its tasks in the front matter:
+
+```markdown
+---
+title: Keep sessions in SQLite
+tasks:
+  - Add the schema and a migration
+  - Write sessions to both stores
+  - Read from SQLite
+  - Remove the old files
+---
+
+Sessions are one JSON file each, and listing 2,000 of them takes 1.4 seconds.
+
+![The new tables](tables.png)
+
+The [measurements](timings.md) say why an index alone isn't enough.
+```
+
+- **`title` and `tasks` are required.** A task is one line of at most 200 characters, and there are 1 to 50.
+- **Files that it links to come with it**, when they are in the scratch folder: Markdown, PNG, JPEG, GIF, and WebP, at most 20 files and 10 MiB. A link to anything else stays a link. HTML pages come with [canvases](canvases.md).
+- **`plan propose <file>` takes a copy** of the plan and those files into the plugin's folder, which no command can write. The owner approves that copy, and it doesn't change afterwards. It is read through the sandbox, and [redacted](config.md).
+- **Proposing again replaces** a plan that isn't answered yet.
+- **The front matter only starts the tasks.** After the approval, Servo keeps their state, and nothing reads the file again.
+
+## The `plan` command
+
+This is its `--help`:
+
+```text
+usage: plan start WHY
+       plan propose FILE
+       plan done|open N...
+       plan drop|wait N WHY
+       plan add TASK
+       plan show
+       plan cancel WHY
+
+Plans work with the user before you change anything, and keeps the tasks of an approved plan.
+
+start    Turns plan mode on. Until the user answers your plan you can read, run commands, and
+         write to $SESSION/scratch and to folders that git ignores, and can't change the project.
+         Run it alone, not with other commands.
+propose  Shows the user a plan. FILE is Markdown in $SESSION/scratch with a title and a list of
+         tasks in its front matter:
+
+             ---
+             title: Keep sessions in SQLite
+             tasks:
+               - Add the schema and a migration
+               - Read from SQLite
+             ---
+
+         Say what you found, what you would do and why, and what you left out. Make each task
+         something you can check. Pictures and Markdown files that it links to are shown too.
+         It doesn't wait. End your turn: the answer comes as a message.
+done     Marks tasks as done, by number. Put it behind the command that proves it:
+         cargo test && plan done 2
+drop     Gives a task up. WHY is shown to the user.
+wait     Says that a task can't go on. WHY says what it waits for.
+open     Takes back done, drop, or wait.
+add      Adds a task that the plan missed.
+show     Prints the plan's tasks and where its text is.
+cancel   Turns plan mode off again, when you started it and have not proposed a plan.
+
+Only the user can approve a plan.
+
+Exit codes: 0 on success, 2 for bad usage, 1 when it is refused and for anything else.
+```
+
+- **It touches only the session**, so it needs no permission.
+- **The approval arrives as a message**, in a turn that Servo starts, or before the next request of one that runs. So it works after a quit and a resume, and from any surface. It is an event of its own and never a message that the owner typed, as [the answer to a waiting question](questions.md#asking-and-working-on).
+
+## Tasks
+
+| State | Mark | Meaning |
+|---|---|---|
+| Open | `○` | Not done. The first open one is what comes next |
+| Done | `✓` | |
+| Waiting | `…` | Can't go on, with what it waits for |
+| Dropped | `–` | Given up, with the reason |
+
+There is no "in progress". Models mark the start of a task less reliably than its end, and a mark that isn't kept says something false.
+
+When no task is open or waiting, the plan is finished, and a line in the conversation says so.
+
+### Reminders
+
+A list goes stale because nothing brings the model back to it. Servo does, with [notes of its own](../adr/0146-the-model-or-the-user-acts.md):
+
+| When | What the model reads |
+|---|---|
+| With each message of the owner | How many are done, and the next one, on one line |
+| After a [compaction](sessions.md) | The whole list, and where the plan's text is |
+| After 15 requests in a turn without a mark | What is next, and to mark what is done. Again after 30 and 60, and from the start after a mark |
+| When a turn ends with open tasks | Which ones are open, once: do them, or mark them as done, dropped, or waiting |
+
+- **The last one doesn't block.** After it, the turn ends whatever the model does. Going on until something is true is what [goals](goals.md) are for.
+- **It comes once for each message of the owner**, and not when the turn ran no command, was interrupted or failed, when a goal is open, or when something else [will start a turn](goals.md#when-a-turn-ends), such as an agent or a question. So a question in between costs nothing extra.
+- **Servo marks nothing by itself.**
+- **15 is a guess.** The [evals](quality.md) should show how often lists go stale with it.
+
+## What the owner sees
+
+The screens are in the mock. In the terminal:
+
+- **Over the prompt field**, before the goal: `Plan: Planning`, `Plan: Needs you`, then `Plan: 2 of 4`.
+- **When plan mode starts**, a line with the model's reason and what is held, or `not enforced`.
+- **When a plan is proposed**, its text in the conversation as Markdown, with its pictures and files, and a box below it with the tasks and the three answers. `Esc` closes the box and the plan waits, with a line above the field. The box doesn't open over a draft, and [a click only marks an answer](surfaces.md#mouse).
+- **For each task that ends**, one line. Reminders are not shown.
+- **`/plan`** opens a page with the tasks, their reasons, and the text of the plan.
+- **A message while a plan waits** goes to the model as always. It approves nothing, and the model is told that the plan still waits.
+
+It sends the [notification](visibility.md) `Needs you: a plan to approve`, and the session needs the owner in `/sessions`.
+
+| Other surface | What it does |
+|---|---|
+| Mac app | The plan in the conversation with a card for the answer, and the tasks folded above the message field |
+| [Editors](editors.md) | The tasks as the plan of the Agent Client Protocol, and the answer as a form |
+| `servo rpc` | The plan, its state, its tasks, and a call for the answer |
+
+## Contracts
+
+- **`SessionOps::hold_project`** and its release, for a plugin that keeps commands from changing the project. Core builds the held executor beside the ordinary one and chooses between them at each spawn, as the wrapper for [offline](executors.md#macos-containment) runs does. The model's commands, jobs, and lines that a plugin runs for it take the held one, and so do the permission gates in what they offer. The owner's `!` lines take the ordinary one.
+- **`ExecutorContext::read_only_except`** has the ignored folders. In the `macos` profile the rule that closes the project leaves them out, instead of a later rule that allows them, so every other deny still counts. A deny on each folder itself keeps it in place. Under `linux` each is a writable mount on the read-only project, looked at again
+  at every spawn, and searched for the file names that no command can write, which a read-only session has no need of today.
+- **Events, in a new schema version**: `project.held` with the plugin, whether it is enforced, and the folders that were opened, `project.released`, and `plan.answered` with the answer and the note, which is a message for the model. The last of the first two decides after a resume. When the plugin that holds the project isn't loaded any more, core releases it and warns.
+- **`SESSION_SCRATCH_DIR`** beside `SESSION_TMP_DIR` in the SDK.
+- **The plan and its tasks** are in `plan.json` in the plugin's folder of the session, with the copies of proposed plans beside it.
+- **`Invocation::read_only`** is then also true in plan mode. A command that caches it at the start of a session has to read it for each call.
+- **What becomes false elsewhere when this is built**: that `session.read_only` alone decides whether a session is read-only, in the [protocol](protocols.md), [subagents](subagents.md), and [executors](executors.md); that only `tmp/` in the session's folder can be written, in [executors](executors.md) and [config](config.md); and the list of what is [trimmed](storage.md).
+
+## Security
+
+- **It protects from haste, not from malice.** A model that means harm can wait until its plan is approved.
+- **What the owner approves is what they saw**: the copy, not a file that can change while they read.
+- **The [reviewer](auto-permissions.md)** gets the plan marked as the model's words, and that the owner approved it. It lifts no flag and no refusal.
+- **A plan can hold text from outside**, copied by the model. It is drawn as a reply is, and can't draw a box of Servo's outside its own frame.
+- **No command can answer a plan.** `/plan` and the answer have no form on the command line, and the socket that commands reach doesn't take them. `SERVO_BASH` alone wouldn't do, because a command can unset it.
+- **A grant from before** for another worktree of the repository still holds there.
+
+## Left out
+
+- **Changing the permission mode with the approval.** `Ctrl+P` does that.
+- **Tasks without a plan**, and subtasks.
+- **Editing the plan or its tasks by hand.** The owner sends it back, or says it in a message.
+- **Comments on single lines of a plan.** Worth another look in the Mac app.
+- **HTML pages in a plan**, until there are [canvases](canvases.md).
+- **Starting the work in a fresh session.** [`/handoff`](handoff.md) does that.
+- **A list of the work of several agents.** A task has no one assigned.
+
+## For the owner to decide
+
+Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't.
+
+Proposed here, and open:
+
+1. **A new crate**, `servo-agent-plugin-plan`, which needs their approval. The other way is core, where it can't be removed.
+2. **Outside git the whole folder is held** where the sandbox runs, and not only by instruction as they first asked.
+3. **An ignored folder is writable and a single ignored file isn't.**
+4. Send back in place of reject, the frozen copy, one reminder that doesn't block, Markdown and images first, and no tasks without a plan.
+5. **The model can take back its own plan** before it has proposed one.
+6. **The texts** for the model, which are in the mock.
+
+## Testing
+
+| Area | Cases |
+|---|---|
+| What is held | Each row of the table under `macos` and `linux`; a tracked file in an ignored folder; a folder whose files are ignored one by one; one that ignores itself; `target/` replaced by a file and by a link; a session in a subfolder; a home folder that ignores everything; an ignored folder with a repository or a worktree in it; one behind a link; `.env`; `.servo.json` in `target/`; a folder that doesn't exist; a hard link and a rename out of the project; a submodule; a linked worktree; a folder without git; a grant and an unsandboxed rerun; `git commit`, `stash`, and `fetch`; git that hangs |
+| Not enforced | `none`, and `linux` without bubblewrap: the words for the owner and the model |
+| Who starts | Each value of the setting; an agent, `servo run` with and without `--detach`, an automation in a session of its own and in one that is in plan mode; an open goal; `ask` with a no |
+| Switching | In the middle of a turn; a job and an agent that run already, and `agent send` to that agent; an agent started in plan mode, after the approval; the owner's `!` line; `/reload`, a crash, a resume, and a fork in plan mode; the plugin turned off in between; the system prompt and the command list are the same bytes before and after |
+| Proposing | No title, no tasks, 51 tasks, a long one; a link out of the scratch folder, through a symbolic link, and to a file that is too large; the file changed after it was proposed; proposed twice; a secret in it |
+| Answers | Each one while a turn runs, idle, and after a resume; two surfaces at once; "yes, go" typed as a message changes nothing; `plan cancel` before and after proposing, and after `/plan`; a held `Enter`; a draft in the field |
+| Tasks | Each mark, an unknown number, several numbers; all done; a compaction; each reminder and each reason for none; a second plan |
+| Scratch | Kept after the end and a resume; trimmed; a fork below and above the limit; an agent reads its parent's; mode `0700` |
+| The whole way | The real binary: `/plan`, a write that is refused, a build that runs, a plan sent back, approved, and carried out with every task marked |

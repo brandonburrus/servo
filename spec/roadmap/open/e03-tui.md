@@ -17,7 +17,13 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S1105** — Show what each choice looks like with `--preview`, beside the choices or below them.
   - [ ] **S1106** — Ask with `--later` and go on working. The question waits above the prompt field, also after a resume, its answer comes as a message in a new event, and `--take-back <id>` withdraws it (after `S1103`).
   - [ ] **S1107** — Do the same in the Mac app, in editors, and over `servo rpc` (after `S1103`, `S1104`, `S1105`, `S1106`).
-- [ ] **F116 — Plan mode (deferred)**
-  - [ ] **S82** — Evaluate a no-write planning flow after defining its execution-policy boundary.
+- [ ] **F116 — Plans with tasks (proposed)** (P2) ([ADR-0175](../../adr/0175-plan-mode-holds-what-git-would-show.md), [spec](../../tech/plans.md)). The owner approves the design, the screens, the texts for the model, and the new crate before any of it is built.
+  - [ ] **S1111** — Give each session `$SESSION/scratch`, which commands can write, a resume finds again, a fork copies, and storage trims last.
+  - [ ] **S82** — Hold a running session to what git would show and release it again, under `macos` and `linux`, with the folders that git ignores as a whole left writable, and say so where the sandbox can't.
+  - [ ] **S1112** — Start with `/plan` or `plan start`, propose a Markdown file with `plan propose <file>`, and approve it, send it back, or cancel it, also after a resume (after `S82`, `S1111`).
+  - [ ] **S1113** — Keep the tasks of an approved plan, mark them with `plan done`, `drop`, `wait`, `open`, and `add`, and show them over the prompt field and on the `/plan` page (after `S1112`).
+  - [ ] **S1114** — Remind the model of open tasks with the owner's message, after a compaction, after 15 requests without a mark, and once when a turn ends (after `S1113`).
+  - [ ] **S1115** — Let `plan.model_starts` be `allow`, `ask`, or `never`, and keep the model from starting a plan in agents, automations, plain `servo run`, and under a goal (after `S1112`).
+  - [ ] **S1116** — Do the same in the Mac app, in editors, and over `servo rpc` (after `S1112`, `S1113`).
 - [ ] **F115 — Diff review (proposed)** (M16) (P3) (after `F125`)
   - [ ] **S296** — Provide a basic file-by-file diff review with accept and reject decisions, not an inline editor.
