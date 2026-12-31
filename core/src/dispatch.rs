@@ -1849,19 +1849,7 @@ impl QuestionHost for ModelQuestionHost {
             release,
         )?;
         let asked = request.question.clone();
-        let requested = attempt.request(CommittedPayload::QuestionRequested {
-            question_id: question_id.clone(),
-            call_id,
-            question: request.question,
-            title: request.title,
-            choices: request.choices,
-            multiple: request.multiple,
-            allow_blank: request.allow_blank,
-            own_words: request.own_words,
-            look: request.look,
-            page: request.page,
-            agent,
-        });
+        let requested = attempt.request(request.requested(question_id.clone(), call_id, agent));
         if !requested {
             return Err(Error::Invalid(
                 "the session log cannot record a question".to_owned(),

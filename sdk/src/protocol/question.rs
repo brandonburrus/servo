@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::{CallId, id_type};
+use crate::protocol::{AskingAgent, CallId, CommittedPayload, id_type};
 use crate::{Error, Result};
 
 id_type! {
@@ -423,6 +423,40 @@ impl QuestionRequest {
             .chain(lines.iter_mut().flat_map(QuestionLine::texts_mut))
             .chain(workflow)
             .chain(page.iter_mut().flat_map(|page| page.texts_mut()))
+    }
+
+    /// The record of this question once `call_id` asks it as `question_id`, for `agent` when
+    /// it comes from one below the session.
+    #[must_use]
+    pub fn requested(
+        self,
+        question_id: QuestionId,
+        call_id: CallId,
+        agent: Option<AskingAgent>,
+    ) -> CommittedPayload {
+        let Self {
+            question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            own_words,
+            look,
+            page,
+        } = self;
+        CommittedPayload::QuestionRequested {
+            question_id,
+            call_id,
+            question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            own_words,
+            look,
+            page,
+            agent,
+        }
     }
 
     /// Say on a line of its own what is not as usual.

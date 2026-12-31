@@ -54,11 +54,9 @@ gotcha there unless it spans files.
 - **A file is completed by the session too** (`files.rs`). `Attended::follow_files`
   has one question out at most and polls it once before the frame, so a session in
   this process answers in the frame of the key. Never wait for it anywhere else.
-- **The session decides whether an agent takes a line**, and not the surface: what the field says
-  beside the arrow (`mention::goes`) is a guess from the names and the agents known here. A line that
-  starts with a name is asked about first (`frontend/directing.rs`), holds the lines after it as
-  `Kind::Direct`, and is drawn from `agent.directed`. The names come with the list, or are asked for by
-  themselves for a line from the history (`App::wants_names`).
+- **An agent that a line names is told by the session's model**, and the line stays the model's. The
+  names come with the list of files, or are asked for by themselves for a line from the history
+  (`App::wants_names`).
 - **A line that names a skill is on screen before it is read** (`App::echoed`). Its
   files are put under it when the `user.message` comes, and a `skill_not_loaded`
   warning means it failed: `conversation.rs` finds the line for both.
@@ -198,7 +196,6 @@ sent messages. It only gives ranges of the text as typed and never changes a cha
   `calls.rs`: the calls that are out, and what each came to.
   `frontend/command.rs`: a slash command at work beside the loop.
   `frontend/placing.rs`: where a session belongs, and putting another one up.
-  `frontend/directing.rs`: asking whether an agent takes a line.
   `frontend/queue.rs`: asking the session to give up, send, or drop what waits.
   `frontend/refused.rs`: the lines that no turn read, on their way back to the prompt.
   `surface.rs`: `Shared`, the terminal and the `FrontendServices` commands see.
