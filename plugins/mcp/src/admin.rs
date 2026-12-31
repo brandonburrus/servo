@@ -215,12 +215,13 @@ pub(crate) fn in_use(resolved: &Resolved, name: &str) -> Result<(), McpError> {
 /// The refusal for a server name nothing defines, with the names that are defined.
 pub(crate) fn unknown_server(resolved: &Resolved, name: &str) -> McpError {
     let known: Vec<&str> = resolved.servers.keys().map(String::as_str).collect();
-    let hint = if known.is_empty() {
-        "no mcp servers are configured; add one with servo mcp add".to_owned()
-    } else {
-        format!("the configured servers are {}", known.join(", "))
-    };
-    McpError::usage(format!("there is no mcp server called {name}"), hint)
+    let problem = format!("there is no mcp server called {name}");
+    if known.is_empty() {
+        let hint = |command| format!("no mcp servers are configured; add one with {command}");
+        return McpError::usage(problem, hint("servo mcp add")).in_session(hint("/mcp add"));
+    }
+    let known = format!("the configured servers are {}", known.join(", "));
+    McpError::usage(problem, known)
 }
 
 /// The config edit that adds `def` to a file of `scope`.
@@ -253,14 +254,12 @@ pub fn add_edit(
         } else {
             file.display().to_string()
         };
+        let remove = format!("mcp rm {} --scope {}", def.name, scope.as_str());
         return Err(McpError::usage(
             format!("the mcp server {} is already defined in {place}", def.name),
-            format!(
-                "remove it first with servo mcp rm {} --scope {}",
-                def.name,
-                scope.as_str()
-            ),
-        ));
+            format!("remove it first with servo {remove}"),
+        )
+        .in_session(format!("remove it first with /{remove}")));
     }
     config::check_for(def, scope)?;
     let mut entry = def.to_json();
@@ -327,13 +326,17 @@ fn defined_in(
         ),
         None => "run servo mcp ls to see the configured servers".to_owned(),
     };
-    Err(McpError::usage(
+    let error = McpError::usage(
         format!(
             "the mcp server {name} is not defined in the {} config",
             scope.as_str()
         ),
         hint,
-    ))
+    );
+    Err(match defined.is_empty() {
+        true => error.in_session("run /mcp ls to see the configured servers"),
+        false => error,
+    })
 }
 
 /// What turning a server off or on does.

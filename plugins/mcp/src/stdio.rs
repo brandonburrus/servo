@@ -13,7 +13,7 @@ use servo_agent_sdk::{BASE_ENV, Confinement, SpawnSpec, Stdin};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
-use crate::client::{self, Client, ElicitationBridge, Stale, StartError};
+use crate::client::{self, Client, ElicitationBridge, Failed, Stale, StartError};
 use crate::confined::ConfinedProcess;
 
 /// How many of a server's last stderr lines are kept to explain a failure.
@@ -98,19 +98,25 @@ pub(crate) async fn start(
             .with_env(env.to_vec())
             .with_stdin(Stdin::Piped)
             .with_errors_apart(true);
-        let mut child = confinement
-            .spawn(spec)
-            .await
-            .map_err(|error| StartError::Permanent(error.to_string().replace(program, shown)))?;
+        let mut child = confinement.spawn(spec).await.map_err(|error| {
+            let said = error.to_string().replace(program, shown);
+            StartError::Permanent(no_folder(cwd).unwrap_or(said))
+        })?;
         let stderr = child.errors();
         let transport = ConfinedProcess::new(child)
-            .map_err(|error| StartError::Permanent(spawn_problem(shown, &error)))?;
+            .map_err(|error| StartError::Permanent(spawn_problem(shown, cwd, &error)))?;
         record(pid_dir, server, transport.id()).await;
         let served = serve(transport, stderr, server, project_root, stale, elicitation).await;
         return served.map_err(|error| match error {
             // A sandbox names the program that it could not start.
-            StartError::Permanent(detail) if confinement.is_sandboxed() => {
-                said_where(&detail.replace(program, shown), server)
+            StartError::Program(program_failed) if confinement.is_sandboxed() => {
+                let hide = |text: String| text.replace(program, shown);
+                StartError::Program(Failed {
+                    detail: hide(program_failed.detail),
+                    ended: program_failed.ended,
+                    wrote: program_failed.wrote.map(hide),
+                    advice: Some(sandbox_advice(server)),
+                })
             }
             other => other,
         });
@@ -129,7 +135,7 @@ pub(crate) async fn start(
     let (transport, stderr) = TokioChildProcess::builder(command)
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| StartError::Permanent(spawn_problem(shown, &error)))?;
+        .map_err(|error| StartError::Permanent(spawn_problem(shown, cwd, &error)))?;
     record(pid_dir, server, transport.id()).await;
     serve(transport, stderr, server, project_root, stale, elicitation).await
 }
@@ -150,12 +156,12 @@ async fn record(dir: Option<&Path>, server: &str, pid: Option<u32>) {
     }
 }
 
-/// `detail` with what to do when it is the sandbox that keeps the server from starting.
-fn said_where(detail: &str, server: &str) -> StartError {
-    StartError::Permanent(format!(
-        "{detail}\nIt runs in the sandbox, because a project defines it. To let it run \
-         outside, name {server} for this project in mcp.outside_sandbox of your user config."
-    ))
+/// What to do when it is the sandbox that keeps a server from starting.
+fn sandbox_advice(server: &str) -> String {
+    format!(
+        "It runs in the sandbox, because a project defines it. To let it run outside, name \
+         {server} for this project in mcp.outside_sandbox of your user config."
+    )
 }
 
 /// Run the handshake with a program that has started.
@@ -176,7 +182,8 @@ where
         stderr.map(|stderr| tokio::spawn(drain(server.to_owned(), stderr, Arc::clone(&tail))));
     match client::serve(transport, server, stale, project_root, elicitation).await {
         Ok(client) => Ok((client, tail)),
-        Err(StartError::Failed(detail) | StartError::Permanent(detail)) => {
+        Err(error) => {
+            let (detail, ended) = error.detail()?;
             // The program's own message is the best explanation, and it is
             // usually still in flight when the handshake notices the exit. Stderr
             // ends when the program does, so wait for that, but not for long: a
@@ -184,27 +191,31 @@ where
             if let Some(draining) = draining {
                 let _ = tokio::time::timeout(Duration::from_millis(500), draining).await;
             }
-            Err(StartError::Permanent(with_tail(detail, &tail)))
+            Err(StartError::Program(Failed {
+                detail,
+                ended,
+                wrote: Some(tail.text()).filter(|text| !text.is_empty()),
+                advice: None,
+            }))
         }
-        Err(other) => Err(other),
     }
 }
 
-fn spawn_problem(program: &str, error: &std::io::Error) -> String {
+/// That there is nothing at `cwd` to start a program in, which the system reports as it does
+/// a program that is missing.
+fn no_folder(cwd: &Path) -> Option<String> {
+    let place = crate::screen::place(cwd);
+    (!cwd.is_dir()).then(|| format!("there is no folder {place} to start it in"))
+}
+
+fn spawn_problem(program: &str, cwd: &Path, error: &std::io::Error) -> String {
+    if let Some(problem) = no_folder(cwd) {
+        return problem;
+    }
     match error.kind() {
         std::io::ErrorKind::NotFound => format!("{program} was not found on PATH"),
         std::io::ErrorKind::PermissionDenied => format!("{program} is not executable"),
         _ => format!("{program} could not be started: {error}"),
-    }
-}
-
-/// A failure with the server's last words appended, when it said any.
-fn with_tail(detail: String, tail: &StderrTail) -> String {
-    let text = tail.text();
-    if text.is_empty() {
-        detail
-    } else {
-        format!("{detail}; it wrote:\n{text}")
     }
 }
 

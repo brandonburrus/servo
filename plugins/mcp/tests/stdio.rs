@@ -615,8 +615,9 @@ async fn a_server_that_fails_to_start_exits_1_with_what_it_wrote_to_stderr_and_i
         ran.stderr
     );
     assert!(
-        ran.stderr
-            .contains("it wrote:\nfixture: refusing to start because FIXTURE_FAIL_START is set"),
+        ran.stderr.contains(
+            "The server wrote:\nfixture: refusing to start because FIXTURE_FAIL_START is set"
+        ),
         "the program's own words are missing from:\n{}",
         ran.stderr
     );

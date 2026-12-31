@@ -12,7 +12,7 @@ use servo_agent_sdk::{
 };
 
 use crate::config::{Entry, ServerDef, Transport};
-use crate::error::{Kind, McpError};
+use crate::error::McpError;
 use crate::escape::{escape, escape_line};
 use crate::offers::{Offers, PromptInfo, ResourceInfo};
 use crate::prompts;
@@ -728,25 +728,20 @@ pub(crate) fn place(file: &Path) -> String {
 
 /// All that is known of why a server did not start, with what it wrote.
 fn failure(server: &str, error: &McpError) -> Vec<PagePart> {
-    let (problem, wrote) = match error.problem().split_once("it wrote:\n") {
-        Some((problem, wrote)) => (problem.trim_end_matches([';', ' ']), Some(wrote)),
-        None => (error.problem(), None),
-    };
     let mut parts = vec![field("State", "Did not start", Role::Alert)];
     // The page says already which server it is and that it did not start.
     let known = format!("mcp server {server} could not be reached: ");
-    let why = problem.strip_prefix(&known).unwrap_or(problem);
-    // Which of its pipes broke first is chance, and says nothing to a person.
-    let ended = ["connection closed", "Broken pipe"];
-    let why = match ended.iter().any(|said| why.contains(said)) {
-        true if wrote.is_some() => "it ended before it answered",
-        _ => why,
+    let why = error.reason();
+    let why = match error.ended_at_once() {
+        // Which of its pipes broke first is chance, and says nothing to a person.
+        true => "it ended before it answered",
+        false => why.strip_prefix(&known).unwrap_or(why),
     };
     let mut letters = why.chars();
     let first = letters.next().map(|first| first.to_uppercase().to_string());
     let why = first.unwrap_or_default() + letters.as_str();
     parts.push(PagePart::text(why));
-    if let Some(wrote) = wrote {
+    if let Some(wrote) = error.wrote() {
         parts.extend([
             PagePart::note("It wrote:"),
             PagePart::Output {
@@ -754,9 +749,12 @@ fn failure(server: &str, error: &McpError) -> Vec<PagePart> {
             },
         ]);
     }
-    // The others only say to look at what is here already.
-    if matches!(error.kind(), Kind::MissingSecret | Kind::Config) {
-        parts.push(PagePart::note(error.hint()));
+    if let Some(advice) = error.advice() {
+        parts.push(PagePart::note(advice));
+    }
+    // One that names a command only says to look at what is here already.
+    if !error.hints_at_command() {
+        parts.push(PagePart::note(error.session_hint()));
     }
     parts
 }

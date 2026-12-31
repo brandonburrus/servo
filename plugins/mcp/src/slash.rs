@@ -109,6 +109,7 @@ impl McpSlash {
             )
             .into());
         };
+        admin::in_use(&self.setup.resolved, name)?;
         let server = self
             .setup
             .connections
@@ -179,7 +180,7 @@ impl McpSlash {
     /// Have the session run by what was just written, and say when `what` holds. The change is
     /// in the file whatever comes of it.
     async fn apply(&self, session: &dyn SessionHandle, what: &str) -> String {
-        match changes::apply(&self.setup, &self.hub, session).await {
+        match changes::apply(&self.hub, session).await {
             Ok(Some(_)) => format!("{what} from the next message"),
             Ok(None) => format!("{what} once this turn ends"),
             Err(error) => format!(

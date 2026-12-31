@@ -23,6 +23,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::config::OWNED_HEADERS;
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt, TryStreamExt};
 use http::header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
@@ -200,10 +201,10 @@ fn client_error(error: reqwest::Error) -> Failure {
     StreamableHttpError::Client(error.into())
 }
 
-/// Headers the transport sets itself. `MCP-Protocol-Version` is not listed: rmcp's worker
-/// sets it after the handshake and a configured one is harmless.
+/// The headers that rmcp hands over apart from those the transport sets itself. Of these
+/// `MCP-Protocol-Version` is left: rmcp's worker hands that over after the handshake.
 fn refuse_owned_header(name: &HeaderName) -> Result<(), Failure> {
-    if matches!(name.as_str(), "accept" | "mcp-session-id" | "last-event-id") {
+    if name != "mcp-protocol-version" && OWNED_HEADERS.contains(&name.as_str()) {
         return Err(StreamableHttpError::ReservedHeaderConflict(
             name.to_string(),
         ));

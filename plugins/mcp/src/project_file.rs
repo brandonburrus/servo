@@ -584,16 +584,16 @@ pub(crate) fn definition<'a>(resolved: &'a Resolved, name: &str) -> Option<&'a P
 
 /// The refusal to change what only a file has that Servo does not write.
 pub(crate) fn refusal(name: &str, scope: ConfigScope, file: &Path) -> McpError {
+    let add = format!("mcp add {name} --scope {}", scope.as_str());
+    let hint = |add: String| format!("edit that file, or use another definition here: {add}");
     McpError::usage(
         format!(
             "the mcp server {name} is defined in {}, which Servo does not change",
             file.display()
         ),
-        format!(
-            "edit that file, or use another definition here: servo mcp add {name} --scope {}",
-            scope.as_str()
-        ),
+        hint(format!("servo {add}")),
     )
+    .in_session(hint(format!("/{add}")))
 }
 
 #[cfg(test)]

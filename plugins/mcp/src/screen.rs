@@ -29,6 +29,9 @@ mod listing;
 /// How often to look whether the turn that a change waits for has ended.
 const LOOK: Duration = Duration::from_millis(200);
 
+/// How often to look whether a server that was up has gone.
+const LOOK_UP: Duration = Duration::from_secs(1);
+
 /// The most of a resource that the page shows, in bytes.
 const MOST: usize = 256 * 1024;
 
@@ -63,6 +66,8 @@ pub(crate) struct Screen<'a> {
     logins: BTreeSet<String>,
     /// How a server failed that is being tried again.
     retried: BTreeMap<String, McpError>,
+    /// The servers that went while the page was up, and were started again once for it.
+    gone: BTreeSet<String>,
     /// The servers that were changed while a turn runs, which has to end first.
     changed: BTreeSet<String>,
     tasks: JoinSet<Done>,
@@ -85,6 +90,7 @@ impl<'a> Screen<'a> {
             viewed: None,
             logins: BTreeSet::new(),
             retried: BTreeMap::new(),
+            gone: BTreeSet::new(),
             changed: BTreeSet::new(),
             tasks: JoinSet::new(),
         }
@@ -123,17 +129,34 @@ impl<'a> Screen<'a> {
         let said = tokio::select! {
             Some(done) = self.tasks.join_next() => done.ok().and_then(|done| self.done(done)),
             () = turn_ended(&self.setup, &self.hub, !self.changed.is_empty()) => {
-                if let Some(latest) = self.hub.latest() {
-                    changes::retire(&self.setup, &latest);
-                    self.adopt(latest);
+                if let Some(used) = self.hub.used() {
+                    self.adopt(used);
                 }
                 None
             }
-            else => std::future::pending().await,
+            name = one_gone(&self.setup, &self.servers) => {
+                self.went(&name);
+                None
+            }
         };
         self.show(page, None);
         if let Some(said) = said {
             page.say(&said);
+        }
+    }
+
+    /// The server called `name` was up and is not any more. It is started again once, so that
+    /// the page says how it stands, and not again when it goes once more.
+    fn went(&mut self, name: &str) {
+        let Some(server) = self.setup.connections.get(name) else {
+            return;
+        };
+        if self.gone.insert(name.to_owned()) {
+            self.set(name, State::Starting);
+            self.check(&server);
+        } else {
+            let error = McpError::connect(name, "it stopped soon after it started");
+            self.set(name, State::Failed(error));
         }
     }
 
@@ -263,6 +286,7 @@ impl<'a> Screen<'a> {
         let Some(server) = self.setup.connections.get(name) else {
             return;
         };
+        self.gone.remove(name);
         self.set(name, State::Starting);
         self.tasks.spawn(async move {
             server.shutdown().await;
@@ -355,7 +379,7 @@ impl<'a> Screen<'a> {
     /// `said`. The person is put on that server when `go` says so.
     async fn apply(&mut self, page: &dyn OpenPage, name: &str, said: &str, go: bool) {
         let on = go.then_some(name);
-        let applied = changes::apply(&self.setup, &self.hub, self.session.as_ref()).await;
+        let applied = changes::apply(&self.hub, self.session.as_ref()).await;
         let said = match applied {
             Ok(Some(latest)) => {
                 self.adopt(latest);
@@ -522,11 +546,27 @@ async fn turn_ended(setup: &Arc<Setup>, hub: &Hub, waits: bool) {
     }
     loop {
         tokio::time::sleep(LOOK).await;
-        if hub
-            .latest()
-            .is_some_and(|latest| !Arc::ptr_eq(&latest, setup))
-        {
+        if hub.used().is_some_and(|used| !Arc::ptr_eq(&used, setup)) {
             return;
+        }
+    }
+}
+
+/// Resolves with the first server that the page has as ready and that is not up any more.
+async fn one_gone(setup: &Setup, servers: &BTreeMap<String, Shown>) -> String {
+    loop {
+        tokio::time::sleep(LOOK_UP).await;
+        let ready = servers
+            .iter()
+            .filter(|(_, shown)| matches!(shown.state, State::Ready(_)));
+        for (name, _) in ready {
+            if setup
+                .connections
+                .get(name)
+                .is_some_and(|server| server.is_down())
+            {
+                return name.clone();
+            }
         }
     }
 }

@@ -14,7 +14,7 @@ use servo_agent_sdk::packages::PackageWarning;
 use servo_agent_sdk::protocol::connection::GivenServer;
 use servo_agent_sdk::{
     CACHE_DIR, CommandSpec, ConfigScope, GivenServers, HostContext, LOCKS_DIR, OutsideSandbox,
-    PluginConfig, SettingsLayer, Sha256Hex,
+    PluginConfig, SecretName, SecretOwner, SettingsLayer, Sha256Hex,
 };
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -33,7 +33,7 @@ const MAX_DESCRIPTION_WORDS: usize = 60;
 pub(crate) const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Headers the transports set themselves, so a config cannot set them.
-const OWNED_HEADERS: &[&str] = &[
+pub(crate) const OWNED_HEADERS: &[&str] = &[
     "accept",
     "content-type",
     "mcp-session-id",
@@ -391,13 +391,7 @@ pub fn is_valid_name(name: &str) -> bool {
 /// Whether `name` could be the name of a stored secret, as the store spells them.
 #[must_use]
 pub fn is_valid_secret_name(name: &str) -> bool {
-    (1..=200).contains(&name.len())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
-        && !name.starts_with('/')
-        && !name.ends_with('/')
-        && !name.contains("//")
+    SecretName::parse(name).is_some()
 }
 
 /// The `mcp` block as one file writes it.
@@ -1031,27 +1025,26 @@ fn secret_reference(
             ));
         }
     };
-    if !is_valid_secret_name(name) {
+    let Some(owner) = SecretName::parse(name).map(|name| name.owner()) else {
         return Err(at.error(
             key,
             format!("names the secret {name}, which is not a valid secret name"),
             "secret names are letters, digits, and . _ / -, up to 200 characters",
         ));
-    }
-    // The store takes a name with or without its own prefix.
-    let logical = name.strip_prefix("servo-agent/").unwrap_or(name);
-    if logical.starts_with("mcp/") {
-        return Err(at.error(
-            key,
-            format!("names the reserved secret {name}"),
-            "the mcp/ prefix is reserved for MCP logins; store the value under another name",
-        ));
-    }
-    if at.project
-        && let Some(own) = ["provider/", "github/"]
-            .iter()
-            .find(|own| logical.starts_with(**own))
-    {
+    };
+    let own = match owner {
+        SecretOwner::McpLogin => {
+            return Err(at.error(
+                key,
+                format!("names the reserved secret {name}"),
+                "the mcp/ prefix is reserved for MCP logins; store the value under another name",
+            ));
+        }
+        SecretOwner::GitHub => "github/",
+        SecretOwner::Provider => "provider/",
+        _ => return Ok(name.clone()),
+    };
+    if at.project {
         return Err(at.error(
             key,
             format!("names the secret {name}, which is the owner's for Servo itself"),

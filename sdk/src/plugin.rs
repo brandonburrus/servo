@@ -79,6 +79,23 @@ pub trait Plugin: Send + Sync + 'static {
     }
 }
 
+/// What a plugin does once a session goes by its registration: see [`Registry::on_used`].
+#[derive(Clone)]
+pub struct OnUsed(Arc<dyn Fn() + Send + Sync>);
+
+impl OnUsed {
+    /// Tell the plugin that a session goes by this registration now.
+    pub fn call(&self) {
+        (self.0)();
+    }
+}
+
+impl fmt::Debug for OnUsed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OnUsed").finish_non_exhaustive()
+    }
+}
+
 /// Permission for one project-scoped plugin entry, bound to its exact definition.
 ///
 /// Project trust admits the project's config files; a project-scoped contribution
@@ -169,6 +186,18 @@ pub struct HostContext {
     mcp_sources: Option<McpSourcesHandle>,
     workflow_sources: Option<WorkflowSourcesHandle>,
     extensions: Extensions,
+}
+
+/// What a plugin is registered for, which decides whether what it runs for the session goes on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Registering {
+    /// A new session, or a reload that somebody asked for: everything starts anew.
+    #[default]
+    Anew,
+    /// The session goes on by a config that changed. What the change does not touch is best
+    /// left running.
+    Changed,
 }
 
 /// What a plugin may know about the host build without reading process globals.
@@ -461,6 +490,12 @@ impl HostContext {
     #[must_use]
     pub fn extension<T: std::any::Any>(&self) -> Option<&T> {
         self.extensions.get::<T>()
+    }
+
+    /// What this registration is for.
+    #[must_use]
+    pub fn registering(&self) -> Registering {
+        self.extension().copied().unwrap_or_default()
     }
 
     /// The build's secret store, reachable once registration is over.
@@ -1284,6 +1319,16 @@ impl Registry {
         self.contributions.secret_env.push(name.into());
     }
 
+    /// Have `used` called once a session that ran by an earlier registration of this plugin
+    /// goes by this one.
+    ///
+    /// A reload registers its plugins before it is known to succeed, and one that fails
+    /// leaves the session as it was. So what stops or replaces something of the session waits
+    /// for this. A session's first registration is used without a call.
+    pub fn on_used(&mut self, used: impl Fn() + Send + Sync + 'static) {
+        self.contributions.on_used.push(OnUsed(Arc::new(used)));
+    }
+
     /// Report something a person should be told about this plugin's
     /// contributions without failing the build: a configured item it skipped, or
     /// two sources it had to choose between.
@@ -1349,6 +1394,7 @@ pub struct Contributions {
     spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
     secret_env: Vec<String>,
+    on_used: Vec<OnUsed>,
     warnings: Vec<PluginWarning>,
 }
 
@@ -1393,6 +1439,7 @@ impl Contributions {
             spending_sources,
             external_commands,
             secret_env,
+            on_used,
             warnings,
         } = registry.contributions;
         self.commands.extend(commands);
@@ -1432,6 +1479,7 @@ impl Contributions {
         self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
         self.secret_env.extend(secret_env);
+        self.on_used.extend(on_used);
         self.warnings.extend(warnings);
     }
 
@@ -1517,6 +1565,12 @@ impl Contributions {
     /// spelling is taken out here rather than routed.
     pub fn retain_slash_commands(&mut self, keep: impl FnMut(&RegisteredSlashCommand) -> bool) {
         self.slash_commands.retain(keep);
+    }
+
+    /// What to call once a session goes by these contributions in place of earlier ones.
+    #[must_use]
+    pub fn on_used(&self) -> &[OnUsed] {
+        &self.on_used
     }
 
     /// Every warning a plugin reported while registering, in registration order.

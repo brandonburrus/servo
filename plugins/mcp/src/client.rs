@@ -21,6 +21,8 @@ use servo_agent_sdk::{ElicitationOutcome, ElicitationRequest, SessionOps};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use crate::error::McpError;
+
 /// How long a server has to finish the handshake before the attempt fails.
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -274,9 +276,38 @@ pub(crate) enum StartError {
     AuthRequired,
     /// A failure worth trying again: the server may simply not be up yet.
     Failed(String),
+    /// The other side was gone before it had answered, which is worth trying again too.
+    Ended(String),
     /// A failure trying again will not change: a program that does not exist, a
     /// handshake that never finished.
     Permanent(String),
+    /// A program that was started and did not come up. Trying again will not change it.
+    Program(Failed),
+    /// A failure that says itself what to do about it.
+    Known(McpError),
+}
+
+/// How a program did not come up.
+#[derive(Debug)]
+pub(crate) struct Failed {
+    pub detail: String,
+    /// Whether it was gone before it had answered.
+    pub ended: bool,
+    /// The last that it wrote to its standard error.
+    pub wrote: Option<String>,
+    /// What to do about it, when there is more than looking at its entry.
+    pub advice: Option<String>,
+}
+
+impl StartError {
+    /// What failed, and whether the other side was gone. An error is one that says more.
+    pub(crate) fn detail(self) -> Result<(String, bool), Self> {
+        match self {
+            Self::Failed(detail) | Self::Permanent(detail) => Ok((detail, false)),
+            Self::Ended(detail) => Ok((detail, true)),
+            other => Err(other),
+        }
+    }
 }
 
 /// Run the handshake over `transport`.
@@ -311,6 +342,10 @@ where
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await {
         Ok(Ok(client)) => Ok(client),
         Ok(Err(error)) if error.is_authorization_required() => Err(StartError::AuthRequired),
+        Ok(Err(
+            error @ (ClientInitializeError::ConnectionClosed(_)
+            | ClientInitializeError::TransportError { .. }),
+        )) => Err(StartError::Ended(describe(&error))),
         Ok(Err(error)) => Err(StartError::Failed(describe(&error))),
         Err(_) => Err(StartError::Permanent(format!(
             "the handshake took longer than {} seconds",

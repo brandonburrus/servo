@@ -367,19 +367,11 @@ impl Command for McpCommand {
     fn spec(&self) -> CommandSpec {
         let def = &self.server.entry().def;
         let name = def.command_name();
+        let summary = def.summary();
         let help = format!(
-            "{summary}\n\n\
-             Usage:\n  \
-             {name}                            list the server's tools\n  \
-             {name} --all                      list every tool\n  \
-             {name} --grep <pattern>           list tools whose name or description matches\n  \
-             {name} --resources                list what can be read, with --grep and --all too\n  \
-             {name} --read <address>           read one resource\n  \
-             {name} <tool> --help              show a tool's description and input schema\n  \
-             {name} <tool> --json '<object>'   call a tool with a JSON object\n  \
-             {name} <tool> --json -            call a tool with a JSON object from stdin\n  \
-             {name} <tool> --<property> <value>  call a tool with scalar properties\n",
-            summary = def.summary(),
+            "{summary}\n\nUsage:\n  {name} {:27}  list the server's tools\n{}",
+            "",
+            render::usage(&name)
         );
         CommandSpec::new(name, def.summary(), help)
     }

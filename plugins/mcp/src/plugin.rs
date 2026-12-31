@@ -1,17 +1,16 @@
 //! The plugin: one command per effective server, and the hooks that start and stop them.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::NoticeKind;
 use servo_agent_sdk::{
     HelpTopic, KnownServer, KnownTool, Manifest, McpSources, NarrowRule, Plugin, PluginConfig,
-    Registry, Result, SecretsHandle, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
-    SessionStartAnswer, SessionStartHook, SessionStartInput, SlashCommandOptions, joined,
+    Registering, Registry, Result, SecretsHandle, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput, SlashCommandOptions,
+    joined,
 };
 
-use crate::changes;
 use crate::command::McpCommand;
 use crate::config::{self, Resolved};
 use crate::connection::{Connections, Starter, Transports};
@@ -48,8 +47,9 @@ struct Mcp {
 /// What a session has of this plugin, from one reload to the next.
 #[derive(Default)]
 pub(crate) struct Hub {
-    current: Mutex<Option<Arc<Setup>>>,
-    keep: AtomicBool,
+    /// What the session goes by. One that a reload registers takes its place once that
+    /// reload has succeeded.
+    used: Mutex<Option<Arc<Setup>>>,
 }
 
 /// What one registration made.
@@ -57,60 +57,59 @@ pub(crate) struct Setup {
     pub(crate) connections: Arc<Connections>,
     pub(crate) resolved: Resolved,
     pub(crate) secrets: SecretsHandle,
-    /// Which servers of the editor these are, counted from the first.
-    given: u64,
 }
 
 impl Hub {
-    /// Whether the next reload leaves the servers running whose entries did not change. A
-    /// reload that the person asks for starts them all again.
-    pub(crate) fn keep_running(&self, keep: bool) {
-        self.keep.store(keep, Ordering::SeqCst);
+    fn lock(&self) -> MutexGuard<'_, Option<Arc<Setup>>> {
+        self.used.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What was registered last. It is in use only once the reload that did so succeeded.
-    pub(crate) fn latest(&self) -> Option<Arc<Setup>> {
-        self.current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    /// What the session goes by now.
+    pub(crate) fn used(&self) -> Option<Arc<Setup>> {
+        self.lock().clone()
     }
 
+    /// The setup of one registration. The first is used at once, and a later one from
+    /// [`go_by`](Self::go_by) on. Until then nothing of the session is touched.
     pub(crate) fn set_up(
         &self,
         resolved: Resolved,
         secrets: SecretsHandle,
         starter: Arc<dyn Starter>,
+        registering: Registering,
     ) -> Arc<Setup> {
-        let keep = self.keep.swap(false, Ordering::SeqCst);
-        let version = resolved.given.version();
-        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
-        // Others from the editor are no reason to start the rest again.
-        let regiven = current
-            .as_ref()
-            .is_some_and(|before| before.given != version);
-        let keep = keep || regiven;
-        let connections = match &*current {
-            Some(before) => Connections::after(
-                &before.connections,
-                keep,
-                resolved.clone(),
-                &secrets,
-                starter,
-            ),
+        let mut used = self.lock();
+        let connections = match &*used {
+            Some(before) => {
+                let keep = registering == Registering::Changed;
+                let before = &before.connections;
+                Connections::after(before, keep, resolved.clone(), &secrets, starter)
+            }
             None => Connections::new(resolved.clone(), &secrets, starter),
         };
         let setup = Arc::new(Setup {
             connections: Arc::new(connections),
             resolved,
             secrets,
-            given: version,
         });
-        if regiven && let Some(before) = &*current {
-            changes::retire(before, &setup);
+        if used.is_none() {
+            *used = Some(Arc::clone(&setup));
         }
-        *current = Some(Arc::clone(&setup));
         setup
+    }
+
+    /// Have the session go by `setup`, and stop what it does not carry over from the one
+    /// before, without waiting for it.
+    pub(crate) fn go_by(&self, setup: &Arc<Setup>) {
+        let before = self.lock().replace(Arc::clone(setup));
+        let Some(before) = before.filter(|before| !Arc::ptr_eq(before, setup)) else {
+            return;
+        };
+        let (before, after) = (
+            Arc::clone(&before.connections),
+            Arc::clone(&setup.connections),
+        );
+        tokio::spawn(async move { before.retire(&after).await });
     }
 }
 
@@ -127,9 +126,11 @@ impl Plugin for Mcp {
         warn_project_file(registry, &resolved);
         let ignored = resolved.project_file.ignored.clone();
         let secrets = config.host().secrets();
-        let setup = self
-            .hub
-            .set_up(resolved, secrets, Arc::clone(&self.starter));
+        let starter = Arc::clone(&self.starter);
+        let registering = config.host().registering();
+        let setup = self.hub.set_up(resolved, secrets, starter, registering);
+        let (hub, next) = (Arc::clone(&self.hub), Arc::clone(&setup));
+        registry.on_used(move || hub.go_by(&next));
         let connections = Arc::clone(&setup.connections);
         for server in connections.servers() {
             if !server.entry().approved {

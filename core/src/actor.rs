@@ -3667,11 +3667,11 @@ async fn serve(
             Served::Continue
         }
         Call::Apply { reply: Some(reply) } => {
-            let _ = reply.send(session.reload().await.map(ConfigApplied::Now));
+            let _ = reply.send(session.apply_config().await.map(ConfigApplied::Now));
             Served::Continue
         }
         Call::Apply { reply: None } => {
-            if let Err(error) = session.reload().await {
+            if let Err(error) = session.apply_config().await {
                 session.config_not_applied(&error);
             }
             Served::Continue

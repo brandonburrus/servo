@@ -537,7 +537,7 @@ fn the_spec_names_the_command_after_the_server_and_documents_its_forms() {
         "Call tools on the fixture MCP server; run mcp-fixture to list them."
     );
     for form in [
-        "mcp-fixture                            list the server's tools",
+        "mcp-fixture                              list the server's tools",
         "mcp-fixture --all",
         "mcp-fixture --grep <pattern>",
         "mcp-fixture <tool> --help",

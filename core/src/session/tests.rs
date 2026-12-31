@@ -10801,7 +10801,11 @@ impl<F> super::SessionRefresher for ClosureRefresher<F>
 where
     F: Fn(&SessionSettings) -> super::Result<super::SessionRefresh> + Send + Sync,
 {
-    fn refresh(&self, settings: &SessionSettings) -> super::Result<super::SessionRefresh> {
+    fn refresh(
+        &self,
+        settings: &SessionSettings,
+        _: super::Registering,
+    ) -> super::Result<super::SessionRefresh> {
         (self.0)(settings)
     }
 }

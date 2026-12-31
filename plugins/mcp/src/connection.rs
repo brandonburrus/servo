@@ -287,20 +287,23 @@ impl Starter for Transports {
     }
 }
 
-fn failed(name: &str, error: StartError) -> StartFailure {
+pub(crate) fn failed(name: &str, error: StartError) -> StartFailure {
     match error {
         StartError::AuthRequired => StartFailure {
             error: McpError::needs_login(name),
             retry: false,
         },
-        StartError::Failed(detail) => StartFailure {
+        StartError::Failed(detail) | StartError::Ended(detail) => StartFailure {
             error: McpError::connect(name, detail),
             retry: true,
         },
-        StartError::Permanent(detail) => StartFailure {
-            error: McpError::connect(name, detail),
-            retry: false,
-        },
+        StartError::Permanent(detail) => permanent(McpError::connect(name, detail)),
+        StartError::Program(program) => {
+            let error = McpError::connect(name, program.detail);
+            let error = error.with_wrote(program.wrote, program.ended);
+            permanent(error.with_advice(program.advice))
+        }
+        StartError::Known(error) => permanent(error),
     }
 }
 
@@ -364,6 +367,8 @@ pub(crate) enum Status {
 #[derive(Default)]
 struct State {
     link: Link,
+    /// What the server runs in, or is being started in, when it is confined.
+    within: Option<Confinement>,
     next_generation: u64,
 }
 
@@ -666,6 +671,7 @@ impl Server {
             if let Some(settled) = state.settled() {
                 return settled;
             }
+            state.within = self.confinement();
             state.next_generation = state.next_generation.wrapping_add(1).max(1);
             state.next_generation
         };
@@ -723,6 +729,26 @@ impl Server {
         }
     }
 
+    /// What it is to run in now, for a program that may not do what the owner's may.
+    fn confinement(&self) -> Option<Confinement> {
+        let confined = !self.entry.outside
+            && self.entry.def.packaged.is_none()
+            && matches!(self.entry.def.transport, Transport::Stdio { .. });
+        self.place.now().filter(|_| confined)
+    }
+
+    /// Stop it when it runs in something else than it is to run in now. The next request
+    /// starts it again.
+    async fn leave_old_confinement(&self) {
+        let within = self.state.lock().await.within.clone();
+        let Some(within) = within else {
+            return;
+        };
+        if !self.confinement().is_some_and(|now| now.is_like(&within)) {
+            self.shutdown().await;
+        }
+    }
+
     fn cancelled(&self) -> McpError {
         McpError::connect(
             self.name(),
@@ -757,7 +783,7 @@ impl Server {
                     stale: Arc::clone(&stale),
                     elicitation: Arc::clone(&self.elicitation),
                     outside: self.entry.outside,
-                    confinement: self.place.now(),
+                    confinement: self.confinement(),
                 })
                 .await
             {
@@ -812,6 +838,15 @@ impl Server {
             Link::Up(live) => live.tools.clone(),
             Link::Down | Link::Failed(_) => None,
         }
+    }
+
+    /// Whether it is neither up nor being started.
+    pub(crate) fn is_down(&self) -> bool {
+        let down = self
+            .state
+            .try_lock()
+            .is_ok_and(|state| state.line().is_none());
+        down && self.connecting.try_lock().is_ok()
     }
 
     /// The server's tools as it lists them now, and the connection that listed them. A
@@ -1108,13 +1143,7 @@ impl Server {
     }
 
     fn request_error(&self, detail: String, said: Option<String>) -> McpError {
-        McpError::request(
-            self.name(),
-            match said {
-                Some(said) => format!("{detail}. The server wrote:\n{said}"),
-                None => detail,
-            },
-        )
+        McpError::request(self.name(), detail).with_wrote(said, false)
     }
 
     /// Connect if needed and report how the server stands.
@@ -1270,15 +1299,16 @@ impl Connections {
         }
     }
 
-    /// Stop the servers that `after` no longer has.
+    /// Stop the servers that `after`, which the session goes by now, does not have, and those
+    /// of a project that would run in something else if they started now.
     pub(crate) async fn retire(&self, after: &Self) {
-        let gone = self.servers.iter().filter(|(name, server)| {
-            after
-                .servers
-                .get(*name)
-                .is_none_or(|kept| !Arc::ptr_eq(kept, server))
+        let closing = self.servers.iter().map(|(name, server)| async {
+            match after.servers.get(name) {
+                Some(kept) if Arc::ptr_eq(kept, server) => server.leave_old_confinement().await,
+                _ => server.shutdown().await,
+            }
         });
-        let closing = futures::future::join_all(gone.map(|(_, server)| server.shutdown()));
+        let closing = futures::future::join_all(closing);
         let _ = tokio::time::timeout(SHUTDOWN_BUDGET, closing).await;
     }
 

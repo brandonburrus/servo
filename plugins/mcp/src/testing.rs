@@ -21,9 +21,9 @@ use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::client::{self, Client, ElicitationBridge, Stale, StartError};
+use crate::client::{self, Client, ElicitationBridge, Stale};
 use crate::config::{Entry, Resolved, ServerDef, Shadowed, Transport, ValueSource};
-use crate::connection::{StartContext, StartFailure, Starter, resolve};
+use crate::connection::{StartContext, StartFailure, Starter, failed, resolve};
 use crate::error::McpError;
 use crate::stdio::StderrTail;
 
@@ -208,18 +208,7 @@ impl Fake {
         });
         match client::serve(client_io, name, stale, None, elicitation).await {
             Ok(client) => Ok((client, None)),
-            Err(StartError::AuthRequired) => Err(StartFailure {
-                error: McpError::needs_login(name),
-                retry: false,
-            }),
-            Err(StartError::Failed(detail)) => Err(StartFailure {
-                error: McpError::connect(name, detail),
-                retry: true,
-            }),
-            Err(StartError::Permanent(detail)) => Err(StartFailure {
-                error: McpError::connect(name, detail),
-                retry: false,
-            }),
+            Err(error) => Err(failed(name, error)),
         }
     }
 }

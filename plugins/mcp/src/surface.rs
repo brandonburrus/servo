@@ -245,7 +245,8 @@ pub fn server_from_json(name: Option<&str>, text: &str) -> Result<ServerDef, Mcp
         return Err(McpError::usage(
             "the JSON does not name the server",
             "put a name before it, as in servo mcp add-json github '{ ... }'",
-        ));
+        )
+        .in_session("write it as the value of its name"));
     };
     // As `add --url` does, because much documentation gives a URL alone.
     if object.contains_key("url") && !object.contains_key("type") {
