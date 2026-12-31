@@ -380,7 +380,8 @@ fn both_work_at_once() {
     desk.run(&mock, &["go"]);
 
     let logs = desk.ended();
-    assert_eq!(logs.len(), 2, "{logs:?}");
+    let printed = tool_result(&mock.requests()[1]);
+    assert_eq!(logs.len(), 2, "{printed}\n{logs:?}");
     assert_eq!(desk.made(), ["one\n", "two\n"]);
 }
 
@@ -532,4 +533,102 @@ fn stopping_the_real_claude_code_ends_what_it_runs() {
 #[ignore = "runs the real Codex of whoever runs it, on their plan"]
 fn stopping_the_real_codex_ends_what_it_runs() {
     stopping_a_real_program_ends_what_it_runs(CODEX, "Codex");
+}
+
+// Temporary: finds out why the second start is refused on GitHub.
+#[test]
+fn both_work_at_once_0() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_1() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_2() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_3() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_4() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_5() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_6() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_7() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_8() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_9() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_10() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_11() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_12() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_13() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_14() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_15() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_16() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_17() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_18() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_19() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_20() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_21() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_22() {
+    both_work_at_once();
+}
+#[test]
+fn both_work_at_once_23() {
+    both_work_at_once();
 }
