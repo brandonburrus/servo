@@ -46,15 +46,14 @@ impl Desk {
         std::fs::File::create(models.join(MODEL.0))
             .and_then(|model| model.set_len(MODEL.1))
             .expect("a sparse model");
-        // It says where it was told to listen. The test listens there in its place.
+        // It listens where it was told to, and the test answers what comes there.
         script(
             &bin.join("nemo-speech"),
             &format!(
                 "echo $$ > {home}/program.pid\n\
-                 echo \"$5\" > {home}/port.part\n\
-                 mv {home}/port.part {home}/port\n\
-                 exec sleep 300",
-                home = home.display()
+                 exec '{relay}' relay \"$5\" {home}/port",
+                home = home.display(),
+                relay = harness::binary(harness::STAND_IN).display()
             ),
         );
         let path = home.join("bin");
@@ -106,23 +105,25 @@ fn script(path: &Path, body: &str) {
 }
 
 async fn be_the_program(home: PathBuf, speech: Speech) {
-    let port: u16 = loop {
-        if let Ok(port) = std::fs::read_to_string(home.join("port")) {
-            break port.trim().parse().expect("a port");
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
+    let of_socket = home.clone();
     let app = axum::Router::new().route(
         "/v1/audio/transcriptions/realtime",
         any(move |upgrade: WebSocketUpgrade| async move {
-            upgrade.on_upgrade(move |socket| transcribe(socket, home, speech))
+            upgrade.on_upgrade(move |socket| transcribe(socket, of_socket, speech))
         }),
     );
-    // It loads its model before anyone can connect.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
-        .expect("the port is free");
+        .expect("a port");
+    let port = listener.local_addr().expect("its address").port();
+    // It loads its model before anyone can connect.
+    let started = home.join("program.pid");
+    while !started.exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    std::fs::write(home.join("port.part"), port.to_string()).expect("the port");
+    std::fs::rename(home.join("port.part"), home.join("port")).expect("in its place");
     axum::serve(listener, app).await.expect("serves");
 }
 
