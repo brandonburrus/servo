@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::helpers::files;
+use servo_agent_sdk::helpers::files::{self, Replace};
 use servo_agent_sdk::protocol::EmptyResult;
 use servo_agent_sdk::protocol::rpc::{BrowserTabs, KeepBrowserTabs, ReadBrowserTabs};
 use servo_agent_sdk::{BROWSER_DIR, ErrorCode, RpcError, SESSIONS_DIR, SessionId};
@@ -45,7 +45,10 @@ pub(in crate::rpc) async fn keep(app: Arc<App>, asked: KeepBrowserTabs) -> Resul
                 .map_err(Into::into)
                 .and_then(|kept| {
                     files::private_dir(&folder(&home))?;
-                    files::replace(&file(&home, &asked.id), &kept)
+                    // The page waits for this with each tab, and tabs can be opened again.
+                    Replace::new(&file(&home, &asked.id))
+                        .synced(files::Sync::Not)
+                        .write(&kept)
                 })
         } else {
             Ok(())
