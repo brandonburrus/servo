@@ -194,7 +194,7 @@ impl Executor for ProcessExecutor {
                 guard,
                 pid,
                 expected,
-                "ps could not list the process table".to_owned(),
+                "the process table could not be read".to_owned(),
             ));
         };
         let live: Vec<&Process> = members
@@ -240,7 +240,7 @@ impl Executor for ProcessExecutor {
                     guard,
                     pid,
                     expected,
-                    "ps could not confirm the group had exited".to_owned(),
+                    "the process table could not confirm that the group had exited".to_owned(),
                 )),
             },
             // It exited between the check and the signal, which is the outcome
@@ -474,7 +474,7 @@ struct Process {
 
 impl Process {
     fn is_alive(&self) -> bool {
-        !self.stat.starts_with('Z')
+        !self.stat.starts_with(['Z', 'X', 'x'])
     }
 }
 
@@ -522,9 +522,11 @@ fn group_members_before(deadline: std::time::Instant) -> Option<Vec<Process>> {
 /// while the table was read is left out.
 #[cfg(target_os = "linux")]
 fn proc_members(proc: &Path) -> Option<Vec<Process>> {
-    let uptime = std::fs::read_to_string(proc.join("uptime")).ok()?;
-    let uptime_s: f64 = uptime.split_whitespace().next()?.parse().ok()?;
-    let booted_ms = now_ms().cast_signed() - (uptime_s * 1_000.0) as i64;
+    // Not `/proc/uptime`, which some containers count from their own start, while the start
+    // times of processes stay those of the machine.
+    let up = nix::time::clock_gettime(nix::time::ClockId::CLOCK_BOOTTIME).ok()?;
+    let booted_ms =
+        now_ms().cast_signed() - i64::try_from(std::time::Duration::from(up).as_millis()).ok()?;
     let mut members = Vec::new();
     for entry in std::fs::read_dir(proc).ok()? {
         let entry = entry.ok()?;
@@ -558,9 +560,15 @@ fn parse_stat(pid: u32, stat: &str, booted_ms: i64) -> Option<Process> {
     let (_, rest) = stat.rsplit_once(')')?;
     let fields: Vec<&str> = rest.split_whitespace().collect();
     let started: i64 = fields.get(19)?.parse().ok()?;
+    // The kernel can still answer for a process that it is letting go of, whose group is
+    // then -1. It is dead, and in no group.
+    let pgid = match *fields.get(2)? {
+        "-1" => 0,
+        group => group.parse().ok()?,
+    };
     Some(Process {
         pid,
-        pgid: fields.get(2)?.parse().ok()?,
+        pgid,
         stat: (*fields.first()?).to_owned(),
         started_ms: booted_ms + started * TICK_MS,
     })

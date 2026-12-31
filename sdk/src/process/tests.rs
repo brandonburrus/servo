@@ -109,6 +109,11 @@ fn a_program_name_does_not_shift_the_fields_of_a_process() {
     assert_eq!((read.pgid, read.started_ms), (5, 3_500));
     assert!(!read.is_alive());
     assert!(parse_stat(7, "7 (cut off) S 1", 0).is_none());
+
+    let leaving = "7 (true) X 0 -1 -1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0";
+    let read = parse_stat(7, leaving, 0).expect("it does not spoil the table");
+    assert_eq!(read.pgid, 0);
+    assert!(!read.is_alive());
 }
 
 #[test]
