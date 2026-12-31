@@ -96,7 +96,7 @@ export class SceneHost implements Host {
       case "session.view.open":
         return { blocks: scene.blocks, position: 0, queue: scene.queue ?? [] } satisfies Servo.ViewMoment;
       case "session.spending.totals": return { totals: { cost: scene.cost ?? 0, messages: {} } };
-      case "session.context.use": return { used: scene.full ?? 0, window: 100 } satisfies Servo.ContextUse;
+      case "session.context.use": return { used: (scene.full ?? 0) * 1e4, window: 1e6, system_prompt: 3900, tools: 1200 } satisfies Servo.ContextUse;
       case "models.list": if (scene.hasNoModel) return { conversation_tokens: 0, current: "", providers: [] } satisfies Servo.ModelOffers;
       // falls through
       case "session.session.models": return MODELS;

@@ -1413,10 +1413,18 @@ pub trait SessionDriver: SessionOps {
         Ok(report.map(|report| report.totals()))
     }
 
-    /// How full the context is: [`SessionOps::context`] without what it holds, for what is
-    /// shown all the time. It answers while a turn runs.
+    /// How full the context is, and what every request begins with: [`SessionOps::context`]
+    /// without the messages, for what is shown all the time. It answers while a turn runs.
     async fn context_use(&self) -> Result<ContextUse> {
-        Ok(self.context().await?.in_use())
+        let used = self.context().await?.in_use();
+        // How full it is can be said without the prompt.
+        let Ok(prompt) = self.system_prompt().await else {
+            return Ok(used);
+        };
+        let tools = prompt.tools.iter().map(|tool| tool.tokens).sum();
+        Ok(used
+            .with_system_prompt(Some(prompt.total_tokens))
+            .with_tools(Some(tools)))
     }
 
     /// What the command that ended with the event `seq` printed, from byte `offset` on and

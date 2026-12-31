@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, expect } from "vitest";
 import { Desk } from "../src/model/desk";
@@ -21,6 +21,8 @@ export interface Setup {
   replies?: Reply[];
   /** The permission mode of Servo's config. In `all` nothing is asked. */
   mode?: string;
+  /** What else Servo's config says. */
+  config?: object;
   /** Files of the project, by their paths. */
   files?: Record<string, string>;
   /** Without it, the app opens as for somebody who never used it. */
@@ -35,6 +37,7 @@ export async function inApp(setup: Setup, test: (app: App) => Promise<void>) {
   let app: App | null = null;
   try {
     await world.begin(setup.replies ?? [], setup.mode ?? "all");
+    if (setup.config) writeFileSync(world.config, JSON.stringify({ ...JSON.parse(readFileSync(world.config, "utf8")), ...setup.config }));
     for (const [path, text] of Object.entries(setup.files ?? {})) {
       const file = join(world.project, path);
       mkdirSync(dirname(file), { recursive: true });

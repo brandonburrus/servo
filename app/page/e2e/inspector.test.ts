@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test } from "vitest";
 import { type App, inApp } from "./app";
 
@@ -102,4 +103,39 @@ test("the conversation is where it was read after the inspector", () =>
     await app.page.press("Escape");
     await app.gone(".ilist");
     expect(await top()).toBeCloseTo(before, 0);
+  }));
+
+test("the context ring says what fills it, and opens the inspector", () =>
+  inApp({ replies: REPLIES, size: [1400, 860], config: { providers: { mock: { models: { scenario: { context_window: 200_000 } } } } } }, async (app) => {
+    await app.send("Look around");
+    await app.says("Completed in");
+    await app.click('[data-room]');
+    const shown = () => app.page.run(() => document.querySelector<HTMLElement>(".rmp.on")?.innerText.replace(/\s+/g, " ").trim() ?? "");
+    await expect.poll(shown).toMatch(/^Context \d+% full 1k of 200k tokens System prompt \S+ Tools \S+ Conversation \S+ Open inspector Compact$/);
+    await app.page.press("Escape");
+    await expect.poll(shown).toBe("");
+    await app.click('[data-room]');
+    await app.click(".rmp.on button", "Open inspector");
+    await app.box(".ilist .stp.on");
+    await app.click(".ilist .cut", "It is done.");
+    await app.box(".ifc dt", "Context after");
+    await app.box(".ifc dt", "Added");
+  }));
+
+test("what changed a file leads to its step, also once other steps came after it", () =>
+  inApp({ replies: [{ run: ["echo one > made.txt"] }, { text: "Made." }, { run: ["true"] }, { text: "Nothing more." }], size: [1500, 860] }, async (app) => {
+    execFileSync("git", ["init", "-q"], { cwd: app.world.project });
+    await app.send("Make it");
+    await app.click("button", "Trust this folder");
+    await app.says("Made.");
+    await app.send("Go on");
+    await app.says("Nothing more.");
+    await app.says("Completed in");
+    app.shell.menu("changes");
+    await app.click("button.why", "Changed by");
+    await app.box(".ilist .stp.on");
+    await expect.poll(() => title(app)).toBe("Step 1");
+    await app.box(".ipb pre", "echo one > made.txt");
+    await app.page.press("Escape");
+    await app.box("button.why");
   }));

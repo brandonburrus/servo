@@ -88,14 +88,14 @@ export class Place extends Store {
     if (session) this.go({ session, ...(agent ? { agent } : {}) });
   }
 
-  /** Look through what the session did, as it is now. An agent that is in view is looked at itself. */
-  inspect(isForCost = false) {
+  /** Look through what the session did, as it is now, or at what its command `call` did. An agent that is in view is looked at itself. */
+  inspect(isForCost = false, call: string | null = null) {
     const it = this.conversation;
     if (!it?.session || it.isBlank) return it?.slash.sayOf(isForCost ? "cost" : "inspect", "Nothing has happened here yet");
     const { session } = it;
     const isIn = !!this.inspector;
     if (!isIn) {
-      const next = new Inspector(it, this.desk.server, this.agent?.title ?? null);
+      const next = new Inspector(it, this.desk.server, call === null ? (this.agent?.title ?? null) : null);
       const others = this.inspectors.filter((one) => one.of !== it);
       this.inspectors.filter((one) => one.of === it).concat(others.splice(0, Math.max(0, others.length + 1 - INSPECTED))).forEach((one) => one.close());
       this.inspectors = [...others, next];
@@ -103,6 +103,7 @@ export class Place extends Store {
       this.go({ session, ...(this.agent ? { agent: this.agent.inside!.id } : {}), inspect: next.level });
     }
     if (isForCost) this.inspector?.lookAtCost();
+    if (call !== null) this.inspector?.leadTo(call);
   }
   /** Show the steps of an agent, or with nothing those of the session. */
   inspectAgent(key: string) {

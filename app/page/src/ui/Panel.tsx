@@ -116,7 +116,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             : tab === "Pull requests" ? <Pulls {...{ at, place, host, isOpen, isWide }} />
             : tab === "Terminal" && terminals ? <TerminalPane at={at} terminals={terminals} look={look} />
             : tab === "Browser" && browser ? <Web at={at} browser={browser} host={host} isInView={isOpen && !isCovered && isClear} isWide={isWide} flipWide={flipWide} />
-            : <Changes at={at} host={host} isWide={isWide} isOpen={isOpen} />}
+            : <Changes at={at} place={place} host={host} isWide={isWide} isOpen={isOpen} />}
           </>
         )}
       </aside>

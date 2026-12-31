@@ -88,6 +88,7 @@ export class Inspector extends Store {
   private newest: number | null = null;
   private wants: string | null;
   private wantsCost = false;
+  private wantsCall: string | null = null;
 
   constructor(readonly of: Conversation, private readonly server: Server, agent: string | null = null) {
     super();
@@ -149,6 +150,7 @@ export class Inspector extends Store {
       if (agent >= 0) this.goInto(agent);
       else if (!this.has(this.picked)) this.picked = this.firstOf(null);
       if (this.wantsCost) this.lookAtCost();
+      if (this.wantsCall !== null) this.leadTo(this.wantsCall);
       this.calls += 1;
     }
     if (this.typed) this.find();
@@ -336,6 +338,13 @@ export class Inspector extends Store {
     if (form) this.form_ = form;
     this.calls += 1;
     this.pick(at);
+  }
+  /** Go to the command that ran as `call`, once the session is read. One that is not there leaves the newest step. */
+  leadTo(call: string) {
+    this.wantsCall = this.browser ? null : call;
+    // A model can begin to number its calls anew, and the last one is meant.
+    const at = this.browser?.rows.findLastIndex((it) => it.id?.replace(/^\d+:/, "") === call) ?? -1;
+    if (at >= 0) this.lead(at, "details");
   }
   /** The step `by` places away in the list. */
   move(by: number) {
