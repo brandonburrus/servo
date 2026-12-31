@@ -1,9 +1,7 @@
 //! The definitions block of the system prompt: each one by name and description.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{
-    FoundProgram, ProgramPlace, PromptBlock, PromptContribution, PromptEntry, PromptEnv,
-};
+use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv};
 
 use crate::start::Agents;
 
@@ -16,7 +14,8 @@ const DESCRIPTION_WORDS: usize = 60;
 
 const INTRODUCTION: &str = "`agent start` takes `--agent <name>` with one of these definitions:";
 
-/// The block, or nothing when there is no definition to name.
+/// The block, or nothing when there is no definition to name. Claude Code and Codex are not
+/// in it: the model hears of them only when the user names one.
 #[derive(Debug)]
 pub(crate) struct DefinitionIndex {
     text: String,
@@ -33,7 +32,6 @@ impl DefinitionIndex {
                 let line = format!("- {}: {}", definition.name, brief(&definition.description));
                 PromptEntry::line("agent definition", definition.name.to_string(), line)
             })
-            .chain(allowed_programs(agents))
             .collect();
         if entries.is_empty() {
             return None;
@@ -44,33 +42,6 @@ impl DefinitionIndex {
             entries,
         })
     }
-}
-
-/// The programs that the owner lets work in this project. The model hears of
-/// another one only when the owner names it.
-fn allowed_programs(agents: &Agents) -> impl Iterator<Item = PromptEntry> {
-    let allowed = agents
-        .programs
-        .iter()
-        .filter(|program| program.allowed.is_some());
-    allowed.map(|program| {
-        let name = program.name.as_str();
-        let line = format!("- {name}: {}", described(program));
-        PromptEntry::line("agent definition", name.to_owned(), line)
-    })
-}
-
-/// What `program` is, for the model.
-fn described(program: &FoundProgram) -> String {
-    let place = match program.allowed {
-        Some(ProgramPlace::Worktree) => ", in a worktree of its own",
-        _ => "",
-    };
-    format!(
-        "{}, another coding agent, with the user's own sign-in and settings{place}. It takes no \
-         --model, --effort, --read-only, --fork, or --max option.",
-        program.name.title()
-    )
 }
 
 /// A description on one line, with `...` where it was cut.
