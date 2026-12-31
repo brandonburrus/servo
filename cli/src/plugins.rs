@@ -22,8 +22,8 @@ use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
     Dictation, Frontend, NameSource, OpeningText, Plugin, PluginConfig, PluginListing,
     PluginToggle, PriceTable, PromptAdornment, PromptAdornmentSlot, Registered,
-    RegisteredDictation, RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus,
-    Registry, Result, SlashCommandEntry, SlashCommandSource, SnippetReader, StatusContribution,
+    RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus, Registry, Result,
+    SlashCommandEntry, SlashCommandSource, SnippetReader, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -314,13 +314,7 @@ pub(crate) fn statuses(plugins: &PluginSet) -> Vec<Arc<dyn StatusContribution>> 
 
 /// The source of spoken text the loaded plugins registered, when one did.
 pub(crate) fn dictations(plugins: &PluginSet) -> Vec<Arc<dyn Dictation>> {
-    plugins
-        .contributions()
-        .dictations()
-        .iter()
-        .cloned()
-        .map(RegisteredDictation::into_item)
-        .collect()
+    plugins.contributed().into_iter().collect()
 }
 
 /// The plugin that registers the frontend under `id`, read from the static list.
@@ -600,7 +594,7 @@ pub(crate) fn check_settings(
 ) -> Result<(), PluginError> {
     let set = load_settings(settings, runtime, pricing, sources, false)?;
     match runtime.stored_key(None) {
-        Some(key) if set.contributions().secret_stores().is_empty() => Err(PluginError::new(
+        Some(key) if set.secret_store().is_none() => Err(PluginError::new(
             format!(
                 "no plugin provides a secret store, which provider {} reads its key from",
                 key.provider

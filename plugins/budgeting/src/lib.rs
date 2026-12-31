@@ -26,7 +26,9 @@ pub mod usage;
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, PriceTable, Registry, Result};
+use servo_agent_sdk::{
+    Manifest, NarrowRule, Plugin, PluginConfig, PriceTable, Registry, Result, SpendingSource,
+};
 
 use hooks::{CheckTurn, Config, GateRequest, RecordReply};
 use settings::Settings;
@@ -100,7 +102,7 @@ impl Plugin for Budgeting {
             servo_home: host.servo_home().map(ToOwned::to_owned),
         });
         registry.limit_spending(shared.limits.cap());
-        registry.spending_source(Arc::new(spending::Logs::new(Arc::clone(&shared))));
+        registry.service::<dyn SpendingSource>(Arc::new(spending::Logs::new(Arc::clone(&shared))));
         registry.hook_turn_start(Arc::new(CheckTurn(Arc::clone(&shared))));
         registry.hook_model_request(Arc::new(GateRequest(Arc::clone(&shared))));
         registry.hook_model_response(Arc::new(RecordReply(shared)));

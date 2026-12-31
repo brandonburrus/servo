@@ -23,7 +23,6 @@ use servo_agent_plugin_mcp::{
     logout_report, named_for_editor, overridden, remove_edit, resolve, server_from_json,
     status_text, toggle_edit, tool_listing,
 };
-use servo_agent_sdk::host::SecretsSlot;
 use servo_agent_sdk::{ConfigScope, SecretsHandle, joined};
 
 use crate::app;
@@ -126,9 +125,7 @@ pub(crate) fn known(mut sources: Sources, load: Load) -> Result<Known, Fail> {
         resolve(&plugin_config(&setup.plugins, "mcp", &host)).map_err(|error| fail(&error))?;
     let set = plugins::register(&setup.plugins, &setup.pricing, &sources, load)
         .map_err(app::fail_plugin)?;
-    let slot = SecretsSlot::new();
-    slot.provide(set.secret_store());
-    let secrets = slot.handle();
+    let secrets = set.service();
     Ok(Known {
         sources,
         resolved,

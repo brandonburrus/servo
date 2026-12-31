@@ -4,8 +4,6 @@
 //! All that goes is written down before any of it does. So a crash, or something that
 //! cannot be removed now, leaves work for the next start and never half a session.
 
-use std::path::Path;
-
 use servo_agent_core::storage::{self, Contents, Deletes, Deleting, Going, Plan, TrimRefusal};
 use servo_agent_core::{LockedDir, SessionStore, StoreError};
 use servo_agent_sdk::{Deletion, Kept, SessionId};
@@ -190,7 +188,7 @@ fn carry_out(
 
 #[cfg(feature = "tui")]
 fn forget(store: &SessionStore, prompts: &[String]) -> std::io::Result<()> {
-    let home = store.root().parent().unwrap_or(Path::new("."));
+    let home = store.root().parent().unwrap_or(std::path::Path::new("."));
     servo_agent_tui::forget(home, prompts)
 }
 

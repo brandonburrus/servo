@@ -145,7 +145,7 @@ impl Plugin for Mcp {
                 Arc::clone(&connections),
             )));
         }
-        registry.mcp_sources(Arc::new(Servers(Arc::clone(&connections))));
+        registry.service::<dyn McpSources>(Arc::new(Servers(Arc::clone(&connections))));
         registry.slash_command_source(Arc::new(PromptCommands::new(Arc::clone(&connections))));
         registry.slash_command_with(
             Arc::new(McpSlash::new(setup, Arc::clone(&self.hub))),

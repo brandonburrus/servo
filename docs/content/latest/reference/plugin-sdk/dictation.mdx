@@ -32,8 +32,8 @@ pub enum RecordMode {
 | `setup` | The slash command line that asks the person for what the first recording still needs, such as a download, or `None` when a recording can start. The frontend asks on a keypress and runs the line in place of recording, so answer at once. |
 | `start` | Start listening. It runs inside a Tokio runtime and must return at once. A source that has to load something keeps what is said meanwhile and recognizes it after. |
 
-Register a source with `Registry::dictation(Arc::new(MySource))`. At most one
-enabled plugin may contribute one, and a second is a startup error that names
+Register a source with `Registry::service::<dyn Dictation>(Arc::new(MySource))`.
+At most one enabled plugin may contribute one, and a second is a startup error that names
 both plugins.
 
 ## Recordings
