@@ -239,6 +239,7 @@ model needs the command because the sandbox hides session files from it.
   "limits": {},            // defaults for every agent: requests, tokens, cost
   "models": {},            // names used in definitions, such as "sonnet"
   "allow_unenforced_read_only": false,
+  "critic_model": "openai/gpt-6.2-sol",   // what /critic asks; set by its first use
   "global_dirs": [], "project_dirs": []   // when set, replace the default folders
 }
 ```
@@ -256,7 +257,7 @@ model needs the command because the sandbox hides session files from it.
 - **The caution** is one line in the output of `agent start`, stating how many are running
   and that each adds its own context and cost. It does not tell the model what to do.
 - **A trusted project may only lower** `max_depth`, `caution_at`, `max_running`, and
-  `limits`. `allow_unenforced_read_only` and `global_dirs` are user-only. An agent can start
+  `limits`. `allow_unenforced_read_only`, `critic_model`, and `global_dirs` are user-only. An agent can start
   none deeper than its own start allowed, whatever the config of its directory says.
 
 ## Budgets
@@ -569,7 +570,7 @@ use a definition with `worktree: true` without `--no-worktree`, as it cannot pas
 | `SessionOps::start_child(spec) -> ChildHandle` | Queue or start a child and return its ID. `spawn` stays as it is |
 | `ChildHandle` | ID, state, `send`, `stop`, `subscribe`, and the last answer |
 | `SessionOps::agents`, `SessionOps::agent` | The tree's agents with their state, and a handle for each, for a frontend |
-| `ChildSpec` fields | Instructions added after the base prompt, `fork`, worktree, `read_only`, limits, label, definition |
+| `ChildSpec` fields | Instructions added after the base prompt, `fork`, worktree, `read_only`, limits, label, definition, and `brief`, which the agent reads after its task and the session that starts it is not told |
 | Background service | Hands out IDs, lists entries with their kind and label through a new type, and filters a wake by kind |
 | `agent.queued`, `agent.report`, `WakeTrigger::Agents` | The start, the answers, and the notice that carries them |
 | Invocation | A guard that pauses the call's timeout while a command waits. Only asking a question can do that today |
@@ -659,7 +660,7 @@ new crate stay above their coverage floors.
 
 ## Out of scope
 
-- **Built-in agents.** They would steer how the owner works.
+- **Built-in agents**, but for the [critic](critic.md), which only the owner starts. Others would steer how the owner works.
 - **Agents messaging each other.** Everything goes through the parent. Revisit when a
   workflow needs it.
 - **Automatic merging.**

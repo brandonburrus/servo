@@ -121,10 +121,9 @@ async fn run(argv: &[&str], host: Option<Arc<dyn QuestionHost>>) -> (Result<i32>
 fn help_names_the_surface_and_the_answer_is_never_permission() {
     let spec = AskUser.spec();
     assert_eq!(spec.name, "ask-user");
-    assert!(
-        spec.help
-            .contains("ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...")
-    );
+    assert!(spec.help.contains(
+        "ask-user [-t <title>] [-c|-s <choice> [-d <detail>]]... [-m] [--] <question>..."
+    ));
     assert!(spec.help.contains("-t, --title"));
     assert!(spec.help.contains("-c, --choice"));
     assert!(spec.help.contains("-m, --multiple"));
@@ -328,6 +327,36 @@ async fn a_reply_with_the_wrong_shape_or_invalid_choices_is_refused() {
 }
 
 #[tokio::test]
+async fn choices_can_start_selected_and_say_more() {
+    let host = FakeHost::reply(Ok(QuestionReply::AnsweredChoices {
+        choices: vec!["Lint".to_owned()],
+        context: None,
+    }));
+    let argv = [
+        "-s",
+        "Lint",
+        "-d",
+        " Fast ",
+        "-c",
+        "Docs",
+        "--selected=Tests",
+        "--detail=Takes a minute",
+        "-m",
+        "Which?",
+    ];
+    let (code, out, _) = run(&argv, Some(Arc::clone(&host) as Arc<dyn QuestionHost>)).await;
+    assert_eq!((code.unwrap(), out.as_str()), (0, "Lint\n"));
+    let choices = ["Lint", "Docs", "Tests"].map(str::to_owned).to_vec();
+    let details = ["Fast", "", "Takes a minute"].map(str::to_owned).to_vec();
+    let expected = QuestionRequest::new("Which?")
+        .with_own_words(true)
+        .with_choices(choices, true)
+        .with_picked(vec![0, 2])
+        .with_details(details);
+    assert_eq!(host.asked(), [expected]);
+}
+
+#[tokio::test]
 async fn invalid_question_metadata_is_a_usage_error_without_asking() {
     for argv in [
         vec!["-t"],
@@ -337,6 +366,9 @@ async fn invalid_question_metadata_is_a_usage_error_without_asking() {
         vec!["-c", "  ", "question"],
         vec!["-c", "two\nlines", "question"],
         vec!["-m", "question"],
+        vec!["-s", "Lint", "question"],
+        vec!["-m", "-d", "Slow", "-c", "Lint", "question"],
+        vec!["-m", "-c", "Lint", "-d"],
         vec!["--choice=", "question"],
         vec!["--title=", "question"],
     ] {
