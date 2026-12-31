@@ -388,14 +388,14 @@ fn an_outcome_this_process_could_not_commit_comes_back_to_the_next_resume() {
         (Reaped::Gone, None),
     ];
     store
-        .open_locked(&id)
+        .lock_only(&id)
         .expect("the lock")
         .remember_reaped(&reaped)
         .expect("remember");
 
     // The next resume takes the lock the way `sessions::resume` does, finds
     // nothing of its own to reap, and still has the lost outcome to apply.
-    let next = store.open_locked(&id).expect("the lock");
+    let next = store.lock_only(&id).expect("the lock");
     assert_eq!(
         next.pending_reaped().expect("the outcomes"),
         reaped,
@@ -412,7 +412,7 @@ fn an_outcome_file_that_cannot_be_read_is_kept_rather_than_replaced() {
     let dir = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::new(dir.path());
     let (id, _session_dir) = indexed_session(&store);
-    let open = store.open_locked(&id).expect("the lock");
+    let open = store.lock_only(&id).expect("the lock");
 
     let reaped = vec![(
         Reaped::Stopped { pid: 4242 },
@@ -576,11 +576,14 @@ fn a_log_that_cannot_be_read_is_reported_after_reconciliation() {
     )
     .expect("corrupt the log");
 
-    let locked = store.open_locked(&id).expect("the lock and the index");
+    let locked = store.lock_only(&id).expect("the lock");
     assert_eq!(locked.dir(), session_dir.as_path());
     // `run/` is reachable, which is all reconciliation needs.
     assert!(locked.run_dir().starts_with(&session_dir));
-    assert!(locked.scan().is_err(), "the log is still unreadable");
+    assert!(
+        locked.into_session().is_err(),
+        "the log is still unreadable"
+    );
 }
 
 /// An index that is missing as well as a corrupt log is the case the lock

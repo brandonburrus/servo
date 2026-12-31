@@ -152,7 +152,11 @@ fn fold(events: &[Event]) -> BTreeMap<u64, Recorded> {
                 ..
             } => {
                 if let Some(agent) = known(&mut agents, id) {
-                    let after = std::mem::replace(&mut agent.turn, turn.clone());
+                    let after = agent.turn.clone();
+                    // An ending with no turn leaves the last one that ran the last one.
+                    if turn.is_some() {
+                        agent.turn.clone_from(turn);
+                    }
                     if !reported {
                         agent.owed.push(Owed {
                             state: *state,

@@ -299,10 +299,6 @@ fn an_error_body_gets_the_code_the_loop_acts_on() {
         Some("insufficient_quota")
     );
     let billing = json!({"type": "billing_error", "message": "no"});
-    assert_eq!(
-        code(402, billing.clone()).as_deref(),
-        Some("insufficient_quota")
-    );
     let (_, ended) = stream(&[json!({"type": "error", "error": billing})]);
     assert_eq!(
         ended.expect_err("an error").code(),

@@ -173,6 +173,13 @@ impl Manager {
         }));
     }
 
+    /// What writes down in the diagnostic log that the host of `session` told something that
+    /// this process could not read.
+    pub(crate) fn log_unread(&self, session: SessionId) -> impl Fn(&str) + Send + use<> {
+        let logging = self.inner.logging.clone();
+        move |method| logging.unread(&session, method)
+    }
+
     /// Run the turn of `session` that reads what its agents answered.
     pub(crate) fn read_answers(&self, session: &Arc<dyn SessionHandle>) {
         self.registered(session, |registered| registered.closer.read_answers());

@@ -262,7 +262,8 @@ dropping signatures there would fail the next request. Both keep all of their th
   `MISSING_THOUGHT_SIGNATURE` and `TOO_MANY_TOOL_CALLS` are errors that cannot. Any other keeps its
   name.
 - **Errors**: Google answers an unknown key with a 400 and the reason `API_KEY_INVALID`. It is
-  reported as a 401, which is what the advice about a key goes by. 402 is no credit. Google
+  reported as a 401, which is what the advice about a key goes by. A `data: [DONE]` line, which
+  a gateway can end a stream with, is passed over. Google
   lists a context that is too long only as one cause of a 500, which is its code for any failure of
   its own, so Servo cannot tell the two apart and retries it.
 
@@ -321,12 +322,16 @@ use. `chat_completions` does the same, by the words gateways copy from the APIs 
 | `rate_limit` | `rate_limit_error` | `rate_limit_exceeded`, `slow_down` | `rate_limit_exceeded`, `too_many_requests` | `RESOURCE_EXHAUSTED` with 429 |
 | `overloaded` | `overloaded_error` | `server_is_overloaded` | `service_unavailable` | `UNAVAILABLE` |
 | `invalid_key` | `authentication_error` | 401 | `authentication` | `API_KEY_INVALID` in the details, or `PERMISSION_DENIED` |
-| `quota` | `billing_error`, or `enforced_spend_limit_reached` | `credit_balance_exhausted`, a spend or usage limit, `billing_not_active` | `payment_required`, `quota_exceeded` | 402 |
+| `quota` | `billing_error`, or `enforced_spend_limit_reached` | `credit_balance_exhausted`, a spend or usage limit, `billing_not_active` | `payment_required`, `quota_exceeded` | Only the 402 |
 | `context_length` | `invalid_request_error` that says the prompt is too long, or 413 | `context_length_exceeded` | Not documented | Not told apart from `server` ([above](#generate_content)) |
 | `server` | Any other 5xx | Same | Same | Same |
 | `no_model` | 404 with `not_found_error` | 404 with `model_not_found` or `not_found_error` | 404 with `model_not_found` | 404 with `NOT_FOUND` |
 | `invalid_request` | Any other 4xx | Same | Same | Same |
 
+- **A 402 is `quota` on every API**, `chat_completions` included, whatever its body says.
+- **An error that names no type, code, or status is a `stream` failure**, which is retried: one inside
+  a stream, and a final `interactions` reply that failed without saying why. One that names something
+  Servo does not know is a `decode` failure, which is not.
 - **The API's own code decides over the status.** A 429 also means that there is no credit, and
   that is never retried. Where the error has no code Servo knows, such as a proxy's page, 401 is
   `invalid_key`, 429 is `rate_limit`, and the last two rows cover the rest.

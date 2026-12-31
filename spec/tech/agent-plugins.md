@@ -56,8 +56,8 @@ its own.
 | `<repository>@<sha>` | Exactly that commit | No |
 | A folder (`./`, `/`, or `~/` in front) | A copy of the folder | Only by `update` by hand |
 
-- **A commit is pinned by its whole SHA**, of 40 or 64 hex digits. A shorter one is refused, because another commit can be made to
-  match it. It has to be on a branch or a tag of the repository, because GitHub also serves the commits of forks under the
+- **A commit is pinned by its whole SHA**, of 40 or 64 hex digits. A shorter one is never taken for a commit, because another commit
+  can be made to match it: a tag or a branch of exactly that name is taken, and without one it is refused. It has to be on a branch or a tag of the repository, because GitHub also serves the commits of forks under the
   address of the original. One that is not is refused.
 - **`<name>` picks one plugin from a list.** A repository with a `marketplace.json`, in `.claude-plugin/`, `.agents/plugins/`, `.github/plugin/`, `.plugin/`, or the root,
   the first that is there, can hold many plugins or point to other repositories. Without a name, and with no plugin in the root, the command lists the names and
@@ -91,6 +91,9 @@ without a `node_modules`, needs them. Its programs would otherwise fail or fetch
 - **None of their code runs.** `npm ci` or `bun install --frozen-lockfile` runs with `--ignore-scripts`, a cleared environment, and a
   minute at most, in a folder with the list and the lockfile alone, so an `.npmrc` of the package has no say.
 - When it fails, nothing is installed.
+
+**An install that was cut off leaves nothing for long.** Each one works in a private folder beside the packages and holds a lock in it. The
+next install, update, or removal deletes those that nobody holds, and those without a lock after a day.
 
 ## Approval
 
@@ -154,8 +157,8 @@ somebody who means it: such a command runs with the owner's rights, and could re
   and any where a list now leads to another repository or folder, or the format or the name is another. The age then counts anew.
   The terminal says so in one line, at most once a day. Everything else, a changed script included, installs by itself.
 - **A running session keeps its version until it reloads**, and its agents have the same one. A resume takes the current one. Each
-  version has its own folder. The process of a session holds a shared lock for each it uses, and a folder that nobody holds is
-  removed at the next update.
+  version has its own folder. The process of a session holds a shared lock for each it loaded, never for one whose
+  files are not the approved ones, and a folder that nobody holds is removed at the next update.
 
 ## Names
 
@@ -243,6 +246,8 @@ in the sandbox as any command does.
 - **A program of a package starts with a cleared environment.** It gets the variables that [hook handlers](plugin-system.md#hooks) get, the folders of
   the package, and what `packages.overrides.<package>.env` grants. The folders are `PLUGIN_ROOT` and `PLUGIN_DATA`, and for Claude Code's format
   the same with `CLAUDE_` in front and `CLAUDE_PROJECT_DIR`. Copilot's has all of these, and the folders with `COPILOT_` in front. The owner's environment may hold keys that are none of its business.
+- **The owner's side wins**, for a hook and for a server alike. A variable that the package sets in `env` is replaced by the folder
+  variable or the grant of the same name.
 - **A grant is a value, a secret (`{ "secret": "<name>" }`), or a variable of the environment (`{ "env": "<name>" }`).** The approval offers to write the last
   kind for each variable that the package names and the environment has. `--yes` grants none, and `ls` names what is missing. A package
   chooses the names it asks for, so nothing is given because of its name alone.

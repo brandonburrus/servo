@@ -6,7 +6,7 @@
 //! library's sync also asks the drive to flush its own cache.
 
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, BufRead as _, BufReader, Read as _};
 use std::path::Path;
 use std::time::Duration;
 
@@ -25,8 +25,30 @@ pub(crate) const LOCK_PATIENCE: Duration = Duration::from_secs(10);
 pub(crate) const LOCK_HELD_HINT: &str =
     "end the process that lsof shows for the lock, and try again";
 
+/// Open the regular file at `path` to read, without following a symlink planted in its place.
+///
+/// A log can be of any length, so whoever reads one does so line by line.
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
+    let file = open_private(path, OpenOptions::new().read(true))?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+/// The first line of the regular file at `path`, without its newline. `None` when there is no
+/// whole line, or one longer than `most` bytes.
+pub(crate) fn first_line(path: &Path, most: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    BufReader::new(open_regular(path)?.take(most)).read_until(b'\n', &mut line)?;
+    Ok((line.pop() == Some(b'\n')).then_some(line))
+}
+
 /// Open a session log for appending without following a symlink.
-pub(crate) fn open_log(path: &Path) -> io::Result<File> {
+pub(crate) fn open_to_append(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).append(true).create(true);
     open_private(path, &mut options)

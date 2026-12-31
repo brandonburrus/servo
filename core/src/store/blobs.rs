@@ -20,12 +20,7 @@ pub(crate) fn read_blob_in(dir: &Path, blob: &BlobRef) -> Result<Vec<u8>, StoreE
 
 /// Where the session directory `dir` keeps `blob`.
 pub(super) fn blob_path_in(dir: &Path, blob: &BlobRef) -> Result<PathBuf, StoreError> {
-    let name = blob
-        .as_str()
-        .strip_prefix("sha256:")
-        .filter(|name| is_blob_name(name))
-        .ok_or_else(|| StoreError::InvalidBlob(blob.clone()))?;
-    Ok(dir.join(BLOBS_DIR).join(name))
+    Ok(dir.join(BLOBS_DIR).join(blob_name(blob)?))
 }
 
 /// Whether `name` is the one shape a blob file has: sixty-four lowercase hex

@@ -153,6 +153,18 @@ impl LoggingCell {
         }
     }
 
+    /// Write down that the host of `session` told a `method` that this process could not
+    /// read, unless it keeps no log.
+    pub(crate) fn unread(&self, session: &SessionId, method: &str) {
+        let Ok(state) = self.inner.state.try_lock() else {
+            return;
+        };
+        if let LogState::Ready(log) = &*state {
+            log.session(LogLevel::Warn, false, Vec::new())
+                .unread(session, method);
+        }
+    }
+
     /// Mark the missing-home warning as delivered to a visible surface so later
     /// resolves and shutdown do not report it again. A failed `LocalLog` is
     /// acknowledged by its visible session's claim instead.

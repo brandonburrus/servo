@@ -12,6 +12,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nix::unistd::getuid;
+use servo_agent_sdk::helpers::program;
 
 use crate::doctor::{ProbeOutcome, run_bounded};
 
@@ -87,7 +88,7 @@ fn scope() -> String {
 
 /// What a program of systemd's answers, or nothing when it cannot.
 fn ask(program: &str, args: &[&str]) -> Option<String> {
-    let mut command = servo_agent_sdk::helpers::program::command(program, Path::new("/")).ok()?;
+    let mut command = program::command(program, Path::new("/")).ok()?;
     command.args(args);
     match run_bounded(command) {
         ProbeOutcome::Output {

@@ -7,6 +7,7 @@ use servo_agent_sdk::{
     ProviderOpaque, ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
 };
 
+use crate::provider::classify::InReply;
 use crate::provider::http::{self, label};
 
 /// The reason Google gives for a key it does not know.
@@ -110,33 +111,24 @@ struct ErrorDetail {
 }
 
 impl WireError {
-    /// The code Servo's own rules read, else the reason Google gives.
-    fn code(&self, status: u16) -> Option<String> {
-        if status == 402 {
-            return Some("insufficient_quota".to_owned());
-        }
+    /// The reason Google gives, which Servo's own rules read.
+    fn code(&self) -> Option<String> {
         self.details.iter().find_map(|detail| detail.reason.clone())
     }
 
     fn in_stream(self) -> ProviderError {
-        let message = format!("the endpoint reported an error: {}", self.message);
         let status = self.code.as_u64().and_then(|code| u16::try_from(code).ok());
-        match status.filter(|status| (400..=599).contains(status)) {
-            Some(status) => {
-                let code = self.code(status).as_deref().map(label);
-                ProviderError::Status {
-                    status: status_for(status, code.as_deref()),
-                    message,
-                    retry_after_ms: None,
-                    code,
-                    error_type: self.status.as_deref().map(label),
-                    param: None,
-                }
-            }
-            // Nothing says it will not pass, and the attempt limit bounds a retry.
-            None if self.code.is_null() && self.status.is_none() => ProviderError::Stream(message),
-            None => ProviderError::Decode(message),
+        let status = status.filter(|status| (400..=599).contains(status));
+        let code = self.code().as_deref().map(label);
+        InReply {
+            message: format!("the endpoint reported an error: {}", self.message),
+            status: status.map(|status| status_for(status, code.as_deref())),
+            unnamed: self.code.is_null() && self.status.is_none(),
+            code,
+            error_type: self.status.as_deref().map(label),
+            param: None,
         }
+        .error()
     }
 }
 
@@ -291,6 +283,10 @@ impl Decoder {
 
 impl http::Decoder for Decoder {
     fn event(&mut self, data: &str, out: &mut Vec<ModelDelta>) -> Result<bool, ProviderError> {
+        // This API ends with the stream, but a gateway can add the line other APIs end with.
+        if data.trim() == "[DONE]" {
+            return Ok(false);
+        }
         let reply = serde_json::from_str(data).map_err(|error| {
             ProviderError::Decode(format!(
                 "a streamed event is not generate_content json: {error}"
@@ -352,7 +348,7 @@ impl http::Decoder for Decoder {
         })
     }
 
-    fn api_error(status: u16, body: &str, secrets: &EndpointSecrets) -> Option<Box<ApiError>> {
+    fn api_error(_status: u16, body: &str, secrets: &EndpointSecrets) -> Option<Box<ApiError>> {
         #[derive(Deserialize)]
         struct Envelope {
             error: WireError,
@@ -365,7 +361,7 @@ impl http::Decoder for Decoder {
         // Redacted before it is cut, or a part of a key could be left at the end.
         let clean = |text: &str| label(&http::redact_error_text(secrets, text));
         let mut api_error = ApiError::default();
-        api_error.code = error.code(status).as_deref().map(clean);
+        api_error.code = error.code().as_deref().map(clean);
         api_error.kind = error.status.as_deref().map(clean);
         (api_error != ApiError::default()).then(|| Box::new(api_error))
     }

@@ -1175,3 +1175,21 @@ fn an_owner_question_is_cleaned_where_a_surface_reads_it() {
     assert_eq!(asked.title.as_deref(), Some("Confirm"));
     assert_eq!(asked.choices, ["No", "Yes"]);
 }
+
+/// The live session asks whether an event is history before it converts it, and has to agree
+/// with the fold of a log about every kind.
+#[test]
+fn the_live_session_records_what_the_fold_of_a_log_does() {
+    let mut snapshot = SessionSnapshot::default();
+    for event in crate::observation::every_event() {
+        let kind = event["type"].clone();
+        let payload: CommittedPayload = serde_json::from_value(event).expect("a payload");
+        let before = snapshot.clone();
+        snapshot.record(&EventPayload::from(payload.clone()));
+        assert_eq!(
+            is_history(payload.event_type()),
+            snapshot != before,
+            "{kind}"
+        );
+    }
+}

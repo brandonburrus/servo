@@ -112,9 +112,11 @@ mod titler;
 mod tree;
 pub use tree::*;
 mod trust;
+mod unsettled;
 mod view;
 mod wake;
 pub use wake::*;
+mod warn_once;
 mod workspaces;
 pub use workspaces::*;
 
@@ -209,4 +211,5 @@ pub use trust::{
     PendingSearch, ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk,
     RunTrust, Standing, TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };
+pub use unsettled::OwnerRequest;
 pub use view::StoredConversation;

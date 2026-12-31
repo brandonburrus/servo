@@ -328,6 +328,25 @@ fn where_an_agent_works_is_read_through_its_parents_later_moves() {
     );
 }
 
+#[test]
+fn an_ending_with_no_turn_leaves_the_last_turn_the_last_one() {
+    let stopped = CommittedPayload::AgentEnded {
+        id: "1".to_owned(),
+        state: AgentState::Stopped,
+        child_id: None,
+        turn: None,
+        reported: true,
+    };
+    let events = log(vec![
+        queued("1", "a"),
+        ended("1", AgentState::Finished, true),
+        queued("1", "b"),
+        stopped,
+        queued("1", "c"),
+    ]);
+    assert_eq!(recorded(&events)[&1].turn, Some(TurnId::from("turn_1")));
+}
+
 fn ended_in(id: &str, turn: &str, state: AgentState, reported: bool) -> CommittedPayload {
     CommittedPayload::AgentEnded {
         id: id.to_owned(),

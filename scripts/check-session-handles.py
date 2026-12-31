@@ -25,11 +25,13 @@ TRAITS = {
 
 # "<path>::<Type>", and for each trait what the type leaves to the default.
 UNANSWERED: dict[str, dict[str, str]] = {
-    "core/src/child.rs::CurrentSession": {
+    "core/src/child.rs::Lineage": {
         "SessionRef": "plugin_dir approval_report title activity standing",
         "SessionOps": "complete complete_reference",
     },
-    "core/src/child.rs::ChildSession": {
+    # What `session_of_lineage!` gives CurrentSession and ChildSession alike. What the lineage
+    # answers and this does not is what only CurrentSession has, by `everything`.
+    "core/src/child.rs::$handle": {
         "SessionRef": (
             "plugin_dir approval_report assignment hosted_work automation title activity standing"
         ),
@@ -39,6 +41,8 @@ UNANSWERED: dict[str, dict[str, str]] = {
             "tell_owner goes_on stay_open context_text ask_summarizer own_model "
             "past_sessions complete complete_reference"
         ),
+    },
+    "core/src/child.rs::ChildSession": {
         "SessionDriver": (
             "steer ephemeral_fork handoff resolve_approval permissions check_permissions "
             "check_glob set_permission_mode set_budget forget_permission resolve_grant "
@@ -56,7 +60,7 @@ UNANSWERED: dict[str, dict[str, str]] = {
     },
     "core/src/connection/remote.rs::RemoteSession": {
         "SessionRef": (
-            "dir redact_text plugin_dir top_id top_plugin_dir hooks_active assignment "
+            "dir plugin_dir top_id top_plugin_dir hooks_active assignment "
             "hosted_work automation is_offline"
         ),
         "SessionOps": (
@@ -92,8 +96,8 @@ def block(code: str, start: int) -> str:
     raise ValueError("unbalanced braces")
 
 
-def methods(code: str) -> list[str]:
-    return re.findall(r"^    (?:async )?fn (\w+)", code, re.M)
+def methods(code: str, indent: str = "") -> list[str]:
+    return re.findall(rf"^{indent}    (?:async )?fn (\w+)", code, re.M)
 
 
 def gaps(root: Path, unanswered: dict[str, dict[str, str]]) -> list[str]:
@@ -106,11 +110,11 @@ def gaps(root: Path, unanswered: dict[str, dict[str, str]]) -> list[str]:
         path, kind = key.split("::")
         code = (root / path).read_text(encoding="utf-8")
         for trait, names in traits.items():
-            found = re.search(rf"^impl {trait} for {kind} ", code, re.M)
+            found = re.search(rf"^( *)impl {trait} for {re.escape(kind)} ", code, re.M)
             if found is None:
                 problems.append(f"{path}: {kind} does not implement {trait}")
                 continue
-            answered = methods(block(code, found.start()))
+            answered = methods(block(code, found.start()), found[1])
             missing = {name for name in known[trait] if name not in answered}
             named = set(names.split())
             problems.extend(

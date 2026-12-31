@@ -301,14 +301,14 @@ Each later encoder version of `chat_completions` changed one thing:
 | Version | Change |
 |---|---|
 | 4 | Added the canonical `reasoning_effort` behavior. |
-| 5 | Refuses a request that asks for more than one choice (`n` above 1). Earlier versions encoded it while decoding only the first choice. |
-| 6 | Flattens a tool result's text parts into one string while ignoring its error flag. |
+| 6 | Refuses a request that asks for more than one choice (`n` above 1), which earlier versions encoded while decoding only the first choice. Flattens a tool result's text parts into one string while ignoring its error flag. |
 | 7 | Sends what agents answered in the `user` role. |
 | 8 | Sends the key that names the conversation's prompt cache, to the providers that take one. |
 | 9 | Keeps a tool's parameters in the order they were written in. |
 
-Replay keeps frozen encoders for `chat_completions` versions 1 through 9 and versions 1 and
-2 of the other built-in APIs, so logs written by older versions of the same API still
+Replay keeps a frozen encoder for every released version: `chat_completions` versions 3, 4,
+and 6 through 9, versions 1 through 3 of `messages`, `generate_content`, and `interactions`,
+and versions 1 and 2 of `responses`. Logs written by older versions of the same API still
 verify. An unsupported version is refused.
 
 ## Recovery closes an open turn

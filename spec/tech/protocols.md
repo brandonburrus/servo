@@ -335,8 +335,8 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `view.close` | none | `{}`. No more changes, and `view.history` is refused again |
 | `place` | `from?`: the ID of the session that what follows was typed in, when that is another one | `note?`, `moved?` {`session_id`, `cwd?`, `warnings?`}. [Where the session goes on](#where-a-session-goes-on), which a client asks right before the first message |
 | `send` | `text`, `attachments?` [id], `expand?` [{`start`, `end`}], `front?`, `typed?`, `keyed?`, `from?` | `turn_id`. The message is in the log before the answer, which can [wait for the provider's key](sessions.md#messages-that-wait); an `interrupt` then refuses it. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. Its files are gone all the same, so a client that sends it again uploads them again. `expand` says where in `text` the person typed a name, in bytes. A range that holds none, overlaps another, or names a skill the session does not have is refused as well. `front: true` puts the message ahead of the ones that wait, which is how one that was next goes back after an edit. `typed` is the line the person typed, when a command such as a skill's made `text` differ from it: only that [counts as the owner's](auto-permissions.md#what-the-reviewer-sees). `from` names [where the text came from](detached-sessions.md#sending-from-a-script) when it is not the sender's own. A name that is none, one with an `expand`, and one to an agent are refused |
-| `steer` | as `send`, without `front` | `delivery` (`steered`\|`queued`), `turn_id` |
-| `queue.take` | `queue_id` | `text`, `attachments?` [as `attachment` answers], `expand?`, `keyed?`. Takes one that was not sent as well. Refused once the message has left both lists. The message is then the client's: one that is lost before it reads the answer takes it along |
+| `steer` | as `send` | `delivery` (`steered`\|`queued`), `turn_id` |
+| `queue.take` | `queue_id` | The message as `send` takes one, with its `from?` and `typed?`, and `attachments?` [as `attachment` answers]. Takes one that was not sent as well. Refused once the message has left both lists. The message is then the client's: one that is lost before it reads the answer takes it along |
 | `queue.drop` | `queue_id` | `{}`. Refused as `queue.take` is |
 | `queue.send` | `queue_id` | `turn_id`, as for `send`. For one that was not sent only |
 | `turn.retry` | none | `turn_id` of the turn that goes on with the newest one, which failed. See "Trying a turn again" below |
@@ -370,7 +370,8 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `jobs.log` | `id`, `lines?`, 2,000 at most | `text`: the end of what the job printed, `more` when there is more before it, and `truncated` when its log is full |
 | `jobs.stop` | `id` | `{}`, once the job has ended |
 | `browser.offer`, `browser.ask` | | What an app [with a browser](browser.md#how-it-is-held-to-this) says |
-| `leave`, `stop` | none | `{}` |
+| `leave` | `end?` | `goes_on`: whether the session goes on. With `end` the host ends it unless another surface has it, and then only the turn stops |
+| `stop` | none | `{}` |
 
 | Host to client | Kind | Holds |
 |---|---|---|
@@ -459,7 +460,7 @@ and the next `place` asks again. Once it is settled, everybody who asks is told 
 
 - **Settling begins once no slash command and no setting is at work in the session.** Only whoever asked waits for that, and a session with a turn stays at once.
 - **While it is being settled**, every client's `send`, `steer`, `shell`, `slash.run`, `set`, `reload`, `apply`, `interrupt`, and
-  `stop` wait. Then they are done to the session that is left, in the order they came. What a client says to the first
+  `stop` wait, and so does every other call that gives the session something to do or changes it. Then they are done to the session that is left, in the order they came. What a client says to the first
   session afterwards is done to the new one too, so nobody has to say anything twice.
 - **Every other client is asked to go there** with `ui.switch`, once, and after the slash command it runs. The first session
   ends when they have gone, at the latest after 5 seconds, but not while one of their commands runs.
@@ -469,7 +470,8 @@ and the next `place` asks again. Once it is settled, everybody who asks is told 
   the session is stopped meanwhile.
 
 **Order.** Events, `state`, and the answers to calls that change them (`hello`, `open`, `place`, `send`, `steer`, `queue.take`,
-`queue.drop`, `queue.send`, `turn.retry`, `shell`, `set`, `reload`, `apply`, `slash.run`, `leave`) arrive in the order they were made. The
+`queue.drop`, `queue.send`, `turn.retry`, `shell`, `set`, `budget.set`, `reload`, `apply`, `servers.give`, `slash.run`, `view.open`,
+`view.close`, `auto_merge.status`, `leave`) arrive in the order they were made. The
 host gives such an answer only after every event the session had made when it was ready, and after what had changed in
 `state` by then. After the answer to `open` come the events since its moment, and only then what changed in `state`. A
 `state` is never ahead of the events before it, and can be a moment behind them. A last turn in it that no event told of
@@ -492,7 +494,7 @@ how the last one ended, and `standing`: whether the session is `finished`, `empt
 `load` (how many of the tree run and wait) and the `list` that [`/agents`](subagents.md) shows, read at most twice a second and
 after each call that changed an agent, and once more when the session has ended. `surfaces` counts the clients that greeted as a
 `surface`. The texts in it that a person, a model, or a plugin wrote, such as an agent's task or a glob, are redacted as the
-events are. Names, IDs, and paths are not, there or here.
+events are, and so is every error that a call is refused with. Names, IDs, and paths are not, there or here.
 
 **A client that does not read.** Past 8 MiB waiting for it, the host reads no more events for that client, holds the
 answers that keep their place behind those events, and takes no message back for it. The session's own buffer of 1,024 then runs over: pieces of a reply and

@@ -165,9 +165,14 @@ impl Mail {
             }
             held.reports.extend(report);
         };
+        // The news of a workflow run is no agent's answer, so it waits for no agent.
+        let of_a_run = report
+            .as_ref()
+            .is_some_and(|it| it.agent.workflow.is_some());
         let doorbell = {
             let mut held = self.held();
-            if !held.rings_for(id, wakes) {
+            let rings = (of_a_run && wakes) || held.rings_for(id, wakes);
+            if !rings {
                 // In the same step, so that the one that does ring leaves none behind.
                 put(&mut held, report);
                 return Posted(None);

@@ -476,8 +476,7 @@ pub(crate) fn tidy(store: &SessionStore, id: &SessionId, overrides: &Given) {
     let work = || -> Option<()> {
         // Whoever opens it from here on waits for this, or has it already.
         let locked = crate::agent::lock(store, id).ok()?;
-        let open = locked.into_session().ok()?;
-        let own = Own::worked_in(&open.meta())?;
+        let own = Own::worked_in(&locked.meta().ok()?)?;
         let others = Working::read(store, std::slice::from_ref(id)).ok()?;
         if !others.needs(&own.path) {
             // One that cannot be judged stays, for `servo worktree rm`.

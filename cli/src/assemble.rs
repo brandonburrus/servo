@@ -290,10 +290,7 @@ fn walk(
                 said(warning.hint),
             )
         }));
-        let (open, interrupted, unreadable) = match locked
-            .into_session()
-            .and_then(OpenSession::scan)
-        {
+        let (open, interrupted, unreadable) = match locked.into_session() {
             Ok(open) => {
                 let interrupted = turn_left_open(open.events());
                 (Some(Arc::new(open)), interrupted, false)
@@ -522,7 +519,6 @@ pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<Warning>), 
     // a frontend that was told "no session to resume" for the lock cannot be told
     // something else for the same absence a step later.
     let open = locked.into_session().map_err(missing)?;
-    let open = open.scan().map_err(missing)?;
     let warning = crate::run::torn_log_warning(open.dropped_bytes());
     Ok((open, warning))
 }

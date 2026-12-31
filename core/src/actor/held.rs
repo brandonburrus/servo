@@ -11,7 +11,7 @@ use std::sync::Arc;
 use servo_agent_sdk::{Error, SessionId};
 use tokio::sync::oneshot;
 
-use super::{Call, Closer, Idle, Queue, kept_files, refuse};
+use super::{Call, Closer, Counted, Idle, Queue, kept_files, refuse};
 use crate::names;
 use crate::session::Session;
 
@@ -74,14 +74,13 @@ impl Held {
             }
             for call in calls {
                 match moved(call, other).await {
-                    Ok(call) => {
-                        if call.is_counted() {
-                            other.idle.begin();
-                            self.idle.finish(None);
+                    Ok(mut call) => {
+                        if let Some(count) = call.count() {
+                            *count = Counted::by(&other.idle);
                         }
                         older.push_back(call);
                     }
-                    Err((call, why)) => refuse(call, why, &self.idle),
+                    Err((call, why)) => refuse(call, why),
                 }
             }
         }

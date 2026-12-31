@@ -14,10 +14,11 @@
 use std::borrow::Cow;
 
 use servo_agent_sdk::{
-    ApprovalBy, ApprovalDecision, ApprovalId, CallId, CommittedPayload, Event, EventPayload,
-    InvocationId, MsgId, PERMISSIONS_ID, PermissionDecision, PermissionId, QuestionId,
-    QuestionOutcome, Reaped, SessionId, TurnId, TurnReason,
+    CallId, CommittedPayload, Event, EventPayload, MsgId, PERMISSIONS_ID, PermissionId, Reaped,
+    SessionId, TurnId, TurnReason,
 };
+
+use crate::unsettled::Unsettled;
 
 /// The log as a store found it on disk, which is what a resume is built from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -226,245 +227,56 @@ pub fn recovery_with(
     leftover: Option<Leftover>,
     descendants: &[Descendant],
 ) -> Recovery {
-    let mut recovery = turn_recovery(events, leftover, descendants);
-    close_shells(events, leftover, descendants, &mut recovery);
-    close_unanswered_questions(events, &mut recovery);
-    close_unanswered_elicitations(events, &mut recovery);
+    let open = Unsettled::in_log(events);
+    let last_seq = events.iter().filter_map(Event::seq).max().unwrap_or(0);
+    // Requests and hosted commands close first, wherever in the log they are: a result must
+    // not sit above the command it is about, a command that the session ran in the background
+    // outlives the turn that started it, and one that never ran in a turn can ask as well.
+    let mut recovery = Recovery {
+        turn_id: None,
+        repair: open.closing(UNANSWERED_PERMISSION_NOTE),
+        last_seq,
+        last_counter: events.iter().map(counter_of).max().unwrap_or(0),
+    };
+    close_turn(events, &open, leftover, descendants, &mut recovery);
+    close_shells(&open, leftover, descendants, &mut recovery);
     recovery
 }
 
-/// Resolve every question the log leaves open as cancelled.
-///
-/// The last turn's own questions are closed by [`turn_recovery`], and a person's
-/// command's by [`close_shells`]; this catches any request an earlier turn left
-/// behind, or a log with no turn at all, so a resumed session never resurrects a
-/// question nobody can answer.
-fn close_unanswered_questions(events: &[Event], recovery: &mut Recovery) {
-    let mut pending: Vec<&QuestionId> = Vec::new();
-    for event in events {
-        match &event.payload {
-            EventPayload::QuestionRequested { question_id, .. } => {
-                pending.push(question_id);
-            }
-            EventPayload::QuestionResolved { question_id, .. } => {
-                pending.retain(|id| *id != question_id);
-            }
-            _ => {}
-        }
-    }
-    for question_id in pending {
-        let settled = recovery.repair.iter().any(|payload| {
-            matches!(
-                payload,
-                CommittedPayload::QuestionResolved { question_id: done, .. } if done == question_id
-            )
-        });
-        if !settled {
-            recovery.repair.push(CommittedPayload::QuestionResolved {
-                question_id: question_id.clone(),
-                outcome: QuestionOutcome::Cancelled,
-            });
-        }
-    }
+/// What closes a copy of the log `events`, whose requests stay the ones of the session that
+/// it was copied from: nobody can answer them in the copy.
+pub(crate) fn copy_recovery(events: &[Event]) -> Vec<CommittedPayload> {
+    let open = Unsettled::in_log(events);
+    let mut recovery = Recovery {
+        turn_id: None,
+        repair: open.closing("the session was forked before the user answered"),
+        last_seq: 0,
+        last_counter: events.iter().map(counter_of).max().unwrap_or(0),
+    };
+    close_shells(&open, None, &[], &mut recovery);
+    recovery.repair
 }
 
-/// Resolve every MCP elicitation the log leaves open as cancelled.
-///
-/// A request the client never answered, because the process died while the owner
-/// was reading the form or a hook was running, has no owner to wake when the
-/// session resumes. It closes as cancelled without replaying the hook or asking
-/// again.
-fn close_unanswered_elicitations(events: &[Event], recovery: &mut Recovery) {
-    let mut pending: Vec<(String, String, String)> = Vec::new();
-    for event in events {
-        match &event.payload {
-            EventPayload::McpElicitationRequested {
-                server,
-                request_id,
-                mode,
-                ..
-            } => pending.push((server.clone(), request_id.clone(), mode.clone())),
-            EventPayload::McpElicitationResolved {
-                server, request_id, ..
-            } => {
-                pending.retain(|(open_server, open_id, _)| {
-                    open_server != server || open_id != request_id
-                });
-            }
-            _ => {}
-        }
-    }
-    for (server, request_id, mode) in pending {
-        let settled = recovery.repair.iter().any(|payload| {
-            matches!(
-                payload,
-                CommittedPayload::McpElicitationResolved { server: done_server, request_id: done_id, .. }
-                if done_server == &server && done_id == &request_id
-            )
-        });
-        if !settled {
-            recovery
-                .repair
-                .push(CommittedPayload::McpElicitationResolved {
-                    server,
-                    request_id,
-                    mode,
-                    action: "cancel".to_owned(),
-                    source: "cancel".to_owned(),
-                    reason: Some("cancelled".to_owned()),
-                });
-        }
-    }
-}
-
-fn turn_recovery(
+/// Close the last turn, when the log started one and never finished it.
+fn close_turn(
     events: &[Event],
+    open: &Unsettled<'_>,
     leftover: Option<Leftover>,
     descendants: &[Descendant],
-) -> Recovery {
-    let last_seq = events
-        .iter()
-        .filter_map(|event| event.seq())
-        .max()
-        .unwrap_or(0);
-    let last_counter = events.iter().map(counter_of).max().unwrap_or(0);
-
+    recovery: &mut Recovery,
+) {
     // The turn in flight is the last `turn.started`; if it was finished, there is
     // nothing to repair and the next turn is the whole story.
     let Some((turn_id, at)) = last_turn(events) else {
-        return Recovery {
-            turn_id: None,
-            repair: Vec::new(),
-            last_seq,
-            last_counter,
-        };
+        return;
     };
-
+    recovery.turn_id = Some(turn_id.clone());
+    if finished_in(&events[at..], &turn_id) {
+        return;
+    }
     let in_flight: Vec<&Event> = events[at..].iter().collect();
-    let finished = finished_in(&events[at..], &turn_id);
-
-    let mut recovery = Recovery {
-        turn_id: Some(turn_id.clone()),
-        repair: Vec::new(),
-        last_seq,
-        last_counter,
-    };
-    // A command the dead process was hosting was written down with no account of
-    // how it ended. Those close first: the call that hosted one gets its own
-    // result below, and a result must not sit above the command it is about.
-    //
-    // This runs whether or not the turn was finished. A command the session ran
-    // in the background outlives the call that started it, so a turn can be over
-    // while the command is not, and a resume has to close it either way.
-    let mut open: Vec<(InvocationId, Option<CallId>)> = Vec::new();
-    for event in &in_flight {
-        match &event.payload {
-            EventPayload::CommandInvoked {
-                invocation_id,
-                call_id,
-                ..
-            } => open.push((invocation_id.clone(), call_id.clone())),
-            EventPayload::CommandFinished { invocation_id, .. } => {
-                if let Some(index) = open.iter().position(|(id, _)| id == invocation_id) {
-                    open.remove(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    // The calls that were hosting a command when the process died: the only ones
-    // that can have been waiting on a session below this one.
-    let hosting: Vec<CallId> = open.iter().filter_map(|(_, call)| call.clone()).collect();
-    for (invocation_id, _) in open {
-        // The same exit code a live stop earns: it did not finish on its own.
-        recovery.repair.push(CommittedPayload::CommandFinished {
-            invocation_id,
-            exit_code: 1,
-            duration_ms: 0,
-        });
-    }
-
-    // A question the model asked and nobody answered closed as cancelled, never
-    // as an answer, before the call it was about is closed. This runs even when
-    // the turn finished: a dangling request is never actionable on resume. The whole
-    // log is read, because an agent can ask in one turn and still wait in a later one.
-    let mut pending_questions: Vec<(&QuestionId, &CallId)> = Vec::new();
-    for event in events {
-        match &event.payload {
-            EventPayload::QuestionRequested {
-                question_id,
-                call_id,
-                ..
-            } => {
-                pending_questions.push((question_id, call_id));
-            }
-            EventPayload::QuestionResolved { question_id, .. } => {
-                pending_questions.retain(|(id, _)| *id != question_id);
-            }
-            _ => {}
-        }
-    }
-    for (question_id, _) in &pending_questions {
-        recovery.repair.push(CommittedPayload::QuestionResolved {
-            question_id: (*question_id).clone(),
-            outcome: QuestionOutcome::Cancelled,
-        });
-    }
-
-    // A grant nobody answered granted nothing. Close it as refused on resume.
-    let mut pending_grants: Vec<&servo_agent_sdk::GrantId> = Vec::new();
-    for event in events {
-        match &event.payload {
-            EventPayload::GrantRequested { grant_id, .. } => pending_grants.push(grant_id),
-            EventPayload::GrantResolved { grant_id, .. } => {
-                pending_grants.retain(|id| *id != grant_id);
-            }
-            _ => {}
-        }
-    }
-    for grant_id in pending_grants {
-        recovery.repair.push(CommittedPayload::GrantResolved {
-            grant_id: grant_id.clone(),
-            decision: servo_agent_sdk::GrantDecision::Deny,
-            by: ApprovalBy::Policy,
-        });
-    }
-
-    // A permission nobody gave is a refusal. The whole log is read for them, and a
-    // finished turn's too, because a background job can ask at any time and outlive
-    // the turn it asked in.
+    // The whole log is read for them, because a background job can ask at any time.
     let waiting = unanswered_permissions(events);
-    recovery
-        .repair
-        .extend(waiting.iter().map(refused_permission));
-
-    if finished {
-        return recovery;
-    }
-
-    // An approval nobody answered granted nothing, and the log says so before
-    // the call it was about is closed.
-    let mut pending: Vec<(&ApprovalId, &CallId)> = Vec::new();
-    for event in &in_flight {
-        match &event.payload {
-            EventPayload::ApprovalRequested {
-                approval_id,
-                call_id,
-                ..
-            } => pending.push((approval_id, call_id)),
-            EventPayload::ApprovalResolved { approval_id, .. } => {
-                pending.retain(|(id, _)| *id != approval_id);
-            }
-            _ => {}
-        }
-    }
-    for (approval_id, _) in &pending {
-        recovery.repair.push(CommittedPayload::ApprovalResolved {
-            approval_id: (*approval_id).clone(),
-            decision: ApprovalDecision::Deny,
-            by: ApprovalBy::Policy,
-        });
-    }
 
     // The results the turn already has, in the order they were written. A
     // provider may reuse a call id within one turn, so a result answers one
@@ -512,15 +324,15 @@ fn turn_recovery(
     // not.
     let note = running.as_ref().map(|running| {
         // Waiting on an answer, the command had already exited.
-        if pending.iter().any(|(_, call)| *call == running)
+        if open.approval_for(running).is_some()
             || waiting
                 .iter()
                 .any(|open| open.rerun && open.call_id == Some(running))
         {
             Cow::Borrowed(UNANSWERED_APPROVAL_NOTE)
-        } else if pending_questions.iter().any(|(_, call)| *call == running) {
+        } else if open.asks(running) {
             Cow::Borrowed(UNANSWERED_QUESTION_NOTE)
-        } else if hosting.contains(running) {
+        } else if open.hosts(running) {
             running_note(leftover, descendants)
         } else {
             Cow::Borrowed(leftover.map_or(NO_VERDICT_NOTE, Leftover::note))
@@ -589,7 +401,6 @@ fn turn_recovery(
         reason: TurnReason::Interrupted,
         stopped_by: None,
     });
-    recovery
 }
 
 /// One permission question the log never answers.
@@ -630,158 +441,41 @@ fn unanswered_permissions(events: &[Event]) -> Vec<OpenPermission<'_>> {
     open
 }
 
-fn refused_permission(open: &OpenPermission<'_>) -> CommittedPayload {
-    CommittedPayload::PermissionResolved {
-        permission_id: open.id.clone(),
-        answer: PermissionDecision::Deny,
-        by: ApprovalBy::Policy,
-        reason: Some("servo ended before the user answered".to_owned()),
-        keyed: Vec::new(),
-    }
-}
-
-fn payloads(events: &[Event]) -> impl Iterator<Item = &EventPayload> {
-    events.iter().map(|event| &event.payload)
-}
-
-/// What the log, or the repair so far, already says ended.
-struct Settled<'a> {
-    payloads: Vec<&'a EventPayload>,
-}
-
-impl Settled<'_> {
-    fn invocation(&self, id: &InvocationId) -> bool {
-        self.payloads.iter().any(|payload| {
-            matches!(payload, EventPayload::CommandFinished { invocation_id, .. } if invocation_id == id)
-        })
-    }
-
-    fn approval(&self, id: &ApprovalId) -> bool {
-        self.payloads.iter().any(|payload| {
-            matches!(payload, EventPayload::ApprovalResolved { approval_id, .. } if approval_id == id)
-        })
-    }
-
-    fn question(&self, id: &QuestionId) -> bool {
-        self.payloads.iter().any(|payload| {
-            matches!(payload, EventPayload::QuestionResolved { question_id, .. } if question_id == id)
-        })
-    }
-}
-
 /// Close every command a person ran that the log started and never finished.
 ///
 /// The result is the one a live interrupt writes, with the note a model's command
 /// would get: the executor's verdict on the process group when there is one, which
-/// can only belong to the last command the log started. Anything the command had
-/// open is closed ahead of it: the plugin commands it was hosting, unless the
-/// turn's repair already closed them, and a request to rerun it, which granted
-/// nothing. The message a result becomes gets an id above everything the log used.
+/// can only belong to the last command the log started. What the command had open is
+/// closed ahead of it and still says what became of it. The message a result becomes
+/// gets an id above everything the log used.
 fn close_shells(
-    events: &[Event],
+    open: &Unsettled<'_>,
     leftover: Option<Leftover>,
     descendants: &[Descendant],
     recovery: &mut Recovery,
 ) {
-    let open: Vec<(&CallId, &str)> = payloads(events)
-        .filter_map(|payload| match payload {
-            EventPayload::ShellStarted {
-                shell_id, command, ..
-            } if !payloads(events).any(|later| {
-                matches!(later, EventPayload::ShellFinished { shell_id: done, .. } if done == shell_id)
-            }) =>
-            {
-                Some((shell_id, command.as_str()))
-            }
-            _ => None,
-        })
-        .collect();
-
-    for (index, (shell_id, command)) in open.iter().enumerate() {
-        let (closing, waiting, unstarted, asking, hosting) = {
-            // What the log itself says is open names who was hosting, and what the
-            // turn's repair has closed since only says what is left to close: a
-            // command the turn's repair settled was still hosting when the process
-            // died, and the sessions below it were still running.
-            let logged = Settled {
-                payloads: payloads(events).collect(),
-            };
-            let repaired: Vec<EventPayload> = recovery
-                .repair
-                .iter()
-                .cloned()
-                .map(EventPayload::from)
-                .collect();
-            let settled = Settled {
-                payloads: payloads(events).chain(&repaired).collect(),
-            };
-            let mut closing = Vec::new();
-            let mut waiting = false;
-            let mut unstarted = false;
-            let mut asking = false;
-            let mut hosting = false;
-            for payload in payloads(events) {
-                match payload {
-                    EventPayload::CommandInvoked {
-                        call_id: Some(call_id),
-                        invocation_id,
-                        ..
-                    } if call_id == *shell_id && !logged.invocation(invocation_id) => {
-                        hosting = true;
-                        if !settled.invocation(invocation_id) {
-                            closing.push(CommittedPayload::CommandFinished {
-                                invocation_id: invocation_id.clone(),
-                                exit_code: 1,
-                                duration_ms: 0,
-                            });
-                        }
-                    }
-                    EventPayload::ApprovalRequested {
-                        approval_id,
-                        call_id,
-                        detail,
-                    } if call_id == *shell_id && !settled.approval(approval_id) => {
-                        waiting = true;
-                        // Nothing refused and no status: it was asked ahead.
-                        unstarted = detail.denials.is_empty() && detail.exit_code.is_none();
-                        closing.push(CommittedPayload::ApprovalResolved {
-                            approval_id: approval_id.clone(),
-                            decision: ApprovalDecision::Deny,
-                            by: ApprovalBy::Policy,
-                        });
-                    }
-                    EventPayload::QuestionRequested {
-                        question_id,
-                        call_id,
-                        ..
-                    } if call_id == *shell_id && !settled.question(question_id) => {
-                        asking = true;
-                        closing.push(CommittedPayload::QuestionResolved {
-                            question_id: question_id.clone(),
-                            outcome: QuestionOutcome::Cancelled,
-                        });
-                    }
-                    _ => {}
-                }
-            }
-            (closing, waiting, unstarted, asking, hosting)
-        };
-        recovery.repair.extend(closing);
+    let last = open.shells.len();
+    for (index, (shell_id, command)) in open.shells.iter().enumerate() {
+        let is_last = index + 1 == last;
+        let approval = open.approval_for(shell_id);
+        // Nothing refused and no status: it was asked ahead.
+        let is_unstarted =
+            approval.is_some_and(|detail| detail.denials.is_empty() && detail.exit_code.is_none());
 
         // A verdict is about one group, and the record it came from names no
         // command: it is the newest command's, since each one is closed or
         // reconciled before the next begins.
         // Sessions below this one can only have been waited on by a command that
         // was hosting a plugin command, the same rule a model's call follows.
-        let note: Cow<'static, str> = if unstarted {
+        let note: Cow<'static, str> = if is_unstarted {
             Cow::Borrowed(UNSTARTED_APPROVAL_NOTE)
-        } else if waiting {
+        } else if approval.is_some() {
             Cow::Borrowed(UNANSWERED_APPROVAL_NOTE)
-        } else if asking {
+        } else if open.asks(shell_id) {
             Cow::Borrowed(UNANSWERED_QUESTION_NOTE)
-        } else if index + 1 == open.len() && hosting {
+        } else if is_last && open.hosts(shell_id) {
             running_note(leftover, descendants)
-        } else if index + 1 == open.len() {
+        } else if is_last {
             Cow::Borrowed(leftover.map_or(NO_VERDICT_NOTE, Leftover::note))
         } else {
             Cow::Borrowed(NO_VERDICT_NOTE)
@@ -899,46 +593,59 @@ fn calls(events: &[&Event]) -> Vec<CallId> {
     calls
 }
 
-/// The number in `msg_7`/`req_7`/`turn_7`/`shell_7`, so a resumed session does not reissue
-/// an id it already used.
+/// The highest number in the ids that `event` names, such as `msg_7`, `req_7`, or `grant_7`,
+/// so a resumed session does not reissue an id it already used.
 fn counter_of(event: &Event) -> u64 {
-    // The one event that carries two ids: the command's own and the message it
-    // became.
-    if let EventPayload::ShellFinished {
-        shell_id, msg_id, ..
-    } = &event.payload
-    {
-        return number_in(shell_id.as_str()).max(number_in(msg_id.as_str()));
-    }
-    let id = match &event.payload {
+    let ids = match &event.payload {
         EventPayload::UserMessage { msg_id, .. }
         | EventPayload::OutsideMessage { msg_id, .. }
         | EventPayload::DeveloperMessage { msg_id, .. }
         | EventPayload::AgentReport { msg_id, .. }
         | EventPayload::HookContext { msg_id, .. }
         | EventPayload::AgentDirections { msg_id, .. }
-        | EventPayload::ModelResponse { msg_id, .. } => msg_id.as_str(),
+        | EventPayload::ModelResponse { msg_id, .. } => [Some(msg_id.as_str()), None],
         EventPayload::TurnStarted { turn_id } | EventPayload::TurnFinished { turn_id, .. } => {
-            turn_id.as_str()
+            [Some(turn_id.as_str()), None]
         }
-        EventPayload::ModelRequest { req_id, .. } => req_id.as_str(),
-        EventPayload::ModelError { req_id, .. } | EventPayload::ModelRetry { req_id, .. } => {
-            req_id.as_str()
-        }
-        EventPayload::ApprovalRequested { approval_id, .. } => approval_id.as_str(),
-        EventPayload::PermissionRequested { permission_id, .. } => permission_id.as_str(),
-        EventPayload::QuestionRequested { question_id, .. } => question_id.as_str(),
-        EventPayload::ShellStarted { shell_id, .. } => shell_id.as_str(),
-        _ => return 0,
+        EventPayload::ModelRequest { req_id, .. }
+        | EventPayload::ModelError { req_id, .. }
+        | EventPayload::ModelRetry { req_id, .. } => [Some(req_id.as_str()), None],
+        EventPayload::ShellStarted { shell_id, .. } => [Some(shell_id.as_str()), None],
+        // The command's own and the message it became.
+        EventPayload::ShellFinished {
+            shell_id, msg_id, ..
+        } => [Some(shell_id.as_str()), Some(msg_id.as_str())],
+        // What is asked beside the model's calls has a call of its own, from the same counter.
+        EventPayload::ApprovalRequested {
+            approval_id,
+            call_id,
+            ..
+        } => [Some(approval_id.as_str()), Some(call_id.as_str())],
+        EventPayload::PermissionRequested {
+            permission_id,
+            call_id,
+            ..
+        } => [
+            Some(permission_id.as_str()),
+            call_id.as_ref().map(CallId::as_str),
+        ],
+        EventPayload::QuestionRequested {
+            question_id,
+            call_id,
+            ..
+        } => [Some(question_id.as_str()), Some(call_id.as_str())],
+        EventPayload::GrantRequested { grant_id, .. } => [Some(grant_id.as_str()), None],
+        _ => [None, None],
     };
-    number_in(id)
+    ids.into_iter().flatten().map(number_in).max().unwrap_or(0)
 }
 
+/// The number that the counter of a session put in `id`: after a word and one `_`. A longer
+/// one is of an id that a provider chose.
 fn number_in(id: &str) -> u64 {
-    id.rsplit('_')
-        .next()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0)
+    id.split_once('_')
+        .and_then(|(_, number)| number.parse::<u32>().ok())
+        .map_or(0, u64::from)
 }
 
 #[cfg(test)]

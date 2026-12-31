@@ -4,72 +4,54 @@
 //! whole conversation goes with every request and nothing is stored, so the
 //! thinking a reply came with is encrypted and has to go back as it came.
 
-use std::fmt;
-
-use async_trait::async_trait;
-use futures::stream::BoxStream;
-use reqwest::header::HeaderMap;
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
-    EndpointSecrets, Error, ModelDelta, ModelRequest, Provider, Result, WireRequest,
-};
-use tokio_util::sync::CancellationToken;
+use servo_agent_sdk::{Error, Result};
 
-use crate::config::{Endpoint, RESPONSES_API};
-use crate::provider::chat_completions::validate_knobs;
-use crate::provider::http::{self, Timeouts, build_headers};
+use crate::config::{CacheMode, RESPONSES_API};
+use crate::provider::api::{Api, any_forced_call, list_as, send_as, under};
+use crate::provider::chat_completions::{self, validate_knobs};
+use crate::provider::list::Publisher;
+use crate::provider::{FrozenEncoders, OPENAI_URL, ThinkingRule, bearer};
 
 pub(super) mod decode;
 pub(crate) mod encoder;
 
-pub(crate) struct Responses {
-    base_url: String,
-    model: String,
-    api_key: String,
-    extra_body: Map<String, Value>,
-    headers: HeaderMap,
-    secrets: EndpointSecrets,
-    client: reqwest::Client,
-}
-
-impl fmt::Debug for Responses {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Responses")
-            .field("base_url", &servo_agent_sdk::redacted_url(&self.base_url))
-            .field("model", &self.model)
-            // Values can be credentials, so only the names are printed.
-            .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
-            .field("headers", &self.headers.keys().collect::<Vec<_>>())
-            .finish_non_exhaustive()
-    }
-}
-
-impl Responses {
-    pub(crate) fn with_key(
-        endpoint: &Endpoint,
-        model: impl Into<String>,
-        api_key: impl Into<String>,
-    ) -> Result<Self> {
-        refuse_unsupported(&endpoint.extra_body)?;
-        let api_key = api_key.into();
-        Ok(Self {
-            base_url: endpoint.base_url.clone(),
-            model: model.into(),
-            headers: build_headers(&endpoint.headers)?,
-            secrets: EndpointSecrets::derive(
-                Some(&endpoint.base_url),
-                Some(&api_key),
-                servo_agent_sdk::secret_header_values(&endpoint.headers),
-                &endpoint.extra_body,
-            ),
-            api_key,
-            extra_body: endpoint.extra_body.clone(),
-            client: crate::provider::shared_http_client(&endpoint.base_url).map_err(|error| {
-                Error::Other(format!("could not build the http client: {error}"))
-            })?,
-        })
-    }
-}
+pub(super) const API: Api = Api {
+    name: RESPONSES_API,
+    type_name: "Responses",
+    default_url: OPENAI_URL,
+    url: |base_url, _, _| under(base_url, "/responses"),
+    auth: |_, _, key| bearer(key),
+    own_headers: (
+        chat_completions::OWN_HEADERS,
+        chat_completions::OWN_HEADERS_HINT,
+    ),
+    refuse_settings: refuse_unsupported,
+    refuse_forced_call: any_forced_call,
+    refuse_unsendable: |_, _, req| {
+        refuse_unsupported(&req.params)?;
+        validate_knobs(&req.params, &Map::new())
+    },
+    encode: encoder::encode_body,
+    encoders: FrozenEncoders {
+        current: encoder::ENCODER_VERSION,
+        supported: encoder::SUPPORTED_ENCODER_VERSIONS,
+        encode_at: encoder::encode_body_at,
+    },
+    send: send_as::<decode::Decoder>,
+    report: std::convert::identity,
+    publisher: Publisher::OpenAi,
+    list: list_as::<decode::Decoder>,
+    cache_mode: CacheMode::Prefix,
+    takes_cache_markers: false,
+    takes_cache_key: true,
+    requires_output_limit: false,
+    has_google_response_format: false,
+    thinking: Some(ThinkingRule::Model),
+    // On this API it is the message's `phase`, a label that has to go back even when the
+    // words have changed.
+    signs_text: false,
+};
 
 /// Refuse what would leave the conversation on the server, what this API does not
 /// have, and what Servo would pay for and discard. `null` is the setting unset, and
@@ -101,40 +83,6 @@ pub(super) fn refuse_unsupported(body: &Map<String, Value>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[async_trait]
-impl Provider for Responses {
-    fn id(&self) -> &str {
-        RESPONSES_API
-    }
-
-    fn encoder_version(&self) -> u32 {
-        encoder::ENCODER_VERSION
-    }
-
-    /// The refusals are made here and not in the encoder, so a record of what an
-    /// older build sent can always be encoded again.
-    fn encode(&self, req: &ModelRequest) -> Result<WireRequest> {
-        refuse_unsupported(&req.params)?;
-        validate_knobs(&req.params, &Map::new())?;
-        encoder::encode_body(&self.model, &self.extra_body, req)
-    }
-
-    async fn send(
-        &self,
-        wire: WireRequest,
-        cancel: CancellationToken,
-    ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
-        let url = http::endpoint_url(&self.base_url, "/responses");
-        let request = self
-            .client
-            .post(&url)
-            .headers(self.headers.clone())
-            .headers(super::bearer(&self.api_key)?);
-        let timeouts = Timeouts::default();
-        http::send::<decode::Decoder>(request, &url, wire, cancel, &self.secrets, timeouts).await
-    }
 }
 
 #[cfg(test)]

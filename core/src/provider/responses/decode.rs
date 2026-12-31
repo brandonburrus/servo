@@ -9,6 +9,7 @@ use servo_agent_sdk::{
     ProviderOpaque, ReasoningDelta, ReasoningField, Result, ServedBy, TextDelta, Usage,
 };
 
+use crate::provider::classify::InReply;
 use crate::provider::http::{self, label};
 
 #[derive(Deserialize)]
@@ -157,6 +158,8 @@ impl WireError {
     fn status(&self, code: Option<&str>) -> Option<u16> {
         Some(match (code, self.kind.as_deref()) {
             (Some("context_length_exceeded" | "invalid_thinking" | "invalid_prompt"), _) => 400,
+            // A gateway numbers it.
+            (Some("402"), _) => 402,
             // The API has over a dozen, all for an image it could not use.
             (Some(code), _) if code.contains("image") => 400,
             (Some("misalignment_policy_violation"), _) => 403,
@@ -185,19 +188,15 @@ impl WireError {
             Some(Value::Number(code)) => Some(code.to_string()),
             _ => None,
         };
-        match self.status(code.as_deref()) {
-            Some(status) => ProviderError::Status {
-                status,
-                message,
-                retry_after_ms: None,
-                code,
-                error_type: self.kind,
-                param: self.param,
-            },
-            // It said nothing about itself, so it is a stream that broke.
-            None if code.is_none() && self.kind.is_none() => ProviderError::Stream(message),
-            None => ProviderError::Decode(message),
+        InReply {
+            message,
+            status: self.status(code.as_deref()),
+            unnamed: code.is_none() && self.kind.is_none(),
+            code,
+            error_type: self.kind,
+            param: self.param,
         }
+        .error()
     }
 }
 

@@ -295,7 +295,9 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
     a path ending in `/v1/traces` selects `http`; every other endpoint defaults to
     `grpc` (so `http://localhost:4317` is gRPC).
   - `include_content` (boolean, default `false`): when true, interaction content is
-    exported; credentials are never exported, even then. Config is reloaded for each
+    exported; credentials are never exported, even then. What has several parts, such
+    as the arguments of a command, is redacted part by part before it is encoded, and
+    arguments that do not parse are left out. Config is reloaded for each
     session create or resume, so opt-in and `include_content` follow that session's
     config while the process's one exporter, queue, and retry pause stay shared.
 - **Local diagnostic log.** `logging` holds:

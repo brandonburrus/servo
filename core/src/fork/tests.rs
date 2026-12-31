@@ -754,3 +754,29 @@ fn a_result_for_a_call_nobody_announced_moves_nothing() {
     let events = numbered(vec![asked(), answered("call_9")]);
     assert_eq!(settled(&events), events.len());
 }
+
+/// A fork copies the blobs that `cited_blobs` names, so a blob that an event cites under any
+/// field has to be among them.
+#[test]
+fn every_blob_that_an_event_cites_is_named() {
+    fn cited(value: &serde_json::Value, found: &mut usize) {
+        match value {
+            serde_json::Value::String(text) if text.starts_with("sha256:") => *found += 1,
+            serde_json::Value::Array(items) => items.iter().for_each(|item| cited(item, found)),
+            serde_json::Value::Object(fields) => {
+                fields.values().for_each(|field| cited(field, found));
+            }
+            _ => {}
+        }
+    }
+    for event in crate::observation::every_event() {
+        let mut found = 0;
+        cited(&event, &mut found);
+        let payload: CommittedPayload = serde_json::from_value(event.clone()).expect("a payload");
+        assert_eq!(
+            EventPayload::from(payload).cited_blobs().len(),
+            found,
+            "{event}"
+        );
+    }
+}

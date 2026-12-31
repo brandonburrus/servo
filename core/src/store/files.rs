@@ -145,46 +145,13 @@ pub(crate) fn create_new_dir_private(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
-/// Open a file, creating it owner-only when it is new (Unix only).
-///
-/// `O_NONBLOCK` makes opening a FIFO in place of the expected file return at
-/// once instead of waiting for a writer, which no reader here wants. Other
-/// non-regular files are rejected after the open, before any read.
-pub(super) fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-        options
-            .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits());
-    }
-    options.open(path)
-}
-
-/// Open a session's log to read, without following a symlink planted in its place, and
-/// only if it is a regular file.
-///
-/// A log can be of any length, so whoever reads it does so [line by line](each_line).
-pub(super) fn open_log(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    let file = open_private(path, &mut options)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
-    }
-    Ok(file)
-}
-
-/// Open any other session-owned file to read, as [`open_log`] does.
+/// Open any other session-owned file to read, as [`open_regular`] opens it.
 ///
 /// Only a file no larger than [`MAX_PRIVATE_FILE_BYTES`] is opened, and
 /// the reader stops one byte past that even if the file grows after its size is
 /// checked, which a caller refuses with [`within_limit`].
 fn open_bounded(path: &Path) -> io::Result<io::Take<File>> {
-    let file = open_log(path)?;
+    let file = open_regular(path)?;
     if file.metadata()?.len() > MAX_PRIVATE_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -217,12 +184,8 @@ pub(crate) fn read_private(path: &Path) -> io::Result<Vec<u8>> {
 /// Copy a session-owned file into another session, owner-only and never over an
 /// existing file, without following a symlink at either end.
 pub(super) fn copy_private(from: &Path, to: &Path) -> Result<(), StoreError> {
-    let mut read = OpenOptions::new();
-    read.read(true);
-    let mut source = open_private(from, &mut read).map_err(|error| StoreError::io(from, error))?;
-    let mut write = OpenOptions::new();
-    write.write(true).create_new(true);
-    let mut target = open_private(to, &mut write).map_err(|error| StoreError::io(to, error))?;
+    let mut source = open_regular(from).map_err(|error| StoreError::io(from, error))?;
+    let mut target = durable::open_new(to).map_err(|error| StoreError::io(to, error))?;
     io::copy(&mut source, &mut target).map_err(|error| StoreError::io(to, error))?;
     target.sync_all().map_err(|error| StoreError::io(to, error))
 }

@@ -1,7 +1,5 @@
 //! Frozen encoder version 1: the Messages API as of `anthropic-version: 2026-10-21`.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Map, Value, json};
@@ -11,19 +9,22 @@ use servo_agent_sdk::{
     ToolDefinition, WireRequest,
 };
 
-use crate::provider::run_together;
+use crate::provider::conversation::{
+    Calls, IdRule, Writer, developer_text, object_arguments, take_object, take_set, walk, wire_name,
+};
 
 /// The output limit when neither the config nor the catalog knows one. Every
 /// Claude model allows at least this much.
 const FALLBACK_OUTPUT_LIMIT: u64 = 8_192;
 
-/// What opens a developer message. The API has no role that fits one, so it is
-/// user text, and without this line the model would take it for the person's.
-const DEVELOPER_PREFIX: &str =
-    "The following message comes from Servo, the program running this session, not from the user.";
-
 const MAX_TOOL_NAME_CHARS: usize = 200;
 const MAX_DOCUMENT_TITLE_CHARS: usize = 500;
+
+/// The API takes only letters, digits, `_`, and `-` in an ID, and no empty one.
+const IDS: IdRule = IdRule {
+    call: |id, suffix| format!("{}{suffix}", wire_name(id, usize::MAX)),
+    orphan: |id| wire_name(id, usize::MAX),
+};
 
 pub(super) fn encode_body(
     model: &str,
@@ -120,11 +121,6 @@ pub(super) fn body(
     Ok((Value::Object(body), stream))
 }
 
-/// Remove `key` and return its value, where `null` is the same as absent.
-fn take_set(map: &mut Map<String, Value>, key: &str) -> Option<Value> {
-    map.remove(key).filter(|value| !value.is_null())
-}
-
 /// Put the effort and the answer's schema in `output_config`, beside anything the
 /// endpoint's `extra_body` already has there.
 fn output_config(
@@ -132,15 +128,7 @@ fn output_config(
     req: &ModelRequest,
     response_format: Option<Value>,
 ) -> Result<()> {
-    let mut config = match take_set(body, "output_config") {
-        Some(Value::Object(config)) => config,
-        Some(_) => {
-            return Err(Error::Invalid(
-                "output_config must be an object; fix it in the endpoint's extra_body".to_owned(),
-            ));
-        }
-        None => Map::new(),
-    };
+    let mut config = take_object(body, "output_config")?;
     // The name Chat Completions has for it, which this API refuses.
     body.remove("reasoning_effort");
     match &req.reasoning_effort {
@@ -234,37 +222,32 @@ fn wire_tool_choice(choice: Option<Value>, one_at_a_time: bool) -> Option<Value>
 ///
 /// Tool results have to open the message that follows their calls, so a run is
 /// gathered whole before it is written.
-#[derive(Default)]
-struct Conversation {
+struct Conversation<'a> {
+    req: &'a ModelRequest,
+    cache: Option<&'a Value>,
+    /// Where the newest reply is among the messages.
+    newest: Option<usize>,
     wire: Vec<Value>,
     results: Vec<Value>,
     said: Vec<Value>,
-    /// Every call ID already written. The API refuses one it has seen, and other
-    /// endpoints reuse theirs from reply to reply.
-    used: BTreeSet<String>,
-    /// The IDs the newest reply's calls were written under, by the ID they had.
-    open: BTreeMap<String, VecDeque<String>>,
+    calls: Calls,
 }
 
-impl Conversation {
-    fn encode(req: &ModelRequest, cache: Option<&Value>) -> Result<Vec<Value>> {
-        let mut conversation = Self::default();
-        let newest = req
-            .messages
-            .iter()
-            .rposition(|message| matches!(message, Message::Assistant { .. }));
-        for (index, message) in req.messages.iter().enumerate() {
-            if let Message::Assistant { blocks, .. } = message {
-                // The end of the previous request. The lookup of a cached prefix
-                // goes back only 20 blocks from a marker, and one turn can add
-                // more than that.
-                let marker = cache.filter(|_| Some(index) == newest);
-                conversation.end_run(marker);
-                conversation.reply(blocks, req.replay_thinking.contains(&index));
-            } else {
-                conversation.other(message, req)?;
-            }
-        }
+impl<'a> Conversation<'a> {
+    fn encode(req: &'a ModelRequest, cache: Option<&'a Value>) -> Result<Vec<Value>> {
+        let mut conversation = Self {
+            req,
+            cache,
+            newest: req
+                .messages
+                .iter()
+                .rposition(|message| matches!(message, Message::Assistant { .. })),
+            wire: Vec::new(),
+            results: Vec::new(),
+            said: Vec::new(),
+            calls: Calls::new(IDS),
+        };
+        walk(req, &mut conversation)?;
         conversation.end_run(None);
         Ok(conversation.wire)
     }
@@ -281,61 +264,25 @@ impl Conversation {
         self.wire.push(json!({ "role": "user", "content": blocks }));
     }
 
-    fn other(&mut self, message: &Message, req: &ModelRequest) -> Result<()> {
-        match message {
-            // The API has no field for who of several people spoke.
-            Message::User { content, .. } => {
-                for part in content {
-                    self.said.extend(wire_part(part, req)?);
-                }
-            }
-            // The lines Servo puts around the words are one text with them.
-            Message::Outside { content, .. } => {
-                for part in &run_together(content) {
-                    self.said.extend(wire_part(part, req)?);
-                }
-            }
-            Message::Developer { content } => {
-                self.said
-                    .extend(text_block(&format!("{DEVELOPER_PREFIX}\n\n{content}")));
-            }
-            Message::Report { content } => self.said.extend(text_block(content)),
-            Message::Tool {
-                tool_call_id,
-                content,
-                is_error,
-                ..
-            } => {
-                let id = self
-                    .open
-                    .get_mut(tool_call_id.as_str())
-                    .and_then(VecDeque::pop_front)
-                    .unwrap_or_else(|| wire_name(tool_call_id.as_str()));
-                let mut parts = Vec::with_capacity(content.len());
-                for part in content {
-                    parts.extend(wire_part(part, req)?);
-                }
-                let mut result = json!({ "type": "tool_result", "tool_use_id": id });
-                // The API refuses a failed result that holds anything but text.
-                if *is_error && parts.iter().all(|part| part["type"] == "text") {
-                    result["is_error"] = json!(true);
-                }
-                if !parts.is_empty() {
-                    result["content"] = Value::Array(parts);
-                }
-                self.results.push(result);
-            }
-            _ => {
-                return Err(Error::Invalid(
-                    "this kind of message is not supported by this encoder".to_owned(),
-                ));
-            }
-        }
-        Ok(())
+    fn call(&mut self, call: &ToolCall) -> Value {
+        let name = wire_name(&call.name, MAX_TOOL_NAME_CHARS);
+        json!({
+            "type": "tool_use",
+            "id": self.calls.write(call.call_id.as_str(), &name),
+            "name": name,
+            "input": object_arguments(&call.arguments_raw),
+        })
     }
+}
 
-    fn reply(&mut self, blocks: &[AssistantBlock], with_thinking: bool) {
-        self.open.clear();
+impl Writer for Conversation<'_> {
+    fn reply(&mut self, index: usize, blocks: &[AssistantBlock]) {
+        // The end of the previous request. The lookup of a cached prefix goes back
+        // only 20 blocks from a marker, and one turn can add more than that.
+        let marker = self.cache.filter(|_| Some(index) == self.newest);
+        self.end_run(marker);
+        let with_thinking = self.req.replay_thinking.contains(&index);
+        self.calls.new_reply();
         let mut content = Vec::with_capacity(blocks.len());
         for block in blocks {
             match block {
@@ -353,59 +300,37 @@ impl Conversation {
         }
     }
 
-    fn call(&mut self, call: &ToolCall) -> Value {
-        let base = wire_name(call.call_id.as_str());
-        let mut id = base.clone();
-        let mut copy = 2;
-        while !self.used.insert(id.clone()) {
-            id = format!("{base}_{copy}");
-            copy += 1;
+    fn user(&mut self, content: &[ContentPart]) -> Result<()> {
+        for part in content {
+            self.said.extend(wire_part(part, self.req)?);
         }
-        self.open
-            .entry(call.call_id.as_str().to_owned())
-            .or_default()
-            .push_back(id.clone());
-        let name: String = wire_name(&call.name)
-            .chars()
-            .take(MAX_TOOL_NAME_CHARS)
-            .collect();
-        json!({
-            "type": "tool_use",
-            "id": id,
-            "name": name,
-            "input": wire_input(&call.arguments_raw),
-        })
+        Ok(())
     }
-}
 
-/// `text` in the characters the API allows in a call's ID and name.
-fn wire_name(text: &str) -> String {
-    let name: String = text
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if name.is_empty() {
-        "_".to_owned()
-    } else {
-        name
+    fn developer(&mut self, content: &str) {
+        self.said.extend(text_block(&developer_text(content)));
     }
-}
 
-/// A call's arguments as the object the API requires. What the model wrote may be
-/// no such thing, and refusing it here would end the session at that call.
-fn wire_input(raw: &str) -> Value {
-    if raw.trim().is_empty() {
-        return json!({});
+    fn report(&mut self, content: &str) {
+        self.said.extend(text_block(content));
     }
-    match serde_json::from_str(raw) {
-        Ok(Value::Object(input)) => Value::Object(input),
-        _ => json!({ "invalid_arguments": raw }),
+
+    fn result(&mut self, call_id: &str, content: &[ContentPart], is_error: bool) -> Result<()> {
+        let id = self.calls.answer(call_id).id;
+        let mut parts = Vec::with_capacity(content.len());
+        for part in content {
+            parts.extend(wire_part(part, self.req)?);
+        }
+        let mut result = json!({ "type": "tool_result", "tool_use_id": id });
+        // The API refuses a failed result that holds anything but text.
+        if is_error && parts.iter().all(|part| part["type"] == "text") {
+            result["is_error"] = json!(true);
+        }
+        if !parts.is_empty() {
+            result["content"] = Value::Array(parts);
+        }
+        self.results.push(result);
+        Ok(())
     }
 }
 

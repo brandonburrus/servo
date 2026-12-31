@@ -6309,6 +6309,19 @@ fn recorded_cache_key(events: &[servo_agent_sdk::Event]) -> Option<String> {
 ///
 /// Built from the settings rather than from the session, so the handle a command
 /// spawns through can write it before the session's first turn.
+/// The level that a resume of the session with `events` gives its `model`, as far as the log
+/// says. Nothing for the model's own default.
+pub(crate) fn chosen_effort(
+    events: &[servo_agent_sdk::Event],
+    provider: &str,
+    model: &str,
+) -> Option<ReasoningEffort> {
+    let key = (provider.to_owned(), model.to_owned());
+    ReasoningMemory::from_events(events)
+        .remembered(&key)
+        .cloned()
+}
+
 /// The explicit efforts a session log remembers for each provider/model.
 #[cfg(test)]
 fn reasoning_memory(events: &[servo_agent_sdk::Event]) -> BTreeMap<ModelKey, ReasoningEffort> {

@@ -220,3 +220,14 @@ fn how_a_job_stands_is_only_told_once_and_not_beside_its_other_news() {
     drop(mail.post(report("1", "the end")));
     assert_eq!(words(&mail), ["other", "failed", "the end"]);
 }
+
+#[test]
+fn the_news_of_a_run_waits_for_no_agent() {
+    let (mail, bell) = with_bell(Bell::default());
+    mail.wait_for(["1".to_owned()]);
+    drop(mail.post(Report {
+        agent: ReportedAgent::run("2", "checks"),
+        ..report("2", "needs a decision")
+    }));
+    assert_eq!(bell.rung.load(Ordering::SeqCst), 1);
+}

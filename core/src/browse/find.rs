@@ -1,12 +1,12 @@
 //! Finding the files of a project by name.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::fs;
 use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
-use super::{Browse, FRESH, Folder, Ignored};
-use crate::names::index::{Index, ROWS, SCAN_LIMIT, scan_with};
+use super::{Browse, FRESH, Ignored};
+use crate::names::index::{Index, ROWS, SCAN_LIMIT};
 
 /// What was looked at, for the next key that is typed.
 pub(super) struct Names {
@@ -55,44 +55,46 @@ impl Browse {
             (fits && at.elapsed() < FRESH).then(|| Arc::clone(names))
         });
         known.unwrap_or_else(|| {
-            let folder = Folder {
-                root: self.root.clone(),
-                protected: self.denied.clone(),
-            };
-            let own = scan_with(&folder, by_name);
-            let ignored = ignored.then(|| self.ignored(&own, by_name));
-            let names = Arc::new(Names {
-                by_name,
-                own,
-                ignored,
-            });
+            let names = Arc::new(self.walk(by_name, ignored));
             *held() = Some((Instant::now(), Arc::clone(&names)));
             names
         })
     }
 
-    /// What git ignores, beside what is in `own`. The folders nearest to the top come first, so
-    /// that one with very many files, such as `node_modules`, doesn't keep the others out.
-    fn ignored(&self, own: &Index, by_name: bool) -> Index {
-        let own: HashSet<&str> = own.paths().collect();
+    /// One walk over the folder, which puts each entry among the own ones or the ignored
+    /// ones. The folders nearest to the top come first, so that one with very many files,
+    /// such as `node_modules`, doesn't keep the others out. What git ignores is only gone
+    /// into when asked for.
+    fn walk(&self, by_name: bool, ignored: bool) -> Names {
         let real = |path: &std::path::PathBuf| path.canonicalize().unwrap_or_else(|_| path.clone());
         let denied: Vec<_> = self.denied.iter().map(real).collect();
-        let mut found = Vec::new();
-        // Each folder with a `/` at its end, and whether it is ignored itself.
-        let mut folders = VecDeque::from([(String::new(), false)]);
-        while let Some((above, is_ignored)) = folders.pop_front() {
-            let Ok(entries) = fs::read_dir(self.root.join(&above)) else {
+        let (mut own, mut others) = (Vec::new(), Vec::new());
+        // Each folder with a `/` at its end, and the rules in it unless it is ignored itself.
+        let mut folders = VecDeque::from([(String::new(), Some(Ignored::at_root(self)))]);
+        while let Some((above, mut rules)) = folders.pop_front() {
+            if own.len() >= SCAN_LIMIT && (!ignored || others.len() >= SCAN_LIMIT) {
+                break;
+            }
+            let folder = self.root.join(&above);
+            let Ok(entries) = fs::read_dir(&folder) else {
                 continue;
             };
             let mut entries: Vec<_> = entries
                 .flatten()
                 .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry)))
-                .filter(|(name, _)| name != ".git" && (by_name || !name.starts_with('.')))
                 .collect();
             entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-            // Read only for a folder that has something `own` lacks.
-            let mut rules = None;
+            // Those of the root are among its rules already.
+            if !above.is_empty()
+                && entries.iter().any(|(name, _)| name == ".gitignore")
+                && let Some(rules) = &mut rules
+            {
+                rules.add(self, &folder, &folder.join(".gitignore"));
+            }
             for (name, entry) in entries {
+                if name == ".git" || (!by_name && name.starts_with('.')) {
+                    continue;
+                }
                 let Ok(kind) = entry.file_type() else {
                     continue;
                 };
@@ -102,26 +104,32 @@ impl Browse {
                 {
                     continue;
                 }
-                let path = format!("{above}{name}{}", if kind.is_dir() { "/" } else { "" });
-                let covered = is_ignored
-                    || !own.contains(path.as_str())
-                        && rules
-                            .get_or_insert_with(|| {
-                                Ignored::on_the_way(self, above.trim_end_matches('/')).ok()
-                            })
-                            .as_ref()
-                            .is_some_and(|rules| rules.covers(&full, kind.is_dir()));
-                if covered {
-                    found.push((path.clone(), kind.is_dir()));
-                    if found.len() >= SCAN_LIMIT {
-                        return Index::of(found);
-                    }
+                let covered = rules
+                    .as_ref()
+                    .is_none_or(|rules| rules.covers(&full, kind.is_dir()));
+                let list = match covered {
+                    true if !ignored => continue,
+                    true => &mut others,
+                    false => &mut own,
+                };
+                if list.len() >= SCAN_LIMIT {
+                    continue;
                 }
-                if kind.is_dir() && (covered || own.contains(path.as_str())) {
-                    folders.push_back((path, covered));
+                let path = format!("{above}{name}{}", if kind.is_dir() { "/" } else { "" });
+                list.push((path.clone(), kind.is_dir()));
+                if kind.is_dir() {
+                    let inside = rules.as_ref().filter(|_| !covered).cloned();
+                    folders.push_back((path, inside));
                 }
             }
         }
-        Index::of(found)
+        Names {
+            by_name,
+            own: match by_name {
+                true => Index::of(own),
+                false => Index::new(own),
+            },
+            ignored: ignored.then(|| Index::of(others)),
+        }
     }
 }

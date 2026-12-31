@@ -99,6 +99,68 @@ pub trait Call: Serialize + DeserializeOwned + Send + 'static {
     /// Whether a key can be in what it is given. What could not be read of it is not said then,
     /// since that can be the key.
     const HOLDS_A_KEY: bool = false;
+    /// What both ends go by for a call to a host. It is said in the row of the method.
+    const FACTS: CallFacts = CallFacts::NONE;
+}
+
+/// What the two ends go by for one call to a host, beside its name and its answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CallFacts {
+    /// It gives the session something to do, or changes it. On a session that moved it is
+    /// done to the one that took its place.
+    pub changes: bool,
+    /// Its answer keeps its place among the events and the state around it, because the call
+    /// changes what they say. Any other answer goes ahead of what is long.
+    pub in_place: bool,
+    /// What it goes ahead of on its way to the host.
+    pub passes: Passes,
+}
+
+/// What a call goes ahead of among those that its client sent before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Passes {
+    #[default]
+    Nothing,
+    /// A file that is still going out, and nothing that is short.
+    Long,
+    Everything,
+}
+
+impl CallFacts {
+    const NONE: Self = Self {
+        changes: false,
+        in_place: false,
+        passes: Passes::Nothing,
+    };
+
+    const fn changes(mut self) -> Self {
+        self.changes = true;
+        self
+    }
+
+    const fn in_place(mut self) -> Self {
+        self.in_place = true;
+        self
+    }
+
+    const fn passes_long(mut self) -> Self {
+        self.passes = Passes::Long;
+        self
+    }
+
+    const fn passes_everything(mut self) -> Self {
+        self.passes = Passes::Everything;
+        self
+    }
+
+    /// Those of the call `method`, or none for a method that is not known.
+    #[must_use]
+    pub fn of(method: &str) -> Self {
+        let row = CALLS.iter().find(|(name, _)| *name == method);
+        row.map_or(Self::NONE, |(_, facts)| *facts)
+    }
 }
 
 /// The parameters of a notification, which is not answered.
@@ -109,7 +171,7 @@ pub trait Tell: Serialize + DeserializeOwned + Send + 'static {
 
 macro_rules! methods {
     (
-        calls { $($params:ty => $method:literal -> $reply:ty,)+ }
+        calls { $($params:ty => $method:literal -> $reply:ty $([$($fact:ident)+])?,)+ }
         asks { $($asked:ty => $question:literal -> $answer:ty,)+ }
         tells { $($told:ty => $name:literal,)+ }
         agents {
@@ -120,7 +182,13 @@ macro_rules! methods {
         $(impl Call for $params {
             const METHOD: &'static str = $method;
             type Reply = $reply;
+            const FACTS: CallFacts = CallFacts::NONE$($(.$fact())+)?;
         })+
+        /// Every call to a host.
+        pub const CALLS: &[(&str, CallFacts)] =
+            &[$(($method, <$params as Call>::FACTS),)+];
+        /// Those that can be about an agent.
+        pub const AGENT_CALLS: &[&str] = &[$($same,)+];
         $(impl Call for $asked {
             const METHOD: &'static str = $question;
             type Reply = $answer;
@@ -131,6 +199,7 @@ macro_rules! methods {
         $(impl Call for ForAgent<$about> {
             const METHOD: &'static str = $same;
             type Reply = $other;
+            const FACTS: CallFacts = <$about as Call>::FACTS;
         })+
         $(impl Tell for ForAgent<$of> {
             const METHOD: &'static str = $called;
@@ -177,42 +246,42 @@ macro_rules! methods {
 
 methods! {
     calls {
-        Hello => "hello" -> Welcome,
-        Open => "open" -> Moment,
+        Hello => "hello" -> Welcome [in_place],
+        Open => "open" -> Moment [in_place],
         History => "history" -> HistoryPage,
-        ViewOpen => "view.open" -> ViewMoment,
+        ViewOpen => "view.open" -> ViewMoment [in_place],
         ReadBlocks => "view.history" -> BlockPage,
-        ViewClose => "view.close" -> EmptyResult,
-        Place => "place" -> Settled,
-        SendInput => "send" -> Sent,
-        SteerInput => "steer" -> Steered,
-        TakeQueued => "queue.take" -> Taken,
-        DropQueued => "queue.drop" -> EmptyResult,
-        SendUnsent => "queue.send" -> Sent,
-        RetryTurn => "turn.retry" -> Sent,
+        ViewClose => "view.close" -> EmptyResult [in_place],
+        Place => "place" -> Settled [in_place],
+        SendInput => "send" -> Sent [changes in_place],
+        SteerInput => "steer" -> Steered [changes in_place],
+        TakeQueued => "queue.take" -> Taken [changes in_place],
+        DropQueued => "queue.drop" -> EmptyResult [changes in_place],
+        SendUnsent => "queue.send" -> Sent [changes in_place],
+        RetryTurn => "turn.retry" -> Sent [changes in_place],
         Attach => "attachment" -> StagedFile,
         ReleaseAttachment => "attachment.release" -> EmptyResult,
-        Interrupt => "interrupt" -> EmptyResult,
-        RunShell => "shell" -> ShellStarted,
-        Set => "set" -> EmptyResult,
-        SetBudget => "budget.set" -> EmptyResult,
-        Reload => "reload" -> ReloadReport,
-        ForkTake => "session.take" -> EmptyResult,
-        Apply => "apply" -> ConfigApplied,
-        GiveServers => "servers.give" -> ServersGiven,
+        Interrupt => "interrupt" -> EmptyResult [changes passes_long],
+        RunShell => "shell" -> ShellStarted [changes in_place],
+        Set => "set" -> EmptyResult [changes in_place],
+        SetBudget => "budget.set" -> EmptyResult [changes in_place],
+        Reload => "reload" -> ReloadReport [changes in_place],
+        ForkTake => "session.take" -> EmptyResult [changes],
+        Apply => "apply" -> ConfigApplied [changes in_place],
+        GiveServers => "servers.give" -> ServersGiven [changes in_place],
         OfferBrowser => "browser.offer" -> EmptyResult,
         AskForBrowser => "browser.ask" -> BrowserAllowed,
         CheckPermissions => "permissions.check" -> PermissionCheck,
         CheckGlob => "permission.covers" -> GlobCheck,
-        Answer => "answer" -> EmptyResult,
-        RunSlash => "slash.run" -> SlashEnded,
-        CancelSlash => "slash.cancel" -> EmptyResult,
+        Answer => "answer" -> EmptyResult [passes_long],
+        RunSlash => "slash.run" -> SlashEnded [changes in_place],
+        CancelSlash => "slash.cancel" -> EmptyResult [passes_long],
         Complete => "complete" -> Completions,
         ReadDetail => "page.detail" -> DetailText,
         FindInPage => "page.find" -> FoundRows,
         ActOnPage => "page.act" -> EmptyResult,
         PreviewAnswer => "page.preview" -> DetailText,
-        CloseAside => "aside.close" -> EmptyResult,
+        CloseAside => "aside.close" -> EmptyResult [passes_everything],
         ReadData => "data" -> Data,
         ReadContextUse => "context.use" -> ContextUse,
         ReadChangeViews => "changes.views" -> ChangeViews,
@@ -223,23 +292,23 @@ methods! {
         ReadModels => "session.models" -> ModelOffers,
         WriteHandoff => "session.handoff" -> HandoffDraft,
         StopHandoff => "session.handoff.stop" -> EmptyResult,
-        ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus,
-        StartAutoMerge => "auto_merge.start" -> AutoMergeStarted,
-        OpenOwnPull => "auto_merge.open" -> EmptyResult,
-        SetAutoMerge => "auto_merge.set" -> EmptyResult,
-        StopAutoMerge => "auto_merge.stop" -> EmptyResult,
-        ContinueAutoMerge => "auto_merge.continue" -> EmptyResult,
-        MergePull => "auto_merge.merge" -> EmptyResult,
+        ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus [in_place],
+        StartAutoMerge => "auto_merge.start" -> AutoMergeStarted [changes],
+        OpenOwnPull => "auto_merge.open" -> EmptyResult [changes],
+        SetAutoMerge => "auto_merge.set" -> EmptyResult [changes],
+        StopAutoMerge => "auto_merge.stop" -> EmptyResult [changes],
+        ContinueAutoMerge => "auto_merge.continue" -> EmptyResult [changes],
+        MergePull => "auto_merge.merge" -> EmptyResult [changes],
         ReadJobs => "jobs.list" -> JobList,
         ReadJobLog => "jobs.log" -> JobLog,
-        StopJob => "jobs.stop" -> EmptyResult,
-        PressWidget => "widget.press" -> WidgetAnswer,
+        StopJob => "jobs.stop" -> EmptyResult [changes],
+        PressWidget => "widget.press" -> WidgetAnswer [changes],
         ReadWidgetPage => "widget.page" -> WidgetPage,
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
         Present => "present" -> EmptyResult,
-        Leave => "leave" -> EmptyResult,
-        Stop => "stop" -> EmptyResult,
+        Leave => "leave" -> Departed [in_place],
+        Stop => "stop" -> EmptyResult [changes passes_long],
     }
     asks {
         AskParams => "ui.ask" -> AskResult,
@@ -639,16 +708,13 @@ impl Moved {
     );
 }
 
-/// Send a message as a turn of its own.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A message as it goes over the connection: all of an [`Input`](crate::Input) but its files,
+/// which each call names in its own way.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
-pub struct SendInput {
+pub struct MessageBody {
     pub text: String,
-    /// Files uploaded with [`Attach`]. They go with the message, also when it is refused: one
-    /// that is sent again needs them uploaded again.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<AttachmentId>,
     /// Where in `text` the person typed the name of a file or a skill, in bytes: see
     /// [`Input::expand`](crate::Input::expand). A client that has no person at it sends
     /// none.
@@ -691,27 +757,124 @@ pub struct SendInput {
     pub beside: Vec<OutsideText>,
 }
 
-impl SendInput {
+impl MessageBody {
     /// A message that says `text`.
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            attachments: Vec::new(),
-            expand: Vec::new(),
-            keyed: Vec::new(),
-            excerpts: Vec::new(),
-            front: false,
-            from: None,
-            typed: None,
-            send_id: None,
-            terms: None,
-            beside: Vec::new(),
+            ..Self::default()
         }
     }
 
-    with_fields!(
-        with_attachments => attachments: Vec<AttachmentId>,
+    /// `input` without its files, and the files. Both this and
+    /// [`into_input`](Self::into_input) name every field, so that neither can leave one out.
+    #[must_use]
+    pub fn of(input: crate::Input) -> (Self, Vec<crate::Attachment>) {
+        let crate::Input {
+            text,
+            attachments,
+            front,
+            expand,
+            keyed,
+            excerpts,
+            from,
+            typed,
+            send_id,
+            terms,
+            beside,
+        } = input;
+        let message = Self {
+            text,
+            expand,
+            keyed,
+            excerpts,
+            front,
+            from,
+            typed,
+            send_id,
+            terms: terms.map(|terms| *terms),
+            beside,
+        };
+        (message, attachments)
+    }
+
+    /// The message with `attachments` as its files.
+    #[must_use]
+    pub fn into_input(self, attachments: Vec<crate::Attachment>) -> crate::Input {
+        let Self {
+            text,
+            expand,
+            keyed,
+            excerpts,
+            front,
+            from,
+            typed,
+            send_id,
+            terms,
+            beside,
+        } = self;
+        crate::Input {
+            text,
+            attachments,
+            front,
+            expand,
+            keyed,
+            excerpts,
+            from,
+            typed,
+            send_id,
+            terms: terms.map(Box::new),
+            beside,
+        }
+    }
+}
+
+/// The builders of a call that carries a [`MessageBody`].
+macro_rules! of_the_message {
+    ($($name:ident => $field:ident: $type:ty),* $(,)?) => {
+        $(
+            #[must_use]
+            pub fn $name(mut self, $field: $type) -> Self {
+                self.message.$field = $field;
+                self
+            }
+        )*
+    };
+}
+
+/// Send a message as a turn of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SendInput {
+    #[serde(flatten)]
+    pub message: MessageBody,
+    /// Files uploaded with [`Attach`]. They go with the message, also when it is refused: one
+    /// that is sent again needs them uploaded again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentId>,
+}
+
+impl SendInput {
+    /// A message that says `text`.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self::of(MessageBody::new(text))
+    }
+
+    /// `message`, with no files yet.
+    #[must_use]
+    pub fn of(message: MessageBody) -> Self {
+        Self {
+            message,
+            attachments: Vec::new(),
+        }
+    }
+
+    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+
+    of_the_message!(
         with_expand => expand: Vec<Range<usize>>,
         with_keyed => keyed: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
@@ -803,52 +966,32 @@ const MICROS_PER_USD: f64 = 1.0e6;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct SteerInput {
-    pub text: String,
+    #[serde(flatten)]
+    pub message: MessageBody,
     /// As for [`SendInput::attachments`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentId>,
-    /// As for [`SendInput::expand`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub expand: Vec<Range<usize>>,
-    /// As for [`SendInput::keyed`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keyed: Vec<Range<usize>>,
-    /// As for [`SendInput::excerpts`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub excerpts: Vec<Excerpt>,
-    /// As for [`SendInput::from`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<String>,
-    /// As for [`SendInput::typed`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub typed: Option<String>,
-    /// As for [`SendInput::send_id`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub send_id: Option<QueueId>,
-    /// As for [`SendInput::beside`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub beside: Vec<OutsideText>,
 }
 
 impl SteerInput {
     /// A message that says `text`.
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
+        Self::of(MessageBody::new(text))
+    }
+
+    /// `message`, with no files yet.
+    #[must_use]
+    pub fn of(message: MessageBody) -> Self {
         Self {
-            text: text.into(),
+            message,
             attachments: Vec::new(),
-            expand: Vec::new(),
-            keyed: Vec::new(),
-            excerpts: Vec::new(),
-            from: None,
-            typed: None,
-            send_id: None,
-            beside: Vec::new(),
         }
     }
 
-    with_fields!(
-        with_attachments => attachments: Vec<AttachmentId>,
+    with_fields!(with_attachments => attachments: Vec<AttachmentId>);
+
+    of_the_message!(
         with_expand => expand: Vec<Range<usize>>,
         with_keyed => keyed: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
@@ -907,38 +1050,29 @@ impl TakeQueued {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Taken {
-    pub text: String,
+    #[serde(flatten)]
+    pub message: MessageBody,
     /// Its files, held for this client so that sending it again uploads nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<StagedFile>,
-    /// Where in `text` its names are, as they were sent.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub expand: Vec<Range<usize>>,
-    /// What of it came from the keyboard, as it was sent.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keyed: Vec<Range<usize>>,
-    /// The lines of files that went with it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub excerpts: Vec<Excerpt>,
-    /// The words that went with it and are not its sender's.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub beside: Vec<OutsideText>,
 }
 
 impl Taken {
     #[must_use]
     pub fn new(text: impl Into<String>, attachments: Vec<StagedFile>) -> Self {
+        Self::of(MessageBody::new(text), attachments)
+    }
+
+    /// `message`, with `attachments` held for its taker.
+    #[must_use]
+    pub fn of(message: MessageBody, attachments: Vec<StagedFile>) -> Self {
         Self {
-            text: text.into(),
+            message,
             attachments,
-            expand: Vec::new(),
-            keyed: Vec::new(),
-            excerpts: Vec::new(),
-            beside: Vec::new(),
         }
     }
 
-    with_fields!(
+    of_the_message!(
         with_expand => expand: Vec<Range<usize>>,
         with_keyed => keyed: Vec<Range<usize>>,
         with_excerpts => excerpts: Vec<Excerpt>,
@@ -2116,6 +2250,24 @@ impl Leave {
     pub fn with_end(mut self, end: bool) -> Self {
         self.end = end;
         self
+    }
+}
+
+/// The answer to [`Leave`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Departed {
+    /// Whether the session goes on without this client. With [`Leave::end`] it does where
+    /// another surface has it.
+    #[serde(default)]
+    pub goes_on: bool,
+}
+
+impl Departed {
+    #[must_use]
+    pub fn new(goes_on: bool) -> Self {
+        Self { goes_on }
     }
 }
 

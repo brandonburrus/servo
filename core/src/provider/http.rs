@@ -15,6 +15,8 @@ use servo_agent_sdk::{
 };
 use tokio_util::sync::CancellationToken;
 
+use super::classify::with_no_credit;
+
 /// How one API's replies are read.
 pub(super) trait Decoder: Default + Send + 'static {
     /// The longest one event may be.
@@ -63,6 +65,7 @@ fn with_kind(
     mut error: Error,
     named: impl Fn(Option<&str>, Option<&str>) -> Option<&'static str>,
 ) -> Error {
+    with_no_credit(&mut error);
     if error.is_quota() || error.is_context_length() {
         return error;
     }
@@ -326,6 +329,21 @@ struct Events<D> {
     /// byte-order mark. A mark left in front of the first field name is a field
     /// name, so the event it opens is dropped as unread.
     pristine: bool,
+    form: Form,
+}
+
+/// What a successful answer to a request for a stream turned out to be. Endpoints that
+/// ignore `stream`, or report an error with the status 200, answer with something else.
+#[derive(Debug, PartialEq, Eq)]
+enum Form {
+    /// Nothing but blanks and comments has arrived.
+    Unknown,
+    /// A stream of events.
+    Events,
+    /// One JSON value: the whole reply, or an error.
+    Json,
+    /// Neither, such as the page of a proxy, with how it begins.
+    Other(String),
 }
 
 impl<D: Decoder> Events<D> {
@@ -349,6 +367,7 @@ impl<D: Decoder> Events<D> {
             finished: false,
             failed: false,
             pristine: true,
+            form: Form::Unknown,
         }
     }
 
@@ -390,7 +409,11 @@ impl<D: Decoder> Events<D> {
                     self.done = true;
                     self.strip_bom();
                     let leftover = std::mem::take(&mut self.buffer);
-                    if !leftover.is_empty() {
+                    if self.form == Form::Json {
+                        self.whole(&leftover);
+                    } else if is_cut_off(&leftover) {
+                        self.fail(no_ending());
+                    } else if !leftover.is_empty() {
                         self.event(&leftover);
                     }
                     if !self.finished && !self.failed {
@@ -427,6 +450,21 @@ impl<D: Decoder> Events<D> {
     /// happened to split the bytes.
     fn drain(&mut self) {
         self.strip_bom();
+        if self.form == Form::Unknown {
+            let first = self.buffer.iter().find(|byte| !byte.is_ascii_whitespace());
+            if matches!(first, Some(b'{' | b'[')) {
+                self.form = Form::Json;
+            }
+        }
+        if self.form == Form::Json {
+            if self.buffer.len() > MAX_BODY_BYTES {
+                self.done = true;
+                self.fail(ProviderError::Decode(format!(
+                    "the reply is longer than {MAX_BODY_BYTES} bytes"
+                )));
+            }
+            return;
+        }
         while let Some(end) = event_end(&self.buffer) {
             let event = self.buffer.drain(..end).collect::<Vec<_>>();
             if event.len() > D::MAX_EVENT_BYTES {
@@ -482,8 +520,12 @@ impl<D: Decoder> Events<D> {
     /// Decode one event's `data:` payload into deltas.
     fn event(&mut self, event: &[u8]) {
         let Some(data) = data_of(event) else {
+            if self.form == Form::Unknown && !has_fields(event) {
+                self.form = Form::Other(String::from_utf8_lossy(event).trim().to_owned());
+            }
             return;
         };
+        self.form = Form::Events;
         let mut deltas = Vec::new();
         let outcome = self.decoder.event(&data, &mut deltas);
         self.ready.extend(deltas.into_iter().map(Ok));
@@ -500,9 +542,29 @@ impl<D: Decoder> Events<D> {
         }
     }
 
+    /// Read an answer that came whole though a stream was asked for.
+    fn whole(&mut self, body: &[u8]) {
+        self.finished = true;
+        match D::body(body) {
+            Ok(deltas) => self.ready.extend(deltas.into_iter().map(Ok)),
+            Err(Error::Decode(why)) => {
+                let said = error_excerpt(&String::from_utf8_lossy(body), &self.secrets);
+                self.fail(ProviderError::Decode(format!("{why}: {said}")));
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
     /// Ask the decoder for the one ending of the reply.
     fn finish(&mut self) {
         self.finished = true;
+        if let Form::Other(said) = &self.form {
+            let said = error_excerpt(said, &self.secrets);
+            self.fail(ProviderError::Decode(format!(
+                "the endpoint answered with something other than a reply stream: {said}"
+            )));
+            return;
+        }
         let mut deltas = Vec::new();
         let outcome = self.decoder.finish(&mut deltas);
         self.ready.extend(deltas.into_iter().map(Ok));
@@ -744,6 +806,30 @@ pub(crate) fn data_of(event: &[u8]) -> Option<String> {
         data.push_str(value.strip_prefix(' ').unwrap_or(value));
     }
     (!data.is_empty()).then_some(data)
+}
+
+/// Whether `event` has a line that belongs in an event stream: a comment, a field, or the
+/// start of one that was cut off.
+fn has_fields(event: &[u8]) -> bool {
+    const FIELDS: [&str; 4] = ["data", "event", "id", "retry"];
+    let text = String::from_utf8_lossy(event);
+    let mut lines = text
+        .split(['\r', '\n'])
+        .filter(|line| !line.trim().is_empty())
+        .peekable();
+    lines.peek().is_none()
+        || lines.any(|line| match line.split_once(':') {
+            Some((name, _)) => name.is_empty() || FIELDS.contains(&name),
+            None => FIELDS.iter().any(|field| field.starts_with(line)),
+        })
+}
+
+/// Whether `event`, which the stream ended in without a blank line, stops in the middle of
+/// its payload.
+fn is_cut_off(event: &[u8]) -> bool {
+    data_of(event).is_some_and(|data| {
+        data.trim() != "[DONE]" && serde_json::from_str::<serde::de::IgnoredAny>(&data).is_err()
+    })
 }
 
 fn cancelled() -> Error {

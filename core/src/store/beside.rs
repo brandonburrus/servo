@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use servo_agent_sdk::{Event, EventPayload, EventSink};
 
 use super::codec::each_event;
-use super::files::{create_dir_private, open_log, open_private};
+use super::files::create_dir_private;
+use crate::durable::{open_private, open_regular};
 
 /// The log at one path, open to add to.
 #[derive(Debug)]
@@ -38,7 +39,7 @@ impl BesideLog {
 
 /// What the log at `path` holds, and how many bytes of it are whole.
 fn read(path: &Path) -> io::Result<(Vec<Event>, u64)> {
-    let file = match open_log(path) {
+    let file = match open_regular(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
         file => file?,
     };

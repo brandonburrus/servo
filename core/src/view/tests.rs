@@ -1222,6 +1222,21 @@ fn a_log_that_stops_in_the_middle_reads_as_over() {
 }
 
 #[test]
+fn a_log_that_stops_while_the_owners_command_runs_reads_as_stopped() {
+    let mut script = Script::new();
+    script.log(json!({
+        "type": "shell.started", "shell_id": "s", "command": "make", "timeout_s": 1,
+    }));
+    let log = script.logged();
+    let mut fold = Fold::default();
+    log.iter().for_each(|event| fold.apply(event));
+    fold.over();
+    let blocks = read(fold.page(BlocksFrom::Newest, 10), &log).blocks;
+    assert_eq!(blocks[0].state, BlockState::Done);
+    assert_eq!(command_of(&blocks[0]).ran, CommandState::Stopped);
+}
+
+#[test]
 fn a_page_can_be_around_any_event() {
     let mut script = Script::new();
     let mut said = Vec::new();

@@ -13,7 +13,7 @@ use std::ffi::{CStr, OsStr};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::AsFd as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,17 +24,19 @@ use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
 use nix::dir::Dir;
 use nix::errno::Errno;
-use nix::fcntl::{AtFlags, OFlag, open, openat, renameat};
+use nix::fcntl::{AtFlags, OFlag, openat, renameat};
 use nix::libc::{dev_t, ino_t};
 use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat};
 use nix::unistd::{UnlinkatFlags, unlinkat};
+use servo_agent_sdk::helpers::files::{FileId, open_pinned};
 use servo_agent_sdk::protocol::rpc::{
     ContentKind, EntryKind, FileContent, FileEntry, FileToAttach,
 };
 use servo_agent_sdk::{AttachmentError, AttachmentKind, Error, ErrorCode, RpcError};
 
 use crate::hash::sha256_hex;
-use crate::names::{Folder, files::FILE_LIMIT};
+use crate::names::files::FILE_LIMIT;
+use crate::trust::read_git_pointer;
 
 /// The most entries that one page of a folder has.
 pub const PAGE: usize = 1_000;
@@ -158,7 +160,7 @@ impl fmt::Debug for Browse {
 
 /// Something that was opened, with nothing on the way to it a link or kept from being read.
 struct Opened {
-    fd: OwnedFd,
+    file: File,
     stat: FileStat,
 }
 
@@ -196,11 +198,12 @@ impl Browse {
         let folder = self.folder(path)?;
         let denied = self.identities();
         let ignored = Ignored::on_the_way(self, path)?;
-        let names = names_in(folder.fd.as_fd(), &full)?;
+        let names = names_in(folder.file.as_fd(), &full)?;
         let mut entries = Vec::with_capacity(names.len());
         for name in names {
             // It went since the folder was read.
-            let Ok(stat) = fstatat(&folder.fd, name.as_str(), AtFlags::AT_SYMLINK_NOFOLLOW) else {
+            let Ok(stat) = fstatat(&folder.file, name.as_str(), AtFlags::AT_SYMLINK_NOFOLLOW)
+            else {
                 continue;
             };
             let kind = kind_of(&stat);
@@ -212,7 +215,7 @@ impl Browse {
                 entry
                     .with_bytes(bytes.filter(|_| kind == EntryKind::File))
                     .with_ignored(ignored)
-                    .with_denied(denied.contains(&identity(&stat))),
+                    .with_denied(denied.iter().any(|one| is_same(one, &stat))),
             );
         }
         entries.sort_by_cached_key(|entry| {
@@ -288,7 +291,7 @@ impl Browse {
         };
         let before = now()?;
         let failed = |error: io::Error| BrowseError::Unsaved(said(), error);
-        let (temp, mut file) = temporary(&folder.fd, name).map_err(failed)?;
+        let (temp, mut file) = temporary(&folder.file, name).map_err(failed)?;
         let saved = (|| {
             if let Some(stat) = &before {
                 let mode = Mode::from_bits_truncate(stat.st_mode);
@@ -298,11 +301,11 @@ impl Browse {
             file.sync_all().map_err(failed)?;
             // A command of the session can have changed it meanwhile.
             now()?;
-            renameat(&folder.fd, temp.as_str(), &folder.fd, name)
+            renameat(&folder.file, temp.as_str(), &folder.file, name)
                 .map_err(|error| failed(error.into()))
         })();
         if saved.is_err() {
-            let _ = unlinkat(&folder.fd, temp.as_str(), UnlinkatFlags::NoRemoveDir);
+            let _ = unlinkat(&folder.file, temp.as_str(), UnlinkatFlags::NoRemoveDir);
         }
         saved?;
         Ok(sha256_hex(text.as_bytes()).as_str().to_owned())
@@ -310,7 +313,7 @@ impl Browse {
 
     /// Whether `folder` has anything by this name, a link included.
     fn is_there(&self, folder: &Opened, name: &str) -> bool {
-        fstatat(&folder.fd, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
+        fstatat(&folder.file, name, AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
     }
 
     /// The file at `path` for a message, from wherever its owner has it: absolute, from `home`
@@ -337,7 +340,7 @@ impl Browse {
         let shown = shown.ok_or_else(|| unfit("has a name that is not text", "rename the file"))?;
         let mut bytes = Vec::new();
         let size = u64::try_from(opened.stat.st_size).unwrap_or_default();
-        let read = File::from(opened.fd);
+        let read = opened.file;
         // A large one is only looked at.
         let most = if size > PICTURE_MOST {
             SNIFFED
@@ -383,7 +386,7 @@ impl Browse {
         let opened = self.open(&self.full(path).ok()?).ok()?;
         let stat = &opened.stat;
         Some((
-            identity(stat),
+            (stat.st_dev, stat.st_ino),
             stat.st_mtime,
             stat.st_mtime_nsec,
             stat.st_size,
@@ -423,34 +426,33 @@ impl Browse {
     /// kept from being read.
     fn open(&self, full: &Path) -> Result<Opened> {
         let denied = self.identities();
-        let on_the_way = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        let top = open("/", on_the_way | OFlag::O_DIRECTORY, Mode::empty());
-        let mut held = top.map_err(|error| BrowseError::of(full, error))?;
-        let mut stat = fstat(&held).map_err(|error| BrowseError::of(full, error))?;
-        let mut names = full.components().skip(1).peekable();
-        while let Some(name) = names.next() {
-            let flags = match names.peek() {
-                Some(_) => on_the_way | OFlag::O_DIRECTORY,
-                // Nobody waits for whoever writes into a pipe.
-                None => on_the_way | OFlag::O_NONBLOCK,
-            };
-            held = openat(&held, name.as_os_str(), flags, Mode::empty())
-                .map_err(|error| BrowseError::of(full, error))?;
-            stat = fstat(&held).map_err(|error| BrowseError::of(full, error))?;
-            if denied.contains(&identity(&stat)) {
-                return Err(BrowseError::Denied(full.display().to_string()));
+        let mut is_denied = false;
+        let opened = open_pinned(full, |found| {
+            is_denied = denied.contains(&found);
+            match is_denied {
+                true => Err(io::ErrorKind::PermissionDenied.into()),
+                false => Ok(()),
             }
-        }
-        Ok(Opened { fd: held, stat })
+        });
+        let of = |error: io::Error| match error.raw_os_error() {
+            Some(number) => BrowseError::of(full, Errno::from_raw(number)),
+            None => BrowseError::Io(full.display().to_string(), error),
+        };
+        let file = match opened {
+            Err(_) if is_denied => return Err(BrowseError::Denied(full.display().to_string())),
+            opened => opened.map_err(of)?,
+        };
+        let stat = fstat(&file).map_err(|error| BrowseError::of(full, error))?;
+        Ok(Opened { file, stat })
     }
 
     /// What is kept from being read, as it is on the disk now.
-    fn identities(&self) -> HashSet<Identity> {
-        let stats = self
+    fn identities(&self) -> HashSet<FileId> {
+        let found = self
             .denied
             .iter()
-            .filter_map(|path| nix::sys::stat::stat(path).ok());
-        stats.map(|stat| identity(&stat)).collect()
+            .filter_map(|path| fs::metadata(path).ok());
+        found.map(|found| FileId::of(&found)).collect()
     }
 
     /// The text of the ignore file at `full`, unless there is none that can be read.
@@ -460,14 +462,13 @@ impl Browse {
             return None;
         }
         let mut text = Vec::new();
-        let file = File::from(opened.fd);
-        file.take(IGNORE_MOST).read_to_end(&mut text).ok()?;
+        opened.file.take(IGNORE_MOST).read_to_end(&mut text).ok()?;
         Some(String::from_utf8_lossy(&text).into_owned())
     }
 }
 
 /// A new file in `folder` that is to become the one called `name`.
-fn temporary(folder: &OwnedFd, name: &str) -> io::Result<(String, File)> {
+fn temporary(folder: &File, name: &str) -> io::Result<(String, File)> {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let flags =
         OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
@@ -492,7 +493,7 @@ fn temporary(folder: &OwnedFd, name: &str) -> io::Result<(String, File)> {
 /// What an app can show of the file at `full`, which was opened.
 fn content(opened: Opened, full: &Path) -> Result<FileContent> {
     let bytes = u64::try_from(opened.stat.st_size).unwrap_or_default();
-    let mut file = File::from(opened.fd);
+    let mut file = opened.file;
     let mut read = Vec::new();
     let mut up_to = |most: u64, read: &mut Vec<u8>| -> Result<bool> {
         let room = (most + 1).saturating_sub(read.len() as u64);
@@ -564,8 +565,14 @@ fn names_in(folder: std::os::fd::BorrowedFd<'_>, full: &Path) -> Result<Vec<Stri
     Ok(names)
 }
 
-fn identity(stat: &FileStat) -> Identity {
-    (stat.st_dev, stat.st_ino)
+/// Whether `stat` is of the file or folder that `id` stands for.
+#[allow(
+    clippy::unnecessary_cast,
+    clippy::cast_sign_loss,
+    reason = "the number of a device is signed on macOS, and FileId holds it as this does"
+)]
+fn is_same(id: &FileId, stat: &FileStat) -> bool {
+    id.device == stat.st_dev as u64 && id.inode == stat.st_ino
 }
 
 fn kind_of(stat: &FileStat) -> EntryKind {
@@ -578,28 +585,18 @@ fn kind_of(stat: &FileStat) -> EntryKind {
 }
 
 /// What git ignores in one folder.
+#[derive(Clone, Default)]
 struct Ignored {
     /// The folder is ignored itself, so everything in it is.
     all: bool,
     /// The rules, the ones that count most last.
-    rules: Vec<Gitignore>,
+    rules: Vec<Arc<Gitignore>>,
 }
 
 impl Ignored {
-    /// The rules that hold in the folder at `path`: the owner's own, those of the repository
-    /// that git does not share, and those of each folder on the way.
+    /// The rules that hold in the folder at `path`.
     fn on_the_way(browse: &Browse, path: &str) -> Result<Self> {
-        let mut ignored = Self {
-            all: false,
-            rules: Vec::new(),
-        };
-        // The owner's own file, which can be a link to where they keep such files.
-        let own = gitconfig_excludes_path().and_then(|file| fs::read_to_string(file).ok());
-        if let Some(own) = own {
-            ignored.add_text(&browse.root, &own);
-        }
-        ignored.add(browse, &browse.root, &browse.root.join(".git/info/exclude"));
-        ignored.add(browse, &browse.root, &browse.root.join(".gitignore"));
+        let mut ignored = Self::at_root(browse);
         let mut folder = browse.root.clone();
         for name in path.split('/').filter(|name| !name.is_empty()) {
             folder.push(name);
@@ -610,6 +607,39 @@ impl Ignored {
             ignored.add(browse, &folder, &folder.join(".gitignore"));
         }
         Ok(ignored)
+    }
+
+    /// The rules that hold in the root: those of the repository it is in, from its top down.
+    /// A root that the repository around it ignores has only its own, or everything in it
+    /// would be ignored.
+    fn at_root(browse: &Browse) -> Self {
+        let mut above = browse.root.ancestors();
+        let top = above.find(|folder| folder.join(".git").exists());
+        top.and_then(|top| Self::from_top(browse, top))
+            .or_else(|| Self::from_top(browse, &browse.root))
+            .unwrap_or_default()
+    }
+
+    /// The owner's own rules, those of the repository at `top` that git does not share, and
+    /// those of each folder from there to the root. `None` when they rule out one of these.
+    fn from_top(browse: &Browse, top: &Path) -> Option<Self> {
+        let mut ignored = Self::default();
+        // The owner's own file, which can be a link to where they keep such files.
+        let own = gitconfig_excludes_path().and_then(|file| fs::read_to_string(file).ok());
+        if let Some(own) = own {
+            ignored.add_text(top, &own);
+        }
+        ignored.add(browse, top, &git_dir(top).join("info/exclude"));
+        ignored.add(browse, top, &top.join(".gitignore"));
+        let mut folder = top.to_path_buf();
+        for name in browse.root.strip_prefix(top).ok()?.components() {
+            folder.push(name);
+            if ignored.covers(&folder, true) {
+                return None;
+            }
+            ignored.add(browse, &folder, &folder.join(".gitignore"));
+        }
+        Some(ignored)
     }
 
     fn add(&mut self, browse: &Browse, folder: &Path, file: &Path) {
@@ -624,7 +654,7 @@ impl Ignored {
             // One that git could not read either says nothing.
             let _ = rules.add_line(None, line);
         }
-        self.rules.extend(rules.build().ok());
+        self.rules.extend(rules.build().ok().map(Arc::new));
     }
 
     /// Whether what is at `full`, directly in the last folder on the way, is ignored.
@@ -640,6 +670,24 @@ impl Ignored {
         let said = said.find(|said| !said.is_none());
         matches!(said, Some(Match::Ignore(_)))
     }
+}
+
+/// The folder that holds what the repository at `top` keeps for all its checkouts.
+fn git_dir(top: &Path) -> PathBuf {
+    let dot_git = top.join(".git");
+    // A linked worktree and a submodule have a file that says where.
+    let Some(pointer) = read_git_pointer(&dot_git) else {
+        return dot_git;
+    };
+    let Some(own) = pointer.strip_prefix("gitdir:") else {
+        return dot_git;
+    };
+    let own = top.join(own.trim());
+    let common = match read_git_pointer(&own.join("commondir")) {
+        Some(common) => own.join(common.trim()),
+        None => own,
+    };
+    common.canonicalize().unwrap_or(common)
 }
 
 mod find;

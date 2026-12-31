@@ -15,7 +15,6 @@ use std::fmt;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use reqwest::header::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
@@ -24,8 +23,12 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{Error, ErrorKind, Provider, ProviderError, Result};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{DEFAULT_API, Endpoint, KeySource};
-use crate::provider::http::{self, Timeouts, build_headers, label};
+use crate::config::{CacheMode, DEFAULT_API, Endpoint};
+use crate::provider::api::{Api, HttpProvider, any_forced_call, list_as, send_as, under};
+use crate::provider::classify::InReply;
+use crate::provider::http::{self, label};
+use crate::provider::list::Publisher;
+use crate::provider::{FrozenEncoders, OPENAI_URL, bearer};
 
 mod encoder;
 
@@ -43,6 +46,35 @@ pub(super) const OWN_HEADERS: &[&str] = &["accept", "authorization", "content-ty
 pub(super) const OWN_HEADERS_HINT: &str = "servo sets authorization (a bearer token), \
      content-type, and accept itself";
 
+pub(super) const API: Api = Api {
+    name: DEFAULT_API,
+    type_name: "ChatCompletions",
+    default_url: OPENAI_URL,
+    url: |base_url, _, _| under(base_url, "/chat/completions"),
+    auth: |_, _, key| bearer(key),
+    own_headers: (OWN_HEADERS, OWN_HEADERS_HINT),
+    refuse_settings: refuse_discarded_answers,
+    refuse_forced_call: any_forced_call,
+    refuse_unsendable: |_, extra_body, req| refuse_unsendable(extra_body, &req.params),
+    encode: encode_body,
+    encoders: FrozenEncoders {
+        current: ENCODER_VERSION,
+        supported: SUPPORTED_ENCODER_VERSIONS,
+        encode_at: encode_body_at,
+    },
+    send: send_as::<Reply>,
+    report: std::convert::identity,
+    publisher: Publisher::OpenAi,
+    list: list_as::<Reply>,
+    cache_mode: CacheMode::Prefix,
+    takes_cache_markers: true,
+    takes_cache_key: false,
+    requires_output_limit: false,
+    has_google_response_format: false,
+    thinking: None,
+    signs_text: true,
+};
+
 /// The id a deprecated `function_call` reply is given: the older shape carries
 /// none, and the loop pairs a result with its call by occurrence rather than by
 /// parsing the id, so one stable id is enough.
@@ -50,30 +82,12 @@ const LEGACY_CALL_ID: &str = "call_legacy_0";
 
 /// The built-in encoder for OpenAI-compatible endpoints.
 ///
-/// The key is captured once, when the provider is built, and never printed: this
-/// type's `Debug` names the variable the key came from instead.
-pub struct ChatCompletions {
-    base_url: String,
-    model: String,
-    key_source: KeySource,
-    api_key: String,
-    extra_body: Map<String, Value>,
-    headers: HeaderMap,
-    secrets: servo_agent_sdk::EndpointSecrets,
-    client: reqwest::Client,
-    timeouts: Timeouts,
-}
+/// The key is captured once, when the provider is built, and never printed.
+pub struct ChatCompletions(HttpProvider);
 
 impl fmt::Debug for ChatCompletions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ChatCompletions")
-            .field("base_url", &servo_agent_sdk::redacted_url(&self.base_url))
-            .field("model", &self.model)
-            .field("key_source", &self.key_source)
-            // Values can be credentials, so only the names are printed.
-            .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
-            .field("headers", &self.headers.keys().collect::<Vec<_>>())
-            .finish_non_exhaustive()
+        self.0.fmt(f)
     }
 }
 
@@ -84,33 +98,15 @@ impl ChatCompletions {
         model: impl Into<String>,
         api_key: impl Into<String>,
     ) -> Result<Self> {
-        let headers = build_headers(&endpoint.headers)?;
-        refuse_discarded_answers(&endpoint.extra_body)?;
-        let timeouts = Timeouts::default();
-        let client = crate::provider::shared_http_client(&endpoint.base_url)
-            .map_err(|error| Error::Other(format!("could not build the http client: {error}")))?;
-        let api_key = api_key.into();
-        let secrets = servo_agent_sdk::EndpointSecrets::derive(
-            Some(&endpoint.base_url),
-            Some(&api_key),
-            servo_agent_sdk::secret_header_values(&endpoint.headers),
+        HttpProvider::new(
+            &API,
+            &endpoint.base_url,
             &endpoint.extra_body,
-        );
-        Ok(Self {
-            base_url: endpoint.base_url.trim_end_matches('/').to_owned(),
-            model: model.into(),
-            key_source: endpoint.key.clone(),
+            &endpoint.headers,
+            model,
             api_key,
-            extra_body: endpoint.extra_body.clone(),
-            headers,
-            secrets,
-            client,
-            timeouts,
-        })
-    }
-
-    fn url(&self) -> String {
-        http::endpoint_url(&self.base_url, "/chat/completions")
+        )
+        .map(Self)
     }
 }
 
@@ -286,16 +282,15 @@ fn validate_response_format(value: &Value) -> Result<()> {
 #[async_trait]
 impl Provider for ChatCompletions {
     fn id(&self) -> &str {
-        DEFAULT_API
+        self.0.id()
     }
 
     fn encoder_version(&self) -> u32 {
-        ENCODER_VERSION
+        self.0.encoder_version()
     }
 
     fn encode(&self, req: &ModelRequest) -> Result<WireRequest> {
-        refuse_unsendable(&self.extra_body, &req.params)?;
-        encode_body(&self.model, &self.extra_body, req)
+        self.0.encode(req)
     }
 
     async fn send(
@@ -303,13 +298,7 @@ impl Provider for ChatCompletions {
         wire: WireRequest,
         cancel: CancellationToken,
     ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
-        let url = self.url();
-        let request = self
-            .client
-            .post(&url)
-            .headers(self.headers.clone())
-            .headers(super::bearer(&self.api_key)?);
-        http::send::<Reply>(request, &url, wire, cancel, &self.secrets, self.timeouts).await
+        self.0.send(wire, cancel).await
     }
 }
 
@@ -864,10 +853,7 @@ where
 /// HTTP error, retaining its envelope fields for the caller.
 ///
 /// A gateway often names no type: a numeric `code` is then the HTTP status it
-/// stands for, and an error with neither is a broken stream, which is tried
-/// again within the retry limit. A type or code this build does not know stays
-/// a decode failure, because a guess there could repeat a request the endpoint
-/// refused for good.
+/// stands for. What this table does not know is read by [`InReply`]'s rules.
 fn in_band_error(error: WireError) -> ProviderError {
     let message = format!(
         "the endpoint reported an error: {}",
@@ -878,32 +864,29 @@ fn in_band_error(error: WireError) -> ProviderError {
         .and_then(|code| code.parse::<u16>().ok())
         .filter(|status| (400..=599).contains(status));
     let status = match (error.error_type.as_deref(), code) {
-        (_, Some("context_length_exceeded")) => 400,
-        (Some("context_length_exceeded"), _) => 400,
-        (_, Some("insufficient_quota" | "rate_limit_exceeded")) => 429,
-        (Some("insufficient_quota" | "rate_limit_error"), _) => 429,
-        (_, Some("server_error")) => 500,
-        (_, Some("overloaded_error")) => 503,
-        (Some("server_error"), _) => 500,
-        (Some("overloaded_error"), _) => 503,
-        (Some("invalid_request_error"), _) => 400,
-        (Some("authentication_error"), _) => 401,
-        (Some("permission_error"), _) => 403,
-        (Some("not_found_error"), _) => 404,
-        (kind, code) => match numbered {
-            Some(status) => status,
-            None if kind.is_none() && code.is_none() => return ProviderError::Stream(message),
-            None => return ProviderError::Decode(message),
-        },
+        (_, Some("context_length_exceeded")) => Some(400),
+        (Some("context_length_exceeded"), _) => Some(400),
+        (_, Some("insufficient_quota" | "rate_limit_exceeded")) => Some(429),
+        (Some("insufficient_quota" | "rate_limit_error"), _) => Some(429),
+        (_, Some("server_error")) => Some(500),
+        (_, Some("overloaded_error")) => Some(503),
+        (Some("server_error"), _) => Some(500),
+        (Some("overloaded_error"), _) => Some(503),
+        (Some("invalid_request_error"), _) => Some(400),
+        (Some("authentication_error"), _) => Some(401),
+        (Some("permission_error"), _) => Some(403),
+        (Some("not_found_error"), _) => Some(404),
+        _ => numbered,
     };
-    ProviderError::Status {
-        status,
+    InReply {
         message,
-        retry_after_ms: None,
+        status,
+        unnamed: error.error_type.is_none() && code.is_none(),
         error_type: error.error_type,
         code: error.code,
         param: error.param,
     }
+    .error()
 }
 
 /// The usage object, with the three spellings gateways give a prompt cache.

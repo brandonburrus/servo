@@ -153,8 +153,10 @@ fn two_terminals_that_send_at_once_go_to_the_same_session() {
             close(&other, same).await;
             eventually("the first session is over", || hosts(&home).len() == 1).await;
             assert!(!one.activity().ended && !two.activity().ended);
+            // The other terminal still has it, so closing it here leaves it to that one.
             close(&other, two).await;
-            eventually("both are told", || one.activity().ended).await;
+            assert!(!one.activity().ended);
+            close(&terminal, one).await;
             eventually("no host is left", || hosts(&home).is_empty()).await;
         },
     );
@@ -284,7 +286,9 @@ fn a_session_that_is_ended_while_its_worktree_is_made_ends() {
             home.mark("hold");
             let (placed, ()) = tokio::join!(terminal.before_first_send(&session), async {
                 hook_is_asked(&home).await;
-                let closing = close(&other, same);
+                // Ended whoever else has it, which closing it would not do.
+                let remote = other.open.remote(&same).expect("it is open");
+                let closing = async move { remote.stop().await.expect("it ends") };
                 futures::pin_mut!(closing);
                 let early = tokio::time::timeout(Duration::from_millis(200), &mut closing).await;
                 assert!(early.is_err(), "it waits for what is being made");

@@ -3800,6 +3800,17 @@
       ],
       "type": "object"
     },
+    "Departed": {
+      "description": "The answer to [`Leave`].",
+      "properties": {
+        "goes_on": {
+          "default": false,
+          "description": "Whether the session goes on without this client. With [`Leave::end`] it does where\nanother surface has it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "DetailText": {
       "description": "The text behind a row.",
       "properties": {
@@ -8216,35 +8227,39 @@
           "type": "array"
         },
         "beside": {
-          "description": "As for [`SendInput::beside`].",
+          "description": "What is read right after it, as words that are not its sender's: see\n[`Input::beside`](crate::Input::beside).",
           "items": {
             "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },
         "excerpts": {
-          "description": "As for [`SendInput::excerpts`].",
+          "description": "Lines of files that the person selected: see\n[`Input::excerpts`](crate::Input::excerpts). An agent takes none.",
           "items": {
             "$ref": "#/$defs/Excerpt"
           },
           "type": "array"
         },
         "expand": {
-          "description": "As for [`SendInput::expand`].",
+          "description": "Where in `text` the person typed the name of a file or a skill, in bytes: see\n[`Input::expand`](crate::Input::expand). A client that has no person at it sends\nnone.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
           },
           "type": "array"
         },
         "from": {
-          "description": "As for [`SendInput::from`].",
+          "description": "Where the text came from, when it is not the sender's own: see\n[`Input::from`](crate::Input::from).",
           "type": [
             "string",
             "null"
           ]
         },
+        "front": {
+          "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
+          "type": "boolean"
+        },
         "keyed": {
-          "description": "As for [`SendInput::keyed`].",
+          "description": "Which bytes of what the person typed came from their keyboard: see\n[`Input::keyed`](crate::Input::keyed). A client that cannot tell sends none.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
           },
@@ -8259,13 +8274,24 @@
               "type": "null"
             }
           ],
-          "description": "As for [`SendInput::send_id`]."
+          "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
+        },
+        "terms": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTerms"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the session is held to for a run that begins with this message: see\n[`Input::terms`](crate::Input::terms). Refused as `busy` while anything is at work."
         },
         "text": {
           "type": "string"
         },
         "typed": {
-          "description": "As for [`SendInput::typed`].",
+          "description": "The line as the person typed it, when `text` is not that: see\n[`Input::typed`](crate::Input::typed).",
           "type": [
             "string",
             "null"
@@ -16966,35 +16992,39 @@
           "type": "array"
         },
         "beside": {
-          "description": "As for [`SendInput::beside`].",
+          "description": "What is read right after it, as words that are not its sender's: see\n[`Input::beside`](crate::Input::beside).",
           "items": {
             "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },
         "excerpts": {
-          "description": "As for [`SendInput::excerpts`].",
+          "description": "Lines of files that the person selected: see\n[`Input::excerpts`](crate::Input::excerpts). An agent takes none.",
           "items": {
             "$ref": "#/$defs/Excerpt"
           },
           "type": "array"
         },
         "expand": {
-          "description": "As for [`SendInput::expand`].",
+          "description": "Where in `text` the person typed the name of a file or a skill, in bytes: see\n[`Input::expand`](crate::Input::expand). A client that has no person at it sends\nnone.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
           },
           "type": "array"
         },
         "from": {
-          "description": "As for [`SendInput::from`].",
+          "description": "Where the text came from, when it is not the sender's own: see\n[`Input::from`](crate::Input::from).",
           "type": [
             "string",
             "null"
           ]
         },
+        "front": {
+          "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
+          "type": "boolean"
+        },
         "keyed": {
-          "description": "As for [`SendInput::keyed`].",
+          "description": "Which bytes of what the person typed came from their keyboard: see\n[`Input::keyed`](crate::Input::keyed). A client that cannot tell sends none.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
           },
@@ -17009,13 +17039,24 @@
               "type": "null"
             }
           ],
-          "description": "As for [`SendInput::send_id`]."
+          "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
+        },
+        "terms": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTerms"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the session is held to for a run that begins with this message: see\n[`Input::terms`](crate::Input::terms). Refused as `busy` while anything is at work."
         },
         "text": {
           "type": "string"
         },
         "typed": {
-          "description": "As for [`SendInput::typed`].",
+          "description": "The line as the person typed it, when `text` is not that: see\n[`Input::typed`](crate::Input::typed).",
           "type": [
             "string",
             "null"
@@ -17399,35 +17440,75 @@
           "type": "array"
         },
         "beside": {
-          "description": "The words that went with it and are not its sender's.",
+          "description": "What is read right after it, as words that are not its sender's: see\n[`Input::beside`](crate::Input::beside).",
           "items": {
             "$ref": "#/$defs/OutsideText"
           },
           "type": "array"
         },
         "excerpts": {
-          "description": "The lines of files that went with it.",
+          "description": "Lines of files that the person selected: see\n[`Input::excerpts`](crate::Input::excerpts). An agent takes none.",
           "items": {
             "$ref": "#/$defs/Excerpt"
           },
           "type": "array"
         },
         "expand": {
-          "description": "Where in `text` its names are, as they were sent.",
+          "description": "Where in `text` the person typed the name of a file or a skill, in bytes: see\n[`Input::expand`](crate::Input::expand). A client that has no person at it sends\nnone.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
           },
           "type": "array"
         },
+        "from": {
+          "description": "Where the text came from, when it is not the sender's own: see\n[`Input::from`](crate::Input::from).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "front": {
+          "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
+          "type": "boolean"
+        },
         "keyed": {
-          "description": "What of it came from the keyboard, as it was sent.",
+          "description": "Which bytes of what the person typed came from their keyboard: see\n[`Input::keyed`](crate::Input::keyed). A client that cannot tell sends none.",
           "items": {
             "$ref": "#/$defs/Range_of_uint"
           },
           "type": "array"
+        },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
+        },
+        "terms": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTerms"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the session is held to for a run that begins with this message: see\n[`Input::terms`](crate::Input::terms). Refused as `busy` while anything is at work."
         },
         "text": {
           "type": "string"
+        },
+        "typed": {
+          "description": "The line as the person typed it, when `text` is not that: see\n[`Input::typed`](crate::Input::typed).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -19089,7 +19170,7 @@
         "$ref": "#/$defs/Leave"
       },
       "reply": {
-        "$ref": "#/$defs/EmptyResult"
+        "$ref": "#/$defs/Departed"
       }
     },
     "open": {

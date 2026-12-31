@@ -100,6 +100,26 @@ fn a_package_whose_files_changed_is_off() {
 }
 
 #[test]
+fn only_a_copy_that_was_loaded_is_in_use() {
+    let world = World::new(&[("skills/a/SKILL.md", "a")]);
+    assert_eq!(world.state(), State::On);
+    let copy = world.copy();
+    super::super::remove(&world.home(), "demo", false).unwrap();
+    assert!(!copy.exists(), "a list of them holds none");
+
+    // The approved files can be put back in place of those that changed.
+    world.candidate().install().unwrap();
+    write(&copy, &[("skills/a/SKILL.md", "b")]);
+    assert!(world.load().list.is_empty());
+    super::super::remove(&world.home(), "demo", false).unwrap();
+    assert!(!copy.exists(), "nor does a copy that was refused");
+    world.candidate().install().unwrap();
+    assert_eq!(world.load().list.len(), 1);
+    super::super::remove(&world.home(), "demo", false).unwrap();
+    assert!(copy.exists());
+}
+
+#[test]
 fn a_package_that_is_turned_off_loads_nothing() {
     let mut world = World::new(&[("skills/a/SKILL.md", "a")]);
     let off = PackageOverride {
@@ -145,7 +165,11 @@ fn a_program_gets_its_folders_and_what_was_granted() {
     let servers = json!({ "s": {
         "command": "./bin/${KIND}",
         "args": ["${CLAUDE_PLUGIN_ROOT}/x", "a${KEY}b", "${MODE:-fast}", "$HOME ${not a name}"],
-        "env": { "PORT": "9", "WHERE": "${CLAUDE_PROJECT_DIR}" },
+        "env": {
+            "PORT": "9",
+            "PLUGIN_ROOT": "/elsewhere",
+            "WHERE": "${CLAUDE_PROJECT_DIR}",
+        },
         "cwd": "${CLAUDE_PLUGIN_DATA}",
     } });
     let mut world = World::new(&[(".mcp.json", &servers.to_string())]);
@@ -189,7 +213,7 @@ fn a_program_gets_its_folders_and_what_was_granted() {
         .into_iter()
         .map(|(name, value)| (name, value.to_string()))
         .collect();
-    assert_eq!(env["PORT"], "9", "what the package sets for itself counts");
+    assert_eq!(env["PORT"], "1", "what the owner gives counts");
     assert_eq!(env["WHERE"], "/project");
     assert_eq!(env["HERE"], "${THERE}");
     assert_eq!(env["KEY"], "(secret pat)");

@@ -155,7 +155,7 @@ fn save_all(store: &SessionStore) {
         let _ = store.open(&id).expect("a valid session opens");
     }
     for id in every_id(store) {
-        store.save_usage(&id).expect("saved");
+        store.save_usage_if_closed(&id).expect("saved");
     }
 }
 

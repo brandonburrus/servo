@@ -594,6 +594,8 @@ pub(crate) struct Top {
     pub(crate) id: SessionId,
     tree: Tree,
     agents: AgentTable,
+    /// What the session and its handles share.
+    pub(crate) hosting: Hosting,
 }
 
 impl Top {
@@ -659,7 +661,7 @@ impl Top {
             children.clone(),
         );
         session.set_session_handle(Arc::clone(&model));
-        let surface = CurrentSession::surface(hosting, host, emitter, children.clone());
+        let surface = CurrentSession::surface(hosting.clone(), host, emitter, children.clone());
         let started = crate::actor::start(session, surface, children, fanout);
         Self {
             world,
@@ -669,6 +671,7 @@ impl Top {
             id,
             tree,
             agents,
+            hosting,
         }
     }
 
@@ -1104,6 +1107,28 @@ async fn a_stop_that_comes_after_the_answer_does_not_swallow_it() {
     assert_eq!(stopped.expect("ended").state, AgentState::Finished);
     top.told(1).await;
     assert!(top.report().contains("said the finding"));
+}
+
+/// The lineage it was found through still stands, but what it works for takes nothing in.
+#[tokio::test]
+async fn an_agent_of_one_that_is_closing_is_not_continued_alone() {
+    let top = Top::new().await;
+    top.world.lingers.store(true, Ordering::SeqCst);
+    // The inner one closes first, and is let go at once.
+    top.world.open("closing");
+    top.start("start 1: small").await;
+    eventually(|| {
+        let asked = top.world.was_asked();
+        (asked.iter().filter(|it| *it == "closing").count() == 2).then_some(())
+    })
+    .await;
+    let found = top.model.agent("1.1").await.expect("a lookup");
+    let inner = found.expect("1.1");
+    let refused = inner.send("more").await.expect_err("refused").to_string();
+    assert!(refused.contains("continue that one first"), "{refused}");
+    assert_eq!(inner.info().await.state, AgentState::Finished);
+    top.world.open("closing");
+    top.told(1).await;
 }
 
 #[tokio::test]

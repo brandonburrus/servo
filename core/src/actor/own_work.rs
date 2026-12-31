@@ -15,7 +15,7 @@ use servo_agent_sdk::{
 };
 use tokio::sync::mpsc;
 
-use super::{Call, Idle, off_the_runtime};
+use super::{Call, Counted, Idle, off_the_runtime};
 use crate::background::Background;
 use crate::events::Emitter;
 use crate::outside::{check_outside_name, fenced};
@@ -92,6 +92,16 @@ impl OwnWork {
         }
     }
 
+    /// What `act` gives, done while the session can not come to its end, or `None` once that
+    /// has. It runs with the count of turns locked, so it must not take a lock that anything
+    /// holds while it starts a turn.
+    pub(crate) fn while_open<T>(&self, act: impl FnOnce() -> T) -> Option<T> {
+        match self.wired.get() {
+            Some(wired) => wired.idle.while_open(act),
+            None => Some(act()),
+        }
+    }
+
     /// Queue `turn` behind whatever waits already.
     pub(crate) fn start(&self, turn: OwnTurn, redaction: &RedactionBoundary) -> Result<TurnId> {
         let mut input = turn.text;
@@ -112,20 +122,18 @@ impl OwnWork {
             calls, idle, ids, ..
         } = self.wired()?;
         // Counted before it is sent, so nobody is told in between that nothing runs.
-        if !idle.begin_if_open() {
-            return Err(over());
-        }
+        let count = Counted::if_open(idle).ok_or_else(over)?;
         let turn = TurnId::from(ids.next("turn"));
         let call = Call::OwnTurn {
             turn: turn.clone(),
             input,
             trigger,
+            count,
         };
         if calls
             .upgrade()
             .is_none_or(|calls| calls.send(call).is_err())
         {
-            idle.finish(None);
             return Err(over());
         }
         Ok(turn)
