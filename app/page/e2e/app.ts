@@ -148,6 +148,16 @@ export class App {
     await this.page.go(`${this.url}?settings=`);
     await this.box('[aria-label="Settings pages"]');
   }
+  /**
+   * Wait until Servo has kept the files as the first turn found them, which it does beside the reply. What is written
+   * after this is a change of the session. The panel shows the files then, since it reads the changes for each look.
+   */
+  async turnIsKept() {
+    this.shell.menu("changes");
+    await this.until("nothing is different yet", () => document.body.innerText.includes("No file is different."));
+    this.shell.menu("files");
+    await this.box(".nd");
+  }
   /** What the app keeps in the file called `name`. */
   async kept(name: string): Promise<string> {
     return (await this.host.read(name)) ?? "";
