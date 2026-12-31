@@ -60,6 +60,18 @@ pub(crate) enum Shown {
         /// How many agents were told what to do then.
         agents: usize,
     },
+    /// They had to say something again that was written down.
+    Again {
+        rule: String,
+        /// The file that says it and since when, or `None` for a memory.
+        file: Option<String>,
+        since: Option<i64>,
+        /// When they said it again.
+        on: i64,
+        /// The command that went against it.
+        ran: String,
+        said: Vec<String>,
+    },
     /// A question of the model that they said yes to.
     Agreed {
         asked: String,

@@ -234,4 +234,5 @@ async fn a_session_says_what_it_was_opened_for_and_whether_it_is_open() {
     };
     assert_eq!(of(&review).purpose.as_deref(), Some("review"));
     assert!(of(&own).purpose.is_none() && !of(&own).is_open);
+    assert!(of(&own).started_at.is_some());
 }

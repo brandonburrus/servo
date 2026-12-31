@@ -11,6 +11,7 @@ use servo_agent_sdk::{
 };
 use tokio::time::MissedTickBehavior;
 
+use crate::kept::now;
 use crate::outside;
 use crate::page::{self, Look, Offer, Offers, Redact};
 use crate::pass::Reflection;
@@ -363,6 +364,7 @@ impl Up {
         let kept = self.reflection.kept.change_suggestions(project, |there| {
             if let Some(one) = there.iter_mut().find(|one| one.id == suggestion.id) {
                 one.state = state;
+                one.decided = (state == State::Accepted).then(now);
                 if let Some(does) = does {
                     // The words are the owner's now.
                     (one.does, one.before) = (does, None);

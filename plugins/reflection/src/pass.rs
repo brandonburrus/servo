@@ -15,6 +15,7 @@ use servo_agent_sdk::{
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::again::{self, Rule};
 use crate::by_hand::{self, Noted, Plan, Time, Written};
 use crate::helpers::{self, Defines};
 use crate::kept::{About, Did, Kept, Outcome, Pass, Shown, now};
@@ -236,6 +237,8 @@ struct Looks {
     defines: Option<Defines>,
     /// The MCP servers, when something outside the project may be corrected.
     servers: Option<Vec<KnownServer>>,
+    /// What was written down before the session, when it could come up again.
+    rules: Vec<Rule>,
 }
 
 fn observing(
@@ -248,18 +251,31 @@ fn observing(
     let (flows, helpers) = (looks.flows.as_ref(), looks.defines.is_some());
     let outside = looks.servers.is_some();
     let plans = flows.map(|flows| &*flows.there);
-    let input = observe::input(text, memories, start, noted, plans, helpers);
+    let mut input = observe::input(text, memories, start, noted, plans, helpers);
+    let again = !looks.rules.is_empty();
+    if again {
+        input["rules"] = again::input(&looks.rules);
+    }
     let mut instructions = observe::INSTRUCTIONS.to_owned();
     for (is_on, more) in [
         (flows.is_some() || helpers, by_hand::TOLD),
         (flows.is_some(), by_hand::LOOKS),
         (helpers, helpers::LOOKS),
         (outside, outside::LOOKS),
+        (again, again::LOOKS),
     ] {
         instructions.push_str(if is_on { more } else { "" });
     }
-    OwnRequest::new(PURPOSE, instructions, input)
-        .with_schema(Some(observe::schema(flows.is_some(), helpers, outside)))
+    let more = [
+        (flows.is_some(), "by_hand", by_hand::seen_schema()),
+        (helpers, "helpers", helpers::seen_schema()),
+        (outside, "outside", outside::seen_schema()),
+        (again, "again", again::seen_schema()),
+    ];
+    let more = more.into_iter().filter(|(is_on, ..)| *is_on);
+    let more = more.map(|(_, name, items)| (name, items)).collect();
+    OwnRequest::new(PURPOSE, instructions, input.to_string())
+        .with_schema(Some(observe::schema(more)))
         .with_max_output_tokens(ANSWER)
 }
 
@@ -436,6 +452,29 @@ impl Reflection {
         };
         let read = tokio::task::spawn_blocking(move || sources.find());
         read.await.map(Some).map_err(failed)
+    }
+
+    /// What was written down before `past` started and could have come up in it again.
+    async fn rules(
+        &self,
+        past: &PastSession,
+        memories: &Memories,
+        start: &[SessionMemory],
+    ) -> Result<Vec<Rule>, NotRead> {
+        let started = past.started_at.as_deref();
+        let started = started.and_then(|at| at.parse::<jiff::Timestamp>().ok());
+        let mut rules = Vec::new();
+        if let (Some(project), Some(started)) = (self.project(), started) {
+            let there = self.kept.suggestions(&self.project);
+            let find = move || again::accepted(&project, &there, started.as_second());
+            let found = tokio::task::spawn_blocking(find).await;
+            rules = found.map_err(failed)?;
+        }
+        // Of a memory only a rule comes.
+        if self.may(Change::Permissions) {
+            rules.extend(again::listed(memories, start));
+        }
+        Ok(rules)
     }
 
     /// What came up once in this project.
@@ -644,10 +683,11 @@ impl Reflection {
         let model = model.as_ref();
         let sessions = session.past_sessions().map_err(failed)?;
         let mut text = sessions.read(&past.id).await.map_err(failed)?;
-        let looks = Looks {
+        let mut looks = Looks {
             flows: self.flows().await?,
             defines: self.defines().await?,
             servers: self.servers().await?,
+            rules: Vec::new(),
         };
         let mut noted = Vec::new();
         if looks.servers.is_none() {
@@ -673,6 +713,7 @@ impl Reflection {
         let memories = suggest::with_known(&memories, &self.kept.suggestions(&self.project));
         let asks = self.asks();
         let start = store.at_start(&past.id).await.map_err(failed)?;
+        looks.rules = self.rules(past, &memories, &start).await?;
         let first = observing(&text, &memories, &start, &noted, &looks);
         let most = most(model, &first, asks, &looks);
         let most = most.ok_or_else(|| NotRead::NoPrice(named(&model.model())))?;
@@ -707,6 +748,15 @@ impl Reflection {
                     Err(why) => dropped.push(why),
                 }
             }
+        }
+        let (again, more) = again::check(&said, &text, &looks.rules);
+        dropped.extend(more);
+        let lines = again.iter().filter(|one| one.rule.file.is_some());
+        for one in lines {
+            // The files say it already.
+            checked
+                .lessons
+                .retain(|lesson| !lesson.is_from(&one.quotes));
         }
         let needed = Needed::of(checked.lessons, &checked.used, &memories, &start);
         dropped.extend(needed.known.iter().map(|_| write::KNOWN));
@@ -743,6 +793,12 @@ impl Reflection {
         if let Some(request) = self.placing(&lines).await? {
             let said = ask(request).await?;
             self.place(&past.id, lines, said, &mut sorted).await?;
+        }
+        let on = used(past);
+        for one in again.iter().filter(|_| self.may(Change::Permissions)) {
+            if let Some((does, from)) = one.stronger(on) {
+                sorted.suggest(&past.id, does, &from);
+            }
         }
         for (wrong, became) in corrected {
             match became {
@@ -856,6 +912,17 @@ impl Reflection {
         } = sorted;
         dropped.extend(more);
         let offered = self.keep_suggested(suggested, &mut dropped)?;
+        if again.iter().any(|one| one.rule.file.is_some()) {
+            let kept = self.kept.change_suggestions(&self.project, |there| {
+                for one in &again {
+                    let line = there.iter_mut().find(|it| it.id == one.rule.id);
+                    if let Some(line) = line {
+                        line.repeated = Some(one.repeated(on));
+                    }
+                }
+            });
+            kept.map_err(|error| failed(format!("a suggestion could not be kept: {error}")))?;
+        }
 
         let mut outcomes = Vec::new();
         for mut outcome in notes.into_iter().take(MOST_CHANGES) {

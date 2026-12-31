@@ -32,6 +32,8 @@ pub trait PastSessions: Send + Sync {
 pub struct PastSession {
     pub id: SessionId,
     pub title: Option<String>,
+    /// When it began, in RFC 3339.
+    pub started_at: Option<String>,
     /// When something last happened in it, in RFC 3339.
     pub updated_at: String,
     /// The model it was last on, whose provider has seen what is in it.
@@ -50,6 +52,7 @@ impl PastSession {
         Self {
             id,
             title,
+            started_at: None,
             updated_at: updated_at.into(),
             model: None,
             is_this: false,
@@ -59,6 +62,7 @@ impl PastSession {
     }
 
     with_fields!(
+        with_started_at => started_at: Option<String>,
         with_model => model: Option<ModelRef>,
         with_is_this => is_this: bool,
         with_is_open => is_open: bool,

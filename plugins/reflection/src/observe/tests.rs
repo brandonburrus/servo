@@ -179,8 +179,7 @@ fn the_call_knows_the_notes_and_what_was_declined() {
             save("tabs", "Use tabs"),
             MemoryChange::new("npm", gone),
         ]);
-    let input: Value =
-        serde_json::from_str(&input(&text(0), &memories, &[], &[], None, false)).unwrap();
+    let input: Value = input(&text(0), &memories, &[], &[], None, false);
     assert_eq!(
         input["memories"],
         json!([
@@ -193,7 +192,7 @@ fn the_call_knows_the_notes_and_what_was_declined() {
         json!(["the removal of: Use npm", "Use tabs"])
     );
     assert_eq!(input["session"].as_array().map(Vec::len), Some(8));
-    let schema = schema(true, true, true);
+    let schema = schema(vec![("again", json!([]))]);
     let kinds = &schema["properties"]["lessons"]["items"]["properties"]["kind"]["enum"];
     for kind in kinds.as_array().unwrap() {
         assert!(INSTRUCTIONS.contains(&format!("`{}`", kind.as_str().unwrap())));
@@ -255,7 +254,6 @@ fn of_the_notes_that_were_not_listed_the_call_gets_those_that_fit_the_session() 
         start.push(SessionMemory::new(format!("n{at}")));
     }
     let input = input(&text(0), &Memories::new(notes), &start, &[], None, false);
-    let input: Value = serde_json::from_str(&input).unwrap();
     let given = input["memories"].as_array().unwrap();
     let named: Vec<&str> = given.iter().filter_map(|it| it["name"].as_str()).collect();
     assert_eq!(named[..4], ["listed", "found", "later", "close"]);

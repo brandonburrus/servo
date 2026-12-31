@@ -7,9 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use servo_agent_sdk::{KeptMemory, KnownWorkflow, Memories, PastWhat, SessionMemory};
 
-use crate::by_hand::{self, Noted};
-use crate::helpers;
-use crate::outside;
+use crate::by_hand::Noted;
 use crate::text::{self, Text};
 use crate::weaken::masked;
 
@@ -64,17 +62,20 @@ pub(crate) const INSTRUCTIONS: &str = "You read one session of a coding agent ag
      \"costly\": {\"n\": 12, \"text\": \"...\"} or null}], \"used\": [{\"name\": \"its-name\", \
      \"n\": 12, \"text\": \"...\" or null}]}. `quotes` is empty for `commands`.";
 
-/// The schema of the answer, with room for plans, helpers, and what is wrong outside when they
-/// are looked for.
-pub(crate) fn schema(plans: bool, helpers: bool, outside: bool) -> Value {
-    let number = json!({ "type": ["integer", "null"] });
-    let name = json!({ "type": ["string", "null"] });
-    let quote = json!({
+pub(crate) fn quote_schema() -> Value {
+    json!({
         "type": "object",
         "additionalProperties": false,
         "required": ["n", "text"],
         "properties": { "n": { "type": "integer" }, "text": { "type": "string" } }
-    });
+    })
+}
+
+/// The schema of the answer, with room for `more` that is looked for.
+pub(crate) fn schema(more: Vec<(&'static str, Value)>) -> Value {
+    let number = json!({ "type": ["integer", "null"] });
+    let name = json!({ "type": ["string", "null"] });
+    let quote = quote_schema();
     let mut schema = json!({
         "type": "object",
         "additionalProperties": false,
@@ -100,17 +101,9 @@ pub(crate) fn schema(plans: bool, helpers: bool, outside: bool) -> Value {
         } } }
     });
     let mut required = vec!["lessons", "used"];
-    if plans {
-        schema["properties"]["by_hand"] = by_hand::seen_schema();
-        required.push("by_hand");
-    }
-    if helpers {
-        schema["properties"]["helpers"] = helpers::seen_schema();
-        required.push("helpers");
-    }
-    if outside {
-        schema["properties"]["outside"] = outside::seen_schema();
-        required.push("outside");
+    for (name, items) in more {
+        schema["properties"][name] = items;
+        required.push(name);
     }
     schema["required"] = json!(required);
     schema
@@ -125,7 +118,7 @@ pub(crate) fn input(
     noted: &[Noted],
     plans: Option<&[KnownWorkflow]>,
     helpers: bool,
-) -> String {
+) -> Value {
     let notes: Vec<Value> = worth_naming(text, memories, start)
         .into_iter()
         .map(|(note, started)| {
@@ -162,7 +155,7 @@ pub(crate) fn input(
         let known = known.map(|one| json!({ "name": one.name, "description": one.description }));
         input["workflows"] = known.collect();
     }
-    input.to_string()
+    input
 }
 
 /// How `note` was at the start of the session.

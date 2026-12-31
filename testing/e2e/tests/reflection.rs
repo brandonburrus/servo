@@ -579,3 +579,68 @@ fn a_ticket_that_the_user_corrected_is_updated_after_a_yes() {
     assert!(tool_result(&asked[3]).contains("500"));
     assert!(second.failures().is_empty(), "{:?}", second.failures());
 }
+
+/// This one takes over a minute too. The project's instructions say it already, so what helps
+/// is a question before the command.
+#[test]
+fn a_line_that_did_not_help_leads_to_a_question_before_the_command() {
+    const SAID: &str = "I said pnpm here, not npm";
+    let work = two_wait();
+    work.write("AGENTS.md", &format!("# Rules\n\n- {LESSON}\n"));
+    let project = work.project.to_string_lossy().into_owned();
+    let long_ago = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a time")
+        .as_secs()
+        - 9 * 24 * 60 * 60;
+    let line = json!({"line": {"line": LESSON, "folder": null, "instead_of": null}});
+    let accepted = json!({"projects": {project: [{
+        "id": "a", "session": "ses_gone", "at": long_ago, "decided": long_ago, "does": line,
+        "rank": 0, "state": "accepted",
+    }]}});
+    let file = work.home.join("plugins/reflection/suggestions.json");
+    std::fs::write(file, accepted.to_string()).expect("the suggestions");
+
+    let first = Mock::start(vec![
+        runs("npm --version; true"),
+        says("done"),
+        says("sorry"),
+    ]);
+    configure(&work, &first, &json!({}));
+    work.succeeds(&first, &["trust", "grant"]);
+    let mut open = terminal(&work, &first);
+    open.wait_for("reader");
+    types(&mut open, "look at npm");
+    open.wait_for("done");
+    types(&mut open, SAID);
+    open.wait_for("sorry");
+    open.enter("/quit");
+    open.wait_to_end();
+    let said = age(&work, "look at npm")[1];
+    let log = work.log_of("look at npm");
+    let ran = log.iter().find(|event| event["type"] == "tool.finished");
+    let ran = ran.expect("the call")["seq"].clone();
+
+    let seen = json!({"lessons": [], "used": [], "again": [{
+        "rule": "a", "quotes": [{"n": said, "text": SAID}], "command": ran,
+        "starts": "npm",
+    }]});
+    let second = Mock::start(vec![says("hello there"), says(&seen.to_string())]);
+    configure(&work, &second, &json!({"auto": true}));
+    let mut open = terminal(&work, &second);
+    open.wait_for("reader");
+    open.enter("hi");
+    open.wait_for("hello there");
+    std::thread::sleep(std::time::Duration::from_secs(55));
+    wait_until("the session is read", || second.received() == 2);
+    open.enter("/reflect");
+    open.wait_for("Ask before npm");
+    open.wait_for("AGENTS.md has said this since");
+    open.wait_for("Did not help");
+    open.press("\r");
+    open.wait_for("Done, and not committed");
+    let config = std::fs::read_to_string(work.project.join(".servo.json")).expect("the file");
+    let config: Value = serde_json::from_str(&config).expect("JSON");
+    assert_eq!(config["permissions"]["commands"]["npm"], "ask");
+    assert!(second.failures().is_empty(), "{:?}", second.failures());
+}

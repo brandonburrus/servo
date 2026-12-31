@@ -42,12 +42,7 @@ pub(crate) const LOOKS: &str = "\n\n\
 
 /// The part of the answer's schema that goes with [`LOOKS`].
 pub(crate) fn seen_schema() -> Value {
-    let quote = json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["n", "text"],
-        "properties": { "n": { "type": "integer" }, "text": { "type": "string" } }
-    });
+    let quote = crate::observe::quote_schema();
     json!({ "type": "array", "items": {
         "type": "object",
         "additionalProperties": false,

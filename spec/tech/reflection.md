@@ -32,11 +32,12 @@ who has to correct the same thing two or three times is frustrated already.
 | [Updates outside the project](#something-wrong-outside-the-project) through the MCP server that gave the item | |
 | [Workflows](#work-that-could-be-a-workflow) from work that the owner directed by hand, and a notebook of what came up once | The model that wrote nearly the same workflow twice. The page names which parts come from what agents were told, and says when an entry lets the model start one without a question. More than one workflow for each session |
 | `changes` with `memory`, `context_files`, `permissions`, `workflows`, `agents`, and `outside` | Its other values, which are refused |
+| [An `ask` rule](#whether-it-helped) for a command that went against an accepted line or a listed memory | A hook, or taking the line out. Watching workflows, agent definitions, and rules |
 | What the owner declined, by its words and as every call is told of it | Counting what was dropped for it, and the same lesson for another place. It is dropped everywhere until then |
 | Accepting, editing, declining, and taking back | Removing a memory that says what an accepted suggestion says |
 | Lessons from typed words, from commands, and from what the model took back in words | The other rows of [what counts as evidence](#what-counts-as-evidence), and what else takes two times |
 | Memories that are added, corrected, and removed, undone, and declined for good | Joining two that say the same |
-| [Which memories a session needed](#which-memories-were-needed), and the mark of an important one | A stronger kind of change after a mistake in spite of a listed memory. The lesson is dropped until then |
+| [Which memories a session needed](#which-memories-were-needed), and the mark of an important one | |
 | Three calls that word a lesson, one for each kind of evidence, so that the model's words never stand beside the owner's | |
 
 Until the end of a [background job](long-commands.md) can be told from the log, a command that became one proves nothing.
@@ -555,7 +556,13 @@ Memories have no review. `/memory` shows, edits, and undoes them.
 ## Whether it helped
 
 An accepted change is kept in view for 30 days. When the owner has to say the same thing again, the page shows the change under `Did not help`, and
-reflection suggests a stronger kind: a permission or a hook in place of a line, or the line's removal. It never says that a change worked, since silence proves nothing.
+reflection suggests a stronger kind. It never says that a change worked, since silence proves nothing.
+
+- **What is watched:** an accepted line that its file still has, in sessions that started after it was accepted, so that they had it. A memory of the project counts as well when the session was told of it.
+- **The first call** gets those lines as `rules`, and names one that the owner had to say again, their words, and the command that went against it. Code checks that they typed the words, that the command ran before them, and that it starts with the words that the call gives. No other call is made for this.
+- **With such a command it suggests an `ask` entry** for those first words. It is no `deny`, since the owner did not [forbid the command](#blocking-a-command) and a question costs them one key. It comes before other suggestions, and the line stays.
+- **Without one it suggests nothing.** The page shows only what the owner said again.
+- **The same lesson is not suggested as a line a second time.**
 
 ## Security
 
