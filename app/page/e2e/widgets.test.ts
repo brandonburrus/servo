@@ -155,7 +155,8 @@ test("a stored session shows its widgets, and its time stays as it was", () =>
       const { running: _, ...it } = JSON.parse(execFileSync(SERVO!, ["session", "ls", "--json"], { cwd: project, env, encoding: "utf8" }));
       return it as object;
     };
-    await expect.poll(() => JSON.stringify(listed())).toContain("The title");
+    // The end of its turn is stored a moment after the reply shows.
+    await expect.poll(listed).toMatchObject({ title: "The title", status: "idle" });
     const before = listed();
     await app.again();
     await app.click(row);
