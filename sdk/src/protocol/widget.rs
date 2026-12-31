@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "plugin")]
 use crate::Role;
 
 /// The most rows in the line of one widget.
@@ -70,6 +71,7 @@ pub enum WidgetColor {
     Cyan,
 }
 
+#[cfg(feature = "plugin")]
 impl WidgetColor {
     /// The role it is drawn in, the same as in the templates of the title and status lines.
     #[must_use]

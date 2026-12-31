@@ -49,6 +49,11 @@ impl SlashCommand for WidgetsSlash {
         USAGE
     }
 
+    /// Only a terminal draws them.
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         DETAILS
     }

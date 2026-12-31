@@ -1001,6 +1001,13 @@ export interface BrowserColumn {
   sorted?: string | null;
 }
 
+/** What a config file says of a site. */
+export interface BrowserConfigSite {
+  file: string;
+  is_allowed: boolean;
+  site: string;
+}
+
 /** What a `browser` command came to. */
 export interface BrowserDone {
   /** 0 when it did what it was asked, 1 when it could not, and 2 for a usage error. */
@@ -1009,6 +1016,29 @@ export interface BrowserDone {
   picture?: string | null;
   stderr?: string;
   stdout?: string;
+}
+
+/** What the browser holds of a project. */
+export interface BrowserProject {
+  /** What the profile takes on the disk. */
+  bytes: number;
+  /** How much of it is only what pages load again. */
+  cache_bytes: number;
+  /** What the config says of sites. */
+  config?: BrowserConfigSite[];
+  /** The hosts that have cookies in it. */
+  cookies?: string[];
+  /** The profile of its pages, as `browser.proxy` names it. */
+  profile: string;
+  /** As it was asked for. */
+  project: string;
+  /** The sites that the owner allowed. */
+  sites?: BrowserSite[];
+}
+
+export interface BrowserProjects {
+  /** One for each that was asked for and is there, in that order. */
+  projects: BrowserProject[];
 }
 
 export type BrowserRefusal =
@@ -1110,6 +1140,13 @@ export type BrowserRowKind =
    */
   | "label"
   | NewerWord;
+
+/** A site that the owner allowed for a project. */
+export interface BrowserSite {
+  /** When they did, as RFC 3339. None where Servo did not write it down yet. */
+  since?: string | null;
+  site: string;
+}
 
 /** One tab of a session's browser. */
 export interface BrowserTab {
@@ -1525,6 +1562,14 @@ export interface ChildSpawnSpec {
   worktree?: AgentWorktree | null;
 }
 
+/**
+ * Delete the profile of a project, with its cookies and its cache. Its next page begins a new one
+ * with another name. No tab may be open in it.
+ */
+export interface ClearBrowser {
+  project: string;
+}
+
 /** What connects, which decides how much its presence counts. */
 export type ClientKind =
   /** A person's screen. */
@@ -1603,6 +1648,8 @@ export interface CommandBlock {
   /** What it did to memories. */
   memories?: MemoryTouch[];
   output?: CommandOutput | null;
+  /** The pictures that it handed to the model. */
+  pictures?: AttachedFile[];
   /** Why it did not run. */
   problem?: Problem | null;
   ran: CommandState;
@@ -2049,12 +2096,17 @@ export interface ContinueAutoMerge {
 export interface Counts {
   agents_finished?: number;
   agents_started?: number;
+  /** Steps in the browser of the app that none of the next two count. */
+  browser?: number;
   /** Commands that none of the others count. */
   commands?: number;
+  downloads?: number;
   jobs?: number;
   mcp_calls?: number;
   /** What became of memories. */
   memories?: MemoryCounts;
+  /** Pictures of a page in the browser, which the model took to look at. */
+  pictures?: number;
   /** Questions that a command asked the owner. */
   questions?: number;
   skills?: number;
@@ -3433,6 +3485,8 @@ export interface EventQuestionRequested {
    * turn asked it. The host says so.
    */
   is_beside?: boolean;
+  /** What there is to know before answering, under the question's words. */
+  lines?: QuestionLine[];
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -3900,6 +3954,8 @@ export interface FillIn {
  * in it. It comes once the command has succeeded.
  */
 export interface FillPrompt {
+  /** Whether it counts as pasted, so that a `!`, a `/`, or an `@` in it is only a character. */
+  pasted?: boolean;
   text: string;
 }
 
@@ -3992,6 +4048,12 @@ export interface FolderRoot {
 export interface FolderTrust {
   /** What the owner has to be asked. Without it a session can be opened there. */
   needs?: TrustNeed | null;
+}
+
+/** Take back that the browser may open a site for a project. */
+export interface ForgetBrowserSite {
+  project: string;
+  site: string;
 }
 
 export interface ForkAnswerMade extends NewFork {
@@ -4511,12 +4573,24 @@ export interface GrantRequestUpload {
   site: string;
 }
 
+/** A page of this site may put this file into the folder of the session. */
+export interface GrantRequestDownload {
+  type: "download";
+  /** Where the file comes from. */
+  address: string;
+  name: string;
+  site: string;
+  /** How many bytes it has, when the site says so. */
+  size?: number | null;
+}
+
 /** What the owner is asked to grant. */
 export type GrantRequest =
   | GrantRequestListen
   | GrantRequestSite
   | GrantRequestScript
-  | GrantRequestUpload;
+  | GrantRequestUpload
+  | GrantRequestDownload;
 
 /** What confines the session's commands, and who approves an exception. */
 export interface GuardState {
@@ -5561,9 +5635,11 @@ export interface Now {
 
 /**
  * This client has a browser that the session's commands can use, for as long as it is
- * connected.
+ * connected or until it takes it back.
  */
 export interface OfferBrowser {
+  /** The browser was turned off, so the commands lose it. */
+  is_withdrawn?: boolean;
 }
 
 /** One model a session could ask. */
@@ -6944,6 +7020,14 @@ export interface Presentation {
   transcript: TranscriptVerbosity;
 }
 
+/** Tell a widget that its button was pressed. */
+export interface PressWidget {
+  /** The id of the button, as the widget gave it. */
+  id: string;
+  /** The name of the widget. */
+  widget: string;
+}
+
 /** Read what a text comes to that is being typed in answer to an `AskOnPage`. */
 export interface PreviewAnswer {
   page_id: number;
@@ -7487,6 +7571,8 @@ export interface QuestionBlock {
    * turn asked it. The host says so.
    */
   is_beside?: boolean;
+  /** What there is to know before answering, under the question's words. */
+  lines?: QuestionLine[];
   multiple?: boolean;
   /** Whether a free-form answer is one line. */
   one_line?: boolean;
@@ -7545,6 +7631,14 @@ export interface QuestionLineNote {
   text: string;
 }
 
+/** A row like those of widgets. */
+export interface QuestionLineRow {
+  type: "row";
+  row: WidgetPiece[];
+  /** The widget that would show it, when it is a line of one. */
+  widget?: string | null;
+}
+
 /** A line that a change adds. */
 export interface QuestionLineAdded {
   type: "added";
@@ -7567,6 +7661,7 @@ export type QuestionLine =
   | QuestionLineField
   | QuestionLineText
   | QuestionLineNote
+  | QuestionLineRow
   | QuestionLineAdded
   | QuestionLineRemoved
   | QuestionLineUnknown;
@@ -7737,6 +7832,11 @@ export interface ReadBlocks {
   limit?: number | null;
 }
 
+/** Ask what the browser holds of some projects. */
+export interface ReadBrowserProjects {
+  projects: string[];
+}
+
 /** Read the tabs that a session had, for when the app was started again. */
 export interface ReadBrowserTabs {
   id: SessionId;
@@ -7805,6 +7905,16 @@ export interface ReadDetail {
   row: number;
   /** Which of the things behind a row of a browser. A table has only one. */
   sheet?: Sheet | null;
+}
+
+/**
+ * Read the conversation of a session from its log, as the events that it is made of. Nothing is
+ * started or run for it. For a surface that draws events: an app has `ReadSession`.
+ */
+export interface ReadEvents {
+  /** The events around the one with this `seq`. Left out, the newest. */
+  around?: number | null;
+  id: SessionId;
 }
 
 /** Read a file of a project. */
@@ -8484,6 +8594,8 @@ export interface RunningRow {
   chat?: boolean;
   /** The folder it works in. */
   cwd: string;
+  /** As `SessionRow::ended`, for one that rests and that no surface shows. */
+  ended?: LastEvent | null;
   id: SessionId;
   /** As `SessionRow::root`. */
   root?: string | null;
@@ -9134,6 +9246,18 @@ export interface ShownRow {
   has_detail?: boolean;
 }
 
+/** What a widget shows now. */
+export interface ShownWidget {
+  /** What it shows beside the model. Empty for one that shows nothing there. */
+  entry?: WidgetPiece[];
+  /** The rows of its line. Empty for a widget that shows none now. */
+  line?: WidgetPiece[][];
+  /** Its name, which stands at the right end of its line. */
+  name: string;
+  /** Where its line stands. Lines in the same place stand in the order of the list. */
+  place: WidgetPlace;
+}
+
 /** Begin to sign in. `GitHubSignedIn` says how it went. One that is under way ends without it. */
 export interface SignInToGitHub {
 }
@@ -9507,6 +9631,8 @@ export interface State {
   session?: SessionState | null;
   /** How many clients are a person's screen, this one included if it is. */
   surfaces?: number | null;
+  /** What the owner's widgets show, in the order in which they were turned on. */
+  widgets?: ShownWidget[] | null;
 }
 
 /** Something that is still there once a session is deleted. */
@@ -9784,6 +9910,15 @@ export type SystemRole =
   | "developer"
   | NewerWord;
 
+/** Move a file that the browser downloaded for a session to where its commands can read it. */
+export interface TakeDownload {
+  /** Its name in the folder that the browser downloads into. */
+  file: string;
+  id: SessionId;
+  /** What the site calls it. */
+  name: string;
+}
+
 /** Bring what is new in a fork into the files of the checkout it was forked from. */
 export interface TakeFork {
   id: SessionId;
@@ -9809,6 +9944,11 @@ export interface Taken {
   /** What of it came from the keyboard, as it was sent. */
   keyed?: Range_of_uint[];
   text: string;
+}
+
+export interface TakenDownload {
+  /** Where it is now. */
+  path: string;
 }
 
 /**
@@ -10405,6 +10545,109 @@ export type WhoMerges =
   | "auto"
   | NewerWord;
 
+/** What a widget answers when its button was pressed. */
+export interface WidgetAnswer {
+  /** What to put in the message field, as if it had been pasted. */
+  fill?: string | null;
+  /** What to tell the person, on one line. */
+  text?: string | null;
+}
+
+/** The color of a piece, which the theme decides. */
+export type WidgetColor =
+  /** The color of a piece, which the theme decides. */
+  | "bright"
+  /** The color of a piece, which the theme decides. */
+  | "dim"
+  /** The color of a piece, which the theme decides. */
+  | "faint"
+  /** The color of a piece, which the theme decides. */
+  | "green"
+  /** The color of a piece, which the theme decides. */
+  | "red"
+  /** The color of a piece, which the theme decides. */
+  | "amber"
+  /** The color of a piece, which the theme decides. */
+  | "blue"
+  /** The color of a piece, which the theme decides. */
+  | "cyan"
+  | NewerWord;
+
+export interface WidgetPieceText {
+  kind: "text";
+  color?: WidgetColor | null;
+  text: string;
+}
+
+export interface WidgetPieceBar {
+  kind: "bar";
+  color?: WidgetColor | null;
+  /** How much of it is full, from 0 to 1000. */
+  permille: number;
+  /** How many cells wide it is. */
+  width: number;
+}
+
+/** Something that turns while the widget waits for what it shows. The surface animates it. */
+export interface WidgetPieceSpinner {
+  kind: "spinner";
+  color?: WidgetColor | null;
+}
+
+export interface WidgetPieceButton {
+  kind: "button";
+  does: WidgetPress;
+  label: string;
+}
+
+/** Something that this version does not know. */
+export interface WidgetPieceUnknown {
+  kind: "unknown";
+}
+
+/** A part of a row. */
+export type WidgetPiece =
+  | WidgetPieceText
+  | WidgetPieceBar
+  | WidgetPieceSpinner
+  | WidgetPieceButton
+  | WidgetPieceUnknown;
+
+/** Where a widget's line stands. */
+export type WidgetPlace =
+  | "above_field"
+  | "below_field"
+  /** Above the title line. */
+  | "top"
+  /** Between the title line and the conversation. */
+  | "below_title"
+  /** Below the status line. */
+  | "bottom"
+  | NewerWord;
+
+/** Puts `text` in the message field, as if it had been pasted. */
+export interface WidgetPressFill {
+  kind: "fill";
+  text: string;
+}
+
+/** Asks the widget, with `PressWidget`. */
+export interface WidgetPressPress {
+  kind: "press";
+  id: string;
+}
+
+/** Something that this version does not know. */
+export interface WidgetPressUnknown {
+  kind: "unknown";
+}
+
+/** What a button does. */
+export type WidgetPress =
+  | WidgetPressFill
+  | WidgetPressPress
+  | WidgetPressUnknown;
+
 /** Why a queued message was not sent. */
 export type Withdrawal =
   /** Somebody took it back, to edit it or to keep it. */
@@ -10551,9 +10794,13 @@ export interface AppCalls {
   "agents.list": { params: ListAgents; reply: DefinedAgents };
   "agents.read": { params: ReadAgent; reply: AgentText };
   "agents.write": { params: WriteAgent; reply: AgentWritten };
+  "browser.clear": { params: ClearBrowser; reply: EmptyResult };
+  "browser.forget": { params: ForgetBrowserSite; reply: EmptyResult };
   "browser.keep": { params: KeepBrowserTabs; reply: EmptyResult };
+  "browser.projects": { params: ReadBrowserProjects; reply: BrowserProjects };
   "browser.proxy": { params: AdmitBrowser; reply: BrowserAdmitted };
   "browser.tabs": { params: ReadBrowserTabs; reply: BrowserTabs };
+  "browser.take": { params: TakeDownload; reply: TakenDownload };
   "changelog": { params: ReadChangelog; reply: Changelog };
   "config.app": { params: ReadAppSettings; reply: AppSettings };
   "config.list": { params: ListSettings; reply: Settings };
@@ -10615,6 +10862,7 @@ export interface AppCalls {
   "sessions.close": { params: CloseSession; reply: EmptyResult };
   "sessions.delete": { params: DeleteSession; reply: Deleted };
   "sessions.deletion": { params: ReadDeletion; reply: Deletion };
+  "sessions.events": { params: ReadEvents; reply: HistoryPage };
   "sessions.export": { params: ExportSession; reply: SessionExported };
   "sessions.fork": { params: ForkSession; reply: ForkAnswer };
   "sessions.fork_changes": { params: ReadForkChanges; reply: ForkChanges };
@@ -10736,6 +10984,7 @@ export interface SessionCalls {
   "view.close": { params: ViewClose; reply: EmptyResult };
   "view.history": { params: ReadBlocks; reply: BlockPage };
   "view.open": { params: ViewOpen; reply: ViewMoment };
+  "widget.press": { params: PressWidget; reply: WidgetAnswer };
 }
 
 /** What an app asks about an agent of a session. Sent as `session.<method>` with {@link InSession}. */

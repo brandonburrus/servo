@@ -95,7 +95,9 @@ const FOLDERS: &[Folder] = &[
     }),
     (WIDGET_STATE_DIR, |_| true),
     ("app", |name| name == "chats"),
-    (BROWSER_DIR, |name| matches!(name, "chromium" | "tabs")),
+    (BROWSER_DIR, |name| {
+        matches!(name, "chromium" | "downloads" | "tabs") || of_any(name, &["cleared.json"])
+    }),
     ("mcp", |name| name == "pids"),
     ("models", |name| name == "voice"),
     (WEB_DIR, |name| {

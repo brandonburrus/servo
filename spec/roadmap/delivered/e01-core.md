@@ -197,3 +197,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S1028** — Name the folder last in the system prompt, with a cache marker before it, so sessions and agents in other worktrees share the cached rest. ([ADR-0155](../../adr/0155-the-prompt-names-the-folder-last.md), [prompt](../../../core/src/prompt.rs), [tests](../../../core/src/prompt/tests.rs), [E2E](../../../testing/e2e/tests/fork_worktrees.rs))
   - [x] **S1029** — Send both OpenCode providers the conversation's ID, and have a fork send that of the session it began in, so that it finds the cache. ([header](../../../core/src/config/presets.rs), [lineage](../../../core/src/store/forking.rs), [tests](../../../core/src/provider/tests.rs), [spec](../../tech/provider-setup.md#defaults-by-provider))
   - [x] **S1030** — Ask Anthropic to keep the cache for an hour once a large session was paused in, unless `caching.ttl` says how long. ([ADR-0156](../../adr/0156-a-paused-session-keeps-claudes-cache-for-an-hour.md), [rule](../../../core/src/session/cache_lifetime.rs), [tests](../../../core/src/session/tests.rs))
+
+- [x] **F137 — Attach over SSH** (M15) (P3) (after `F136`) ([spec](../../tech/rpc.md#over-ssh))
+  - [x] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login: `servo --on <machine>` with `-r` or `--cwd`.
+  - [x] **S1066** — Connect again by itself after the connection is lost, with what was typed still there.
+  - [x] **S1070** — Show the other machine's sessions with `servo --on <machine>` alone and in `/sessions`, and list them with `servo session ls --on <machine>`. ([library](../../../cli/src/far/library.rs), [tests](../../../cli/src/far/library/tests.rs), [E2E](../../../testing/e2e/tests/hosts/elsewhere.rs))

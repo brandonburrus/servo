@@ -677,6 +677,13 @@ impl Layout {
 }
 
 impl Layout {
+    /// Whether a grant can open `path`, which no protection does.
+    pub(crate) fn can_grant(&self, path: &Path) -> bool {
+        let kept = self.protected.iter().chain(&self.write_denied);
+        let mut kept = kept.chain(&self.read_deny);
+        path.parent().is_some() && !kept.any(|kept| path.starts_with(kept))
+    }
+
     /// `own`, when it is a folder inside the state folder of one of this session's plugins, or
     /// one directly in the cache of a plugin, and no link is on the way to it.
     pub(crate) fn plugin_state(&self, own: &Path) -> Result<PathBuf> {

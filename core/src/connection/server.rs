@@ -1256,8 +1256,8 @@ impl Served {
             }
             OfferBrowser::METHOD => {
                 let (browser, link) = (Arc::clone(&self.browser), Arc::clone(&self.link));
-                self.run(id, params, |_: OfferBrowser| async move {
-                    browser.make(&shared.frontend, link)
+                self.run(id, params, |offer: OfferBrowser| async move {
+                    browser.make(&offer, &shared.frontend, link)
                 })
             }
             AskForBrowser::METHOD => {

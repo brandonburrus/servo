@@ -68,6 +68,28 @@ fn an_app_finds_names_keeps_and_archives_a_stored_session() {
     );
 }
 
+#[test]
+fn the_newest_of_a_session_is_read_without_opening_it() {
+    at_home(
+        "rpc::tests::keeping::the_newest_of_a_session_is_read_without_opening_it",
+        |root| async move {
+            stored(&root);
+            let mut other = Other::greeting(&app(&root)).await;
+            let asked = json!({"id": STORED});
+            let newest = other.call("sessions.events", asked).await;
+            let text = newest["result"]["events"].to_string();
+            assert!(text.contains("tidy the shed"), "{newest}");
+            let asked = json!({"id": STORED, "around": 2});
+            let around = other.call("sessions.events", asked).await;
+            let text = around["result"]["events"].to_string();
+            assert!(text.contains("tidy the shed"), "{around}");
+            let asked = json!({"id": "01NONE"});
+            let none = other.call("sessions.events", asked).await;
+            assert!(none.get("error").is_some(), "{none}");
+        },
+    );
+}
+
 /// Whatever branch its folder is on: others work there too.
 #[test]
 fn a_session_says_which_branches_hold_its_work() {

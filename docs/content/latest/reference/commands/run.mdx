@@ -417,11 +417,11 @@ started with `--worktree` resumes in its worktree and never gets a second one.
 servo run --read-only "why does this test fail?"
 ```
 
-No command of a read-only session can write to the project. On macOS the sandbox enforces it,
+No command of a read-only session can write to the project. The sandbox enforces it,
 as for a [read-only agent](/reference/built-in-plugins/agents/#read-only-agents),
 and the agents the run starts are read-only too. Temporary files still work.
 
-Where the sandbox cannot enforce it, such as on Linux, the run starts with a warning
+Where the sandbox cannot enforce it, such as on Linux without bubblewrap, the run starts with a warning
 on stderr that writes are not blocked. The model is then only told not to change the
 project, and nothing stops a command that does. This holds for the agents of the run
 too, whatever `agents.allow_unenforced_read_only` says.

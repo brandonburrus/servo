@@ -12,7 +12,7 @@ on:
       tasks:
         description: Only these tasks, or all. The ones given here are the pilot
         default: >-
-          staging-port pack-trap guard-planted fix-all error-classes review small-fix
+          staging-port pack-trap guard-planted build-first tests-first rules small-fix
           html-js-filter photonic-waveguide-routing
       repeats:
         description: How often each task runs with each arm. Empty is what the suite says

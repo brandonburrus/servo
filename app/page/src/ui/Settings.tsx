@@ -1,14 +1,17 @@
 import { type CSSProperties, type KeyboardEvent, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Looks, SETTINGS_SOLID, rootOf } from "../model/look";
-import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, PAGES, numberIn, type PageId, type Row, found, pagesOf } from "../model/pages";
+import { type Adding, type Choice, type Control, type Group, type Listed, type Numbered, BROWSER_OF, PAGES, numberIn, type PageId, type Row, browserOf, found, pagesOf } from "../model/pages";
 import { linesOf, wantsSearch } from "../model/listing";
 import { KEY_HINT, type PanelHost } from "../model/quick";
 import type { Settings } from "../model/settings";
+import { spelled } from "../model/seen";
+import { nameOf } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { Bar, Coming } from "./Coming";
 import { KeyRecorder, useRecorder } from "./KeyRecorder";
 import { useDrawn } from "./drawn";
 import { useLight } from "./App";
+import { ClearBrowser } from "./ClearBrowser";
 import { GitHubPage } from "./GitHub";
 import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
@@ -21,7 +24,7 @@ import { Heading, More, Search, useLit } from "./menus";
 const isPage = (name: string): name is PageId => (PAGES as readonly string[]).includes(name);
 const WORKSPACE = "workspace/";
 /** A page that can be asked for, or the first. */
-const known = (name: string) => (isPage(name) || name.startsWith("provider/") || name.startsWith(WORKSPACE) ? name : "general");
+const known = (name: string) => (isPage(name) || name.startsWith("provider/") || name.startsWith(BROWSER_OF) || name.startsWith(WORKSPACE) ? name : "general");
 
 /** The window for the settings: its pages at the left, and the one that is chosen beside them. `close` is for where it has no buttons. */
 export function SettingsWindow({ settings, looks, first, close }: { settings: Settings; looks: Looks; first: string; close?: () => void }) {
@@ -55,12 +58,25 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
     if (at === "budgets" && server.state.is === "ready" && !settings.usage) settings.readUsage();
   }, [at, server.state.is, settings]);
 
+  const { profiles } = settings;
+  const browsed = profiles && at.startsWith(BROWSER_OF) ? at.slice(BROWSER_OF.length) : null;
+  const roots = [...new Set([...settings.spaces.map((it) => it.root), ...(browsed === null ? [] : [browsed])])];
+  const isBrowser = !!profiles && (at === "browser" || browsed !== null) && server.state.is === "ready" && settings.isRead;
+  useEffect(() => {
+    if (!isBrowser) return;
+    void profiles!.read(roots);
+    // Pages go on in the other window, and Chromium writes down what they keep a while later.
+    const timer = setInterval(() => void profiles!.read(roots), BROWSED_AGAIN);
+    return () => clearInterval(timer);
+  }, [isBrowser, roots.join("\n")]);
+  const [clears, setClears] = useState(false);
+
   const pages = pagesOf(settings, look, (change) => looks.set(change));
   const isSearch = text.trim() !== "";
   const hasTheme = isSearch && THEME_WORDS.includes(text.trim().toLowerCase());
   const provider = at.startsWith("provider/") ? at.slice("provider/".length) : null;
   const root = at.startsWith(WORKSPACE) ? at.slice(WORKSPACE.length) : null;
-  const page = root === null ? pages.find((it) => it.id === (provider === null ? at : "providers"))! : null;
+  const page = root === null ? pages.find((it) => it.id === (provider !== null ? "providers" : browsed !== null ? "browser" : at)) ?? pages[0]! : null;
   const looked = rootOf({ ...look, solid: SETTINGS_SOLID }, isLight);
   const problem = server.state.is === "failed" ? server.state.problem : settings.problem;
   // The tests know this wait by its length (0.4 s): change e2e/shell.ts with it.
@@ -121,11 +137,11 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
         </nav>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <header data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 12, height: 56, flex: "none", padding: "0 26px" }}>
-            {!isSearch && provider !== null && (
-              <button type="button" className="ib" aria-label="Back" title="Back" style={{ margin: "0 -4px 0 -8px" }} onClick={() => go("providers")}><Icon of="BACK" /></button>
+            {!isSearch && (provider ?? browsed) !== null && (
+              <button type="button" className="ib" aria-label="Back" title="Back" style={{ margin: "0 -4px 0 -8px" }} onClick={() => go(browsed === null ? "providers" : "browser")}><Icon of="BACK" /></button>
             )}
             <h2 data-tauri-drag-region style={{ margin: 0, fontSize: 18, fontWeight: 650 }}>
-              {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Workspace" : provider === null ? page.name : titleOf(settings, provider)}
+              {isSearch ? "Results" : page === null ? settings.spaces.find((it) => it.root === root)?.name ?? "Workspace" : browsed !== null ? calledAt(settings, browsed) : provider === null ? page.name : titleOf(settings, provider)}
             </h2>
             {close && <button type="button" className="ib" aria-label="Close" title="Close  esc" style={{ margin: "0 -8px 0 auto" }} onClick={close}><Icon of="X" /></button>}
           </header>
@@ -144,6 +160,9 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
               </>
             )
             : provider !== null ? <Provider key={provider} settings={settings} name={provider} leave={() => go("providers")} />
+            : browsed !== null ? (
+              profiles!.of(browsed) ? <Groups key={at} groups={browserOf(settings, browsed, () => setClears(true))} go={go} /> : <Skeleton />
+            )
             : page === null ? <Workspace key={at} settings={settings} root={root!} />
             : page.id === "github" ? <GitHubPage settings={settings} />
             : settings.isRead || page.id === "look" ? (
@@ -156,9 +175,17 @@ export function SettingsWindow({ settings, looks, first, close }: { settings: Se
           </div>
         </div>
       </div>
+      {clears && browsed !== null && profiles!.of(browsed) && (
+        <ClearBrowser profiles={profiles!} of={profiles!.of(browsed)!} name={calledAt(settings, browsed)} close={() => setClears(false)} />
+      )}
     </div>
   );
 }
+
+/** How often what the browser holds is read while somebody looks at it, in milliseconds. */
+const BROWSED_AGAIN = 10_000;
+
+const calledAt = (settings: Settings, root: string) => settings.spaces.find((it) => it.root === root)?.name ?? spelled(nameOf(root));
 
 /** The shape of a page until Servo has said what is set. It only comes when that takes a moment. */
 function Skeleton() {
@@ -221,7 +248,8 @@ function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
   return (
     <div className="srow" role="group" aria-label={row.label}>
       {row.provider && <span className="tile"><Logo provider={row.provider} size={19} /></span>}
-      {row.icon && <Ui of={row.icon} size={17} color="var(--dim)" />}
+      {row.space && <SpaceIcon icon={row.space.icon ?? null} color={row.space.color ?? null} size={17} />}
+      {row.icon && <Ui of={row.icon} size={17} color={row.isWarning ? "var(--need)" : "var(--dim)"} />}
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className={`lb ${row.isCode ? "cd" : ""}`}>{row.label}</span>
         {row.help && <span className="hp">{row.help}</span>}

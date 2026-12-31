@@ -34,12 +34,34 @@ pub const DEFAULT_SANDBOX_MODE: &str = "none";
 /// The sandbox mode used when the platform has a built-in confined executor.
 pub const MACOS_SANDBOX_MODE: &str = "macos";
 
+/// The sandbox mode on Linux, which needs a program that not every computer has.
+pub const LINUX_SANDBOX_MODE: &str = "linux";
+
+static LINUX_SANDBOX_RUNS: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
+/// Have `sandbox.mode` be `linux` by default where `runs` says that a command can start under
+/// it. Until a program calls this, the default is `none` there.
+pub fn check_linux_sandbox(runs: fn() -> bool) {
+    if cfg!(target_os = "linux") {
+        let _ = LINUX_SANDBOX_RUNS.set(runs);
+    }
+}
+
+/// Whether this computer would have a sandbox by default, and cannot run it.
+#[must_use]
+pub fn is_sandbox_missing() -> bool {
+    LINUX_SANDBOX_RUNS.get().is_some_and(|runs| !runs())
+}
+
 /// The sandbox mode a config that names none runs under:
-/// `macos` on macOS, `none` elsewhere.
+/// `macos` on macOS, `linux` on Linux where the program said with [`check_linux_sandbox`] how
+/// to find out that it runs there and it does, and `none` elsewhere.
 #[must_use]
 pub fn default_sandbox_mode() -> &'static str {
     if cfg!(target_os = "macos") {
         MACOS_SANDBOX_MODE
+    } else if LINUX_SANDBOX_RUNS.get().is_some_and(|runs| runs()) {
+        LINUX_SANDBOX_MODE
     } else {
         DEFAULT_SANDBOX_MODE
     }
@@ -837,6 +859,8 @@ impl fmt::Debug for Endpoint {
 pub struct SandboxConfig {
     /// The executor id to use, matching `Executor::id`.
     pub mode: String,
+    /// Whether no config named the mode.
+    pub mode_is_default: bool,
     /// The network policy the selected executor enforces.
     pub network: NetworkPolicy,
     /// Paths under the user's home denied to sandboxed reads.
@@ -849,6 +873,7 @@ impl Default for SandboxConfig {
     fn default() -> Self {
         Self {
             mode: default_sandbox_mode().to_owned(),
+            mode_is_default: true,
             network: NetworkPolicy::default().with_mode(NetworkMode::Open),
             read_deny: servo_agent_sdk::default_read_deny(),
             env_allow: servo_agent_sdk::default_env_allow(),

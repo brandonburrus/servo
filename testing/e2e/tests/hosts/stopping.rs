@@ -34,7 +34,7 @@ pub(crate) fn answered(home: &Home, mock: &Mock, folder: &Path) -> (Terminal, Ho
 /// A model that has a job, an agent, and the session itself each run a command that ends
 /// only when it is stopped, and tells `folder` who they are.
 pub(crate) fn all_at_work() -> Mock {
-    let busy = |name: &str| format!("sh -c 'echo $$ > {name}.pid; exec sleep 300'");
+    let busy = |name: &str| format!("sh -c 'echo {WHO} > {name}.pid; exec sleep 300'");
     let command = format!(
         "job start --name wait -- {}; agent start --name helper 'dig here'; {}",
         busy("job"),
@@ -52,16 +52,17 @@ pub(crate) fn all_at_work() -> Mock {
 
 /// The processes of [`all_at_work`], once each of them runs.
 pub(crate) fn workers(folder: &Path) -> Vec<u32> {
-    let read = |name: &str| {
-        let said = std::fs::read_to_string(folder.join(format!("{name}.pid"))).ok()?;
-        said.trim().parse().ok()
-    };
+    let read = |name: &str| process_of(&folder.join(format!("{name}.pid")));
     let all = || {
         let read: Option<Vec<u32>> = ["job", "own", "agent"].into_iter().map(read).collect();
         read
     };
-    eventually("all of them work", || all().is_some());
-    all().expect("they do")
+    let mut found = None;
+    eventually("all of them work", || {
+        found = all();
+        found.is_some()
+    });
+    found.expect("they do")
 }
 
 #[test]

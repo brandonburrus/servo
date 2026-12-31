@@ -1490,7 +1490,7 @@ fn the_scratch_of_a_widget_can_be_among_the_state_of_widgets() {
     let own = root.join("home/.servo/widget-state/clock");
     std::fs::create_dir_all(own.join("tmp")).expect("a folder");
     std::fs::create_dir_all(root.join("home/.servo/widgets/clock")).expect("a folder");
-    let context = context_in(&root, &own.join("tmp")).with_session_dir(Some(own.clone()));
+    let context = context_in(&root, &root.join("work")).with_session_dir(Some(own.clone()));
     let layout = Layout::from_context(
         &context
             .clone()

@@ -3,7 +3,7 @@ import type { Desk } from "../model/desk";
 import type { DeleteSheet, ExportSheet, Manage } from "../model/manage";
 import { short, spelled } from "../model/seen";
 import { useStore } from "../model/store";
-import { cost, told } from "../model/words";
+import { cost, sized, told } from "../model/words";
 import { countOf } from "./About";
 import { Bar, Coming } from "./Coming";
 import { Dialog } from "./Dialog";
@@ -60,13 +60,6 @@ function Export({ sheet, desk, manage }: { sheet: ExportSheet; desk: Desk; manag
   );
 }
 
-/** A size as people read it. */
-export function size(bytes: number): string {
-  if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1000))} KB`;
-  if (bytes < 1e9) return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
-  return `${(bytes / 1e9).toFixed(1)} GB`;
-}
-
 function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manage: Manage }) {
   const { ids, all, problem, isBusy } = sheet;
   const isOne = ids.length === 1;
@@ -82,7 +75,7 @@ function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manag
         </p>
       )}
       <div className="card2" aria-busy={!all}>
-        <Fact name={isOne ? "Conversation" : "Conversations"} help={isOne ? (all ? what : <Counted w={120} />) : ids.map((id) => nameOf(desk, id)).join(", ")} value={all ? size(sum("bytes")) : <Counted w={48} />} />
+        <Fact name={isOne ? "Conversation" : "Conversations"} help={isOne ? (all ? what : <Counted w={120} />) : ids.map((id) => nameOf(desk, id)).join(", ")} value={all ? sized(sum("bytes")) : <Counted w={48} />} />
         <Fact name={isOne ? "What it cost" : "What they cost"} help={isOne ? "It no longer counts in Cost" : "They no longer count in Cost"} value={!all ? <Counted w={40} /> : sheet.cost === null ? "Unknown" : cost(sheet.cost)} />
       </div>
       {(stays.length > 1 || stays[0]?.place) && (
@@ -103,7 +96,7 @@ function Delete({ sheet, desk, manage }: { sheet: DeleteSheet; desk: Desk; manag
 
 const Counted = ({ w }: { w: number }) => <Coming label="Counting" className="skc1"><Bar w={w} h={8} /></Coming>;
 
-const Fact = ({ name, help, value }: { name: string; help: ReactNode; value: ReactNode }) => (
+export const Fact = ({ name, help, value }: { name: string; help: ReactNode; value: ReactNode }) => (
   <div className="srow">
     <span style={{ flex: 1, minWidth: 0 }}><span className="gl1">{name}</span>{help && <span className="gl2 lines3">{help}</span>}</span>
     <span className="num" style={{ color: "var(--ink)" }}>{value}</span>

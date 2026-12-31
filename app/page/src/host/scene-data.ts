@@ -77,6 +77,7 @@ export const command = (description: string, line: string, more: Partial<Servo.C
     "command", { command: line, description, ran: "ok", ...more },
     { folds: true, counts: { commands: 1 }, text: description, ...common },
   );
+const picture = (blob: string): Servo.AttachedFile => ({ blob, media_type: "image/svg+xml", name: `${blob}.png` });
 const end = (ms: number) => block("turn_end", { reason: "completed", took_ms: ms });
 
 const SLOW = `One slow address could hold up the others if they all wait in the same line, so first I need to know how the queue hands them out.
@@ -359,6 +360,29 @@ export const SCENES: Record<string, Scene> = {
       block("agent", { agent: "x", markdown: "" }, { folds: true, counts: { commands: 6, jobs: 1 }, text: "Ran 6 commands" }),
       reply("It’s open beside us. What is due comes first now, then every invoice in one table. I clicked through it and found no errors."),
       end(101_000),
+    ],
+  },
+  /** Commands of the browser that gave pictures and a file. */
+  pictures: {
+    session: "deps", cost: 0.62e12, full: 18,
+    blocks: [
+      user("Look at the billing page in both themes, and get the invoices of 2026."),
+      command("Look at the billing page", "browser picture", { pictures: [picture("a"), picture("b")] }, { counts: { commands: 1, pictures: 2 } }),
+      command("Download the invoices", "browser click e31", {}, { counts: { commands: 1, downloads: 1 } }),
+      reply("Both themes are readable. The invoices are in the session’s folder."),
+      end(31_000),
+    ],
+  },
+  /** A page wants to give a file. */
+  gives: {
+    session: "deps", cost: 0.62e12, full: 18, isWorking: true,
+    ports: [{ port: 5173, job: "npm run dev", pid: 7 }],
+    blocks: [
+      user("Get the invoices of 2026 from staging and add them up."),
+      block("grant", {
+        grant_id: "g1",
+        request: { type: "download", name: "invoices-2026.zip", size: 48e6, site: "staging.northwind.example", address: "https://staging.northwind.example/exports/invoices-2026.zip" },
+      }, { state: "live" }),
     ],
   },
   thinking: {

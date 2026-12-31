@@ -1590,8 +1590,15 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
         // What the line says of the session behind the list would be read as said of the
         // one under the cursor.
         if let Some(screen) = view.sessions {
+            let folder = screen.folder();
+            let machine = screen.machine().filter(|_| !folder.is_empty());
+            let mut said: Vec<Word> = machine
+                .map(|it| Word::new(format!("{}:", crate::app::plain(&it.name)), Role::Steer))
+                .into_iter()
+                .collect();
+            said.push(Word::new(folder, Role::Dim));
             line = Filled {
-                left: vec![Item::Said(vec![Word::new(screen.folder(), Role::Dim)])],
+                left: vec![Item::Said(said)],
                 right: vec![Item::Hints],
                 ..Filled::default()
             };

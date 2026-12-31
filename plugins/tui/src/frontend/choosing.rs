@@ -4,6 +4,7 @@
 //! is there again once the session is shown again. That is only so for as long as the
 //! terminal is open.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{FrontendServices, NoticeKind, SessionHandle, StoredSession, SwitchTo};
@@ -109,9 +110,15 @@ impl Attended<'_> {
     }
 }
 
+/// The folder of `session`, or the one that the terminal is in. On another machine that is none.
+pub(super) fn works_in(shared: &Shared, session: &dyn SessionHandle) -> Option<PathBuf> {
+    let is_here = shared.app().machine.is_none();
+    session.cwd().or_else(|| here().ok().filter(|_| is_here))
+}
+
 /// Put the list of sessions up over `session`.
 pub(crate) fn put_up(shared: &Shared, session: &dyn SessionHandle) {
-    let project = session.cwd().or_else(|| here().ok());
+    let project = works_in(shared, session);
     let (project, drafts) = (project.unwrap_or_default(), shared.drafts());
     let app = &mut *shared.app();
     let screen = Screen::new(app, project, Some(session.id()), drafts);

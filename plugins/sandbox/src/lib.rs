@@ -33,6 +33,15 @@ pub fn enter() {
     linux::door::enter();
 }
 
+/// Why the Linux sandbox cannot run on this computer, and what helps. `None` when it can.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn missing() -> Option<Missing> {
+    linux::missing()
+}
+#[cfg(target_os = "linux")]
+pub use linux::Missing;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -505,16 +514,11 @@ impl Executor for MacosExecutor {
             return None;
         }
         let grant = narrow_grant(
-            &Rules {
-                writable: &self.profile.layout.writable,
-                protected: &self.profile.layout.protected,
-                write_denied: &self.profile.layout.write_denied,
-                write_denied_entries: &self.profile.layout.write_denied_entries,
-                read_deny: &self.profile.layout.read_deny,
-                home: self.home.as_deref(),
-                caches: &self.profile.layout.caches,
-                policy: &self.profile.policy,
-            },
+            &Rules::new(
+                &self.profile.layout,
+                self.home.as_deref(),
+                &self.profile.policy,
+            ),
             denials,
         )?;
         (!self.files.refuse(denials, &grant.write)).then_some(grant)

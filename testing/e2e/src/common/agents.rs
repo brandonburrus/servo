@@ -404,6 +404,8 @@ impl Workspace {
     /// If the scratch directory cannot be made.
     #[must_use]
     pub fn repo_in(parent: &Path) -> Self {
+        // A machine that runs packed tests has no build directory yet.
+        std::fs::create_dir_all(parent).expect("a build directory");
         Self::at(tempfile::TempDir::new_in(parent).expect("a scratch directory")).committed()
     }
 

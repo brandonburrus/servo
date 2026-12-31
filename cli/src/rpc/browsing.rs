@@ -1,17 +1,20 @@
 //! What holds the browser of an app to its sites: a proxy that everything of Chromium goes
 //! through, and that knows each profile by its password.
 
+pub(super) mod downloads;
+pub(super) mod profiles;
 mod proxy;
 mod reach;
 pub(super) mod tabs;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as URL64};
-use servo_agent_core::{ProjectRoot, sha256_hex};
+use servo_agent_core::sha256_hex;
 use servo_agent_sdk::protocol::rpc::{
     AdmitBrowser, BrowserAdmitted, BrowserRefusal, BrowserRefused,
 };
@@ -122,7 +125,7 @@ fn sites(all: &[String]) -> Result<Vec<HostPort>> {
 }
 
 /// The name of the profile that is meant, which is also that of its folder.
-fn name(asked: &AdmitBrowser) -> Result<String> {
+fn name(home: &Path, asked: &AdmitBrowser) -> Result<String> {
     match (&asked.session, &asked.server) {
         (Some(session), Some(server)) => {
             let server = HostPort::parse(server)
@@ -130,14 +133,10 @@ fn name(asked: &AdmitBrowser) -> Result<String> {
             let server = sha256_hex(server.to_string().as_bytes()).to_string();
             Ok(format!("session-{session}-{}", &server[..12]))
         }
-        (None, None) => {
-            // A worktree has the sign-ins of its project.
-            let root = ProjectRoot::resolve(&asked.project)
-                .map_err(|error| invalid(error.to_string()))?
-                .main_checkout();
-            let root = sha256_hex(root.as_path().as_os_str().as_encoded_bytes()).to_string();
-            Ok(format!("project-{}", &root[..32]))
-        }
+        (None, None) => Ok(profiles::name(
+            home,
+            &profiles::main_checkout(&asked.project)?,
+        )),
         _ => Err(invalid(
             "a session and its server are named together or not at all".to_owned(),
         )),
@@ -160,7 +159,8 @@ pub(super) async fn admit(app: Arc<App>, asked: AdmitBrowser) -> Result<BrowserA
             .port(),
         None => 0,
     };
-    let name = beside(move || name(&asked)).await?;
+    let home = app.home.clone();
+    let named = beside(move || name(&home, &asked)).await?;
     let mut address = app.browsing.address.lock().await;
     let address = match &*address {
         Some(address) => address.clone(),
@@ -169,9 +169,14 @@ pub(super) async fn admit(app: Arc<App>, asked: AdmitBrowser) -> Result<BrowserA
             let listener = listener.await.map_err(|error| failed(&error))?;
             let own = listener.local_addr().map_err(|error| failed(&error))?;
             tokio::spawn(proxy::serve(Arc::downgrade(&app), listener));
+            if port == 0 {
+                // Chromium begins after this, so nothing uses what is left over.
+                let home = app.home.clone();
+                tokio::task::spawn_blocking(move || profiles::sweep(&home));
+            }
             address.insert(own.to_string()).clone()
         }
     };
-    let password = app.browsing.profiles.admit(&name, reach)?;
-    Ok(BrowserAdmitted::new(name, address, password))
+    let password = app.browsing.profiles.admit(&named, reach)?;
+    Ok(BrowserAdmitted::new(named, address, password))
 }

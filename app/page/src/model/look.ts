@@ -32,6 +32,8 @@ export interface Look {
   bar?: boolean;
   /** The shortcut that opens the quick window from any app, such as `Alt+Cmd+KeyS`. The shell checks and keeps it. */
   quick?: string;
+  /** Set to `false` to have no browser beside sessions, for the owner and for Servo. */
+  browser?: boolean;
   /** Whether the files that Git ignores are listed too. */
   ignored?: boolean;
 }
