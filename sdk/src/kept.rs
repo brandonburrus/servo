@@ -2,14 +2,14 @@
 //! home, with counts and nothing that was said. The host writes them as it deletes, and
 //! a report reads them beside the logs. The contract is `spec/tech/usage-records.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::paths::{KEPT_FILE, USAGE_DIR};
-use crate::protocol::{CacheTtl, SessionId, Usage, open_regular};
+use crate::protocol::{CacheTtl, ReqId, SessionId, TurnId, Usage, open_regular};
 
 /// The version of a line this build writes, and the only one it reads.
 pub const KEPT_VERSION: u32 = 1;
@@ -62,6 +62,79 @@ pub struct KeptRequest {
     /// Whether it was cut off, so that `usage` is an estimate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub estimated: bool,
+}
+
+/// Which records of a session's log make one request, taken in the order of the log. The
+/// host's summaries and budgeting's totals keep their own records of the requests, each at a
+/// place in its list, and follow these rules.
+#[derive(Debug, Default)]
+pub struct Rounds {
+    places: HashMap<ReqId, usize>,
+    /// The tries that were cut off. A reply to one has no count of its own.
+    cut: HashSet<ReqId>,
+    last: Option<(TurnId, usize)>,
+    copied_through: u64,
+}
+
+impl Rounds {
+    /// A `session.created`: what a fork copied, up to the record numbered `through`, is
+    /// not its own.
+    pub fn copied(&mut self, through: u64) {
+        self.copied_through = through;
+    }
+
+    /// Whether the record numbered `seq` was copied.
+    #[must_use]
+    pub fn is_copied(&self, seq: Option<u64>) -> bool {
+        seq.is_some_and(|seq| seq <= self.copied_through)
+    }
+
+    /// A `model.request`. Gives the place of the request it is another try of. Otherwise it
+    /// is a request of its own, which the caller puts at `next`.
+    ///
+    /// The host gives every try of a request a new id, so a retry is told from a new
+    /// request by its attempt number, and its reply arrives under the id of the try that
+    /// worked.
+    pub fn sent(
+        &mut self,
+        turn: &TurnId,
+        req: &ReqId,
+        attempt: u32,
+        next: usize,
+    ) -> Option<usize> {
+        let again = self
+            .last
+            .as_ref()
+            .filter(|(last, _)| attempt > 1 && last == turn)
+            .map(|(_, place)| *place);
+        self.places.insert(req.clone(), again.unwrap_or(next));
+        if again.is_none() {
+            self.last = Some((turn.clone(), next));
+        }
+        again
+    }
+
+    /// The place of the request that `req` is a try of.
+    #[must_use]
+    pub fn place(&self, req: &ReqId) -> Option<usize> {
+        self.places.get(req).copied()
+    }
+
+    /// A `model.response`: the request it replies to, and what that one used. The record
+    /// of a try that was cut off has what it used, so a reply to it that reports nothing
+    /// is not counted.
+    #[must_use]
+    pub fn replied(&self, req: &ReqId, usage: Usage) -> Option<(usize, Option<Usage>)> {
+        let uncounted = self.cut.contains(req) && usage.says_nothing();
+        Some((self.place(req)?, (!uncounted).then_some(usage)))
+    }
+
+    /// A `model.unfinished`: the request it cut a try of, whose own count is dropped when
+    /// it [says nothing](Usage::says_nothing). The try is a request of its own beside it.
+    pub fn cut(&mut self, req: &ReqId) -> Option<usize> {
+        self.cut.insert(req.clone());
+        self.place(req)
+    }
 }
 
 impl KeptUsage {

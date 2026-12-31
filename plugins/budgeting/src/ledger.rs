@@ -7,13 +7,12 @@
 //! a report over stored sessions can reuse it unchanged.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use servo_agent_sdk::counts_as_request;
-use servo_agent_sdk::kept::{KeptRequest, KeptUsage};
+use servo_agent_sdk::kept::{KeptRequest, KeptUsage, Rounds};
 use servo_agent_sdk::protocol::{
     CacheTtl, EVENT_SCHEMA_VERSION, Event, EventPayload, Logged, ReqId, TurnId, Usage,
 };
@@ -285,25 +284,20 @@ struct Header<'a> {
 
 struct Parser {
     ledger: Ledger,
-    rounds: HashMap<ReqId, usize>,
-    /// The tries that were cut off. A reply to one has no count of its own.
-    cut: HashSet<ReqId>,
+    rounds: Rounds,
     missing_ts: Vec<bool>,
     undated: Vec<(usize, usize)>,
     last_day: Option<String>,
-    copied_through: u64,
 }
 
 impl Parser {
     fn new() -> Self {
         Self {
             ledger: Ledger::default(),
-            rounds: HashMap::new(),
-            cut: HashSet::new(),
+            rounds: Rounds::default(),
             missing_ts: Vec::new(),
             undated: Vec::new(),
             last_day: None,
-            copied_through: 0,
         }
     }
 
@@ -356,9 +350,7 @@ impl Parser {
             return Ok(());
         }
         let event = event_of(line).map_err(|error| bad(error.to_string()))?;
-        if let Some(seq) = event.seq()
-            && seq <= self.copied_through
-        {
+        if self.rounds.is_copied(event.seq()) {
             return Ok(());
         }
         // Owned because the match below takes the payload out of the event.
@@ -371,7 +363,7 @@ impl Parser {
         let header_day = ts.as_deref().and_then(day_of);
         match event.payload {
             EventPayload::SessionCreated { forked_from, .. } => {
-                self.copied_through = forked_from.map_or(0, |from| from.seq);
+                self.rounds.copied(forked_from.map_or(0, |from| from.seq));
             }
             EventPayload::ModelRequest {
                 turn_id,
@@ -382,22 +374,12 @@ impl Parser {
                 cache_ttl,
                 ..
             } => {
-                // Core mints a new `req_id` for every attempt of a round, so a retry
-                // is told apart from a new round by its attempt number, and its reply
-                // arrives under the id of the attempt that worked.
-                let last = self
-                    .ledger
-                    .requests
-                    .iter()
-                    .rposition(|record| record.turn_id.is_some() && !record.is_try());
-                let retried = last.filter(|last| {
-                    attempt > 1 && self.ledger.requests[*last].turn_id.as_ref() == Some(&turn_id)
-                });
-                if let Some(round) = retried {
-                    self.rounds.insert(req_id, round);
-                } else {
-                    let round = self.ledger.requests.len();
-                    self.rounds.insert(req_id.clone(), round);
+                let next = self.ledger.requests.len();
+                if self
+                    .rounds
+                    .sent(&turn_id, &req_id, attempt, next)
+                    .is_none()
+                {
                     self.push_request(
                         RequestRecord {
                             turn_id: Some(turn_id),
@@ -448,13 +430,12 @@ impl Parser {
                 usage,
                 cache_ttl,
             } => {
-                let round = self.rounds.get(&req_id).copied();
+                let round = self.rounds.cut(&req_id);
                 let round = round.map(|round| &mut self.ledger.requests[round]);
                 let turn_id = round.and_then(|round| {
                     round.usage = round.usage.filter(|usage| !usage.says_nothing());
                     round.turn_id.clone()
                 });
-                self.cut.insert(req_id.clone());
                 self.push_request(
                     RequestRecord {
                         turn_id,
@@ -473,9 +454,8 @@ impl Parser {
                 )?;
             }
             EventPayload::ModelResponse { req_id, usage, .. } => {
-                if let Some(round) = self.rounds.get(&req_id).copied() {
-                    let uncounted = self.cut.contains(&req_id) && usage.says_nothing();
-                    self.ledger.requests[round].usage = (!uncounted).then_some(usage);
+                if let Some((round, usage)) = self.rounds.replied(&req_id, usage) {
+                    self.ledger.requests[round].usage = usage;
                     if self.missing_ts.get(round).copied().unwrap_or(false)
                         && let Some(day) = header_day.clone()
                     {
