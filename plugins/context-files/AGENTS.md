@@ -15,7 +15,7 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
   into `pending`, keyed by `call_id`. `Attach` (`tool_after`, priority 50) removes
   that entry by the output's `call_id` and appends new context files and matching
   glob rules in a `<context_files>` block.
-- `files.rs` reads and caps files and finds nested ones; `rules.rs` parses rule
+- `gate.rs` says which files may be shown; `files.rs` reads and caps files and finds nested ones; `rules.rs` parses rule
   front matter by hand (three keys do not justify a YAML dependency); `paths.rs`
   guesses paths from command text.
 - Registration is conditional: `rules` only when a rule directory is enabled, the
@@ -29,8 +29,8 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
   command that actually runs. Change a priority and you change what leaks or what
   is tracked.
 - `Track` stores per `call_id` because `Attach` runs in a different hook call;
-  an output with no pending entry is ignored. `Attach` removes the entry, so
-  nothing accumulates.
+  an output with no pending entry is ignored. `Attach` removes the entry, and `Resync` those of
+  calls that got no output, so nothing accumulates.
 - Nothing may read outside the workspace root (`ctx.cwd()`), except `user_files`, which
   reads the two fixed names in the Servo home. `paths::touched`
   drops paths that resolve outside it, `nearest_dir` and `nested_for` never climb
@@ -48,16 +48,19 @@ the slices are `S132`, `S441`, `S442`, and `S469` in `spec/roadmap/`.
   The `attached` set is session state, rebuilt on every `model_request` from the
   messages actually sent, after the context policy (`Resync`), so resume and
   dropped outputs both work without state of their own. What a result showed is
-  read only from the `attached` annotation `Attach` puts on it, under this
+  read only from the `attached` annotation `Attach` puts on it, and the `read` one for a
+  file that the command printed by itself, under this
   plugin's id (which the host sets), never from the output's text: a command can
   print anything. The `data` shape (`{"paths": [..]}`) is read back from stored
   logs, so change it compatibly. Bodies still have the block's tags escaped so
   the model reads a whole file as one. `Attach` caps one command's attachments at
   four per-file limits and names the rest.
-- Nothing a repository names is read from outside the workspace: root files, nested files, rule
-  directories and rule files are checked with `files::contained` (canonical path
-  inside the canonical root) before they are read, because a repository can hold
-  a symlink to any file the user can read. The user's own files follow links
+- **Every file of the workspace goes through `gate.rs`**, whatever leads to it: a root file, a
+  nested file, a rule, an import, or `sources.rs`. Nothing outside the workspace and nothing that
+  the owner closed (`ClosedFiles`) is shown by any name. Where a link leads is held to what an
+  import is: not in `.git`, not ignored by git. A nested file is not shown from `node_modules`,
+  `site-packages`, or a folder that git ignores. `Gate::open` opens the path that was checked and
+  follows no link on it. The user's own files follow links
   anywhere, because only the user writes the Servo home. `files` never names them:
   a trusted project may set it. Rule files are read only up to
   `RULE_READ_LIMIT`, and the rule cache is keyed by the registered `Config`, so a
