@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import type * as Servo from "servo-protocol";
+import { briefly } from "../src/model/manage";
 import { describe, expect, test } from "vitest";
 import { askOf } from "../src/model/ask";
 import { Desk, type Own, ownLists, ownSpaces } from "../src/model/desk";
@@ -180,10 +181,10 @@ describe("a card", () => {
       { type: "field", name: "Permissions", value: "all", warns: true },
       { type: "text", text: "Do it.\nWhat it may do" }, { type: "added", text: "new" },
     ]);
-    expect(ask.page).toBe(
-      "Proposed automation › digest\nEvery day at 9:00\n\nWhat it may do\n  Permissions: all\n  Do it.\n  What it may do\n  + new",
-    );
-    expect(ask.marks.map((it) => ask.page!.slice(it.from, it.to))).toEqual(["Permissions: all"]);
+    expect(ask.sheet).toMatchObject({ title: "Every day at 9:00", path: ["Proposed automation", "digest"] });
+    expect(ask.sheet!.sections[0]!.lines).toHaveLength(3);
+    // Neither a row nor a notice of the system has room for all of it.
+    expect(briefly(ask)).toBeNull();
     expect(ask.question!.takesWords).toBe(false);
   });
 
@@ -431,5 +432,5 @@ test("a spinner says that a session or a program of it works, and never that som
   const folder = new URL("../src/ui/", import.meta.url);
   const files = readdirSync(folder).filter((it) => readFileSync(new URL(it, folder), "utf8").includes('of="SPIN"'));
   // What loads has a shape of `Coming.tsx`. The checks of a pull request run on GitHub, so their icon is still.
-  expect(files.sort()).toEqual(["JobList.tsx", "PageParts.tsx", "PullEdit.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "Web.tsx"]);
+  expect(files.sort()).toEqual(["FlowDiagram.tsx", "JobList.tsx", "PageParts.tsx", "PullEdit.tsx", "Rows.tsx", "Session.tsx", "Side.tsx", "Sidebar.tsx", "Terminal.tsx", "Web.tsx", "Workflows.tsx"]);
 });

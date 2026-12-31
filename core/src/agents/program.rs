@@ -102,17 +102,27 @@ pub(super) async fn admit(
     Ok(found.version)
 }
 
+/// Refuse to give `program` work of a run that has no network, also when it runs already.
+pub(super) fn refuse_offline(lineage: &Lineage, program: AgentProgram) -> Result<()> {
+    if !lineage.hosting.is_offline() {
+        return Ok(());
+    }
+    Err(Error::Invalid(format!(
+        "{} needs the network, which this run must not have",
+        program.title()
+    )))
+}
+
 /// Refuse what nothing could hold a program to.
 fn refuse_unkept(
     lineage: &Lineage,
     request: &ChildRequest<'_>,
     program: AgentProgram,
 ) -> Result<()> {
+    refuse_offline(lineage, program)?;
     let title = program.title();
     let spec = request.spec;
-    let why = if lineage.hosting.is_offline() {
-        "needs the network, which this run must not have"
-    } else if spec.read_only || lineage.hosting.place().is_read_only() {
+    let why = if spec.read_only || lineage.hosting.place().is_read_only() {
         "works by its own settings, so nothing here can keep it from writing: it cannot be \
          read-only, or work for a session that is"
     } else if spec.step.is_some() || spec.assignment.is_some() {

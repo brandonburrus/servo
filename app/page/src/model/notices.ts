@@ -83,7 +83,7 @@ export function saidOf(row: { title?: string | null; running: Servo.Now }, event
     id: "words", name, hint: "Your answer", send: "Answer", deed: { does: "words" as const, question: id, hasChoices: choices.length > 0 },
   });
   // What the notice can't show whole is answered where it can be read.
-  const isWhole = !ask.warning && !ask.page && !ask.lines && !question.takesSeveral && choices.length <= MOST_CHOICES && !question.notes.some(Boolean) && ask.title.length <= MOST_TEXT &&
+  const isWhole = !ask.warning && !ask.page && !ask.sheet && !ask.lines && !question.takesSeveral && choices.length <= MOST_CHOICES && !question.notes.some(Boolean) && ask.title.length <= MOST_TEXT &&
     choices.every((it) => [...oneLine(it)].length <= MOST_NAME);
   const own = question.takesWords ? [words(choices.length ? "Something else…" : "Answer…")] : [];
   if (!isWhole) return { title, body, acts: [open], ask: ask.order };

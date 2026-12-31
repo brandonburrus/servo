@@ -258,8 +258,8 @@ syntect = { version = "5", default-features = false, features = [
   "default-themes",
   "regex-fancy",
 ] }
-# An attached image is drawn in the terminals that can. The decoders are the four kinds
-# that can be attached, all of them pure Rust.
+# An attached image is drawn in the terminals that can, and a picture for the model is made
+# to fit. The decoders are the four kinds that can be attached, all of them pure Rust.
 image = { version = "0.25.10", default-features = false, features = [
   "gif",
   "jpeg",

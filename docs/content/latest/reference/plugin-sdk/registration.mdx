@@ -342,6 +342,7 @@ These methods are described on pages of their own:
 | `service::<dyn MemoryStore>` | What keeps the notes that outlast a session. | [Other sessions and memories](/reference/plugin-sdk/sessions/#change-memories) |
 | `service::<dyn AutoMerge>` | What looks after a session's pull requests for an app that `servo rpc` serves. | [Below](#auto-merge-for-an-app) |
 | `service::<dyn SessionJobs>` | What knows a session's background jobs for an app that `servo rpc` serves. | [Below](#background-jobs-for-an-app) |
+| `service::<dyn SessionWorkflows>` | What shows and changes the workflow of a session for an app that `servo rpc` serves. | [Below](#workflow-runs-for-an-app) |
 
 ### Services
 
@@ -700,6 +701,25 @@ pub trait SessionJobs: Send + Sync + 'static {
 ```
 
 `stop` returns once the job has ended.
+
+## Workflow runs for an app
+
+The [`workflows`](/reference/built-in-plugins/workflows/) plugin registers a `SessionWorkflows`, which
+answers the `workflow` calls of a session:
+
+```rust
+#[async_trait]
+pub trait SessionWorkflows: Send + Sync + 'static {
+    async fn run(&self, session: Arc<dyn SessionHandle>) -> Result<WorkflowLook, RpcError>;
+    async fn step(&self, session: Arc<dyn SessionHandle>, asked: ReadWorkflowStep) -> Result<WorkflowStepDetail, RpcError>;
+    async fn repair(&self, session: Arc<dyn SessionHandle>, asked: RepairWorkflowStep) -> Result<(), RpcError>;
+    async fn stop(&self, session: Arc<dyn SessionHandle>) -> Result<(), RpcError>;
+    async fn resume(&self, session: Arc<dyn SessionHandle>) -> Result<(), RpcError>;
+    async fn save(&self, session: Arc<dyn SessionHandle>, asked: SaveWorkflow) -> Result<SavedWorkflow, RpcError>;
+}
+```
+
+`run` gives the newest run of the session, or nothing when it never had one. `stop` returns once the run has ended.
 
 ## Related
 

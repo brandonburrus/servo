@@ -237,6 +237,26 @@ fn each_question_gets_the_answer_that_its_kind_has() {
 }
 
 #[test]
+fn a_command_in_another_folder_is_asked_about_with_that_folder() {
+    let method = "item/commandExecution/requestApproval";
+    for (cwd, line) in [
+        (json!("/repo"), "npm i"),
+        (json!("/repo/"), "npm i"),
+        (Value::Null, "npm i"),
+        (json!("/other"), "cd '/other'; npm i"),
+        (json!("/it's"), r"cd '/it'\''s'; npm i"),
+    ] {
+        let mut codex = working("go");
+        let asked = json!({ "command": "bash -lc 'npm i'", "cwd": cwd });
+        let step = ask(&mut codex, method, asked);
+        let [ProgramNews::Asks(question)] = step.news.as_slice() else {
+            panic!("{step:?}");
+        };
+        assert_eq!(question.wants, ProgramWants::Run(line.to_owned()));
+    }
+}
+
+#[test]
 fn a_change_is_asked_about_by_its_files() {
     let mut codex = working("go");
     let item = json!({ "id": "f", "type": "fileChange", "changes": [{ "path": "/repo/a" }] });
@@ -319,6 +339,10 @@ fn the_shell_around_a_command_is_left_out() {
         (r#"zsh -lc "echo hi""#, "echo hi"),
         (r#"bash -lc "echo $HOME""#, r#"bash -lc "echo $HOME""#),
         ("bash -lc 'a' 'b'", "bash -lc 'a' 'b'"),
+        ("/opt/homebrew/bin/bash -lc ls", "ls"),
+        ("./bash -lc ls", "./bash -lc ls"),
+        ("/bash -lc ls", "/bash -lc ls"),
+        ("/repo/bin/bash -lc 'ls'", "/repo/bin/bash -lc 'ls'"),
         ("grep -c x", "grep -c x"),
         ("ls", "ls"),
     ] {

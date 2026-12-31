@@ -11,7 +11,7 @@ use crate::check::{Around, Check, Source, Tried, try_out};
 use crate::desk::{Standing, upcoming};
 use crate::file::Automation;
 use crate::listing::{Form, Table, document, rfc3339};
-use crate::manage::{Automations, Proposal};
+use crate::manage::{Automations, Listed, Proposal};
 use crate::words::{spelled_out, times};
 
 /// How many of the next times are said.
@@ -27,6 +27,15 @@ pub struct Trial {
     pub problems: Vec<String>,
     /// Whether all of that is a login on GitHub that is missing, which turns nothing off.
     pub needs_login: bool,
+}
+
+/// What each check of an automation found.
+pub(crate) struct Tries<'a> {
+    pub(crate) tried: Vec<(&'a Check, Tried)>,
+    /// What did not work, each with the end of what its script said.
+    pub(crate) problems: Vec<String>,
+    /// Whether all of that is a login on GitHub that is missing.
+    needs_login: bool,
 }
 
 impl Automations {
@@ -72,46 +81,11 @@ impl Automations {
         let listed = self.one(name, now).await?;
         let read = listed.standing.automation();
         let automation = read.ok_or_else(|| format!("the file of {name} cannot be read"))?;
-        let (none, approved) = (Scripts::new(), listed.entry.approved.as_ref());
-        let approved = approved.map(|approved| &approved.scripts);
-        let scripts = seen.map(|seen| &seen.scripts).or(approved);
-        let gh = match listed.entry.approved.as_ref().map(|approved| &approved.gh) {
-            Some(Some(gh)) => Some(gh.clone()),
-            _ => self.gh_of(automation).await?,
-        };
-        let store = &self.desk.store;
-        let worked = store.read().map_err(|error| error.to_string())?.worked;
-        let around = Around {
-            name,
-            cwd: &automation.cwd,
-            host: self.desk.host.as_ref(),
-            scripts: scripts.unwrap_or(&none),
-            gh: gh.as_deref(),
-            worked: &worked,
-            now: now.timestamp(),
-        };
-        let memories = store.memories(name).map_err(|error| error.to_string())?;
-        let mut tried = Vec::new();
-        let mut problems = Vec::new();
-        let mut needs_login = true;
-        for check in &automation.checks {
-            let began = Instant::now();
-            match try_out(check, around, &memories).await {
-                Ok(found) => tried.push((check, found)),
-                Err(missed) => {
-                    needs_login &= missed.login;
-                    let mut why = missed.why;
-                    if check.script().is_some() {
-                        let took = began.elapsed().as_secs_f64();
-                        why.push_str(&format!(" after {took:.1} s"));
-                    }
-                    for line in missed.said.lines() {
-                        why.push_str(&format!("\n  {}", spelled_out(line)));
-                    }
-                    problems.push(why);
-                }
-            }
-        }
+        let Tries {
+            tried,
+            problems,
+            needs_login,
+        } = self.try_all(&listed, automation, seen, now).await?;
         let since = match listed.entry.on {
             true => listed.entry.since,
             false => now.timestamp(),
@@ -149,6 +123,63 @@ impl Automations {
         };
         Ok(Trial {
             text,
+            needs_login,
+            problems,
+        })
+    }
+
+    /// Ask each check of `automation` once, which is `listed` or a change to it.
+    pub(crate) async fn try_all<'a>(
+        &self,
+        listed: &Listed,
+        automation: &'a Automation,
+        seen: Option<&Proposal>,
+        now: &ZonedDateTime,
+    ) -> Result<Tries<'a>, String> {
+        let (none, approved) = (Scripts::new(), listed.entry.approved.as_ref());
+        let approved = approved.map(|approved| &approved.scripts);
+        let scripts = seen.map(|seen| &seen.scripts).or(approved);
+        let gh = match listed.entry.approved.as_ref().map(|approved| &approved.gh) {
+            Some(Some(gh)) => Some(gh.clone()),
+            _ => self.gh_of(automation).await?,
+        };
+        let store = &self.desk.store;
+        let worked = store.read().map_err(|error| error.to_string())?.worked;
+        let around = Around {
+            name: &listed.name,
+            cwd: &automation.cwd,
+            host: self.desk.host.as_ref(),
+            scripts: scripts.unwrap_or(&none),
+            gh: gh.as_deref(),
+            worked: &worked,
+            now: now.timestamp(),
+        };
+        let memories = store
+            .memories(&listed.name)
+            .map_err(|error| error.to_string())?;
+        let mut tried = Vec::new();
+        let mut problems = Vec::new();
+        let mut needs_login = true;
+        for check in &automation.checks {
+            let began = Instant::now();
+            match try_out(check, around, &memories).await {
+                Ok(found) => tried.push((check, found)),
+                Err(missed) => {
+                    needs_login &= missed.login;
+                    let mut why = missed.why;
+                    if check.script().is_some() {
+                        let took = began.elapsed().as_secs_f64();
+                        why.push_str(&format!(" after {took:.1} s"));
+                    }
+                    for line in missed.said.lines() {
+                        why.push_str(&format!("\n  {}", spelled_out(line)));
+                    }
+                    problems.push(why);
+                }
+            }
+        }
+        Ok(Tries {
+            tried,
             needs_login: needs_login && !problems.is_empty(),
             problems,
         })

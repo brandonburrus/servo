@@ -1,4 +1,4 @@
-import type { Conversation, Tab } from "./conversation";
+import { Conversation, type Tab } from "./conversation";
 import type { Desk } from "./desk";
 import { Hall } from "./hall";
 import { Inspector } from "./inspector";
@@ -10,11 +10,14 @@ import { itemsOf } from "./sidebar";
 import { type From, fromPull } from "./starts";
 import { Store } from "./store";
 
+/** A page of the owner's automations or workflows, or of one of them. `cwd` is the project that has the workflow. */
+export type Page = { is: "automations"; name?: string } | { is: "workflows"; name?: string; cwd?: string };
+
 /**
  * `agent` is the one of the session that was entered, and `inspect` the one whose steps the inspector shows, or nothing
  * for those of the session. A page with all sessions is known by its number, since it goes on as it was left.
  */
-type Spot = { root: string } | { session: string; agent?: string; inspect?: string } | { hall: number };
+type Spot = { page: Page } | { root: string } | { session: string; agent?: string; inspect?: string } | { hall: number };
 /** How many sessions stay read for the inspector. Servo keeps eight open for all of the app. */
 const INSPECTED = 3;
 const same = (a: Spot | null, b: Spot | null) => JSON.stringify(a) === JSON.stringify(b);
@@ -27,6 +30,8 @@ export class Place extends Store {
   areJobsOpen = false;
   /** The page with all sessions, which is in the place of a conversation. */
   hall: Hall | null = null;
+  /** The page of automations or workflows, which is there too. */
+  page: Page | null = null;
   /** What shows each step of the session, in the place of its conversation. */
   inspector: Inspector | null = null;
   private inspectors: Inspector[] = [];
@@ -72,6 +77,7 @@ export class Place extends Store {
 
   private get spot(): Spot | null {
     const it = this.conversation;
+    if (this.page) return { page: this.page };
     if (this.hall) return { hall: this.halls.indexOf(this.hall) };
     if (!it?.session) return it && { root: it.root };
     return { session: it.session, ...(this.agent ? { agent: this.agent.inside!.id } : {}), ...(this.inspector ? { inspect: this.inspector.level } : {}) };
@@ -144,6 +150,10 @@ export class Place extends Store {
     if (this.hall?.root === root) return;
     this.halls.push(new Hall(this.desk, root));
     this.go({ hall: this.halls.length - 1 });
+  }
+  /** Show the automations or the workflows, or one of them. */
+  toPage(page: Page) {
+    this.go({ page });
   }
   /** The workspace that is in view. */
   get root(): string | null {
@@ -218,17 +228,19 @@ export class Place extends Store {
   }
 
   private find = (spot: Spot) =>
-    "hall" in spot ? (this.halls[spot.hall] ?? null)
+    "page" in spot ? spot.page
+    : "hall" in spot ? (this.halls[spot.hall] ?? null)
     : "root" in spot ? this.desk.newConversation(spot.root) : this.desk.conversation(spot.session);
 
-  private show(next: Conversation | Hall, spot: Spot) {
+  private show(next: Conversation | Hall | Page, spot: Spot) {
     const old = this.conversation;
     const { agent: left } = this;
-    const at = next instanceof Hall ? null : next;
+    const at = next instanceof Conversation ? next : null;
     const agent = (at && "agent" in spot && spot.agent && at.agent(spot.agent)) || null;
-    if (next === (old ?? this.hall) && agent === left && !this.inspector && !("inspect" in spot)) return;
+    if (next === (old ?? this.hall ?? this.page) && agent === left && !this.inspector && !("inspect" in spot)) return;
     this.last = this.root;
     this.hall = next instanceof Hall ? next : null;
+    this.page = "page" in spot ? spot.page : null;
     this.conversation = at;
     this.agent = agent;
     if (at !== old) {

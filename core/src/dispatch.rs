@@ -58,11 +58,15 @@ use crate::tree::Seat;
 mod callers;
 mod lineage;
 mod pictures;
+mod reading;
 
 use callers::Callers;
 pub(crate) use callers::{Caller, Interrupt, Origin, Pass};
 pub(crate) use lineage::Root;
 use pictures::Pictures;
+pub(crate) use pictures::{LARGEST as LARGEST_PICTURE, MOST as MOST_PICTURES};
+pub(crate) use reading::Confinement;
+use reading::Reader;
 
 /// The token's length in bytes. 256 bits is not a password: it is a value nothing
 /// else can guess, and the socket's permissions are the other half of the gate.
@@ -2291,6 +2295,21 @@ impl Server {
         });
     }
 
+    /// What reads files for the commands of a call of the model's own.
+    fn reader(&self, active: Option<&Caller>) -> Option<Reader> {
+        let call = active.filter(|call| call.origin == Origin::Model && call.call_id.is_some())?;
+        let checkpoint = self
+            .checkpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let checkpoint = checkpoint.as_ref()?;
+        Some(Reader {
+            confinement: checkpoint.confinement.clone(),
+            permissions: Arc::clone(&checkpoint.gate.permissions),
+            approved: Arc::clone(&call.approved),
+        })
+    }
+
     /// The command's output channels, with someone to ask when the call it runs
     /// inside may ask.
     fn command_io(
@@ -2315,6 +2334,10 @@ impl Server {
         );
         let io = match active {
             Some(call) => io.with_picture_host(Arc::clone(&call.pictures) as _),
+            None => io,
+        };
+        let io = match self.reader(active) {
+            Some(reader) => io.with_file_host(Arc::new(reader)),
             None => io,
         };
         let host = active.filter(|call| call.questions).and_then(|active| {
