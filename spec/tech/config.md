@@ -897,7 +897,7 @@ place.
     // Cursor-style *.mdc rules (S469) and Copilot-style *.instructions.md (S442).
     "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
     "instruction_files": { "enabled": true, "directories": [".github/instructions"] },
-    // Claude Code's *.md rules (S1069), under `experimental` until released.
+    // Claude Code's *.md rules (S1069).
     "claude_rules": { "enabled": true, "directories": [".claude/rules"] }
   }
 }
