@@ -46,7 +46,7 @@ Servo starts the program itself, as the owner installed it. Nothing is downloade
 
 | | Claude Code | Codex |
 |---|---|---|
-| Which program | The first `claude` in an absolute folder of `PATH` | The first `codex` there |
+| Which program | The first `claude` in an absolute folder of `PATH` that no command of a session can write | The first `codex` there |
 | How | `claude -p --input-format stream-json --output-format stream-json --verbose` | `codex app-server`, JSON-RPC over its input and output |
 | A question about a command | `--permission-prompt-tool`, a tool on an MCP server that Servo gives it for this run | `item/commandExecution/requestApproval` and its siblings |
 | A message while it works | Another line of input | `turn/steer` |
@@ -61,7 +61,7 @@ Neither is shown, offered, or told to the model unless its program is there. Whe
   still does, the agent fails before it is told anything.
 - **What it asks, the owner answers.** The question has its name and folder on it, and waits like [those of other agents](permissions.md#questions-from-agents). There are two answers, once and no. "From now on" belongs in its own
   settings. Servo's `deny` entries and the commands that Servo always refuses are answered with no without asking. That holds only for what it asks about.
-- **What it is given** of the environment: the usual variables of a login, the proxy and certificate ones, `SERVO_BASH`, and a marker of its own under which `servo run` is refused, because such a run would start with none of the session's rules. A key such as `ANTHROPIC_API_KEY` is held back, because
+- **What it is given** of the environment: the usual variables of a login, with only those same folders on `PATH`, the proxy and certificate ones, `SERVO_BASH`, and a marker of its own under which `servo run` is refused, because such a run would start with none of the session's rules. A key such as `ANTHROPIC_API_KEY` is held back, because
   the program could bill it in place of the plan. `agents.programs.<name>.env` names variables to hand on, for an owner who wants that.
 - **`agents.programs.<name>`** also has `path` and `disabled`. Only the owner's own config sets any of it, never a project's.
 
