@@ -5,8 +5,8 @@ order: 39
 ---
 
 <Callout type="warning" label="Experimental, and off by default">
-Reflection is an experimental feature. It does nothing until you [turn it on](#turn-it-on), and how it works can
-still change.
+Reflection is an experimental feature. It does nothing by itself until you [turn it on](#turn-it-on), and how it
+works can still change.
 </Callout>
 
 With reflection on, Servo reads a session again after you are done with it and saves what would have made it go
@@ -49,6 +49,8 @@ This turns it on for all your projects. Servo writes the choice to your config, 
   "reflection": { "auto": true }
 }
 ```
+
+To try it first, [have it read one session](#read-this-session-now).
 
 ## What it learns from
 
@@ -147,12 +149,24 @@ the session in which you said so.
 
 ## When a session is read
 
-You never start it. Servo reads a session once nothing has happened in it for three hours, while you work in another
+You don't have to start it. Servo reads a session once nothing has happened in it for three hours, while you work in another
 one. The conversation says nothing about it. When there are new suggestions, the next session says so once, at its start.
 
 It looks for finished sessions a minute after you send the first message of a session, and then every 30 minutes
 while Servo is open. Sessions older than 14 days are left alone. So are those of agents and automations, and those in
 a project you declined to trust.
+
+### Read this session now
+
+Say you just spent an hour on a problem, and want to keep what came out of it before you go on. Type:
+
+```text
+/reflect here
+```
+
+Servo reads the session you are in at once, and you can go on working. When it is done, the conversation says how many
+memories and suggestions came of it, and `/reflect` shows them. This works while reflection is off too, and doesn't turn it on.
+The session is sent to a model as [described below](#what-is-sent-and-to-whom), and it counts toward the daily limit.
 
 ## Decide on its suggestions
 
@@ -243,7 +257,7 @@ provider that you use in the open session.
 
 `/reflect` says why when it can. These are the usual reasons:
 
-- The session is too fresh. Wait three hours, or set `Reads a session after` to one hour.
+- The session is too fresh. Wait three hours, or run `/reflect here` in it.
 - The daily limit is used up. Servo goes on after midnight UTC.
 - The model has no known price, so the limit could not hold. Choose another in `/reflect setup`.
 - The session held no lesson. Most don't.
@@ -257,6 +271,7 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 
 - Reflection is experimental, and off until you turn it on in `/reflect setup`.
 - It reads a session three hours after you are done with it, for at most $1 a day.
+- `/reflect here` reads the session you are in at once, also while reflection is off.
 - `/reflect` shows its suggestions for the project, which change nothing until you accept one.
 - A command that should run every time can become a hook.
 - Work that you direct by hand can become a workflow, and a helper that you keep describing an agent.

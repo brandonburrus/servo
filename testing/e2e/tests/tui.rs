@@ -7539,33 +7539,21 @@ fn leaving_a_resume_early_stops_what_a_killed_session_left_running() {
     killed.wait_for_exit();
     wait_past(count());
 
-    // A `ps` that takes its time, so that what was left is still being stopped when the
-    // person leaves.
-    let tools = tempfile::TempDir::new().expect("a tools directory");
-    let script = tools.path().join("ps");
-    std::fs::write(&script, "#!/bin/sh\nsleep 0.5\nexec /bin/ps \"$@\"\n").expect("a tool");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
-    }
-    // A new executable's first run is slow on macOS. Spend it where nothing is timing it.
-    let warmed = std::process::Command::new(&script)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .expect("the tool runs");
-    assert!(warmed.success(), "the tool failed: {warmed}");
-    let path = format!(
-        "{}:{}",
-        tools.path().display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    // Its record as a pipe, so that what was left is still being stopped until the record
+    // is written into it, however long the person takes to leave.
+    let record = guard_below(scratch.path()).expect("a record of the command");
+    let written = std::fs::read(&record).expect("the record");
+    std::fs::remove_file(&record).expect("the record goes");
+    let made = std::process::Command::new("mkfifo").arg(&record).status();
+    assert!(made.expect("mkfifo runs").success());
+
     let mut resumed = Surface::start_env(
         "servo",
         scratch.path(),
         scratch.path(),
         &["session", "resume"],
         &mock,
-        |command| command.env("PATH", path),
+        |_| {},
     );
     resumed.wait_for(SETTLED);
     resumed.type_at("\u{3}");
@@ -7583,11 +7571,26 @@ fn leaving_a_resume_early_stops_what_a_killed_session_left_running() {
         None,
         "it is still stopping what was left"
     );
+    std::fs::write(&record, written).expect("the record is read");
     assert_eq!(resumed.wait_for_exit(), 0);
 
     let stopped = count();
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(count(), stopped, "the command outlived the process");
+}
+
+/// The record of a running command that a session below `dir` keeps.
+fn guard_below(dir: &Path) -> Option<std::path::PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?.flatten();
+    entries.map(|entry| entry.path()).find_map(|path| {
+        if path.is_symlink() || !path.is_dir() {
+            return path
+                .extension()
+                .is_some_and(|end| end == "guard")
+                .then_some(path);
+        }
+        guard_below(&path)
+    })
 }
 
 /// Leave a surface with a key, and wait until the terminal is the person's again, with

@@ -496,6 +496,7 @@ pub(crate) struct World {
     pub(crate) context: Arc<Files>,
     pub(crate) servers: Arc<Servers>,
     state: SessionState,
+    noticed: Arc<Mutex<Vec<String>>>,
 }
 
 pub(crate) fn settings() -> Settings {
@@ -548,6 +549,11 @@ impl World {
         });
         let state = SessionState::new();
         state.set_session_handle(Some(session.clone()));
+        let noticed = Arc::<Mutex<Vec<String>>>::default();
+        let notices = Arc::clone(&noticed);
+        state.set_noticer(Arc::new(move |_, text| {
+            notices.lock().unwrap().push(text.to_owned())
+        }));
         let ctx = state.ctx(&SessionId::from("ses_now"), home.path(), crate::ID);
         let _ = session.ctx.set(ctx);
         Self {
@@ -558,6 +564,7 @@ impl World {
             context,
             servers,
             state,
+            noticed,
         }
     }
 
@@ -581,6 +588,24 @@ impl World {
 
     pub(crate) fn ctx(&self) -> SessionCtx {
         self.session.plugin_ctx(crate::ID).expect("a context")
+    }
+
+    /// What the conversation said by itself.
+    pub(crate) fn noticed(&self) -> Vec<String> {
+        std::mem::take(&mut *self.noticed.lock().unwrap())
+    }
+
+    pub(crate) fn leaves(&self) {
+        self.state.set_ending(true);
+    }
+
+    /// Have the session that is open hold `parts`, as something just happened in it.
+    pub(crate) fn has(&self, parts: Vec<PastPart>) {
+        self.had("ses_now", 0, parts);
+        let mut list = self.session.past.list.lock().unwrap();
+        for past in list.iter_mut().filter(|it| it.id.as_str() == "ses_now") {
+            past.is_this = true;
+        }
     }
 
     pub(crate) fn end(&self) {

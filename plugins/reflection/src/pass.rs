@@ -1,6 +1,6 @@
 //! One pass: a session is read, and what it teaches becomes changes to memories.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -61,6 +61,8 @@ pub(crate) struct Inner {
     pub(crate) timed: HashMap<SessionId, SessionCtx>,
     /// When a session could not be read, so that it does not stand in the way of others.
     pub(crate) failed: HashMap<SessionId, Instant>,
+    /// The sessions that their owner asked to have read, and that are not done.
+    pub(crate) asked: HashSet<SessionId>,
 }
 
 /// What a look at the project's files is called where a session would be named.
