@@ -173,6 +173,9 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     plugins.push(servo_agent_plugin_automations::plugin(Arc::new(
         crate::automation::host::Runs,
     )));
+    plugins.push(servo_agent_plugin_widgets::plugin(Arc::new(
+        crate::widgets::Host::default(),
+    )));
     let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {
         for plugin in extra {

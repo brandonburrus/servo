@@ -116,6 +116,7 @@
   "jobs": { "max_log_bytes": 1048576 },
   "btw": {},
   "canvas": {},
+  "widgets": {},
   "github": {},
   "auto_merge": {},
   "goals": {},

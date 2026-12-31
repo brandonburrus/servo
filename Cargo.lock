@@ -3989,6 +3989,7 @@ dependencies = [
  "servo-agent-plugin-skills",
  "servo-agent-plugin-voice",
  "servo-agent-plugin-web",
+ "servo-agent-plugin-widgets",
  "servo-agent-plugin-workflows",
  "servo-agent-plugin-worktree",
  "servo-agent-sdk",
@@ -4487,6 +4488,22 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
+]
+
+[[package]]
+name = "servo-agent-plugin-widgets"
+version = "0.29.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "jiff 1.1.1",
+ "libc",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

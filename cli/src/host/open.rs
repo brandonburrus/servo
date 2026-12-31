@@ -69,6 +69,8 @@ pub(crate) struct Hosts {
     home: PathBuf,
     /// What connects to them.
     client: ClientKind,
+    /// Whether that draws what widgets show.
+    widgets: bool,
     /// The program a host is started from, by way of a copy that no update changes.
     program: PathBuf,
     runs: OnceCell<Runs>,
@@ -118,6 +120,7 @@ impl Hosts {
         Self {
             home,
             client: ClientKind::Surface,
+            widgets: false,
             program,
             runs: OnceCell::new(),
             patience: PATIENCE,
@@ -131,6 +134,14 @@ impl Hosts {
     /// These hosts for a client that is a `client`.
     pub(super) fn of(self, client: ClientKind) -> Self {
         Self { client, ..self }
+    }
+
+    /// These hosts for a surface that draws what widgets show.
+    pub(super) fn with_widgets(self) -> Self {
+        Self {
+            widgets: true,
+            ..self
+        }
     }
 
     /// The same hosts for a look at a session from somewhere else, which nobody is at.
@@ -377,7 +388,9 @@ impl Hosts {
         };
         // Only a person's screen has something to lend.
         let env = (self.client == ClientKind::Surface).then(super::surface_env);
-        let hello = Hello::new(self.client, SERVO_VERSION).with_env(env);
+        let hello = Hello::new(self.client, SERVO_VERSION)
+            .with_env(env)
+            .with_widgets(self.widgets);
         match timeout(PATIENCE, J::greet(stream, hello, id)).await {
             Ok(Ok(Err(Error::Timeout(_)))) | Err(_) => Err(silent(id, pid)),
             Ok(joined) => joined,

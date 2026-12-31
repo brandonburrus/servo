@@ -62,6 +62,7 @@ servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-search.workspace = true
 servo-agent-plugin-secrets.workspace = true
 servo-agent-plugin-skills.workspace = true
+servo-agent-plugin-widgets.workspace = true
 servo-agent-plugin-workflows.workspace = true
 servo-agent-plugin-voice = { workspace = true, optional = true }
 servo-agent-plugin-web = { workspace = true, optional = true }

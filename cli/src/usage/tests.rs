@@ -1099,3 +1099,26 @@ fn a_surface_can_have_the_project_alone_and_how_many_have_none() {
 
 mod deleted;
 mod saved;
+
+#[test]
+fn costs_are_counted_by_day_week_and_month() {
+    let (_home, store) = store_with(&[("01AAA", None), ("01BBB", Some("01AAA"))]);
+    // Each session ran on Friday, December 18, with 12 tokens at $100 for a million.
+    let ran = 2.0 * 12.0 * 100.0 / 1e6;
+    let costs = |now: &str| {
+        let costs = costs(&store, &priced(), now.parse().unwrap()).unwrap();
+        [costs.today, costs.week, costs.month].map(|cost| {
+            let cost = cost.expect("every price is known");
+            if cost == 0.0 {
+                0
+            } else {
+                (cost / ran * 100.0).round() as u32
+            }
+        })
+    };
+    assert_eq!(costs("2026-12-18T23:59:00Z"), [100, 100, 100]);
+    assert_eq!(costs("2026-12-20T12:00:00Z"), [0, 100, 100]);
+    // Monday.
+    assert_eq!(costs("2026-12-21T00:00:00Z"), [0, 0, 100]);
+    assert_eq!(costs("2027-01-01T00:00:00Z"), [0, 0, 0]);
+}

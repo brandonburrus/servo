@@ -2137,6 +2137,22 @@ impl SessionSurfaces for Manager {
         installed.jobs.clone()
     }
 
+    fn widgets(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_sdk::Widgets>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        installed.widgets.clone()
+    }
+
     fn dictations(
         &self,
         session: &Arc<dyn SessionHandle>,

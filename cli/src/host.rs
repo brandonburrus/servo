@@ -134,7 +134,7 @@ pub(crate) fn hosted(manager: &Arc<Manager>, own: Own) -> Result<Option<Arc<Host
     if !in_use() {
         return Ok(None);
     }
-    let hosted = Hosted::new(Arc::clone(manager), hosts()?, own);
+    let hosted = Hosted::new(Arc::clone(manager), hosts()?.with_widgets(), own);
     Ok(Some(Arc::new(hosted)))
 }
 
