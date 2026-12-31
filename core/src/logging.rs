@@ -20,8 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use servo_agent_sdk::json::sorted;
-use servo_agent_sdk::{EventPayload, HookPoint, SessionId, ToolCall};
+use servo_agent_sdk::{EventPayload, HookPoint, SessionId};
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
 use crate::config::LogLevel;
@@ -29,6 +28,7 @@ use crate::durable::lock_exclusive;
 use crate::observation::{FieldValue, Observation};
 use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
+use crate::warn_once::WarnOnce;
 
 /// The fixed text used for the one warning a failed local log reports.
 pub const LOGGING_WARNING_CODE: &str = "logging.file";
@@ -82,12 +82,6 @@ pub struct LogStatus {
     pub next_rotation_at: String,
 }
 
-struct WarningState {
-    pending: bool,
-    claimed: Option<SessionId>,
-    consumed: bool,
-}
-
 #[derive(Clone)]
 struct DayState {
     day: String,
@@ -105,7 +99,7 @@ struct Sink {
     now: Arc<dyn Fn() -> SystemTime + Send + Sync>,
     pause: Mutex<Option<Pause>>,
     day: Mutex<Option<DayState>>,
-    warning: Mutex<WarningState>,
+    warning: WarnOnce,
     /// Records queued and not yet written, and the signal that there are none.
     queued: Mutex<usize>,
     drained: Condvar,
@@ -149,11 +143,7 @@ impl LocalLog {
                     now,
                     pause: Mutex::new(None),
                     day: Mutex::new(None),
-                    warning: Mutex::new(WarningState {
-                        pending: false,
-                        claimed: None,
-                        consumed: false,
-                    }),
+                    warning: WarnOnce::default(),
                     queued: Mutex::new(0),
                     drained: Condvar::new(),
                 }),
@@ -243,44 +233,12 @@ impl LocalLog {
         self.inner.sink.is_paused()
     }
 
-    pub(crate) fn claim_warning(&self, session: &SessionId) -> bool {
-        let mut warning = lock(&self.inner.sink.warning);
-        if !warning.pending || warning.claimed.is_some() || warning.consumed {
-            return false;
-        }
-        warning.claimed = Some(session.clone());
-        true
-    }
-
-    pub(crate) fn warning_owned_by(&self, session: &SessionId) -> bool {
-        let warning = lock(&self.inner.sink.warning);
-        warning.claimed.as_ref() == Some(session)
-    }
-
-    pub(crate) fn consume_warning(&self) {
-        let mut warning = lock(&self.inner.sink.warning);
-        warning.pending = false;
-        warning.claimed = None;
-        warning.consumed = true;
-    }
-
-    pub(crate) fn release_warning(&self) {
-        let mut warning = lock(&self.inner.sink.warning);
-        warning.claimed = None;
-    }
-
     /// Take an unclaimed warning at shutdown, so a process whose failure never
     /// reached a visible session still reports it once.
     pub fn take_shutdown_warning(&self) -> Option<&'static str> {
         self.flush();
-        let mut warning = lock(&self.inner.sink.warning);
-        if warning.pending && warning.claimed.is_none() && !warning.consumed {
-            warning.pending = false;
-            warning.consumed = true;
-            Some(LOGGING_WARNING_MESSAGE)
-        } else {
-            None
-        }
+        let is_untold = self.inner.sink.warning.take();
+        is_untold.then_some(LOGGING_WARNING_MESSAGE)
     }
 
     /// Hand one formatted line to the writer. Never blocks: a full queue drops
@@ -352,10 +310,7 @@ impl Sink {
                 delay,
             });
         }
-        let mut warning = lock(&self.warning);
-        if !warning.consumed && warning.claimed.is_none() {
-            warning.pending = true;
-        }
+        self.warning.arm();
     }
 
     /// Whether the sink is still waiting out a failure. A clock set back to
@@ -488,20 +443,9 @@ impl LocalLogHandle {
         self.include_content
     }
 
-    pub(crate) fn claim_warning(&self, session: &SessionId) -> bool {
-        self.log.claim_warning(session)
-    }
-
-    pub(crate) fn consume_warning(&self, session: &SessionId) {
-        if self.log.warning_owned_by(session) {
-            self.log.consume_warning();
-        }
-    }
-
-    pub(crate) fn release_warning(&self, session: &SessionId) {
-        if self.log.warning_owned_by(session) {
-            self.log.release_warning();
-        }
+    /// The one warning about the log, for the session that tells it.
+    pub(crate) fn warning(&self) -> &WarnOnce {
+        &self.log.inner.sink.warning
     }
 
     /// Write one record for a committed event, if the level accepts it.
@@ -573,15 +517,8 @@ impl LocalLogHandle {
                     FieldValue::Uint(number) => number.to_string(),
                     FieldValue::Int(number) => number.to_string(),
                     FieldValue::Bool(flag) => flag.to_string(),
-                    FieldValue::Argv(argv) => {
-                        let argv: Vec<String> = argv
-                            .iter()
-                            .map(|arg| self.redactions.sanitize(arg))
-                            .collect();
-                        self.quoted(&serde_json::to_string(&argv).ok()?)
-                    }
-                    FieldValue::ToolCalls(calls) => {
-                        self.quoted(&sanitize_tool_calls(calls, &self.redactions)?)
+                    FieldValue::Argv(_) | FieldValue::ToolCalls(_) => {
+                        self.quoted(&field.value.json(&self.redactions)?)
                     }
                 };
                 Some(format!("{key}={value}"))
@@ -645,25 +582,6 @@ fn rotate(active: &Path, archive: &Path) -> std::io::Result<()> {
     drop(source);
     drop(target);
     fs::remove_file(active)
-}
-
-fn sanitize_tool_calls(tool_calls: &[ToolCall], redactions: &Redactions) -> Option<String> {
-    let calls: Vec<serde_json::Value> = tool_calls
-        .iter()
-        .map(|call| {
-            let arguments_raw = match serde_json::from_str::<serde_json::Value>(&call.arguments_raw)
-            {
-                Ok(value) => redactions.sanitize(&redactions.sanitize_json(value).to_string()),
-                Err(_) => "[unparseable]".to_owned(),
-            };
-            serde_json::json!({
-                "call_id": redactions.sanitize(call.call_id.as_str()),
-                "name": redactions.sanitize(&call.name),
-                "arguments_raw": arguments_raw,
-            })
-        })
-        .collect();
-    Some(sorted(calls.into()).to_string())
 }
 
 fn valid_day(value: &str) -> bool {

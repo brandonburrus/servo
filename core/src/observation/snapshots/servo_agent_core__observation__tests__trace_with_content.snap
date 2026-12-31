@@ -36,7 +36,7 @@ gen_ai.chat kind=Client parent=servo.turn status=Error { description: "model req
   servo.content.assistant=C_ASSISTANT
   servo.content.error_message=C_MODEL_ERROR
   servo.content.reasoning=C_REASONING
-  servo.content.tool_calls=[{"call_id":"call-1","name":"bash","arguments_raw":"{\"command\":\"C_CALL\"}"}]
+  servo.content.tool_calls=[{"arguments_raw":"{\"command\":\"C_CALL\"}","call_id":"call-1","name":"bash"}]
   servo.encoder_version=2
   servo.interrupted=true
   servo.latency_ms=40
@@ -59,7 +59,7 @@ gen_ai.chat kind=Client parent=servo.turn status=Ok
   servo.body_len=12
   servo.content.assistant=C_ASSISTANT
   servo.content.reasoning=C_REASONING
-  servo.content.tool_calls=[{"call_id":"call-1","name":"bash","arguments_raw":"{\"command\":\"C_CALL\"}"}]
+  servo.content.tool_calls=[{"arguments_raw":"{\"command\":\"C_CALL\"}","call_id":"call-1","name":"bash"}]
   servo.encoder_version=2
   servo.interrupted=false
   servo.latency_ms=40
