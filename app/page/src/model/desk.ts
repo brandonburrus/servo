@@ -9,7 +9,7 @@ import { Notices } from "./notices";
 import { Pulls } from "./pulls";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
-import { type Listener, Problem, Server } from "./server";
+import { type Listener, Problem, Server, within } from "./server";
 import { type Item, type Lists, VIEW, type View, byUse, heldAs, isAgent, itemOf, listsOf, nameOf, rootOf } from "./sidebar";
 import { Manage } from "./manage";
 import { Start } from "./start";
@@ -51,6 +51,8 @@ const TABS_OF = 300;
 const draftOfNew = (root: string) => `new:${root}`;
 /** How many conversations stay in memory when nothing shows them. */
 const MOST_KEPT = 6;
+/** So long saving the owner's files may hold up the end of the app, in milliseconds. */
+const SAVES = 5000;
 
 /** All that the app knows: the sessions there are, and those it has open. */
 export class Desk extends Store implements Listener {
@@ -97,6 +99,12 @@ export class Desk extends Store implements Listener {
   private commands = new Map<string, Servo.SlashState[]>();
   /** The conversation that was shown last is at the end. */
   private recent: Conversation[] = [];
+  /** Those with a message that has not reached Servo. One that never opened is in no other list. */
+  private unsent = new Set<Conversation>();
+  /** Every one there is, shown or not. */
+  private get everyone() {
+    return new Set([...this.conversations.values(), ...this.fresh.values(), ...this.recent, ...this.unsent]);
+  }
 
   constructor(readonly host: Host) {
     super();
@@ -156,7 +164,8 @@ export class Desk extends Store implements Listener {
 
   async leave() {
     this.notices.leave();
-    await this.edits.save();
+    // What could not be saved is kept with the rest, for the next start.
+    await within(SAVES, this.edits.save());
     await this.saveAll();
     await this.server.leave();
     // A message that was not sent comes back as a draft meanwhile.
@@ -258,7 +267,7 @@ export class Desk extends Store implements Listener {
     void this.list();
     this.readSettings();
     this.readWidgets();
-    for (const it of this.recent) {
+    for (const it of this.everyone) {
       if (it.viewers > 0) it.look();
       // What was on its way is sent again, in the same words and once.
       it.pump();
@@ -267,7 +276,8 @@ export class Desk extends Store implements Listener {
 
   lost() {
     this.listing += 1;
-    for (const it of this.recent) it.wasLost();
+    // Also the ones that nobody looks at. What was open has no handle any more, and the next Servo gives the same ones again.
+    for (const it of this.everyone) it.wasLost();
   }
 
   /** Read what the owner set for apps, which they may have changed since. */
@@ -296,7 +306,7 @@ export class Desk extends Store implements Listener {
     this.readSettings();
     this.readWidgets();
     this.readGitHub();
-    for (const one of this.recent)
+    for (const one of this.conversations.values())
       if (one.handle) this.server.callIn(one.handle, "apply", {}, () => {});
     this.changes += 1;
     this.changed();
@@ -527,6 +537,7 @@ export class Desk extends Store implements Listener {
     it?.terminals?.end();
     this.conversations.delete(id);
     this.recent = this.recent.filter((one) => one !== it);
+    if (it) this.sends(it, false);
     this.keepDraft(id, "");
     this.keepTabs(id, null);
     if (this.own.sessions.includes(id)) this.owns({ sessions: this.own.sessions.filter((one) => one !== id) });
@@ -788,6 +799,12 @@ export class Desk extends Store implements Listener {
     } finally {
       this.server.call("sessions.close", { handle }, () => {});
     }
+  }
+
+  /** It has a message to send, or has none any more. */
+  sends(it: Conversation, is: boolean) {
+    if (is) this.unsent.add(it);
+    else this.unsent.delete(it);
   }
 
   opened(it: Conversation, id: string) {

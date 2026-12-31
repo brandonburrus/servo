@@ -14,6 +14,8 @@ export interface Host {
   readonly isAway?: boolean;
   /** The browsers that are signed in, where this is one of them. */
   readonly browsers?: BrowsersHost;
+  /** Whether `start` itself waits and tries until it gets through, so that no loss is the last one. */
+  readonly triesAgain?: boolean;
   /** Start a `servo rpc`. `heard` gets its lines, and `over` what it wrote to its standard error. */
   start(heard: (lines: string[]) => void, over: (said: string) => void): Promise<void>;
   send(line: string): void;

@@ -5,8 +5,11 @@ import type { Chromium, Told } from "../model/browser/views";
 import type { Host, Notice, Standing, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
 import type { KeyRefusal, PanelHost, Shows } from "../model/quick";
-import { Problem } from "../model/server";
+import { Problem, within } from "../model/server";
 import type { Heard, Pty, Shells } from "../model/terminals";
+
+/** So long the last lines may take to be sent, in milliseconds. */
+const LETS_GO = 2000;
 
 type Said = { lines: string[] } | { over: string };
 
@@ -16,8 +19,13 @@ export class TauriHost implements Host {
   shellAnswered = true;
   /** One line after the other, because two calls may overtake each other. */
   private sending: Promise<unknown> = Promise.resolve();
+  /** Counts the ones that were started, as a line for one of them is for no other. */
+  private started = 0;
 
   async start(heard: (lines: string[]) => void, over: (said: string) => void) {
+    this.started += 1;
+    // One that takes nothing any more may hold up what was sent to it.
+    this.sending = Promise.resolve();
     const channel = new Channel<Said>();
     channel.onmessage = (it) => ("lines" in it ? heard(it.lines) : over(it.over));
     try {
@@ -30,10 +38,11 @@ export class TauriHost implements Host {
   }
   send(line: string) {
     // When it can't be sent, `servo rpc` has ended, and `over` says so.
-    this.sending = this.sending.then(() => invoke("send", { line })).catch(() => {});
+    const mine = this.started;
+    this.sending = this.sending.then(() => (mine === this.started ? invoke("send", { line }) : undefined)).catch(() => {});
   }
   async close() {
-    await this.sending;
+    await within(LETS_GO, this.sending);
     await invoke("close");
   }
   kill() {

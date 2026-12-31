@@ -1,4 +1,4 @@
-import type * as Servo from "servo-protocol";
+import * as Servo from "servo-protocol";
 import type { Host } from "./host";
 import { Store } from "./store";
 import { sentence } from "./words";
@@ -38,17 +38,22 @@ export interface Listener {
 export type ServerState =
   | { is: "starting" }
   | { is: "ready"; welcome: Servo.Welcome }
-  /** It keeps ending, or does not start. The owner can try again. */
-  | { is: "failed"; problem: Problem };
+  /** It keeps ending, or does not start. The owner can try again, unless it `isOther`: a version that this app can't talk to. */
+  | { is: "failed"; problem: Problem; isOther?: true };
 
 /** The most bytes one line of a message has. A longer message is sent in pieces. */
 const PIECE = 256 * 1024;
 /** What a shell may print before `servo rpc` says its first word. */
 const NOISE = 64 * 1024;
-const PROTOCOL = 1;
 /** How often it is started again by itself within a minute. */
 const MOST_STARTS = 3;
 const PATIENCE = 10_000;
+/** How often it is looked at whether it still answers. */
+const BEAT = 2500;
+/** So long nothing may come while an answer is waited for, before it is asked for a word. */
+const SILENCE = 5000;
+/** So long a goodbye may take. */
+const PARTS = 5000;
 
 interface Message {
   id?: number;
@@ -73,6 +78,12 @@ export class Server extends Store {
   private isLinked = false;
   private isLeaving = false;
   private noise: number | null = 0;
+  /** Looks whether it still answers. */
+  private beat: ReturnType<typeof setInterval> | undefined;
+  private lookedAt = 0;
+  private heardAt = 0;
+  /** When it was asked for a word because of its silence. */
+  private askedAt: number | null = null;
 
   constructor(private readonly host: Host) {
     super();
@@ -87,8 +98,9 @@ export class Server extends Store {
   async leave() {
     this.isLeaving = true;
     if (!this.isLinked) return;
+    clearInterval(this.beat);
     this.write({ method: "bye", params: {} });
-    await this.host.close();
+    await within(PARTS, this.host.close());
   }
 
   private async connect() {
@@ -100,7 +112,9 @@ export class Server extends Store {
     try {
       await this.host.start(
         (lines) => {
-          if (mine === this.generation) for (const line of lines) this.hear(line);
+          this.heardAt = Date.now();
+          this.askedAt = null;
+          for (const line of lines) if (mine === this.generation) this.safely(() => this.hear(line));
         },
         (said) => {
           if (mine === this.generation) this.ended(said);
@@ -113,7 +127,7 @@ export class Server extends Store {
     }
     if (mine !== this.generation) return;
     this.isLinked = true;
-    this.call("hello", { client: { name: "servo-tauri", version: "0" }, protocol: PROTOCOL, widgets: true }, (it) => {
+    this.call("hello", { client: { name: "servo-tauri", version: "0" }, protocol: Servo.PROTOCOL, widgets: true }, (it) => {
       if (!(it instanceof Problem)) this.greeted(it);
     });
     setTimeout(() => {
@@ -122,14 +136,60 @@ export class Server extends Store {
   }
 
   private greeted(welcome: Servo.Welcome) {
-    if (welcome.protocol !== PROTOCOL) {
-      this.isLeaving = true;
+    if (welcome.protocol !== Servo.PROTOCOL) {
+      // It is let go, so that nothing is asked of it, and nothing is heard of how it ends.
+      this.isLinked = false;
+      this.generation += 1;
+      this.waiting.clear();
+      void this.host.close();
       const said = `This app and Servo ${welcome.version} don't understand each other`;
-      return this.stands({ is: "failed", problem: new Problem(said, "Update the app.") });
+      return this.stands({ is: "failed", problem: new Problem(said, "Update the app."), isOther: true });
     }
     this.stands({ is: "ready", welcome });
+    this.watch();
     this.listener?.isReady();
   }
+
+  /** Start it again when it still runs and answers nothing any more. A connection that breaks tells that itself. */
+  private watch() {
+    clearInterval(this.beat);
+    if (this.host.triesAgain) return;
+    this.lookedAt = Date.now();
+    this.beat = setInterval(() => this.looks(), BEAT);
+  }
+  private looks() {
+    const now = Date.now();
+    // The computer slept, or the page was busy, so what came meanwhile is only heard after this.
+    const isLate = now - this.lookedAt > 2 * BEAT;
+    this.lookedAt = now;
+    if (isLate || !this.waiting.size) {
+      this.heardAt = Math.max(this.heardAt, isLate ? now : 0);
+      this.askedAt = null;
+      return;
+    }
+    if (this.askedAt === null) {
+      if (now - Math.max(this.heardAt, this.sentAt) < SILENCE) return;
+      this.askedAt = now;
+      // A second hello is refused at once, and changes nothing.
+      this.send("hello", {}, () => {});
+    } else if (now - this.askedAt >= PATIENCE) {
+      this.host.kill();
+      this.ended("It did not answer any more");
+    }
+  }
+  private sentAt = 0;
+
+  /** One message that can't be dealt with must not take the ones after it along. */
+  private safely(act: () => void) {
+    try {
+      act();
+    } catch (error) {
+      // Once is enough to know of it.
+      if (!this.hasStumbled) console.error("A message from Servo could not be dealt with", error);
+      this.hasStumbled = true;
+    }
+  }
+  private hasStumbled = false;
 
   private stands(state: ServerState) {
     this.state = state;
@@ -164,8 +224,12 @@ export class Server extends Store {
         if (mine !== this.generation) return;
         this.write(it instanceof Problem ? { id, error: { code: -32601, message: it.message } } : { id, result: it });
       };
-      if (!this.listener?.asked(message.method, message.params, answer))
-        answer(new Problem("This app cannot show that yet"));
+      try {
+        if (!this.listener?.asked(message.method, message.params, answer)) answer(new Problem("This app cannot show that yet"));
+      } catch (error) {
+        answer(Problem.of(error));
+        throw error;
+      }
       return;
     }
     if (message.id === undefined) return;
@@ -182,13 +246,16 @@ export class Server extends Store {
   }
 
   private ended(said: string) {
+    clearInterval(this.beat);
+    this.askedAt = null;
     this.isLinked = false;
     this.generation += 1;
     const left = [...this.waiting.values()];
     this.waiting.clear();
-    for (const then of left) then(Problem.gone());
-    this.listener?.lost();
+    for (const then of left) this.safely(() => then(Problem.gone()));
+    this.safely(() => this.listener?.lost());
     if (this.isLeaving) return;
+    if (this.host.triesAgain) return void this.connect();
     const now = Date.now();
     this.restarts = this.restarts.filter((at) => now - at <= 60_000);
     if (this.restarts.length >= MOST_STARTS) {
@@ -267,6 +334,7 @@ export class Server extends Store {
   private send(method: string, params: unknown, then: Then<unknown>) {
     if (!this.isLinked) return then(Problem.gone());
     const id = (this.last += 1);
+    if (!this.waiting.size) this.sentAt = Date.now();
     this.waiting.set(id, then);
     this.write({ id, method, params });
   }
@@ -274,6 +342,12 @@ export class Server extends Store {
   private write(message: Message) {
     for (const line of linesOf(message, () => (this.lastPiece += 1))) this.host.send(line);
   }
+}
+
+/** Wait for `it`, but no longer than `most` milliseconds. */
+export async function within(most: number, it: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([it, new Promise((done) => (timer = setTimeout(done, most)))]).finally(() => clearTimeout(timer));
 }
 
 /** `message` as the lines to send, in pieces when it is long. */
