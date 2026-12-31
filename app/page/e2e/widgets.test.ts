@@ -159,6 +159,21 @@ test("a stored session shows its widgets, and its time stays as it was", () =>
     expect(listed()).toEqual(before);
   }));
 
+test("the command stays in the message that asks for a widget, and the model reads what comes after it", () =>
+  inApp({ config, replies: [{ text: "I make one." }] }, async (app) => {
+    await app.send("/widgets new the time in Tokyo");
+    await app.says("I make one.");
+    const said = (await app.talk()).split("\n");
+    expect(said).toContain("/widgets new the time in Tokyo");
+    // As it was stored.
+    await app.again();
+    await app.click('nav[aria-label="Sessions"] [data-id]');
+    await app.says("/widgets new the time in Tokyo");
+    const [asked] = app.world.requests();
+    expect(asked).toContain("the time in Tokyo");
+    expect(asked).not.toContain("/widgets new the time");
+  }));
+
 test("New widget begins a message in the main window", () =>
   inApp({ config }, async (app) => {
     const settings = await app.settings();

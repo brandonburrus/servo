@@ -100,7 +100,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
           {!at.inside && at.unsent.map((it) => <Waiting key={it.id} at={at} what="Not sent" text={it.text} request={at.requestOf(it.id)} act="Send" press={() => at.sendUnsent(it.id)} />)}
           {[
             ...at.queue.filter((it) => it.id !== at.joining?.id).map((it) => (
-              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={it.text} names={at.namedByWaiting(it)} request={at.requestOf(it.id)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
+              <Waiting key={it.id} at={at} what={it.steering ? "Now" : "Next"} text={at.typedForWaiting(it)} names={at.namedByWaiting(it)} request={at.requestOf(it.id)} {...(at.inside ? {} : { act: "Take back", press: () => at.takeBack(it.id) })} />
             )),
             ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} at={at} what={it.waits} text={it.text} names={saidIn(it.text, it.files)} request={at.requestOf(it.id)} />] : [])),
             ...(at.joining ? [<Waiting key="joining" at={at} what="Next" text="" request={at.joining.request} />] : []),

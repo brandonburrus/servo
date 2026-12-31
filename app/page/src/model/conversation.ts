@@ -1596,7 +1596,7 @@ export class Conversation extends Store {
         const handle = await this.open();
         const steers = this.isWorking && letter.way === "steer";
         const load = await this.upload(handle, letter);
-        await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...load });
+        await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...(letter.line ? { typed: letter.line } : {}), ...load });
         this.sent.set(letter.id, letter);
         this.outbox.shift();
       }
@@ -1629,6 +1629,8 @@ export class Conversation extends Store {
 
   /** What was sent and may still be taken back, by the ID of its message. */
   private sent = new Map<string, Letter>();
+  /** What the owner typed for a message that waits, as far as this app sent it. */
+  typedForWaiting = ({ id, text }: Servo.QueuedInput): string => this.sent.get(id)?.line ?? text;
   /** What a message that waits names. */
   namedByWaiting({ id, text, excerpts = [] }: Servo.QueuedInput): Said[] {
     return saidIn(text, this.sent.get(id)?.attached.of(text) ?? [], { files: excerpts });
@@ -1750,6 +1752,7 @@ export class Conversation extends Store {
       for (const { attachment_id } of it.attachments ?? [])
         if (this.handle) this.server.callIn(this.handle, "attachment.release", { attachment_id }, () => {});
       this.browser?.marks.back(mine.marks);
+      if (mine.line) return this.comesBack(mine.line, mine.own ?? mine.attached);
       this.comesBack(mine.marks.length ? split(it.text).text : it.text, mine.attached);
     });
   }

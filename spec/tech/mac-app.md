@@ -457,7 +457,7 @@ How these pages work:
 - **`@`, `#`, and `/` complete** files and agents, pull requests and issues, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
   description for each command. `Tab` completes, `Return` runs what is chosen, and `Esc` closes the list. A command that Servo has under another name, or that a plugin adds, is there too.
   Skills, workflows, and MCP prompts come after the commands, each under a heading of their own and with the icon that the docs give them.
-- **Every slash command works**, one at a time in a session. What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
+- **Every slash command works**, one at a time in a session. A command that asks the model something stays in the message as it was typed, such as `/widgets new the time in Tokyo`, and the model reads what the command made of it. What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
   short line stands above the field instead, until it is closed or the next message. A command that can't run gives its line back to the field. `/help`, `/copy`, `/new`, `/sessions`,
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
   `/worktree` open the button that does the same, `/provider`, `/permissions`, `/mcp`, `/plugin`,
