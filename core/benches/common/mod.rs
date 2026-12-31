@@ -44,6 +44,7 @@ pub(crate) fn created(id: &SessionId) -> Event {
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         },
@@ -60,6 +61,7 @@ pub(crate) fn long_log(id: &SessionId) -> Vec<Event> {
             CommittedPayload::UserMessage {
                 keyed: Vec::new(),
                 typed: None,
+                drafted: false,
                 msg_id: MsgId::from(format!("msg_{seq}")),
                 content: vec![ContentPart::Text { text }],
                 steered: false,
@@ -141,6 +143,7 @@ fn settings(id: &SessionId) -> SessionSettings {
         depth: 0,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         cwd: "/work".to_owned(),
         model: "m".to_owned(),

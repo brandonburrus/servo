@@ -3940,6 +3940,17 @@
               ],
               "description": "The session and turn this one was copied from, when it is a fork.\nAbsent for a session started from nothing."
             },
+            "handed_off_from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The session whose `/handoff` wrote the first message of this one, for the owner\nto edit. Nothing else of that session is here. A fork of this one has none."
+            },
             "model": {
               "type": "string"
             },
@@ -4424,6 +4435,10 @@
                 "$ref": "#/$defs/ContentPart"
               },
               "type": "array"
+            },
+            "drafted": {
+              "description": "Whether the content began as a handoff that a model wrote and the owner sent.\n`typed` is then what they asked for with it, which can be nothing, and only that\ncounts as their word.",
+              "type": "boolean"
             },
             "keyed": {
               "description": "Which bytes of `typed`, or of the text when that is absent, came from the owner's\nkeyboard or from Servo's own voice input. Absent for a message of a program and in\na log from before this was kept, and then nothing says that the words are theirs.",
@@ -8682,6 +8697,79 @@
       },
       "type": "object"
     },
+    "HandoffDraft": {
+      "description": "A handoff as the model wrote it, for the owner to edit.",
+      "properties": {
+        "cut_off": {
+          "description": "Whether the model was cut off at its output limit, so that the end is missing.",
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "HandoffTo": {
+      "description": "Who gets the work, which the model that writes the message is told.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "new_session",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "about": {
+              "description": "What its definition says of it.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "agent",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "about": {
+              "description": "What its file says of it.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "workflow",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Hello": {
       "description": "The first call of every connection.",
       "properties": {
@@ -8736,6 +8824,17 @@
             "type": "array"
           },
           "type": "array"
+        },
+        "handoff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TakesHandoff"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How it takes a message that `/handoff` wrote, when it is something that does work."
         },
         "insert": {
           "description": "What choosing it writes in the prompt, for the person to finish and send.",
@@ -9892,6 +9991,17 @@
             "string",
             "null"
           ]
+        },
+        "handed_off_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose `/handoff` wrote its first message."
         },
         "purpose": {
           "description": "What a plugin opens it for, in a word that the plugin chose. It has the\n[commands for that](crate::Command::purpose), which no other session has.",
@@ -16158,6 +16268,10 @@
       },
       "type": "object"
     },
+    "StopHandoff": {
+      "description": "Stop what this client asked for with [`WriteHandoff`], which is then answered with an\nerror. One that is over is left as it is.",
+      "type": "object"
+    },
     "StopJob": {
       "description": "Stop a background job. It is answered once the job has ended.",
       "properties": {
@@ -16511,6 +16625,37 @@
       "required": [
         "text"
       ],
+      "type": "object"
+    },
+    "TakesHandoff": {
+      "description": "How an agent or a workflow takes a message that `/handoff` wrote.",
+      "properties": {
+        "about": {
+          "description": "What tells it from the others, in a few words: `4 steps, asks for branch`.",
+          "type": "string"
+        },
+        "effort": {
+          "description": "The effort it asks for when that is not the model's own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputs": {
+          "description": "For a workflow, the inputs of which the message can fill one. With none, it takes no\nmessage.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "The model it asks when that is not the session's, as `provider/model`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "TextBlock": {
@@ -17414,6 +17559,22 @@
           "type": "object"
         }
       ]
+    },
+    "WriteHandoff": {
+      "description": "Have the session's model write the message that hands its work to somebody who knows\nnothing of it, as [`SessionDriver::handoff`](crate::SessionDriver::handoff) does.\n\nNothing is started or sent: the owner reads the text and edits it first. What they send\nthen begins a session that is [started](crate::NewSession::handed_off_from) from this one,\nwith [`SendInput::typed`] holding `next`, so that a text a model wrote never counts as\nsomething the owner asked for.",
+      "properties": {
+        "next": {
+          "description": "What comes next, as the owner typed it. Empty for whatever is left to do.",
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/HandoffTo",
+          "default": {
+            "kind": "new_session"
+          }
+        }
+      },
+      "type": "object"
     }
   },
   "methods": {
@@ -17904,6 +18065,24 @@
       },
       "reply": {
         "$ref": "#/$defs/ServersGiven"
+      }
+    },
+    "session.handoff": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/WriteHandoff"
+      },
+      "reply": {
+        "$ref": "#/$defs/HandoffDraft"
+      }
+    },
+    "session.handoff.stop": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/StopHandoff"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "session.models": {

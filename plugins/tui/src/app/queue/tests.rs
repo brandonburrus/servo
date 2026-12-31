@@ -148,6 +148,7 @@ fn a_steered_message_of_another_terminal_does_not_take_the_line_from_here_with_i
     app.apply(event(CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: "m1".into(),
         content: vec![ContentPart::Text {
             text: "theirs".to_owned(),

@@ -128,7 +128,7 @@ impl Meter {
     pub(crate) fn follow(&self, sending: Sending) -> Try {
         let ours = matches!(
             sending.purpose.as_deref(),
-            None | Some(servo_agent_sdk::BTW_PURPOSE)
+            None | Some(servo_agent_sdk::BTW_PURPOSE | servo_agent_sdk::HANDOFF_PURPOSE)
         );
         let input = self
             .emitter

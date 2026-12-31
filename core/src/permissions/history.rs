@@ -220,7 +220,10 @@ impl History {
             EventPayload::UserMessage { content, typed, .. } => {
                 let text = typed.clone().unwrap_or_else(|| text_of(content));
                 if self.top.as_ref() == Some(session) {
-                    push(&mut self.said, Said::new(Speaker::Owner, text));
+                    // A handoff that they asked for without a word says nothing for them.
+                    if !text.is_empty() {
+                        push(&mut self.said, Said::new(Speaker::Owner, text));
+                    }
                     // The task of a run takes back nothing that the owner refused.
                     match &mut self.run {
                         Some(run) if !run.began => run.began = true,

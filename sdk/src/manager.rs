@@ -295,6 +295,8 @@ pub struct CreateOpts {
     pub purpose: Option<String>,
     /// Whether it may not write to its project, where the sandbox can hold it to that.
     pub read_only: bool,
+    /// The session whose `/handoff` wrote its first message.
+    pub handed_off_from: Option<SessionId>,
     /// How the session is opened.
     pub open: OpenOptions,
 }
@@ -352,6 +354,13 @@ impl CreateOpts {
     #[must_use]
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
+        self
+    }
+
+    /// The same options, for a session whose first message `from` wrote.
+    #[must_use]
+    pub fn with_handed_off_from(mut self, from: Option<SessionId>) -> Self {
+        self.handed_off_from = from;
         self
     }
 

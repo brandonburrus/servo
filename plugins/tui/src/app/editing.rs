@@ -106,7 +106,7 @@ impl Found {
 impl App {
     /// The message that is open in the prompt, while the prompt is the person's.
     pub(crate) fn open_message(&self) -> Option<Open> {
-        let lent = matches!(self.shown(), Some(Shown::Ask { .. }));
+        let lent = self.shown().is_some_and(Shown::has_the_field);
         let editing = self.editing.as_ref().filter(|_| !lent)?;
         let (unsent, files) = match &editing.message {
             Message::Queued { bare, .. } => (false, bare.len()),

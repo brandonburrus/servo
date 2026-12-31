@@ -22,8 +22,8 @@ use servo_agent_sdk::protocol::connection::{
     ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
     ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
     SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome, Spent,
-    SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken,
-    UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome,
+    SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest,
+    TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome, WriteHandoff,
 };
 use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
@@ -40,6 +40,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{OwnedMutexGuard, Semaphore, mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet, unconstrained};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use super::agents::{self, About, AgentView, Followed, Listed};
 use super::attendance::{Attendance, Counted, Door, Left, Register, Screen, Shut};
@@ -537,6 +538,8 @@ struct Served {
     told: State,
     told_commands: Told,
     slash: Option<Slash>,
+    /// Stops the handoff that this client asked for last.
+    writing: CancellationToken,
     /// The session that what this client sends next was typed in, if not this one.
     typed_in: Option<SessionId>,
     giver: Arc<Giver>,
@@ -596,6 +599,7 @@ impl Served {
             told: State::default(),
             told_commands: Told::default(),
             slash: None,
+            writing: CancellationToken::new(),
             typed_in: None,
             giver: Arc::default(),
             browser: Arc::default(),
@@ -1361,6 +1365,24 @@ impl Served {
             ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
                 session.models(asked.refresh).await
             }),
+            WriteHandoff::METHOD => {
+                self.writing = CancellationToken::new();
+                let stopped = self.writing.clone();
+                self.run(id, params, |asked: WriteHandoff| async move {
+                    let written = session.handoff(&asked.next, &asked.to);
+                    let written = stopped.run_until_cancelled_owned(written).await;
+                    written.unwrap_or_else(|| {
+                        Err(Error::Invalid("the handoff was stopped".to_owned()))
+                    })
+                })
+            }
+            StopHandoff::METHOD => Some(answered::<StopHandoff>(
+                id,
+                parsed::<StopHandoff>(params).map(|_| {
+                    self.writing.cancel();
+                    EmptyResult::new()
+                }),
+            )),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
             ReadAutoMerge::METHOD => {
                 let merges = merges(&self.shared);

@@ -146,6 +146,7 @@ fn created(id: &SessionId) -> servo_agent_sdk::CommittedPayload {
         forked_from: None,
         automation: None,
         purpose: None,
+        handed_off_from: None,
         source: None,
         chat: false,
     }
@@ -585,6 +586,7 @@ fn finished_once(store: &SessionStore) -> SessionId {
     emitter.commit(servo_agent_sdk::CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: servo_agent_sdk::MsgId::from("msg_1"),
         content: Vec::new(),
         steered: false,
@@ -1308,6 +1310,7 @@ fn killed_inside_delegate() -> Vec<servo_agent_sdk::CommittedPayload> {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from("msg_1"),
             content: Vec::new(),
             steered: false,

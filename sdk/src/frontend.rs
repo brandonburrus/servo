@@ -93,6 +93,9 @@ pub struct NewSession {
     /// Elsewhere it is a session like any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// The session whose `/handoff` wrote its first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_from: Option<SessionId>,
 }
 
 impl NewSession {
@@ -1990,6 +1993,45 @@ pub struct HelpEntry {
     /// What choosing it writes in the prompt, for the person to finish and send.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub insert: String,
+    /// How it takes a message that `/handoff` wrote, when it is something that does work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<TakesHandoff>,
+}
+
+/// How an agent or a workflow takes a message that `/handoff` wrote.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TakesHandoff {
+    /// What tells it from the others, in a few words: `4 steps, asks for branch`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    /// The model it asks when that is not the session's, as `provider/model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The effort it asks for when that is not the model's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// For a workflow, the inputs of which the message can fill one. With none, it takes no
+    /// message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
+}
+
+impl TakesHandoff {
+    #[must_use]
+    pub fn new(about: impl Into<String>) -> Self {
+        Self {
+            about: about.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_model => model: Option<String>,
+        with_effort => effort: Option<String>,
+        with_inputs => inputs: Vec<String>,
+    );
 }
 
 impl HelpEntry {
@@ -2001,6 +2043,7 @@ impl HelpEntry {
             facts: Vec::new(),
             text: String::new(),
             insert: String::new(),
+            handoff: None,
         }
     }
 
@@ -2021,6 +2064,13 @@ impl HelpEntry {
     #[must_use]
     pub fn with_insert(mut self, insert: impl Into<String>) -> Self {
         self.insert = insert.into();
+        self
+    }
+
+    /// How it takes a message that `/handoff` wrote.
+    #[must_use]
+    pub fn with_handoff(mut self, takes: TakesHandoff) -> Self {
+        self.handoff = Some(takes);
         self
     }
 }

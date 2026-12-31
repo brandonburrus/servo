@@ -143,6 +143,7 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             servo_version,
             source,
             chat,
+            handed_off_from,
             ..
         } => {
             if let Some(ts) = event.ts() {
@@ -158,6 +159,7 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             meta.servo_version = safe_string(servo_version.clone());
             meta.source = *source;
             meta.chat = *chat;
+            meta.handed_off_from = handed_off_from.clone();
         }
         EventPayload::SessionMoved { to, .. } => {
             meta.cwd = safe_string(to.clone());

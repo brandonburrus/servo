@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use servo_agent_sdk::{HelpEntry, HelpSection, SpendLimits};
+use servo_agent_sdk::{HelpEntry, HelpSection, SpendLimits, TakesHandoff};
 
 use crate::definition::Definition;
 use crate::render::usd;
@@ -65,6 +65,21 @@ fn entry(agents: &Agents, definition: &Definition) -> HelpEntry {
         .with_fact("File", place(agents, &definition.path))
         .with_text(cut(definition.instructions.as_deref().unwrap_or_default()))
         .with_insert(format!("/agents start --agent {name} "))
+        .with_handoff(takes(agents, definition))
+}
+
+/// What the "Hand off to" list says of it.
+fn takes(agents: &Agents, definition: &Definition) -> TakesHandoff {
+    let about = match (definition.read_only, definition.worktree) {
+        (true, _) => "Read only",
+        (_, true) => "In a worktree of its own",
+        _ => "",
+    };
+    let model = definition.model.as_deref();
+    let effort = definition.effort.as_ref();
+    TakesHandoff::new(about)
+        .with_model(model.map(|model| agents.placed(model).unwrap_or(model).to_owned()))
+        .with_effort(effort.map(ToString::to_string))
 }
 
 /// The limits in words: `40 requests, $2.50`.

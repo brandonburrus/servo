@@ -240,6 +240,16 @@ fn what_came_with_a_message_is_named_and_not_written_out() {
 }
 
 #[test]
+fn a_message_that_was_handed_off_is_written_out() {
+    let page = Stored::new(&[
+        json!({"type": "user.message", "msg_id": "msg_1", "typed": "", "drafted": true,
+            "content": [{"type": "text", "text": "Finish the page"}]}),
+    ])
+    .page();
+    assert!(page.contains("\nFinish the page\n"), "{page}");
+}
+
+#[test]
 fn agents_answers_and_places_in_the_conversation_are_marked() {
     let from = json!({"forked_from": {"session_id": "01SOURCE", "turn": 1, "seq": 3}});
     let page = Stored::made(

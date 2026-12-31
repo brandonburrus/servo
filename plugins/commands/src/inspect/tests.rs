@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use servo_agent_sdk::{
-    AgentState, Browser, BrowserRowKind, BrowserSource, Event, InspectedAgent, InspectedMessage,
-    InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing, PromptReport,
-    PromptSection, SentRequest, SentRequests, SentReview, SessionId, Sheet, StepKind, StoredRecord,
-    ToolDefinition,
+    AgentState, Browser, BrowserRowKind, BrowserSource, Event, EventPayload, InspectedAgent,
+    InspectedMessage, InspectedStep, Inspection, Message, MsgId, PageContent, PagePart, Pricing,
+    PromptReport, PromptSection, SentRequest, SentRequests, SentReview, SessionId, SessionMeta,
+    SessionStatus, Sheet, StepKind, StoredRecord, ToolDefinition,
 };
 
 use super::*;
@@ -2002,5 +2002,66 @@ fn a_change_of_folder_names_the_new_one_and_calls_nothing_removed() {
     assert_eq!(
         super::words::changed(&parts),
         "now works in /trees/otter, deploy (removed)"
+    );
+}
+
+/// A handoff is named at both of its ends, by what the other session is called.
+#[test]
+fn the_whole_session_names_the_other_end_of_a_handoff() {
+    let meta = |id: &str, title: Option<&str>, at: &str, from: Option<&str>| {
+        SessionMeta::new(
+            SessionId::new(id),
+            "/work".to_owned(),
+            title.map(str::to_owned),
+            at.to_owned(),
+            at.to_owned(),
+            "m".to_owned(),
+            "p".to_owned(),
+            "a".to_owned(),
+            None,
+            0,
+            None,
+            SessionStatus::Idle,
+            "1".to_owned(),
+        )
+        .with_handed_off_from(from.map(SessionId::new))
+    };
+    let all = [
+        meta("fourth", None, "4", Some("second")),
+        meta("third", Some("The refund page"), "3", Some("second")),
+        meta("second", Some("Refunds"), "2", Some("first")),
+        meta("first", Some("The shop"), "1", None),
+    ];
+    let of = |id: &str| Handoffs::of(&SessionId::new(id), &all);
+    assert_eq!(of("second").from.as_deref(), Some("The shop"));
+    assert_eq!(of("second").to, ["The refund page", "fourth"]);
+    assert_eq!(of("gone"), Handoffs::default());
+
+    let mut inspection = inspection();
+    let created = inspection
+        .steps
+        .iter_mut()
+        .flat_map(|step| &mut step.events);
+    for event in created {
+        if let EventPayload::SessionCreated {
+            handed_off_from, ..
+        } = &mut Arc::make_mut(event).payload
+        {
+            *handed_off_from = Some(SessionId::new("first"));
+        }
+    }
+    let book = Book::new(inspection.clone(), &prices(), None).with_handoffs(of("second"));
+    says(
+        &book.read(0, Sheet::Details),
+        &[
+            "Handed off from = The shop",
+            "Handed off to = The refund page",
+            "Handed off to = fourth",
+        ],
+    );
+    let deleted = Book::new(inspection, &prices(), None);
+    says(
+        &deleted.read(0, Sheet::Details),
+        &["Handed off from = first"],
     );
 }

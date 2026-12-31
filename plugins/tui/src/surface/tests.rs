@@ -236,6 +236,7 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "new",
             "sessions",
             "fork",
+            "handoff",
             "rename",
             "copy",
             "model",

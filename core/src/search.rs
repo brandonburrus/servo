@@ -380,10 +380,15 @@ fn is_searched(line: &[u8]) -> bool {
 /// What an event says, in the parts that are shown apart.
 fn said(payload: &EventPayload) -> Option<(Kind, Vec<String>)> {
     match payload {
-        EventPayload::UserMessage { content, typed, .. } => {
+        EventPayload::UserMessage {
+            content,
+            typed,
+            drafted,
+            ..
+        } => {
             let text = match typed {
-                Some(typed) => typed.clone(),
-                None => typed_in(&joined(content.iter().filter_map(|part| match part {
+                Some(typed) if !drafted => typed.clone(),
+                _ => typed_in(&joined(content.iter().filter_map(|part| match part {
                     ContentPart::Text { text } => Some(text.as_str()),
                     _ => None,
                 }))),
