@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, Error, FrontendServices, HookOutcome, HookPayload, HookPoint,
+    CommandDoc, Completion, Error, FrontendServices, HookPayload, HookPoint,
     HostContext, ListFilter, NoticeKind, PickItem, Result, SessionControl, SessionHandle, Sessions,
     SlashCommand, WorktreeRemoved,
 };
@@ -608,7 +608,7 @@ impl WorktreeCommand {
         payload.cwd = Some(dir.display().to_string());
         payload.root = self.root.as_ref().map(|root| root.display().to_string());
         payload.branch = name.as_ref().map(|name| git::prefixed(&self.prefix, name));
-        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+        if let Some(reason) = session.fire_hook(payload).await.refusal() {
             services.notice(
                 NoticeKind::Feedback,
                 &format!("Worktree creation was blocked: {reason}"),
@@ -835,7 +835,7 @@ impl WorktreeCommand {
         payload.root = self.root.as_ref().map(|root| root.display().to_string());
         payload.branch = entry.branch.clone();
         payload.cwd = Some(dir.display().to_string());
-        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+        if let Some(reason) = session.fire_hook(payload).await.refusal() {
             return Ok(Taken::Kept(format!(
                 "Worktree removal was blocked: {reason}"
             )));
@@ -1500,19 +1500,6 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| Error::Process(format!("the git task stopped: {error}")))
-}
-
-/// Why a hook did not let an operation continue, if it did not.
-fn hook_refusal(outcome: HookOutcome) -> Option<String> {
-    match outcome {
-        HookOutcome::Continue => None,
-        HookOutcome::Block { reason }
-        | HookOutcome::Deny { reason }
-        | HookOutcome::Stop { reason }
-        | HookOutcome::Allow { reason }
-        | HookOutcome::Ask { reason } => Some(reason),
-        _ => Some("blocked by a hook".to_owned()),
-    }
 }
 
 fn say(services: &dyn FrontendServices, refusal: &Refusal) {

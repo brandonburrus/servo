@@ -7,22 +7,25 @@
 //! and nothing else of Servo's. Out here nothing is written to it, only read or removed.
 
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::changes::git::{self as compare, Problem};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{ChangedFile, StorageRoom};
 
 use super::agent::{Copied, Repo, Sandbox, Scratch, as_now, no_worktree_for, quoted};
-use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, reason};
+use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, private_dir, reason, unwritable};
 
 /// The folder that the sandbox can write, in the plugin's own folder of the session.
 pub(crate) const STORE: &str = "turns";
 
 /// What each turn left, beside that folder.
 const RECORD: &str = "turns.json";
+
+/// The most that is read of the record, which stays far below it.
+const MOST_RECORD: u64 = 16 * 1024 * 1024;
 
 /// How much one turn may add. More than this is a data set and not work on the project.
 const MOST_ADDED: u64 = 100 * 1024 * 1024;
@@ -98,25 +101,17 @@ impl Record {
         let unreadable = |error: &dyn std::fmt::Display| {
             Refusal::new(format!("could not read {}: {error}", path.display()))
         };
-        match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| unreadable(&error)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(unreadable(&error)),
-        }
+        files::read_json(&path, MOST_RECORD)
+            .map(Option::unwrap_or_default)
+            .map_err(|error| unreadable(&error))
     }
 
     fn write(&self, dir: &Path) -> Result<(), Refusal> {
         let path = dir.join(RECORD);
-        let new = dir.join(format!("{RECORD}.new"));
-        let write = || -> std::io::Result<()> {
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            options.open(&new)?.write_all(&serde_json::to_vec(self)?)?;
-            fs::rename(&new, &path)
-        };
-        write().map_err(|error| unwritable(&path, &error))
+        serde_json::to_vec(self)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| files::replace(&path, &bytes))
+            .map_err(|error| unwritable(&path, &error))
     }
 
     /// Say of every turn whose files are known that they are not, because of `why`.
@@ -161,20 +156,6 @@ impl Record {
             .iter_mut()
             .filter(|turn| matches!(&turn.files, Files::Kept { head, commit } if head != commit))
     }
-}
-
-fn unwritable(path: &Path, error: &std::io::Error) -> Refusal {
-    Refusal::new(format!("could not write {}: {error}", path.display()))
-}
-
-fn private_dir(path: &Path) -> Result<(), Refusal> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(path)
-        .map_err(|error| unwritable(path, &error))
 }
 
 /// The folder in `dir`, the plugin's own folder of a session, that a [`Sandbox`] for

@@ -8,7 +8,7 @@
 //! git reads only the files that are not as the index has them, and it is never written.
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,7 +18,9 @@ use servo_agent_sdk::changes::git::{self as compare, Problem};
 use servo_agent_sdk::{AgentWorktree, ChangedFile, FileDiff, read_unlinked};
 
 use super::agent::{Repo, STARTS, Tree};
-use super::{Checkout, HEAD_COMMIT, Refusal, finished};
+use servo_agent_sdk::helpers::git::HostGit;
+
+use super::{Checkout, HEAD_COMMIT, Refusal, finished, private_dir, unwritable};
 
 /// The private repository's folder in the plugin's own folder of the session.
 const FOLDER: &str = "changes";
@@ -94,20 +96,6 @@ fn refused(problem: Problem<Refusal>) -> Refusal {
         Problem::Unreadable(what) => Refusal::new(what),
         _ => Refusal::new("git could not compare the files"),
     }
-}
-
-fn unwritable(path: &Path, error: &std::io::Error) -> Refusal {
-    Refusal::new(format!("could not write {}: {error}", path.display()))
-}
-
-fn private_dir(path: &Path) -> Result<(), Refusal> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(path)
-        .map_err(|error| unwritable(path, &error))
 }
 
 /// Remove what the comparisons of a session left in the plugin's folder `dir`.
@@ -279,7 +267,7 @@ impl Compared {
         let now = private.capture(&from, copy)?;
         let mut files =
             compare::files(|args, stdin| private.run(args, stdin), &from, &now).map_err(refused)?;
-        private.mark_filtered(&mut files, &filters(own))?;
+        private.mark_filtered(&mut files, &filters(own)?)?;
         Ok(files)
     }
 
@@ -291,9 +279,10 @@ impl Compared {
             let format = own
                 .git(&["rev-parse", "--show-object-format"])
                 .map_or_else(|_| "sha1".to_owned(), |format| format.trim().to_owned());
-            let mut command = isolated(&["init", "--quiet", "--bare", "--template="]);
+            let args = ["init", "--quiet", "--bare", "--template="].map(OsStr::new);
+            let mut command = isolated(&self.dir, &[&args[..], &[git_dir.as_os_str()]].concat())?;
             // Objects are shared only between repositories of one format.
-            command.arg(&git_dir).env("GIT_DEFAULT_HASH", format);
+            command.env("GIT_DEFAULT_HASH", format);
             said(finished(&mut command, &["init"], None, b""))?;
         }
         let objects = self.checkout.common_dir.join("objects");
@@ -350,40 +339,32 @@ fn commit_tree(own: &Repo, commit: &str) -> Result<String, Refusal> {
 
 /// The names of the filters the checkout has a program for. A file with another one is
 /// kept as it is.
-fn filters(own: &Repo) -> HashSet<String> {
+fn filters(own: &Repo) -> Result<HashSet<String>, Refusal> {
+    // git fails when nothing matches, so this asks for one that always does too.
     let args = [
+        "-c",
+        "servo.asked=true",
         "config",
         "-z",
         "--name-only",
         "--get-regexp",
-        r"^filter\..*\.(clean|smudge|process)$",
+        r"^(filter\..*\.(clean|smudge|process)|servo\.asked)$",
     ];
-    own.git(&args)
-        .unwrap_or_default()
+    Ok(own
+        .git(&args)?
         .split('\0')
         .filter_map(|key| key.strip_prefix("filter.")?.rsplit_once('.'))
         .map(|(name, _)| name.to_owned())
-        .collect()
+        .collect())
 }
 
-/// `git` with `args`, with nothing of the machine's configuration or environment that
-/// would change what it does.
-fn isolated(args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    command.args(args);
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("LC_ALL", "C");
-    command
+/// `git` with `args` for the folder `dir`, with nothing of the machine's configuration
+/// or environment that would change what it does, and no network.
+fn isolated(dir: &Path, args: &[&OsStr]) -> Result<Command, Refusal> {
+    HostGit::at(dir)
+        .alone()
+        .command(args)
+        .map_err(|missing| Refusal::hinted(missing.to_string(), missing.hint()))
 }
 
 fn said(finished: Result<Result<(Vec<u8>, bool), String>, Refusal>) -> Result<Vec<u8>, Refusal> {
@@ -404,18 +385,19 @@ impl Private {
     }
 
     fn run(&self, args: &[&str], stdin: &[u8]) -> Result<Vec<u8>, Refusal> {
-        let mut command = isolated(&["--no-pager"]);
-        command
-            .current_dir(&self.root)
-            .arg("--git-dir")
-            .arg(&self.git_dir)
-            .arg("--work-tree")
-            .arg(&self.root)
-            .env("GIT_INDEX_FILE", self.index());
+        let mut all: Vec<&OsStr> = vec![
+            OsStr::new("--no-pager"),
+            OsStr::new("--git-dir"),
+            self.git_dir.as_os_str(),
+            OsStr::new("--work-tree"),
+            self.root.as_os_str(),
+        ];
         for setting in &self.settings {
-            command.arg("-c").arg(setting);
+            all.extend([OsStr::new("-c"), setting]);
         }
-        command.args(args);
+        all.extend(args.iter().map(OsStr::new));
+        let mut command = isolated(&self.root, &all)?;
+        command.env("GIT_INDEX_FILE", self.index());
         // The first arguments can be settings of the call's own.
         let verb = args
             .iter()

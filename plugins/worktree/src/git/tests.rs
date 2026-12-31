@@ -576,23 +576,6 @@ fn a_branch_named_like_an_option_is_still_deleted() {
 
 #[cfg(unix)]
 #[test]
-fn the_git_behind_another_is_the_one_beside_its_commands() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let temp = tempfile::tempdir().expect("tempdir");
-    let commands = temp.path().join("git core");
-    let shim = temp.path().join("shim");
-    let script = format!("#!/bin/sh\necho '{}'\n", commands.display());
-    std::fs::write(&shim, script).expect("shim");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("mode");
-    assert_eq!(behind(&shim), None, "there is no git there");
-    std::fs::create_dir(&commands).expect("dir");
-    std::fs::write(commands.join("git"), "").expect("git");
-    assert_eq!(behind(&shim).as_deref(), commands.join("git").to_str());
-    assert_eq!(behind(&temp.path().join("none")), None);
-}
-
-#[cfg(unix)]
-#[test]
 fn a_git_command_that_does_not_finish_times_out() {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "exec sleep 30"]);
