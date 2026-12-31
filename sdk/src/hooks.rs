@@ -1453,7 +1453,28 @@ pub struct UserMessagePatch {
     /// in another way. A surface shows no line for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    /// Runs once the texts above are in the conversation.
+    #[serde(skip)]
+    told: Option<WhenTold>,
 }
+
+/// What a hook does once the model is told what its patch says.
+#[derive(Clone)]
+struct WhenTold(Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>);
+
+impl fmt::Debug for WhenTold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("WhenTold")
+    }
+}
+
+impl PartialEq for WhenTold {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for WhenTold {}
 
 impl UserMessagePatch {
     #[must_use]
@@ -1464,6 +1485,32 @@ impl UserMessagePatch {
             reminder: None,
             context: None,
             quiet: false,
+            told: None,
+        }
+    }
+
+    /// Have `then` run once the message was taken and the model is told the note, the
+    /// reminder, and the context with it.
+    ///
+    /// A message can still be refused after a hook answered: by a configured handler, by a
+    /// limit, or because the owner interrupts. Then nothing of the patch is told and `then`
+    /// never runs. So a hook that says something once forgets it here, not in its answer.
+    /// `then` runs between two steps of the session, so it has to be quick.
+    #[must_use]
+    pub fn when_told(mut self, then: impl FnOnce() + Send + 'static) -> Self {
+        self.told = Some(WhenTold(Arc::new(Mutex::new(Some(Box::new(then))))));
+        self
+    }
+
+    /// Run what [`when_told`](Self::when_told) was given. For the host, and for a plugin's
+    /// tests that stand in for it.
+    pub fn was_told(&self) {
+        let then = self.told.as_ref().and_then(|told| {
+            let mut then = told.0.lock().unwrap_or_else(PoisonError::into_inner);
+            then.take()
+        });
+        if let Some(then) = then {
+            then();
         }
     }
 

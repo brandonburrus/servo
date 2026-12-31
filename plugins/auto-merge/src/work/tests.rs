@@ -127,7 +127,7 @@ async fn what_is_off_is_told_once_and_goes_to_the_model_with_the_next_message() 
     // One is solved before the owner writes.
     world.on_github(312, |pull| pull.mergeable = "MERGEABLE");
     world.step().await;
-    let told = track.tell().expect("something");
+    let (told, _) = track.tell().expect("something");
     assert!(told.contains("Its ID is c1"), "{told}");
     assert!(!told.contains("merge conflict"), "{told}");
     // What GitHub named doesn't read as Servo's words.

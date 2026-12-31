@@ -843,6 +843,7 @@ impl HookChain {
                         hears.notes.extend(patch.note.clone());
                         hears.reminders.extend(patch.reminder.clone());
                         hears.texts.extend(text);
+                        hears.patches.push(patch.clone());
                     }
                     Ok(answer)
                 })

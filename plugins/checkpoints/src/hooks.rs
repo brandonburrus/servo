@@ -541,11 +541,12 @@ impl UserMessageHook for Prompt {
         if input.from.is_none()
             && ctx.session().is_some()
             && let Some(dir) = ctx.plugin_dir()
-            && let Some(note) = Notes::shared().take(&dir)
+            && let Some((note, count)) = Notes::shared().left(&dir)
         {
-            return Ok(UserMessageAnswer::Continue {
-                patch: Some(UserMessagePatch::new(text).with_note(Some(note))),
-            });
+            let patch = UserMessagePatch::new(text)
+                .with_note(Some(note))
+                .when_told(move || Notes::shared().forget(&dir, count));
+            return Ok(UserMessageAnswer::Continue { patch: Some(patch) });
         }
         Ok(UserMessageAnswer::unchanged())
     }
