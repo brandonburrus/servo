@@ -106,8 +106,8 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
   settings](#settings), where the reviewer is chosen.
 - **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
-  red from 90%. A click shows what takes the space, with `Compact` and `Open inspector`, and the
-  [session's budget](#cost-and-budget).
+  red from 90%. A click shows what takes the space, as the system prompt, the tools, and the conversation, with `Compact` and `Open inspector`. The
+  [session's budget](#cost-and-budget) is planned below them.
 - **Windows and tabs** are the system's own. A session can be open in several windows. The app opens
   where it was left. The window is as large as the screen lets it be until the owner gives it another size or place, which is kept.
 - **A window appears with something in it.** The main one waits up to 0.7 s for its sessions and conversation, and then shows the logo. The settings wait up to
@@ -160,7 +160,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   choices, such as draft and open. The same menu closes or opens every group, and marks everything as read. These choices
   belong to the app, not to Servo.
 - **`Show` in that menu adds to every row**: the repository and the branch, on a second line, and the time. It also has `Archived`, which adds those.
-- **A context menu** on a session pins, renames, stops, exports, marks as seen, archives, and
+- **A context menu** on a session pins, renames, inspects, stops, exports, marks as seen, archives, and
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).
 - **Workspaces stand as close as other rows**, with 4 points more after one whose sessions are open.
@@ -170,6 +170,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 
 What the context menu does:
 
+- **`Inspect` opens the [inspector](#the-inspector) of that session**, whichever is in view. Back leads to what was.
 - **`Archive` hides a session at once**, with a line at the bottom of the sidebar that can undo it for 6 seconds. The
   menu's `Show` has `Archived`, which lists them dimmed, and [using one brings it back](session-library.md#archiving). A
   session that runs has no `Archive` and no `Delete…`.
@@ -808,7 +809,7 @@ many run. Those that ended stay in the list. The end of the output is shown, and
 ## The inspector
 
 It is [`/inspect`](surfaces.md) as a view of the window, in the place of the conversation and the
-panel, and reads only. `/inspect`, `View > Inspector`, and `⌥⌘I` open it, and `Done` or `Esc` leads back to the conversation, which is where it was. It opens at the newest step, and from the conversation of an agent at that agent's steps. It shows as much as the terminal's:
+panel, and reads only. `/inspect`, `View > Inspector`, `⌥⌘I`, `Open inspector` at the [context](#the-window), and `Inspect` in the menu of a session open it, and `Done` or `Esc` leads back to the conversation, which is where it was. It opens at the newest step, and from the conversation of an agent at that agent's steps. It shows as much as the terminal's:
 
 - **The steps**, at the left, with the time and cost of each, and the same views: `Everything`,
   `Commands`, `Problems`, `Permissions`, and `Cost and time`, each with how many it has. A field finds text in all of them, also in what a step printed. The
@@ -816,7 +817,7 @@ panel, and reads only. `/inspect`, `View > Inspector`, and `⌥⌘I` open it, an
 - **`Permissions`** lists the commands themselves, each with who let it run: `You`, `Reviewer`, `Rule`, `Read only`, `Project edit`, or `Mode`. One that didn't run says why, such as `Held back`.
 - **`Cost and time`** is a table. A click on `Time` or `Cost` puts the highest first, and a second click brings back the order in which they ran.
 - **An agent** is a row that a double click, `Return`, or `Go into this agent` enters. The breadcrumb then has the inspector and each agent above it. Back, `Esc`, and a click there leave it, and the step chosen before is chosen again.
-- **`Details`** says in words what the step was, its figures first.
+- **`Details`** says in words what the step was, its figures first: what it took and cost, how full the context was after it, and how much of that it added.
 - **`Sent to the model`** lists the system prompt, the tools, and each message of the request, with
   what the request before it did not have marked as new.
 - **`Raw request`** is the exact JSON body, shown only when its hash is the recorded one. Otherwise it

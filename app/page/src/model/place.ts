@@ -88,21 +88,38 @@ export class Place extends Store {
     if (session) this.go({ session, ...(agent ? { agent } : {}) });
   }
 
-  /** Look through what the session did, as it is now. An agent that is in view is looked at itself. */
-  inspect(isForCost = false) {
+  /** Look through what the session did, as it is now, or at what its command `call` did. An agent that is in view is looked at itself. */
+  inspect(isForCost = false, call: string | null = null) {
     const it = this.conversation;
     if (!it?.session || it.isBlank) return it?.slash.sayOf(isForCost ? "cost" : "inspect", "Nothing has happened here yet");
     const { session } = it;
     const isIn = !!this.inspector;
     if (!isIn) {
-      const next = new Inspector(it, this.desk.server, this.agent?.title ?? null);
-      const others = this.inspectors.filter((one) => one.of !== it);
-      this.inspectors.filter((one) => one.of === it).concat(others.splice(0, Math.max(0, others.length + 1 - INSPECTED))).forEach((one) => one.close());
-      this.inspectors = [...others, next];
-      void next.read();
+      const next = this.reads(it, call === null ? (this.agent?.title ?? null) : null);
       this.go({ session, ...(this.agent ? { agent: this.agent.inside!.id } : {}), inspect: next.level });
     }
     if (isForCost) this.inspector?.lookAtCost();
+    if (call !== null) this.inspector?.leadTo(call);
+  }
+  /** Look through what the session `id` did, whatever is in view. Back leads to what was. */
+  inspectSession(id: string) {
+    const it = this.desk.conversation(id);
+    // Only its own page can say that nothing happened there.
+    if (!it || it.isBlank) {
+      this.open(id);
+      if (it) this.inspect();
+      return;
+    }
+    if (this.inspector?.of !== it) this.reads(it, null);
+    this.go({ session: id, inspect: "" });
+  }
+  private reads(it: Conversation, agent: string | null): Inspector {
+    const next = new Inspector(it, this.desk.server, agent);
+    const others = this.inspectors.filter((one) => one.of !== it);
+    this.inspectors.filter((one) => one.of === it).concat(others.splice(0, Math.max(0, others.length + 1 - INSPECTED))).forEach((one) => one.close());
+    this.inspectors = [...others, next];
+    void next.read();
+    return next;
   }
   /** Show the steps of an agent, or with nothing those of the session. */
   inspectAgent(key: string) {

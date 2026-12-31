@@ -10,7 +10,7 @@ use servo_agent_sdk::{
 use super::beside::{blocked_details, called_details, calls, hooks, refused_by};
 use super::book::{AGENT, Book, Log, leads, ran as made_by};
 use super::compaction::{self, Unsent};
-use super::figures::{Figures, Span, Spent, covered, many, money, share, time, tokens};
+use super::figures::{Figures, Span, Spent, count, covered, many, money, share, time, tokens};
 use super::message;
 use super::permissions::{asked_because, decided, ran_because, reviewed, who};
 use super::words::{Outcome, asked_reviewer, ended, failure, first, said, told};
@@ -633,6 +633,14 @@ impl Book {
                         lines.push(PagePart::field("Thinking", many(thought, "token")));
                     }
                     lines.push(PagePart::field("Cost", money_or_unknown(&whole.model)));
+                    if self.is_for_app {
+                        room_fields(
+                            &mut lines,
+                            log,
+                            at,
+                            usage.input_tokens + usage.output_tokens,
+                        );
+                    }
                     let of = log
                         .steps
                         .iter()
@@ -1132,6 +1140,30 @@ fn result(parts: &mut Vec<PagePart>, said: String, ran: &ExecOutcome, tone: Role
     }
     if let Some(path) = &ran.output_path {
         parts.push(PagePart::field("All of it", path.as_str()));
+    }
+}
+
+/// How full the context was after the reply that made the step `at`, which used `after`
+/// tokens, and how much of that came since the reply before it. A compaction between them
+/// leaves nothing to compare.
+fn room_fields(lines: &mut Vec<PagePart>, log: &Log, at: usize, after: u64) {
+    let own = log.steps[at].request;
+    let before = log.steps[..at]
+        .iter()
+        .rev()
+        .take_while(|step| step.kind != StepKind::Compaction)
+        .filter(|step| step.request != own)
+        .find_map(|step| {
+            step.events.iter().find_map(|event| match &event.payload {
+                EventPayload::ModelResponse { usage, .. } => {
+                    Some(usage.input_tokens + usage.output_tokens)
+                }
+                _ => None,
+            })
+        });
+    lines.push(PagePart::field("Context after", count(after)));
+    if let Some(added) = before.and_then(|before| after.checked_sub(before)) {
+        lines.push(PagePart::field("Added", count(added)));
     }
 }
 
