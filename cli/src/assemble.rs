@@ -370,7 +370,7 @@ impl From<OpenError> for servo_agent_sdk::Error {
             // The one absence is spelled so a frontend can tell it from a resume
             // that failed for a reason of its own, such as a lock or a config.
             OpenError::Absent(_) => Self::Invalid(NO_SESSION.to_owned()),
-            OpenError::Other(fail) => Self::Other(fail.message().to_owned()),
+            OpenError::Other(fail) => fail.into_error(),
         }
     }
 }
@@ -1424,7 +1424,7 @@ async fn ready(provider: &dyn Provider, installed: &Mutex<Installed>) -> Result<
     let _waits = Waits::say(statuses);
     let prepared = provider.prepare().await;
     // As a run whose first turn fails by it exits.
-    prepared.map_err(|error| Fail::read(error.message(), "servo doctor checks the key").exiting(1))
+    prepared.map_err(|error| Fail::of(&error, "servo doctor checks the key").exiting(1))
 }
 
 /// Re-reads config and plugin registrations for one live session.
@@ -1468,7 +1468,7 @@ impl CliRefresher {
             self.policy,
             &self.overrides,
         )
-        .map_err(|fail| Error::Other(fail.message()))
+        .map_err(Fail::into_error)
         .map(|mut prepared| {
             // A session another one started stays in the run's sandbox.
             if !self.permissions.own {
@@ -1490,7 +1490,7 @@ impl CliRefresher {
             &self.overrides,
             &mut prepared.config.permissions,
         )
-        .map_err(|fail| Error::Other(fail.message()))?;
+        .map_err(Fail::into_error)?;
         Ok(prepared)
     }
 
@@ -1520,7 +1520,7 @@ impl CliRefresher {
             app::prepare_from(&loaded, &self.overrides, Some(model), None, Some(plugins))
         };
         prepare()
-            .map_err(|fail: Fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
             .and_then(|prepared| self.narrowed(prepared))
     }
 
@@ -1564,8 +1564,8 @@ impl SessionRefresher for CliRefresher {
         plugin: &str,
     ) -> PluginResult<serde_json::Map<String, serde_json::Value>> {
         let workspace = Some(Path::new(&self.workspace));
-        let loaded = app::read_at(workspace, self.policy, &self.overrides)
-            .map_err(|fail| Error::Other(fail.message()))?;
+        let loaded =
+            app::read_at(workspace, self.policy, &self.overrides).map_err(Fail::into_error)?;
         // As the plugin gets them when it registers, without what is the host's.
         let plugins = loaded.prompt_setup().plugins;
         let config =
@@ -1585,7 +1585,7 @@ impl SessionRefresher for CliRefresher {
                     .map_err(app::fail_from)
             })
             .map(|edit| edit.path)
-            .map_err(|fail| Error::Other(fail.message()))
+            .map_err(Fail::into_error)
     }
 
     fn refresh(
@@ -1596,7 +1596,7 @@ impl SessionRefresher for CliRefresher {
         let model = format!("{}/{}", settings.provider, settings.model);
         let prepared = self.prepare_again(&model, registering)?;
         if self.enforced {
-            still_holds_read_only(&prepared).map_err(|fail| Error::Other(fail.message()))?;
+            still_holds_read_only(&prepared).map_err(Fail::into_error)?;
         }
         let handle: Arc<dyn SessionOps> = CurrentSession::handle(
             self.hosting.clone(),

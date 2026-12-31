@@ -23,6 +23,7 @@ use crate::aside::AsideSeed;
 use crate::attention::Watch;
 use crate::changes::ChangeSources;
 use crate::events::DiscardEvents;
+use crate::session::CancelSource;
 use crate::session::Ids;
 use crate::spending::Budget;
 use crate::steer::{Accepted, Steering};
@@ -288,7 +289,7 @@ fn a_model_switch_asked_for_during_a_turn_waits_for_the_next_one() {
             reply,
         },
         &CancellationToken::new(),
-        &std::sync::atomic::AtomicU8::new(0),
+        &CancelSource::default(),
         desk(&Ids::new(), &queue, &Arc::default()),
     );
     assert!(
@@ -314,7 +315,7 @@ fn a_reasoning_change_asked_for_during_a_turn_waits_for_the_next_one() {
             reply,
         },
         &CancellationToken::new(),
-        &std::sync::atomic::AtomicU8::new(0),
+        &CancelSource::default(),
         desk(&Ids::new(), &queue, &Arc::default()),
     );
     assert!(
@@ -413,7 +414,7 @@ fn a_shell_command_asked_for_during_a_turn_is_refused_at_once() {
             reply,
         },
         &CancellationToken::new(),
-        &std::sync::atomic::AtomicU8::new(0),
+        &CancelSource::default(),
         desk(&Ids::new(), &queue, &Arc::default()),
     );
     assert!(held.is_none(), "a command is refused rather than deferred");
@@ -433,7 +434,7 @@ fn an_interrupt_during_a_command_cancels_it() {
     let held = serve_while_running(
         Call::Interrupt { reply },
         &cancel,
-        &std::sync::atomic::AtomicU8::new(0),
+        &CancelSource::default(),
         desk(&Ids::new(), &Queue::default(), &Arc::default()),
     );
     assert!(held.is_none());
@@ -1263,7 +1264,7 @@ fn steered_input_the_running_turn_takes_does_not_stay_counted() {
             reply,
         },
         &CancellationToken::new(),
-        &std::sync::atomic::AtomicU8::new(0),
+        &CancelSource::default(),
         desk(&Ids::new(), &queue, &idle),
     );
     assert!(held.is_none(), "a steer is answered at once");
@@ -1295,7 +1296,7 @@ fn steered_input_the_turn_cannot_take_is_queued_and_stays_counted() {
             reply,
         },
         &CancellationToken::new(),
-        &std::sync::atomic::AtomicU8::new(0),
+        &CancelSource::default(),
         desk(&Ids::new(), &queue, &idle),
     );
     assert!(held.is_none());
@@ -3350,7 +3351,7 @@ async fn reload_is_refused_while_the_driver_is_busy_or_mid_turn() {
     let held = serve_while_running(
         Call::Reload { reply },
         &CancellationToken::new(),
-        &std::sync::atomic::AtomicU8::new(0),
+        &CancelSource::default(),
         desk(&Ids::new(), &queue, &Arc::default()),
     );
     assert!(held.is_none(), "a reload is refused rather than queued");
@@ -3378,7 +3379,7 @@ fn a_message_the_model_no_longer_takes_is_refused_rather_than_acknowledged() {
             reply,
         },
         &CancellationToken::new(),
-        &std::sync::atomic::AtomicU8::new(0),
+        &CancelSource::default(),
         desk(&Ids::new(), &queue, &idle),
     );
     assert!(held.is_none(), "it is answered at once");
@@ -3406,7 +3407,7 @@ fn steered_input_the_model_no_longer_takes_is_refused_rather_than_queued() {
             reply,
         },
         &CancellationToken::new(),
-        &std::sync::atomic::AtomicU8::new(0),
+        &CancelSource::default(),
         desk(&Ids::new(), &queue, &idle),
     );
 

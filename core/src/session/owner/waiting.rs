@@ -8,6 +8,7 @@ use servo_agent_sdk::{ApprovalId, GrantId, OnAsk, OwnerNeed, PermissionId, Quest
 use tokio::sync::oneshot::error::RecvError;
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use super::{Answer, OwnerRequests};
 use crate::config::OnAskDetached;
@@ -138,6 +139,38 @@ impl OwnerRequests {
         }
         self.refuse(request);
         answer.await
+    }
+
+    /// [`wait`](Self::wait) until `cancel`, and take the request off the desk. `None` when
+    /// it was cancelled first.
+    ///
+    /// Whoever answered before the request left the desk was told that it counts, so it
+    /// does, whatever came at the same moment. The asker still reads the token before it
+    /// goes on: what the owner allowed for longer than this one time is kept, and nothing
+    /// starts for it.
+    pub(crate) async fn wait_unless_cancelled<T>(
+        &self,
+        request: Waiting<'_>,
+        mut answer: oneshot::Receiver<Answer<T>>,
+        cancel: &CancellationToken,
+    ) -> Option<Result<Answer<T>, RecvError>> {
+        let given = tokio::select! {
+            biased;
+            given = self.wait(request, &mut answer) => Some(given),
+            () = cancel.cancelled() => None,
+        };
+        self.forget(request);
+        given.or_else(|| answer.try_recv().ok().map(Ok))
+    }
+
+    /// Take `request` off the desk, so that nobody can answer it from here on.
+    pub(crate) fn forget(&self, request: Waiting<'_>) {
+        match request {
+            Waiting::Approval(id) => drop(self.approvals().remove(id)),
+            Waiting::Permission(id) => drop(self.permissions().remove(id)),
+            Waiting::Grant(id) => drop(self.grants().remove(id)),
+            Waiting::Question(id) => drop(self.questions().remove(id)),
+        }
     }
 
     /// Wait until nobody has been there for as long as `request` may wait for somebody.

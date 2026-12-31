@@ -1,5 +1,6 @@
 use servo_agent_sdk::{
-    CallId, CommittedPayload, FinishReason, MsgId, QueueId, ReqId, ToolCall, TurnId, Usage,
+    BlobRef, CallId, CommittedPayload, ContentPart, FinishReason, MsgId, QueueId, ReqId, ToolCall,
+    TurnId, Usage,
 };
 
 use super::*;
@@ -170,7 +171,7 @@ fn only_a_request_names_a_prompt_by_its_hash() {
 
 #[test]
 fn a_rename_cites_nothing() {
-    assert!(cited_blobs(&log("r")[0].payload).is_empty());
+    assert!(log("r")[0].payload.cited_blobs().is_empty());
 }
 
 #[test]
@@ -282,7 +283,7 @@ fn every_blob_a_record_cites_is_named() {
     }))
     .expect("a request");
     assert_eq!(
-        cited_blobs(&request),
+        request.cited_blobs(),
         vec![&blob("messages"), &blob("tools")]
     );
     let bare: EventPayload = serde_json::from_value(serde_json::json!({
@@ -292,15 +293,15 @@ fn every_blob_a_record_cites_is_named() {
         "body_sha256": "def", "body_len": 1
     }))
     .expect("a request");
-    assert!(cited_blobs(&bare).is_empty());
+    assert!(bare.cited_blobs().is_empty());
     let resumed: EventPayload = serde_json::from_value(serde_json::json!({
         "type": "session.resumed", "recovered_events": 1, "dropped_bytes": 0,
         "servo_version": "0", "system_prompt_sha256": "abc",
         "system_prompt_blob": "sha256:prompt"
     }))
     .expect("a resume");
-    assert_eq!(cited_blobs(&resumed), vec![&blob("prompt")]);
-    assert!(cited_blobs(&log("u")[0].payload).is_empty());
+    assert_eq!(resumed.cited_blobs(), vec![&blob("prompt")]);
+    assert!(log("u")[0].payload.cited_blobs().is_empty());
 }
 
 fn blob(name: &str) -> BlobRef {
@@ -338,7 +339,7 @@ fn a_user_message_cites_every_file_attached_to_it_in_order() {
             text: "look".to_owned(),
         },
     ]);
-    assert_eq!(cited_blobs(&message), vec![&blob("img"), &blob("pdf")]);
+    assert_eq!(message.cited_blobs(), vec![&blob("img"), &blob("pdf")]);
 }
 
 #[test]
@@ -353,7 +354,7 @@ fn an_audio_attachment_is_cited_like_the_other_files() {
             text: "listen".to_owned(),
         },
     ]);
-    assert_eq!(cited_blobs(&message), vec![&blob("aud")]);
+    assert_eq!(message.cited_blobs(), vec![&blob("aud")]);
 }
 
 #[test]
@@ -369,7 +370,7 @@ fn a_message_from_elsewhere_cites_every_file_attached_to_it() {
         steered: false,
         queue_id: None,
     };
-    assert_eq!(cited_blobs(&message), vec![&blob("img")]);
+    assert_eq!(message.cited_blobs(), vec![&blob("img")]);
 }
 
 /// The message may be read only after a restart, and its files are nowhere else until
@@ -402,13 +403,13 @@ fn a_queued_message_cites_every_file_attached_to_it() {
             name: "spec.pdf".to_owned(),
         },
     ]);
-    assert_eq!(cited_blobs(&message), vec![&blob("img"), &blob("pdf")]);
-    assert!(cited_blobs(&queued(Vec::new())).is_empty());
+    assert_eq!(message.cited_blobs(), vec![&blob("img"), &blob("pdf")]);
+    assert!(queued(Vec::new()).cited_blobs().is_empty());
     let withdrawn = EventPayload::MessageWithdrawn {
         queue_id: "queue_1".into(),
         why: servo_agent_sdk::Withdrawal::Taken,
     };
-    assert!(cited_blobs(&withdrawn).is_empty());
+    assert!(withdrawn.cited_blobs().is_empty());
 }
 
 #[test]
@@ -416,8 +417,8 @@ fn a_user_message_of_text_alone_cites_nothing() {
     let message = user(vec![ContentPart::Text {
         text: "hi".to_owned(),
     }]);
-    assert!(cited_blobs(&message).is_empty());
-    assert!(cited_blobs(&user(Vec::new())).is_empty());
+    assert!(message.cited_blobs().is_empty());
+    assert!(user(Vec::new()).cited_blobs().is_empty());
 }
 /// A log written call by call, for the cases a shorthand cannot name: each
 /// payload is numbered in the order it is given, the way a session commits.
@@ -773,7 +774,7 @@ fn every_blob_that_an_event_cites_is_named() {
         cited(&event, &mut found);
         let payload: CommittedPayload = serde_json::from_value(event.clone()).expect("a payload");
         assert_eq!(
-            cited_blobs(&EventPayload::from(payload)).len(),
+            EventPayload::from(payload).cited_blobs().len(),
             found,
             "{event}"
         );

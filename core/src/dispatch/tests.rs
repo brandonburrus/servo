@@ -242,7 +242,7 @@ async fn a_dispatcher_without_a_bin_dir_still_serves_the_socket() {
         !dispatcher.shell_env().iter().any(|(key, _)| key == "PATH"),
         "nothing is prepended when there is nowhere to put shims"
     );
-    let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
+    let frames = call(&dispatcher, "echo", &["hi"], &no_call(&dispatcher)).await;
     assert_eq!(exit_of(&frames), 0);
     assert_eq!(
         outputs(&frames),
@@ -252,6 +252,13 @@ async fn a_dispatcher_without_a_bin_dir_still_serves_the_socket() {
         ]
     );
     assert!(dir.path().exists());
+}
+
+/// The token of a process that belongs to no call.
+pub(crate) fn no_call(dispatcher: &Dispatcher) -> String {
+    let env = dispatcher.shell_env();
+    let token = env.into_iter().find(|(name, _)| name == TOKEN_ENV);
+    token.expect("the shell is wired").1
 }
 
 /// A shim, as the CLI's client speaks to the socket. Returns the frames the
@@ -400,7 +407,7 @@ async fn a_command_runs_with_its_own_session_in_scope() {
         Some(Arc::new(Scoped(hosted.clone()))),
     )
     .expect("a dispatcher starts");
-    let frames = call(&dispatcher, "probe", &[], dispatcher.token()).await;
+    let frames = call(&dispatcher, "probe", &[], &no_call(&dispatcher)).await;
     assert_eq!(exit_of(&frames), 0, "{frames:?}");
     assert_eq!(
         outputs(&frames),
@@ -448,7 +455,7 @@ async fn an_invocation_is_recorded_redacted_while_the_command_runs_its_real_argu
         &dispatcher,
         "echo",
         &["prefix-pattern-secret-suffix"],
-        dispatcher.token(),
+        &no_call(&dispatcher),
     )
     .await;
     assert_eq!(exit_of(&frames), 0);
@@ -492,7 +499,7 @@ async fn a_close_stops_the_commands_that_are_still_running_and_records_them() {
         )
         .expect("a dispatcher starts"),
     );
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move { call(&dispatcher, "blocks", &[], &token).await })
@@ -560,7 +567,7 @@ async fn a_command_that_blocks_its_thread_leaves_the_session_runtime_running() {
         )
         .expect("a dispatcher starts"),
     );
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     // Started from before the call so the measurement spans the moment the
     // command begins blocking, whichever turn it reaches that on.
     let began = Instant::now();
@@ -601,7 +608,7 @@ async fn a_shutdown_that_cannot_stop_a_command_says_so_and_takes_no_more() {
         )
         .expect("a dispatcher starts"),
     );
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move { call(&dispatcher, "sleeps", &[], &token).await })
@@ -687,7 +694,7 @@ async fn an_invocation_admitted_before_it_is_spawned_still_holds_the_close() {
 #[tokio::test]
 async fn an_invocation_gets_the_exit_code_and_both_streams() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "echo", &["hi"], &token).await;
     assert_eq!(
         outputs(&frames),
@@ -713,7 +720,7 @@ async fn an_unrecorded_call_is_refused_before_the_command_runs() {
         None,
     )
     .expect("a dispatcher starts");
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "echo", &["hi"], &token).await;
 
     assert_eq!(frames.len(), 1, "a refusal, and no output: {frames:?}");
@@ -726,7 +733,7 @@ async fn an_unrecorded_call_is_refused_before_the_command_runs() {
 #[tokio::test]
 async fn stdin_reaches_the_command() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call_with(&dispatcher, "echo", &["a"], &token, Some(b"piped")).await;
     assert_eq!(outputs(&frames)[0].1, "a piped");
 }
@@ -735,7 +742,7 @@ async fn stdin_reaches_the_command() {
 #[tokio::test]
 async fn help_comes_from_the_spec_and_exits_zero() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "echo", &["--help"], &token).await;
     assert_eq!(
         outputs(&frames),
@@ -768,7 +775,7 @@ impl Command for Verbs {
 #[tokio::test]
 async fn help_of_a_subcommand_comes_from_the_spec_and_runs_nothing() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Verbs)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     for flag in ["--help", "-h"] {
         let frames = call(&dispatcher, "verbs", &["start", flag], &token).await;
         assert_eq!(exit_of(&frames), 0, "{flag}: {frames:?}");
@@ -816,7 +823,7 @@ async fn an_unauthorized_request_is_refused_before_its_parameters_are_decoded() 
 #[tokio::test]
 async fn an_unknown_command_is_refused_with_127() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "nope", &[], &token).await;
     assert_eq!(frames[0]["error"]["code"], -32002);
 }
@@ -824,7 +831,7 @@ async fn an_unknown_command_is_refused_with_127() {
 #[tokio::test]
 async fn a_plugin_error_is_refused_with_its_message() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Boom)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "boom", &[], &token).await;
     assert_eq!(frames[0]["error"]["code"], -32003);
     assert_eq!(frames[0]["error"]["message"], "it broke");
@@ -835,7 +842,7 @@ async fn a_plugin_error_is_refused_with_its_message() {
 #[tokio::test]
 async fn a_panicking_command_does_not_take_the_socket_with_it() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Panics), Arc::new(Echo)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "panics", &[], &token).await;
     assert_eq!(frames[0]["error"]["code"], -32003);
     assert_eq!(frames[0]["error"]["message"], "the command panicked");
@@ -853,7 +860,7 @@ async fn a_command_whose_shim_disconnects_is_stopped() {
         Arc::clone(&started),
         Arc::clone(&stopped),
     ))]);
-    let mut params = InvokeParams::new(dispatcher.token(), "hangs");
+    let mut params = InvokeParams::new(no_call(&dispatcher), "hangs");
     params.cwd = "/tmp".to_owned();
     let request = Request {
         jsonrpc: VERSION.to_owned(),
@@ -922,7 +929,7 @@ async fn a_command_whose_call_is_interrupted_is_stopped_while_its_shim_stays_con
     ))]);
     let cancel = CancellationToken::new();
     let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
-    let token = dispatcher.token().to_owned();
+    let token = call_token(&_scope);
     // `call` keeps its end of the connection open until the answer is read,
     // so the shim never hangs up here.
     let calling = {
@@ -991,7 +998,7 @@ async fn an_invocation_outside_any_call_runs_to_its_end_whatever_is_cancelled() 
         &CallId::from("call_1"),
         &cancel,
     ));
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move { call(&dispatcher, "gated", &[], &token).await })
@@ -1021,7 +1028,7 @@ async fn a_call_interrupted_after_its_command_finished_keeps_the_commands_exit_c
     let (fanout, dispatcher) = recorded(vec![Arc::new(Echo)]);
     let cancel = CancellationToken::new();
     let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
-    let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
+    let frames = call(&dispatcher, "echo", &["hi"], &call_token(&_scope)).await;
     assert_eq!(exit_of(&frames), 0);
 
     cancel.cancel();
@@ -1051,7 +1058,7 @@ async fn a_command_that_outlives_its_call_survives_a_later_calls_interrupt() {
         &CallId::from("call_1"),
         &CancellationToken::new(),
     );
-    let token = dispatcher.token().to_owned();
+    let token = call_token(&first);
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move { call(&dispatcher, "gated", &[], &token).await })
@@ -1089,7 +1096,7 @@ async fn a_command_that_outlives_its_call_is_stopped_by_that_calls_interrupt() {
     ))]);
     let own = CancellationToken::new();
     let first = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &own);
-    let token = dispatcher.token().to_owned();
+    let token = call_token(&first);
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move { call(&dispatcher, "hangs", &[], &token).await })
@@ -1151,7 +1158,7 @@ async fn a_cancelled_call_signals_the_command_before_aborting_it() {
     })]);
     let cancel = CancellationToken::new();
     let _scope = CallScope::for_owner(&dispatcher, &CallId::from("call_1"), &cancel);
-    let token = dispatcher.token().to_owned();
+    let token = call_token(&_scope);
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move { call(&dispatcher, "cooperates", &[], &token).await })
@@ -1202,7 +1209,7 @@ async fn closing_signals_running_commands_before_aborting_them() {
         )
         .expect("a dispatcher starts"),
     );
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move { call(&dispatcher, "cooperates", &[], &token).await })
@@ -1247,7 +1254,7 @@ async fn a_command_invoked_by_an_already_interrupted_call_is_stopped_at_once() {
 
     let frames = tokio::time::timeout(
         Duration::from_secs(5),
-        call(&dispatcher, "hangs", &[], dispatcher.token()),
+        call(&dispatcher, "hangs", &[], &call_token(&_scope)),
     )
     .await
     .expect("a command whose call is already interrupted does not run on");
@@ -1375,7 +1382,7 @@ async fn an_idle_connection_gives_way_to_one_over_the_cap() {
     // Let the listener accept every connection before asking for one more.
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    let line = request_line(invoke_params("echo", dispatcher.token()));
+    let line = request_line(invoke_params("echo", &no_call(&dispatcher)));
     let text = tokio::time::timeout(Duration::from_secs(2), raw(&dispatcher, line.trim()))
         .await
         .expect("the connection over the cap is answered");
@@ -1883,7 +1890,7 @@ async fn a_command_waits_for_room_when_its_output_is_not_read() {
 async fn help_does_not_run_the_command() {
     RUNS.store(0, Ordering::SeqCst);
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Counts)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let _ = call(&dispatcher, "counts", &["--help"], &token).await;
     assert_eq!(RUNS.load(Ordering::SeqCst), 0);
     let _ = call(&dispatcher, "counts", &[], &token).await;
@@ -1911,12 +1918,8 @@ async fn a_call_in_flight_is_what_a_shutdown_can_name() {
     );
     drop(scope);
     assert!(
-        dispatcher
-            .active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_none(),
-        "dropping the scope is what says no call is running"
+        dispatcher.running_call(&CallId::from("call_1")).is_none(),
+        "dropping the scope is what says the call is over"
     );
 }
 
@@ -1933,7 +1936,7 @@ async fn a_dispatcher_says_where_it_listens_and_what_it_hosts() {
         Some("sock"),
         "the shims connect to a socket named per session"
     );
-    assert_eq!(dispatcher.token().len(), 64, "a 256-bit token, as hex");
+    assert_eq!(no_call(&dispatcher).len(), 64, "a 256-bit token, as hex");
     assert_eq!(dispatcher.commands(), ["echo".to_owned()]);
     let bin = dispatcher.bin().expect("a session with shims");
     assert_eq!(
@@ -1990,7 +1993,7 @@ async fn a_line_that_is_not_a_request_is_answered_with_nothing() {
 #[tokio::test]
 async fn a_request_that_is_not_this_protocol_is_refused_with_the_reason() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
-    let params = invoke_params("echo", dispatcher.token());
+    let params = invoke_params("echo", &no_call(&dispatcher));
     let body = request_line(params.clone());
 
     let older = body.replace(r#""jsonrpc":"2.0""#, r#""jsonrpc":"1.0""#);
@@ -2022,7 +2025,7 @@ async fn a_request_that_is_not_this_protocol_is_refused_with_the_reason() {
 #[tokio::test]
 async fn asking_for_help_prints_the_spec_without_running_the_command() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "echo", &["--help"], &token).await;
     assert_eq!(exit_of(&frames), 0);
     assert_eq!(
@@ -2045,7 +2048,7 @@ fn stdout_of(frames: &[serde_json::Value]) -> String {
 #[tokio::test]
 async fn a_command_that_overrides_help_answers_a_lone_help_flag_itself() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Writes))]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     for flag in ["--help", "-h"] {
         let frames = call(&dispatcher, "live", &[flag], &token).await;
         assert_eq!(exit_of(&frames), 0, "{flag}: {frames:?}");
@@ -2062,7 +2065,7 @@ async fn a_command_that_overrides_help_answers_a_lone_help_flag_itself() {
 #[tokio::test]
 async fn an_override_that_returns_a_nonzero_code_ends_the_call_with_it() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Exits(3)))]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "live", &["--help"], &token).await;
 
     assert_eq!(exit_of(&frames), 3, "{frames:?}");
@@ -2077,7 +2080,7 @@ async fn an_override_that_returns_a_nonzero_code_ends_the_call_with_it() {
 #[tokio::test]
 async fn an_override_that_fails_refuses_the_call_without_printing_the_spec() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Fails))]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "live", &["-h"], &token).await;
 
     assert_eq!(frames.len(), 1, "a refusal and no output: {frames:?}");
@@ -2091,7 +2094,7 @@ async fn an_override_that_fails_refuses_the_call_without_printing_the_spec() {
 #[tokio::test]
 async fn an_override_that_panics_fails_its_own_call_and_the_socket_survives() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Panics)), Arc::new(Echo)]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
 
     let frames = call(&dispatcher, "live", &["--help"], &token).await;
     assert_eq!(frames[0]["error"]["code"], Refusal::Failed.code());
@@ -2106,7 +2109,7 @@ async fn an_override_that_panics_fails_its_own_call_and_the_socket_survives() {
 #[tokio::test]
 async fn an_override_that_declines_leaves_the_help_to_the_spec() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Declines))]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let frames = call(&dispatcher, "live", &["--help"], &token).await;
 
     assert_eq!(exit_of(&frames), 0);
@@ -2121,7 +2124,7 @@ async fn an_override_that_declines_leaves_the_help_to_the_spec() {
 #[tokio::test]
 async fn help_beside_other_arguments_is_an_ordinary_call() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Writes))]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
 
     for argv in [
         vec!["search", "--help"],
@@ -2143,7 +2146,7 @@ async fn help_beside_other_arguments_is_an_ordinary_call() {
 #[tokio::test]
 async fn a_call_that_is_not_asking_for_help_never_asks_the_override() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Live(Helps::Writes))]);
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
 
     let frames = call(&dispatcher, "live", &[], &token).await;
     assert_eq!(stdout_of(&frames), "invoked:");
@@ -2167,7 +2170,7 @@ async fn an_override_runs_with_its_own_session_in_scope() {
     )
     .expect("a dispatcher starts");
 
-    let frames = call(&dispatcher, "live", &["--help"], dispatcher.token()).await;
+    let frames = call(&dispatcher, "live", &["--help"], &no_call(&dispatcher)).await;
 
     assert_eq!(exit_of(&frames), 0, "{frames:?}");
     assert_eq!(stdout_of(&frames), hosted.to_string(), "{frames:?}");
@@ -2191,8 +2194,8 @@ async fn a_help_call_is_recorded_with_the_exit_code_it_ended_with() {
         None,
     )
     .expect("a dispatcher starts");
-    call(&dispatcher, "live", &["--help"], dispatcher.token()).await;
-    call(&dispatcher, "echo", &["--help"], dispatcher.token()).await;
+    call(&dispatcher, "live", &["--help"], &no_call(&dispatcher)).await;
+    call(&dispatcher, "echo", &["--help"], &no_call(&dispatcher)).await;
 
     let codes: Vec<i32> = fanout
         .committed()
@@ -2211,14 +2214,14 @@ async fn a_help_call_is_recorded_with_the_exit_code_it_ended_with() {
 async fn stdin_that_is_not_base64_or_too_large_is_refused() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
 
-    let mut garbled = invoke_params("echo", dispatcher.token());
+    let mut garbled = invoke_params("echo", &no_call(&dispatcher));
     garbled.stdin_b64 = Some("not base64!".to_owned());
     assert!(
         refusal(&raw(&dispatcher, &request_line(garbled)).await).contains("was not base64"),
         "a shim that sent something else as base64 is told so"
     );
 
-    let mut oversized = invoke_params("echo", dispatcher.token());
+    let mut oversized = invoke_params("echo", &no_call(&dispatcher));
     oversized.stdin_b64 = Some(BASE64.encode(vec![b'a'; STDIN_LIMIT + 1]));
     let said = refusal(&raw(&dispatcher, &request_line(oversized)).await);
     assert!(
@@ -2227,7 +2230,7 @@ async fn stdin_that_is_not_base64_or_too_large_is_refused() {
     );
 
     // The same bytes one short of the limit are taken and passed through.
-    let mut largest = invoke_params("echo", dispatcher.token());
+    let mut largest = invoke_params("echo", &no_call(&dispatcher));
     largest.stdin_b64 = Some(BASE64.encode(vec![b'a'; STDIN_LIMIT]));
     let frames: Vec<serde_json::Value> = raw(&dispatcher, &request_line(largest))
         .await
@@ -2261,7 +2264,7 @@ async fn a_connection_open_when_the_session_closes_is_aborted() {
     let (mut read, mut write) = stream.into_split();
     // The connection is accepted and waiting on its request before the close,
     // which is the only window a shim can be in when the session stops.
-    let line = request_line(invoke_params("echo", dispatcher.token()));
+    let line = request_line(invoke_params("echo", &no_call(&dispatcher)));
     write.write_all(line.as_bytes()).await.expect("write");
     tokio::time::sleep(Duration::from_millis(50)).await;
     tokio::time::timeout(Duration::from_secs(5), dispatcher.shutdown())
@@ -2289,7 +2292,7 @@ async fn a_connection_open_when_the_session_closes_is_aborted() {
 #[tokio::test]
 async fn a_command_that_is_not_told_where_to_run_starts_in_the_session_directory() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Here)]);
-    let mut params = invoke_params("here", dispatcher.token());
+    let mut params = invoke_params("here", &no_call(&dispatcher));
     params.cwd = String::new();
     let frames: Vec<serde_json::Value> = raw(&dispatcher, &request_line(params))
         .await
@@ -2310,7 +2313,7 @@ async fn a_command_that_is_not_told_where_to_run_starts_in_the_session_directory
     );
 
     // And a caller that did say gets the directory it asked for.
-    let frames = call(&dispatcher, "here", &[], dispatcher.token()).await;
+    let frames = call(&dispatcher, "here", &[], &no_call(&dispatcher)).await;
     assert_eq!(outputs(&frames)[0].1, "/tmp");
 }
 
@@ -2327,7 +2330,7 @@ async fn a_working_directory_that_is_not_an_existing_directory_is_refused() {
         "/path/that/does/not/exist".to_owned(),
         file.display().to_string(),
     ] {
-        let mut params = invoke_params("here", dispatcher.token());
+        let mut params = invoke_params("here", &no_call(&dispatcher));
         params.cwd = cwd.clone();
         let answer = raw(&dispatcher, &request_line(params)).await;
         let frame: serde_json::Value = serde_json::from_str(answer.trim()).expect("a frame");
@@ -2448,7 +2451,7 @@ async fn the_dispatcher_filters_caller_environment_to_the_allowlist() {
     let frames = call_env(
         &dispatcher,
         "env-echo",
-        dispatcher.token(),
+        &no_call(&dispatcher),
         &[
             ("ALLOWED", "yes"),
             ("SECRET", "no"),
@@ -2459,7 +2462,7 @@ async fn the_dispatcher_filters_caller_environment_to_the_allowlist() {
     assert_eq!(exit_of(&frames), 0, "{frames:?}");
     assert_eq!(
         outputs(&frames)[0].1,
-        format!("allowed=yes secret= token={}", dispatcher.token()),
+        format!("allowed=yes secret= token={}", no_call(&dispatcher)),
         "{frames:?}"
     );
 }
@@ -2495,7 +2498,7 @@ async fn the_dispatcher_replaces_session_wiring_the_caller_supplies() {
     let frames = call_env(
         &dispatcher,
         "session-env",
-        dispatcher.token(),
+        &no_call(&dispatcher),
         &[
             ("SERVO_SOCKET", "/var/run/docker.sock"),
             ("SERVO_TOKEN", "forged"),
@@ -2511,7 +2514,7 @@ async fn the_dispatcher_replaces_session_wiring_the_caller_supplies() {
         format!(
             "{}|{}|01J0000000000000000000000A|1|-|-",
             dispatcher.socket().display(),
-            dispatcher.token()
+            &no_call(&dispatcher)
         ),
         "{frames:?}"
     );
@@ -2524,6 +2527,13 @@ fn token_of(scope: &CallScope) -> String {
     };
     assert_eq!(name, "SERVO_TOKEN");
     token.clone()
+}
+
+/// The token of `scope`'s commands, with this process, which is what connects here, as the
+/// one that the call started.
+fn call_token(scope: &CallScope) -> String {
+    scope.root().started(Some(std::process::id()));
+    token_of(scope)
 }
 
 /// The clock of a call whose timeout is not what a test is about.
@@ -2540,7 +2550,7 @@ fn any_clock() -> Arc<crate::shell::CallClock> {
 async fn only_a_persons_own_command_invokes_without_the_agent_marker() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(SessionEnvEcho)]);
     let dispatcher = Arc::new(dispatcher);
-    let session = dispatcher.token().to_owned();
+    let session = no_call(&dispatcher);
     // The token the command is handed on, and its marker.
     let seen = async |token: &str, env: &[(&str, &str)]| {
         let frames = call_env(&dispatcher, "session-env", token, env).await;
@@ -2563,7 +2573,7 @@ async fn only_a_persons_own_command_invokes_without_the_agent_marker() {
     assert_eq!(
         seen(&session, &[]).await,
         marked(&session),
-        "the session's own token names no one"
+        "a token of no call names no one"
     );
     let forged = call(&dispatcher, "session-env", &[], &format!("{own}.forged")).await;
     assert!(
@@ -2609,7 +2619,7 @@ async fn a_dispatcher_without_a_session_drops_the_callers_session_id() {
     let frames = call_env(
         &dispatcher,
         "session-env",
-        dispatcher.token(),
+        &no_call(&dispatcher),
         &[("SERVO_SESSION_ID", "another")],
     )
     .await;
@@ -2618,7 +2628,7 @@ async fn a_dispatcher_without_a_session_drops_the_callers_session_id() {
         format!(
             "{}|{}|-|1|-|-",
             dispatcher.socket().display(),
-            dispatcher.token()
+            &no_call(&dispatcher)
         ),
         "{frames:?}"
     );
@@ -2662,7 +2672,7 @@ async fn a_prepared_dispatcher_serves_only_after_activation_and_drop_cleans_up()
             .is_some(),
         "activation starts the listener"
     );
-    let frames = call(&prepared, "echo", &["ready"], prepared.token()).await;
+    let frames = call(&prepared, "echo", &["ready"], &no_call(&prepared)).await;
     assert_eq!(exit_of(&frames), 0);
     let socket = prepared.socket().to_path_buf();
     drop(prepared);
@@ -2702,7 +2712,7 @@ async fn a_command_table_replacement_aborts_or_applies_with_its_shims() {
         bin.join("echo").symlink_metadata().is_err(),
         "a shim for a command the replacement drops is removed"
     );
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let refused = call(&dispatcher, "echo", &[], &token).await;
     assert_eq!(
         refused[0]["error"]["message"],
@@ -2738,7 +2748,7 @@ async fn a_replacement_is_refused_while_a_command_is_running() {
         )
         .expect("a dispatcher starts"),
     );
-    let token = dispatcher.token().to_owned();
+    let token = no_call(&dispatcher);
     let calling = {
         let dispatcher = Arc::clone(&dispatcher);
         tokio::spawn(async move { call(&dispatcher, "blocks", &[], &token).await })
@@ -3270,7 +3280,7 @@ async fn ask_user_without_a_live_model_call_refuses_and_records_nothing() {
         None,
     )
     .expect("a dispatcher starts");
-    let frames = call(&dispatcher, "ask-user", &["anyone?"], dispatcher.token()).await;
+    let frames = call(&dispatcher, "ask-user", &["anyone?"], &no_call(&dispatcher)).await;
     assert_eq!(exit_of(&frames), 1);
     assert!(
         !events(&log).iter().any(|payload| matches!(
@@ -3287,7 +3297,7 @@ async fn ask_user_without_a_live_model_call_refuses_and_records_nothing() {
 #[tokio::test]
 async fn an_authenticated_or_identified_line_that_cannot_be_read_is_refused() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
-    let token = dispatcher.token();
+    let token = &no_call(&dispatcher);
     let lines = [
         r#"{"jsonrpc":2,"id":7}"#.to_owned(),
         format!(r#"{{"jsonrpc":"2.0","id":7,"params":{{"token":"{token}"}}}}"#),
@@ -3341,9 +3351,9 @@ async fn replacing_the_commands_serves_the_new_table_and_refuses_the_old_one() {
         .expect("replaced");
 
     assert_eq!(dispatcher.commands(), ["here"]);
-    let frames = call(&dispatcher, "here", &[], dispatcher.token()).await;
+    let frames = call(&dispatcher, "here", &[], &no_call(&dispatcher)).await;
     assert_eq!(exit_of(&frames), 0);
-    let stale = call(&dispatcher, "echo", &[], dispatcher.token()).await;
+    let stale = call(&dispatcher, "echo", &[], &no_call(&dispatcher)).await;
     assert!(
         stale.iter().any(|frame| frame["error"].is_object()),
         "{stale:?}"
@@ -3365,7 +3375,7 @@ async fn what_is_for_runs_is_hosted_only_while_one_is_at_work() {
     assert_eq!(lent[0].name, "here");
     assert_eq!(hosts(), (true, true));
     assert_eq!(dispatcher.commands(), ["echo"]);
-    let frames = call(&dispatcher, "here", &[], dispatcher.token()).await;
+    let frames = call(&dispatcher, "here", &[], &no_call(&dispatcher)).await;
     assert_eq!(exit_of(&frames), 0);
 
     dispatcher
@@ -3433,7 +3443,7 @@ async fn debugging_the_dispatcher_and_its_preparations_never_prints_the_token() 
     assert!(dispatcher_debug.contains("socket"), "{dispatcher_debug}");
     assert!(prepared_debug.contains("here"), "{prepared_debug}");
     for text in [dispatcher_debug, prepared_debug] {
-        assert!(!text.contains(dispatcher.token()), "{text}");
+        assert!(!text.contains(&no_call(&dispatcher)), "{text}");
     }
     dispatcher.abort_commands(prepared);
 }
@@ -3467,17 +3477,10 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
         Vec::new(),
         Vec::new(),
     );
+    let token = call_token(&_scope);
     let asking = {
-        let dispatcher = Arc::clone(&dispatcher);
-        tokio::spawn(async move {
-            call(
-                &dispatcher,
-                "ask-user",
-                &["which branch?"],
-                dispatcher.token(),
-            )
-            .await
-        })
+        let (dispatcher, token) = (Arc::clone(&dispatcher), token.clone());
+        tokio::spawn(async move { call(&dispatcher, "ask-user", &["which branch?"], &token).await })
     };
     while requests.pending_questions() == 0 {
         tokio::task::yield_now().await;
@@ -3510,7 +3513,7 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
         }
     )));
 
-    let refused = call(&dispatcher, "ask-user", &["again?"], dispatcher.token()).await;
+    let refused = call(&dispatcher, "ask-user", &["again?"], &token).await;
     let error = refused
         .iter()
         .find_map(|frame| frame["error"]["message"].as_str())
@@ -3553,7 +3556,8 @@ async fn a_command_that_waits_can_hold_off_the_timeout_of_its_call() {
         Vec::new(),
         Vec::new(),
     );
-    let waited = call(&dispatcher, "waits", &[], dispatcher.token());
+    let token = call_token(&scope);
+    let waited = call(&dispatcher, "waits", &[], &token);
     tokio::select! {
         () = registration.clock().wait_expired() => panic!("the call timed out while it waited"),
         frames = waited => assert_eq!(exit_of(&frames), 0),
@@ -3567,7 +3571,7 @@ async fn a_command_that_waits_can_hold_off_the_timeout_of_its_call() {
     drop(scope);
 
     // With no model call waiting there is no timeout to hold off.
-    let frames = call(&dispatcher, "waits", &[], dispatcher.token()).await;
+    let frames = call(&dispatcher, "waits", &[], &no_call(&dispatcher)).await;
     assert_eq!(exit_of(&frames), 1);
 }
 
@@ -3597,7 +3601,7 @@ async fn a_command_invoked_while_a_reload_is_pending_is_asked_to_try_again() {
         .prepare_commands(&registered(vec![Arc::new(Here)]))
         .expect("prepares");
 
-    let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
+    let frames = call(&dispatcher, "echo", &["hi"], &no_call(&dispatcher)).await;
     assert_eq!(
         frames
             .last()
@@ -3607,7 +3611,7 @@ async fn a_command_invoked_while_a_reload_is_pending_is_asked_to_try_again() {
     );
 
     dispatcher.abort_commands(pending);
-    let frames = call(&dispatcher, "echo", &["hi"], dispatcher.token()).await;
+    let frames = call(&dispatcher, "echo", &["hi"], &no_call(&dispatcher)).await;
     assert_eq!(exit_of(&frames), 0);
 }
 
@@ -3736,7 +3740,7 @@ async fn ask(
 async fn a_rename_request_names_the_session_and_answers_with_the_name_it_holds() {
     let session = Arc::new(Nameable::default());
     let (_home, dispatcher, _) = hosting(Arc::clone(&session) as Arc<dyn SessionOps>);
-    let token = dispatcher.token();
+    let (_running, token) = persons_command(&dispatcher);
 
     let answer = ask(
         &dispatcher,
@@ -3816,10 +3820,10 @@ async fn only_a_running_persons_command_can_name_a_secret() {
         assert_eq!(boundary.redact_text("a plum orchard"), "a plum orchard");
     };
 
-    refused(dispatcher.token()).await;
+    refused(&no_call(&dispatcher)).await;
 
     let (running, token) = persons_command(&dispatcher);
-    refused(dispatcher.token()).await;
+    refused(&no_call(&dispatcher)).await;
     let job = dispatcher.issue(Caller::new(Origin::Owner, None, CancellationToken::new()));
     refused(&job.env[0].1).await;
     drop(running);
@@ -3884,7 +3888,7 @@ async fn a_session_request_needs_the_token_and_its_own_parameters() {
         let answer = ask(
             &dispatcher,
             method,
-            serde_json::json!({ "token": dispatcher.token() }),
+            serde_json::json!({ "token": &no_call(&dispatcher) }),
         )
         .await;
         assert_eq!(
@@ -4013,7 +4017,7 @@ async fn a_call_that_became_a_job_keeps_its_commands_and_is_no_longer_interrupte
         Vec::new(),
         Vec::new(),
     );
-    let token = dispatcher.token().to_owned();
+    let token = call_token(&scope);
     let calling = {
         let (dispatcher, token) = (Arc::clone(&dispatcher), token.clone());
         tokio::spawn(async move { call(&dispatcher, "cooperates", &[], &token).await })

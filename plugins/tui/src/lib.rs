@@ -74,6 +74,7 @@ mod pictures;
 mod plugin;
 mod proof;
 mod queue;
+mod reader;
 mod readout;
 mod seen;
 mod sessions;

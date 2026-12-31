@@ -100,6 +100,31 @@ impl PluginStatusListing {
     }
 }
 
+/// One contribution of a plugin, as a listing shows it: its kind and what it is called.
+///
+/// [`Contributions::listed`](crate::Contributions::listed) yields these.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ContributionListing {
+    Command(String),
+    Hook(HookListing),
+    Prompt(PluginPromptListing),
+    Frontend(String),
+    SlashCommand(String),
+    PromptAdornment(PluginAdornmentListing),
+    Status(PluginStatusListing),
+    Dictation(String),
+    ChangeSource(String),
+    SpendingSource(String),
+    SecretStore(String),
+    Redactor(String),
+    Executor(String),
+    /// A provider or decision api.
+    Provider(String),
+    ContextPolicy(String),
+    ExternalCommand(String),
+}
+
 /// Every kind of contribution one plugin made, in registration order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -157,6 +182,30 @@ impl PluginContributionsListing {
         with_context_policies => context_policies: Vec<String>,
         with_external_commands => external_commands: Vec<String>,
     );
+
+    /// Put `entry` with the others of its kind.
+    pub fn push(&mut self, entry: ContributionListing) {
+        match entry {
+            ContributionListing::Command(name) => self.commands.push(name),
+            ContributionListing::Hook(hook) => self.hooks.push(hook),
+            ContributionListing::Prompt(prompt) => self.prompts.push(prompt),
+            ContributionListing::Frontend(id) => self.frontends.push(id),
+            ContributionListing::SlashCommand(name) => self.slash_commands.push(name),
+            ContributionListing::PromptAdornment(adornment) => {
+                self.prompt_adornments.push(adornment);
+            }
+            ContributionListing::Status(status) => self.statuses.push(status),
+            ContributionListing::Dictation(id) => self.dictations.push(id),
+            ContributionListing::ChangeSource(id) => self.change_sources.push(id),
+            ContributionListing::SpendingSource(id) => self.spending_sources.push(id),
+            ContributionListing::SecretStore(id) => self.secret_stores.push(id),
+            ContributionListing::Redactor(id) => self.redactors.push(id),
+            ContributionListing::Executor(id) => self.executors.push(id),
+            ContributionListing::Provider(api) => self.providers.push(api),
+            ContributionListing::ContextPolicy(id) => self.context_policies.push(id),
+            ContributionListing::ExternalCommand(name) => self.external_commands.push(name),
+        }
+    }
 }
 
 /// One installed plugin as an administration listing shows it.

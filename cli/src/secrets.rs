@@ -15,11 +15,12 @@ use std::thread::JoinHandle;
 use servo_agent_core::{ConfigOverride, PluginSet};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    EmptyResult, Error as SdkError, METHOD_SECRET_RESOLVED, SecretResolvedParams, SecretStore,
-    SecretValue,
+    EmptyResult, Error as SdkError, METHOD_SECRET_RESOLVED, SecretName, SecretOwner,
+    SecretResolvedParams, SecretStore, SecretValue,
 };
 
 use crate::args::{Fail, SecretArgs};
+use crate::out::{Out, unwritten as write_error};
 use crate::shim;
 use crate::style;
 use crate::verbs::Verb;
@@ -33,7 +34,7 @@ pub(crate) fn run(args: SecretArgs, verb: &Verb, overrides: &[ConfigOverride]) -
     let (_, plugins) = crate::app::load(verb, &sources)?;
     let store = store_of(&plugins)?;
     let _waits = Waits::say(crate::plugins::statuses(&plugins));
-    let mut stdout = io::stdout().lock();
+    let mut stdout = Out::stdout();
     match args {
         SecretArgs::Ls { json } => ls(store.as_ref(), json, &mut stdout),
         SecretArgs::Set { name } => set(store.as_ref(), &name, read_value, &mut stdout),
@@ -123,19 +124,20 @@ fn updated_cell(updated_at: Option<&str>, now: jiff::Timestamp) -> String {
 /// plugins write them through this same store, so the refusal belongs to `set` here and not to the store.
 /// `get` and `rm` take these names: they inspect and drop a login.
 fn refuse_reserved(name: &str) -> Result<(), Fail> {
-    // The store treats its keychain prefix as optional, so look past it.
-    let logical = name.strip_prefix("servo-agent/").unwrap_or(name);
-    for (prefix, whose) in [("mcp/", "MCP logins"), ("github/", "the GitHub sign-in")] {
-        if logical.starts_with(prefix) {
-            return Err(Fail::new(
-                format!("{logical} is a reserved secret name"),
-                format!(
-                    "the {prefix} prefix is reserved for {whose}; store the value under another name"
-                ),
-            ));
-        }
-    }
-    Ok(())
+    let Some(name) = SecretName::parse(name) else {
+        return Ok(());
+    };
+    let whose = match name.owner() {
+        SecretOwner::McpLogin => "MCP logins",
+        SecretOwner::GitHub => "the GitHub sign-in",
+        _ => return Ok(()),
+    };
+    let logical = name.as_str();
+    let prefix = logical.split_inclusive('/').next().unwrap_or(logical);
+    Err(Fail::new(
+        format!("{logical} is a reserved secret name"),
+        format!("the {prefix} prefix is reserved for {whose}; store the value under another name"),
+    ))
 }
 
 /// Store what `read` returns for `name`. A reserved name is refused first, so
@@ -232,13 +234,6 @@ fn rm(store: &dyn SecretStore, name: &str, out: &mut dyn Write) -> Result<u8, Fa
     Ok(0)
 }
 
-fn write_error(error: io::Error) -> Fail {
-    Fail::new(
-        format!("the output could not be written: {error}"),
-        "redirect stdout to a file or pipe",
-    )
-}
-
 /// Read a value from stdin to keep under `name`, unseen on a terminal.
 pub(crate) fn read_secret(name: &str) -> Result<SecretValue, Fail> {
     let (raw, _guard) = read_value(name)?;
@@ -262,6 +257,13 @@ fn read_value(name: &str) -> Result<(String, EchoGuard), Fail> {
 fn read_after(prompt: &str) -> Result<(String, EchoGuard), Fail> {
     let tty = io::stdin().is_terminal();
     let mut echo = EchoGuard::quiet(tty);
+    // What is typed would show and stay in the scrollback.
+    if tty && echo.shows() {
+        return Err(Fail::new(
+            "the value cannot be typed unseen here, because stty could not turn echo off",
+            "pass it on stdin, such as servo secret set NAME < file",
+        ));
+    }
     let mut stdin = io::stdin().lock();
     let mut stderr = io::stderr();
     let result = read_value_from(prompt, &mut stdin, tty, &mut stderr)?;
@@ -335,6 +337,14 @@ impl EchoGuard {
 }
 
 impl EchoGuard {
+    /// Whether what is typed shows.
+    fn shows(&self) -> bool {
+        #[cfg(unix)]
+        return self.active.is_none();
+        #[cfg(not(unix))]
+        false
+    }
+
     fn restore_echo(&mut self) {
         #[cfg(unix)]
         if let Some(active) = self.active.as_mut() {
@@ -361,7 +371,7 @@ impl ActiveEcho {
     fn start() -> Option<Self> {
         let restore = TerminalRestore::save()?;
         let watcher = InterruptWatcher::install(restore.clone())?;
-        let quiet = Process::new("stty")
+        let quiet = stty()?
             .arg("-echo")
             .status()
             .is_ok_and(|status| status.success());
@@ -381,6 +391,14 @@ impl Drop for ActiveEcho {
     }
 }
 
+/// `stty`, which keeps this process's terminal as its standard input.
+#[cfg(unix)]
+fn stty() -> Option<Process> {
+    servo_agent_sdk::helpers::program::find("stty", std::path::Path::new("/"))
+        .ok()
+        .map(Process::new)
+}
+
 #[cfg(unix)]
 #[derive(Clone)]
 struct TerminalRestore {
@@ -390,7 +408,7 @@ struct TerminalRestore {
 #[cfg(unix)]
 impl TerminalRestore {
     fn save() -> Option<Self> {
-        let output = Process::new("stty")
+        let output = stty()?
             .arg("-g")
             .stdin(std::process::Stdio::inherit())
             .output()
@@ -412,8 +430,10 @@ impl TerminalRestore {
     }
 
     fn restore(&self) {
-        if let Some(saved) = self.take() {
-            let _ = Process::new("stty").arg(saved).status();
+        if let Some(saved) = self.take()
+            && let Some(mut stty) = stty()
+        {
+            let _ = stty.arg(saved).status();
         }
     }
 }

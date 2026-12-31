@@ -394,6 +394,8 @@ first.
   then ask for one glob per command.
 - **A question can wait as long as it needs.** The shell's timeout has not started, or is
   paused for a Servo command that a script called.
+- **An answer that the log cannot take is none.** The line does not run, and the model is told that the answer
+  could not be saved.
 - **Interrupting the turn** answers no, unless the owner has answered already. That answer is recorded, and the line does
   not run either.
 

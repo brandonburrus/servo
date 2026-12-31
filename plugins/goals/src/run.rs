@@ -2,8 +2,7 @@
 
 use std::time::Duration;
 
-use servo_agent_sdk::{Error, ExitStatus, SessionCtx, Signal, SpawnSpec};
-use tokio::io::AsyncReadExt as _;
+use servo_agent_sdk::{ExitStatus, RunLimits, SessionCtx, SpawnSpec};
 
 use crate::words::tail;
 
@@ -34,63 +33,19 @@ async fn run(ctx: &SessionCtx, line: &str, within: Duration, keep: Keep) -> Resu
     let spec = SpawnSpec::new("bash", ctx.cwd())
         .with_args(vec!["-c".to_owned(), line.to_owned()])
         .with_errors_apart(keep == Keep::Answer);
-    let mut child = ctx.spawn(spec).await.map_err(|error| error.to_string())?;
-    // It also ends when nobody waits for it any more.
-    let group = Group(child.signal_handle());
-    let mut printed = Vec::new();
-    let mut output = child.output();
-    let errors = child.errors();
-    let ended = tokio::time::timeout(within, async {
-        // Read along with the output, so that the command never waits for room to write them.
-        let dropped = async {
-            if let Some(mut errors) = errors {
-                // They are not part of the answer, and neither is a failure to read them.
-                let _ = tokio::io::copy(&mut errors, &mut tokio::io::sink()).await;
-            }
-        };
-        let kept = async {
-            let mut piece = [0; 8 * 1024];
-            loop {
-                let read = output
-                    .read(&mut piece)
-                    .await
-                    .map_err(|error| Error::Other(error.to_string()))?;
-                if read == 0 {
-                    return Ok::<_, Error>(());
-                }
-                printed.extend_from_slice(&piece[..read]);
-                if printed.len() > 4 * OUTPUT {
-                    printed.drain(..printed.len() - OUTPUT);
-                }
-            }
-        };
-        let (read, ()) = tokio::join!(kept, dropped);
-        read?;
-        child.wait().await
-    })
-    .await;
-    drop(group);
-    let printed = servo_agent_sdk::without_escapes(&String::from_utf8_lossy(&printed)).to_string();
-    let output = ctx.redact(tail(printed.trim_end(), OUTPUT));
-    match ended {
-        Ok(Ok(how)) => Ok(Ended { how, output }),
-        Ok(Err(error)) => Err(error.to_string()),
-        Err(_) => Err(format!(
+    let limits = RunLimits::new(within, OUTPUT).with_keep(servo_agent_sdk::Keep::End);
+    let ended = ctx.run_to_end(spec, limits).await;
+    let ended = ended.map_err(|error| error.to_string())?;
+    let Some(how) = ended.status else {
+        return Err(format!(
             "it was still running after {} minutes",
             within.as_secs() / 60
-        )),
-    }
-}
-
-/// Stops a command with everything it left running.
-struct Group(Option<std::sync::Arc<dyn servo_agent_sdk::ProcessSignal>>);
-
-impl Drop for Group {
-    fn drop(&mut self) {
-        if let Some(group) = &self.0 {
-            let _ = group.signal_group(Signal::Kill);
-        }
-    }
+        ));
+    };
+    let printed = String::from_utf8_lossy(&ended.output);
+    let printed = servo_agent_sdk::without_escapes(&printed).to_string();
+    let output = ctx.redact(tail(printed.trim_end(), OUTPUT));
+    Ok(Ended { how, output })
 }
 
 /// Run the owner's check.

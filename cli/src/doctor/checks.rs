@@ -6,11 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{self, IsTerminal, Read};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use servo_agent_core::{
@@ -20,6 +19,8 @@ use servo_agent_core::{
 };
 #[cfg(test)]
 use servo_agent_core::{ConfigDiagnosisSettings, ProviderDiagnosis, ResolvedModel};
+use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_sdk::helpers::program;
 
 use crate::args::Fail;
 use crate::automation::service::Service;
@@ -1121,93 +1122,35 @@ pub(crate) fn git_probe(cwd: &Path) -> GitProbe {
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> ProbeOutcome {
-    let mut command = Command::new("git");
-    command
-        .args(args)
-        .current_dir(cwd)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_PAGER", "cat")
-        .env("PAGER", "cat")
-        .env("LC_ALL", "C")
-        .env("LANG", "C");
+    // Git is told the folder, so one that is gone would be its failure and not ours.
+    if let Err(error) = std::fs::metadata(cwd) {
+        return ProbeOutcome::Unavailable(error.to_string());
+    }
+    let mut command = match HostGit::at(cwd).command(args) {
+        Ok(command) => command,
+        Err(missing) => return ProbeOutcome::Unavailable(missing.to_string()),
+    };
+    command.env("LC_ALL", "C").env("LANG", "C");
     run_bounded(command)
 }
 
-/// Run a program that may not hold up the report.
-pub(crate) fn run_bounded(mut command: Command) -> ProbeOutcome {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+/// Run a program that may not hold up the report. A program that it leaves behind with its
+/// output open does not hold it up either.
+pub(crate) fn run_bounded(command: Command) -> ProbeOutcome {
+    let limits = program::Limits::new(PROBE_TIMEOUT).with_stdout(PROBE_OUTPUT_LIMIT);
+    let ran = match program::run(command, &[], limits) {
+        Ok(ran) => ran,
         Err(error) => return ProbeOutcome::Unavailable(error.to_string()),
     };
-    let stdout = child
-        .stdout
-        .take()
-        .map(|pipe| thread::spawn(move || read_limited(pipe)));
-    let stderr = child
-        .stderr
-        .take()
-        .map(|pipe| thread::spawn(move || read_limited(pipe)));
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                join_reader(stdout);
-                join_reader(stderr);
-                return ProbeOutcome::Unavailable(format!("waiting for it failed: {error}"));
-            }
-        }
-    };
-    let stdout = join_reader(stdout);
-    let stderr = join_reader(stderr);
-    match status {
-        Some(status) => ProbeOutcome::Output {
+    match ran.end {
+        program::End::OutOfTime => ProbeOutcome::TimedOut,
+        program::End::Exited(status) => ProbeOutcome::Output {
             success: status.success(),
-            stdout: String::from_utf8_lossy(&stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            stdout: String::from_utf8_lossy(&ran.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
         },
-        None => ProbeOutcome::TimedOut,
+        _ => ProbeOutcome::Unavailable("it printed too much".to_owned()),
     }
-}
-
-fn join_reader(handle: Option<thread::JoinHandle<Vec<u8>>>) -> Vec<u8> {
-    handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default()
-}
-
-fn read_limited(mut reader: impl Read) -> Vec<u8> {
-    let mut kept = Vec::new();
-    let mut chunk = [0_u8; 1024];
-    loop {
-        match reader.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(read) => {
-                if kept.len() < PROBE_OUTPUT_LIMIT {
-                    let take = (PROBE_OUTPUT_LIMIT - kept.len()).min(read);
-                    kept.extend_from_slice(&chunk[..take]);
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
-        }
-    }
-    kept
 }
 
 fn first_line(text: &str) -> Option<String> {

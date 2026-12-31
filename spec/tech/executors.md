@@ -132,7 +132,7 @@ $ job start --port 5173 -- npm run dev
 - **The model's own line has to name it.** A script or a program in the sandbox that runs `job start --port` is refused, also
   for a port that is allowed. It could only make the very call that the model wrote on the same line, once, and the
   model's own is then refused. How the two are told apart is in [permissions](permissions.md#how-a-command-is-decided).
-- **A port that something else listens on is refused**, also when that starts while the owner is asked, and so are ports under 1024 and Servo's own (5470 until `web.port` exists), in every sandboxed mode including `open`; without a sandbox `--port` is only a statement, and grammar, range and Servo's own port are still checked.
+- **A port that something else listens on is refused**, also when that starts while the owner is asked, and so are ports under 1024 and Servo's own (5470 and each port the web interface has been at), in every sandboxed mode including `open`; without a sandbox `--port` is only a statement, and grammar, range and Servo's own port are still checked.
   Without this, a command could answer in the place of a server of the owner's: that was tried, and one on `127.0.0.1` gets
   the connections of one that listens on every address.
 - **A server that others could reach is ended.** The rule above does not prevent it: on macOS 26.6 a program under it could

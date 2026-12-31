@@ -403,3 +403,30 @@ fn only_choices_of_a_question_that_takes_several_start_picked() {
     assert!(asked(false, vec![0]).is_err());
     assert!(asked(true, vec![2]).is_err());
 }
+
+/// A field that holds text and is left out of this is logged as it was written.
+#[test]
+fn every_text_of_a_question_can_be_changed() {
+    let mut request = QuestionRequest::new("secret")
+        .with_refusal(Some("secret".to_owned()))
+        .with_keys("secret", "secret")
+        .with_lines(vec![QuestionLine::text("secret")])
+        .with_page(page());
+    request.title = Some("secret".to_owned());
+    request.choices = vec!["secret".to_owned()];
+    request.look.about = vec!["secret".to_owned()];
+    request.look.details = vec!["secret".to_owned()];
+    request.look.groups = vec!["secret".to_owned()];
+    request.look.workflow = Some("secret".to_owned());
+
+    for text in request.texts_mut() {
+        "[redacted]".clone_into(text);
+    }
+
+    let json = serde_json::to_string(&request).unwrap();
+    for left in [
+        "secret", "Folder", "servo", "Look", "Note", "new", "old", "What for", "Proposed",
+    ] {
+        assert!(!json.contains(left), "{left} is still in {json}");
+    }
+}

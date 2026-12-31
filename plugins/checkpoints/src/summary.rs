@@ -156,14 +156,29 @@ impl Notes {
             .push(text);
     }
 
-    /// Take what was left for `session`, and clear it. `None` when nothing was left.
+    /// What was left for `session`, and how many texts it is. `None` when nothing was left.
+    pub(crate) fn left(&self, session: &Path) -> Option<(String, usize)> {
+        let notes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let left = notes.get(session)?;
+        Some((left.join("\n"), left.len()))
+    }
+
+    /// The first `count` texts for `session` were told. One that came meanwhile stays.
+    pub(crate) fn forget(&self, session: &Path, count: usize) {
+        let mut notes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(left) = notes.get_mut(session) {
+            left.drain(..count.min(left.len()));
+            if left.is_empty() {
+                notes.remove(session);
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn take(&self, session: &Path) -> Option<String> {
-        let left = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(session)?;
-        Some(left.join("\n"))
+        let (left, count) = self.left(session)?;
+        self.forget(session, count);
+        Some(left)
     }
 }
 

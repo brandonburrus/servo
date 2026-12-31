@@ -466,7 +466,7 @@ fn a_start_that_fails_keeps_what_the_command_line_says_about_it() {
                 assert_eq!(manager.unsettled_by(&other), None);
                 let fail = manager.unsettled_by(&error).expect("what went wrong");
                 assert!(fail.to_string().contains(problem), "{fail}");
-                assert_eq!(error, Error::Other(fail.message()));
+                assert_eq!(error.to_string(), fail.message());
                 assert!(manager.take_startup().is_none());
                 assert_eq!(manager.policy(), ProjectConfigPolicy::IgnoreUntrusted);
             };
@@ -504,7 +504,7 @@ fn an_answer_that_fails_keeps_what_the_command_line_says_about_it() {
                 let fail = manager.unsettled_by(&error).expect("what went wrong");
                 assert!(fail.to_string().contains(problem), "{fail}");
                 assert!(fail.message().contains(hint), "{}", fail.message());
-                assert_eq!(error, Error::Other(fail.message()));
+                assert_eq!(error.to_string(), fail.message());
                 assert_eq!(manager.farewell(), None);
             };
 

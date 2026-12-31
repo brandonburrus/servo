@@ -34,7 +34,7 @@ use crate::broker::{Broker, Pass};
 use crate::denials::REFUSALS_DROPPED;
 use crate::grant::{Rules, narrow_grant};
 use crate::layout::{Layout, normalized, resolved_servo_home};
-use crate::{broker, check_listen, layout, validate_policy};
+use crate::{broker, layout, validate_policy};
 use door::{Door, Ports};
 use heard::Heard;
 use places::Places;
@@ -193,7 +193,7 @@ impl ExecutorFactory for LinuxExecutorFactory {
             grants: AtomicU32::new(0),
             broker: broker(context)?,
             servo_home: resolved_servo_home(context),
-            helper: std::env::current_exe()
+            helper: servo_agent_sdk::paths::this_program()
                 .map_err(|error| Error::Process(format!("could not find servo: {error}")))?,
         }))
     }
@@ -323,7 +323,8 @@ impl Executor for LinuxExecutor {
     }
 
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-        check_listen(&spec.listen)?;
+        let web = servo_agent_sdk::web_ports(self.servo_home.as_deref());
+        servo_agent_sdk::check_listen(&spec.listen, &web)?;
         let granted = match spec.grant.take() {
             Some(Grant::Capabilities(granted)) => Some(granted),
             // Nobody can lift read-only.

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::args::{self, Access, Command};
-use crate::takes::Takes;
+use crate::takes::{self, Takes, Value};
 use crate::verbs::{AgentAccess, BARE, VERBS};
 
 fn line(typed: &str) -> Vec<String> {
@@ -388,4 +388,28 @@ fn an_agent_neither_sees_nor_runs_completions() {
 fn a_verb_reads_its_words_in_order() {
     let Takes { words, .. } = &verbs::page(HelpTopic::SessionMove).expect("a verb").takes;
     assert_eq!(*words, [Value::Session, Value::Dir]);
+}
+
+/// The lists that are written by hand in `takes`, held to what they copy.
+#[test]
+fn a_hand_written_list_of_values_has_what_its_source_has() {
+    let Value::OneOf(modes) = takes::PERMISSION_MODE else {
+        panic!("a list");
+    };
+    assert_eq!(modes, ["all", "auto", "manual"]);
+    for mode in modes {
+        let line = ["--permissions", *mode];
+        assert!(
+            crate::args::parse_invocation(line.map(std::ffi::OsString::from)).is_ok(),
+            "{mode}"
+        );
+    }
+    let Value::OneOf(tools) = takes::IMPORT_FROM else {
+        panic!("a list");
+    };
+    let named: Vec<&str> = servo_agent_sdk::IMPORT_TOOLS
+        .iter()
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(tools, named);
 }

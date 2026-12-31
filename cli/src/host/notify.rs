@@ -260,20 +260,17 @@ impl Program {
             ),
             Self::NotifySend => ("notify-send", &["--app-name=Servo"]),
         };
-        // A session's folders are kept out of the search for every host.
-        let mut command = match self {
-            Self::NotifySend if !by_name => {
-                Command::from(program::command(name, Path::new("/")).ok()?)
-            }
-            _ => Command::new(name),
-        };
+        // The folder of the session may be gone, and holds what a model wrote: the program
+        // is looked for where no command can write, and starts in `/`. One that is not
+        // there is left to fail under its name.
+        let found = program::find(name, Path::new("/")).unwrap_or_else(|_| PathBuf::from(name));
+        let mut command = Command::new(found);
         command
+            .env("PATH", program::search_path(Path::new("/")))
             .args(how)
             // A title can start as an option does, and `-e` would be another script.
             .arg("--")
             .args([title, line])
-            // The folder of the session may be gone, and holds what a model wrote: no
-            // program is to be found by a relative entry of `PATH` in it.
             .current_dir("/")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

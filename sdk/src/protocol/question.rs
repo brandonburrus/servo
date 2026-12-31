@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::{CallId, id_type};
+use crate::protocol::{AskingAgent, CallId, CommittedPayload, id_type};
 use crate::{Error, Result};
 
 id_type! {
@@ -375,6 +375,87 @@ impl QuestionRequest {
             own_words: false,
             look: QuestionLook::default(),
             page: None,
+        }
+    }
+
+    /// Every text of it that the owner sees and the log keeps, for what has to change each
+    /// of them.
+    ///
+    /// The destructuring names every field, so a new one does not compile until it is
+    /// yielded here or named as having no text.
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let Self {
+            question,
+            title,
+            choices,
+            multiple: _,
+            allow_blank: _,
+            own_words: _,
+            look,
+            page,
+        } = self;
+        let QuestionLook {
+            warning,
+            refused: _,
+            only_choices: _,
+            secret: _,
+            one_line: _,
+            submit,
+            decline,
+            about,
+            details,
+            groups,
+            picked: _,
+            first: _,
+            lines,
+            workflow,
+            is_beside: _,
+        } = look;
+        std::iter::once(question)
+            .chain(title)
+            .chain(choices)
+            .chain(warning)
+            .chain(submit)
+            .chain(decline)
+            .chain(about)
+            .chain(details)
+            .chain(groups)
+            .chain(lines.iter_mut().flat_map(QuestionLine::texts_mut))
+            .chain(workflow)
+            .chain(page.iter_mut().flat_map(|page| page.texts_mut()))
+    }
+
+    /// The record of this question once `call_id` asks it as `question_id`, for `agent` when
+    /// it comes from one below the session.
+    #[must_use]
+    pub fn requested(
+        self,
+        question_id: QuestionId,
+        call_id: CallId,
+        agent: Option<AskingAgent>,
+    ) -> CommittedPayload {
+        let Self {
+            question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            own_words,
+            look,
+            page,
+        } = self;
+        CommittedPayload::QuestionRequested {
+            question_id,
+            call_id,
+            question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            own_words,
+            look,
+            page,
+            agent,
         }
     }
 

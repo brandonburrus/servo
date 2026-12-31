@@ -16,7 +16,7 @@ use servo_agent_sdk::{
 };
 
 use super::text::HookText;
-use super::{Verdict, can_block, can_stop, ordered, panic_message};
+use super::{Verdict, ordered, panic_message};
 use crate::RedactionBoundary;
 
 /// What the handlers of a point answered outside a session.
@@ -147,7 +147,7 @@ pub(super) async fn ask(
     let mut context = None;
     let (label, span, verdict) = match outcome {
         HookOutcome::Continue => ("continued", "continue", Verdict::Continue),
-        HookOutcome::Stop { reason } if can_stop(point) => (
+        HookOutcome::Stop { reason } if point.can_stop() => (
             "stopped",
             "stop",
             Verdict::Stop {
@@ -157,26 +157,16 @@ pub(super) async fn ask(
                 hint: None,
             },
         ),
-        HookOutcome::Deny { reason }
-            if matches!(
-                point,
-                HookPoint::ToolBefore | HookPoint::PermissionRequest | HookPoint::McpElicitation
-            ) =>
-        {
+        HookOutcome::Deny { reason } if point.can_deny() => {
             ("denied", "deny", Verdict::Deny { plugin, reason })
         }
-        HookOutcome::Allow { reason } if point == HookPoint::PermissionRequest => {
+        HookOutcome::Allow { reason } if point.can_allow() => {
             ("allowed", "allow", Verdict::Allow { plugin, reason })
         }
-        HookOutcome::Ask { reason }
-            if matches!(
-                point,
-                HookPoint::PermissionRequest | HookPoint::McpElicitation
-            ) =>
-        {
+        HookOutcome::Ask { reason } if point.can_ask() => {
             ("asked", "ask", Verdict::Ask { plugin, reason })
         }
-        HookOutcome::Block { reason } if can_block(point) => {
+        HookOutcome::Block { reason } if point.can_block() => {
             if point == HookPoint::PreTurnEnd {
                 let why = match reason.trim() {
                     "" => "The hook gave no reason.",
@@ -187,7 +177,7 @@ pub(super) async fn ask(
             ("denied", "block", Verdict::Block { plugin, reason })
         }
         HookOutcome::Context { text } => {
-            if takes_context(point) {
+            if point.takes_context() {
                 context = HookText::new(point, hook, &text);
             }
             ("continued", "continue", Verdict::Continue)
@@ -203,14 +193,6 @@ pub(super) async fn ask(
         verdict,
         context,
     })
-}
-
-/// Whether the model reads what a handler at `point` gives it.
-fn takes_context(point: HookPoint) -> bool {
-    matches!(
-        point,
-        HookPoint::SessionStart | HookPoint::UserMessage | HookPoint::ToolAfter
-    )
 }
 
 /// `outcome` with its reason or text as anybody may be told it. That is logged, shown, sent

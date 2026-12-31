@@ -434,6 +434,10 @@ fn an_error_answers_the_same_on_the_other_side_of_the_wire() {
         Error::Invalid("no".to_owned()),
         Error::Connect("refused".to_owned()),
         Error::Other("no".to_owned()),
+        Error::Hinted {
+            problem: "no".to_owned(),
+            hint: "ask again".to_owned(),
+        },
     ] {
         let line = serde_json::to_string(&error.envelope()).unwrap();
         let read: ErrorEnvelope = serde_json::from_str(&line).unwrap();

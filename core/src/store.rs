@@ -47,7 +47,7 @@ use crate::clock::utc_now;
 use crate::durable::{self, open_private, open_regular};
 use crate::events::EventSink;
 use crate::fold::safe_string;
-use crate::fork::{Cut, ForkRefusal, cited_blobs, cited_prompt, cut, settled};
+use crate::fork::{Cut, ForkRefusal, cited_prompt, cut, settled};
 use crate::hash::sha256_hex;
 use crate::recover::StoredLog;
 use crate::title::{NameRefusal, chosen_title, retitle};

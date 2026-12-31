@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::resume::{self, Named};
+use servo_agent_sdk::resume;
 use servo_agent_sdk::{
     Completion, Deletion, Error, ExportFormat, ExportRequest, FrontendServices, NoticeKind, Result,
     SessionHandle, SessionId, SessionLibrary, SessionMeta,
@@ -153,24 +153,16 @@ async fn archive(
         ),
         false => ("Bring back which session?", "No session here is archived"),
     };
-    let chosen = match resume::named(&stored.entries, words) {
-        _ if words.is_empty() => {
-            stored
-                .choose(services, stored.all(), question, none)
-                .await?
-        }
-        Named::Id(id) => Some(id.to_owned()),
-        Named::Several(matched) => stored.choose(services, matched, question, none).await?,
-        _ => {
-            let such = match archived {
-                true => "session here that is not archived",
-                false => "archived session here",
-            };
-            return Err(Error::Invalid(format!(
-                "no {such} has a title that matches {words:?}"
-            )));
-        }
-    };
+    let chosen = stored.named(services, words, question, none, || {
+        let such = match archived {
+            true => "session here that is not archived",
+            false => "archived session here",
+        };
+        Err(Error::Invalid(format!(
+            "no {such} has a title that matches {words:?}"
+        )))
+    });
+    let chosen = chosen.await?;
     let Some(id) = chosen else {
         return Ok(());
     };
@@ -198,20 +190,12 @@ async fn to_delete(
     stored.entries.retain(|meta| meta.parent_id.is_none());
     let question = "Delete which session?";
     let none = "There is no other session here to delete";
-    let chosen = match resume::named(&stored.entries, words) {
-        _ if words.is_empty() => {
-            stored
-                .choose(services, stored.all(), question, none)
-                .await?
-        }
-        Named::Id(id) => Some(id.to_owned()),
-        Named::Several(matched) => stored.choose(services, matched, question, none).await?,
-        _ => {
-            return Err(Error::Invalid(format!(
-                "no other session here has a title that matches {words:?}"
-            )));
-        }
-    };
+    let chosen = stored.named(services, words, question, none, || {
+        Err(Error::Invalid(format!(
+            "no other session here has a title that matches {words:?}"
+        )))
+    });
+    let chosen = chosen.await?;
     let Some(id) = chosen else {
         return Ok(None);
     };

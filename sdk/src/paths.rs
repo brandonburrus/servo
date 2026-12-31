@@ -3,6 +3,25 @@
 //! The sandbox protects and denies the same names the host writes, so they live
 //! here rather than being spelled again in each crate.
 
+use std::io;
+use std::path::PathBuf;
+
+/// Where the program that runs is, or the one that took its place while it ran.
+///
+/// # Errors
+///
+/// The system does not say.
+pub fn this_program() -> io::Result<PathBuf> {
+    std::env::current_exe().map(without_mark)
+}
+
+/// `program` without what Linux says of one that was replaced or removed while it runs.
+fn without_mark(program: PathBuf) -> PathBuf {
+    let marked = program.to_str();
+    let gone = marked.and_then(|path| path.strip_suffix(" (deleted)"));
+    gone.map(PathBuf::from).unwrap_or(program)
+}
+
 /// Project configuration file at a repository root and its ancestors.
 pub const PROJECT_FILE: &str = ".servo.json";
 /// Where a project has settings for the Zed editor, which can name MCP servers to start.

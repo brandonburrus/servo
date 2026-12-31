@@ -32,7 +32,7 @@ use servo_agent_sdk::protocol::connection::{
 };
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
 use servo_agent_sdk::{
-    Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, ContinueAutoMerge, Delivery,
+    Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, BlobRef, ContinueAutoMerge, Delivery,
     EmptyResult, EndReason, Error, ErrorCode, EventStream, ForkTake, FrontendHost, Input,
     MergePull, Moment, OpenOwnPull, ReadAutoMerge, ReadJobLog, ReadJobs, Result, RpcError,
     SessionHandle, SessionId, SessionJobs, SetAutoMerge, StartAutoMerge, StopAutoMerge, StopJob,
@@ -511,6 +511,7 @@ struct Served {
     link: Arc<Link>,
     out: Outbound,
     files: Arc<Files>,
+    paging: Paging,
     /// Held by each message from its arrival until it is in the session's own line.
     turnstile: Arc<tokio::sync::Mutex<()>>,
     agents_turnstiles: agents::Turnstiles,
@@ -587,6 +588,7 @@ impl Served {
             shared,
             out,
             files: Arc::default(),
+            paging: Paging::default(),
             turnstile: Arc::default(),
             agents_turnstiles: agents::Turnstiles::default(),
             greeting: Greeting::Awaited,
@@ -1348,10 +1350,13 @@ impl Served {
                     .read_output(asked.seq, asked.offset, asked.limit)
                     .await
             }),
-            ReadBlob::METHOD => self.run(id, params, |asked: ReadBlob| async move {
-                let bytes = session.read_blob(&asked.blob).await?;
-                Ok(blob_part(&bytes, asked.offset))
-            }),
+            ReadBlob::METHOD => {
+                let paging = self.paging.clone();
+                self.run(id, params, |asked: ReadBlob| async move {
+                    let read = session.read_blob(&asked.blob);
+                    paging.part(&asked.blob, asked.offset, read).await
+                })
+            }
             ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
                 session.models(asked.refresh).await
             }),
@@ -2250,6 +2255,48 @@ impl Drop for NamedFiles<'_> {
         for id in self.ids {
             self.files.release(id);
         }
+    }
+}
+
+/// The file that a client is reading part by part, kept between the parts so that it is read
+/// and checked against its hash once, not once for each part.
+#[derive(Clone, Default)]
+struct Paging {
+    held: Arc<Mutex<PagedFile>>,
+}
+
+type PagedFile = Option<(BlobRef, Arc<Vec<u8>>)>;
+
+impl Paging {
+    /// The part of `blob` that starts at `offset`. `read` gives the whole file, and runs only
+    /// when it is not the one that is held.
+    async fn part(
+        &self,
+        blob: &BlobRef,
+        offset: u64,
+        read: impl Future<Output = Result<Vec<u8>>>,
+    ) -> Result<BlobPart> {
+        // A first part is read anew: whoever asks for one wants the file as it is now.
+        let held = self
+            .lock()
+            .as_ref()
+            .and_then(|(held, bytes)| (offset > 0 && held == blob).then(|| Arc::clone(bytes)));
+        let bytes = match held {
+            Some(bytes) => bytes,
+            None => Arc::new(read.await?),
+        };
+        let part = blob_part(&bytes, offset);
+        let mut kept = self.lock();
+        if part.next.is_some() {
+            *kept = Some((blob.clone(), bytes));
+        } else if kept.as_ref().is_some_and(|(held, _)| held == blob) {
+            *kept = None;
+        }
+        Ok(part)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, PagedFile> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

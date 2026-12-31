@@ -52,15 +52,18 @@ impl UserMessageHook for Reminds {
     }
 
     async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {
-        let due = input.from.is_none()
-            && ctx.session().is_some_and(|session| {
-                is_owners(session.as_ref()) && self.0.sessions.reminds(session.as_ref())
-            });
-        Ok(match due {
-            true => UserMessageAnswer::Continue {
-                patch: Some(UserMessagePatch::new(input.input).with_note(Some(TEXT.to_owned()))),
-            },
-            false => UserMessageAnswer::unchanged(),
-        })
+        let due = ctx.session().filter(|session| {
+            input.from.is_none()
+                && is_owners(session.as_ref())
+                && self.0.sessions.reminds(session.as_ref())
+        });
+        let Some(session) = due else {
+            return Ok(UserMessageAnswer::unchanged());
+        };
+        let memory = Arc::clone(&self.0);
+        let patch = UserMessagePatch::new(input.input)
+            .with_note(Some(TEXT.to_owned()))
+            .when_told(move || memory.sessions.reminded(session.as_ref()));
+        Ok(UserMessageAnswer::Continue { patch: Some(patch) })
     }
 }

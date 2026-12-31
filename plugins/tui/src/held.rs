@@ -223,6 +223,11 @@ impl Held {
         self.bar = Some(ahead);
     }
 
+    /// Bar it while something is `ahead`.
+    pub(crate) fn bar_with(&mut self, ahead: Option<Ahead>) {
+        self.bar = ahead;
+    }
+
     pub(crate) fn unbar(&mut self) {
         self.bar = None;
     }

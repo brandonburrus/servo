@@ -16,18 +16,18 @@ use servo_agent_sdk::paths::{CACHE_DIR, PLUGIN_STATE_DIR};
 use servo_agent_sdk::{
     BashArgs, BashCall, CallId, Error, Executor, ExitStatus, HookPayload, HookPoint,
     LINE_OUTPUT_MAX, LineFile, LineOutcome, LineRan, LineTap, PermissionCause, PermissionItem,
-    PermissionVerdict, PluginLine, Result, SpawnSpec, StartRequest, ToolBeforeInput,
+    PermissionVerdict, PluginLine, Result, SpawnSpec, StartRequest,
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use super::before_tool::{RefusedByHook, show_to_hooks};
 use super::permission::{
     Asked, Gate, Permitted, Settled, Subject, checkout_of, command_env, file_access, shown,
 };
 use crate::child::LinePlace;
 use crate::exec::Offline;
-use crate::hooks::Verdict;
 use crate::permissions::{Examined, Surroundings, hardened_git_env};
 use crate::plugins::RedactionBoundary;
 use crate::shell::{BASH_ENV, DEFAULT_GRACE, DRAIN, SESSION_ENV};
@@ -245,10 +245,6 @@ impl LineHost {
         around: &Surroundings,
         cancel: &CancellationToken,
     ) -> Option<String> {
-        let hooks = &self.gate.hooks;
-        if !hooks.has(HookPoint::ToolBefore) {
-            return None;
-        }
         let dir = line.dir.as_ref().map(|dir| dir.display().to_string());
         let args = BashArgs::new(
             line.line.clone(),
@@ -257,27 +253,16 @@ impl LineHost {
             Some(line.limit.as_secs()),
         );
         let call_id = CallId::new(self.gate.desk.ids.next("line"));
-        let input = ToolBeforeInput::new(BashCall::new(args, call_id.clone()));
-        let (edited, mut verdict) = hooks.run_tool_before(input, Some(cancel)).await;
-        let args = edited.call.args;
-        if matches!(verdict, Verdict::Continue) {
-            let mut payload = HookPayload::new(HookPoint::ToolBefore);
-            payload.session_id = Some(self.gate.reviews.session.to_string());
-            payload.cwd = Some(around.dir.display().to_string());
-            payload.call_id = Some(call_id.to_string());
-            payload.tool_name = Some("bash".to_owned());
-            payload.tool_input = serde_json::to_value(&args).ok();
-            verdict = hooks.observe(payload, Some(cancel)).await;
+        let mut payload = HookPayload::new(HookPoint::ToolBefore);
+        payload.session_id = Some(self.gate.reviews.session.to_string());
+        payload.cwd = Some(around.dir.display().to_string());
+        let call = BashCall::new(args, call_id);
+        let (call, refused) =
+            show_to_hooks(&self.gate.hooks, self.redaction(), payload, call, cancel).await;
+        if let Some(RefusedByHook { plugin, reason }) = refused {
+            return Some(format!("{plugin} refused it: {reason}"));
         }
-        match verdict {
-            Verdict::Deny { plugin, reason } | Verdict::Block { plugin, reason } => {
-                return Some(format!("{plugin} refused it: {reason}"));
-            }
-            Verdict::Stop { plugin, reason, .. } => {
-                return Some(format!("{plugin} stopped it: {reason}"));
-            }
-            _ => {}
-        }
+        let args = call.args;
         if args.dir != dir {
             line.dir = args.dir.map(|dir| around.dir.join(dir));
         }

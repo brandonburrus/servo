@@ -215,7 +215,7 @@ impl View {
     /// Why the session cannot be waited for.
     fn unreached(&self, error: &Error) -> Fail {
         let hint = format!("servo session resume {} opens it", self.id);
-        Fail::read(error.message(), &hint)
+        Fail::of(error, &hint)
     }
 }
 

@@ -20,7 +20,7 @@ use crate::args::Fail;
 use crate::out::Out;
 use crate::sessions;
 use crate::style::Ink;
-use crate::table::{printable, printable_bidi, printable_json, printable_lines};
+use crate::table::{printable, printable_json, printable_layout, printable_lines};
 
 /// The cells the report is laid across when stdout is not a terminal.
 const WIDTH: usize = 80;
@@ -84,7 +84,7 @@ pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition], width: usize, ink
     let rule = ink.paint(Role::Faint, &"─".repeat(width));
     let mut out = format!("{rule}\n");
     for (id, piece) in PromptSection::pieces(prompt.text(), prompt.sections()) {
-        let piece = printable_bidi(piece);
+        let piece = printable_layout(piece);
         match id {
             Some(id) => named(&mut out, &piece, &format!("[{id}]"), width, ink),
             None => out.push_str(&piece),

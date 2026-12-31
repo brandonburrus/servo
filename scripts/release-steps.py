@@ -24,6 +24,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -32,6 +33,8 @@ OWNER = REPOSITORY.split("/")[0]
 API = f"repos/{REPOSITORY}"
 SITE = "https://getservo.dev"
 ROOT = Path(__file__).resolve().parents[1]
+# The most releases that GitHub lists at once.
+PAGE = 100
 VERSION = re.compile(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-rc\.(?:0|[1-9]\d*))?")
 
 
@@ -102,9 +105,18 @@ def released_version(commit: str, root: Path = ROOT) -> str | None:
     return version
 
 
+def releases() -> Iterator[dict[str, Any]]:
+    page = 1
+    while listed := api(f"releases?per_page={PAGE}&page={page}"):
+        yield from listed
+        if len(listed) < PAGE:
+            return
+        page += 1
+
+
 def find_release(tag: str) -> dict[str, Any] | None:
     """The release of TAG. A draft has no address by tag, so it is looked up in the list."""
-    found = [release for release in api("releases?per_page=100") if release["tag_name"] == tag]
+    found = [release for release in releases() if release["tag_name"] == tag]
     if len(found) > 1:
         raise StepError(f"{tag} has {len(found)} releases; delete the ones that are not needed")
     return found[0] if found else None

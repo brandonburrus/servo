@@ -106,7 +106,7 @@ fn load(verb: &Verb, overrides: &[ConfigOverride]) -> Result<Automations, Fail> 
     let host = app::host_context(&sources);
     let config = plugin_config(&setup.plugins, automations::PLUGIN_ID, &host);
     automations::automations(&config, Arc::new(host::Runs))
-        .map_err(|error| Fail::read(error.message(), "correct the config file"))
+        .map_err(|error| Fail::of(&error, "correct the config file"))
 }
 
 /// What the automations are called, for whoever completes a name.

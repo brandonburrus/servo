@@ -433,7 +433,10 @@ async fn the_model_is_told_once_which_one_is_in_front_of_the_user() {
     let mut outside = says();
     outside.from = Some("an issue".to_owned());
     assert!(hears(outside).await.is_none());
+    // A message that is refused after the hook has told nothing.
+    assert!(hears(says()).await.is_some());
     let patch = hears(says()).await.unwrap();
+    patch.was_told();
     assert_eq!(
         (patch.input.as_str(), patch.quiet),
         ("is it so everywhere?", true)

@@ -153,6 +153,12 @@ impl Caller {
         self.live.load(Ordering::SeqCst)
     }
 
+    /// Whether this is the person's command that is running. A job it started is the
+    /// person's too, has no call, and is not that command.
+    pub(crate) fn is_person(&self) -> bool {
+        self.origin == Origin::Owner && self.call_id.is_some() && self.is_live()
+    }
+
     /// Whether the line this came from was already allowed to run `argv`.
     pub(crate) fn has_settled(&self, argv: &[String]) -> bool {
         self.settled.iter().any(|words| spells(words, argv))

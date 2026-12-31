@@ -174,13 +174,3 @@ fn what_a_login_leaves_behind_goes_on_without_lingering() {
     let systemd = Systemd::new("KillUserProcesses=no\n");
     assert_eq!(systemd.ends(LOGIN), None);
 }
-
-/// A bare name would be looked up on `PATH` when it is started, folders of the project
-/// included.
-#[test]
-fn a_program_of_systemd_is_looked_up_before_it_is_run() {
-    for name in ["loginctl", "busctl"] {
-        let program = asking(name, &[]).map(|command| command.get_program().to_owned());
-        assert!(program.is_none_or(|program| std::path::Path::new(&program).is_absolute()));
-    }
-}

@@ -66,6 +66,7 @@ use crate::session::{
     SessionRefresher, SessionSettings, blocking, check_attachments, keep_attachments,
     stored_attachment,
 };
+use crate::session::{CancelCause, CancelSource};
 use crate::spending::Budget;
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
@@ -2935,7 +2936,7 @@ async fn run(
     attention.turn_starts(sent, session.agents());
     let cancel = CancellationToken::new();
     let cancel_source = session.cancel_source();
-    cancel_source.store(0, std::sync::atomic::Ordering::Relaxed);
+    cancel_source.set(CancelCause::Interrupt);
     let before = session.entries().len();
     // Open before the turn is first polled: a steer that is already in the mailbox
     // when this turn is picked up is answered by the select below, possibly ahead of
@@ -3008,6 +3009,7 @@ async fn run(
                 }
                 () = until(time.as_ref()), if !out_of_time => {
                     out_of_time = true;
+                    cancel_source.set(CancelCause::OutOfTime);
                     cancel.cancel();
                 }
                 call = mailbox.recv(queue) => match call {
@@ -3027,7 +3029,7 @@ async fn run(
                     // completion for no one.
                     None => {
                         left = true;
-                        cancel_source.store(2, std::sync::atomic::Ordering::Relaxed);
+                        cancel_source.set(CancelCause::SessionEnd);
                         cancel.cancel();
                     }
                 },
@@ -3194,14 +3196,14 @@ fn closing(mailbox: &mut Mailbox<'_>) -> bool {
 fn serve_while_running(
     call: Call,
     cancel: &CancellationToken,
-    cancel_source: &std::sync::atomic::AtomicU8,
+    cancel_source: &CancelSource,
     desk: Desk<'_>,
 ) -> Option<Call> {
     let queue = desk.queue;
     match admitted(call, true, queue)? {
         Call::Interrupt { reply } => {
             // Interrupting an idle turn is not an error, and this one is running.
-            cancel_source.store(1, std::sync::atomic::Ordering::Relaxed);
+            cancel_source.set(CancelCause::Interrupt);
             cancel.cancel();
             queue.give_back();
             let _ = reply.send(Ok(()));
@@ -3256,7 +3258,7 @@ fn serve_while_running(
         // Ending the session also stops the turn it is in the middle of, because
         // a frontend that is closing a session is not asking for the answer.
         call @ Call::End { .. } => {
-            cancel_source.store(2, std::sync::atomic::Ordering::Relaxed);
+            cancel_source.set(CancelCause::SessionEnd);
             cancel.cancel();
             Some(call)
         }
@@ -3652,7 +3654,7 @@ async fn hold<T>(
                 // stops it, a send queues behind it, and the rest is refused or
                 // waits for it to end.
                 Some(call) => {
-                    let source = std::sync::atomic::AtomicU8::new(1);
+                    let source = CancelSource::default();
                     if let Some(waiting) = serve_while_running(call, cancel, &source, desk) {
                         mailbox.deferred.push_back(waiting);
                     }

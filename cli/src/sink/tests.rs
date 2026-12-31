@@ -1464,6 +1464,7 @@ fn a_line_of_the_log_that_was_not_written_is_remembered() {
             .expect("the writer is gone")
             .into_inner()
             .expect("unpoisoned")
+            .map(|(_, why)| why)
     };
     assert_eq!(lost_by(Mode::Jsonl).as_deref(), Some("nobody reads"));
     let progress = Mode::Human {
@@ -1471,6 +1472,33 @@ fn a_line_of_the_log_that_was_not_written_is_remembered() {
         commands: CommandLevel::Output,
     };
     assert_eq!(lost_by(progress), None, "progress is not the log");
+}
+
+#[test]
+fn an_answer_that_was_not_written_is_remembered_in_every_mode() {
+    let lost = Lost::default();
+    let mut writer = Writer {
+        mode: Mode::Human {
+            quiet: true,
+            commands: CommandLevel::Output,
+        },
+        stream: false,
+        context: Some(context()),
+        out_ink: Ink::of(Palette::none()),
+        err_ink: Ink::of(Palette::none()),
+        out: Vec::new(),
+        err: Vec::new(),
+        answer: Gone,
+        open: false,
+        offered: None,
+        closed: false,
+        main: None,
+        lost: Arc::clone(&lost),
+        screen: None,
+    };
+    writer.answer("done");
+    let why = lost.lock().expect("unpoisoned").clone();
+    assert_eq!(why.map(|(_, why)| why).as_deref(), Some("nobody reads"));
 }
 
 #[test]

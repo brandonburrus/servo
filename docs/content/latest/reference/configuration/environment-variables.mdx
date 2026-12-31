@@ -26,8 +26,9 @@ The variables Servo reads or sets:
 
 ## A key from a file
 
-Servo reads the file in `SERVO_API_KEY_FILE` once when it starts, removes it, and
-keeps the key in its memory only. Name `SERVO_API_KEY` in `api_key_env` or
+Servo reads the file in `SERVO_API_KEY_FILE` when it starts, keeps the key in its memory
+only, and hands it to the process of each session that it starts. A command that starts
+a session removes the file. Others, such as `servo doctor`, leave it. Name `SERVO_API_KEY` in `api_key_env` or
 `SERVO_API_KEY_ENV` to use it. A command never gets it, and neither does a program
 that Servo starts for itself.
 

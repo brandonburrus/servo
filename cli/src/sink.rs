@@ -122,7 +122,7 @@ pub(crate) struct StreamSink {
 }
 
 /// The first write to the log on stdout that failed, as the writer leaves it.
-type Lost = Arc<Mutex<Option<String>>>;
+type Lost = Arc<Mutex<Option<(std::io::ErrorKind, String)>>>;
 
 impl StreamSink {
     /// `context` is the endpoint that the hints on its errors are about, if that is known.
@@ -259,10 +259,20 @@ impl StreamSink {
         let settled = self.settle();
         let lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
         match &*lost {
-            Some(why) => Err(why.clone()),
+            Some((_, why)) => Err(why.clone()),
             None if settled => Ok(()),
             None => Err("nothing reads it".to_owned()),
         }
+    }
+
+    /// Why some of the log or the answer is not on stdout, when its reader did not close
+    /// the pipe. A reader that stops early is not a failure of the run.
+    pub(crate) fn unwritten(&self) -> Option<String> {
+        self.settle();
+        let lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
+        lost.as_ref()
+            .filter(|(kind, _)| *kind != std::io::ErrorKind::BrokenPipe)
+            .map(|(_, why)| why.clone())
     }
 
     /// Whether the sink has already told the person what went wrong.
@@ -660,11 +670,16 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
 
     /// Keep why a write to the log failed, when it is the first one.
     fn note_lost(&self, written: std::io::Result<()>) {
-        if let Err(error) = written
-            && self.mode == Mode::Jsonl
-        {
+        if self.mode == Mode::Jsonl {
+            self.note_answer_lost(written);
+        }
+    }
+
+    /// The same for the answer, which is on stdout in every mode.
+    fn note_answer_lost(&self, written: std::io::Result<()>) {
+        if let Err(error) = written {
             let mut lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
-            lost.get_or_insert_with(|| error.to_string());
+            lost.get_or_insert_with(|| (error.kind(), error.to_string()));
         }
     }
 
@@ -687,8 +702,8 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             return;
         }
         let text = servo_agent_sdk::display_safe(text);
-        let _ = writeln!(self.answer, "{text}");
-        let _ = self.answer.flush();
+        let written = writeln!(self.answer, "{text}").and_then(|()| self.answer.flush());
+        self.note_answer_lost(written);
     }
 
     /// Put a streamed piece of the answer where the answer goes, as it arrives.
@@ -703,16 +718,16 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
         }
         let _ = self.out.flush();
         let text = servo_agent_sdk::display_safe(text);
-        let _ = write!(self.answer, "{text}");
-        let _ = self.answer.flush();
+        let written = write!(self.answer, "{text}").and_then(|()| self.answer.flush());
+        self.note_answer_lost(written);
         self.open = true;
     }
 
     /// End a line the streamed reply left open.
     fn break_line(&mut self) {
         if self.open {
-            let _ = writeln!(self.answer);
-            let _ = self.answer.flush();
+            let written = writeln!(self.answer).and_then(|()| self.answer.flush());
+            self.note_answer_lost(written);
             self.open = false;
         }
     }

@@ -423,25 +423,32 @@ impl UserMessageHook for Tells {
         let unchanged = Ok(UserMessageAnswer::unchanged());
         let id = ctx.session_id().clone();
         let about = self.0.kept.review(&id).filter(|about| !about.told);
-        let (Some(mut about), None) = (about, &input.from) else {
+        let (Some(about), None) = (about, &input.from) else {
+            return unchanged;
+        };
+        let suggestion = about.suggestion.clone();
+        let reflection = Arc::clone(&self.0);
+        let found = tokio::task::spawn_blocking(move || {
+            let waiting = reflection.waiting();
+            let one = waiting.iter().find(|one| one.id == about.suggestion)?;
+            Some((short(one).to_owned(), reflection.whole(one)))
+        });
+        let Some((short, whole)) = found.await.ok().flatten() else {
             return unchanged;
         };
         let reflection = Arc::clone(&self.0);
-        let found = tokio::task::spawn_blocking(move || {
-            about.told = true;
-            let waiting = reflection.waiting();
-            let one = waiting.iter().find(|one| one.id == about.suggestion)?;
-            let said = (short(one).to_owned(), reflection.whole(one));
-            reflection.kept.set_review(&id, &about).ok()?;
-            Some(said)
-        });
-        let Some((id, whole)) = found.await.ok().flatten() else {
-            return unchanged;
-        };
         let patch = UserMessagePatch::new(input.input)
-            .with_note(Some(told(&id)))
+            .with_note(Some(told(&short)))
             .with_context(Some(whole))
-            .with_quiet(true);
+            .with_quiet(true)
+            .when_told(move || {
+                // Another one can be in front of the owner by now, which was not told.
+                let about = reflection.kept.review(&id);
+                if let Some(mut about) = about.filter(|about| about.suggestion == suggestion) {
+                    about.told = true;
+                    let _ = reflection.kept.set_review(&id, &about);
+                }
+            });
         Ok(UserMessageAnswer::Continue { patch: Some(patch) })
     }
 }

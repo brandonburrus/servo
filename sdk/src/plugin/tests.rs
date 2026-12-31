@@ -555,6 +555,29 @@ fn the_variables_of_every_plugin_are_kept_together() {
     assert_eq!(contributions.secret_env(), ["A_KEY", "B_KEY"]);
 }
 
+/// A listing names what has a place in it, under the plugin that registered it.
+#[test]
+fn the_listed_contributions_carry_their_plugin_and_kind() {
+    let mut registry = Registry::new("jobs");
+    registry.prompt(block(100, "index"));
+    registry.slash_command(Arc::new(Named("jobs")));
+    registry.hook_turn_start(Arc::new(Watches));
+    registry.in_children(|registry| registry.hook_turn_start(Arc::new(Watches)));
+    let mut contributions = Contributions::default();
+    contributions.add(registry);
+
+    let listed: Vec<(&str, crate::ContributionListing)> = contributions.listed().collect();
+
+    assert!(listed.iter().all(|(plugin, _)| *plugin == "jobs"));
+    let mut row = crate::PluginContributionsListing::default();
+    for (_, entry) in listed {
+        row.push(entry);
+    }
+    assert_eq!(row.hooks.len(), 1, "a hook for children only is left out");
+    assert_eq!(row.prompts[0].order, 100);
+    assert_eq!(row.slash_commands, ["jobs"]);
+}
+
 #[test]
 fn what_waits_for_the_registration_runs_when_the_session_goes_by_it() {
     let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));

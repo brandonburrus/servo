@@ -23,6 +23,9 @@ enum Value {
     Other,
 }
 
+/// The deepest list that is read. A rule needs two.
+const DEEPEST: usize = 8;
+
 /// The prefix rules of `text`, in order. One that cannot be read is what is written of it.
 pub(super) fn prefix_rules(text: &str) -> Result<Vec<Result<PrefixRule, String>>, String> {
     let tokens = tokens(text)?;
@@ -136,7 +139,7 @@ fn rule(arguments: &[Token]) -> Option<PrefixRule> {
         let [Token::Name(name), Token::Mark('='), value @ ..] = argument else {
             return None;
         };
-        match (name.as_str(), value_of(value)) {
+        match (name.as_str(), value_of(value, DEEPEST)) {
             ("pattern", Value::List(words)) => pattern = Some(words),
             ("decision", Value::Text(text)) => decision = text,
             ("pattern" | "decision", _) => return None,
@@ -174,14 +177,15 @@ fn split(tokens: &[Token]) -> Vec<&[Token]> {
     parts.filter(|part| !part.is_empty()).collect()
 }
 
-fn value_of(tokens: &[Token]) -> Value {
+fn value_of(tokens: &[Token], deeper: usize) -> Value {
     match tokens {
         [Token::Text(text)] => Value::Text(text.clone()),
         [Token::Mark('['), .., Token::Mark(']')]
-            if closing(tokens, 0) == Some(tokens.len() - 1) =>
+            if deeper > 0 && closing(tokens, 0) == Some(tokens.len() - 1) =>
         {
             let inside = split(&tokens[1..tokens.len() - 1]);
-            Value::List(inside.into_iter().map(value_of).collect())
+            let values = inside.into_iter().map(|part| value_of(part, deeper - 1));
+            Value::List(values.collect())
         }
         _ => Value::Other,
     }
@@ -254,6 +258,14 @@ host_executable(name="git", paths=["/usr/bin/git"])
             };
             assert!(written.starts_with("prefix_rule("), "{written}");
         }
+    }
+
+    #[test]
+    fn a_list_inside_too_many_lists_is_not_read() {
+        let (open, close) = ("[".repeat(100_000), "]".repeat(100_000));
+        let text = format!("prefix_rule(pattern={open}{close})");
+        let rules = prefix_rules(&text).expect("the file is read");
+        assert!(matches!(&rules[..], [Err(_)]));
     }
 
     #[test]

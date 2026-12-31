@@ -562,6 +562,7 @@ impl Project {
                 patch: Some(patch), ..
             } = answer
             {
+                patch.was_told();
                 input = patch.input;
                 notes.extend(patch.note);
             }

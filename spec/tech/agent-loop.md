@@ -78,7 +78,8 @@ on user input:
     (Stop at either point commits no user.message: the turn gets turn.started and
      turn.finished{stopped, stopped_by}, and the model is never asked. A cancel
      that lands while either hook runs commits no input and ends the turn
-     interrupted the same way, with no model request)
+     interrupted the same way, with no model request. What the harness itself says is
+     committed all the same, for the next turn to read, because nobody says it again)
   emit user.message          (attached files first, then the text; each file was checked and
                               stored before anything was committed, and a refused file leaves
                               the log as it was)

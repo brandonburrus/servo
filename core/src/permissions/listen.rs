@@ -5,10 +5,7 @@
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use servo_agent_sdk::{
-    CallId, DEFAULT_WEB_PORT, GrantRequest, MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkMode,
-    SandboxPosture,
-};
+use servo_agent_sdk::{CallId, GrantRequest, NetworkMode, SandboxPosture};
 use tokio::net::TcpSocket;
 use tokio_util::sync::CancellationToken;
 
@@ -32,35 +29,9 @@ impl Permissions {
         if ports.is_empty() {
             return Ok(Vec::new());
         }
-        let mut unique = Vec::with_capacity(ports.len());
-        for port in ports {
-            if unique.contains(port) {
-                return Err(servo_agent_sdk::Error::Invalid(format!(
-                    "port {port} was named twice"
-                )));
-            }
-            if *port == 0 {
-                return Err(servo_agent_sdk::Error::Invalid(
-                    "a job may not listen on port 0".to_owned(),
-                ));
-            }
-            if *port < MIN_UNPRIVILEGED_PORT {
-                return Err(servo_agent_sdk::Error::Invalid(format!(
-                    "port {port} is below {MIN_UNPRIVILEGED_PORT}, which a job may not listen on"
-                )));
-            }
-            if *port == DEFAULT_WEB_PORT {
-                return Err(servo_agent_sdk::Error::Invalid(format!(
-                    "port {port} is Servo's own, which a job may not listen on"
-                )));
-            }
-            unique.push(*port);
-        }
-        if unique.len() > MAX_LISTEN_PORTS {
-            return Err(servo_agent_sdk::Error::Invalid(format!(
-                "a job may listen on at most {MAX_LISTEN_PORTS} ports"
-            )));
-        }
+        let web = servo_agent_sdk::web_ports(self.servo_home().as_deref());
+        servo_agent_sdk::check_listen(ports, &web)?;
+        let unique = ports.to_vec();
         let sandboxed = posture.is_some_and(|posture| posture.sandboxed);
         let mode = posture.map_or(NetworkMode::Open, |posture| posture.network.mode);
         let enforced = sandboxed && mode != NetworkMode::Open;
