@@ -89,6 +89,7 @@ test("changes show the lines around them, and the others on one line", () =>
     // Git's own files can run commands, so the folder has to be trusted first.
     await app.click(".ask button", "Trust this folder");
     await app.says("Hello.");
+    await app.turnIsKept();
     writeFileSync(join(app.world.project, "src/deep/inner.ts"), CODE.replace("value40 = 40", "value40 = 41"));
     app.shell.menu("files");
     await app.box(".nd", "README.md");
@@ -120,6 +121,7 @@ test("a git pull is no change of the session, and an edit beside it is", () =>
     await app.send("Hi");
     await app.click(".ask button", "Trust this folder");
     await app.says("Hello.");
+    await app.turnIsKept();
     writeFileSync(join(theirs, "pulled.ts"), CODE);
     git(theirs, "add", ".");
     git(theirs, "commit", "-m", "theirs");
