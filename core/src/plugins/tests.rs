@@ -187,10 +187,10 @@ impl Plugin for TestPlugin {
             registry.status(Arc::new(TestStatus(id)));
         }
         if self.store {
-            registry.secret_store(Arc::new(TestStore));
+            registry.service::<dyn servo_agent_sdk::SecretStore>(Arc::new(TestStore));
         }
         if self.redactor {
-            registry.redactor(Arc::new(TestRedactor));
+            registry.service::<dyn servo_agent_sdk::Redactor>(Arc::new(TestRedactor));
         }
         if let Some(api) = self.provider {
             registry.provider(Arc::new(TestProviderFactory(api)));

@@ -1082,6 +1082,10 @@ fn the_header_names_the_schema_and_writer_of_a_log() {
             written_by: None,
         })
     );
+    let resumed =
+        br#"{"seq":9,"type":"session.resumed","schema_version":3,"servo_version":"9.9.9"}"#;
+    let by = log_schema(resumed).unwrap().expect("a header");
+    assert_eq!((by.version, by.written_by.as_deref()), (3, Some("9.9.9")));
 }
 
 #[test]

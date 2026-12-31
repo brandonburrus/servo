@@ -78,7 +78,7 @@ let reply = model.ask(request).await?;
 
 ## Change memories
 
-`HostContext::memories` returns a `MemoryHandle`. Its `store()` is `None` until every plugin has registered, and
+`HostContext::service::<dyn MemoryStore>` returns a [handle](/reference/plugin-sdk/registration/#services). Its `get()` is `None` until every plugin has registered, and
 when the `memory` plugin is off.
 
 | Method of `MemoryStore` | Does |
@@ -91,8 +91,8 @@ Give an edit the `digest` of the note that you read with `with_seen`. A note tha
 `MemoryProblem::Changed`. `with_waits` holds the change until the person approves it, and shows them
 your reason. The store refuses a change to a note that the person wrote, and one they declined before.
 
-A plugin that keeps notes itself registers its store with `Registry::memory_store`. The first one registered is
-used.
+A plugin that keeps notes itself registers its store with `Registry::service`. A build has at most
+one.
 
 ## Related
 

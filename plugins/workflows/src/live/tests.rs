@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::protocol::WorkflowRepair;
-use servo_agent_sdk::{JobSpent, SessionRef as _, Spend, SpendCap, SpendLimit, WorkflowState};
+use servo_agent_sdk::{
+    AgentWorkspace, JobSpent, SessionRef as _, Spend, SpendCap, SpendLimit, WorkflowState,
+};
 
 use super::*;
 use crate::testing::{Reply, Stage};
@@ -406,8 +408,11 @@ Look.
     let last = moment.stored.steps.values().next_back().unwrap();
     assert_eq!(last.said.as_deref(), Some("1 new"));
     assert_eq!(*stage.trees.lock().unwrap(), ["one Work"]);
-    let shared = stage.agents.lock().unwrap()[0].spec.shared_worktree.clone();
-    assert_eq!(shared.unwrap().branch, "1");
+    let shared = stage.agents.lock().unwrap()[0].spec.workspace.clone();
+    let AgentWorkspace::Shared(shared) = shared else {
+        panic!("it works in {shared:?}");
+    };
+    assert_eq!(shared.branch, "1");
     // It is no longer there, and the project never had the file.
     assert!(!stage.path("trees/1").exists());
     assert!(!stage.path("project/made").exists());
