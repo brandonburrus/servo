@@ -388,7 +388,7 @@ impl Track {
         settings: Option<Settings>,
         draft: bool,
     ) -> Result<(), String> {
-        self.writer(&way.repository).await?;
+        self.writer().await?;
         let prepares = {
             let state = self.state();
             let opening = state.opening.as_ref();
@@ -484,7 +484,7 @@ impl Track {
         asks: bool,
     ) -> Result<(u64, Option<String>), String> {
         let (reader, repository) = self.able().await?;
-        let writer = self.writer(&repository).await?;
+        let writer = self.writer().await?;
         let home = self.home().map_err(|error| error.to_string())?;
         let body = read_file(&self.ctx, &home, body).await?;
         let branch = branch_of(cwd).ok_or("no branch is checked out")?;
@@ -517,6 +517,12 @@ impl Track {
         } else {
             None
         };
+        // The project has GitHub's commits then, so that only what is new crosses over.
+        let mut known = vec![(base.as_str(), "refs/servo/auto-merge/open/base")];
+        if there {
+            known.push((&branch, "refs/servo/auto-merge/open/head"));
+        }
+        store.hand_in(&self.ctx, &known).await?;
         let compared = store
             .compare(&self.ctx, &branch, onto.as_deref(), &base)
             .await;
@@ -673,7 +679,7 @@ impl Track {
         settings: Settings,
     ) {
         let writes = settings.merge != Merge::None || settings.resolve || settings.reply;
-        if writes && let Err(why) = self.writer(repository).await {
+        if writes && let Err(why) = self.writer().await {
             let url = repository.pull_url(number);
             self.ctx.warn(
                 &format!("Servo can't merge #{number} or answer comments on it: {why}"),

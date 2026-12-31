@@ -20,7 +20,7 @@ reqwest.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-servo-agent-sdk.workspace = true
+servo-agent-sdk = { workspace = true, features = ["helpers"] }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]

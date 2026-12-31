@@ -134,6 +134,8 @@ pub(crate) struct Hall {
     pub(crate) protected: Mutex<bool>,
     /// Servo's own sign-in, when the owner has one.
     pub(crate) signed_in: Option<Arc<SignedIn>>,
+    /// The program that stands for the owner's `gh`.
+    gh: Option<PathBuf>,
     /// What the owner has to do first, and the account that they sign in to, if they do.
     pub(crate) needs: Mutex<Option<(GitHubNeed, Option<String>)>>,
 }
@@ -165,6 +167,72 @@ impl GitHubWriter for SignedIn {
     async fn password(&self) -> std::result::Result<SecretValue, GitHubProblem> {
         self.pushed_with.fetch_add(1, Ordering::SeqCst);
         Ok(SecretValue::new("ghu_test"))
+    }
+}
+
+/// The owner's `gh`, which is a script of a test.
+struct FakeGh(PathBuf);
+
+impl FakeGh {
+    fn ask(&self, args: &[&str], body: &Value) -> std::result::Result<Value, GitHubRefusal> {
+        use std::io::Write as _;
+        let mut child = Command::new(&self.0)
+            .args(["api", "--hostname", "github.com"])
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("gh");
+        let sent = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let mut input = child.stdin.take().expect("piped");
+        let _ = input.write_all(sent.as_bytes());
+        drop(input);
+        let ended = child.wait_with_output().expect("it ends");
+        let answer = serde_json::from_slice(&ended.stdout).ok();
+        if ended.status.success() {
+            return Ok(answer.unwrap_or(Value::Null));
+        }
+        let said = String::from_utf8_lossy(&ended.stderr);
+        let status = said
+            .split("HTTP ")
+            .nth(1)
+            .and_then(|said| said.get(..3)?.parse().ok());
+        let problem = status.map_or(GitHubProblem::Unreachable, GitHubProblem::Status);
+        Err(GitHubRefusal::new(problem, status, answer))
+    }
+}
+
+#[async_trait]
+impl GitHubWriter for FakeGh {
+    async fn send(
+        &self,
+        method: GitHubMethod,
+        path: &str,
+        body: Value,
+    ) -> std::result::Result<Value, GitHubRefusal> {
+        let method = format!("{method:?}").to_uppercase();
+        self.ask(
+            &["--method", &method, &format!("repos/you/shop/{path}")],
+            &body,
+        )
+    }
+
+    async fn mutate(
+        &self,
+        mutation: &str,
+        variables: Value,
+    ) -> std::result::Result<Value, GitHubRefusal> {
+        let body = json!({ "query": mutation, "variables": variables });
+        self.ask(&["graphql"], &body)
+    }
+
+    async fn password(&self) -> std::result::Result<SecretValue, GitHubProblem> {
+        Err(GitHubProblem::NoSuch)
     }
 }
 
@@ -355,6 +423,14 @@ impl GitHubReader for Hall {
     async fn writer(&self) -> std::result::Result<Option<Arc<dyn GitHubWriter>>, GitHubProblem> {
         let login = self.signed_in.clone();
         Ok(login.map(|login| login as Arc<dyn GitHubWriter>))
+    }
+
+    async fn owners_writer(&self) -> std::result::Result<Arc<dyn GitHubWriter>, GitHubProblem> {
+        if let Some(servo) = self.writer().await? {
+            return Ok(servo);
+        }
+        let gh = self.gh.clone().ok_or(GitHubProblem::NotInstalled)?;
+        Ok(Arc::new(FakeGh(gh)))
     }
 }
 
@@ -617,6 +693,8 @@ impl World {
         let info = ExecutorInfo::new(shape.sandboxed, "test");
         let mut env = env.to_vec();
         env.push(("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()));
+        // Git can have something to say beside its answer, as it does in many projects.
+        env.push(("GIT_TRACE".to_owned(), "1".to_owned()));
         state.set_confinement(Arc::new(ProcessExecutor::new("test", info)), env);
         state.set_redactor(Some(Arc::new(redact)));
         let said = Arc::clone(&heard.said);
@@ -654,6 +732,7 @@ impl World {
             asked: AtomicUsize::new(0),
             protected: Mutex::default(),
             signed_in: shape.signed_in.then(Arc::default),
+            gh: shape.gh.then(|| root.join("gh")),
             needs: Mutex::default(),
         });
         let gh = root.join("gh");
@@ -667,11 +746,7 @@ impl World {
             ),
         );
         std::fs::create_dir(root.join("answers")).expect("a folder");
-        let git = crate::write::program("git");
-        let hub = Arc::new(Hub::new(crate::write::Programs::known(
-            shape.gh.then_some(gh),
-            git,
-        )));
+        let hub = Arc::new(Hub::default());
         let handle = GitHubHandle::default();
         let reader = shape.github.then(|| hall.clone() as Arc<dyn GitHubReader>);
         handle.provide(reader);
@@ -707,9 +782,8 @@ impl World {
         if track.state().store.is_none() {
             let home = track.home().expect("a folder");
             let url = self.hall.bare.to_string_lossy().into_owned();
-            let git = crate::write::program("git").expect("git");
             let format = format_of(&self.ctx(), &home).await.expect("a format");
-            let store = Store::at(git, &home, format, url, "file").await;
+            let store = Store::at(&home, format, url, "file").await;
             let login = self.hall.writer().await.expect("known");
             track.state().store = Some(store.expect("a store").with_login(login));
         }

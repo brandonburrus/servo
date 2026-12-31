@@ -230,7 +230,7 @@ impl AutoMerge for App {
                 return Ok(AutoMergeStarted::new(asks));
             }
             if pull.set_to_merge {
-                let writer = track.writer(&way.repository).await.map_err(failed)?;
+                let writer = track.writer().await.map_err(failed)?;
                 let off = writer.leave_merging_to_us(&pull.id).await;
                 off.map_err(|refusal| {
                     let why = track.ctx.redact(&refusal.says);

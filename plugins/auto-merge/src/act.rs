@@ -355,7 +355,7 @@ impl Track {
                 Some(_) => {}
             }
         }
-        let writer = self.writer(&way.repository).await?;
+        let writer = self.writer().await?;
         let refused =
             |refusal: crate::write::Refusal| format!("GitHub refused it: {}", refusal.says);
         if let Some(text) = text {
@@ -484,7 +484,7 @@ impl Track {
             });
         };
         let number = *number;
-        let (way, followed, pull) = self.at_hand(number).await?;
+        let (_, followed, pull) = self.at_hand(number).await?;
         let job = pull
             .failed()
             .find(|check| check.name == name)
@@ -503,7 +503,7 @@ impl Track {
                 quoted(name)
             ));
         }
-        let writer = self.writer(&way.repository).await?;
+        let writer = self.writer().await?;
         let asked = writer.rerun(job).await;
         // GitHub runs one again only when the rest of its workflow is done.
         let waits = matches!(&asked, Err(refusal) if refusal.status == Some(403) && pull.runs());

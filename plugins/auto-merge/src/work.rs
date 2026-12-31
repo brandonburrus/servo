@@ -17,13 +17,13 @@ use servo_agent_sdk::{
 use crate::ask::Ask;
 use crate::brief::Brief;
 use crate::events::sort;
-use crate::git::{Compared, New, Store, format_of, is_exposed, over_ssh};
+use crate::git::{Compared, New, Store, format_of, over_ssh};
 use crate::pull::{self, Pull, Stands, short};
 use crate::settings::Merge;
 use crate::track::{
     Answer, Cause, Fact, Fix, Followed, Merges, Running, State, Track, Yes, now_ms,
 };
-use crate::write::{Login, Merging, Refusal, Writer};
+use crate::write::{Merging, Refusal, Writer};
 
 /// How often GitHub is asked while something goes on there, while something is followed, and
 /// while the session is only shown.
@@ -393,9 +393,8 @@ impl Track {
         let Some(wakes) = self.state().unpushed.get(&number).copied() else {
             return Ok(None);
         };
-        let store = self.store(way).await?;
-        let branches = [pull.branch.as_str(), pull.base.as_str()];
-        store.fetch(&branches).await.map_err(push_failed)?;
+        // The project has GitHub's commits then, so that only what is new crosses over.
+        let (store, _) = self.hand_in(way, pull).await?;
         let onto = store.tip(&pull.branch).await.map_err(push_failed)?;
         let compared = store.compare(&self.ctx, &pull.branch, Some(&onto), &pull.base);
         match compared.await.map_err(push_failed)? {
@@ -510,7 +509,7 @@ impl Track {
             }
         });
         for (name, job) in &followed.to_rerun {
-            let asked = match self.writer(&way.repository).await {
+            let asked = match self.writer().await {
                 Ok(writer) => writer.rerun(*job).await.map_err(|refusal| refusal.says),
                 Err(why) => Err(why),
             };
@@ -547,14 +546,12 @@ impl Track {
             // Whoever signed in or out since then goes another way.
             Some(store) if store.is_for(login.is_some()) => store,
             _ => {
-                let git = self.hub.programs.git();
-                let git = git.ok_or_else(|| Wait::Pause("git was not found".to_owned()))?;
                 let home = self
                     .home()
                     .map_err(|error| Wait::Pause(error.to_string()))?;
                 let ssh = login.is_none() && over_ssh(&self.ctx, &home, &way.repository).await;
                 let format = format_of(&self.ctx, &home).await.map_err(push_failed)?;
-                let store = Store::open(git, &home, &way.repository, format, ssh).await;
+                let store = Store::open(&home, &way.repository, format, ssh).await;
                 let store = store.map_err(push_failed)?.with_login(login.clone());
                 self.state().store = Some(store.clone());
                 store
@@ -581,28 +578,15 @@ impl Track {
 
     /// Whether there is a login to answer and merge with.
     pub(crate) async fn can_write(&self) -> bool {
-        self.hub.programs.gh().is_some() || matches!(self.login().await, Ok(Some(_)))
+        self.writer().await.is_ok()
     }
 
-    /// What changes GitHub: Servo's own sign-in where it reaches the repository, and else a
-    /// `gh` that nobody else can change.
-    pub(crate) async fn writer(&self, repository: &GitHubRepository) -> Result<Writer, String> {
-        let repository = repository.clone();
-        if let Some(servo) = self.login().await? {
-            let login = Login::Servo(servo);
-            return Ok(Writer { login, repository });
-        }
-        let program = self.hub.programs.gh().ok_or("gh is not installed")?;
-        if is_exposed(&program, self.posture().as_ref()) {
-            return Err(format!(
-                "{} can be written by the session's commands, so Servo doesn't use your login \
-                 with it",
-                program.display()
-            ));
-        }
-        let folder = self.home().map_err(|error| error.to_string())?;
-        let login = Login::Gh { program, folder };
-        Ok(Writer { login, repository })
+    /// What changes GitHub: Servo's own sign-in where it reaches the repository, and else `gh`.
+    pub(crate) async fn writer(&self) -> Result<Writer, String> {
+        let reader = self.hub.reader();
+        let reader = reader.ok_or("Auto-Merge needs the github plugin, which is off")?;
+        let writer = reader.owners_writer().await;
+        writer.map(Writer).map_err(|problem| problem.to_string())
     }
 
     /// What the owner has to look at before these commits leave.
@@ -909,7 +893,7 @@ impl Track {
         };
         let warning = unusual(&followed, &pull, &more);
         // Without a way to do it, it is the owner's.
-        let writer = self.writer(&way.repository).await;
+        let writer = self.writer().await;
         let merge = match &writer {
             Ok(_) => followed.settings.merge,
             Err(_) => Merge::None,
@@ -1074,7 +1058,7 @@ impl Track {
         if !same {
             return Ok(true);
         }
-        let writer = self.writer(&way.repository).await.map_err(Wait::Pause)?;
+        let writer = self.writer().await.map_err(Wait::Pause)?;
         let merges = Merges {
             yes,
             method: place.method.clone(),
@@ -1167,7 +1151,7 @@ impl Track {
     /// See what became of a merge that GitHub was asked for.
     async fn watch_merge(&self, way: &Way, pull: &Pull, merges: Merges) -> Result<bool, Wait> {
         if let Some(name) = &merges.name {
-            let writer = self.writer(&way.repository).await.map_err(Wait::Pause)?;
+            let writer = self.writer().await.map_err(Wait::Pause)?;
             let asked = writer.merged(pull.number, name).await;
             return self.merging(pull, merges.clone(), asked);
         }
@@ -1259,11 +1243,8 @@ impl Track {
             "Auto-Merge is off for #{number}. Commits already pushed stay"
         ));
         if let Some(pull) = queued {
-            let late = match self.able().await {
-                Ok((_, repository)) => match self.writer(&repository).await {
-                    Ok(writer) => writer.leave_queue(&pull.id).await.is_err(),
-                    Err(_) => true,
-                },
+            let late = match self.writer().await {
+                Ok(writer) => writer.leave_queue(&pull.id).await.is_err(),
                 Err(_) => true,
             };
             if late {

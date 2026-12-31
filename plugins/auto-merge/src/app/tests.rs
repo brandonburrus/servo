@@ -181,7 +181,7 @@ async fn what_can_not_be_done_says_why() {
     let mut other = there.app.around.clone();
     other.trusted = false;
     let there = App {
-        hub: Arc::new(Hub::new(crate::write::Programs::known(None, None))),
+        hub: Arc::default(),
         around: other,
     };
     let status = there.look(session()).await.expect("it is answered");

@@ -489,7 +489,7 @@ pub(crate) async fn follow(
                 );
                 return Ok(());
             }
-            let writer = track.writer(&way.repository).await?;
+            let writer = track.writer().await?;
             let off = writer.leave_merging_to_us(&pull.id).await;
             off.map_err(|refusal| format!("GitHub didn't turn its own off: {}", refusal.says))?;
         }

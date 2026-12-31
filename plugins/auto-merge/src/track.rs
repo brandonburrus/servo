@@ -17,7 +17,6 @@ use tokio::task::AbortHandle;
 use crate::git::Store;
 use crate::pull::{Place, Pull, Talk};
 use crate::settings::{Config, Settings};
-use crate::write::Programs;
 
 /// The file in the plugin's folder of the session.
 const FILE: &str = "state.json";
@@ -486,11 +485,11 @@ pub(crate) struct State {
 }
 
 /// What does not depend on the session.
+#[derive(Default)]
 pub(crate) struct Hub {
     config: Mutex<Config>,
     github: Mutex<GitHubHandle>,
     track: Mutex<Option<Arc<Track>>>,
-    pub(crate) programs: Programs,
 }
 
 /// Where a registration runs.
@@ -502,15 +501,6 @@ pub(crate) struct Around {
 }
 
 impl Hub {
-    pub(crate) fn new(programs: Programs) -> Self {
-        Self {
-            config: Mutex::default(),
-            github: Mutex::default(),
-            track: Mutex::default(),
-            programs,
-        }
-    }
-
     /// Go by what was just registered.
     pub(crate) fn set_up(&self, config: Config, github: GitHubHandle) {
         *lock(&self.config) = config;

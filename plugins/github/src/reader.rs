@@ -114,7 +114,8 @@ impl GitHubReader for Reader {
             return Ok(servo);
         }
         let repository = self.wanted().await?;
-        Ok(Arc::new(self.github.gh_writer(&self.folder, repository)))
+        let gh = self.github.gh_writer(&self.folder, repository)?;
+        Ok(Arc::new(gh))
     }
 
     async fn need(&self) -> Option<GitHubNeed> {

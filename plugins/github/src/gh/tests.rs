@@ -7,7 +7,11 @@ const SOON: Duration = Duration::from_secs(20);
 /// A `gh` that does what `script` says.
 pub(crate) fn scripted(folder: &Path, script: &str) -> Gh {
     let program = folder.join("gh");
-    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).expect("a script");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\ncd '{}'\n{script}\n", folder.display()),
+    )
+    .expect("a script");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("a mode");
     Gh::at(program)
 }

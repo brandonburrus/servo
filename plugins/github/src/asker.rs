@@ -91,12 +91,21 @@ impl Asker {
     }
 
     /// What changes `repository` with the login of `gh`.
-    pub(crate) fn gh_writer(&self, folder: &Path, repository: &Repository) -> GhWriter {
-        GhWriter {
+    ///
+    /// # Errors
+    ///
+    /// There is no `gh` that can be used.
+    pub(crate) fn gh_writer(
+        &self,
+        folder: &Path,
+        repository: &Repository,
+    ) -> Result<GhWriter, Problem> {
+        self.gh.is_there(folder)?;
+        Ok(GhWriter {
             gh: self.gh.clone(),
             folder: folder.to_owned(),
             repository: repository.clone(),
-        }
+        })
     }
 
     /// `said` by `gh`, with what the owner can do when it has no login: Servo has its own.

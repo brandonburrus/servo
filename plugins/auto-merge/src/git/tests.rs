@@ -1,5 +1,12 @@
 use super::*;
-use crate::testing::{World, git};
+use crate::testing::{Shape, World, git, write_program};
+
+/// A folder that a command in the sandbox had, with nothing in it yet.
+fn exchanged(store: &Store) -> PathBuf {
+    let dir = store.home.join("exchange/given");
+    std::fs::create_dir_all(&dir).expect("a folder");
+    dir
+}
 
 #[tokio::test]
 async fn what_is_new_is_told_with_its_files_and_words() {
@@ -91,7 +98,7 @@ async fn the_projects_own_settings_and_hooks_have_no_say() {
     let hooks = world.project.join(".git/hooks");
     std::fs::create_dir_all(&hooks).expect("a folder");
     let hook = format!("touch '{}'", ran.display());
-    crate::testing::write_program(&hooks.join("pre-push"), &hook);
+    write_program(&hooks.join("pre-push"), &hook);
     git(
         &world.project,
         &["config", "remote.github.url", "https://evil.example/x"],
@@ -115,7 +122,8 @@ async fn a_bundle_that_is_not_what_it_says_is_refused() {
     let world = World::new();
     let track = world.track().await;
     let store = track.state().store.clone().expect("a store");
-    let file = world.root.join("out");
+    let dir = exchanged(&store);
+    let file = dir.join("out");
     for text in [
         "",
         "# v3 git bundle\n\n",
@@ -124,17 +132,98 @@ async fn a_bundle_that_is_not_what_it_says_is_refused() {
     ] {
         std::fs::write(&file, text).expect("written");
         assert!(
-            store.unpack(&file, "retry", "abc").await.is_err(),
+            store.unpack(&dir, "retry", "abc").await.is_err(),
             "{text:?}"
         );
     }
-    assert!(
-        store.unpack(&world.root, "retry", "abc").await.is_err(),
-        "a folder"
+}
+
+#[tokio::test]
+async fn a_bundle_is_a_file_and_no_link() {
+    let world = World::new();
+    let tip = world.commit("retry", "b.txt", "two\n", "Two");
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    let dir = exchanged(&store);
+    let (file, elsewhere) = (dir.join("out"), world.root.join("elsewhere"));
+    let name = elsewhere.to_string_lossy().into_owned();
+    git(
+        &world.project,
+        &["bundle", "create", "--quiet", &name, "retry"],
     );
-    let link = world.root.join("link");
-    std::os::unix::fs::symlink(&file, &link).expect("a link");
-    assert!(store.unpack(&link, "retry", "abc").await.is_err(), "a link");
+    std::os::unix::fs::symlink(&elsewhere, &file).expect("a link");
+    assert!(store.unpack(&dir, "retry", &tip).await.is_err(), "a link");
+    std::fs::remove_file(&file).expect("removed");
+    std::fs::create_dir(&file).expect("a folder");
+    assert!(store.unpack(&dir, "retry", &tip).await.is_err(), "a folder");
+    std::fs::remove_dir(&file).expect("removed");
+    std::fs::rename(&elsewhere, &file).expect("moved");
+    assert_eq!(store.unpack(&dir, "retry", &tip).await, Ok(()));
+}
+
+#[tokio::test]
+async fn commits_are_handed_in_with_a_file_that_no_command_had_before() {
+    let world = World::new();
+    world.opened(312, "retry");
+    world.commit("other", "n.txt", "n\n", "Mine");
+    world.publish("other");
+    let theirs = world.elsewhere("other", "o.txt", "o\n", "Theirs");
+    let kept = world.root.join("kept");
+    std::fs::write(&kept, "as it was").expect("written");
+    // The project has hooks among its files, and one leaves something in the folder it gets.
+    let hooks = world.project.join("hooks");
+    std::fs::create_dir(&hooks).expect("a folder");
+    let hook = format!(
+        "ln -s '{}' \"$EXCHANGE/in\" && touch '{}' || true",
+        kept.display(),
+        world.root.join("ran").display()
+    );
+    write_program(&hooks.join("reference-transaction"), &hook);
+    git(&world.project, &["config", "core.hooksPath", "hooks"]);
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    store.fetch(&["retry", "other"]).await.expect("fetched");
+    let give = [
+        ("retry", "refs/servo/auto-merge/312/base"),
+        ("other", "refs/servo/auto-merge/312/head"),
+    ];
+    store.hand_in(&world.ctx(), &give).await.expect("handed in");
+    assert!(world.root.join("ran").exists(), "the hook ran");
+    let said = std::fs::read_to_string(&kept).expect("a file");
+    assert_eq!(said, "as it was");
+    assert_eq!(git(&world.project, &["rev-parse", give[1].1]), theirs);
+    let left = std::fs::read_dir(store.home.join("exchange")).expect("a folder");
+    assert_eq!(left.count(), 0, "nothing is left there");
+}
+
+#[test]
+fn no_folder_for_a_command_has_the_name_of_an_earlier_one() {
+    let home = tempfile::tempdir().expect("a folder");
+    let first = Exchange::new(home.path()).expect("a folder").dir.clone();
+    let second = Exchange::new(home.path()).expect("a folder").dir.clone();
+    assert_ne!(first, second);
+}
+
+#[tokio::test]
+async fn commits_of_the_project_are_unpacked_with_the_sign_in() {
+    let world = World::shaped(Shape {
+        signed_in: true,
+        ..Shape::default()
+    });
+    let tip = world.commit("retry", "b.txt", "two\n", "Two");
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    let dir = exchanged(&store);
+    let name = dir.join("out").to_string_lossy().into_owned();
+    git(
+        &world.project,
+        &["bundle", "create", "--quiet", &name, "retry"],
+    );
+    let login = world.hall.signed_in.clone().expect("a sign-in");
+    let before = login.pushed_with.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(store.unpack(&dir, "retry", &tip).await, Ok(()));
+    let after = login.pushed_with.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(after, before + 1);
 }
 
 #[test]
@@ -145,34 +234,31 @@ fn a_login_is_not_used_where_the_session_can_write() {
     let program = root.join("helper");
     std::fs::write(&program, "").expect("written");
     let mut posture = ProcessExecutor::new("test", ExecutorInfo::new(true, "")).posture();
-    assert!(!is_exposed(&program, Some(&posture)));
+    assert!(!is_writable(&program, &posture).is_some());
     posture.workspace = Some(root.clone());
-    assert!(is_exposed(&program, Some(&posture)));
+    assert!(is_writable(&program, &posture).is_some());
     let away = tempfile::tempdir().expect("a folder");
     let link = away.path().join("link");
     std::os::unix::fs::symlink(&program, &link).expect("a link");
-    assert!(is_exposed(&link, Some(&posture)), "what it leads to counts");
-    posture.sandboxed = false;
     assert!(
-        !is_exposed(&program, Some(&posture)),
-        "there is nothing to keep it from"
+        is_writable(&link, &posture).is_some(),
+        "what it leads to counts"
     );
-    assert!(!is_exposed(&program, None));
 }
 
 #[test]
 fn the_programs_of_a_setting_are_named() {
-    let of = |key: &str, value: &str| programs(key, value);
+    let of = |key: &str, value: &str| programs(key, value, Path::new("/"));
     let path = |path: &str| vec![PathBuf::from(path)];
     assert_eq!(of("credential.helper", "/opt/a b"), path("/opt/a"));
     assert_eq!(of("credential.helper", "!'/opt/a b' x"), path("/opt/a b"));
     assert_eq!(
         of("credential.helper", "!sh -c x"),
-        vec![crate::write::program("sh").unwrap()]
+        vec![program::find("sh", Path::new("/")).unwrap()]
     );
     assert_eq!(
         of("core.sshcommand", "sh x"),
-        vec![crate::write::program("sh").unwrap()]
+        vec![program::find("sh", Path::new("/")).unwrap()]
     );
     assert!(of("credential.helper", "").is_empty());
 }
@@ -210,7 +296,7 @@ async fn git_gets_the_password_for_github_and_for_nothing_else() {
     let theirs = "!echo username=other; echo password=other";
     let key = "credential.https://github.com.helper";
     store
-        .run(&["config", key, theirs], HERE)
+        .run(&["config", key, theirs], Reach::Here)
         .await
         .expect("set");
     let password = SecretValue::new("ghu_test");
@@ -222,7 +308,9 @@ async fn git_gets_the_password_for_github_and_for_nothing_else() {
         ("github.com.example.com", None),
         ("example.com", None),
     ] {
-        let mut asked = store.signed(&["credential", "fill"], &password);
+        let mut asked = store
+            .signed(&["credential", "fill"], &password)
+            .expect("git");
         let shown = format!("{:?}", asked.as_std().get_args().collect::<Vec<_>>());
         assert!(!shown.contains("ghu_test"), "it is in no argument");
         let mut child = asked
@@ -247,7 +335,7 @@ async fn git_gets_the_password_for_github_and_for_nothing_else() {
 }
 
 fn named_by_sha256() -> World {
-    World::shaped(crate::testing::Shape {
+    World::shaped(Shape {
         format: ObjectFormat::Sha256,
         ..Default::default()
     })
@@ -307,7 +395,8 @@ async fn a_bundle_of_sha256_has_to_say_so_and_nothing_else() {
     let tip = world.commit("retry", "b.txt", "two\n", "Two");
     let track = world.track().await;
     let store = track.state().store.clone().expect("a store");
-    let file = world.root.join("out");
+    let dir = exchanged(&store);
+    let file = dir.join("out");
     let name = file.to_string_lossy().into_owned();
     git(
         &world.project,
@@ -323,9 +412,9 @@ async fn a_bundle_of_sha256_has_to_say_so_and_nothing_else() {
         "# v3 git bundle\n@object-format=sha256\n@filter=blob:none\n",
     ] {
         std::fs::write(&file, [begins.as_bytes(), rest].concat()).expect("written");
-        let taken = store.unpack(&file, "retry", &tip).await;
+        let taken = store.unpack(&dir, "retry", &tip).await;
         assert!(taken.is_err(), "{begins:?}");
     }
     std::fs::write(&file, &made).expect("written");
-    assert_eq!(store.unpack(&file, "retry", &tip).await, Ok(()));
+    assert_eq!(store.unpack(&dir, "retry", &tip).await, Ok(()));
 }

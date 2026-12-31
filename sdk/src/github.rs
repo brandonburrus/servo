@@ -78,6 +78,8 @@ pub enum GitHubProblem {
     RateLimit,
     /// The program that has the login is not there.
     NotInstalled,
+    /// The program that has the login can't be trusted with it, for this reason.
+    NotTrusted(String),
     /// There is no login for this host.
     NotSignedIn(String),
     /// Nothing came back.
@@ -103,6 +105,7 @@ impl fmt::Display for GitHubProblem {
             Self::NoSuch => f.write_str("no such issue or PR, or no access to this repository"),
             Self::RateLimit => f.write_str("GitHub rate limit reached"),
             Self::NotInstalled => f.write_str("gh is not installed"),
+            Self::NotTrusted(why) => f.write_str(why),
             Self::NotSignedIn(host) if host == "github.com" => {
                 f.write_str("not signed in to GitHub: run /github")
             }
@@ -150,7 +153,11 @@ pub trait GitHubReader: Send + Sync + 'static {
     /// What changes the repository with the login that also reads it: Servo's own sign-in where
     /// it reaches, and else the one of `gh`.
     ///
-    /// Only for what the owner does themselves at an app. Its password is not given out.
+    /// Only for what the owner asked for. The password of `gh` is not given out.
+    ///
+    /// # Errors
+    ///
+    /// There is no such login, or no `gh` to use it with.
     async fn owners_writer(&self) -> Result<Arc<dyn GitHubWriter>, GitHubProblem> {
         self.writer().await?.ok_or(GitHubProblem::NoSuch)
     }
