@@ -1677,7 +1677,7 @@ impl Raw {
     async fn greet(&mut self) {
         let hello = serde_json::json!({"protocol": 8, "version": "x", "client": "script"});
         let welcome = self.call(1, "hello", hello).await;
-        assert_eq!(welcome["result"]["protocol"], 7, "{welcome}");
+        assert_eq!(welcome["result"]["protocol"], 8, "{welcome}");
     }
 }
 
