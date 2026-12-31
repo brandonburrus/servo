@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 
 # Plans
 
-**Status**: Planned. The owner had the idea on 2026-12-31 and has not approved this design, its screens, or its texts for the model. What is [not decided by them](#for-the-owner-to-decide) is listed at the end · **Owner**: @brandonburrus
+**Status**: Planned. The owner approved this design, its [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), the texts for the model, and the new crate on 2026-12-31. A later change to a screen or a text goes to them again. [What they decided](#what-the-owner-decided) is listed at the end · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F116`) · **Decisions**: [ADR-0175](../adr/0175-plan-mode-holds-what-git-would-show.md)
 
 In plan mode the model looks around, writes a plan, and can't change the project. The owner approves the plan, sends it back, or cancels it. The tasks of an approved plan
@@ -385,7 +385,7 @@ The owner asked for this too, as a short way to [`/goal`](goals.md).
 
 ## What the owner sees
 
-The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), which the owner has not approved. In the terminal:
+The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), which the owner approved. In the terminal:
 
 - **Over the prompt field**, before the goal: `Plan: Planning`, `Plan: Needs you`, then `Plan: 2 of 7`, and `Plan: 4 of 7, 1 failed`.
 - **When plan mode starts**, `Plan mode: Creating a plan with tasks for you to review before making any changes`. The owner chose these words, and they are the same whoever started it. Without a sandbox, a second line says that nothing enforces it.
@@ -454,13 +454,13 @@ The owner asked for it on the whole screen, because a plan can be long.
 - **Handing a plan to an agent or a workflow.**
 - **A list of the work of several agents.** A task has no one assigned.
 
-## For the owner to decide
+## What the owner decided
 
-Said by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; tasks drawn as in Copilot; a numbered folder for each plan, apart from the scratch folder; notes while they read, and an approval with notes; that a plan can change while it is carried out; that it can be handed off with its files, or run as a goal; the words of the line that starts plan mode; `/plan cancel` at any time, and that the model has to ask to leave, except from a plan mode that it started itself and in which it proposed nothing; that the plan is pinned in the context; that the model asks until the request is clear before it plans; and the changes after a critic had read the design.
+Asked for by the owner on 2026-12-31: what git would show is held; the model may start a plan by itself, is encouraged to, and a setting makes that stricter; automations can't; the review takes the whole screen, with nested tasks, the regular Markdown look, and the files of the plan; tasks drawn as in Copilot; a numbered folder for each plan, apart from the scratch folder; notes while they read, and an approval with notes; that a plan can change while it is carried out; that it can be handed off with its files, or run as a goal; the words of the line that starts plan mode; `/plan cancel` at any time, and that the model has to ask to leave, except from a plan mode that it started itself and in which it proposed nothing; that the plan is pinned in the context; that the model asks until the request is clear before it plans; and the changes after a critic had read the design.
 
-Proposed here, and open:
+Proposed here, and approved with the design:
 
-1. **A new crate**, `servo-agent-plugin-plan`, which needs their approval. The other way is core, where it can't be removed.
+1. **A new crate**, `servo-agent-plugin-plan`, and not core, where it couldn't be removed.
 2. **Outside git the whole folder is held** where the sandbox runs, and not only by instruction as they first asked.
 3. **An ignored folder is writable and a single ignored file isn't.**
 4. `Approve`, `Send back with notes`, and `Cancel` with no plain reject, the frozen copy, one reminder that doesn't block, Markdown and images first, and no tasks without a plan.
