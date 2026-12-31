@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { type Side, layAt } from "./Tree";
 import { Ui } from "./icons";
 
 /**
@@ -57,9 +58,9 @@ export const ComingTree = ({ label }: { label: string }) => (
 );
 
 /** The tree with a file beside it, or under it. */
-export const ComingFiles = ({ label, isAbove, hasTree }: { label: string; isAbove: boolean; hasTree: boolean }) => (
-  <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
-    {hasTree && <div className={`flc ${isAbove ? "above" : "beside"}`}><ComingTree label={label} /></div>}
+export const ComingFiles = ({ label, side, hasTree }: { label: string; side: Side; hasTree: boolean }) => (
+  <div style={layAt(side)}>
+    {hasTree && <div className={`flc ${side === "above" ? "above" : "beside"}`}><ComingTree label={label} /></div>}
     <div className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", paddingTop: 34 }}>
       <div className="paper" style={{ flex: 1, minHeight: 0, borderRadius: "var(--inner)" }}><ComingText isCode label="Reading the file" /></div>
     </div>

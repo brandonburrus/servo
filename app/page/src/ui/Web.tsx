@@ -10,6 +10,7 @@ import { useStore } from "../model/store";
 import { sized } from "../model/words";
 import type icons from "../design/ui.json";
 import { MarkList, Marking, Picture, Tools, countOf } from "./Annotate";
+import { useBelow } from "./below";
 import { Again } from "./Coming";
 import { afterPaint } from "./drawn";
 import { Icon, Ui } from "./icons";
@@ -36,6 +37,10 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
   const tool = canMark ? browser.tool : null;
   const [hasMenu, setMenu] = useState(false);
   const [saysAge, setSaysAge] = useState(false);
+  const dots = useRef<HTMLButtonElement>(null);
+  const old = useRef<HTMLButtonElement>(null);
+  const ages = useRef<HTMLDivElement>(null);
+  useBelow(saysAge, () => old.current, ages);
   const { ways, isLoading, sized: narrow } = shown?.tab ?? { ways: { back: false, forward: false }, isLoading: false, sized: null };
   const { address = "" } = shown ?? {};
   useEffect(() => {
@@ -71,11 +76,11 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
         </button>
         <Address key={shown?.id ?? ""} address={address} icon={!address ? "globe" : browser.sites.own(address) ? "server" : address.startsWith("https:") ? "lock-keyhole" : "globe"} go={(it) => void browser.goes(it)} />
         {isOld() && (
-          <button type="button" className="wold" aria-expanded={saysAge} title="The browser is old" onClick={() => setSaysAge(!saysAge)}>
+          <button ref={old} type="button" className="wold" aria-expanded={saysAge} title="The browser is old" onClick={() => setSaysAge(!saysAge)}>
             <Ui of="newer" size={14} />{daysOld()} days old
           </button>
         )}
-        <button type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!shown?.tab} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
+        <button ref={dots} type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!shown?.tab} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
       </div>
       <div className="wmid">
         <div className="wview">
@@ -88,14 +93,14 @@ export function Web({ at, browser, host, isInView, isWide, flipWide }: {
       {saysAge && (
         <>
           <div className="veil" style={{ position: "fixed", inset: 0, zIndex: 4 }} onClick={() => setSaysAge(false)} />
-          <div className="glass pop tr on wop" role="dialog" aria-label="The age of the browser">
+          <div ref={ages} className="glass pop tr on wop" role="dialog" aria-label="The age of the browser">
             <b>This browser is {daysOld()} days old</b>
             <p>{`Chromium ${CHROMIUM.major}, from ${CHROMIUM.from.toLocaleDateString("en-US", { month: "short", day: "numeric" })}. Security holes found since then are still open in it. A new version of Servo brings a newer one.`}</p>
           </div>
         </>
       )}
       {hasMenu && shown?.tab && (
-        <More close={() => setMenu(false)} items={[
+        <More button={() => dots.current} close={() => setMenu(false)} items={[
           ["phone", narrow ? "Full width" : "Phone width", () => void browser.flipPhone(shown)],
           ["external-link", "Open in your browser", () => host.openLink(address)],
           ["cookie", "Clear cookies and sign-ins", () => void browser.clears(shown)],
@@ -136,14 +141,15 @@ function Address({ address, icon, go }: { address: string; icon: keyof typeof ic
   );
 }
 
-function More({ items, close }: { items: [keyof typeof icons, string, () => void][]; close: () => void }) {
+function More({ items, close, button }: { button: () => Element | null; items: [keyof typeof icons, string, () => void][]; close: () => void }) {
   const keys = useMenuKeys<HTMLDivElement>(true);
+  useBelow(true, button, keys.ref);
   return (
     <>
       <div className="veil" style={{ position: "fixed", inset: 0, zIndex: 4 }} onClick={close} />
       <div
         {...keys} className="glass pop tr on" role="menu" aria-label="More"
-        style={{ position: "absolute", top: 72, right: 8, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+        style={{ position: "absolute", top: 0, left: 0, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
       >
         {items.map(([icon, name, does]) => <MenuItem key={name} icon={icon} name={name} pick={() => { close(); does(); }} />)}
       </div>

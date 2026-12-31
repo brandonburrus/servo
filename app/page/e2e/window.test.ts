@@ -143,7 +143,7 @@ test("a folder that servo app opens has a new session, in an app that runs and i
     shell.opens(two!);
     await app.box("h2", "New session in two");
     expect((await app.field()).text).toBe("Look here");
-    await app.box('nav[aria-label="Sessions"]', "Sessions");
+    await app.box('nav[aria-label="Sessions"]');
 
     shell.opened = [one!];
     await app.again();

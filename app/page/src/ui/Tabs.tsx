@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useBelow } from "./below";
 import { spelled } from "../model/seen";
 import { Icon } from "./icons";
 import { NameField } from "./NameField";
@@ -41,6 +42,7 @@ export function Tabs({ label, all, tabs, children, end, moves }: {
   const strip = useRef<HTMLDivElement>(null);
   const [hasMore, setMore] = useState(false);
   const [isOpen, setOpen] = useState(false);
+  const down = useRef<HTMLButtonElement>(null);
   const on = tabs.find((it) => it.isOn);
   const last = useRef<string | null>(null);
 
@@ -94,10 +96,10 @@ export function Tabs({ label, all, tabs, children, end, moves }: {
       </div>
       {children}
       {hasMore && (
-        <button type="button" className={`ib sm tmore ${isOpen ? "on" : ""}`} aria-label={all} title={all} aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}><Icon of="DOWN" /></button>
+        <button ref={down} type="button" className={`ib sm tmore ${isOpen ? "on" : ""}`} aria-label={all} title={all} aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}><Icon of="DOWN" /></button>
       )}
       {end}
-      {isOpen && <All label={all} tabs={tabs} close={() => setOpen(false)} />}
+      {isOpen && <All label={all} tabs={tabs} close={() => setOpen(false)} button={() => down.current} />}
     </div>
   );
 }
@@ -119,8 +121,9 @@ function drags(event: React.PointerEvent, id: string, moves: (from: string, to: 
   for (const kind of ["pointerup", "pointercancel"]) window.addEventListener(kind, () => stop.abort(), stop);
 }
 
-function All({ label, tabs, close }: { label: string; tabs: TabOf[]; close: () => void }) {
+function All({ label, tabs, close, button }: { button: () => Element | null; label: string; tabs: TabOf[]; close: () => void }) {
   const keys = useMenuKeys<HTMLDivElement>(true);
+  useBelow(true, button, keys.ref);
   return (
     <>
       <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />

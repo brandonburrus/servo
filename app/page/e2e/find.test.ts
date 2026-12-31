@@ -36,6 +36,7 @@ test("⌘F finds text in the file that was used last, and moves nothing when it 
     await app.click(".nd", "long.ts");
     const top = async () => (await app.box(".cm-line", "const value1 ")).top;
     const before = await top();
+    await app.hover(".cme");
     app.shell.menu("find");
     await app.box(".findf .findb");
     expect(await app.isThere(".findt")).toBe(false);
@@ -86,6 +87,33 @@ test("⌘F finds text in the file that was used last, and moves nothing when it 
     await app.click('[role="log"] p', "A needle");
     app.shell.menu("find");
     await app.box(".findt");
+  }));
+
+test("⌘F opens the search of what is under the pointer", () =>
+  inFiles(async (app) => {
+    const has = (label: string) => app.until(`the keyboard is in ${label}`, (label: string) => document.activeElement?.getAttribute("aria-label") === label, label);
+    await app.send("Begin");
+    await app.click(".ask button", "Trust this folder");
+    await app.says("A needle");
+    await app.hover(".nd", "README.md");
+    app.shell.menu("find");
+    await has("Find a file");
+    await app.hover(".doc");
+    app.shell.menu("find");
+    await app.until("the search of the file has the keyboard", () => !!document.activeElement?.closest(".findf"));
+    // The conversation has its own, though the file was used last.
+    await app.hover('[role="log"] p', "A needle");
+    app.shell.menu("find");
+    await app.until("the search of the conversation has the keyboard", () => !!document.activeElement?.closest(".findt"));
+    await app.hover(".side1 .sech");
+    app.shell.menu("find");
+    await app.box('[aria-label="Search everything"]');
+    await app.page.press("Escape");
+    await app.gone('[aria-label="Search everything"]');
+    await app.click(".hgo");
+    await app.hover(".hall");
+    app.shell.menu("find");
+    await has("Search sessions");
   }));
 
 test("⌘F finds text in the changes", () =>

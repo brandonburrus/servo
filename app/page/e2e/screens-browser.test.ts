@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { expect, test } from "vitest";
 import { look, wait } from "./app";
-import { QUESTION, ask, click, isLevel, open, page } from "./screens";
+import { QUESTION, ask, click, isLevel, isUnder, open, page } from "./screens";
 
 /** The browser in the side panel. */
 
@@ -81,8 +81,8 @@ test.skipIf(!HAS_BROWSER)("the model's first page, its pictures, and a file that
   await page.run(() => (window as never as { comes: () => void }).comes());
   await click(".wdl button", "Show in Finder");
   await isLevel("a file that is there");
-  await click(".wold");
-  await isLevel("how old the browser is", true);
+  await isUnder(".wold");
+  await isUnder('.wad button[aria-label="More"]');
 
   await open("scene=pictures");
   await click("button.fold");

@@ -128,3 +128,38 @@ export function unlike(): string[] {
       return [`${a.name} is ${a.box.height} high with corners of ${a.round}, and ${b.name} beside it ${b.box.height} with ${b.round}`];
     }));
 }
+
+/**
+ * Where the space around things is uneven. In an open menu every line between its rows ends where the words begin and end,
+ * its rows begin at one line, and there is as much room at its top as at its bottom. A small button in a row has the same room above, below, and
+ * at its nearer side.
+ */
+export function uneven(): string[] {
+  const found: string[] = [];
+  const said = (it: Element) => (it.getAttribute("aria-label") ?? (it as HTMLElement).innerText ?? it.className).trim().replace(/\s+/g, " ").slice(0, 40);
+  const isSeen = (it: Element) => it.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && it.getBoundingClientRect().height > 0;
+  /** From the edge of a menu to its lines, and to what its rows begin with. */
+  const [INSET, MOST] = [16, 0.6];
+  for (const menu of document.querySelectorAll(".pop.on")) {
+    if (!isSeen(menu) || menu.getAnimations().length) continue;
+    const box = menu.getBoundingClientRect();
+    for (const it of menu.querySelectorAll(".sepl")) {
+      const { left, right } = it.getBoundingClientRect();
+      if (!isSeen(it) || (Math.abs(left - box.left - INSET) <= MOST && Math.abs(box.right - right - INSET) <= MOST)) continue;
+      found.push(`${said(menu)}: a line is ${(left - box.left).toFixed(1)} and ${(box.right - right).toFixed(1)} from the edges`);
+    }
+    const rows = [...menu.querySelectorAll(".opt:not(.in),.amr:not(.in)")].filter(isSeen);
+    for (const it of rows) {
+      const from = it.getBoundingClientRect().left + parseFloat(getComputedStyle(it).paddingLeft) - box.left;
+      if (Math.abs(from - INSET) > MOST) found.push(`${said(menu)}: ${said(it)} begins ${from.toFixed(1)} from the edge`);
+    }
+  }
+  for (const it of document.querySelectorAll(".wsh .acts .ib:last-child,.ndw:not(.mk,.uns,:has(>.ffr))>.clp,.hm>.ib,.tbx,.ffd>.ib")) {
+    const own = it.getBoundingClientRect();
+    const row = it.closest(".wsh,.ndw,.hm,.tmt,.ffd")!.getBoundingClientRect();
+    if (!isSeen(it)) continue;
+    const [top, right, bottom] = [own.top - row.top, row.right - own.right, row.bottom - own.bottom];
+    if (Math.max(top, right, bottom) - Math.min(top, right, bottom) > 1) found.push(`${said(it)} has ${[top, right, bottom].map((one) => one.toFixed(1)).join(", ")} above, beside, and below it`);
+  }
+  return found;
+}
