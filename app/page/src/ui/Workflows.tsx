@@ -201,8 +201,7 @@ function Form({ it, desk, place }: { it: Servo.OwnWorkflow; desk: Desk; place: P
   const isLeft = (one: Servo.FormInput) => !one.optional && one.default == null && !(values[one.name] ?? []).some((text) => text.trim());
   const { flows } = desk;
   useEffect(() => void flows.read(), [flows]);
-  // There, a run of this name is that of the project.
-  const isTaken = !it.cwd && !!flows.all?.some((one) => one.name === it.name && one.cwd === root);
+  const isTaken = flows.isTaken(it, root);
   const canStart = !!root && !inputs.some(isLeft) && !isTaken && (!!it.cwd || !!flows.all);
   const start = () => {
     if (!canStart) return;

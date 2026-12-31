@@ -63,7 +63,7 @@ tokio-util = { workspace = true, optional = true, features = ["rt"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-nix = { workspace = true, optional = true, features = ["signal", "process"] }
+nix = { workspace = true, optional = true, features = ["signal", "process", "time"] }
 
 [dev-dependencies]
 insta.workspace = true

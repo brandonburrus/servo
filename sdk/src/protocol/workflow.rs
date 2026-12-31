@@ -5,6 +5,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(feature = "plugin")]
 use crate::protocol::view::WorkflowNote;
 
 /// The plugin that writes [`WorkflowNews`].
@@ -603,6 +604,7 @@ impl WorkflowNews {
     }
 
     /// What a surface knows of the line besides its text.
+    #[cfg(feature = "plugin")]
     #[must_use]
     pub fn note(&self) -> WorkflowNote {
         let (workflow, run) = match self {

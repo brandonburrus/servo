@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt as _;
 
 fn executor() -> ProcessExecutor {
     ProcessExecutor::new("none", ExecutorInfo::new(false, "no sandbox"))
@@ -71,6 +73,47 @@ fn elapsed_times_are_read_in_every_shape_ps_uses() {
     assert_eq!(elapsed_ms("1-01:02:05"), Some(86_400_000 + 3_725_000));
     assert_eq!(elapsed_ms("soon"), None);
     assert_eq!(elapsed_ms("1:2:3:4"), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_lists_processes_without_ps() {
+    let before = now_ms().cast_signed();
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let members = proc_members(Path::new("/proc")).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    let found = members.iter().find(|one| one.pid == child.id()).unwrap();
+    assert_eq!(found.pgid, child.id());
+    assert!(found.is_alive());
+    assert!(
+        within_window(found.started_ms, before),
+        "{before} {}",
+        found.started_ms
+    );
+
+    let folder = tempfile::tempdir().unwrap();
+    assert!(proc_members(folder.path()).is_none(), "no table to read");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_name_does_not_shift_the_fields_of_a_process() {
+    let stat = "7 (a) S (b) Z 1 5 5 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0";
+    let read = parse_stat(7, stat, 1_000).unwrap();
+    assert_eq!((read.pgid, read.started_ms), (5, 3_500));
+    assert!(!read.is_alive());
+    assert!(parse_stat(7, "7 (cut off) S 1", 0).is_none());
+
+    let leaving = "7 (true) X 0 -1 -1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0";
+    let read = parse_stat(7, leaving, 0).expect("it does not spoil the table");
+    assert_eq!(read.pgid, 0);
+    assert!(!read.is_alive());
 }
 
 #[test]

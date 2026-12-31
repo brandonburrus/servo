@@ -174,6 +174,49 @@ fn what_was_corrected_once_is_there_in_a_later_session() {
     assert!(second.failures().is_empty(), "{:?}", second.failures());
 }
 
+/// The owner asks for the open session at once, and with reflection off.
+#[test]
+fn the_open_session_is_read_when_its_owner_asks() {
+    let work = Workspace::new();
+    let first = Mock::start(vec![says("pnpm it is")]);
+    configure(&work, &first, &json!({}));
+    let mut open = terminal(&work, &first);
+    open.wait_for("reader");
+    open.enter("/reflect here");
+    open.wait_for("It has no message yet");
+    types(&mut open, CORRECTION);
+    open.wait_for("pnpm it is");
+    open.enter("/quit");
+    open.wait_to_end();
+    let message = age(&work, CORRECTION)[0];
+
+    let seen = json!({"lessons": [{
+        "kind": "said", "quotes": [{"n": message, "text": CORRECTION}],
+        "failed": null, "passed": null, "memory": null, "known": null, "costly": null,
+    }], "used": []});
+    let written = json!({"notes": [{
+        "id": 0, "keep": true, "name": "use-pnpm", "about": LESSON, "details": "",
+        "all_said": true, "changes": "new",
+    }]});
+    let second = Mock::start(vec![says(&seen.to_string()), says(&written.to_string())]);
+    configure(&work, &second, &json!({}));
+    let id = work.session_of(CORRECTION);
+    let mut again = servo(&work, &second);
+    again.args(["session", "resume", &id]);
+    let mut open = Terminal::start(&again);
+    open.wait_for("pnpm it is");
+    open.enter("/reflect here");
+    open.wait_for("Reading this session");
+    open.wait_for("This session was read: 1 memory");
+    assert_eq!(second.received(), 2);
+    open.enter("/reflect here");
+    open.wait_for("Nothing happened in this session since");
+    open.enter("/reflect");
+    open.wait_for("use-pnpm");
+    assert_eq!(second.received(), 2, "nothing is paid for twice");
+    assert!(second.failures().is_empty(), "{:?}", second.failures());
+}
+
 /// What reads other sessions says so, and turned off it is gone.
 #[test]
 fn the_plugin_says_what_it_reads_and_can_be_off() {

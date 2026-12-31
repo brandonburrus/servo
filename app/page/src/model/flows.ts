@@ -64,6 +64,9 @@ export class Flows extends Store {
     this.changed();
   }
 
+  /** Whether another one would start in the project at `root`, because what a project calls so comes first. */
+  isTaken = (it: Servo.OwnWorkflow, root: string) => !it.cwd && !!this.all?.some((one) => one.name === it.name && one.cwd === root);
+
   /** Ask what a run is to be given, and where it works. */
   starts(it: Servo.OwnWorkflow | null) {
     this.starting = it && { it };

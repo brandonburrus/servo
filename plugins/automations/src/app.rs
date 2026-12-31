@@ -376,13 +376,13 @@ fn ran(line: &Line, now: &ZonedDateTime) -> AutomationRan {
 }
 
 fn day(day: &Day) -> AutomationDay {
-    AutomationDay::new(day.spent.cost_micros, day.spent.tokens, day.runs.into())
+    AutomationDay::new(day.spent.cost_micros, day.spent.tokens, day.runs)
 }
 
 /// What it is held to. Where no price is known, that is its tokens and no cost.
 fn limits(limits: &Limits, is_priced: bool) -> AutomationLimits {
     let time = u64::try_from(limits.time.as_millis()).unwrap_or(u64::MAX);
-    AutomationLimits::new(limits.day_runs.into(), time)
+    AutomationLimits::new(limits.day_runs, time)
         .with_cost_micros(is_priced.then_some(limits.cost_micros))
         .with_day_cost_micros(is_priced.then_some(limits.day_cost_micros))
         .with_tokens(limits.tokens.filter(|_| !is_priced))

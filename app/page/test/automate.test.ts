@@ -4,7 +4,7 @@ import { askOf, answerWith } from "../src/model/ask";
 import { Automations } from "../src/model/automations";
 import { SIZES, commandsOf, drawn, linesOf, planOf, runOf } from "../src/model/flow-drawing";
 import { FlowRun, firstOf, stateOf, topsOf } from "../src/model/flow-run";
-import { flowTitle } from "../src/model/flows";
+import { Flows, flowTitle } from "../src/model/flows";
 import { Problem } from "../src/model/server";
 import { coming, withHours } from "../src/model/words";
 
@@ -163,6 +163,13 @@ test("a run is drawn with a row for each entry, and what failed is what the owne
   // What has not begun is drawn from the plan.
   expect(runOf(run([step(0, "Convert", "waiting", { id: null }), step(0, "Merge", "waiting", { id: null })]))[0]).toMatchObject({ rows: planOf(it.plan).flatMap((part) => ("rows" in part ? part.rows : [])) });
   expect(stateOf(run([step(0, "Approve", "running", { kind: "ask" })], { state: "blocked" }))).toBe("Waits for you");
+});
+
+test("one of the owner's does not start where a project has its own of that name", async () => {
+  const [mine, theirs] = [{ name: "convert" }, { name: "convert", cwd: "/api" }] as Servo.OwnWorkflow[];
+  const flows = new Flows({ ask: async () => ({ workflows: [mine, theirs] }) } as never, () => ["/api", "/web"]);
+  await flows.read();
+  expect([flows.isTaken(mine!, "/api"), flows.isTaken(mine!, "/web"), flows.isTaken(theirs!, "/api")]).toEqual([true, false, false]);
 });
 
 test("names and times are as the app says them", () => {

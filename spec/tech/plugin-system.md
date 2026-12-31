@@ -1422,7 +1422,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `goals` | servo-agent-plugin-goals | `/goal`, the `goal` command of the model, and the turns that keep a session working until the goal is met ([goals](goals.md)) |
 | `automations` | servo-agent-plugin-automations | `automation` command (`propose`, `enable`, `ls`, `show`) and `/automation`, for tasks that start without the owner ([automations](automations.md)) |
 | `search` | servo-agent-plugin-search | `search` command: pages of the web through a service that the owner chose, asked for in the first search ([web search](web-search.md)) |
-| `reflection` | servo-agent-plugin-reflection | Reads finished sessions again in the background and changes memories by them, `/reflect`, and `/reflect setup` ([reflection](reflection.md)) |
+| `reflection` | servo-agent-plugin-reflection | Reads finished sessions again in the background and changes memories by them, `/reflect`, `/reflect here`, and `/reflect setup` ([reflection](reflection.md)) |
 | `workflows` | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
 | `github` | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` ([GitHub references](github.md)) |
 | `external` (deferred, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |

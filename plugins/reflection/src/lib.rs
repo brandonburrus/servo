@@ -36,6 +36,7 @@ mod by_hand;
 mod entries;
 mod files;
 mod helpers;
+mod here;
 mod jobs;
 mod kept;
 mod observe;
