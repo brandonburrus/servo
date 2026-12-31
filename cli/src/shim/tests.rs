@@ -161,10 +161,16 @@ fn session(
     let listener = UnixListener::bind(&socket).expect("bind the session's socket");
     let (sent, received) = mpsc::channel();
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("the shim connects");
-        let mut reader = io::BufReader::new(stream.try_clone().expect("clone the stream"));
-        let mut line = String::new();
-        reader.read_line(&mut line).expect("the request line");
+        // One that looks whether the session is there leaves without a word.
+        let (stream, line) = loop {
+            let (stream, _) = listener.accept().expect("the shim connects");
+            let mut reader = io::BufReader::new(stream.try_clone().expect("clone the stream"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("the request line");
+            if !line.is_empty() {
+                break (stream, line);
+            }
+        };
         let request: Request<InvokeParams> =
             serde_json::from_str(&line).expect("a request arrives");
         sent.send(request).expect("hand the request to the test");

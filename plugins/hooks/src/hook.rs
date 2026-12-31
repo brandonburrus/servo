@@ -240,6 +240,10 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
         return Ok(None);
     };
     let context = context(map, point)?;
+    // An event that only tells of something takes no decision.
+    if !point.can_block() {
+        return Ok(context);
+    }
     let recognized = map.contains_key("decision")
         || map.contains_key("continue")
         || map.contains_key("hookSpecificOutput")
@@ -262,9 +266,6 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
             return Err(Error::Invalid("continue must be a boolean".to_owned()));
         }
         if keep_going.as_bool() == Some(false) {
-            if !point.can_block() {
-                return Err(Error::Invalid(format!("{point} takes no continue: false")));
-            }
             let stop_reason = map
                 .get("stopReason")
                 .map(|value| expect_string(value, "stopReason"))
@@ -283,9 +284,6 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
             return Err(Error::Invalid(format!(
                 "unknown decision {decision}; expected block"
             )));
-        }
-        if !point.can_block() {
-            return Err(Error::Invalid(format!("{point} takes no decision: block")));
         }
         return Ok(Some(HookOutcome::Block {
             reason: reason.unwrap_or_else(|| "blocked by hook".to_owned()),
