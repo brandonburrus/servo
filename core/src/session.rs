@@ -36,6 +36,7 @@ use servo_agent_sdk::{
     SlashCommandEntry, ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput,
     UserMessageInput, hook_words, removed_ids,
 };
+use servo_agent_sdk::{ContextEdit, Told};
 use tokio_util::sync::CancellationToken;
 
 mod backup;
@@ -2623,6 +2624,25 @@ impl Session {
         self.record_beside_identity(CommittedPayload::SessionReadOnly {});
     }
 
+    /// Let go of the project when the plugin that holds it is not there any more, and say so.
+    pub fn release_without_plugin(&mut self) -> Option<Warning> {
+        let plugin = self.place.hold.by()?;
+        if self.settings.plugins.iter().any(|it| it.id == plugin) {
+            return None;
+        }
+        self.place.hold.end(&plugin);
+        self.record_beside_identity(CommittedPayload::ProjectReleased {
+            plugin: plugin.clone(),
+        });
+        Some(Warning::new(
+            format!(
+                "the {plugin} plugin kept commands from changing the project, and it is not \
+                 there any more, so they can change it again"
+            ),
+            format!("servo plugin enable {plugin} turns it on for the next start"),
+        ))
+    }
+
     /// Record that `command` is all that this session can run, which a resume reads back with
     /// [`recorded_only_command`].
     ///
@@ -2759,7 +2779,7 @@ impl Session {
         if let Some(background) = self.shell.background() {
             background.set_passes(Arc::new(permission::JobPasses {
                 permissions: Arc::clone(&self.permissions),
-                read_only: self.place.read_only,
+                read_only: self.place.writes(),
                 dispatcher: Arc::downgrade(dispatcher),
             }));
         }
@@ -2773,7 +2793,7 @@ impl Session {
             agent: self.place.agent.clone(),
             seat: self.place.seat.clone(),
             hooks: self.hooks.clone(),
-            read_only: self.place.read_only,
+            read_only: self.place.writes(),
             only: self.place.only_command.clone(),
             reviews: Reviews {
                 session: self.settings.session_id.clone(),
@@ -3180,6 +3200,8 @@ impl Session {
         self.publish_prompt();
         self.install_checkpoint();
         let cleared = chosen.filter(|_| withdrawn);
+        let mut confinement = confinement;
+        confinement.extend(self.release_without_plugin());
         self.warn_of_reload(&mut report, cleared, confinement, &cache_causes);
         drop(settling);
         // Last, with the new wiring all in place. A session that has not started
@@ -4742,6 +4764,9 @@ impl Session {
         let Some(mut delivery) = self.agents().mail().take() else {
             return;
         };
+        for told in std::mem::take(&mut delivery.told) {
+            self.deliver_told(told, steered);
+        }
         self.deliver_directions(std::mem::take(&mut delivery.directed), steered);
         if delivery.notes.is_empty() && delivery.reports.is_empty() {
             return;
@@ -4769,6 +4794,26 @@ impl Session {
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));
+    }
+
+    /// Record what a plugin tells the model, and pin it when the plugin asks for that.
+    fn deliver_told(&mut self, told: Told, steered: bool) {
+        let msg_id = MsgId::from(self.mint("msg"));
+        self.commit_developer(CommittedPayload::DeveloperMessage {
+            msg_id: msg_id.clone(),
+            content: self.redaction.redact_text(&told.text),
+            trigger: None,
+            steered,
+            quiet: true,
+            prompt_changes: Vec::new(),
+        });
+        if let Some(says) = told.pin {
+            let release = ContextEdit::release_for(&told.plugin);
+            let pin = ContextEdit::pin_for(told.plugin, vec![msg_id], says);
+            for edit in [release, pin] {
+                self.emitter.commit(CommittedPayload::ContextEdit { edit });
+            }
+        }
     }
 
     /// Commit a notice of what the owner told agents, and their words after it.
@@ -4816,6 +4861,13 @@ impl Session {
         };
         self.turn.begin();
         self.place.outside.store(outside, Ordering::SeqCst);
+        if self.place.hold.has_to_look() {
+            let (_, env) = self.shell.confinement();
+            self.place
+                .hold
+                .look(Path::new(&self.settings.cwd), env)
+                .await;
+        }
         // A turn cancelled before it starts asks nothing of the provider, so nobody knows
         // the key that a person's message may have in it.
         if cancel.is_cancelled() {
@@ -5636,7 +5688,7 @@ impl Session {
         }
         let mut env = permission::command_env(
             &self.permissions,
-            self.place.read_only,
+            self.place.is_read_only(),
             scope.as_ref().map(CallScope::env).unwrap_or_default(),
         );
         if hardened_git {
@@ -6365,6 +6417,33 @@ pub fn recorded_read_only(events: &[servo_agent_sdk::Event]) -> bool {
         matches!(event.payload, EventPayload::SessionReadOnly {})
             && event.seq().is_some_and(|seq| seq > copied_through)
     })
+}
+
+/// What a plugin still holds the project for, by the log of a session.
+///
+/// A record that a fork copied from its source is about the source.
+#[must_use]
+pub fn recorded_hold(events: &[servo_agent_sdk::Event]) -> Option<servo_agent_sdk::HoldRequest> {
+    let copied_through = copied_through(events);
+    let own = events
+        .iter()
+        .rev()
+        .take_while(|event| event.seq().is_none_or(|seq| seq > copied_through));
+    let mut last = own.filter_map(|event| match &event.payload {
+        EventPayload::ProjectHeld {
+            plugin,
+            why,
+            places,
+            ..
+        } => Some(Some(servo_agent_sdk::HoldRequest::new(
+            plugin.clone(),
+            why.clone(),
+            places.clone(),
+        ))),
+        EventPayload::ProjectReleased { .. } => Some(None),
+        _ => None,
+    });
+    last.next().flatten()
 }
 
 /// The one command that the session of this log can run, when it was started like that.

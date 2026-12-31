@@ -19,12 +19,12 @@ use futures::FutureExt as _;
 use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, AgentProgram, Assignment, AutomationRun, BackgroundProcesses,
-    ChildHandle, ChildSpec, CommandFilter, EndReason, Error, EventStream, Executor, HostedJob,
-    HostedWork, JobPost, LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn, PastSessions,
-    PluginLine, ProgramLaunch, ProgramPlace, ProgramVersion, QuestionReply, QuestionRequest,
-    ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef, SharedWorktree,
-    Spawned, StartRequest, StayOpen, SummarizerReply, SummarizerRequest, TurnOutcome, Warning,
-    WorkOrigin, WorktreeLeft,
+    ChildHandle, ChildSpec, CommandFilter, EndReason, Error, EventStream, Executor, HoldRequest,
+    HostedJob, HostedWork, JobPost, LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn,
+    PastSessions, PluginLine, ProgramLaunch, ProgramPlace, ProgramVersion, ProjectHold,
+    QuestionReply, QuestionRequest, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps,
+    SessionRef, SharedWorktree, Spawned, StartRequest, StayOpen, SummarizerReply,
+    SummarizerRequest, Told, TurnOutcome, Warning, WorkOrigin, WorktreeLeft,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -38,6 +38,7 @@ use tokio_util::sync::CancellationToken;
 use crate::actor::OwnWork;
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
+use crate::exec::{Hold, ReadOnly};
 use crate::metering::Meter;
 use crate::own_model::Own;
 use crate::past::Past;
@@ -86,8 +87,11 @@ pub struct Place {
     pub seat: Option<Seat>,
     /// The agents it starts, and its mail.
     pub agents: AgentTable,
-    /// Whether it has no write access to its project.
+    /// Whether it never has write access to its project. [`is_read_only`](Self::is_read_only)
+    /// also counts a plugin that holds the project.
     pub read_only: bool,
+    /// Whether a plugin holds the project now.
+    pub hold: Arc<Hold>,
     /// The one command that its model can run, when it was started like that.
     pub only_command: Option<Arc<str>>,
     /// The depth it was itself held to when it was started. `None` for a top session.
@@ -126,6 +130,20 @@ impl TopSession {
 }
 
 impl Place {
+    /// Whether it has no write access to its project now.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.read_only || self.hold.is_on()
+    }
+
+    /// The same, to ask again later.
+    pub(crate) fn writes(&self) -> ReadOnly {
+        ReadOnly {
+            always: self.read_only,
+            hold: Arc::clone(&self.hold),
+        }
+    }
+
     /// The automation whose run is at work in it.
     pub(crate) fn automation(&self) -> Option<AutomationRun> {
         self.running_automation().clone()
@@ -1061,6 +1079,28 @@ pub(crate) struct Lent {
 }
 
 impl Lineage {
+    /// Refuse `edit` when it takes away a message that a plugin pinned. The pin of one that is
+    /// not loaded any more is like any other.
+    fn leave_pinned(&self, edit: &ContextEdit) -> Result<()> {
+        if edit.owner.is_some() || edit.op == servo_agent_sdk::ContextOp::Pin {
+            return Ok(());
+        }
+        let edits = self.hosting.context.get().edits;
+        for (id, plugin, says) in servo_agent_sdk::plugin_pins(&edits) {
+            if !edit.msg_ids.contains(&id) {
+                continue;
+            }
+            if self.plugin_ctx(&plugin).is_some() {
+                return Err(Error::Invalid(format!("{id} {says}")));
+            }
+            if edit.op == servo_agent_sdk::ContextOp::Unpin {
+                let edit = ContextEdit::unpin(vec![id]).with_owner(Some(plugin));
+                self.emitter.commit(CommittedPayload::ContextEdit { edit });
+            }
+        }
+        Ok(())
+    }
+
     /// Add `payload` to the log now, also while a turn runs.
     fn committed(&self, payload: CommittedPayload) -> Result<()> {
         self.emitter.commit(payload);
@@ -1636,6 +1676,11 @@ impl SessionOps for Lineage {
         Ok(agents.stop_job(id, by_owner).await)
     }
 
+    fn tell_model(&self, told: Told) -> Result<()> {
+        self.hosting.place().agents.mail().tell(told);
+        Ok(())
+    }
+
     fn leave_note(&self, line: &str) -> Result<()> {
         self.hosting.place().agents.mail().note(line);
         Ok(())
@@ -1656,7 +1701,7 @@ impl SessionOps for Lineage {
     }
 
     async fn start_worktree(&self, label: &str) -> Result<SharedWorktree> {
-        if self.hosting.place.read_only {
+        if self.hosting.place.is_read_only() {
             return Err(Error::Invalid(
                 "a read-only session makes no worktrees".to_owned(),
             ));
@@ -1697,7 +1742,46 @@ impl SessionOps for Lineage {
     }
 
     fn read_only(&self) -> bool {
-        self.hosting.place.read_only
+        self.hosting.place.is_read_only()
+    }
+
+    async fn hold_project(&self, request: HoldRequest) -> Result<ProjectHold> {
+        let hosting = &self.hosting;
+        let hold = &hosting.place.hold;
+        hold.start(request.clone())?;
+        let env = match hosting.context.lines() {
+            Ok((lines, _)) => lines.env.clone(),
+            Err(_) => Vec::new(),
+        };
+        hold.look(Path::new(&hosting.cwd), env).await;
+        let Some(standing) = hold.standing(Path::new(&hosting.cwd)) else {
+            return Err(Error::Invalid(
+                "the project was released meanwhile".to_owned(),
+            ));
+        };
+        hosting.identity.ensure_created(&self.emitter);
+        self.emitter.commit(CommittedPayload::ProjectHeld {
+            plugin: request.plugin,
+            why: request.why,
+            places: request.places,
+            enforced: standing.enforced,
+            folders: standing.folders.clone(),
+        });
+        Ok(standing)
+    }
+
+    fn release_project(&self, plugin: &str) -> Result<()> {
+        if self.hosting.place.hold.end(plugin) {
+            self.emitter.commit(CommittedPayload::ProjectReleased {
+                plugin: plugin.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    fn project_hold(&self) -> Option<ProjectHold> {
+        let hosting = &self.hosting;
+        hosting.place.hold.standing(Path::new(&hosting.cwd))
     }
 
     fn only_command(&self) -> Option<Arc<str>> {
@@ -1785,15 +1869,13 @@ impl SessionOps for Lineage {
             .map(|entry| entry.id)
             .collect();
         edit.check(&known)?;
+        self.leave_pinned(&edit)?;
         // The summary is text somebody wrote: it crosses the session's redaction
         // boundary like a user message does, before the log and the stream see it.
         let redaction = self.hosting.redaction();
+        let text = edit.text.map(|text| redaction.redact_text(&text));
         self.emitter.commit(CommittedPayload::ContextEdit {
-            edit: ContextEdit::new(
-                edit.op,
-                edit.msg_ids,
-                edit.text.map(|text| redaction.redact_text(&text)),
-            ),
+            edit: ContextEdit::new(edit.op, edit.msg_ids, text).with_owner(edit.owner),
         });
         match self.emitter.failure() {
             Some(error) => Err(Error::Other(format!(
@@ -2175,6 +2257,10 @@ macro_rules! session_of_lineage {
                 self.lineage.stop_job(id, by_owner).await
             }
 
+            fn tell_model(&self, told: Told) -> Result<()> {
+                self.lineage.tell_model(told)
+            }
+
             fn leave_note(&self, line: &str) -> Result<()> {
                 self.lineage.leave_note(line)
             }
@@ -2218,6 +2304,18 @@ macro_rules! session_of_lineage {
 
             fn read_only(&self) -> bool {
                 self.lineage.read_only()
+            }
+
+            async fn hold_project(&self, request: HoldRequest) -> Result<ProjectHold> {
+                self.lineage.hold_project(request).await
+            }
+
+            fn release_project(&self, plugin: &str) -> Result<()> {
+                self.lineage.release_project(plugin)
+            }
+
+            fn project_hold(&self) -> Option<ProjectHold> {
+                self.lineage.project_hold()
             }
 
             fn only_command(&self) -> Option<Arc<str>> {
@@ -2519,7 +2617,8 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         tree: above.tree.clone(),
         seat: None,
         agents: AgentTable::default(),
-        read_only: above.read_only,
+        read_only: above.is_read_only(),
+        hold: Arc::default(),
         only_command: above.only_command.clone(),
         max_depth: above.max_depth,
         agent: None,

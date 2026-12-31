@@ -776,6 +776,7 @@ impl Confinement {
                 "a plugin's own process cannot be given local ports to listen on".to_owned(),
             ));
         }
+        spec.unheld = true;
         let own = std::mem::take(&mut spec.env);
         spec.env = self
             .env

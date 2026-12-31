@@ -112,7 +112,7 @@ fn refuse_unkept(
     let spec = request.spec;
     let why = if lineage.hosting.is_offline() {
         "needs the network, which this run must not have"
-    } else if spec.read_only || lineage.hosting.place().read_only {
+    } else if spec.read_only || lineage.hosting.place().is_read_only() {
         "works by its own settings, so nothing here can keep it from writing: it cannot be \
          read-only, or work for a session that is"
     } else if spec.step.is_some() || spec.assignment.is_some() {

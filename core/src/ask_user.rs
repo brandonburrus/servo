@@ -200,6 +200,11 @@ impl Command for AskUser {
         true
     }
 
+    /// It asks, and changes no file.
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
     /// It shows a question and prints the answer.
     async fn effect(&self, _argv: &[String]) -> CommandEffect {
         CommandEffect::Session

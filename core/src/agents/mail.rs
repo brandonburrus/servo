@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_sdk::{ReportedAgent, WakeTrigger};
+use servo_agent_sdk::{ReportedAgent, Told, WakeTrigger};
 
 /// One agent's ending, ready for the session that started it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +72,8 @@ pub(crate) struct Mail(Arc<Mutex<Held>>);
 
 #[derive(Default)]
 struct Held {
+    /// What plugins have to say.
+    told: Vec<Told>,
     notes: Vec<String>,
     directed: Vec<Directed>,
     reports: Vec<Report>,
@@ -88,6 +90,11 @@ impl Held {
         self.reports.iter().any(|report| report.wakes)
     }
 
+    /// Whether a plugin says something that is worth a turn, for which nothing is waited.
+    fn has_told(&self) -> bool {
+        self.told.iter().any(|told| told.starts_turn)
+    }
+
     /// Whether the end of agent `id` starts a turn: `wakes` says it would by itself,
     /// and one that others were waiting for starts the turn that reads theirs.
     fn rings_for(&self, id: &str, wakes: bool) -> bool {
@@ -101,6 +108,7 @@ impl Held {
 /// Everything that was waiting, taken at once so that it arrives as one message.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Delivery {
+    pub(crate) told: Vec<Told>,
     pub(crate) notes: Vec<String>,
     pub(crate) directed: Vec<Directed>,
     pub(crate) reports: Vec<Report>,
@@ -222,6 +230,18 @@ impl Mail {
         self.held().until.contains(id)
     }
 
+    /// Put what a plugin says in the box, and start a turn for it when it asks for one.
+    pub(crate) fn tell(&self, told: Told) {
+        // Counted outside the lock, as in `end`.
+        let doorbell = match told.starts_turn {
+            true => self.held().doorbell.clone(),
+            false => None,
+        };
+        let counted = doorbell.filter(|doorbell| doorbell.hold());
+        self.held().told.push(told);
+        drop(Posted(counted));
+    }
+
     /// Leave a line for the next time the session asks the model.
     pub(crate) fn note(&self, note: impl Into<String>) {
         self.held().notes.push(note.into());
@@ -243,7 +263,7 @@ impl Mail {
     /// Whether an answer is waiting that is worth a turn of its own.
     pub(crate) fn waiting(&self) -> bool {
         let held = self.held();
-        held.until.is_empty() && held.has_answer()
+        (held.until.is_empty() && held.has_answer()) || held.has_told()
     }
 
     /// Only what the owner told agents.
@@ -254,10 +274,18 @@ impl Mail {
     /// Everything in the box, or `None` when it is empty.
     pub(crate) fn take(&self) -> Option<Delivery> {
         let mut held = self.held();
-        if held.notes.is_empty() && held.directed.is_empty() && held.reports.is_empty() {
+        let Held {
+            told,
+            notes,
+            directed,
+            reports,
+            ..
+        } = &*held;
+        if told.is_empty() && notes.is_empty() && directed.is_empty() && reports.is_empty() {
             return None;
         }
         Some(Delivery {
+            told: std::mem::take(&mut held.told),
             notes: std::mem::take(&mut held.notes),
             directed: std::mem::take(&mut held.directed),
             reports: std::mem::take(&mut held.reports),

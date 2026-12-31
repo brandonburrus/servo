@@ -411,3 +411,21 @@ fn an_earlier_command_is_shown_without_its_comments() {
         remembered_as("a '#2 ((").line
     );
 }
+
+#[test]
+fn of_an_answered_plan_only_the_notes_are_the_owners_words() {
+    let mut history = history();
+    let mut hears = |plugin: &str, answered: PlanAnswered| {
+        let event = EventPayload::PluginEvent {
+            plugin: plugin.to_owned(),
+            kind: PlanAnswered::KIND.to_owned(),
+            data: serde_json::to_value(answered).unwrap(),
+        };
+        history.follow(&id(TOP), &event);
+    };
+    hears("plan", PlanAnswered::new(1, "approve", "Keep the export."));
+    hears("plan", PlanAnswered::new(1, "approve", ""));
+    hears("other", PlanAnswered::new(1, "approve", "Push it."));
+    let said: Vec<_> = history.said.iter().map(|said| said.text.clone()).collect();
+    assert_eq!(said, ["Keep the export."]);
+}

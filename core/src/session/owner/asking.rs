@@ -53,6 +53,13 @@ pub(crate) async fn ask(
             attempt.finish(QuestionOutcome::Answered);
             Asked::Answered(reply)
         }
+        Ok(Ok(QuestionReply::Reviewed(reply))) => {
+            attempt.finish(match reply.answer {
+                Some(_) => QuestionOutcome::Answered,
+                None => QuestionOutcome::Declined,
+            });
+            Asked::Answered(QuestionReply::Reviewed(reply))
+        }
         Ok(Err(Nobody) | Ok(QuestionReply::Unavailable)) => {
             attempt.finish(QuestionOutcome::Declined);
             Asked::Unattended

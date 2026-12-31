@@ -43,8 +43,9 @@ use crate::protocol::Excerpt;
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
     ForkTake, NoticeKind, OutsideText, PermissionId, PermissionMode, PickParams, PickResult,
-    QuestionId, QuestionReply, QueueId, RunTerms, RunningWorkflow, SessionId, ShownWidget,
-    StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, WidgetAnswer, WidgetPage, id_type,
+    QuestionId, QuestionReply, QuestionReview, QueueId, RunTerms, RunningWorkflow, SessionId,
+    ShownWidget, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, WidgetAnswer, WidgetPage,
+    id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -3023,6 +3024,9 @@ pub enum ShownContent {
     Diagram {
         diagram: Diagram,
     },
+    Review {
+        review: Box<QuestionReview>,
+    },
 }
 
 impl ShownContent {
@@ -3047,6 +3051,9 @@ impl ShownContent {
             },
             PageContent::Diagram(diagram) => Self::Diagram {
                 diagram: diagram.clone(),
+            },
+            PageContent::Review(review) => Self::Review {
+                review: review.clone(),
             },
         }
     }

@@ -277,7 +277,7 @@ impl LineHost {
     /// reach the session.
     fn env_for(&self, line: &PluginLine, permitted: &Permitted) -> Vec<(String, String)> {
         let gate = &self.gate;
-        let mut own = command_env(&gate.permissions, gate.read_only, &[]);
+        let mut own = command_env(&gate.permissions, gate.read_only.is_on(), &[]);
         own.push(("TMPDIR".to_owned(), line.own.display().to_string()));
         if permitted.hardened_git {
             own.extend(hardened_git_env());

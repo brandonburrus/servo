@@ -31,7 +31,7 @@ use crate::manager::{
 };
 use crate::page_actions::OpenPage;
 use crate::protocol::GithubState;
-use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
+use crate::protocol::{NoticeKind, PickItem, QuestionReview, ReasoningEffort, SessionId};
 use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
 use crate::snippet::SnippetReader;
@@ -1180,6 +1180,15 @@ impl Page {
         }
     }
 
+    /// A page to read and write notes on.
+    #[must_use]
+    pub fn review(title: impl Into<String>, review: QuestionReview) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Review(Box::new(review)),
+        }
+    }
+
     /// A page that is only there to [ask](crate::OpenPage::ask) on, over what is on screen.
     #[must_use]
     pub fn to_ask_on(title: impl Into<String>) -> Self {
@@ -1253,6 +1262,10 @@ pub enum PageContent {
     /// Boxes with arrows between them, from left to right. The person goes from box to box,
     /// and the page scrolls in both directions.
     Diagram(Diagram),
+    /// Something to read on the whole screen, in tabs, with a box for notes. What the owner
+    /// sends arrives as a [`PageAct`](crate::PageAct) with its text, whose action is `send`,
+    /// or `keep` for what the box had when they closed the page.
+    Review(Box<QuestionReview>),
 }
 
 /// One part of a page of [`PageContent::Parts`], or of what is behind a row of a

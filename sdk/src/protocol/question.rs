@@ -8,6 +8,13 @@ use serde::{Deserialize, Serialize};
 use crate::protocol::{AskingAgent, CallId, CommittedPayload, id_type};
 use crate::{Error, Result};
 
+mod review;
+
+pub use review::{
+    QuestionReview, ReviewChoice, ReviewField, ReviewMore, ReviewPart, ReviewReply, ReviewTab,
+    ReviewWords,
+};
+
 id_type! {
     /// Identifies one question from the model, separate from an approval.
     QuestionId
@@ -55,6 +62,10 @@ pub enum QuestionReply {
     /// [`secret`](QuestionLook::secret). No other question takes it, and that one takes no
     /// other answer.
     Secret(SecretAnswer),
+    /// What became of the [`review`](QuestionPage::review) of a question that has one. No
+    /// other question takes it, and that one takes one of its choices too, from a surface that
+    /// shows no review.
+    Reviewed(ReviewReply),
     /// The owner declined to answer.
     Declined,
     /// This surface has no way to put the question to a person. It is not a no: the model is
@@ -238,6 +249,11 @@ pub struct QuestionPage {
     /// What it is about, on one line.
     pub about: String,
     pub sections: Vec<QuestionSection>,
+    /// What there is to read on the whole screen, with notes and answers of its own. It takes
+    /// the place of everything else here, which is for a surface that can't show it. The
+    /// question's choices are then the labels of its answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Box<QuestionReview>>,
 }
 
 impl QuestionPage {
@@ -251,8 +267,11 @@ impl QuestionPage {
             path,
             about: about.into(),
             sections,
+            review: None,
         }
     }
+
+    with_fields!(with_review => review: Option<Box<QuestionReview>>);
 
     /// Every text on it, for what has to change each of them.
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
@@ -264,6 +283,7 @@ impl QuestionPage {
             .iter_mut()
             .chain(std::iter::once(&mut self.about))
             .chain(sections)
+            .chain(self.review.iter_mut().flat_map(|review| review.texts_mut()))
     }
 }
 

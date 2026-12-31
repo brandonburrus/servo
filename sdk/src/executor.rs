@@ -64,6 +64,10 @@ pub struct SpawnSpec {
     /// Whether it gets no network, whatever the executor's policy allows. An executor that
     /// confines nothing ignores it.
     pub offline: bool,
+    /// Whether it may change the project while a plugin
+    /// [holds it](crate::SessionOps::hold_project). True for what a plugin starts for
+    /// itself, and not for what it runs for the model.
+    pub unheld: bool,
 }
 
 impl SpawnSpec {
@@ -84,6 +88,7 @@ impl SpawnSpec {
             stderr: None,
             errors_apart: false,
             offline: false,
+            unheld: false,
         }
     }
 
@@ -99,6 +104,7 @@ impl SpawnSpec {
         with_own_state => own_state: Option<PathBuf>,
         with_listen => listen: Vec<u16>,
         with_offline => offline: bool,
+        with_unheld => unheld: bool,
     );
 }
 

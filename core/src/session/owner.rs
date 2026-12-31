@@ -155,6 +155,8 @@ pub(crate) struct PendingQuestion {
     multiple: bool,
     allow_blank: bool,
     own_words: bool,
+    /// The ids of the answers of its review, when it has one.
+    review: Option<Vec<String>>,
     /// Whether the answer is a secret.
     secret: bool,
     answer: oneshot::Sender<Answer<QuestionReply>>,
@@ -530,6 +532,10 @@ impl OwnerRequests {
             multiple: asked.multiple,
             allow_blank: asked.allow_blank,
             own_words: asked.own_words,
+            review: asked.page.as_ref().and_then(|page| {
+                let review = page.review.as_ref()?;
+                Some(review.answers.iter().map(|it| it.id.clone()).collect())
+            }),
             secret: asked.look.secret,
             answer,
             outcome: Arc::clone(&outcome),
@@ -598,6 +604,20 @@ impl OwnerRequests {
                         ));
                     }
                     QuestionOutcome::Answered
+                }
+                QuestionReply::Reviewed(reply) => {
+                    let answers = request.review.as_ref().ok_or_else(|| {
+                        Error::Invalid("the question has no review to answer".to_owned())
+                    })?;
+                    match &reply.answer {
+                        None => QuestionOutcome::Declined,
+                        Some(answer) if answers.contains(answer) => QuestionOutcome::Answered,
+                        Some(answer) => {
+                            return Err(Error::Invalid(format!(
+                                "the answer was not offered: {answer}"
+                            )));
+                        }
+                    }
                 }
                 QuestionReply::Answered(answer) => {
                     if !request.choices.is_empty() {

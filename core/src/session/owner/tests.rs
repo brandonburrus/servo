@@ -263,6 +263,39 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
 }
 
 #[test]
+fn a_review_takes_one_of_its_answers_or_none_for_now() {
+    use servo_agent_sdk::protocol::{QuestionPage, QuestionReview, ReviewChoice, ReviewReply};
+    let review = QuestionReview::default().with_answers(vec![ReviewChoice::new("ok", "Yes", "")]);
+    let page = QuestionPage::default().with_review(Some(Box::new(review)));
+    for (with_review, answer, fits) in [
+        (true, Some("ok"), true),
+        (true, None, true),
+        (true, Some("other"), false),
+        (false, Some("ok"), false),
+    ] {
+        let requests = std::sync::Arc::new(OwnerRequests::default());
+        let mut asked = QuestionRequest::new("Which?").with_choices(vec!["Yes".to_owned()], false);
+        if with_review {
+            asked = asked.with_page(page.clone());
+        }
+        let (_receiver, _guard) = requests
+            .begin_question_with_choices(
+                QuestionId::from("q_1"),
+                CallId::from("call_1"),
+                &asked,
+                Emitter::new(std::sync::Arc::new(Recorded::default())),
+                None,
+            )
+            .expect("question registers");
+        let mut reply = ReviewReply::later("a note");
+        reply.answer = answer.map(str::to_owned);
+        let resolved =
+            requests.resolve_question(&QuestionId::from("q_1"), QuestionReply::Reviewed(reply));
+        assert_eq!(resolved.is_ok(), fits, "{with_review} {answer:?}");
+    }
+}
+
+#[test]
 fn own_words_answer_a_choice_question_only_when_it_takes_them() {
     for takes_them in [true, false] {
         let requests = std::sync::Arc::new(OwnerRequests::default());

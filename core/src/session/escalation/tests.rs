@@ -1698,3 +1698,35 @@ async fn a_line_that_runs_again_may_use_its_own_commands_again() {
         "once in each run"
     );
 }
+
+/// A plugin that holds the project is not overruled by a question, and the model reads where
+/// it can write instead.
+#[tokio::test]
+async fn a_write_to_a_held_project_is_not_asked_about() {
+    let project = std::env::temp_dir().join("src/a").display().to_string();
+    for (target, asked) in [(project.as_str(), 0), ("/opt/out/a", 1)] {
+        let executor = Confined {
+            denial: Denial::new("file-write-create", target),
+            ..Confined::offering(project_offer())
+        };
+        let keeps = Keeps::default();
+        let mut session = session(&executor, &keeps, GUARDED, false, ApprovalPolicy::Always);
+        let place = crate::Place::default();
+        let make = |_: Vec<PathBuf>| Ok(Arc::new(LocalExecutor::new()) as Arc<dyn Executor>);
+        place
+            .hold
+            .install(crate::HeldExecutors::new(Box::new(make), true));
+        let places = vec!["$SESSION/scratch".to_owned()];
+        let request = servo_agent_sdk::HoldRequest::new("plan", "Plan mode is on.", places);
+        place.hold.start(request).expect("held");
+        session.join(place);
+
+        run(&mut session).await;
+
+        assert_eq!(executor.grants(), vec![None], "{target}: not rerun");
+        assert_eq!(keeps.resolutions().len(), asked, "{target}");
+        let told = keeps.results()[0].1.clone();
+        let noted = told.starts_with("Plan mode is on. Write to $SESSION/scratch.\n");
+        assert_eq!(noted, asked == 0, "{told}");
+    }
+}

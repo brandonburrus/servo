@@ -10,7 +10,9 @@ use futures::FutureExt as _;
 use futures::future::{Either, FusedFuture as _};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
-use crate::{ExecChild, ExitStatus, ProcessSignal, Result, SessionCtx, Signal, SpawnSpec};
+use crate::{
+    Confinement, ExecChild, ExitStatus, ProcessSignal, Result, SessionCtx, Signal, SpawnSpec,
+};
 
 /// How long what a command printed is still read once it ended. A process that it left
 /// running can hold the pipe open for good.
@@ -81,6 +83,18 @@ impl SessionCtx {
     /// time.
     ///
     /// Everything it started is stopped with it, also when the returned future is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`spawn`](Self::spawn), and a process that could not be read or waited for.
+    pub async fn run_to_end(&self, spec: SpawnSpec, limits: RunLimits) -> Result<Finished> {
+        finish(self.spawn(spec).await?, limits).await
+    }
+}
+
+impl Confinement {
+    /// Start a process as [`spawn`](Self::spawn) does, and wait for its end or that of its
+    /// time, as [`SessionCtx::run_to_end`] does.
     ///
     /// # Errors
     ///

@@ -90,6 +90,9 @@ pub struct PageAct {
     /// action of the page it is the row the person was on, if any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<String>,
+    /// What they wrote, on a page that has a box for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 impl PageAct {
@@ -98,8 +101,11 @@ impl PageAct {
         Self {
             action: action.into(),
             rows,
+            text: None,
         }
     }
+
+    with_fields!(with_text => text: Option<String>);
 
     /// The first row it is done to.
     #[must_use]

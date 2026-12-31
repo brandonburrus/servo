@@ -1933,7 +1933,7 @@ impl Server {
                 let mut inherited = gate
                     .permissions
                     .inherited(&checkpoint.around.workspace, &gate.reviews.session);
-                inherited.read_only = gate.read_only;
+                inherited.read_only = gate.read_only.is_on();
                 Frame::Inherited(Box::new(Response {
                     jsonrpc: VERSION.to_owned(),
                     id,

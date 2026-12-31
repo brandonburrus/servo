@@ -9,8 +9,8 @@ use std::sync::{Arc, OnceLock};
 
 use servo_agent_sdk::{
     ApprovalBy, AssistantBlock, CallId, ContentPart, EarlierCommand, Event, EventPayload,
-    OwnerRefusal, PermissionCause, PermissionDecision, PermissionId, ReviewResult, Said, SessionId,
-    Speaker,
+    OwnerRefusal, PermissionCause, PermissionDecision, PermissionId, PlanAnswered, ReviewResult,
+    Said, SessionId, Speaker,
 };
 
 use super::examine::{Recalled, remembered_as};
@@ -261,6 +261,16 @@ impl History {
                         &mut self.own(session).tasks,
                         Said::new(Speaker::Model, text),
                     );
+                }
+            }
+            EventPayload::PluginEvent { plugin, kind, data }
+                if self.top.as_ref() == Some(session) =>
+            {
+                // The notes are the owner's words. Nothing of the plan itself is.
+                if let Some(answered) = PlanAnswered::read(plugin, kind, data)
+                    && !answered.notes.is_empty()
+                {
+                    push(&mut self.said, Said::new(Speaker::Owner, answered.notes));
                 }
             }
             EventPayload::RunStarted { terms } if self.top.as_ref() == Some(session) => {
