@@ -1,7 +1,7 @@
 //! Starting the `copilot` program, and what is asked of it outside a conversation.
 
 use std::collections::VecDeque;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use copilot_sdk::{Client, ClientMode, ErrorKind, ProtocolErrorKind};
 use serde_json::{Value, json};
+use servo_agent_sdk::helpers::program;
 use servo_agent_sdk::protocol::ReasoningEffort;
 use servo_agent_sdk::{BASE_ENV, Error, ListedModel, Result};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, BufReader};
@@ -76,13 +77,18 @@ pub(crate) struct Runtime {
 impl Runtime {
     /// Start the installed program, signed in with `token` or as `copilot login` left it.
     pub(crate) async fn start(token: Option<&str>) -> Result<Arc<Self>> {
-        let program = find_program(std::env::var_os(PROGRAM_VARIABLE), std::env::var_os("PATH"))?;
+        // Sessions have said where their commands can write. This is for one that is asked
+        // outside of any.
+        let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let program = find_program(std::env::var_os(PROGRAM_VARIABLE), &path, &here)?;
         let folder = private_folder()?;
         let mut command = Command::new(&program);
         command
             .args(arguments(token.is_some()))
             .env_clear()
             .envs(std::env::vars_os().filter(|(name, _)| name.to_str().is_some_and(is_handed_on)))
+            .env("PATH", program::search_path_of(&path, &here))
             .env("COPILOT_TELEMETRY_DISABLED", "true")
             .env_remove(TOKEN_VARIABLE)
             .current_dir(folder.path())
@@ -286,11 +292,9 @@ fn arguments(token: bool) -> Vec<&'static str> {
     arguments
 }
 
-/// The program `named` by the variable, or the first `copilot` on `path`.
-///
-/// Only absolute folders of `path` are looked in: a relative one would find a program
-/// in whatever project Servo was started in.
-fn find_program(named: Option<OsString>, path: Option<OsString>) -> Result<PathBuf> {
+/// The program `named` by the variable, or the first `copilot` on `path` that no command of a
+/// session could have put there, for work in `here`.
+fn find_program(named: Option<OsString>, path: &OsStr, here: &Path) -> Result<PathBuf> {
     if let Some(named) = named.filter(|named| !named.is_empty()) {
         let named = PathBuf::from(named);
         return if named.is_absolute() && named.is_file() {
@@ -302,15 +306,17 @@ fn find_program(named: Option<OsString>, path: Option<OsString>) -> Result<PathB
             )))
         };
     }
-    std::env::split_paths(&path.unwrap_or_default())
-        .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join("copilot"))
-        .find(|program| program.is_file())
-        .ok_or_else(|| Error::Secret {
+    program::find_on("copilot", path, here).map_err(|missing| match missing.refused() {
+        Some(_) => Error::Secret {
+            problem: missing.to_string(),
+            hint: missing.hint(),
+        },
+        None => Error::Secret {
             problem: "the GitHub Copilot CLI is not installed".to_owned(),
             hint: "install it from https://github.com/github/copilot-cli, then run `copilot login`"
                 .to_owned(),
-        })
+        },
+    })
 }
 
 fn private_folder() -> Result<tempfile::TempDir> {

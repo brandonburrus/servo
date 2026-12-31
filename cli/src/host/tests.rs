@@ -549,12 +549,18 @@ fn a_program_is_known_by_the_link_that_stays() {
     let (bin, cellar) = (folder.path().join("bin"), folder.path().join("cellar/1.0"));
     std::fs::create_dir_all(&bin).expect("made");
     std::fs::create_dir_all(&cellar).expect("made");
+    let work = Path::new("/nowhere");
     let program = cellar.join("servo");
     std::fs::write(&program, "").expect("written");
     let path = std::env::join_paths([Path::new("relative"), &bin, &cellar]).expect("a path");
-    assert_eq!(linked(&program, &path).as_deref(), Some(&*program));
+    assert_eq!(linked(&program, &path, work).as_deref(), Some(&*program));
     std::os::unix::fs::symlink(&program, bin.join("servo")).expect("linked");
-    assert_eq!(linked(&program, &path), Some(bin.join("servo")));
-    assert_eq!(linked(&program, "".as_ref()), None);
-    assert_eq!(linked(&cellar.join("other"), &path), None);
+    assert_eq!(linked(&program, &path, work), Some(bin.join("servo")));
+    assert_eq!(linked(&program, "".as_ref(), work), None);
+    assert_eq!(linked(&cellar.join("other"), &path, work), None);
+    assert_eq!(
+        linked(&program, &path, &bin),
+        Some(program),
+        "one a command could have made"
+    );
 }
