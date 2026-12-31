@@ -21,7 +21,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, Audience, AutomationRun, ChangeSource, CommandFilter,
-    ContextPolicy, Error, FileRule, Provider, ReasoningEffort, ReasoningInfo, Registered,
+    ContextPolicy, Error, Executor, FileRule, Provider, ReasoningEffort, ReasoningInfo, Registered,
     RegisteredCommand, RegisteredHook, Result as PluginResult, SessionId, SessionOps,
     SessionSource, Warning,
 };
@@ -609,11 +609,22 @@ impl SessionPlan {
         if let Some(parent) = &parent_redaction {
             redaction.inherit_from(parent);
         }
-        let executor = prepared.create_executor_with_redaction(
-            Path::new(&workspace),
-            Some(open.as_ref()),
-            Some(&emitter),
-            &redaction,
+        let Offer {
+            executor,
+            commands,
+            run_commands,
+            later_commands,
+            hosted,
+            prompt,
+        } = offer(
+            OfferInput {
+                prepared,
+                open: open.as_ref(),
+                workspace: &workspace,
+                emitter: &emitter,
+                role: &role,
+                redaction: &redaction,
+            },
             app::HeldTo {
                 file_rules: permissions.file_rules(&workspace)?,
                 in_force: permissions.in_force(&workspace),
@@ -621,16 +632,6 @@ impl SessionPlan {
                 offline: Arc::clone(&place.offline),
             },
         )?;
-        let offered = prepared.hosted_commands(
-            executor.clone(),
-            Some(&open.run_dir()),
-            role.lists_owner_commands(),
-        );
-        let run_commands = role.run_commands(&offered, place.read_only);
-        let later_commands = role.later_commands(&offered, place.read_only);
-        let commands = role.commands(offered, place.read_only);
-        let hosted = names_of(&commands);
-        let prompt = redaction.redact_prompt(&role.prompt(prepared, &workspace, &hosted));
         let mut warnings = Vec::new();
         warnings.extend(app::budget_warning(&prompt));
         warnings.extend(config_warnings(&prepared.config));
@@ -959,30 +960,30 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             .file_rules(workspace)
             .map_err(|fail| Error::Other(fail.message()))?
     };
-    let executor = prepared
-        .create_executor_with_redaction(
-            Path::new(workspace),
-            Some(open),
-            Some(emitter),
-            &redaction,
-            app::HeldTo {
-                file_rules,
-                in_force: permissions.in_force(workspace),
-                read_only,
-                offline,
-            },
-        )
-        .map_err(|fail| Error::Other(fail.message()))?;
-    let offered = prepared.hosted_commands(
-        executor.clone(),
-        Some(&open.run_dir()),
-        role.lists_owner_commands(),
-    );
-    let run_commands = role.run_commands(&offered, read_only);
-    let later_commands = role.later_commands(&offered, read_only);
-    let commands = role.commands(offered, read_only);
-    let hosted = names_of(&commands);
-    let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
+    let Offer {
+        executor,
+        commands,
+        run_commands,
+        later_commands,
+        hosted,
+        prompt,
+    } = offer(
+        OfferInput {
+            prepared,
+            open,
+            workspace,
+            emitter,
+            role,
+            redaction: &redaction,
+        },
+        app::HeldTo {
+            file_rules,
+            in_force: permissions.in_force(workspace),
+            read_only,
+            offline,
+        },
+    )
+    .map_err(|fail| Error::Other(fail.message()))?;
     let mut warnings = prepared.plugins.warnings().to_vec();
     warnings.extend(app::budget_warning(&prompt));
     warnings.extend(config_warnings(&prepared.config));
@@ -1034,6 +1035,64 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         reasoning: prepared.config.reasoning_profile(&prepared.config.model),
         approval,
         providers,
+    })
+}
+
+/// What a session with a role can run and what it is told, which is the same when it is
+/// built and when it is reloaded.
+struct Offer {
+    executor: Arc<dyn Executor>,
+    commands: Vec<RegisteredCommand>,
+    run_commands: Vec<RegisteredCommand>,
+    /// Those that the session has once they are there.
+    later_commands: Vec<RegisteredCommand>,
+    hosted: Vec<String>,
+    prompt: Prompt,
+}
+
+struct OfferInput<'a> {
+    prepared: &'a app::Prepared,
+    open: &'a OpenSession,
+    workspace: &'a str,
+    emitter: &'a Emitter,
+    role: &'a Role,
+    redaction: &'a RedactionBoundary,
+}
+
+fn offer(input: OfferInput<'_>, held: app::HeldTo) -> Result<Offer, Fail> {
+    let OfferInput {
+        prepared,
+        open,
+        workspace,
+        emitter,
+        role,
+        redaction,
+    } = input;
+    let read_only = held.read_only;
+    let executor = prepared.create_executor_with_redaction(
+        Path::new(workspace),
+        Some(open),
+        Some(emitter),
+        redaction,
+        held,
+    )?;
+    let offered = prepared.hosted_commands(
+        executor.clone(),
+        Some(&open.run_dir()),
+        role.lists_owner_commands(),
+    );
+    let run_commands = role.run_commands(&offered, read_only);
+    let later_commands = role.later_commands(&offered, read_only);
+    let commands = role.commands(offered, read_only);
+    let hosted = names_of(&commands);
+    let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
+    Ok(Offer {
+        executor,
+        commands,
+        run_commands,
+        later_commands,
+        hosted,
+        prompt,
     })
 }
 
