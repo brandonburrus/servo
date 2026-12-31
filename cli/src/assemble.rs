@@ -737,8 +737,25 @@ fn unenforced_read_only(prepared: &app::Prepared) -> Warning {
              read-only, so the model is only told not to write",
             prepared.config.sandbox.mode
         ),
-        "to have them blocked, run it on macOS with sandbox.mode set to macos",
+        "to have them blocked, turn the sandbox on; servo doctor says what it needs",
     )
+}
+
+/// The warning of a session whose commands nothing holds, though nobody chose that.
+#[cfg(target_os = "linux")]
+fn no_sandbox(prepared: &app::Prepared) -> Option<Warning> {
+    let sandbox = &prepared.config.sandbox;
+    if !sandbox.mode_is_default || !servo_agent_core::is_sandbox_missing() {
+        return None;
+    }
+    let missing = servo_agent_plugin_sandbox::missing()?;
+    Some(Warning::new(
+        format!(
+            "no sandbox: {}, so commands can change any of your files",
+            missing.why
+        ),
+        "servo doctor has the fix; to run without one, set sandbox.mode to none",
+    ))
 }
 
 /// Refuse a reload that would leave a session able to write to a project it was kept
@@ -1141,6 +1158,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         || recorded_read_only
         || start.parent.as_ref().is_some_and(Inherited::read_only);
     let enforced = read_only && prepared.enforces_read_only();
+    #[cfg(target_os = "linux")]
+    if resumed.is_none() && start.parent.is_none() {
+        warnings.extend(no_sandbox(&prepared));
+    }
     // A session another one started is told of where that one is.
     if read_only && !enforced && resumed.is_none() {
         warnings.push(unenforced_read_only(&prepared));

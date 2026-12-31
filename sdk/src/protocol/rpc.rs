@@ -24,6 +24,7 @@ use crate::providers::{
     ConfiguredProvider, ProviderAdded, ProviderChecked, ProviderChoices, ProviderRemoved,
     ProviderSetup, ReviewerChoices, SetupKey,
 };
+use crate::session::HistoryPage;
 use crate::storage::{StorageReport, TrimReport, TrimRequest};
 use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
@@ -169,6 +170,7 @@ methods! {
         ListSessions => "sessions.list" -> SessionList,
         WatchSessions => "sessions.watch" -> RunningSessions,
         ReadSession => "sessions.read" -> BlockPage,
+        ReadEvents => "sessions.events" -> HistoryPage,
         ReadSessionBlob => "sessions.blob" -> BlobPart,
         OpenSession => "sessions.open" -> Opening,
         PresentSession => "sessions.present" -> EmptyResult,
@@ -658,6 +660,9 @@ pub struct RunningRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worked: Vec<String>,
     pub running: Now,
+    /// As [`SessionRow::ended`], for one that rests and that no surface shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<LastEvent>,
 }
 
 impl RunningRow {
@@ -671,6 +676,7 @@ impl RunningRow {
             chat: false,
             worked: Vec::new(),
             running,
+            ended: None,
         }
     }
 
@@ -678,6 +684,7 @@ impl RunningRow {
         with_root => root: Option<PathBuf>,
         with_chat => chat: bool,
         with_worked => worked: Vec<String>,
+        with_ended => ended: Option<LastEvent>,
     );
 }
 
@@ -1132,6 +1139,27 @@ impl ReadSession {
     pub fn new(id: SessionId, blocks: ReadBlocks) -> Self {
         Self { id, blocks }
     }
+}
+
+/// Read the conversation of a session from its log, as the events that it is made of. Nothing is
+/// started or run for it. For a surface that draws events: an app has [`ReadSession`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadEvents {
+    pub id: SessionId,
+    /// The events around the one with this `seq`. Left out, the newest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<u64>,
+}
+
+impl ReadEvents {
+    #[must_use]
+    pub fn new(id: SessionId) -> Self {
+        Self { id, around: None }
+    }
+
+    with_fields!(with_around => around: Option<u64>);
 }
 
 /// Read a file that was sent with a message of a session, without opening it, a part of at most

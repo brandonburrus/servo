@@ -222,7 +222,7 @@ fn the_plugin_is_listed_with_what_it_adds() {
         .expect("the agents plugin");
     assert_eq!(agents["enabled"], true);
     assert_eq!(agents["commands"], json!(["agent"]));
-    assert_eq!(agents["slash_commands"], json!(["agents"]));
+    assert_eq!(agents["slash_commands"], json!(["agents", "critic"]));
 }
 
 #[test]
@@ -692,8 +692,10 @@ fn a_wake_on_all_agents_reads_their_answers_in_one_turn() {
         ),
         says("waiting"),
         says("noted"),
+        // Longer than it takes to arm the wake.
+        to("a short task", runs("sleep 1")),
         to("a short task", says("that was quick")),
-        to("a long task", runs("sleep 1")),
+        to("a long task", runs("sleep 2")),
         to("a long task", says("that was not")),
     ]);
     servo(&mock, &["run", "greet me"]);

@@ -257,9 +257,11 @@ fn a_sandbox_that_cannot_keep_a_session_read_only_warns_and_starts_it() {
     terminal.wait_for("writes to the project are not blocked");
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn the_sandbox_keeps_a_read_only_session_from_writing_to_the_project() {
+    if !harness::has_sandbox() {
+        return;
+    }
     let work = Workspace::repo();
     let write = "echo changed > README; echo \"changed $?\"; echo kept > \"$TMPDIR/note\"; echo \"noted $?\"";
     let mock = Mock::start(vec![
@@ -472,6 +474,8 @@ fn a_run_trusts_the_project_for_itself_alone() {
 #[test]
 fn trusting_for_a_run_does_not_approve_a_projects_mcp_server() {
     let work = Workspace::repo();
+    // With no sandbox, which would keep the server from writing there.
+    work.configure(&json!({ "sandbox": { "mode": "none" } }));
     let started = work.home.join("server-started");
     let server = json!({ "command": "touch", "args": [started] });
     work.write(
@@ -502,6 +506,8 @@ fn trusting_for_a_run_does_not_approve_a_projects_mcp_server() {
 #[test]
 fn the_servers_of_a_projects_mcp_json_wait_for_their_approval() {
     let work = Workspace::repo();
+    // With no sandbox, which would keep the server from writing there.
+    work.configure(&json!({ "sandbox": { "mode": "none" } }));
     let started = work.home.join("server-started");
     let server = json!({
         "command": "touch",

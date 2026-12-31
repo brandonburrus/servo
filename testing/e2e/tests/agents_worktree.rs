@@ -446,9 +446,11 @@ fn a_filtered_file_is_recorded_and_written_as_git_would() {
 /// The filter is a script of the project, so the model can write what it does. It runs
 /// when the owner's changes are recorded, when the worktree is filled, and when Servo looks
 /// at what the agent has not committed, there as the agent rewrote it.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_filter_of_the_project_can_write_no_more_than_a_command_could() {
+    if !servo_agent_e2e::common::harness::has_sandbox() {
+        return;
+    }
     let workspace = Workspace::repo();
     let outside = [
         workspace.home.join("escaped"),

@@ -92,6 +92,7 @@ pub(crate) const LISTS_SESSIONS: Takes = takes(
         switch(&["--running"]),
         switch(&["--archived"]),
         switch(&["--unreadable"]),
+        always(&["--on"], Value::Text),
         JSON,
         always(&["--limit", "-l"], Value::Text),
     ],

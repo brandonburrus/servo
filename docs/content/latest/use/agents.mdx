@@ -72,6 +72,23 @@ The answer arrives in your conversation like any other. Options go before the ta
 as `--worktree` and `--read-only` for the two setups below. The
 [`/agents` reference](/reference/slash-commands/agents/#starting-one) has the rest.
 
+## Get a second opinion
+
+A model rarely finds its own mistakes. Before you follow a plan or push a change, have a model of
+another company look for them:
+
+<Prompt>
+  /critic
+</Prompt>
+
+The critic is a read-only agent. It gets your messages, the last answer, and the changes, and
+sends back what it found. Your session checks each point and asks you what to fix before it changes
+anything.
+
+The first time, you choose the critic's model. The list says which company would get your code. To
+have it look at something else, say what, as in `/critic the plan in PLAN.md`. The
+[`/critic` reference](/reference/slash-commands/critic/) has the rest.
+
 ## Name an agent in a message
 
 Type `@` and pick one of your [custom agents](/docs/customize/agents/) to ask your session for
@@ -128,8 +145,8 @@ starts can change your project:
   Have a read-only agent review the diff on this branch
 </Prompt>
 
-On macOS the sandbox enforces this, and a command that tries to write to the project
-fails. Where no sandbox can, such as on Linux, Servo refuses to start the agent.
+The sandbox enforces this, and a command that tries to write to the project
+fails. Where there is none, such as on Linux without bubblewrap, Servo refuses to start the agent.
 
 To start it anyway, set `agents.allow_unenforced_read_only` to `true` in your own
 config. The agent is then asked not to write, and nothing stops it if it does.
@@ -213,6 +230,7 @@ Two settings control how many agents there can be:
 - An agent does one task in its own conversation and sends you the answer.
 - It cannot see your conversation, so your prompt has to say what matters.
 - Use `/agents` to watch, message, or stop one, and `/agents start` to start one yourself.
+- Use `/critic` to have another company's model look for problems.
 - Start a line with `@` and the name of a custom agent to give that agent a task or a message.
 - An agent in a worktree puts its edits on a branch, and you choose when to apply them.
 - A read-only agent can look at the project and cannot change it.

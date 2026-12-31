@@ -17,7 +17,9 @@ use servo_agent_sdk::protocol::rpc::{
     LIST_LIMIT, LastEvent, LastEventKind, ListSessions, Now, RunState, RunningRow, RunningSessions,
     SessionList, SessionRow, SessionsChanged,
 };
-use servo_agent_sdk::{AttentionKind, Error, PLUGIN_STATE_DIR, Result, SessionId, SessionMeta};
+use servo_agent_sdk::{
+    AttentionKind, Ended, Error, PLUGIN_STATE_DIR, Result, SessionId, SessionMeta,
+};
 
 use super::workspaces::{self, Roots};
 use crate::host::unseen;
@@ -118,11 +120,22 @@ fn rows(home: &Path) -> Result<Rows> {
             let chat = host.cwd.to_str().is_some_and(|cwd| is_chat(cwd, &id));
             let row = RunningRow::new(host.session, host.cwd, host.title, now);
             let worked = store.dir(&id).map(|dir| worked(&dir)).unwrap_or_default();
-            let row = row.with_root(Some(root)).with_chat(chat);
+            // Whoever has it open sees what it came to.
+            let rests = row.running.state == RunState::Idle && row.running.surfaces == 0;
+            let ended = rests.then(|| store.unseen(&id)).flatten().map(came_to);
+            let row = row.with_root(Some(root)).with_chat(chat).with_ended(ended);
             (id, row.with_worked(worked))
         })
     });
     Ok(hosts.collect())
+}
+
+fn came_to(ended: Ended) -> LastEvent {
+    let kind = match ended.kind {
+        AttentionKind::Error => LastEventKind::Error,
+        _ => LastEventKind::Finished,
+    };
+    LastEvent::new(ended.at, kind, ended.line)
 }
 
 /// What `host` says that its session does, unless that is about to end.
@@ -224,13 +237,7 @@ fn rows_with(
         let root = roots.of(Path::new(&meta.cwd));
         // What it came to while it runs is in `running`.
         let ended = ended.remove(&meta.id).filter(|_| running.is_none());
-        let ended = ended.map(|ended| {
-            let kind = match ended.kind {
-                AttentionKind::Error => LastEventKind::Error,
-                _ => LastEventKind::Finished,
-            };
-            LastEvent::new(ended.at, kind, ended.line)
-        });
+        let ended = ended.map(came_to);
         let archived = marks.archived.contains(&meta.id) && running.is_none();
         let kept = marks.kept.contains(&meta.id);
         let pinned = marks.pinned.contains(&meta.id);

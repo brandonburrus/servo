@@ -14,10 +14,10 @@ use servo_agent_sdk::display_safe;
 use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, WorkflowNews};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, BrowserCell, CallId, ContentPart,
-    Escalation, Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, NetworkGrant,
-    NoticeKind, PermissionAnswer, PermissionId, QuestionId, QuestionLook, QuestionReply,
-    ReapOutcome, SecretAnswer, StartupQuestion, ToolCallDelta, TransientPayload, TurnId,
-    TurnReason, Usage, WakeTrigger, Warning,
+    Escalation, Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, Machine,
+    NetworkGrant, NoticeKind, PermissionAnswer, PermissionId, QuestionId, QuestionLook,
+    QuestionReply, ReapOutcome, SecretAnswer, StartupQuestion, ToolCallDelta, TransientPayload,
+    TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, SessionId, StreamItem,
@@ -1503,6 +1503,9 @@ impl Question {
     /// Show `look` beside its words.
     pub(crate) fn with_look(mut self, look: QuestionLook) -> Self {
         self.pick = look.first.min(self.choices.len().saturating_sub(1));
+        for (at, selected) in self.selected.iter_mut().enumerate() {
+            *selected = look.picked.contains(&at);
+        }
         self.look = look;
         self
     }
@@ -2288,15 +2291,14 @@ impl App {
     /// from — which is every resume of another project's session.
     pub(crate) fn opened(&mut self, cwd: &str) {
         let path = Path::new(cwd);
+        self.cwd = shorten_on(path, self.machine.as_deref());
         match &self.machine {
             // Its branch is asked for there, and nothing here opens what is in it.
-            Some(machine) => {
-                self.cwd = shorten_in(path, machine.home.as_deref());
+            Some(_) => {
                 self.branch = None;
                 self.checkout = None;
             }
             None => {
-                self.cwd = shorten(path);
                 self.branch = branch_at(path);
                 self.checkout = Some(path.to_path_buf());
             }
@@ -4999,6 +5001,14 @@ fn is_chat(folder: &Path) -> bool {
 /// The folder of a chat is named after its session, which says nothing.
 pub(crate) fn shorten(path: &Path) -> String {
     shorten_in(path, servo_agent_sdk::home_dir().as_deref())
+}
+
+/// [`shorten`] for a path of `machine`, when it is one of another machine.
+pub(crate) fn shorten_on(path: &Path, machine: Option<&Machine>) -> String {
+    match machine {
+        Some(machine) => shorten_in(path, machine.home.as_deref()),
+        None => shorten(path),
+    }
 }
 
 /// [`shorten`] for a path of whoever has the folder `home`.

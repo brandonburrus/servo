@@ -1,0 +1,231 @@
+---
+title: Choosing a Model
+description: "Pick a model and its effort, set a default and a backup, send files, and recover from a failed request."
+order: 20
+---
+
+Servo sends each session to the provider and model you configure. This page
+shows how to choose a model, set how hard it thinks, name a default and a backup,
+attach files, and recover when a request fails.
+
+## Switch models in a session
+
+Run `/model` to see the models of every provider you have set up. Press `/` to search, and
+`Enter` to use one. The conversation carries over. A running turn has to finish or be
+interrupted before a switch takes effect.
+
+Each row shows how many tokens the model holds and what it costs. For the one you are on,
+the list also shows which files it reads, its effort levels, and roughly what reading this
+conversation again would cost. Press `←` or `→` to change the effort, and `Ctrl+S` to start
+new sessions on the model too. What Servo does not know is left out or called unknown.
+
+If you know the name, skip the list:
+
+<Prompt>
+  /model openai/gpt-6.2-sol
+</Prompt>
+
+If Servo cannot resolve the new model name, the session stays on its current
+model and reports why. A model that cannot call tools cannot run Servo, and one that holds
+fewer tokens than your conversation cannot continue it. The list says so and does not let you
+choose them.
+
+<Callout type="warning" label="Switching models causes a cache loss">
+Switching to another model sends the whole session to the new model, so you pay
+the cost of a cache loss.
+</Callout>
+
+Some models cannot use what an earlier one thought. Servo then leaves that thinking out, says
+so once, and sends it again if you switch back. Your messages and the results of commands are
+always sent.
+
+## Set reasoning effort
+
+Reasoning effort tells a model how much time to spend before it answers. Each model
+accepts its own set of levels.
+
+Run `/effort` without an argument to see the current effort, the levels the
+model supports, and who lists them. Set one with a level name:
+
+<Prompt>
+  /effort high
+</Prompt>
+
+To start at a level, or on another model, say so on the command line:
+
+```sh
+servo -m openai/gpt-6.2-sol --effort high
+servo run --effort high "Refactor the parser."
+```
+
+Both options also work when you reopen a session with `servo -r`. `/thinking` and
+`--thinking` are other names for `/effort` and `--effort`.
+
+Servo remembers the level you set for each provider and model, so a switch brings back the one
+you last used with that model. If you never set one, the model's `default_reasoning_effort`
+applies. With neither, requests carry no effort.
+
+Servo reads the levels from your provider's saved model list or the
+[models.dev](https://models.dev) catalog, so most models need no setup. It refuses a level the
+model is not listed with and leaves the session unchanged. If the list is wrong,
+[declare the levels](/reference/configuration/models/#reasoning-effort) in your
+config.
+
+When nothing lists a model's levels, Servo sends the one you set and warns you once. If
+the provider rejects it, the session goes back to the level it had.
+
+## Choose a default model
+
+Press `Ctrl+S` on a model in the `/model` list, or set `model.default` in
+`~/.servo/config.json`:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "openai/gpt-6.2-sol"
+  }
+}
+```
+
+Every model reference uses `<provider>/<model>`, where the provider part matches
+a key under `providers`. The
+[Models and Providers reference](/reference/configuration/models/#providers)
+covers every provider field, including gateways, headers, extra body fields, and cache modes.
+
+## Keep working when a provider is down
+
+A provider can be overloaded, limit how fast you ask, or go offline in the middle of a
+task. Name a backup model on another provider, and Servo goes on with that one:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "anthropic/claude-opus-5-6",
+    "backup": ["openai/gpt-6.2-sol"]
+  }
+}
+```
+
+Servo first retries as usual. If the provider still fails, the same turn continues on
+the backup, and a line under the prompt says so:
+
+```text
+Opus 5.6 is not answering, using GPT-6.2 Sol as your backup for now
+```
+
+[`/inspect`](/reference/slash-commands/inspect/) shows what was wrong with the provider.
+
+The line stays for as long as the session uses the backup. To go back,
+choose a model with `/model`. The one you choose is your main model from then on, even
+when it is the backup. A session that you close and resume starts on the main model again.
+
+You can list several backups. Servo tries them in order, and skips one that cannot take
+over, such as one with no API key or a context window too small for the conversation. If
+none of them works, the turn ends with the first model's error and says what was wrong
+with each backup.
+
+Servo does not switch when another model would not help: for a rejected key, spent credit,
+a request the provider calls invalid, or a conversation that is too long. It does not switch
+after a reply has started either, since a second model would say the first part again.
+
+A backup reads the whole conversation without a cache, and its prices are its own. To
+decide each time, set `model.backup_switch` to `"ask"`. Servo then asks whether to switch,
+keep trying, or stop. With nobody to ask, as in `servo run`, it does not switch.
+
+Some models deserve a backup of their own, such as a small one that writes summaries. The
+[reference](/reference/configuration/models/#backup-models) shows how to
+set that, and which models use the list.
+
+## Send images, PDFs, and audio
+
+`servo run --attach` sends files with a task, and `servo --attach` puts them in the prompt
+field of a new session, to go with your first message:
+
+```sh
+servo run --attach shot.png "Find the cause of this error."
+```
+
+Servo accepts PNG, JPEG, GIF, and WebP images, PDF documents, and WAV or MP3 recordings. If
+the model is known not to read a kind of file, Servo refuses it and names who says so. When
+that is wrong, list what the model does take under
+[`capabilities.parts`](/reference/configuration/models/#attachments).
+
+If you switch to a model that cannot read a file the session already holds, Servo sends a note
+in its place and says so. The file is sent again if you switch back.
+
+Servo redacts secrets from text. It does not read inside a file, so anything in
+an image, PDF, or recording is sent as it is.
+
+## Use Copilot Fusion
+
+Copilot Fusion can use several models for one turn, such as one that writes an answer and
+another that checks it. With [GitHub Copilot set up](/docs/setup-provider/#use-a-github-copilot-subscription),
+choose it like any model, and set its tier (`standard`, `high`, or `max`) as the effort level:
+
+```sh
+servo -m copilot/fusion --effort high
+```
+
+The [Copilot reference](/reference/built-in-plugins/copilot/#copilot-fusion) explains what you
+see while it works, what it costs, and how to set a cost limit on it.
+
+## Check what Servo knows about a model
+
+Servo combines what your config, your provider, and the models.dev catalog say about a
+model, such as its context window and the files it reads. To see the result, name the
+provider:
+
+```sh
+servo provider test openai
+```
+
+It asks the provider for its list of models, which costs nothing, and prints each value
+with its source. Servo keeps the list and uses it in later sessions.
+
+If you still do not know which effort levels a model takes, add `--probe`. It sends a few
+short requests that your provider bills, and tells you how many first.
+[`servo provider`](/reference/commands/provider/) explains the output.
+
+## When a request fails
+
+Servo tries again by itself after network trouble, an overloaded provider, or a reply that
+stops early, up to 6 times in all. While it waits, the line above the prompt counts
+down to the next attempt and gives the provider's reason. If every attempt fails, the turn ends
+with an error, unless a [backup model](#keep-working-when-a-provider-is-down) takes over.
+
+The session remains valid, with its earlier turns and the failed attempts in its history. What
+to do next depends on the error:
+
+- **A limit that resets much later**, such as a monthly allowance that is used up. The error
+  names the wait. Switch to another provider with `/model`, or set a backup.
+- **Spent credit.** Waiting does not restore it. Add credit with your provider, or switch.
+- **A conversation that is too long for the model.** The context meter says that the last
+  request was refused, and so does
+  [`!context usage`](/docs/use/context-management/#read-the-context-meter). Run `/compact` to
+  make room, or switch to a model that holds more.
+- **A request the provider calls invalid.** Your endpoint may differ from what Servo expects.
+  [Provider APIs](/reference/configuration/provider-apis/) lists the differences you can declare
+  and the settings each API takes.
+
+A model can also answer in a way you did not ask for, such as when a gateway replies with
+another model. Servo warns you, and the [reference](/reference/configuration/provider-apis/#reply-warnings)
+explains each warning. The same page has the exact
+[retries and timeouts](/reference/configuration/provider-apis/#retries-and-timeouts).
+
+## Recap
+
+- Use `/model` between turns to search every provider's models; switching sends the whole conversation and costs a
+  cache loss.
+- Use `/effort` or `--effort` to set reasoning effort.
+- Set `model.default` to `<provider>/<model>` in your config, and `model.backup` to go on when
+  its provider is down.
+- `servo run --attach` sends images, PDFs, and audio when the model accepts them.
+- Run `servo provider test <name>` to see what Servo knows about your models.
+- Servo makes up to 6 attempts at a request, then goes on with a backup, or ends the turn with
+  an error when none works.
+
+## Next
+
+- [Budgets](/docs/use/budgets/)
+- [Configuration and Trust](/docs/customize/configuration-and-trust/)
+- [Managing Sessions](/docs/use/sessions/)

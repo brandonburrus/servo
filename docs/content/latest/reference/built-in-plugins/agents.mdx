@@ -5,7 +5,7 @@ order: 30
 ---
 
 `agents` lets a session start other sessions that each do one task and report
-back. It gives the model the `agent` command, gives a person `/agents`, and reads
+back. It gives the model the `agent` command, gives a person `/agents` and `/critic`, and reads
 agent definition files. The host runs the agents, queues them, and delivers their
 answers. The default build links the plugin. Setting `agents.disabled: true` in
 user config removes it, and no agent can be started.
@@ -20,6 +20,9 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
   and `transcript`. Its help says to wait with
   [`wake`](/reference/built-in-plugins/jobs/#wakes) and not `sleep`.
 - The person-facing [`/agents`](/reference/slash-commands/agents/) slash command.
+- The person-facing [`/critic`](/reference/slash-commands/critic/), which starts a built-in
+  read-only agent on another company's model. The model cannot start it: `agent start --agent critic`
+  is refused unless you have a definition with that name.
 - Each definition's name after a typed `@` in the prompt. See [Mentions](#mentions).
 - An **Agents** section in [`/help`](/reference/slash-commands/#help-and-quit), with
   each definition's settings and instructions. It is left out when
@@ -158,7 +161,7 @@ when its branch is gone. The worktree goes under
 
 The agent works in the same folder of its worktree as the session that started it
 works in of the checkout. A session started in `services/api` has an agent in
-`services/api` of the worktree, and the macOS sandbox lets it write that folder.
+`services/api` of the worktree, and the sandbox lets it write that folder.
 
 The agent starts from the current state of the checkout: `HEAD`, or a commit of your
 uncommitted changes. That commit holds staged, unstaged, and untracked files and leaves
@@ -166,7 +169,7 @@ out ignored ones. Your checkout, index, and stash are not touched. `agent start`
 how many untracked files were copied. They are in the first commit on the agent's branch, so
 pushing that branch pushes them. Servo tells the agent so.
 
-With the macOS sandbox, a start is refused when a
+In the sandbox, a start is refused when a
 [`permissions.files`](/docs/use/permissions/#protect-files) entry keeps the model from
 reading one of those files, because the commit would show it.
 
@@ -215,7 +218,7 @@ without write access to the project and its git history. Its temporary directory
 stays writable. No approval setting can grant the access back, and an agent it
 starts is read-only too.
 
-The sandbox enforces this, which the `macos` executor can and `none` cannot. Where it
+The sandbox enforces this, which the `macos` and `linux` executors can and `none` cannot. Where it
 cannot be enforced the start is refused, unless `agents.allow_unenforced_read_only`
 is `true` or the session that starts the agent is
 [read-only itself](/reference/commands/run/#keep-a-run-from-writing). The agent is then only told not to write, and lists mark it
@@ -397,6 +400,7 @@ conversation, `servo run`, and `servo session send`.
 | `limits` | none | `requests`, `tokens`, and `cost` for every agent that has none of its own. |
 | `models` | none | Full model names for the short names in definitions. |
 | `allow_unenforced_read_only` | `false` | Whether a read-only agent may start where nothing enforces it. User config only. |
+| `critic_model` | none | The `provider/model` that [`/critic`](/reference/slash-commands/critic/#choose-its-model) uses. The first `/critic` asks and sets it. [Experimental](/reference/configuration/config-json/#experimental), so it goes in `experimental.agents`. User config only. |
 | `global_dirs` | see above | Your own definition directories, in order: absolute paths, or paths starting with `~/`. Replaces the default list. User config only. |
 | `project_dirs` | see above | The project's, relative to its root. Each must be an `agents/` directory under one of the names above, anywhere in the project except `.git`, `worktrees`, and `.worktrees`, because [trust](/docs/customize/configuration-and-trust/) covers only those. Replaces the default list. |
 

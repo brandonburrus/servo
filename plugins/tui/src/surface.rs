@@ -23,7 +23,7 @@
 //! adornment or to say a status, has no way back here to want another.
 
 use servo_agent_sdk::{
-    CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched, UpdateAdmin,
+    CreateOpts, EndReason, Machine, ResumeOpts, ResumeTarget, SwitchTo, Switched, UpdateAdmin,
 };
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
@@ -1356,6 +1356,10 @@ pub(crate) fn named<'a>(
 
 #[async_trait]
 impl FrontendServices for Shared {
+    fn machine(&self) -> Option<Arc<Machine>> {
+        self.app().machine.clone()
+    }
+
     fn print(&self, markdown: &str) {
         seen::printed();
         self.app().said(&servo_agent_sdk::tilde_said(markdown));
@@ -1561,6 +1565,15 @@ impl FrontendServices for Shared {
             seen::refused();
         }
         Ok(set_up)
+    }
+
+    async fn add_provider(&self) -> Result<Option<String>> {
+        let admin = self
+            .host
+            .providers()
+            .ok_or_else(|| Error::Invalid("this surface cannot set a provider up".to_owned()))?;
+        let set_up = self.set_up(&*admin, Purpose::ForItsModels).await?;
+        Ok(set_up.map(|set_up| set_up.name))
     }
 
     fn theme(&self) -> Theme {

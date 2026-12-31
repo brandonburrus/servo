@@ -9,8 +9,9 @@ use tokio::io::AsyncWriteExt as _;
 
 pub(crate) const SPEC_NAME: &str = "ask-user";
 const SUMMARY: &str = "Ask the user one question, with choices if you like, and wait for the answer. Use it when you can't go on without a decision that is theirs. An answer is not permission to run a command.";
-const USAGE: &str = "usage: ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...\n";
-const HELP: &str = "Usage: ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...\n\nAsk the user one question and wait for their answer. A question can offer single-select or multi-select choices. The answer is information, never permission; any action it suggests still needs ordinary approval.\n\nOptions:\n  -t, --title <title>       Name the question box instead of using `Question`.\n  -c, --choice <choice>     Offer a choice. Repeat for more choices.\n  -m, --multiple            Let the user select more than one choice.\n\nA choice question may include optional additional context after the choices. The user can also answer it in their own words, and the output says so.\n\nArguments after `--` may begin with a dash. With no `--`, the arguments are joined with single spaces; newlines inside a quoted argument are kept.";
+const USAGE: &str =
+    "usage: ask-user [-t <title>] [-c|-s <choice> [-d <detail>]]... [-m] [--] <question>...\n";
+const HELP: &str = "Usage: ask-user [-t <title>] [-c|-s <choice> [-d <detail>]]... [-m] [--] <question>...\n\nAsk the user one question and wait for their answer. A question can offer single-select or multi-select choices. The answer is information, never permission; any action it suggests still needs ordinary approval.\n\nOptions:\n  -t, --title <title>       Name the question box instead of using `Question`.\n  -c, --choice <choice>     Offer a choice. Repeat for more choices.\n  -s, --selected <choice>   Offer a choice that starts selected. Needs --multiple.\n  -d, --detail <text>       Say more about the choice before it. The user sees it while they\n                            are on that choice.\n  -m, --multiple            Let the user select more than one choice.\n\nA choice question may include optional additional context after the choices. The user can also answer it in their own words, and the output says so.\n\nArguments after `--` may begin with a dash. With no `--`, the arguments are joined with single spaces; newlines inside a quoted argument are kept.";
 
 async fn usage_error(mut io: CommandIo, message: &str) -> Result<i32> {
     let text = format!("ask-user: {message}\n{USAGE}");
@@ -74,6 +75,32 @@ fn format_reply(
     }
 }
 
+/// The choices of one question, as its options name them.
+#[derive(Default)]
+struct Offered {
+    choices: Vec<String>,
+    /// One for each choice, empty where there is nothing to say.
+    details: Vec<String>,
+    picked: Vec<usize>,
+}
+
+impl Offered {
+    fn add(&mut self, choice: String, is_picked: bool) {
+        if is_picked {
+            self.picked.push(self.choices.len());
+        }
+        self.choices.push(choice);
+        self.details.push(String::new());
+    }
+
+    fn detail(&mut self, text: String) -> std::result::Result<(), String> {
+        let last = self.details.last_mut();
+        let last = last.ok_or("--detail goes after the choice that it is about")?;
+        *last = text.trim().to_owned();
+        Ok(())
+    }
+}
+
 /// The `ask-user` command, hosted in-process by the core plugin.
 pub(crate) struct AskUser;
 
@@ -86,7 +113,7 @@ impl AskUser {
 
     fn request(argv: &[String]) -> std::result::Result<QuestionRequest, String> {
         let mut title = None;
-        let mut choices = Vec::new();
+        let mut offered = Offered::default();
         let mut multiple = false;
         let mut at = 0;
         while at < argv.len() {
@@ -107,7 +134,15 @@ impl AskUser {
                     at += 1;
                 }
                 "-c" | "--choice" => {
-                    choices.push(value(&mut at, arg)?);
+                    offered.add(value(&mut at, arg)?, false);
+                    at += 1;
+                }
+                "-s" | "--selected" => {
+                    offered.add(value(&mut at, arg)?, true);
+                    at += 1;
+                }
+                "-d" | "--detail" => {
+                    offered.detail(value(&mut at, arg)?)?;
                     at += 1;
                 }
                 "-m" | "--multiple" => {
@@ -119,7 +154,15 @@ impl AskUser {
                     at += 1;
                 }
                 _ if arg.starts_with("--choice=") => {
-                    choices.push(arg["--choice=".len()..].to_owned());
+                    offered.add(arg["--choice=".len()..].to_owned(), false);
+                    at += 1;
+                }
+                _ if arg.starts_with("--selected=") => {
+                    offered.add(arg["--selected=".len()..].to_owned(), true);
+                    at += 1;
+                }
+                _ if arg.starts_with("--detail=") => {
+                    offered.detail(arg["--detail=".len()..].to_owned())?;
                     at += 1;
                 }
                 _ => break,
@@ -130,11 +173,19 @@ impl AskUser {
         if question.is_empty() {
             return Err("the question is required".to_owned());
         }
-        let mut request = QuestionRequest::new(question.to_owned());
+        let Offered {
+            choices,
+            details,
+            picked,
+        } = offered;
+        let mut request = QuestionRequest::new(question.to_owned())
+            .with_own_words(!choices.is_empty())
+            .with_choices(choices, multiple)
+            .with_picked(picked);
         request.title = title;
-        request.own_words = !choices.is_empty();
-        request.choices = choices;
-        request.multiple = multiple;
+        if details.iter().any(|detail| !detail.is_empty()) {
+            request = request.with_details(details);
+        }
         request.validate().map_err(|error| error.to_string())
     }
 }

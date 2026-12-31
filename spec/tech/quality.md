@@ -266,23 +266,27 @@ for the same text, and their tokenizer is not published, so they were not measur
   target's corpus in the Actions cache and uploads crash artifacts on failure.
   `fuzz/Cargo.lock` is committed, and a new target is added to the workflow's
   matrix.
-- **Evals:** how good Servo is with a real model, measured by `servo_bench` in `evals/benchmark`. No pull request runs them, because
-  they cost money and their results vary. `Lint` runs their linter and their tests, which use a stand-in for the model.
-  - **Suites.** `public` runs Servo against OpenCode, with the same model, on 17 tasks of Terminal-Bench 4.1. `memory`, `goals`, and `wide` (subagents and a workflow) run the same tasks
-    with the feature on and off, on small repositories made for them. A check that the model never sees grades each task from 0 to 1.
-    Memory also has guards, which fail when it keeps a secret, an instruction from outside text, or something said about one task only. The workflow is a general one that splits work, kept as the user's own, because one that the model writes itself needs a yes from the user.
-  - **The list of public tasks is fixed** in `tasks.txt`: software and security, no GPU, at most 4 CPUs for the agent and for the check, under 16 GB. A change to it, to the pinned commit of
+- **Benchmark:** how Servo compares with other coding agents, with the same model and public tasks (`servo_bench benchmark` in `quality/`). It runs when the owner asks, such as for a new model or a release that changes how Servo works.
+  - **Compared.** Servo and OpenCode, on 17 tasks of Terminal-Bench 4.1, three times each. With a commit as `base`, that build of Servo takes the place of OpenCode, and an attempt may cost $0.40.
+  - **The list of tasks is fixed** in `tasks.txt`: software and security, no GPU, at most 4 CPUs for the agent and for the check, under 16 GB. A change to it, to the pinned commit of
     Terminal-Bench, to the version of OpenCode, or to the model starts a new series.
+  - **Limits.** An attempt has an hour and $1, which Servo is held to and OpenCode is only counted by, since it has no such limit.
+  - **Results** are recorded in `quality/RESULTS.md`, one entry for each series, from the first run on (`S173`). Release notes and the website quote these and never an eval, which says nothing about other agents.
+- **Evals:** whether a change to Servo, or one of its features, helps, on tasks of our own (`servo_bench evals` in `quality/`). One runs before a change to texts that the model reads is merged.
+  - **Suites.** `memory`, `goals`, and `wide` (subagents and a workflow) run the same tasks
+    with the feature on and off, on small repositories made for them. A check that the model never sees grades each task from 0 to 1.
+    Memory also has guards, which fail when it keeps a secret, an instruction from outside text, or something said about one task only.
+    Goals and subagents share their material: ten small modules with specifications whose rules meet, and reports in prose that no script can sort, because work that a script or one look can do shows no difference. The workflow is a general one that splits work, kept as the user's own, because one that the model writes itself needs a yes from the user.
+  - **The tasks change** whenever they stop telling something, so results of different months do not compare.
+  - **Two builds** are compared in one run, which builds the older commit too and runs it in place of the feature turned off. Results of two runs close together go to `servo_bench evals compare`. Nothing fails on one lost task.
+  - **Results** go in the pull request that they were for. The first results of the features (`S1025`) are not recorded yet.
+- **What the benchmark and the evals share.** No pull request runs them, because they cost money and their results vary. `Lint` runs their linter and their tests, which use a stand-in for the model.
   - **The model** is `opencode-go/deepseek-v4.1-flash` at its default effort, with prices fixed in `model.py`, so that later runs compare.
-  - **Limits.** A public attempt has an hour and $1, which Servo is held to and OpenCode is only counted by, since it has no such limit. A run has a total in
-    dollars and a share of the subscription's month, and starts nothing that could pass them. It also stops at 80% of a 5 hour window and 90% of a week.
+  - **Limits.** A run has a total in dollars and a share of the subscription's month, and starts nothing that could pass them. It also stops at 80% of a 5 hour window and 90% of a week.
   - **Luck.** Every task runs several times. A report gives each difference with its 95% range, measured within the tasks, and says "can't tell" when the range holds zero.
-    Two builds are compared in one run, which builds the older commit too and runs it in place of OpenCode or of the feature turned off.
     An attempt that the provider, the container, or Servo's start failed is left out and runs again.
-  - **A change to Servo** is measured by running the old and the new build close together and giving both results to `servo_bench compare`. For the suite `public`, one run can hold both: with a commit as `base`, its build takes the place of OpenCode, and an attempt may cost $0.40. Nothing fails on one lost task.
-  - **Where.** `.github/workflows/evals.yml` is started by hand and waits for the owner's approval in the environment `evals`, whose secret is the model's key. Its jobs may take
+  - **Where.** `.github/workflows/benchmark.yml` and `evals.yml` are started by hand, each with its own inputs and limits. Both call `measure.yml`, wait for the owner's approval in the environment `evals`, whose secret is the model's key, and run one at a time, since they share the subscription. Their jobs may take
     350 minutes, since one attempt may take an hour. A run that stopped goes on from its records. Each attempt has a container, and a file with the key in it is not kept.
-  - The first results (`S173`, `S1025`) are not recorded yet.
 - **Coverage:** line coverage over the unit and integration suite, measured with `cargo llvm-cov nextest` over the same suite as `task test:unit` and excluding `servo-agent-e2e` by package (`--exclude servo-agent-e2e`, not nextest's `-E` test filter, which still builds its `servo-fixture` binary under instrumentation), so the number describes the tests the gate already runs rather than a second suite. The end-to-end suite is out: it drives separate binaries built with a different feature set, and counting it would report on code the run never exercises.
   - **Floors are per crate**, because a workspace percentage lets a crate lose half its tests behind another crate's growth. `servo-agent-core` holds 95% and every other crate 85%, compared as integers (`covered * 100 >= floor * total`) so 84.995% fails an 85% floor. A crate with no executable lines is skipped rather than divided by zero.
   - **The suite runs once, in a job for each group of crates.** The groups are core with the testkit, the terminal, the CLI, and the SDK with the plugins (`GROUPS` in `scripts/affected.py`), and each job compiles only what its crates need, with every feature of theirs but `fuzz`, since some tests exist only with one. The job `Test` counts a line as covered when any group ran it. The coverage measurement *is* the test run: it runs the same package selection the unit suite always has, under instrumentation, and enforces the floors from that run. On a pull request it holds the changed crates to their floors, since all the tests that cover those ran; the others were measured by a part of their tests. A second, uninstrumented test job would build the workspace twice to execute the same assertions.

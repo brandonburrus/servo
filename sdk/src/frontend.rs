@@ -2189,6 +2189,12 @@ impl fmt::Debug for SlashCommandEntry {
 /// session the frontend is no longer showing.
 #[async_trait]
 pub trait FrontendServices: Send + Sync {
+    /// The machine that the sessions are on, when it is not the one that the surface is on. No
+    /// path of such a session is one here.
+    fn machine(&self) -> Option<Arc<Machine>> {
+        None
+    }
+
     /// Show a block of markdown in the conversation.
     ///
     /// It is rendered the way a reply is, and it is not logged: a slash command
@@ -2367,6 +2373,17 @@ pub trait FrontendServices: Send + Sync {
     /// The session that is open knows the provider once it has reloaded. The default
     /// refuses, for a surface that has nowhere to type a key unseen.
     async fn set_up_provider(&self) -> Result<Option<crate::ProviderSetUp>> {
+        Err(crate::providers::no_setup())
+    }
+
+    /// Lead the person through setting a provider up for its models, which the command
+    /// offers next: which one, and its key. Answers what the config calls it, or `None` when
+    /// they backed out and nothing was written.
+    ///
+    /// The session knows the provider once it has [read the config
+    /// again](SessionHandle::apply_config). The default refuses, as
+    /// [`set_up_provider`](Self::set_up_provider) does.
+    async fn add_provider(&self) -> Result<Option<String>> {
         Err(crate::providers::no_setup())
     }
 
