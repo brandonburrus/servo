@@ -454,8 +454,9 @@ export class Desk extends Store implements Listener {
       const isSeen = !event || Date.parse(event.at) <= (this.seen.get(id) ?? -Infinity) || this.isShown(id);
       this.rows.set(id, { ...row, updated_at, running: null, ended: isSeen ? null : event });
     }
+    const chats = change.removed.filter((id) => this.rows.get(id)?.chat);
     if (isAllKnown) this.regroupSoon();
-    else void this.list();
+    else void this.list().then(() => this.looksAgain(chats));
     this.readsAfter(before);
     // A run that began, ended, or asks changes what its automation says.
     if ([...change.changed.map((it) => it.id), ...change.removed].some((id) => this.rows.get(id)?.source === "automation")) this.automations.touch();
@@ -466,6 +467,17 @@ export class Desk extends Store implements Listener {
       // It was started elsewhere, such as in a terminal.
       if (shown.viewers > 0 && shown.stage.is === "stored") shown.look();
     }
+  }
+
+  /**
+   * List again while an ended chat of `ids` still counts as one. Another window stops a chat before it
+   * makes it a project, so a list in between has it as it was, and nothing tells of the move after that.
+   */
+  private looksAgain(ids: string[], waits = [1_000, 2_000, 4_000, 8_000]) {
+    const left = ids.filter((id) => this.rows.get(id)?.chat && !this.rows.get(id)!.running);
+    const [wait, ...others] = waits;
+    if (!left.length || wait === undefined) return;
+    setTimeout(() => void this.list().then(() => this.looksAgain(left, others)), wait);
   }
 
   /** Read the pull requests of each project where a turn is over since `before`. It may have opened one, or changed one. */
