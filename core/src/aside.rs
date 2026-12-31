@@ -215,7 +215,6 @@ fn holds_a_message(events: &[Event]) -> bool {
                 | EventPayload::AgentReport { .. }
                 | EventPayload::QuestionAnswered { .. }
                 | EventPayload::AgentDirections { .. }
-                | EventPayload::QuestionAnswered { .. }
                 | EventPayload::ShellFinished { .. }
         )
     })
