@@ -44,7 +44,7 @@ export function QuickPanel({ panel, host, looks }: { panel: PanelHost; host: Hos
     panel.told((it) => {
       const told = it as Told;
       if (told.is === "known") setKnown(told.known);
-      else said.current(told);
+      else if (told.is === "sent" || told.is === "refused") said.current(told);
     });
     panel.tell({ is: "asks" });
     void panel.opens((what) => {

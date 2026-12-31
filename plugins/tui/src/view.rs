@@ -1523,8 +1523,15 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
         // What the line says of the session behind the list would be read as said of the
         // one under the cursor.
         if let Some(screen) = view.sessions {
+            let folder = screen.folder();
+            let machine = screen.machine().filter(|_| !folder.is_empty());
+            let mut said: Vec<Word> = machine
+                .map(|it| Word::new(format!("{}:", crate::app::plain(&it.name)), Role::Steer))
+                .into_iter()
+                .collect();
+            said.push(Word::new(folder, Role::Dim));
             line = Filled {
-                left: vec![Item::Said(vec![Word::new(screen.folder(), Role::Dim)])],
+                left: vec![Item::Said(said)],
                 right: vec![Item::Hints],
                 ..Filled::default()
             };
@@ -6533,8 +6540,8 @@ fn block_lines_stream(
             expanded,
         } => {
             let took = took_ms.filter(|_| !hide_timers);
-            let title = (title.as_str(), *state, took);
-            return report_lines(out, title, program.as_ref(), words, *expanded, width, ink);
+            let title = (title.as_str(), *state, took, program.as_ref());
+            return report_lines(out, title, words, *expanded, width, ink);
         }
     }
     out.len() - before
@@ -6548,8 +6555,12 @@ fn block_lines_stream(
 /// because neither the person nor this session's model said them.
 fn report_lines(
     out: &mut Vec<Line<'static>>,
-    (title, state, took): (&str, Option<AgentState>, Option<u64>),
-    program: Option<&ProgramVersion>,
+    (title, state, took, program): (
+        &str,
+        Option<AgentState>,
+        Option<u64>,
+        Option<&ProgramVersion>,
+    ),
     words: &str,
     expanded: bool,
     width: usize,

@@ -17,11 +17,12 @@ terminal it opens a screen that keeps itself up to date. It comes from the
 The list has the agents at work, then the ones that ended, the newest first in each.
 An agent that another agent started stands under it. After them come the
 [definitions](/reference/built-in-plugins/agents/#definition-files) you can start an
-agent from.
+agent from, with [`claude-code` and `codex`](/reference/built-in-plugins/agents/#claude-code-and-codex) when you have them.
 
 Beside the list are the agent's task, what it is doing now, how it stands, when it
 started, its model, its cost and requests, its branch, and its number. An agent that
-ended also shows its answer. Below 110 columns the list has the whole width, and
+ended also shows its answer. Claude Code and Codex show their version, the tokens they used, and the command that opens
+their conversation in place of a model and a cost. Below 110 columns the list has the whole width, and
 `Enter` opens the details first.
 
 | Key | Action |

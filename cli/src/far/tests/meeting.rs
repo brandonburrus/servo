@@ -3,9 +3,9 @@
 
 use servo_agent_sdk::protocol::PermissionMode;
 use servo_agent_sdk::{
-    CommandDoc, ConfigAdmin as _, CreateOpts, EndReason, FrontendServices, PickItem, ResumeOpts,
-    Sessions, SlashCommandEntry, SlashCommandOptions, StartupStep, SwitchTo, Switched,
-    ThemeAdmin as _, Warning,
+    CommandDoc, ConfigAdmin as _, CreateOpts, EndReason, FrontendServices, Input, PickItem,
+    Preview, ResumeOpts, Sessions, SlashCommandEntry, SlashCommandOptions, StartupStep, SwitchTo,
+    Switched, ThemeAdmin as _, UsageNews, UsageQuery, Warning,
 };
 
 use super::*;
@@ -226,6 +226,79 @@ fn a_setting_is_written_on_the_machine_that_it_is_about() {
             assert!(set.expect("it is set there").changed);
             assert!(unset.expect("it is gone there").changed);
             assert_eq!(got.expect("it is read there"), None);
+        },
+    );
+}
+
+#[test]
+fn the_list_does_there_what_it_does_here() {
+    at_home(
+        "far::tests::meeting::the_list_does_there_what_it_does_here",
+        |root| async move {
+            let project = root.join("project");
+            store_session(&root, STORED, &project.to_string_lossy());
+            let terminal = TerminalArgs {
+                on: Some("mini".to_owned()),
+                ..TerminalArgs::default()
+            };
+            let attached = attached(&root, &terminal).await;
+            let attached = attached.expect("it connects");
+            assert!(attached.lists);
+            let link = attached.far.connection().now();
+            let host = host_of(attached);
+            settles(&host).await;
+            let library = host.library().expect("it has one");
+            let storage = host.storage().expect("it has one");
+
+            let stored = SessionId::new(STORED);
+            let seen = library.preview(&stored).await.expect("it is read");
+            assert!(matches!(seen, Preview::Stored(_)));
+            assert!(storage.keep(&stored, true).await.expect("it is kept"));
+            assert!(library.stored().await.expect("read").kept.contains(&stored));
+            storage.keep(&stored, false).await.expect("it is not");
+            storage.storage().await.expect("it is measured");
+            let mut usage = library.usage(UsageQuery::new()).await.expect("read");
+            let report = futures::StreamExt::next(&mut usage).await;
+            assert!(matches!(report, Some(Ok(UsageNews::Report(_)))));
+
+            let control = host.control().expect("it has one");
+            control.startup_in(&project).await.expect("it answers");
+            let answer = control.answer_startup(true).await;
+            assert!(answer.expect("it is trusted").proceed);
+            let id = library.start(&project, "tidy up").await.expect("it starts");
+            // It is listed once its first message is stored.
+            let is_listed = async {
+                while library.running().await.expect("read").is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            };
+            let waited = tokio::time::timeout(std::time::Duration::from_secs(20), is_listed);
+            waited.await.expect("it runs");
+            let seen = library.preview(&id).await.expect("it runs");
+            let Preview::Running(seen) = seen else {
+                panic!("it is not read from its log")
+            };
+            assert_eq!(seen.id(), id);
+            library
+                .send(&id, Input::new("and sweep"))
+                .await
+                .expect("it is taken");
+
+            let all = rows(&link, false, false, 9).await.expect("listed");
+            assert_eq!(all.len(), 2);
+            let running = rows(&link, true, false, 9).await.expect("listed");
+            assert_eq!(running.len(), 1);
+            assert_eq!(running[0].meta.id, id);
+            for json in [true, false] {
+                let printed = crate::sessions::print_there(&all, json);
+                assert_eq!(printed.expect("it is printed"), 0);
+            }
+
+            library.stop(&id).await.expect("it ends");
+            let deletion = library.deletion(&stored).await.expect("it is weighed");
+            library.delete(&deletion).await.expect("it is gone");
+            let left = library.stored().await.expect("read").listing.entries;
+            assert!(left.iter().all(|entry| entry.id != stored));
         },
     );
 }

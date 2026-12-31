@@ -24,6 +24,7 @@ agent start --agent reviewer --worktree "Fix the failing parser test."
 - An **Agents** section in [`/help`](/reference/slash-commands/#help-and-quit), with
   each definition's settings and instructions. It is left out when
   `agents.max_depth` is `0`.
+- The agents [`claude-code` and `codex`](#claude-code-and-codex), when those programs are installed.
 - A prompt block, `agents.definitions`, that lists each definition's name and
   description, cut to 60 words. It is left out when there are no definitions or
   the session has no `agent` command.
@@ -85,6 +86,7 @@ is `null`.
 | `activity` | What it is doing now. |
 | `read_only`, `enforced` | Whether it has no write access, and whether the sandbox holds it to that. |
 | `branch` | The branch of its worktree. |
+| `program` | For [Claude Code and Codex](#claude-code-and-codex), which program it is and what it used. |
 
 ## IDs and states
 
@@ -158,7 +160,7 @@ when its branch is gone. The worktree goes under
 
 The agent works in the same folder of its worktree as the session that started it
 works in of the checkout. A session started in `services/api` has an agent in
-`services/api` of the worktree, and the macOS sandbox lets it write that folder.
+`services/api` of the worktree, and the sandbox lets it write that folder.
 
 The agent starts from the current state of the checkout: `HEAD`, or a commit of your
 uncommitted changes. That commit holds staged, unstaged, and untracked files and leaves
@@ -166,7 +168,7 @@ out ignored ones. Your checkout, index, and stash are not touched. `agent start`
 how many untracked files were copied. They are in the first commit on the agent's branch, so
 pushing that branch pushes them. Servo tells the agent so.
 
-With the macOS sandbox, a start is refused when a
+In the sandbox, a start is refused when a
 [`permissions.files`](/docs/use/permissions/#protect-files) entry keeps the model from
 reading one of those files, because the commit would show it.
 
@@ -215,7 +217,7 @@ without write access to the project and its git history. Its temporary directory
 stays writable. No approval setting can grant the access back, and an agent it
 starts is read-only too.
 
-The sandbox enforces this, which the `macos` executor can and `none` cannot. Where it
+The sandbox enforces this, which the `macos` and `linux` executors can and `none` cannot. Where it
 cannot be enforced the start is refused, unless `agents.allow_unenforced_read_only`
 is `true` or the session that starts the agent is
 [read-only itself](/reference/commands/run/#keep-a-run-from-writing). The agent is then only told not to write, and lists mark it
@@ -335,6 +337,72 @@ loaded is named on standard error by `agent start`, and in a warning by
 
 A tool list in such a file restricts nothing here, because it names another
 program's tools. Use `commands` and `read_only` to restrict an agent.
+
+## Claude Code and Codex
+
+`claude-code` and `codex` are agents without a definition file. Each is the program that the user installed, run with
+its own loop, tools, model, settings, and sign-in, and not a session of Servo.
+
+| | `claude-code` | `codex` |
+|---|---|---|
+| Program | The first `claude` in an absolute folder of `PATH` | The first `codex` there |
+| Oldest version | 2.1.358 | 0.180.0 |
+| Run as | `claude -p` with JSON over its input and output | `codex app-server` |
+| Open its conversation | `claude --resume <id>` | `codex resume <id>` |
+
+A definition of the same name wins. The model is told about one only in a project where the user has let it work.
+
+**Before the first start** in a project, the user is asked, whoever started it: in a worktree of its own, in this
+folder, or no. A yes is kept in `~/.servo/grants.json` for the project and the program. The start is refused in a project
+that is not trusted, where nobody can answer, when the program is too old or nobody is signed in to it, and in a run
+without a network.
+
+**After that**, only a line of the model's own can start one or message it. A script that the line runs cannot.
+
+What does not hold for these two:
+
+| | |
+|---|---|
+| Sandbox and network setting | They do not apply. The program can do what the user can. |
+| Permission entries | They apply only to what the program asks about. A `deny` entry answers such a question with a no. Otherwise the user can answer once, or no. |
+| `--read-only` | Refused, and so is a start from a read-only session. |
+| `--model`, `--effort`, `--fork` | Refused. The program uses its own settings, and starts without the conversation. |
+| `--max-requests`, `--max-tokens`, `--max-cost` | Refused. `agents.limits` and [budgets](/reference/built-in-plugins/budgeting/) do not count its work. |
+| `servo run --agent`, and steps of a [workflow](/docs/customize/workflows/) | Refused. |
+
+A project's own settings for the program, such as `.claude/settings.json` and `.codex/config.toml`, are left out, because
+the model could have written them. The project's `AGENTS.md` and `CLAUDE.md` are left out with them, and the program is told to
+read them first.
+
+It gets the usual variables of a login shell, such as `PATH` and `HOME`, and the proxy ones. API keys such as `ANTHROPIC_API_KEY`
+are held back, so that the work is not billed to a key. `servo run` is refused in its commands.
+
+Messages, stops, worktrees, and answers work as for every agent. When its plan has nothing left, it is `limited`, with the
+time the limit ends when the program says so. What it reported is kept beside the log of the session that started it, and
+`agent transcript` prints it. `agent list --json` has a `program` object for it, with its `name`, `version`, `on_plan`,
+`session_id`, `input_tokens`, and `output_tokens`.
+
+The [settings](#settings) of the two are user-only, and under
+[`experimental`](/reference/configuration/config-json/#experimental):
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "agents": {
+      "programs": {
+        "claude-code": { "path": "/opt/claude/bin/claude" },
+        "codex": { "disabled": true }
+      }
+    }
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `path` | The first on `PATH` | An absolute path to the program. |
+| `disabled` | `false` | Whether it can be an agent at all. |
+| `env` | `[]` | Names of more variables that it gets, such as `ANTHROPIC_API_KEY`. |
 
 ## Mentions
 

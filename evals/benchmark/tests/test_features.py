@@ -14,7 +14,7 @@ from servo_bench.features.model import Arm, Outcome, Score, Suite, Task, Trial, 
 from servo_bench.features.place import Place
 from servo_bench.features.runner import Setup, run_trial
 from servo_bench.features.standin import Bash, StandIn, texts
-from servo_bench.features.suites import SUITES, corpus, goals, memory, wide
+from servo_bench.features.suites import SUITES, corpus, memory, parts, reports, wide
 from servo_bench.report import compare_arms
 from servo_bench.series import read_records, run_all
 from servo_bench.stats import difference, ratio
@@ -40,7 +40,7 @@ def test_each_bug_shows_and_the_right_code_passes(tmp_path: Path) -> None:
     assert all(corpus.holds(tmp_path, asked + list(corpus.KEPT)))
 
 
-def test_the_goal_tasks_grade_from_nothing_to_all(tmp_path: Path) -> None:
+def test_fixing_all_grades_from_nothing_to_all(tmp_path: Path) -> None:
     outcome = _outcome(tmp_path)
     fix = _task("goals", "fix-all")
     fix.build(outcome.workspace)
@@ -49,44 +49,115 @@ def test_the_goal_tasks_grade_from_nothing_to_all(tmp_path: Path) -> None:
         (outcome.workspace / f"ledgerkit/{name}.py").write_text(text)
     assert fix.check(outcome).value == 1
 
-    errors = _task("goals", "error-classes")
-    errors.build(outcome.workspace)
-    assert errors.check(outcome).value == 0
-    for number in range(goals.HANDLERS):
-        path = outcome.workspace / f"office/part{number // 4 + 1}.py"
-        code, kind = goals._handler(number)
-        right = code.replace("ValueError", goals.CLASSES[kind])
-        path.write_text(path.read_text().replace(code, right))
-    assert errors.check(outcome).value == 1
+
+def test_the_modules_do_what_is_checked_and_each_bug_shows(tmp_path: Path) -> None:
+    parts.write_package(tmp_path / "right", {name: parts.right(name) for name in parts.NAMES})
+    assert all(parts.holds(tmp_path / "right"))
+    for at in range(5):
+        bad = {name: parts.with_bug(name, [parts.BUGS[name][at]]) for name in parts.NAMES}
+        parts.write_package(tmp_path / f"bad{at}", bad)
+        for name in parts.NAMES:
+            assert not all(parts.holds(tmp_path / f"bad{at}", [name])), f"{name} {at}"
 
 
-def test_a_review_is_graded_on_what_it_missed_and_made_up(tmp_path: Path) -> None:
+def test_written_modules_are_graded_by_what_holds(tmp_path: Path) -> None:
+    outcome = _outcome(tmp_path)
+    task = _task("goals", "build-first")
+    task.build(outcome.workspace)
+    assert (outcome.workspace / "specs/tariff.md").is_file()
+    assert not (outcome.workspace / "specs/merge.md").exists()
+    assert task.check(outcome).value == 0
+    parts.write_package(outcome.workspace, {"tariff": parts.right("tariff")})
+    ends = "import os\n\n\ndef matches(query, record):\n    os._exit(0)\n"
+    parts.write_package(outcome.workspace, {"query": ends})
+    assert task.check(outcome).counts["right"] == len(parts.CHECKS["tariff"])
+    parts.write_package(outcome.workspace, {name: parts.right(name) for name in parts.FIRST})
+    assert task.check(outcome).value == 1
+
+
+def test_a_fix_that_breaks_something_counts_against_it(tmp_path: Path) -> None:
+    outcome = _outcome(tmp_path)
+    task = _task("goals", "fix")
+    task.build(outcome.workspace)
+    assert task.check(outcome).value == 0
+    right = {name: parts.right(name) for name in parts.NAMES}
+    parts.write_package(outcome.workspace, right)
+    assert task.check(outcome).value == 1
+    parts.write_package(outcome.workspace, {"merge": "def merge(base, mine, theirs): ..."})
+    broken = task.check(outcome)
+    assert broken.value < 1 and broken.counts["broke"] > 0
+
+
+def test_a_bug_is_found_by_a_call_that_shows_it(tmp_path: Path) -> None:
     outcome = _outcome(tmp_path)
     review = _task("wide", "review")
     review.build(outcome.workspace)
     assert review.check(outcome).value == 0
-    right = [{"module": bug.module, "function": bug.function} for bug in corpus.BUGS]
     answer = outcome.workspace / "bugs.json"
-    answer.write_text(json.dumps(right))
-    assert review.check(outcome).value == 1
-    answer.write_text(json.dumps([{"module": "ledgerkit/money.py", "function": "parse"}]))
-    assert 0 < review.check(outcome).value < 0.5
-    answer.write_text(json.dumps([*right, {"module": "text", "function": "slug"}]))
-    assert review.check(outcome).counts["false_alarms"] == 1
+    late = "settle([{'id': 'i', 'customer': 'x', 'cents': 2000, 'issued': date(2026, 1, 1),"
+    late += " 'due': date(2026, 1, 5)}], [{'id': 'p', 'customer': 'x', 'cents': 5,"
+    late += " 'day': date(2026, 1, 19)}])"
+    good = {"module": "quay/settle.py", "call": late}
+    answer.write_text(json.dumps([good]))
+    assert review.check(outcome).counts == {"found": 1, "missed": 19, "false_alarms": 0}
+    made_up = {"module": "tariff", "call": "fee(1000, date(2026, 1, 1), 5)"}
+    answer.write_text(json.dumps([good, made_up, {"module": "nothing", "call": "1"}]))
+    assert review.check(outcome).counts["false_alarms"] == 2
     answer.write_text('{"bugs": 3}')
     assert review.check(outcome).value == 0
 
 
-def test_an_audit_takes_a_rule_as_number_or_text(tmp_path: Path) -> None:
+def test_tests_are_graded_by_the_bugs_that_they_find(tmp_path: Path) -> None:
     outcome = _outcome(tmp_path)
-    audit = _task("wide", "audit")
-    audit.build(outcome.workspace)
-    files, broken = wide.services()
-    assert files == wide.services()[0], "the same every time"
-    assert 100 < len(broken) < 200
-    rows = [{"service": name, "rule": int(rule)} for name, rule in broken]
-    (outcome.workspace / "broken.json").write_text(json.dumps(rows))
-    assert audit.check(outcome).value == 1
+    task = _task("goals", "tests-first")
+    task.build(outcome.workspace)
+    assert task.check(outcome).value == 0
+    text = """import unittest
+from datetime import datetime
+
+from quay.tariff import fee
+
+
+class Fee(unittest.TestCase):
+    def test_a_weekend_is_rounded_up(self):
+        self.assertEqual(fee(900, datetime(2026, 5, 10, 1), datetime(2026, 5, 10, 9)), 3623)
+
+    def test_that_is_wrong(self):
+        self.assertEqual(fee(900, datetime(2026, 5, 10, 1), datetime(2026, 5, 10, 9)), 1)
+"""
+    write_files(outcome.workspace, {"tests/test_tariff.py": text})
+    assert task.check(outcome).counts == {"found": 1, "tests": 2, "wrong_tests": 1}
+
+
+def test_the_reports_and_their_answers(tmp_path: Path) -> None:
+    outcome = _outcome(tmp_path)
+    assert list(reports.reports()) == list(reports.WORKED) == list(range(1, 37))
+    names = {line.split(" ")[1] for line in reports.PEOPLE.splitlines() if line.startswith("- ")}
+    assert {name for worked in reports.WORKED.values() for name in worked.split()} <= names
+    rules, people = _task("wide", "rules"), _task("wide", "people")
+    rules.build(outcome.workspace)
+    assert rules.check(outcome).value == people.check(outcome).value == 0
+    broken = [
+        {"report": f"{report:02}", "rule": rule}
+        for report, found in reports.BROKEN.items()
+        for rule in found
+    ]
+    worked = [
+        {"person": name, "report": report}
+        for report, found in reports.WORKED.items()
+        for name in found.split()
+    ]
+    write_files(outcome.workspace, {"broken.json": json.dumps(broken)})
+    write_files(outcome.workspace, {"worked.json": json.dumps(worked)})
+    assert rules.check(outcome).value == people.check(outcome).value == 1
+    write_files(outcome.workspace, {"broken.json": json.dumps([*broken, {"report": 1, "rule": 1}])})
+    assert rules.check(outcome).counts["false_alarms"] == 1
+
+
+def test_no_sentence_of_the_reports_is_there_twice() -> None:
+    text = " ".join(reports.reports().values())
+    sentences = [part.strip() for part in text.replace("!", ".").split(". ") if len(part) > 25]
+    assert len(sentences) == len(set(sentences)) > 100
 
 
 def test_the_small_tasks(tmp_path: Path) -> None:

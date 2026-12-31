@@ -10,6 +10,7 @@
 
 mod confine;
 pub(crate) mod door;
+mod heard;
 mod places;
 mod view;
 
@@ -24,15 +25,18 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use nix::sys::signal::{Signal as Sent, kill};
 use nix::unistd::Pid;
 use servo_agent_sdk::{
-    AuditSink, Denial, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory, ExecutorInfo,
-    ExitStatus, Grant, Listener, NetworkMode, NetworkPolicy, ProcessExecutor, ProcessSignal,
-    Reaped, Result, SandboxPosture, Signal, SpawnSpec,
+    AuditSink, Capabilities, Denial, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory,
+    ExecutorInfo, ExitStatus, Grant, HostPort, Listener, NetworkGrant, NetworkMode, NetworkPolicy,
+    ProcessExecutor, ProcessSignal, Reaped, Result, SandboxPosture, Signal, SpawnSpec,
 };
 
 use crate::broker::Broker;
-use crate::layout::{Layout, resolved_servo_home};
+use crate::denials::REFUSALS_DROPPED;
+use crate::grant::{Rules, narrow_grant};
+use crate::layout::{Layout, normalized, resolved_servo_home};
 use crate::{broker, check_listen, layout, validate_policy};
 use door::{Door, Ports};
+use heard::Heard;
 use places::Places;
 use view::View;
 
@@ -66,13 +70,47 @@ fn installed() -> Option<&'static Path> {
     BWRAP.iter().map(Path::new).find(|path| path.exists())
 }
 
+/// Why no command can start under bubblewrap here, and what helps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missing {
+    /// Without a period, such as `bubblewrap is not installed`.
+    pub why: String,
+    /// A sentence that says what to do.
+    pub fix: String,
+}
+
+const INSTALL: &str = "Install your system's package `bubblewrap`.";
+const PROFILE: &str = "Give /usr/bin/bwrap an AppArmor profile that allows `userns`: \
+                       https://getservo.dev/docs/use/sandbox/#use-the-sandbox-on-linux";
+const TRY: &str = "Run `bwrap --ro-bind / / true` to see what keeps it from starting.";
+
+impl Missing {
+    fn new(why: impl Into<String>, fix: &str) -> Self {
+        Self {
+            why: why.into(),
+            fix: fix.to_owned(),
+        }
+    }
+}
+
+impl From<Missing> for Error {
+    fn from(missing: Missing) -> Self {
+        Self::Invalid(format!("{}. {}", missing.why, missing.fix))
+    }
+}
+
+/// What keeps the sandbox from running here, if anything does.
+pub(crate) fn missing() -> Option<Missing> {
+    bubblewrap().err()
+}
+
 /// Bubblewrap, or why no command can start under it. Tried once, since nothing about it
 /// changes while Servo runs that a new start would not find.
-fn bubblewrap() -> Result<&'static Path> {
-    static TRIED: OnceLock<std::result::Result<&'static Path, String>> = OnceLock::new();
+fn bubblewrap() -> std::result::Result<&'static Path, Missing> {
+    static TRIED: OnceLock<std::result::Result<&'static Path, Missing>> = OnceLock::new();
     let tried = TRIED.get_or_init(|| {
-        let program = installed()
-            .ok_or("bubblewrap is not installed. Install your system's package `bubblewrap`")?;
+        let program =
+            installed().ok_or_else(|| Missing::new("bubblewrap is not installed", INSTALL))?;
         let mut args = view::always();
         args.extend(["--perms", "0111", "--tmpfs", "/tmp"].map(OsString::from));
         args.extend(["--", "/bin/sh", "-c", ":"].map(OsString::from));
@@ -81,27 +119,33 @@ fn bubblewrap() -> Result<&'static Path> {
             let mut command = std::process::Command::new(program);
             Ok(command.args(args).stdin(Stdio::null()).output())
         });
-        let started = started.map_err(|error| error.to_string())?;
+        let started = started.map_err(|error| Missing::new(error.to_string(), TRY))?;
         match started {
             Ok(output) if output.status.success() => Ok(program),
             Ok(output) => Err(refused(&String::from_utf8_lossy(&output.stderr))),
-            Err(error) => Err(format!("bubblewrap did not start: {error}")),
+            Err(error) => Err(Missing::new(
+                format!("bubblewrap did not start: {error}"),
+                TRY,
+            )),
         }
     });
-    tried.clone().map_err(Error::Invalid)
+    tried.clone()
 }
 
 /// Why bubblewrap was refused, given what it `said`.
-fn refused(said: &str) -> String {
+fn refused(said: &str) -> Missing {
     let said = said.lines().next().unwrap_or("it gave no reason").trim();
     let restricted = std::fs::read_to_string(RESTRICTED).is_ok_and(|value| value.trim() == "1");
-    if restricted {
-        return format!(
-            "AppArmor does not let bubblewrap make a sandbox ({said}). Give /usr/bin/bwrap a \
-             profile that allows `userns`"
-        );
+    match restricted {
+        true => Missing::new(
+            format!("AppArmor does not let bubblewrap make a sandbox ({said})"),
+            PROFILE,
+        ),
+        false => Missing::new(
+            format!("this system does not let bubblewrap make a sandbox ({said})"),
+            TRY,
+        ),
     }
-    format!("this system does not let bubblewrap make a sandbox ({said})")
 }
 
 pub(crate) struct LinuxExecutorFactory;
@@ -112,7 +156,7 @@ impl ExecutorFactory for LinuxExecutorFactory {
     }
 
     fn availability(&self) -> Result<()> {
-        bubblewrap().map(|_| ())
+        Ok(bubblewrap().map(|_| ())?)
     }
 
     fn enforces_read_only(&self) -> bool {
@@ -140,6 +184,8 @@ impl ExecutorFactory for LinuxExecutorFactory {
             places,
             policy: context.policy.clone(),
             read_only: context.read_only,
+            home: context.home.clone(),
+            reads_denials: context.reads_denials,
             notices: Arc::new(Notices {
                 sink: context.audit.clone(),
                 said: Mutex::default(),
@@ -200,6 +246,9 @@ struct LinuxExecutor {
     places: Places,
     policy: NetworkPolicy,
     read_only: bool,
+    home: Option<PathBuf>,
+    /// Whether anything asks for the refusals.
+    reads_denials: bool,
     notices: Arc<Notices>,
     /// Spawns run without the sandbox.
     grants: AtomicU32,
@@ -258,17 +307,40 @@ impl Executor for LinuxExecutor {
         crate::listen::listened_on(ports)
     }
 
+    fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> {
+        if self.layout.only.is_some() {
+            return None;
+        }
+        let grant = narrow_grant(
+            &Rules::new(&self.layout, self.home.as_deref(), &self.policy),
+            denials,
+        )?;
+        // Only what is there can be mounted.
+        let is_there = grant.write.iter().all(|path| Path::new(path).exists());
+        let folders: Vec<PathBuf> = grant.write.iter().map(PathBuf::from).collect();
+        let is_guarded = || self.places.refuses(&self.layout, &folders, denials);
+        (is_there && !is_guarded()).then_some(grant)
+    }
+
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
         check_listen(&spec.listen)?;
-        // Nobody can lift read-only, and any other grant leaves the command confined.
-        if let Some(Grant::Unsandboxed) = spec.grant.take()
-            && !self.read_only
-            && self.layout.only.is_none()
-        {
-            let child = self.inner.spawn(spec)?;
-            self.grants.fetch_add(1, Ordering::Relaxed);
-            return Ok(child);
-        }
+        let granted = match spec.grant.take() {
+            Some(Grant::Capabilities(granted)) => Some(granted),
+            // Nobody can lift read-only.
+            Some(Grant::Unsandboxed) if !self.read_only && self.layout.only.is_none() => {
+                let child = self.inner.spawn(spec)?;
+                self.grants.fetch_add(1, Ordering::Relaxed);
+                return Ok(child);
+            }
+            // Any other grant leaves the command confined.
+            _ => None,
+        };
+        let folders: Vec<PathBuf> = granted
+            .iter()
+            .flat_map(|granted| &granted.write)
+            .map(|path| normalized(Path::new(path)))
+            .filter(|path| self.layout.can_grant(path))
+            .collect();
         let online = !spec.offline && self.policy.mode == NetworkMode::Open;
         let ports = self.ports(&spec, online);
         let door = (!ports.is_empty())
@@ -282,8 +354,11 @@ impl Executor for LinuxExecutor {
         let (mut view, watched) = match &self.layout.only {
             Some(only) => (View::closed(&self.layout, only), Vec::new()),
             None => {
-                let mut view = View::new(&self.layout, &spec, own_state.as_deref(), online);
-                let watched = self.places.add_to(&mut view, &self.layout, &spec)?;
+                let mut view =
+                    View::new(&self.layout, &spec, own_state.as_deref(), online, &folders);
+                let watched = self
+                    .places
+                    .add_to(&mut view, &self.layout, &spec, &folders)?;
                 (view, watched)
             }
         };
@@ -328,24 +403,46 @@ impl Executor for LinuxExecutor {
             Some(door) => of_bwrap.extend(door.before(spec.program)),
             None => of_bwrap.push(spec.program),
         }
+        let line = spec.args.last().cloned().unwrap_or_default();
         of_bwrap.append(&mut spec.args);
         spec.program = self.program.to_string_lossy().into_owned();
         spec.args = of_bwrap;
+        let heard = self.reads_denials.then(|| Told {
+            heard: Heard::from_line(&line, self.home.as_deref().unwrap_or(Path::new("/"))),
+            view,
+            cwd: spec.cwd.clone(),
+            unsaid: self.layout.caches.unsaid().collect(),
+        });
+        let hosts = match granted
+            .as_ref()
+            .and_then(|granted| granted.network.as_ref())
+        {
+            Some(NetworkGrant::Hosts(hosts)) => hosts
+                .iter()
+                .filter_map(|host| HostPort::parse(host))
+                .collect(),
+            _ => Vec::new(),
+        };
         // Last before the spawn, so that no credential outlives one that failed before.
         let credential = match self.broker.as_ref().filter(|_| !spec.offline) {
             Some(broker) => Some(Credential {
-                token: broker.name_in(&mut spec.env, spec.command_id.as_deref(), Vec::new())?,
+                token: broker.name_in(&mut spec.env, spec.command_id.as_deref(), hosts)?,
                 broker: Arc::clone(broker),
             }),
             None => None,
         };
         let child = confine::apart(|| self.inner.spawn(spec))?;
+        if granted.is_some() {
+            self.grants.fetch_add(1, Ordering::Relaxed);
+        }
         Ok(Box::new(ConfinedChild {
             inner: child,
             door,
-            _credential: credential,
+            credential,
+            told: heard,
             watched,
             notices: Arc::clone(&self.notices),
+            sent: Arc::default(),
         }))
     }
 
@@ -396,13 +493,59 @@ impl Drop for Credential {
     }
 }
 
+/// What a command says it was refused, and what its view says to that.
+struct Told {
+    heard: Heard,
+    view: View,
+    cwd: PathBuf,
+    /// What nobody has to hear of.
+    unsaid: Vec<PathBuf>,
+}
+
+impl Told {
+    /// What the sandbox did refuse of what the command named.
+    fn denials(&self) -> Vec<Denial> {
+        let mut denials: Vec<Denial> = Vec::new();
+        for told in self.heard.take() {
+            let path = normalized(&heard::place(&told, &self.cwd));
+            let refused = match told.is_write {
+                true => self.view.keeps_from_writing(&path),
+                false => self.view.nearest(&path) == Some(view::Kind::Closed) && path.exists(),
+            };
+            if !refused || self.unsaid.contains(&path) {
+                continue;
+            }
+            let operation = match (told.is_write, path.exists()) {
+                (true, true) => "file-write-data",
+                (true, false) => "file-write-create",
+                (false, _) => "file-read-data",
+            };
+            let denial = Denial::new(operation, path.to_string_lossy());
+            if denials.len() == MOST_DENIALS {
+                denials.push(Denial::new(REFUSALS_DROPPED, ""));
+                break;
+            }
+            if !denials.contains(&denial) {
+                denials.push(denial);
+            }
+        }
+        denials
+    }
+}
+
+/// The refusals reported of one command, at most.
+const MOST_DENIALS: usize = 64;
+
 struct ConfinedChild {
     inner: Box<dyn ExecChild>,
     door: Option<Door>,
-    _credential: Option<Credential>,
+    credential: Option<Credential>,
+    /// `None` when nothing asks what was refused.
+    told: Option<Told>,
     /// Names that the sandbox protects and that nothing had when the command started.
     watched: Vec<PathBuf>,
     notices: Arc<Notices>,
+    sent: Arc<SentSignals>,
 }
 
 #[async_trait::async_trait]
@@ -412,11 +555,19 @@ impl ExecChild for ConfinedChild {
     }
 
     fn output(&mut self) -> Box<dyn tokio::io::AsyncRead + Send + Unpin> {
-        self.inner.output()
+        let output = self.inner.output();
+        match &self.told {
+            Some(told) => Box::new(told.heard.of(output)),
+            None => output,
+        }
     }
 
     fn errors(&mut self) -> Option<Box<dyn tokio::io::AsyncRead + Send + Unpin>> {
-        self.inner.errors()
+        let errors = self.inner.errors()?;
+        Some(match &self.told {
+            Some(told) => Box::new(told.heard.of(errors)),
+            None => errors,
+        })
     }
 
     fn process_id(&self) -> Option<u32> {
@@ -424,6 +575,7 @@ impl ExecChild for ConfinedChild {
     }
 
     fn signal_group(&self, signal: Signal) -> Result<()> {
+        self.sent.add(signal);
         match self.inner.process_id() {
             Some(leader) if signal_command(leader, signal) => Ok(()),
             _ => self.inner.signal_group(signal),
@@ -433,7 +585,11 @@ impl ExecChild for ConfinedChild {
     fn signal_handle(&self) -> Option<Arc<dyn ProcessSignal>> {
         let leader = self.inner.process_id()?;
         let group = self.inner.signal_handle()?;
-        Some(Arc::new(CommandSignal { leader, group }))
+        Some(Arc::new(CommandSignal {
+            leader,
+            group,
+            sent: Arc::clone(&self.sent),
+        }))
     }
 
     fn guard(&self, path: &Path) -> Result<()> {
@@ -449,21 +605,61 @@ impl ExecChild for ConfinedChild {
                 self.notices.made(&path);
             }
         }
-        status
+        Ok(self.sent.seen_through(status?))
     }
 
     async fn denials(&mut self) -> Vec<Denial> {
-        Vec::new()
+        let mut denials = self
+            .credential
+            .as_ref()
+            .map(|shown| shown.broker.refusals(&shown.token))
+            .unwrap_or_default();
+        if let Some(told) = &self.told {
+            denials.extend(told.denials());
+        }
+        denials
+    }
+}
+
+/// The signals a command was sent, one bit for the number of each.
+///
+/// Bubblewrap ends with a code of 128 and more when a signal ended the command, which only this
+/// tells from a command that ended with that code.
+#[derive(Default)]
+struct SentSignals(AtomicU32);
+
+impl SentSignals {
+    fn add(&self, signal: Signal) {
+        let number = match signal {
+            Signal::Int => Sent::SIGINT,
+            Signal::Term => Sent::SIGTERM,
+            Signal::Kill => Sent::SIGKILL,
+            _ => return,
+        };
+        self.0.fetch_or(1 << number as i32, Ordering::Relaxed);
+    }
+
+    /// How the command itself ended, from how bubblewrap did.
+    fn seen_through(&self, status: ExitStatus) -> ExitStatus {
+        let number = status.code.and_then(|code| code.checked_sub(128));
+        match number.filter(|number| (1..32).contains(number)) {
+            Some(number) if self.0.load(Ordering::Relaxed) & (1 << number) != 0 => {
+                ExitStatus::new(None, Some(number))
+            }
+            _ => status,
+        }
     }
 }
 
 struct CommandSignal {
     leader: u32,
     group: Arc<dyn ProcessSignal>,
+    sent: Arc<SentSignals>,
 }
 
 impl ProcessSignal for CommandSignal {
     fn signal_group(&self, signal: Signal) -> Result<()> {
+        self.sent.add(signal);
         if signal_command(self.leader, signal) {
             return Ok(());
         }

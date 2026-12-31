@@ -1,9 +1,11 @@
 use std::os::unix::process::ExitStatusExt as _;
 
+use servo_agent_sdk::SessionControl as _;
 use servo_agent_sdk::protocol::rpc::PROTOCOL;
 
 use super::*;
-use crate::far::tests::welcome;
+use crate::far::opening::tests::far;
+use crate::far::tests::{There, welcome};
 use crate::host::tests::at_home_with;
 
 /// What `script` comes to in place of `ssh`.
@@ -135,6 +137,16 @@ fn it_is_the_ssh_of_the_path_that_connects() {
                 let again = connect_again("other", may_ask).await;
                 assert!(matches!(again, Ok(Again::NotYet)));
             }
+
+            // The list of the sessions there does so by itself.
+            let (link, mini) = There::greeted("").await;
+            let far = far(link);
+            drop(mini);
+            while !far.is_cut_off() {
+                tokio::task::yield_now().await;
+            }
+            far.connects_quietly().await.expect("it answered");
+            assert!(!far.is_cut_off());
         },
     );
 }

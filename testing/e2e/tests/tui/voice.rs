@@ -84,7 +84,7 @@ impl Desk {
         let home = self.scratch.path();
         let mut path = home.join("bin").into_os_string();
         path.push(":");
-        path.push(std::env::var_os("PATH").unwrap_or_default());
+        path.push(harness::path());
         let mut surface = Surface::start_env("servo", home, home, &[], &self.mock, |command| {
             command.env("PATH", path);
         });

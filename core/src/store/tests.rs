@@ -1459,7 +1459,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 14"), "{text}");
+        assert!(text.contains("version 16"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -3533,6 +3533,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
     (
         "0.29.0",
         include_bytes!("../../tests/fixtures/logs/0.29.0.jsonl"),
+    ),
+    (
+        "0.30.0",
+        include_bytes!("../../tests/fixtures/logs/0.30.0.jsonl"),
     ),
 ];
 

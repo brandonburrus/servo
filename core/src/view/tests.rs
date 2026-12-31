@@ -700,6 +700,60 @@ fn what_a_conversation_starts_with_is_no_block() {
 }
 
 #[test]
+fn a_command_counts_what_it_did_in_the_browser() {
+    let mut script = Script::new();
+    script.turn("t");
+    let asked = script.asks();
+    script.answers(json!([call("c", "sh all.sh")]));
+    script.starts("c", "sh all.sh");
+    let picture = json!({
+        "type": "image", "media_type": "image/jpeg", "blob": format!("sha256:{}", "a".repeat(64)),
+        "name": "page.jpg",
+    });
+    for (id, words, decision, exit) in [
+        ("i0", vec!["open", "localhost:5173"], None, 0),
+        ("i1", vec!["picture"], None, 0),
+        ("i2", vec!["click", "e1"], Some("once"), 0),
+        ("i3", vec!["click", "e2"], Some("deny"), 1),
+        ("i4", vec!["click", "e3"], None, 0),
+        ("i5", vec!["read", "--help"], None, 0),
+    ] {
+        script.log(json!({
+            "type": "command.invoked", "call_id": "c", "invocation_id": id,
+            "name": "browser", "argv": words,
+        }));
+        if let Some(decision) = decision {
+            script.log(json!({
+                "type": "grant.requested", "grant_id": id, "call_id": "c",
+                "request": {
+                    "type": "download", "site": "a.example", "address": "https://a.example/a.zip",
+                    "name": "a.zip", "size": 3,
+                },
+            }));
+            script.log(json!({
+                "type": "grant.resolved", "grant_id": id, "decision": decision, "by": "user",
+            }));
+        }
+        script.log(json!({
+            "type": "command.finished", "invocation_id": id, "exit_code": exit, "duration_ms": 1,
+        }));
+    }
+    script.ends("c", json!({ "parts": [picture] }));
+    script.over("t");
+    let block = script.block(BlockId::new(asked, 0));
+    let counts = block.counts;
+    assert_eq!(
+        (counts.browser, counts.pictures, counts.downloads),
+        (2, 1, 1)
+    );
+    assert_eq!(counts.commands, 0);
+    let BlockKind::Command(it) = &block.kind else {
+        panic!("{block:?}");
+    };
+    assert_eq!(it.pictures.len(), 1);
+}
+
+#[test]
 fn a_command_counts_what_the_commands_inside_it_did() {
     let mut script = Script::new();
     script.turn("t");

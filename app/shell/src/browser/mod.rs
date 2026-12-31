@@ -2,6 +2,7 @@
 //! The page has all of the logic. What Chromium shares with the app is only here.
 
 mod chromium;
+mod downloads;
 mod pump;
 mod quiet;
 
@@ -37,6 +38,24 @@ pub enum Told {
     Crashed {
         tab: String,
     },
+    /// A page gives a file, of which nothing is kept before somebody says so.
+    Gives {
+        tab: String,
+        id: u32,
+        name: String,
+        address: String,
+        size: Option<i64>,
+    },
+    /// How far a file is that was taken.
+    Writes {
+        tab: String,
+        id: u32,
+        got: i64,
+        size: Option<i64>,
+        is: Writing,
+        /// Its name in `~/.servo/browser/downloads`.
+        file: String,
+    },
     Closed {
         tab: String,
     },
@@ -44,6 +63,14 @@ pub enum Told {
         tab: String,
         why: String,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Writing {
+    Loading,
+    Done,
+    Stopped,
 }
 
 #[derive(Clone, Deserialize)]
@@ -216,6 +243,12 @@ pub fn browser_place(app: AppHandle, tab: String, place: Place) -> Answer {
 #[tauri::command]
 pub fn browser_close(app: AppHandle, tab: String) -> Answer {
     on_main(&app, move || chromium::close(&tab))
+}
+
+/// Have a file that a page gives, or stop it.
+#[tauri::command]
+pub fn browser_take(app: AppHandle, tab: String, id: u32, is_taken: bool) -> Answer {
+    on_main(&app, move || downloads::take(&tab, id, is_taken))
 }
 
 /// Before the app ends, or macOS reports a crash.

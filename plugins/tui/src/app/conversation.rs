@@ -823,6 +823,16 @@ impl Conversation {
                         Self::safe(site);
                         Self::safe(script);
                     }
+                    GrantRequest::Download {
+                        site,
+                        address,
+                        name,
+                        ..
+                    } => {
+                        Self::safe(site);
+                        Self::safe(address);
+                        Self::safe(name);
+                    }
                     GrantRequest::Upload { site, files, .. } => {
                         Self::safe(site);
                         files.iter_mut().for_each(Self::safe);

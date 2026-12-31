@@ -13,7 +13,7 @@
 
 use std::io::{BufRead as _, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use serde_json::{Value, json};
@@ -100,7 +100,7 @@ fn listen(
 }
 
 /// Start the server that `--mcp-config` names, as the real one does.
-fn joined(args: &[String], say: Sender<Heard>) -> ChildStdin {
+fn joined(args: &[String], say: Sender<Heard>) -> Child {
     let at = args.iter().position(|arg| arg == "--mcp-config");
     let config = &args[at.expect("a server for its questions") + 1];
     let config: Value = serde_json::from_str(config).expect("the servers as JSON");
@@ -117,7 +117,7 @@ fn joined(args: &[String], say: Sender<Heard>) -> ChildStdin {
         say,
         Heard::Server,
     );
-    server.stdin.take().expect("its input")
+    server
 }
 
 fn put(line: &Value) {
@@ -156,7 +156,7 @@ struct Program {
     folder: PathBuf,
     cwd: PathBuf,
     heard: Receiver<Heard>,
-    asks: Option<ChildStdin>,
+    asks: Option<Child>,
     session: String,
     calls: usize,
 }
@@ -298,7 +298,8 @@ impl Program {
 
     /// Why it may not use its shell with `input`, or nothing when it may.
     fn claude_asks(&mut self, input: &Value) -> Option<String> {
-        let mut server = self.asks.as_ref().expect("the server");
+        let server = self.asks.as_ref().and_then(|server| server.stdin.as_ref());
+        let mut server = server.expect("the server");
         let call = json!({
             "jsonrpc": "2.0", "id": 7, "method": "tools/call",
             "params": { "name": "ask", "arguments": { "tool_name": "Bash", "input": input } },

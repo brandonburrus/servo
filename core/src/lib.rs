@@ -109,23 +109,23 @@ pub use config::{
     BudgetsConfig, CHOSEN_BY_SERVO, CacheMode, CatalogProvider, CommandRule, Config,
     ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError, ConfigLayerDiagnosis,
     ConfigLayerState, Cutoff, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, FactSource, GuardedFile,
-    KeySource, KnownFacts, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
-    MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
-    ModelFacts, ModelListing, ModelListings, ModelProfile, ModelRoles, NotifyDetached,
-    OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT,
-    PRESETS, Part, PermissionsConfig, Preset, ProjectConfigPolicy, ProjectTrustGate, PromptSetup,
-    ProviderCapabilities, ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT,
-    ReasoningCapabilities, ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel,
-    ResponseFormat, ReviewerModel, RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig,
-    SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice,
-    TrustConfig, TrustDenyBehavior, TuiConfig, TuiStart, UpdateConfig, add_project_rule,
-    approve_plugin_entry, are_default_dirs, change_package, default_sandbox_mode,
-    diagnose as diagnose_config, draft_project_rule, edit_plugin_setting, edit_project_key,
-    forget_package, grant_to_package, in_repository, list_themes, load, load_app_config,
-    load_packages_config, load_permissions_config, load_prompt_config_report, load_sandbox_config,
-    load_session_config, load_theme, load_tui_config, load_with, load_with_report, packages_key,
-    project_config_files, refresh_models_dev, replace_file, set_package_disabled,
-    set_plugin_disabled,
+    KeySource, KnownFacts, LINUX_SANDBOX_MODE, LoadedConfig, LogLevel, LoggingConfig,
+    MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE,
+    ModelCapabilities, ModelCatalog, ModelFacts, ModelListing, ModelListings, ModelProfile,
+    ModelRoles, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit,
+    PARTS_CAPABILITIES_HINT, PRESETS, Part, PermissionsConfig, Preset, ProjectConfigPolicy,
+    ProjectTrustGate, PromptSetup, ProviderCapabilities, ProviderConfig, ProviderDiagnosis,
+    REASONING_CAPABILITIES_HINT, ReasoningCapabilities, ReasoningProfile, RequestKnobs,
+    RequestParam, ResolvedModel, ResponseFormat, ReviewerModel, RoleDiagnosis, RuntimeSelection,
+    SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey,
+    TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior, TuiConfig, TuiStart, UpdateConfig,
+    add_project_rule, approve_plugin_entry, are_default_dirs, change_package, check_linux_sandbox,
+    default_sandbox_mode, diagnose as diagnose_config, draft_project_rule, edit_plugin_setting,
+    edit_project_key, forget_package, grant_to_package, in_repository, is_sandbox_missing,
+    list_themes, load, load_app_config, load_packages_config, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
+    load_tui_config, load_with, load_with_report, packages_key, project_config_files,
+    refresh_models_dev, replace_file, set_package_disabled, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
@@ -146,7 +146,7 @@ pub use exec::{LocalExecutor, Offline};
 pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use fork::ForkRefusal;
-pub use grants::ProgramGrants;
+pub use grants::{GrantedSite, ProgramGrants, forget_granted_site, granted_sites};
 pub use hash::sha256_hex;
 pub use hooks::{
     DEFAULT_HOOK_TIMEOUT, HandlerFault, HandlersRun, HookChain, HookFaults, Verdict, run_handlers,

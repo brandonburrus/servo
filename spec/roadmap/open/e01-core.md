@@ -11,10 +11,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e01-core.md](../delivered/e01-core.md)
 
-- [ ] **F137 — Attach over SSH** (M15) (P3) (after `F136`) ([spec](../../tech/rpc.md#over-ssh))
-  - [x] **S577** — Attach a local surface to a session on another machine over SSH, with no new server or login: `servo --on <machine>` with `-r` or `--cwd`.
-  - [x] **S1066** — Connect again by itself after the connection is lost, with what was typed still there.
-  - [ ] **S1070** — Show the other machine's sessions with `servo --on <machine>` alone and in `/sessions`, and let `servo session ls` list them.
 - [ ] **F138 — Cloud sessions (proposed)** (M21) (P5) (after `F137`)
   - [ ] **S578** — Decide how a session runs in a cloud environment such as AgentCore: starting it, its credentials, its files, and surviving the environment's time limits.
 - [ ] **F185 — GitHub Copilot and Copilot Fusion** (M11) (P2) (after `F103`) ([ADR-0106](../../adr/0106-github-copilot-through-its-own-runtime.md), [spec](../../tech/copilot.md))

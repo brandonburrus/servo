@@ -233,6 +233,14 @@ pub struct Counts {
     /// Web pages that were read with `fetch`.
     #[serde(skip_serializing_if = "is_zero")]
     pub web_pages: u64,
+    /// Steps in the browser of the app that none of the next two count.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub browser: u64,
+    /// Pictures of a page in the browser, which the model took to look at.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pictures: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub downloads: u64,
     #[serde(skip_serializing_if = "is_zero")]
     pub agents_started: u64,
     #[serde(skip_serializing_if = "is_zero")]
@@ -448,6 +456,9 @@ pub struct CommandBlock {
     /// What it did to memories.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memories: Vec<MemoryTouch>,
+    /// The pictures that it handed to the model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<AttachedFile>,
 }
 
 /// How far a command is, or how it ended.

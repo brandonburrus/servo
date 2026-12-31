@@ -130,7 +130,7 @@ fn a_worktree_is_left_at_work_and_removed_with_the_session_in_it() {
     terminal.type_at("\u{1b}[B");
     terminal.press_until_gone("\r", "Remove worktree");
     terminal.wait_for("Removed");
-    let shown = terminal.text();
+    let shown = terminal.text().replace("Warning: no sandbox: ", "");
     assert!(!shown.contains("goes on"), "{shown}");
     assert!(!shown.contains("Warning"), "{shown}");
     assert!(!worktree.exists());

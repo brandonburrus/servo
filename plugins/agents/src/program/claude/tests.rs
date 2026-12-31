@@ -176,7 +176,7 @@ fn it_is_done_once_every_message_was_answered() {
         output: 2,
     };
     let news = read(&mut driver, &result(&first));
-    assert_eq!(news[1..], [used.clone()]);
+    assert_eq!(news[1..], std::slice::from_ref(&used)[..]);
     let news = read(&mut driver, &result(&second));
     assert_eq!(news, [used, ProgramNews::Done(Some("ok".to_owned()))]);
 }

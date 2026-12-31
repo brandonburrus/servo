@@ -57,6 +57,9 @@ const HUSH: Duration = Duration::from_secs(2);
 /// How long it has to end by itself after its input closed, or after a signal.
 const END: Duration = Duration::from_secs(5);
 
+/// How long the last words of one that ended are waited for.
+const LAST_WORDS: Duration = Duration::from_millis(500);
+
 /// How many lines may wait to be read before the program has to.
 const HEARD: usize = 256;
 
@@ -261,6 +264,8 @@ struct Run<'a> {
     heard: mpsc::Receiver<Heard>,
     told: mpsc::UnboundedReceiver<String>,
     errors: Arc<std::sync::Mutex<Vec<u8>>>,
+    /// Ends once all of its standard error was read.
+    reads_errors: Option<tokio::task::JoinHandle<Option<()>>>,
     log: Log,
     asks: Asks,
     waiting: FuturesUnordered<BoxFuture<'static, Reply>>,
@@ -362,10 +367,10 @@ impl<'a> Run<'a> {
             tokio::spawn(write_lines(stdin, writes));
         }
         let errors = Arc::<std::sync::Mutex<Vec<u8>>>::default();
-        if let Some(stream) = child.errors() {
+        let reads_errors = child.errors().map(|stream| {
             let keep = keep_end(stream, Arc::clone(&errors));
-            tokio::spawn(over.clone().run_until_cancelled_owned(keep));
-        }
+            tokio::spawn(over.clone().run_until_cancelled_owned(keep))
+        });
         let output = read_lines(child.output(), hear);
         tokio::spawn(over.clone().run_until_cancelled_owned(output));
 
@@ -425,6 +430,7 @@ impl<'a> Run<'a> {
             heard,
             told,
             errors,
+            reads_errors,
             log,
             asks,
             waiting: FuturesUnordered::new(),
@@ -615,6 +621,10 @@ impl<'a> Run<'a> {
             },
             _ => "closed its output".to_owned(),
         };
+        // Its last words can be on their way still. Something it left behind may hold them open.
+        if let Some(reads) = self.reads_errors.take() {
+            let _ = tokio::time::timeout(LAST_WORDS, reads).await;
+        }
         let said = self.last_errors();
         let said = match said.is_empty() {
             true => String::new(),

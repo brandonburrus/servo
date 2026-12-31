@@ -42,11 +42,11 @@ In the field tables, `?` after a name means that the field can be absent.
 
 ### Schema versions
 
-This build writes schema version `13`. `session.created` records it with the
+This build writes schema version `16`. `session.created` records it with the
 `servo_version` that wrote the log. `session.resumed` repeats it, so the `--json` stream
 of a resumed run starts with the version too.
 
-Servo reads versions 1 through 13 and upgrades older records as it reads them. It refuses
+Servo reads versions 1 through 16 and upgrades older records as it reads them. It refuses
 a newer schema with an error that names the schema and the version that wrote it, and
 tells you to upgrade Servo. An older schema it does not support counts as corrupt.
 
@@ -1088,6 +1088,7 @@ agent's task and everything it may do:
 | `fork?` | `true` when it starts from a copy of the conversation. |
 | `worktree?` | `{source, branch, start, base?}`. |
 | `step?` | The step of a workflow that it does, such as `Test#3`. |
+| `program?` | `{name, version, on_plan}` of an agent that is [Claude Code or Codex](/reference/built-in-plugins/agents/#claude-code-and-codex). It has no session, so no `child.spawned` follows. |
 
 #### `child.spawned`
 

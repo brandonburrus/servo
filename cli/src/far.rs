@@ -6,6 +6,7 @@
 
 mod commands;
 mod config;
+mod library;
 mod link;
 mod opening;
 mod ssh;
@@ -33,6 +34,8 @@ pub(crate) struct Attached {
     pub(crate) machine: Machine,
     /// The stored session that it opens, or nothing for a new one.
     pub(crate) resume: Option<ResumeTarget>,
+    /// Whether the person picks one from the list of those there.
+    pub(crate) lists: bool,
     far: Far,
 }
 
@@ -54,26 +57,29 @@ impl Attached {
         let folder = terminal.folder.as_deref();
         let folder = folder.map(|folder| there(folder, local_home().as_deref(), home.as_deref()));
         let which = match &terminal.resume {
-            None => Which::New(
+            None if terminal.lists_there() => None,
+            None => Some(Which::New(
                 StartSession::new(folder.unwrap_or_default())
                     .with_model(terminal.model.clone())
                     .with_effort(terminal.effort.clone())
                     .with_mode(terminal.permissions)
                     .with_worktree(terminal.worktree.clone())
                     .with_base(terminal.base.clone()),
-            ),
-            Some(Reopen::Latest) => Which::Id(latest(&link, name, folder).await?),
-            Some(Reopen::Named(words)) => Which::Id(named(&link, name, words).await?),
+            )),
+            Some(Reopen::Latest) => Some(Which::Id(latest(&link, name, folder).await?)),
+            Some(Reopen::Named(words)) => Some(Which::Id(named(&link, name, words).await?)),
         };
         let resume = match &which {
-            Which::Id(id) => Some(ResumeTarget::Id(id.to_string())),
+            Some(Which::Id(id)) => Some(ResumeTarget::Id(id.to_string())),
             _ => None,
         };
         let machine = Machine::new(name).with_home(home);
-        let far = Far::new(link, name, asks(which), terminal);
+        let lists = which.is_none();
+        let far = Far::new(link, name, which.map(asks), terminal);
         Ok(Self {
             machine,
             resume,
+            lists,
             far,
         })
     }
@@ -91,7 +97,9 @@ impl Attached {
         let far = Arc::new(self.far.shown_as(own, presentation, names));
         FrontendHost::new(far.clone())
             .with_control(far.clone())
-            .with_surfaces(far)
+            .with_surfaces(far.clone())
+            .with_library(far.clone())
+            .with_storage(far)
             .with_config(Arc::new(Settings::new(machine, manager)))
     }
 }
@@ -123,6 +131,10 @@ fn there(folder: &Path, local: Option<&Path>, home: Option<&Path>) -> PathBuf {
         .collect()
 }
 
+fn unread(error: &servo_agent_sdk::Error) -> Fail {
+    Fail::read(&error.to_string(), "run servo session ls there").exiting(1)
+}
+
 /// The page of the sessions there that comes after `after`, or an error to end with.
 async fn page(
     link: &Link,
@@ -133,11 +145,56 @@ async fn page(
         .with_cwd(cwd)
         .with_after(after)
         .with_limit(Some(PAGE));
-    let listed = link
-        .call(&asked)
-        .await
-        .map_err(|error| Fail::read(&error.to_string(), "run servo session ls there").exiting(1))?;
+    let listed = link.call(&asked).await.map_err(|error| unread(&error))?;
     Ok((listed.sessions, listed.more))
+}
+
+/// Print the sessions of `machine`, the newest first.
+pub(crate) async fn list(
+    machine: &str,
+    only_running: bool,
+    archived: bool,
+    json: bool,
+    limit: Option<usize>,
+) -> Result<u8, Fail> {
+    let (link, _) = ssh::connect(machine).await?;
+    let limit = limit.unwrap_or(usize::MAX);
+    let rows = rows(&link, only_running, archived, limit).await?;
+    link.says_goodbye();
+    crate::sessions::print_there(&rows, json)
+}
+
+/// The newest sessions there, `limit` at most.
+async fn rows(
+    link: &Link,
+    only_running: bool,
+    archived: bool,
+    limit: usize,
+) -> Result<Vec<SessionRow>, Fail> {
+    let mut rows: Vec<SessionRow> = Vec::new();
+    loop {
+        let after = rows.last().map(|row| row.meta.id.clone());
+        let asked = ListSessions::default()
+            .with_archived(archived)
+            .with_after(after)
+            .with_limit(Some(PAGE));
+        let listed = link.call(&asked).await;
+        let listed = listed.map_err(|error| unread(&error))?;
+        for warning in &listed.warnings {
+            crate::sessions::warn(format_args!("{}", warning.message));
+        }
+        let is_last = !listed.more || listed.sessions.is_empty();
+        rows.extend(listed.sessions);
+        let found = rows
+            .iter()
+            .filter(|row| !only_running || row.running.is_some());
+        if is_last || found.take(limit).count() == limit {
+            break;
+        }
+    }
+    rows.retain(|row| !only_running || row.running.is_some());
+    rows.truncate(limit);
+    Ok(rows)
 }
 
 /// The newest session there, of the checkout around `folder` if one is named. No agent's session
@@ -177,7 +234,7 @@ async fn named(link: &Link, machine: &str, words: &str) -> Result<SessionId, Fai
         Named::Several(matched) => Err(crate::sessions::several(words, &matched)),
         _ => Err(Fail::new(
             format!("no session on {machine} has a title that matches {words:?}"),
-            format!("ssh {machine} servo session ls --all shows every session there"),
+            format!("servo session ls --on {machine} shows every session there"),
         )),
     }
 }
