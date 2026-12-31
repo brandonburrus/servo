@@ -239,6 +239,7 @@ methods! {
         AskParams => "ui.ask" -> AskResult,
         PickParams => "ui.pick" -> PickResult,
         PickModel => "ui.model" -> ModelPicked,
+        SetUpProvider => "ui.provider" -> ProviderChosen,
         FillIn => "ui.form" -> FilledInputs,
         ShowAgent => "ui.agent" -> EmptyResult,
         ShowPage => "ui.page" -> EmptyResult,
@@ -2585,6 +2586,30 @@ impl ModelPicked {
     #[must_use]
     pub const fn new(pick: Option<ModelPick>) -> Self {
         Self { pick }
+    }
+}
+
+/// Lead the person through setting a provider up, for a slash command that offers its models
+/// next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SetUpProvider {}
+
+/// What the config calls the provider that was set up, or nothing when the person backed
+/// out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ProviderChosen {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl ProviderChosen {
+    #[must_use]
+    pub const fn new(name: Option<String>) -> Self {
+        Self { name }
     }
 }
 

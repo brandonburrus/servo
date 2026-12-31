@@ -298,7 +298,7 @@ A session that opens in a terminal starts like this:
 
 ### From host to client
 
-`ui.ask`, `ui.pick`, `ui.model`, `ui.page`, `ui.page.ask`, and `ui.switch` are calls that the client answers. The rest are
+`ui.ask`, `ui.pick`, `ui.model`, `ui.page`, `ui.page.ask`, `ui.provider`, and `ui.switch` are calls that the client answers. The rest are
 notifications.
 
 | Method | Holds |
@@ -317,6 +317,7 @@ notifications.
 | `ui.page.show` | `page_id`, `title`, `content`: what to show in place of an open page. Without `content`, close it. |
 | `ui.page.say` | `page_id`, `text`: one line to show on an open page. |
 | `ui.page.ask` | `page_id`, `question`, `previews?`: a question on an open page. Answered with `answer`, either `{"chosen": n}` or `{"typed": text}`, or without it when the person went back. |
+| `ui.provider` | No fields. Have the person set up a provider, for a slash command that needs one. Answered with `name?`, the provider that is set up now, or without it when the person went back. |
 | `ui.switch` | The session to show next, stored or new. Pass the `purpose` and `read_only` of a new one on in the `new` of the call that starts it. Answered with the `id` and `cwd` opened. |
 
 The first `state` has every group but `agents`, which follows as soon as they are read. Two

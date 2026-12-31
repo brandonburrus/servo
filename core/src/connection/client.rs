@@ -12,8 +12,8 @@ use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     AgentClosed, Answer, Aside, AskOnPage, Call, CancelSlash, ChangePage, CloseAside, FillIn,
     FillPrompt, ForAgent, Hello, INVALID_PARAMS, INVALID_REQUEST, Interrupt, PROTOCOL, PickModel,
-    Print, Progress, RunSlash, SayOnPage, ShowAgent, ShowPage, State, Stop, Tell, UNKNOWN_METHOD,
-    Welcome,
+    Print, Progress, RunSlash, SayOnPage, SetUpProvider, ShowAgent, ShowPage, State, Stop, Tell,
+    UNKNOWN_METHOD, Welcome,
 };
 use servo_agent_sdk::{
     AskParams, Error, EventPayload, PickParams, Result, RpcError, StreamItem, SubmitParams,
@@ -160,6 +160,7 @@ pub enum HostSaid {
     Ask(AskParams, Answering<AskParams>),
     Pick(PickParams, Answering<PickParams>),
     PickModel(PickModel, Answering<PickModel>),
+    SetUpProvider(SetUpProvider, Answering<SetUpProvider>),
     FillIn(FillIn, Answering<FillIn>),
     ShowAgent(ShowAgent, Answering<ShowAgent>),
     Page(ShowPage, Answering<ShowPage>),
@@ -564,6 +565,7 @@ impl Reading {
             AskParams::METHOD => self.asking(id, params, HostSaid::Ask),
             PickParams::METHOD => self.asking(id, params, HostSaid::Pick),
             PickModel::METHOD => self.asking(id, params, HostSaid::PickModel),
+            SetUpProvider::METHOD => self.asking(id, params, HostSaid::SetUpProvider),
             FillIn::METHOD => self.asking(id, params, HostSaid::FillIn),
             ShowAgent::METHOD => self.asking(id, params, HostSaid::ShowAgent),
             ShowPage::METHOD => self.asking(id, params, HostSaid::Page),

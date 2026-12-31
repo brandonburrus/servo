@@ -1037,10 +1037,13 @@ never answers it. A build that predates these events cannot open a log that hold
 | `allow_blank?` | `true` when a free-form answer may be blank. An MCP elicitation sets it for a text field with no minimum length. |
 | `own_words?` | `true` when a choice question can be answered without a choice, in the owner's own words. Each choice question of `ask-user` can. |
 | `warning?` | One line on what is not as usual, which the terminal shows in its warning color. |
+| `details?` | What to say of each choice while the person is on it, in the order of `choices`. An empty text says nothing. |
+| `groups?` | The heading each choice stands under, in the order of `choices`. Choices that follow each other under the same one share it. |
+| `picked?` | The choices that start selected, counted from 0. Only with `multiple`. |
 | `only_choices?` | `true` when only a choice answers it, and no text can be added. |
 | `agent?` | `{id, label}`: the agent that asks. The question is in the log of the session that you have open, not in the agent's. |
 
-`title` and `choices` are redacted too. They are trimmed, single-line, and not blank, and
+`title`, `choices`, and what is said about them are redacted too. The title and choices are trimmed, single-line, and not blank, and
 the choices are distinct. Records from before `title`, `choices`, and `multiple` existed
 read as free-form questions with no title.
 

@@ -59,9 +59,9 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::protocol::connection::{
     ActivityState, Answer, Attach, AttachmentId, CancelSlash, ClientKind, CloseAside, Data,
-    DeliveryKind, FindInPage, Hello, History, Interrupt, Leave, ModelPicked, Open, Phase, ReadData,
-    ReadDetail, ReleaseAttachment, Reload, RunShell, RunSlash, SendInput, Set, ShownContent,
-    SlashOutcome, State, SteerInput, Stop, TakeQueued, Welcome,
+    DeliveryKind, FindInPage, Hello, History, Interrupt, Leave, ModelPicked, Open, Phase,
+    ProviderChosen, ReadData, ReadDetail, ReleaseAttachment, Reload, RunShell, RunSlash, SendInput,
+    Set, ShownContent, SlashOutcome, State, SteerInput, Stop, TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
     AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult, AutoMerge,
@@ -2226,6 +2226,8 @@ async fn a_command_asks_the_client_that_typed_it() {
             let pick = services.pick_model(offers.clone()).await?;
             assert_eq!(pick, Some(ModelPick::new("a/c")));
             assert_eq!(services.pick_model(offers).await?, None);
+            assert_eq!(services.add_provider().await?.as_deref(), Some("acme"));
+            assert_eq!(services.add_provider().await?, None);
             let to = SwitchTo::New(NewSession::default());
             let switched = services.switch_to(to).await?;
             *told.lock().unwrap() = vec![name, format!("{row:?}"), switched.id.to_string()];
@@ -2252,6 +2254,12 @@ async fn a_command_asks_the_client_that_typed_it() {
         };
         assert_eq!(asked.offers.current, "a/b");
         answering.answer(&ModelPicked::new(pick));
+    }
+    for name in [Some("acme".to_owned()), None] {
+        let Some(HostSaid::SetUpProvider(_, answering)) = surface.next().await else {
+            panic!("it needs a provider");
+        };
+        answering.answer(&ProviderChosen::new(name));
     }
     let Some(HostSaid::Switch(SwitchTo::New(_), answering)) = surface.next().await else {
         panic!("it asks for another session");

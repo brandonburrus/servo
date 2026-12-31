@@ -317,6 +317,22 @@ fn a_question_that_takes_own_words_needs_no_choice() {
 }
 
 #[test]
+fn a_form_says_what_a_choice_means_and_starts_with_those_picked() {
+    let mut asked = QuestionBlock::new("q".into(), "c".into(), "What should be fixed?");
+    asked.choices = vec!["The lock".to_owned(), "The name".to_owned()];
+    asked.multiple = true;
+    asked.look.details = vec!["Two calls race".to_owned(), String::new()];
+    asked.look.picked = vec![0];
+    let field = &question(&asked).schema["properties"]["choice"];
+    assert_eq!(field["default"], json!(["The lock"]));
+    assert_eq!(
+        field["items"]["anyOf"][0]["title"],
+        "The lock · Two calls race"
+    );
+    assert_eq!(field["items"]["anyOf"][1]["title"], "The name");
+}
+
+#[test]
 fn a_question_with_choices_takes_only_those() {
     let mut asked = QuestionBlock::new("q".into(), "c".into(), "Which?");
     asked.choices = vec!["red".to_owned(), "blue".to_owned()];

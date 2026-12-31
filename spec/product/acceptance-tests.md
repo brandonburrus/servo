@@ -327,10 +327,10 @@ that feature is delivered.
 - "The offline suite covers acceptance criteria"
   - Held by this page and its check.
 - "The benchmark runner uses a fixed task list"
-  - `evals/benchmark/tests/test_public.py::test_each_task_runs_as_often_with_both_agents`
-  - `evals/benchmark/tests/test_public.py::test_both_agents_get_the_same_model_time_and_effort`
+  - `quality/tests/test_benchmark.py::test_each_task_runs_as_often_with_both_agents`
+  - `quality/tests/test_benchmark.py::test_both_agents_get_the_same_model_time_and_effort`
 - "Results include per-task"
-  - `evals/benchmark/tests/test_public.py::test_harbor_runs_both_agents_at_once`
-  - `evals/benchmark/tests/test_features.py::test_a_clear_difference_is_told_and_a_single_run_is_not`
+  - `quality/tests/test_benchmark.py::test_harbor_runs_both_agents_at_once`
+  - `quality/tests/test_evals.py::test_a_clear_difference_is_told_and_a_single_run_is_not`
 - "Edge cases"
-  - `evals/benchmark/tests/test_public.py::test_only_what_the_agent_did_is_graded`
+  - `quality/tests/test_benchmark.py::test_only_what_the_agent_did_is_graded`

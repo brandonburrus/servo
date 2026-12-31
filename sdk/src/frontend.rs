@@ -2426,6 +2426,17 @@ pub trait FrontendServices: Send + Sync {
         Err(crate::providers::no_setup())
     }
 
+    /// Lead the person through setting a provider up for its models, which the command
+    /// offers next: which one, and its key. Answers what the config calls it, or `None` when
+    /// they backed out and nothing was written.
+    ///
+    /// The session knows the provider once it has [read the config
+    /// again](SessionHandle::apply_config). The default refuses, as
+    /// [`set_up_provider`](Self::set_up_provider) does.
+    async fn add_provider(&self) -> Result<Option<String>> {
+        Err(crate::providers::no_setup())
+    }
+
     /// The theme the surface is drawn in now, which a command that offers a
     /// choice of themes needs to open on and to put back.
     ///

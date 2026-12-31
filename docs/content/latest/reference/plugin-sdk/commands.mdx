@@ -124,6 +124,14 @@ one-line choices, whether choices are multi-select, `allow_blank`, and `own_word
 requires a non-blank question, single-line non-blank title and choices, distinct
 choices, and choices when `multiple` is set.
 
+These builders of `QuestionRequest` say more about the choices, each with one entry per choice where it takes texts:
+
+| Builder | What it does |
+|---|---|
+| `with_details(Vec<String>)` | Shows a text while the person is on that choice. |
+| `with_groups(Vec<String>)` | Puts choices under headings. Neighbors with the same heading share it. |
+| `with_picked(Vec<usize>)` | Selects the choices at these places, counted from 0, before the person changes anything. It needs a multi-select question. |
+
 | Question | Accepts |
 |---|---|
 | Free-form | Only `Answered(String)`. The answer must be non-blank unless the request sets `with_allow_blank(true)`. |
