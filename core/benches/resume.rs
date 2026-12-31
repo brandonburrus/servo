@@ -24,6 +24,7 @@ fn user(seq: u64) -> Event {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
                 text: format!("message {seq}"),

@@ -17,9 +17,9 @@ pub(super) struct Table {
     pub(super) slots_only: bool,
     pub(super) page: Option<Rgb>,
     /// Prose, Dim, Faint, Accent, User, Queued, Steer, Alert, Warn, Heading, Key,
-    /// Paste, Agent, Workflow, GithubOpen, GithubMerged, GithubClosed, Shell, Band, Selected,
+    /// Paste, Agent, ClaudeCode, Codex, Workflow, GithubOpen, GithubMerged, GithubClosed, Shell, Band, Selected,
     /// in that order.
-    pub(super) roles: [Rgb; 20],
+    pub(super) roles: [Rgb; 22],
     /// Keyword, String, Function, Variable, Comment, Delimiter, Type, Constant,
     /// Regex, Special, PreProc, Error, Title, Normal, in that order.
     pub(super) code: [Rgb; 14],
@@ -49,6 +49,8 @@ pub(super) const DARK: Table = Table {
         rgb(0x7e_d9_57), // key
         rgb(0xc3_b8_dc), // paste
         rgb(0xb5_8b_ff), // agent
+        rgb(0xd9_77_57), // claude code
+        rgb(0x7a_9d_ff), // codex
         rgb(0x5d_5b_ff), // workflow
         rgb(0x3f_b9_50), // github open
         rgb(0xa3_71_f7), // github merged
@@ -105,6 +107,8 @@ pub(super) const LIGHT: Table = Table {
         rgb(0x33_70_1c), // key
         rgb(0x6d_62_87), // paste
         rgb(0x7d_3f_b5), // agent
+        rgb(0xb0_4a_28), // claude code
+        rgb(0x39_41_ff), // codex
         rgb(0x1f_1a_a8), // workflow
         rgb(0x1a_7f_37), // github open
         rgb(0x82_50_df), // github merged
@@ -152,6 +156,8 @@ pub(super) const DARK_HIGH_CONTRAST: Table = Table {
         rgb(0x8c_f0_9e), // key
         rgb(0xd0_c6_e6), // paste
         rgb(0xd0_ad_ff), // agent
+        rgb(0xff_b5_9a), // claude code
+        rgb(0xb3_c7_ff), // codex
         rgb(0xb3_b3_ff), // workflow
         rgb(0x2b_d8_53), // github open
         rgb(0xd3_ab_ff), // github merged
@@ -199,6 +205,8 @@ pub(super) const LIGHT_HIGH_CONTRAST: Table = Table {
         rgb(0x0f_4d_24), // key
         rgb(0x3f_3a_52), // paste
         rgb(0x45_18_6f), // agent
+        rgb(0x70_28_10), // claude code
+        rgb(0x1f_24_b8), // codex
         rgb(0x15_10_8a), // workflow
         rgb(0x02_4c_1a), // github open
         rgb(0x51_25_98), // github merged

@@ -273,6 +273,17 @@
             "null"
           ]
         },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProgramInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The program that it is, in place of a session."
+        },
         "read_only": {
           "description": "Whether it was started without write access to the project.",
           "type": "boolean"
@@ -356,6 +367,14 @@
         "queued"
       ],
       "type": "object"
+    },
+    "AgentProgram": {
+      "description": "A program that can be an agent.",
+      "enum": [
+        "claude-code",
+        "codex"
+      ],
+      "type": "string"
     },
     "AgentSent": {
       "description": "What a message to an agent did.",
@@ -807,6 +826,23 @@
       ],
       "type": "object"
     },
+    "AsideSession": {
+      "description": "A session that starts to work with nobody looking at it.",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/NewSession"
+        },
+        "task": {
+          "description": "Its first message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "task"
+      ],
+      "type": "object"
+    },
     "AskForBrowser": {
       "description": "Whether a run may do what it wants. The person is asked when nothing settles it.",
       "properties": {
@@ -892,6 +928,17 @@
         "label": {
           "description": "What it is called: a name and never a sentence, since a model chose it.",
           "type": "string"
+        },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentProgram"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The other program that it is. What it asks is its own question, about something that\nServo does not run."
         }
       },
       "required": [
@@ -2578,6 +2625,17 @@
         "no_tools": {
           "type": "boolean"
         },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProgramVersion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The program that it is, in place of a session."
+        },
         "read_only": {
           "type": "boolean"
         },
@@ -3940,6 +3998,17 @@
               ],
               "description": "The session and turn this one was copied from, when it is a fork.\nAbsent for a session started from nothing."
             },
+            "handed_off_from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The session whose `/handoff` wrote the first message of this one, for the owner\nto edit. Nothing else of that session is here. A fork of this one has none."
+            },
             "model": {
               "type": "string"
             },
@@ -4080,7 +4149,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 15,
+              "default": 16,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -4419,11 +4488,31 @@
         },
         {
           "properties": {
+            "command": {
+              "type": "string"
+            },
+            "type": {
+              "const": "session.only_command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "content": {
               "items": {
                 "$ref": "#/$defs/ContentPart"
               },
               "type": "array"
+            },
+            "drafted": {
+              "description": "Whether the content began as a handoff that a model wrote and the owner sent.\n`typed` is then what they asked for with it, which can be nothing, and only that\ncounts as their word.",
+              "type": "boolean"
             },
             "keyed": {
               "description": "Which bytes of `typed`, or of the text when that is absent, came from the owner's\nkeyboard or from Servo's own voice input. Absent for a message of a program and in\na log from before this was kept, and then nothing says that the words are theirs.",
@@ -6568,6 +6657,13 @@
               "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
               "type": "boolean"
             },
+            "lines": {
+              "description": "What there is to know before answering, under the question's words.",
+              "items": {
+                "$ref": "#/$defs/QuestionLine"
+              },
+              "type": "array"
+            },
             "multiple": {
               "default": false,
               "type": "boolean"
@@ -7344,6 +7440,10 @@
     "FillPrompt": {
       "description": "Put `text` in the field the person types in, as if they had typed it, unless something is\nin it. It comes once the command has succeeded.",
       "properties": {
+        "pasted": {
+          "description": "Whether it counts as pasted, so that a `!`, a `/`, or an `@` in it is only a character.",
+          "type": "boolean"
+        },
         "text": {
           "type": "string"
         }
@@ -7900,6 +8000,13 @@
         "files": {
           "$ref": "#/$defs/ForkedFiles",
           "description": "Which files it started with."
+        },
+        "included": {
+          "description": "The files that git ignores and that were copied all the same, or the folders they are\nin when they are many.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "source": {
           "description": "The folder its source worked in, absolute.",
@@ -8675,6 +8782,79 @@
       },
       "type": "object"
     },
+    "HandoffDraft": {
+      "description": "A handoff as the model wrote it, for the owner to edit.",
+      "properties": {
+        "cut_off": {
+          "description": "Whether the model was cut off at its output limit, so that the end is missing.",
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "HandoffTo": {
+      "description": "Who gets the work, which the model that writes the message is told.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "new_session",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "about": {
+              "description": "What its definition says of it.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "agent",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "about": {
+              "description": "What its file says of it.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "workflow",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Hello": {
       "description": "The first call of every connection.",
       "properties": {
@@ -8701,6 +8881,10 @@
         "version": {
           "description": "The Servo version the client is.",
           "type": "string"
+        },
+        "widgets": {
+          "description": "Whether it draws what widgets show. They run only for a surface that does.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -8729,6 +8913,21 @@
             "type": "array"
           },
           "type": "array"
+        },
+        "group": {
+          "description": "The heading that it stands under, apart from the others and below them.",
+          "type": "string"
+        },
+        "handoff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TakesHandoff"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How it takes a message that `/handoff` wrote, when it is something that does work."
         },
         "insert": {
           "description": "What choosing it writes in the prompt, for the person to finish and send.",
@@ -8806,6 +9005,11 @@
         {
           "const": "background",
           "description": "Agents, jobs, and whatever else goes on while the person does something else.",
+          "type": "string"
+        },
+        {
+          "const": "memory",
+          "description": "What Servo remembers, and what it learns from past sessions.",
           "type": "string"
         },
         {
@@ -9881,6 +10085,24 @@
       "properties": {
         "cwd": {
           "description": "The directory it works in; `None` is the manager's own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "handed_off_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session whose `/handoff` wrote its first message."
+        },
+        "only_command": {
+          "description": "The one command that its model can run, such as `mcp-jira`. It has no other, no\nprogram, and nothing that plugins add to a session, and the owner is asked before each\ncall that does more than read, whatever their permissions say. A resume keeps it.",
           "type": [
             "string",
             "null"
@@ -12334,6 +12556,24 @@
       ],
       "type": "object"
     },
+    "PressWidget": {
+      "description": "Tell a widget that its button was pressed.",
+      "properties": {
+        "id": {
+          "description": "The id of the button, as the widget gave it.",
+          "type": "string"
+        },
+        "widget": {
+          "description": "The name of the widget.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "widget",
+        "id"
+      ],
+      "type": "object"
+    },
     "PreviewAnswer": {
       "description": "Read what a text comes to that is being typed in answer to an [`AskOnPage`].",
       "properties": {
@@ -12387,6 +12627,66 @@
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "ProgramInfo": {
+      "description": "A program that is an agent, for whoever lists it.",
+      "properties": {
+        "input_tokens": {
+          "description": "The tokens it says it used. Its plan pays for them, so no budget counts them.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "$ref": "#/$defs/AgentProgram"
+        },
+        "on_plan": {
+          "description": "Whether a plan of the owner pays for it, by what it says of its sign-in.",
+          "type": "boolean"
+        },
+        "output_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "description": "What the program calls its conversation, once it has said.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "input_tokens",
+        "output_tokens"
+      ],
+      "type": "object"
+    },
+    "ProgramVersion": {
+      "description": "A program that is an agent, as the log records it.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/AgentProgram"
+        },
+        "on_plan": {
+          "description": "Whether a plan of the owner pays for it, by what it says of its sign-in.",
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
       ],
       "type": "object"
     },
@@ -12936,6 +13236,13 @@
           "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
           "type": "boolean"
         },
+        "lines": {
+          "description": "What there is to know before answering, under the question's words.",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
         "multiple": {
           "type": "boolean"
         },
@@ -13101,6 +13408,33 @@
           "required": [
             "type",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A row like those of widgets.",
+          "properties": {
+            "row": {
+              "items": {
+                "$ref": "#/$defs/WidgetPiece"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "row",
+              "type": "string"
+            },
+            "widget": {
+              "description": "The widget that would show it, when it is a line of one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "row"
           ],
           "type": "object"
         },
@@ -14152,6 +14486,16 @@
         {
           "const": "agent",
           "description": "What somebody else does or decides: the name of an agent and the mark of its work,\nthe reviewer, and on a page what another level sets.",
+          "type": "string"
+        },
+        {
+          "const": "claude_code",
+          "description": "Claude Code, as an agent of Servo.",
+          "type": "string"
+        },
+        {
+          "const": "codex",
+          "description": "Codex, as an agent of Servo.",
           "type": "string"
         },
         {
@@ -15277,6 +15621,41 @@
       ],
       "type": "object"
     },
+    "ShownWidget": {
+      "description": "What a widget shows now.",
+      "properties": {
+        "entry": {
+          "description": "What it shows beside the model. Empty for one that shows nothing there.",
+          "items": {
+            "$ref": "#/$defs/WidgetPiece"
+          },
+          "type": "array"
+        },
+        "line": {
+          "description": "The rows of its line. Empty for a widget that shows none now.",
+          "items": {
+            "items": {
+              "$ref": "#/$defs/WidgetPiece"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Its name, which stands at the right end of its line.",
+          "type": "string"
+        },
+        "place": {
+          "$ref": "#/$defs/WidgetPlace",
+          "description": "Where its line stands. Lines in the same place stand in the order of the list."
+        }
+      },
+      "required": [
+        "name",
+        "place"
+      ],
+      "type": "object"
+    },
     "SiteGrants": {
       "description": "The sites that the owner settled for the browser of an app.",
       "properties": {
@@ -16040,6 +16419,16 @@
             "integer",
             "null"
           ]
+        },
+        "widgets": {
+          "description": "What the owner's widgets show, in the order in which they were turned on.",
+          "items": {
+            "$ref": "#/$defs/ShownWidget"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -16149,6 +16538,10 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "StopHandoff": {
+      "description": "Stop what this client asked for with [`WriteHandoff`], which is then answered with an\nerror. One that is over is left as it is.",
       "type": "object"
     },
     "StopJob": {
@@ -16410,6 +16803,20 @@
             "type"
           ],
           "type": "object"
+        },
+        {
+          "$ref": "#/$defs/AsideSession",
+          "description": "One that does not exist yet and works on a task in the background. The surface goes on\nshowing what it shows, and says when that session needs the person.",
+          "properties": {
+            "type": {
+              "const": "aside",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -16504,6 +16911,44 @@
       "required": [
         "text"
       ],
+      "type": "object"
+    },
+    "TakesHandoff": {
+      "description": "How an agent or a workflow takes a message that `/handoff` wrote.",
+      "properties": {
+        "about": {
+          "description": "What tells it from the others, in a few words: `4 steps, asks for branch`.",
+          "type": "string"
+        },
+        "effort": {
+          "description": "The effort it asks for when that is not the model's own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputs": {
+          "description": "For a workflow, the inputs of which the message can fill one. With none, it takes no\nmessage.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "The model it asks when that is not the session's, as `provider/model`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runs": {
+          "description": "For a program of the person's own, how it runs. It chooses its model and effort itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "TextBlock": {
@@ -17260,6 +17705,244 @@
         }
       ]
     },
+    "WidgetAnswer": {
+      "description": "What a widget answers when its button was pressed.",
+      "properties": {
+        "fill": {
+          "description": "What to put in the message field, as if it had been pasted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "What to tell the person, on one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WidgetColor": {
+      "description": "The color of a piece, which the theme decides.",
+      "enum": [
+        "bright",
+        "dim",
+        "faint",
+        "green",
+        "red",
+        "amber",
+        "blue",
+        "cyan"
+      ],
+      "type": "string"
+    },
+    "WidgetPiece": {
+      "description": "A part of a row.",
+      "oneOf": [
+        {
+          "properties": {
+            "color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetColor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "const": "text",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetColor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "const": "bar",
+              "type": "string"
+            },
+            "permille": {
+              "description": "How much of it is full, from 0 to 1000.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "description": "How many cells wide it is.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "permille",
+            "width"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that turns while the widget waits for what it shows. The surface animates it.",
+          "properties": {
+            "color": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WidgetColor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "const": "spinner",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "does": {
+              "$ref": "#/$defs/WidgetPress"
+            },
+            "kind": {
+              "const": "button",
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "label",
+            "does"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that this version does not know.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WidgetPlace": {
+      "description": "Where a widget's line stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "above_field",
+            "below_field"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "top",
+          "description": "Above the title line.",
+          "type": "string"
+        },
+        {
+          "const": "below_title",
+          "description": "Between the title line and the conversation.",
+          "type": "string"
+        },
+        {
+          "const": "bottom",
+          "description": "Below the status line.",
+          "type": "string"
+        }
+      ]
+    },
+    "WidgetPress": {
+      "description": "What a button does.",
+      "oneOf": [
+        {
+          "description": "Puts `text` in the message field, as if it had been pasted.",
+          "properties": {
+            "kind": {
+              "const": "fill",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Asks the widget, with [`PressWidget`](super::connection::PressWidget).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "press",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that this version does not know.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Withdrawal": {
       "description": "Why a queued message was not sent.",
       "oneOf": [
@@ -17407,6 +18090,22 @@
           "type": "object"
         }
       ]
+    },
+    "WriteHandoff": {
+      "description": "Have the session's model write the message that hands its work to somebody who knows\nnothing of it, as [`SessionDriver::handoff`](crate::SessionDriver::handoff) does.\n\nNothing is started or sent: the owner reads the text and edits it first. What they send\nthen begins a session that is [started](crate::NewSession::handed_off_from) from this one,\nwith [`SendInput::typed`] holding `next`, so that a text a model wrote never counts as\nsomething the owner asked for.",
+      "properties": {
+        "next": {
+          "description": "What comes next, as the owner typed it. Empty for whatever is left to do.",
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/HandoffTo",
+          "default": {
+            "kind": "new_session"
+          }
+        }
+      },
+      "type": "object"
     }
   },
   "methods": {
@@ -17899,6 +18598,24 @@
         "$ref": "#/$defs/ServersGiven"
       }
     },
+    "session.handoff": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/WriteHandoff"
+      },
+      "reply": {
+        "$ref": "#/$defs/HandoffDraft"
+      }
+    },
+    "session.handoff.stop": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/StopHandoff"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
     "session.models": {
       "from": "client",
       "params": {
@@ -18220,6 +18937,15 @@
       "from": "host",
       "params": {
         "$ref": "#/$defs/ViewText"
+      }
+    },
+    "widget.press": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/PressWidget"
+      },
+      "reply": {
+        "$ref": "#/$defs/WidgetAnswer"
       }
     }
   },

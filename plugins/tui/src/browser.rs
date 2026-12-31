@@ -1608,15 +1608,16 @@ pub(crate) fn spell_action(action: &mut PageAction) {
     }
 }
 
-/// `key` as the keys of the page are taught.
 /// Whether `action` is done by its key alone.
 pub(crate) fn by_key(action: &PageAction) -> bool {
     action.key_only || action.read_first
 }
 
+/// `key` as the keys of the page are taught.
 pub(crate) fn key_name(key: PageKey) -> String {
     match key {
         PageKey::Enter => "Enter".to_owned(),
+        PageKey::Letter(' ') => "Space".to_owned(),
         PageKey::Letter(ch) => ch.to_string(),
         PageKey::Ctrl(ch) => Key::ctrl(ch.to_ascii_lowercase()).spelled(),
         _ => String::new(),

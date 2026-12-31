@@ -295,6 +295,10 @@ pub struct CreateOpts {
     pub purpose: Option<String>,
     /// Whether it may not write to its project, where the sandbox can hold it to that.
     pub read_only: bool,
+    /// The [one command](crate::NewSession::only_command) that its model can run.
+    pub only_command: Option<String>,
+    /// The session whose `/handoff` wrote its first message.
+    pub handed_off_from: Option<SessionId>,
     /// How the session is opened.
     pub open: OpenOptions,
 }
@@ -352,6 +356,20 @@ impl CreateOpts {
     #[must_use]
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
+        self
+    }
+
+    /// The same options, for a session whose model can run `command` and nothing else.
+    #[must_use]
+    pub fn with_only_command(mut self, command: Option<String>) -> Self {
+        self.only_command = command;
+        self
+    }
+
+    /// The same options, for a session whose first message `from` wrote.
+    #[must_use]
+    pub fn with_handed_off_from(mut self, from: Option<SessionId>) -> Self {
+        self.handed_off_from = from;
         self
     }
 
@@ -1330,6 +1348,11 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         let _ = session;
         None
     }
+    /// What runs the owner's widgets for an open session, when one of its plugins does.
+    fn widgets(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn crate::Widgets>> {
+        let _ = session;
+        None
+    }
     /// What knows the background jobs of an open session, when one of its plugins does.
     fn jobs(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
         let _ = session;
@@ -1526,6 +1549,24 @@ pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
     ) -> Result<bool> {
         let _ = (session, rule, draft);
         Err(no_project_rules())
+    }
+    /// Change the file of an agent definition in the project that the session is in from `old`,
+    /// where `None` is no file, to `new`. Says whether it still was as `old` says. The project
+    /// has to be trusted as it is, and stays so.
+    ///
+    /// Only for a person who has read the change. Refused for a command that the model ran, and
+    /// for any other file. The default refuses, for a host that writes no project's files.
+    async fn write_project_agent(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        file: &Path,
+        old: Option<&str>,
+        new: &str,
+    ) -> Result<bool> {
+        let _ = (session, file, old, new);
+        Err(Error::Invalid(
+            "this host writes no agent definitions of a project".to_owned(),
+        ))
     }
 }
 

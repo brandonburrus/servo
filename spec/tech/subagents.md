@@ -457,7 +457,7 @@ Read the diff first. Report only problems you can explain with a failing case.
 | `limits` | `requests`, `tokens`, `cost` |
 
 **Where they are read from**, first match wins: `agents/` under `.servo`, `.agents`,
-`.claude`, `.gemini`, `.opencode`, `.github`, and `.copilot` in the project, then under the
+`.claude`, `.gemini`, `.opencode`, `.github`, `.copilot`, and `.cursor` in the project, then under the
 same names in the home directory. Project folders are read only when the project is trusted.
 A name found twice is reported with both paths. `agents.project_dirs` may name only an `agents/`
 folder under one of these names, anywhere in the project but `.git`, `worktrees`, and `.worktrees`,
@@ -506,7 +506,8 @@ started with, or `inherit`, and the description is cut to its first sentence and
 
 - It is a [page to look through](../DESIGN.md#a-page-to-look-through): the agents at work, then the ones that
   ended, the newest first in each, with an agent under the one that started it. A diamond in the mention
-  purple marks one at work. The definitions come last, under `You can start`.
+  purple marks one at work. The definitions come last, under `You can start`, and [other
+  programs](program-agents.md) below them, under `External Agents`.
 - Beside the list are the agent's task, what it is doing now, its state, model, cost, requests, branch, and
   number, and its answer once it has ended. The answer is read from its log for the row the cursor is on.
 - Enter opens one agent's live transcript. From there the owner can type a message to it. On a definition it

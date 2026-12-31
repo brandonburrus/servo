@@ -5,11 +5,11 @@ use std::path::{Component, Path, PathBuf};
 use crate::ahead::Followed;
 use crate::caches::Caches;
 use servo_agent_sdk::{
-    AUTOMATIONS_CHECKS, CACHE_DIR, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
-    HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope,
-    Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_STATE_DIRS,
-    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE, TURN_LOCK_FILE,
-    WORKTREES_DIR, follow_links, lock_beside,
+    AUTOMATIONS_CHECKS, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CURSOR_MCP_FILE, Error, ExecutorContext,
+    HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES,
+    ReadScope, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
+    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE,
+    TURN_LOCK_FILE, WIDGET_STATE_DIR, WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -276,9 +276,9 @@ fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
 /// limit.
 pub(crate) fn project_file_pattern(workspace: &Path) -> Option<String> {
     let workspace = regex_escape(workspace.to_str()?.trim_end_matches('/'));
-    let names = PROJECT_FILES
-        .map(|name| any_case(&regex_escape(name)))
-        .join("|");
+    let names = PROJECT_FILES.iter().chain([&CURSOR_MCP_FILE]);
+    let names: Vec<String> = names.map(|name| any_case(&regex_escape(name))).collect();
+    let names = names.join("|");
     Some(format!("^{workspace}/(.*/)?({names})$"))
 }
 
@@ -594,12 +594,18 @@ impl Layout {
                 .any(|path| overlaps(&candidate, &path));
             // The only protected ancestor the scratch may sit under is the
             // sessions directory in the servo home, or for the check of an automation
-            // the one of those; a symlink elsewhere still cannot open another
+            // or a widget the one of those; a symlink elsewhere still cannot open another
             // protected directory.
             let closed = context.reads != ReadScope::Open;
-            let checks = servo_home.as_ref().filter(|_| closed);
-            let checks = checks.map(|home| normalized(&home.join(AUTOMATIONS_CHECKS)));
-            let may_hold = [sessions_root, checks];
+            let own_of = |folder| {
+                let home = servo_home.as_ref().filter(|_| closed)?;
+                Some(normalized(&home.join(folder)))
+            };
+            let may_hold = [
+                sessions_root,
+                own_of(AUTOMATIONS_CHECKS),
+                own_of(WIDGET_STATE_DIR),
+            ];
             let protected_conflict = protected
                 .iter()
                 .any(|path| overlaps(&candidate, path) && !may_hold.contains(&Some(path.clone())));
@@ -672,6 +678,7 @@ impl Layout {
 
 impl Layout {
     /// Whether a grant can open `path`, which no protection does.
+    #[cfg(target_os = "linux")]
     pub(crate) fn can_grant(&self, path: &Path) -> bool {
         let kept = self.protected.iter().chain(&self.write_denied);
         let mut kept = kept.chain(&self.read_deny);

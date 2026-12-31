@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BlobRef, ContextPolicy, Error, Event, EventPayload, ExecChild, Executor, ExecutorInfo,
-    Provider, Result, SessionHandle, SpawnSpec, ToolDefinition,
+    HANDOFF_PURPOSE, Provider, Result, SpawnSpec, ToolDefinition,
 };
 
-use crate::actor::start;
+use crate::actor::{Started, start};
 use crate::child::{ChildHost, ChildRequest, Children, CurrentSession, Hosting};
 use crate::events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout};
 use crate::fork::settled;
@@ -25,7 +25,7 @@ use crate::plugins::RedactionBoundary;
 use crate::prompt::Prompt;
 use crate::recover::StoredLog;
 use crate::sealed::Sealed;
-use crate::session::{BlobStore, ResumeFindings, Session, SessionSettings, blob_ref};
+use crate::session::{BlobStore, Providers, ResumeFindings, Session, SessionSettings, blob_ref};
 use crate::shell::{Shell, ShellSettings};
 
 /// What a session publishes so that a copy of it can be made while it is busy.
@@ -49,6 +49,8 @@ pub(crate) struct Seed {
     pub(crate) blobs: Option<Weak<dyn BlobStore>>,
     pub(crate) prompt: Prompt,
     pub(crate) provider: Arc<dyn Provider>,
+    /// Where a backup comes from when that one is down.
+    pub(crate) providers: Option<Arc<dyn Providers>>,
     /// What the model is shown of the transcript.
     pub(crate) context_policy: Arc<dyn ContextPolicy>,
     /// What is kept from the model, and so from a side question's words too.
@@ -83,7 +85,9 @@ impl AsideSeed {
 
     /// A session of its own, in memory, holding what `committed` says the session
     /// this seed belongs to had said by the time it was last settled.
-    pub(crate) fn fork(&self, committed: &[Event]) -> Result<Arc<dyn SessionHandle>> {
+    ///
+    /// `purpose` is what its requests are recorded for.
+    pub(crate) fn fork(&self, committed: &[Event], purpose: &'static str) -> Result<Started> {
         let seed = self
             .get()
             .ok_or_else(|| Error::Invalid("this session cannot be forked".to_owned()))?;
@@ -117,6 +121,7 @@ impl AsideSeed {
         let mut settings = seed.settings;
         let id = new_session_id();
         settings.session_id = id.clone();
+        settings.providers = seed.providers.filter(|_| purpose == HANDOFF_PURPOSE);
         // The record the copy starts from names the session it was cut from, and
         // whoever reads the copy back has to find the copy's own id there.
         let mut kept = kept.to_vec();
@@ -166,7 +171,7 @@ impl AsideSeed {
         }
         session.copy_tools(seed.tools);
         session.refuse_tools();
-        session.answer_beside(seed.meter);
+        session.answer_beside(seed.meter, purpose);
         let hosting = Hosting::new(id, depth, cwd)
             .with_model(session.shared_model())
             .with_reasoning(session.shared_reasoning())
@@ -177,7 +182,7 @@ impl AsideSeed {
             session.emitter().clone(),
             Children::new(),
         );
-        Ok(start(session, hosted, Children::new(), fanout).session)
+        Ok(start(session, hosted, Children::new(), fanout))
     }
 }
 

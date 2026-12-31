@@ -316,6 +316,16 @@ fn an_agent_bash_call_cannot_read_or_change_config() {
     assert!(human.contains("-c <key>=<value>"), "{human}");
 }
 
+/// Its commands have none of the permissions of the session that it works for.
+#[test]
+fn an_agent_that_is_another_program_starts_no_run() {
+    let run = parse_args(&["run", "task"]).expect("a run");
+    let marked = |name: &str| (name == PROGRAM_AGENT_ENV).then(|| "codex".into());
+    let fail = Access::AgentBash.denies_env_overrides_with(&run, marked);
+    let fail = fail.expect("it is refused").to_string();
+    assert!(fail.contains("another program"), "{fail}");
+}
+
 #[test]
 fn a_failure_can_say_more_in_its_hint() {
     let fail = Fail::new("problem", "hint").hint_more("; more");
@@ -3965,6 +3975,34 @@ fn storage_reads_its_options_and_refuses_what_does_not_fit_together() {
         ("storage trim --force", "--force"),
         ("session keep", "takes a session id"),
         ("session keep a b", "b"),
+    ] {
+        let refused = parsed(line).expect_err(line);
+        assert!(refused.contains(problem), "{line}: {refused}");
+    }
+}
+
+#[test]
+fn import_reads_its_tool_and_its_options() {
+    let parsed = |line: &str| {
+        parse_invocation(line.split_whitespace().map(OsString::from))
+            .map(|invocation| invocation.command)
+            .map_err(|fail| fail.message())
+    };
+    let args = |only: Option<&str>, dry_run, yes| {
+        let only = only.map(str::to_owned);
+        Ok(Command::Import(ImportArgs { only, dry_run, yes }))
+    };
+    assert_eq!(parsed("import"), args(None, false, false));
+    assert_eq!(
+        parsed("import codex --dry-run"),
+        args(Some("codex"), true, false)
+    );
+    assert_eq!(parsed("import -y pi"), args(Some("pi"), false, true));
+    for (line, problem) in [
+        ("import vim", "does not know vim"),
+        ("import codex pi", "pi"),
+        ("import --yes --dry-run", "together"),
+        ("import --json", "--json"),
     ] {
         let refused = parsed(line).expect_err(line);
         assert!(refused.contains(problem), "{line}: {refused}");

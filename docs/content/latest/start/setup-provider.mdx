@@ -8,7 +8,7 @@ Servo does not include a model. Connect it to a provider you already have
 access to, then choose the model new sessions start on. You should have finished
 [Installing Servo](/docs/install/) first.
 
-<Video name="start/setup-provider" title="Set Up a Model Provider" length="0:43" />
+<Video name="start/setup-provider" title="Set Up a Model Provider" length="0:52" />
 
 ## 1. Start Servo
 
@@ -31,6 +31,9 @@ With no model configured, Servo leads you through setting one up:
 5. **Choose who checks commands.** Before a command that could change something runs, a second
    model [reviews it](/docs/use/permissions/#have-a-model-review-commands). Servo recommends a small, cheap model of the same
    provider. You can also have Servo ask you each time, or run everything without a check.
+6. **Bring your setup.** When Servo finds the folder of another coding tool, such as Claude
+   Code, it offers to [copy your setup](/docs/use/other-harnesses/#bring-your-own-setup) from it. Choose
+   **Not now** to skip it, and run `/import` whenever you like.
 
 Servo writes your choices to `~/.servo/config.json`, and your session opens on the new
 model. Nothing is written before the last step. `Esc` goes back one step.

@@ -20,6 +20,9 @@ pub trait Command: Send + Sync {
     fn available(&self) -> bool { true }
     fn starts(&self, argv: &[String]) -> Option<usize> { None }
     async fn effect(&self, argv: &[String]) -> CommandEffect { CommandEffect::Acts }
+    async fn preview(&self, argv: &[String], stdin: &[u8]) -> Result<Option<CommandPreview>> {
+        Ok(None)
+    }
     fn honors_read_only(&self) -> bool { false }
     async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
     async fn help(&self, invocation: Invocation, io: CommandIo) -> Result<Option<i32>> {
@@ -42,6 +45,12 @@ same places. `notify` is one.
 review. Only a session that was opened with the same word
 ([`NewSession::with_purpose`](/reference/plugin-sdk/frontends/)) has it, also when it is resumed. A fork of
 that session and its agents don't.
+
+`preview` is asked for in a session that has [only this command](/reference/plugin-sdk/frontends/#administration), before a
+call whose `effect` is not `Session`. The person reads it and answers `No` or `Once`, whatever the
+permission mode and the entries say. `CommandPreview::new(question, about)` takes the question and
+a line for each thing that would be sent or changed, so leave nothing out. With `None` they read the command line and what is
+on standard input. An error refuses the call without a question, and the model reads the message.
 
 `available` says whether the command can be used now. Override it for a command that
 depends on something outside the session, such as an app that may be closed. Servo asks

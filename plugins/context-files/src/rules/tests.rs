@@ -311,3 +311,69 @@ proptest! {
         prop_assert_eq!(unquote(&single), inner.as_str());
     }
 }
+
+#[test]
+fn a_claude_rule_applies_to_its_paths_or_always() {
+    let mode = |text: &str| parse(text, Kind::Claude).unwrap().0;
+    assert!(matches!(mode("Use tabs."), Mode::Always));
+    assert!(matches!(
+        mode("---\ntitle: x\n---\nUse tabs."),
+        Mode::Always
+    ));
+    for text in [
+        "---\npaths: src/**/*.ts, /*.md\n---\n",
+        "---\npaths:\n  - \"src/**/*.ts\"\n  - '/*.md'\n---\n",
+    ] {
+        assert!(matches(text, Kind::Claude, "src/a/b.ts"), "{text}");
+        assert!(matches(text, Kind::Claude, "a.md"), "{text}");
+        assert!(!matches(text, Kind::Claude, "docs/a.md"), "{text}");
+    }
+    assert!(matches(
+        "---\npaths: \"*.md\"\n---\n",
+        Kind::Claude,
+        "docs/a.md"
+    ));
+    let bad = parse("---\npaths: \"src/[a\"\n---\nx", Kind::Claude).unwrap_err();
+    assert!(bad.contains("bad pattern"), "{bad}");
+}
+
+#[test]
+fn the_rules_of_claude_code_are_found_in_subfolders_and_not_behind_a_link_that_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("out.md"), "out").unwrap();
+    let rules = dir.path().join(".claude/rules");
+    fs::create_dir_all(rules.join("web")).unwrap();
+    fs::write(rules.join("web/ts.md"), "in").unwrap();
+    fs::write(rules.join("notes.txt"), "no rule").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("out.md"), rules.join("out.md")).unwrap();
+    let (rules, problems) = load(dir.path(), &[".claude/rules".to_owned()], Kind::Claude);
+    let paths: Vec<&str> = rules.iter().map(|rule| rule.path.as_str()).collect();
+    assert_eq!(paths, [".claude/rules/web/ts.md"]);
+    assert!(problems.is_empty());
+}
+
+#[test]
+fn a_rule_that_two_tools_have_is_one() {
+    let rule = |path: &str, text: &str, kind| {
+        let (mode, body, _) = parse(text, kind).unwrap();
+        Rule {
+            path: path.to_owned(),
+            mode,
+            body,
+            body_total: 0,
+            body_lines: 0,
+        }
+    };
+    let rules = without_copies(vec![
+        rule("a.md", "Same.", Kind::Claude),
+        rule("b.mdc", "---\nalwaysApply: true\n---\nSame.", Kind::Cursor),
+        rule("c.mdc", "---\nglobs: \"*.rs\"\n---\nSame.", Kind::Cursor),
+        rule("d.md", "---\npaths: \"*.ts\"\n---\nScoped.", Kind::Claude),
+        rule("e.mdc", "---\nglobs: \"*.tsx\"\n---\nScoped.", Kind::Cursor),
+        rule("f.mdc", "Same.", Kind::Cursor),
+    ]);
+    let paths: Vec<&str> = rules.iter().map(|rule| rule.path.as_str()).collect();
+    assert_eq!(paths, ["a.md", "d.md", "f.mdc"], "a listed one stays");
+    assert!(rules[1].matches("x.ts") && rules[1].matches("x.tsx"));
+}

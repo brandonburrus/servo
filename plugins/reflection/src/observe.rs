@@ -5,8 +5,11 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use servo_agent_sdk::{KeptMemory, Memories, PastWhat, SessionMemory};
+use servo_agent_sdk::{KeptMemory, KnownWorkflow, Memories, PastWhat, SessionMemory};
 
+use crate::by_hand::{self, Noted};
+use crate::helpers;
+use crate::outside;
 use crate::text::{self, Text};
 use crate::weaken::masked;
 
@@ -61,7 +64,9 @@ pub(crate) const INSTRUCTIONS: &str = "You read one session of a coding agent ag
      \"costly\": {\"n\": 12, \"text\": \"...\"} or null}], \"used\": [{\"name\": \"its-name\", \
      \"n\": 12, \"text\": \"...\" or null}]}. `quotes` is empty for `commands`.";
 
-pub(crate) fn schema() -> Value {
+/// The schema of the answer, with room for plans, helpers, and what is wrong outside when they
+/// are looked for.
+pub(crate) fn schema(plans: bool, helpers: bool, outside: bool) -> Value {
     let number = json!({ "type": ["integer", "null"] });
     let name = json!({ "type": ["string", "null"] });
     let quote = json!({
@@ -70,7 +75,7 @@ pub(crate) fn schema() -> Value {
         "required": ["n", "text"],
         "properties": { "n": { "type": "integer" }, "text": { "type": "string" } }
     });
-    json!({
+    let mut schema = json!({
         "type": "object",
         "additionalProperties": false,
         "required": ["lessons", "used"],
@@ -93,11 +98,34 @@ pub(crate) fn schema() -> Value {
                 "costly": { "anyOf": [quote, { "type": "null" }] }
             }
         } } }
-    })
+    });
+    let mut required = vec!["lessons", "used"];
+    if plans {
+        schema["properties"]["by_hand"] = by_hand::seen_schema();
+        required.push("by_hand");
+    }
+    if helpers {
+        schema["properties"]["helpers"] = helpers::seen_schema();
+        required.push("helpers");
+    }
+    if outside {
+        schema["properties"]["outside"] = outside::seen_schema();
+        required.push("outside");
+    }
+    schema["required"] = json!(required);
+    schema
 }
 
-/// What the call reads.
-pub(crate) fn input(text: &Text, memories: &Memories, start: &[SessionMemory]) -> String {
+/// What the call reads. When plans are looked for, it has those that came up once and the
+/// workflows that there are, and for helpers those that came up once.
+pub(crate) fn input(
+    text: &Text,
+    memories: &Memories,
+    start: &[SessionMemory],
+    noted: &[Noted],
+    plans: Option<&[KnownWorkflow]>,
+    helpers: bool,
+) -> String {
     let notes: Vec<Value> = worth_naming(text, memories, start)
         .into_iter()
         .map(|(note, started)| {
@@ -114,13 +142,27 @@ pub(crate) fn input(text: &Text, memories: &Memories, start: &[SessionMemory]) -
             json!({ "name": change.name, "says": says, "waits_for_the_user": true })
         }))
         .collect();
-    json!({
+    let mut input = json!({
         "memories": notes,
         "declined": crate::declined(memories),
         "parts_left_out": text.left_out,
         "session": text.json(),
-    })
-    .to_string()
+    });
+    let before = |helper: bool| -> Value {
+        let noted = noted.iter().filter(|one| one.helper == helper);
+        let noted = noted.map(|one| json!({ "id": one.id, "what": one.what }));
+        noted.collect()
+    };
+    if helpers {
+        input["helpers_before"] = before(true);
+    }
+    if let Some(workflows) = plans {
+        input["seen_before"] = before(false);
+        let known = workflows.iter();
+        let known = known.map(|one| json!({ "name": one.name, "description": one.description }));
+        input["workflows"] = known.collect();
+    }
+    input.to_string()
 }
 
 /// How `note` was at the start of the session.
@@ -222,6 +264,18 @@ pub(crate) struct Lesson {
     pub(crate) known: Option<String>,
     /// Whether the owner typed that forgetting it is costly.
     pub(crate) costly: bool,
+}
+
+impl Lesson {
+    /// Whether it rests on some of `quotes`, or on words around one of them.
+    pub(crate) fn is_from(&self, quotes: &[String]) -> bool {
+        let Evidence::Said { quotes: own, .. } = &self.from else {
+            return false;
+        };
+        let is_same = |one: &String, other: &String| text::has(one, other) || text::has(other, one);
+        own.iter()
+            .any(|one| quotes.iter().any(|other| is_same(one, other)))
+    }
 }
 
 /// What is left of an answer.

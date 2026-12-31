@@ -248,6 +248,8 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
 | `Agent` | `#b58bff` | `#7d3fb5` | the name of an agent: a mention in the prompt and in the turn it became, its completion row, the note that says who got a line, the send arrow of a line for an agent, and its name on a page |
+| `ClaudeCode` | `#d97757` | `#b04a28` | the same of `@claude-code`, in Claude's orange |
+| `Codex` | `#7a9dff` | `#3941ff` | the same of `@codex`, in the blue of its icon |
 | `Workflow` | `#5d5bff` | `#1f1aa8` | everything that is a workflow: the `❯` of a line about it, its name in the conversation, over the prompt, and on a page, and a typed `/<name>` with the names of its inputs |
 | `GithubOpen` | `#3fb950` | `#1a7f37` | the number of an issue or a pull request that is open on GitHub: in the prompt, on its completion row, in the turn it became, and in the row under it |
 | `GithubMerged` | `#a371f7` | `#8250df` | the same of a pull request that is merged, and of an issue that is closed because it is done |
@@ -261,7 +263,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 **Contrast.** Against the page, `dark` (`#17151c`) / `light` (`#fdf6e3`): prose
 14.77 / 15.39, dim 6.27 / 6.20, faint 3.93 / 4.97, accent 8.19 / 5.13, user 9.13 /
 5.78, queued 7.76 / 5.46, steer 7.32 / 6.38, alert 5.61 / 6.06, warn 9.04 / 5.71,
-heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, workflow 3.80 / 10.99, paste 9.66 / 5.20,
+heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, Claude Code 5.80 / 5.05, Codex 6.98 / 5.77, workflow 3.80 / 10.99, paste 9.66 / 5.20,
 shell 8.72 / 5.80, GitHub's open 7.12 / 4.71, merged 5.40 / 4.68, and closed 5.40 / 4.96. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.51 / 4.75 on the band). Prose on the band is 13.19 / 14.72 and on the
 selected row 11.43 / 13.25, and dim is 5.60 / 5.93 on the band and 4.86 / 5.34 on
@@ -352,7 +354,7 @@ no page painted, both are the terminal's.
 (`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
 for `ansi`), `Accent` → `Cyan`, `User` → `Green`, `Queued` → `Yellow`, `Steer` →
 `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`, `Heading` → `LightGreen`,
-`Key` → `LightGreen`, `Agent` → `Magenta`, `Workflow` → `Magenta`, `GithubOpen` → `Green`, `GithubMerged` → `Magenta`, `GithubClosed` → `Red`, `Paste` → `LightMagenta`, `Shell` →
+`Key` → `LightGreen`, `Agent`, `ClaudeCode`, and `Codex` → `Magenta`, `Workflow` → `Magenta`, `GithubOpen` → `Green`, `GithubMerged` → `Magenta`, `GithubClosed` → `Red`, `Paste` → `LightMagenta`, `Shell` →
 `Yellow`, `Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
 background, and only the ink flips. Where a slot cannot carry the job at all, a band
 and a selected row become an attribute instead of a different hue, and the page
@@ -1230,6 +1232,9 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   becomes a space, and `Shift+Enter` does nothing.
 - **A question from an agent** has the `Agent:` row of the [permission box](#permission-box) above it, with a blank row between.
   `Ctrl+C` then stops the agent's command and not the turn.
+- **What there is to know before answering stands under the question**, after a blank row: facts with their names `DIM` in a column
+  of their own and those that deserve a second look in `WARN`, notes in `DIM`, and rows as a [widget](#widget-lines) draws them. A
+  question whose title says all of it, such as `Turn on staging?`, does not repeat it inside the box.
 - **An answer that did not do is asked for again.** Why stands on a line of its own below the question, in the alert tone, and the
   field is empty.
 - **The status line carries the keys.** A plugin's question can have its own words for the keys that answer and refuse, such as
@@ -1636,7 +1641,7 @@ page's box and its rules hold here, with these of its own:
 - **A message is bold with a blank row before it**, and its steps are two cells in. An
   agent's name is in `AGENT`, which no other words on the page have.
 - **Rows that stand in groups have a heading each**, in `DIM`, which the cursor passes over. In
-  `/agents` and `/jobs` those are `Running`, `Ended` and, for agents, `You can start`. An agent at work is a
+  `/agents` and `/jobs` those are `Running`, `Ended` and, for agents, `You can start` and `External Agents`. An agent at work is a
   `◆` in the paste tone (`◇` while it waits), and a command at work a green `●`, so the two never read alike.
 - **A question over the page starts on the answer that changes nothing.**
 - **A step the model is no longer sent is `DIM`**, with a `FAINT` `┊` in the two cells before
@@ -1861,13 +1866,16 @@ page's box and its rules hold here, with these of its own:
   TUI reads it from the workspace config; `servo run` is unchanged, and an
   unreadable value is an error naming both modes. `full` draws every block as
   described above. Condensed keeps the reader on the work rather than every step:
-  a long turn of thinking and successful commands should read as a short account
-  of what was done, while the answer and anything that went wrong stay in full.
+  a long turn of thinking and commands should read as a short account
+  of what was done, while the answer and anything the reader has to act on stay in full.
 - **What groups:** contiguous pure-thinking replies (reasoning with no prose),
-  commands that are composing, running, or finished successfully, and the answers
+  commands that are composing, running, or finished, failed ones included, and the answers
   of agents that completed fold into one unit. Model prose, notes, slash output,
-  user turns, and failed or stopped commands and agents stay visible and split groups; a failure is never hidden behind a
-  summary, because the failure is the news.
+  user turns, refused and stopped commands, and agents that ended any other way stay visible and split groups. A command that
+  failed is a step the model reads and goes on from, so the Transcript Rollup counts it like any other, and opening the group
+  shows its `✗` and its output.
+- **A call that never ran** draws nothing at any level, such as one with arguments that make no sense or a
+  command called as a tool: what is wrong with it is for the model, which corrects its call. `/inspect` lists it as a problem.
 - **The current action stays normal.** While a turn is in flight, a group at the
   tail of the turn keeps its newest active member rendered as it always is; when
   the next action arrives, the previous one rolls into the Transcript Rollup. An
@@ -1894,7 +1902,7 @@ page's box and its rules hold here, with these of its own:
   thinking is not the first component. The thought component's total is the sum
   of recorded thought windows at or above the thought floor, and the row
   has no token count. Commands
-  counts settled successes that did not load a skill, ask a question, start a
+  counts failures, and settled successes that did not load a skill, ask a question, start a
   background job or an agent, or call an MCP tool, background jobs counts successful
   `job start` invocations attached to those successes, agents started counts
   successful `agent start` invocations the same way, agents completed counts the
@@ -1965,6 +1973,16 @@ is 80 ms for each character, 3 s at least and 8 s at most, while the terminal is
 stays until it is dealt with: an agent or a session that asks, a reviewer that does not answer, and the answer of a side question.
 
 What the person has to act on comes first. It stands under a screen too, without the adornments.
+
+### Widget lines
+
+What a [widget](tech/widgets.md) shows is Servo's to draw, and never looks like something that Servo says.
+
+- **A line is a band** in `BAND`, inside the margin, 1 to 4 rows high, in one of five places: above the title line, below it, above the field, below it, and below the status line. The name of the widget stands at the right end of its first row in `DIM`, and what does not fit before it ends in `…`.
+- **An entry** follows the model and effort on the status line. It goes before anything else there when the line is too narrow.
+- **Text is `PROSE`**, or one of the eight colors of the [templates](tech/title-and-status-rows.md#templates). A bar is `█` in its color and `░` in `FAINT`, a mark that turns is the wedge of a busy row, and a button is underlined in `STEER`. A slash command that Servo has is `ACCENT`, as where it is typed.
+- **While Servo asks something**, all of it is `DIM` and nothing in it can be pressed.
+- **The conversation keeps 5 rows.** Lines that were turned on last go first when the terminal is too low, and none stands over a page or another screen.
 
 ### The readout
 

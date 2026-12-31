@@ -428,6 +428,22 @@ pub fn placeholders(text: &str) -> Vec<Placeholder<'_>> {
     found
 }
 
+/// `written` as a name: in lower case, with one hyphen for each run of characters that are not
+/// letters, digits, or in `also`.
+#[must_use]
+pub fn plain_name(written: &str, also: &str) -> String {
+    let mut name = String::with_capacity(written.len());
+    for c in written.trim().chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || also.contains(c) {
+            name.push(c);
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    name
+}
+
 /// Whether `name` can be the name of an environment variable.
 #[must_use]
 pub fn is_variable(name: &str) -> bool {

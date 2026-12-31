@@ -178,6 +178,132 @@ async fn what_a_new_suggestion_could_not_say_is_refused() {
 
 /// What the user changed since the model looked is not overwritten.
 #[tokio::test]
+async fn a_workflow_is_rewritten_whole_and_runs_nothing_new() {
+    const TEXT: &str = "---\nname: tidy-up\ndescription: Tidy\n---\n\n# Tidy\n- run: npm test\n";
+    let (world, ids) = world();
+    let sources = world.reflection.workflows.sources().unwrap();
+    let flow = by_hand::checked(sources.as_ref(), TEXT, None).unwrap();
+    let of_line = ids[0].clone();
+    world
+        .reflection
+        .kept
+        .change_suggestions("/work/shop", |there| there[1].does = Does::Workflow(flow))
+        .unwrap();
+    let mut settings = world.reflection.settings.clone();
+    settings.changes = Change::ALL.to_vec();
+    let mut world = world;
+    world.reflection = world.set(settings);
+    let id = &*ids[1];
+    let (_, shown) = runs(&world, &["show", id], "").await;
+    assert!(shown.contains("a new workflow for the project"), "{shown}");
+    assert!(shown.contains(".servo/workflows/tidy-up/WORKFLOW.md\n+ ---\n+ name"));
+
+    let longer = format!("{TEXT}# Report");
+    let (code, said) = runs(&world, &["revise", id], &longer).await;
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("it said: tidy-up, with the steps Tidy\n"),
+        "{said}"
+    );
+    let (_, shown) = runs(&world, &["show", id], "").await;
+    assert!(
+        shown.contains("it said: tidy-up, with the steps Tidy\n"),
+        "{shown}"
+    );
+    for (text, why) in [
+        ("", "has to hold the new text"),
+        ("no steps", "it has no steps"),
+        (
+            &*format!("{TEXT}- run: rm -r out"),
+            "a command that the suggestion does not have",
+        ),
+        (&*format!("{TEXT}hunter2"), "a secret"),
+    ] {
+        let (code, said) = runs(&world, &["revise", id], text).await;
+        assert!(code != 0 && said.contains(why), "{said}");
+    }
+    let argv = ["revise", &*of_line, "--as", "workflows"];
+    let (code, said) = runs(&world, &argv, TEXT).await;
+    assert_eq!(code, 1);
+    assert!(said.contains("only a suggested workflow"), "{said}");
+}
+
+#[tokio::test]
+async fn an_agent_definition_is_rewritten_and_gets_no_more_rights() {
+    let (mut world, ids) = world();
+    let sources = world.reflection.agents.sources().unwrap();
+    let root = world.reflection.root.clone().unwrap();
+    let text = "---\nname: races\ndescription: Looks for races\nread_only: true\n---\nLook.\n";
+    let new = root.join(".servo/agents/races.md");
+    let new = helpers::checked(sources.as_ref(), &root, &new, text, None).unwrap();
+    let old = crate::testing::TIDIER.to_owned();
+    let file = root.join(".servo/agents/tidier.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, &old).unwrap();
+    let changed = old.replace("Tidies", "Tidies up");
+    let change =
+        helpers::checked(sources.as_ref(), &root, &file, &changed, Some(old.clone())).unwrap();
+    let kept = &world.reflection.kept;
+    kept.change_suggestions("/work/shop", |there| {
+        there[0].does = Does::Agent(new);
+        there[1].does = Does::Agent(change);
+    })
+    .unwrap();
+    let mut settings = world.reflection.settings.clone();
+    settings.changes = Change::ALL.to_vec();
+    world.reflection = world.set(settings);
+
+    let (_, shown) = runs(&world, &["show", &ids[0]], "").await;
+    assert!(
+        shown.contains("a new agent definition for the project"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(".servo/agents/races.md\n+ ---\n+ name: races"),
+        "{shown}"
+    );
+    let (_, shown) = runs(&world, &["show", &ids[1]], "").await;
+    assert!(shown.contains("a change to an agent definition"), "{shown}");
+
+    // A new one can have another name, and then has another file.
+    let other = text.replace("name: races", "name: race-finder");
+    let (code, said) = runs(&world, &["revise", &ids[0]], &other).await;
+    assert_eq!(code, 0, "{said}");
+    let (_, shown) = runs(&world, &["show", &ids[0]], "").await;
+    assert!(shown.contains(".servo/agents/race-finder.md"), "{shown}");
+    let shorter = old.replace("Tidy up.", "Tidy.");
+    assert_eq!(runs(&world, &["revise", &ids[1]], &shorter).await.0, 0);
+    for (id, text, why) in [
+        (&ids[0], String::new(), "has to hold the new text"),
+        (&ids[0], "no".to_owned(), "it is no definition"),
+        (&ids[0], format!("{text}hunter2"), "a secret"),
+        (
+            &ids[0],
+            text.replace("read_only", "model: big\nread_only"),
+            "its other fields",
+        ),
+        (
+            &ids[1],
+            old.replace("name: tidier", "name: other"),
+            "has to stay tidier",
+        ),
+        (&ids[1], old.replace("true", "false"), "let it change files"),
+    ] {
+        let (code, said) = runs(&world, &["revise", id], &text).await;
+        assert!(code != 0 && said.contains(why), "{why}: {said}");
+    }
+    let (code, _) = runs(
+        &world,
+        &["revise", &ids[0], "--as", "context_files"],
+        "Look",
+    )
+    .await;
+    assert_eq!(code, 0);
+    let (_, said) = runs(&world, &["revise", &ids[0], "--as", "agents"], text).await;
+    assert!(said.contains("only a suggested agent definition"), "{said}");
+}
+
+#[tokio::test]
 async fn a_change_at_the_same_time_wins() {
     let (world, _) = world();
     let call = Call {
@@ -259,4 +385,46 @@ fn only_a_review_has_the_command() {
     assert!(command.honors_read_only() && command.has_model_only());
     let asks = |word: &str| command.model_only(&[Some(word.to_owned())]);
     assert_eq!([asks("show"), asks("--help")], [true, false]);
+}
+
+#[tokio::test]
+async fn what_is_right_outside_is_the_users_to_say() {
+    let (world, _) = world();
+    let kept = &world.reflection.kept;
+    let fix = suggest::Fix {
+        item: "API-42".to_owned(),
+        command: "mcp-jira".to_owned(),
+        wrong: "The limit is 100.".to_owned(),
+        right: "The limit is 500.".to_owned(),
+    };
+    kept.change_suggestions("/work/shop", |there| {
+        there[0].does = Does::Correct(fix.clone());
+    })
+    .unwrap();
+    let waiting = world.reflection.waiting();
+    let ours = waiting
+        .iter()
+        .find(|one| one.does == Does::Correct(fix.clone()));
+    let id = short(ours.unwrap()).to_owned();
+    let (_, shown) = runs(&world, &["show", &id], "").await;
+    assert!(shown.contains("makes through an MCP server"), "{shown}");
+    assert!(
+        shown.contains("- The limit is 100.\n+ The limit is 500."),
+        "{shown}"
+    );
+    for argv in [
+        vec!["revise", &id],
+        vec!["revise", &id, "--as", "context_files"],
+    ] {
+        let (code, said) = runs(&world, &argv, "The limit is 600.").await;
+        assert_eq!(code, 1);
+        assert!(
+            said.contains("only the user can change what is right"),
+            "{said}"
+        );
+    }
+    let (code, _) = runs(&world, &["revise", &id, "--as", "outside"], "x").await;
+    assert_eq!(code, 2);
+    let (code, said) = runs(&world, &["note", &id, "It is 500 for now only"], "").await;
+    assert_eq!(code, 0, "{said}");
 }

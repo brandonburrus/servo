@@ -17,6 +17,7 @@ command available in your build, including commands added by plugins.
 | `/sessions [title \| cmd]` | See the running sessions of every project and the saved ones of this one, and go to one, or use one of its [other forms](#what-sessions-can-do) (`/resume` is an alias) |
 | `/fork [turn] [--here] [--files turn\|now]` | Try another direction in a copy of this session, in a worktree of its own |
 | `/fork take [session] [--undo]` | Bring what a copy did back into your files, or put it back |
+| `/handoff [@agent \| /workflow] [what comes next]` | Start a fresh session, an agent, or a workflow with a message that this session's model writes and you edit |
 | `/rename <name>` | Give this session a name, which listings show in place of its first message |
 | `/detach` | Leave the session running and close the terminal interface |
 | `/copy [n]` | Copy the last reply, or the one `n` replies back, to the clipboard as Markdown |
@@ -40,6 +41,7 @@ command available in your build, including commands added by plugins.
 | `/agents [list\|start [options] <task>\|send <id> <message>\|stop <id>]` | Watch the agents working for this session, start one, message one, or stop one (from the [agents plugin](/reference/built-in-plugins/agents/)) |
 | `/critic [what to look at]` | Have a read-only agent on another company's model look for problems in the last answer and in the changes of the session (from the [agents plugin](/reference/built-in-plugins/agents/)) |
 | `/automation` | See the tasks that Servo starts by itself, open their runs, and turn one on or off (from the [automations plugin](/reference/built-in-plugins/automations/)) |
+| `/widgets [new <what>]` | Have Servo make a widget, or turn yours on and off, move, and remove them (from the [widgets plugin](/reference/built-in-plugins/widgets/)) |
 | `/workflows [command]` | Watch the running workflow, repair or stop it, see it as a diagram, or start one (from the [workflows plugin](/reference/built-in-plugins/workflows/)) |
 | `/plugin [command]` | Open a page of the plugins and [Agent Plugins](/docs/customize/agent-plugins/). `ls` (or `list`) prints them, `add`, `update`, and `rm` change your Agent Plugins, and `enable` and `disable` turn one on or off |
 | `/github [sign-in\|sign-out]` | See who is signed in to GitHub, sign in with a code, or sign out (from the [GitHub plugin](/reference/built-in-plugins/github/)) |
@@ -52,6 +54,7 @@ command available in your build, including commands added by plugins.
 | `/theme [name]` | Switch the color theme and save it, or pick one from a list that previews each theme |
 | `/keybinds [filter]` | Show, search, and change the keys of the terminal interface, starting the search at `filter` when given |
 | `/config [command]` | List the user config (`ls` or `list`, the default), or `get`, `set`, or `unset` one key |
+| `/import [tool]` | Copy your instructions, MCP servers, and command rules from other coding tools |
 | `/update [auto [on\|off]]` | Install the newest version of Servo, or show, turn on, or turn off automatic updates |
 | `/changelog` | See what changed in the running version and every earlier one |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
@@ -138,6 +141,7 @@ takes effect in the next session, because neither replaces the surface.
 
 - [`/new`](/reference/slash-commands/new/)
 - [`/fork`](/reference/slash-commands/fork/)
+- [`/handoff`](/reference/slash-commands/handoff/)
 - [`/rename`](/reference/slash-commands/rename/)
 - [`/sessions`](/reference/slash-commands/sessions/)
 - [`/detach`](/reference/slash-commands/detach/)
@@ -159,6 +163,7 @@ takes effect in the next session, because neither replaces the surface.
 - [`/agents`](/reference/slash-commands/agents/)
 - [`/critic`](/reference/slash-commands/critic/)
 - [`/automation`](/reference/slash-commands/automation/)
+- [`/widgets`](/reference/slash-commands/widgets/)
 - [`/plugin`](/reference/slash-commands/plugin/)
 - [`/github`](/reference/slash-commands/github/)
 - [`/memory`](/reference/slash-commands/memory/)
@@ -170,6 +175,7 @@ takes effect in the next session, because neither replaces the surface.
 - [`/theme`](/reference/slash-commands/theme/)
 - [`/keybinds`](/reference/slash-commands/keybinds/)
 - [`/config`](/reference/slash-commands/config/)
+- [`/import`](/reference/slash-commands/import/)
 - [`/update`](/reference/slash-commands/update/)
 - [`/changelog`](/reference/slash-commands/changelog/)
 - [`/reload`](/reference/slash-commands/reload/)

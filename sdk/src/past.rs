@@ -107,6 +107,8 @@ pub enum PastWhat {
     Model(String),
     /// A command that ran.
     Command(PastCommand),
+    /// An agent that the model started, or gave more to do.
+    Agent(PastTask),
     /// A permission question that the owner said no to: the line, and why if they said.
     Refused {
         line: String,
@@ -146,6 +148,9 @@ pub struct PastCommand {
     pub passed: Option<bool>,
     /// Whether the owner ran it and not the model.
     pub by_owner: bool,
+    /// What an `mcp-` command was given on standard input, where its arguments can stand. Of
+    /// other commands it is left out.
+    pub given: Option<String>,
 }
 
 impl PastCommand {
@@ -155,8 +160,43 @@ impl PastCommand {
             line: line.into(),
             passed,
             by_owner: false,
+            given: None,
         }
     }
 
-    with_fields!(with_by_owner => by_owner: bool);
+    with_fields!(
+        with_by_owner => by_owner: bool,
+        with_given => given: Option<String>,
+    );
+}
+
+/// What an agent was told. That is the model's text and not the owner's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PastTask {
+    pub task: String,
+    /// The agent definition that it was started from.
+    pub definition: Option<String>,
+    /// Whether it could only read.
+    pub read_only: bool,
+    /// How many requests to a model its session took in all.
+    pub requests: u64,
+}
+
+impl PastTask {
+    #[must_use]
+    pub fn new(task: impl Into<String>) -> Self {
+        Self {
+            task: task.into(),
+            definition: None,
+            read_only: false,
+            requests: 0,
+        }
+    }
+
+    with_fields!(
+        with_definition => definition: Option<String>,
+        with_read_only => read_only: bool,
+        with_requests => requests: u64,
+    );
 }

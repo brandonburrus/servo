@@ -10,8 +10,9 @@ use crossterm::event::{
 };
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
+use servo_agent_sdk::ProgramVersion;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, WorkflowNews};
+use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, ShownWidget, WorkflowNews};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, BrowserCell, CallId, ContentPart,
     Escalation, Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, Machine,
@@ -381,6 +382,8 @@ pub(crate) enum Block {
         /// How it ended, when its end was seen.
         state: Option<AgentState>,
         took_ms: Option<u64>,
+        /// The other program that answered, whose name comes first in `title`.
+        program: Option<ProgramVersion>,
         expanded: bool,
     },
     /// Markdown a slash command printed.
@@ -641,8 +644,8 @@ fn skill_names(line: &str, expand: &[Range<usize>]) -> Vec<Range<usize>> {
 /// A run of transcript blocks the condensed view treats as one thing.
 ///
 /// In full verbosity every block stands alone. In condensed verbosity, adjacent
-/// pure thoughts and commands that did not fail are grouped so a long working
-/// stretch can fold into one summary row.
+/// pure thoughts and commands are grouped so a long working stretch can fold into
+/// one summary row.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Unit {
     Block(usize),
@@ -706,24 +709,21 @@ pub(crate) fn group_start_at(
 
 /// Whether a block belongs in a condensed working group.
 ///
-/// Only pure thinking, and commands and agents that are working or succeeded, may be hidden:
-/// prose is the answer the reader came for, a note or failure is news, and a
-/// stopped or failed command is what went wrong.
+/// Only pure thinking, commands, and agents that are working or succeeded may be hidden:
+/// prose is the answer the reader came for, and a note or an error is news. A command that
+/// failed is a step of the work, which the model reads and goes on from. One that was
+/// stopped was cut short, so it stays.
 pub(crate) fn groupable(block: &Block) -> bool {
     match block {
         Block::Reply {
             text, reasoning, ..
         } => text.trim().is_empty() && !reasoning.trim().is_empty(),
-        Block::Tool(tool) => {
-            !tool.person
-                && matches!(
-                    tool.state,
-                    ToolState::Composing | ToolState::Running | ToolState::Ok | ToolState::Job
-                )
-        }
+        Block::Tool(tool) => !tool.person && tool.state != ToolState::Stopped,
         Block::Skill { .. } => true,
-        // Any other end is news.
-        Block::Report { state, .. } => *state == Some(AgentState::Finished),
+        // Any other end is news, and so is what somebody's plan paid for.
+        Block::Report { state, program, .. } => {
+            *state == Some(AgentState::Finished) && program.is_none()
+        }
         _ => false,
     }
 }
@@ -798,7 +798,7 @@ pub(crate) fn carried_thought(block: &Block) -> Option<Duration> {
 pub(crate) struct Summary {
     /// How long the model thought.
     pub(crate) thought: Option<Duration>,
-    /// How many commands finished cleanly, not counting the ones that loaded a
+    /// How many commands finished, not counting the ones that did well and loaded a
     /// skill, asked the owner a question, or started background jobs or agents.
     pub(crate) commands: usize,
     /// How many questions the model asked the owner through finished calls.
@@ -857,7 +857,7 @@ pub(crate) fn group_summary_stats(
 }
 
 /// What a folded stretch of blocks adds up to: how long was thought, how many
-/// commands finished cleanly, how many background jobs were started, how many
+/// commands finished, how many background jobs were started, how many
 /// questions were asked, how many skills were loaded, and how many agents were started
 /// and completed.
 pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
@@ -906,6 +906,8 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                     summary.commands += 1;
                 }
             }
+            // Nothing it tried is said to be done.
+            Block::Tool(tool) if tool.state == ToolState::Failed => summary.commands += 1,
             Block::Skill { .. } => summary.skills += 1,
             Block::Report {
                 state: Some(AgentState::Finished),
@@ -1101,6 +1103,8 @@ pub(crate) enum Action {
     Queue(editing::Ask),
     /// Copy something from the conversation, or an answer that is not in it.
     Copy(Copying),
+    /// Tell a widget that its button was pressed.
+    PressWidget { widget: String, id: String },
 }
 
 /// The refusals an approval box names, at most.
@@ -1696,6 +1700,8 @@ pub(crate) struct App {
     /// Whether the line read last was let go from the ones that waited, so that the person
     /// may be writing another when what it asks for comes up.
     pub(crate) released: bool,
+    /// What to print once the terminal is the person's again.
+    pub(crate) last_words: Option<String>,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
     /// The bottom row the last draw reported, used to leave follow mode from a
@@ -1740,6 +1746,8 @@ pub(crate) struct App {
     pub(crate) keymap: Arc<Keymap>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
+    /// What the owner's widgets show.
+    pub(crate) widgets: Vec<ShownWidget>,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
     /// What the command on the line offers for its arguments.
@@ -1940,6 +1948,7 @@ impl App {
             cancellable: false,
             placing: None,
             released: false,
+            last_words: None,
             scroll: 0,
             bottom: 0,
             window: 0,
@@ -1952,6 +1961,7 @@ impl App {
             held: Vec::new(),
             keymap: Arc::new(Keymap::default()),
             commands: CommandLevel::default(),
+            widgets: Vec::new(),
             candidates: Vec::new(),
             offered: Offered::default(),
             files: Files::default(),
@@ -2456,6 +2466,7 @@ impl App {
         if self.adornment_ticks.is_multiple_of(WEDGE) {
             changed |= self.spin_page();
         }
+        changed |= self.spins_widgets();
         changed |= self.moves_logo() && self.adornment_ticks.is_multiple_of(crate::logo::EVERY);
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
@@ -3265,6 +3276,19 @@ impl App {
         let input = servo_agent_sdk::Input::new(draft.words())
             .with_expand(expand)
             .with_keyed(draft.keyed_words())
+            .with_attachments(draft.attachments());
+        (input, mentions)
+    }
+
+    /// What the session that a handoff opens is sent first, for the message as the person left
+    /// it. A skill that it names stays a word: nothing has loaded it there.
+    pub(crate) fn wire_handoff(&self, draft: &Draft) -> (servo_agent_sdk::Input, Vec<Mention>) {
+        let words = draft.words();
+        let mut expand = self.names(draft);
+        expand.retain(|name| !words[name.clone()].starts_with('/'));
+        let mentions = mention::mentions(draft, &expand);
+        let input = servo_agent_sdk::Input::new(words)
+            .with_expand(expand)
             .with_attachments(draft.attachments());
         (input, mentions)
     }
@@ -5246,6 +5270,7 @@ mod queue;
 pub(crate) mod recall;
 mod reviewing;
 pub(crate) mod vim;
+mod widgets;
 
 use vim::Field;
 

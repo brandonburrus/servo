@@ -40,6 +40,8 @@ mod diff;
 mod forks;
 #[path = "tui/goals.rs"]
 mod goals;
+#[path = "tui/handoff.rs"]
+mod handoff;
 #[path = "tui/mcp.rs"]
 mod mcp;
 #[path = "tui/mentions.rs"]
@@ -180,7 +182,7 @@ impl Surface {
         let mut command = CommandBuilder::new(program);
         command.cwd(cwd);
         command.env_clear();
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = harness::path();
         let path = std::iter::once(harness::notifiers()).chain(std::env::split_paths(&path));
         command.env("PATH", std::env::join_paths(path).expect("a path"));
         command.env("HOME", home);

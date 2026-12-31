@@ -322,6 +322,25 @@ fn a_session_goes_on_as_the_one_its_host_names() {
     );
 }
 
+/// The app starts one beside the session by itself, and says why when it cannot.
+#[tokio::test]
+async fn a_session_that_a_command_starts_beside_its_own_is_not_the_pages_to_open() {
+    let root = tempfile::tempdir().expect("a folder");
+    let app = app(root.path());
+    let mut other = Other::greeting(&app).await;
+    let mut far = hosted(&app).await;
+    let aside = json!({"type": "aside", "task": "fix it",
+        "session": {"cwd": root.path().join("nowhere"), "only_command": "mcp-jira"}});
+    far.ask(4, "ui.switch", aside).await;
+    let answer = far.next().await.expect("an answer");
+    assert_eq!(answer["id"], 4, "{answer}");
+    assert!(answer["error"]["message"].is_string(), "{answer}");
+    // The next thing that the page hears is about something else.
+    far.ask(5, "ui.ask", json!({"question": "Which?"})).await;
+    let heard = other.hears().await.expect("it is asked");
+    assert_eq!(heard["method"], "session.ui.ask", "{heard}");
+}
+
 #[tokio::test]
 async fn a_host_hears_whether_the_owner_is_there() {
     let root = tempfile::tempdir().expect("a folder");

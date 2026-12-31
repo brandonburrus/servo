@@ -35,6 +35,9 @@ exists is shown under its own name, in list order.
 - A file reached twice is shown once. A `CLAUDE.md` that is a symlink to
   `AGENTS.md` is one file, and two different files with identical content count
   as one instruction. The first name in the list wins.
+- `AGENTS.override.md` takes the place of an `AGENTS.md` in the same folder, at the root and
+  in subdirectories, when `files` has `AGENTS.md`.
+- `CLAUDE.local.md` is read also when Git ignores it.
 - Missing, empty, binary, and non-UTF-8 files are skipped without an error.
 - A symlink in the workspace is followed only when its target is inside the
   workspace. A link to a file or directory outside it is skipped, for root files,
@@ -44,6 +47,32 @@ exists is shown under its own name, in list order.
   `Context files in subdirectories are auto-attached to a bash command's output the first time it touches that directory.`
   With `read_nested` off the prompt says nothing about them. Hidden directories,
   `target`, and `node_modules` are not searched for this.
+
+### Imports
+
+A `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, or `AGENTS.override.md` can name another file
+with `@`:
+
+```md title="CLAUDE.md"
+See @docs/style.md for naming.
+```
+
+The line stays as it is, and `docs/style.md` is shown after the file under its own path. This
+works for root files and nested files. [Your own files](#your-own-files) import nothing.
+
+- The path is relative to the file that names it. An `@` in code or inside a word, such as an
+  email address, is text. A space in a path is written as `\ `.
+- An imported file can import others, up to four files deep. A file that is already shown is
+  not shown again.
+- The two read limits apply to each imported file. All imports of one file together get four
+  times that.
+- Only a text file inside the workspace is read. Files that Git ignores, files in `.git`, and
+  files that a [`read` rule](/reference/configuration/sandbox-and-permissions/) or the sandbox closes to
+  the model are not. Outside a Git repository, neither is a hidden file or one in a hidden
+  folder.
+
+The model is told of an import that was not read:
+`[CLAUDE.md names @~/style.md, which is outside this project and was not read]`.
 
 ### Your own files
 
@@ -91,7 +120,7 @@ Servo records which files a result carried beside its output, as an
 output's text. Output that only looks like an attachment block changes nothing.
 
 Only bare file names from `files` are looked for in subdirectories. With the
-default list that is `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `CONTEXT.md`;
+default list that is `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, and `CONTEXT.md`;
 an entry such as `.github/copilot-instructions.md` matches only at the root. The
 same two read limits apply to each attached file. A single command's attachments
 are also limited in total, to four times the per-file limit.
@@ -101,9 +130,9 @@ can `cat` them, and attach on a later command.
 
 ### Rule files
 
-Rules come from two directory formats, both read recursively. A missing
+Rules come from three directory formats, all read recursively. A missing
 directory is not an error. Files with other extensions are ignored, so a plain
-`*.md` file in a rule directory is not a rule. Rule paths are shown relative to
+`*.md` file is a rule only in a folder of Claude Code rules. Rule paths are shown relative to
 the workspace root.
 
 **Cursor rules** (`rule_files`, `*.mdc`) take their mode from the front matter:
@@ -127,6 +156,13 @@ the workspace root.
 | any other `applyTo` pattern | glob | Attached when a command names a matching path |
 | no `applyTo` | manual | Listed as `- <path> (manual)` |
 
+**Claude Code rules** (`claude_rules`, `*.md`) use `paths:`:
+
+| Front matter | Mode | Shown as |
+|---|---|---|
+| `paths` set | glob | Attached when a command names a matching path |
+| no `paths` (or no front matter) | always | In full in the system prompt |
+
 Glob patterns may be a comma-separated string, a YAML list, or a bracketed list,
 and braces stay together (`**/*.{ts,tsx}` is one pattern). A pattern with no `/`
 matches at any depth (`*.tsx` is `**/*.tsx`), and `*` never crosses a `/`. Match
@@ -146,6 +182,8 @@ Every key is optional. This example shows each key at its default:
     "files": [
       "AGENTS.md",
       "CLAUDE.md",
+      ".claude/CLAUDE.md",
+      "CLAUDE.local.md",
       "GEMINI.md",
       "CONTEXT.md",
       ".github/copilot-instructions.md"
@@ -154,14 +192,15 @@ Every key is optional. This example shows each key at its default:
     "max_context_read_tokens": 3500,
     "max_context_read_lines": 200,
     "rule_files": { "enabled": true, "directories": [".cursor/rules"] },
-    "instruction_files": { "enabled": true, "directories": [".github/instructions"] }
+    "instruction_files": { "enabled": true, "directories": [".github/instructions"] },
+    "claude_rules": { "enabled": true, "directories": [".claude/rules"] }
   }
 }
 ```
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `files` | array of strings | the five files above | Root context files, in the order shown. Setting it replaces the default list. |
+| `files` | array of strings | the seven files above | Root context files, in the order shown. Setting it replaces the default list. |
 | `read_nested` | boolean | `true` | Attach context files from subdirectories to the output of the command that touches them. Off removes the attachment, not the root files. |
 | `max_context_read_tokens` | integer | `3500` | The most of any one file shown, in tokens. At least 1. |
 | `max_context_read_lines` | integer | `200` | The most lines of any one file shown. At least 1. |
@@ -169,6 +208,8 @@ Every key is optional. This example shows each key at its default:
 | `rule_files.directories` | array of strings | `[".cursor/rules"]` | Directories scanned for `*.mdc`. Replaces the default list. |
 | `instruction_files.enabled` | boolean | `true` | Read Copilot `*.instructions.md` files. |
 | `instruction_files.directories` | array of strings | `[".github/instructions"]` | Directories scanned for `*.instructions.md`. Replaces the default list. |
+| `claude_rules.enabled` | boolean | `true` | Read Claude Code `*.md` rules. |
+| `claude_rules.directories` | array of strings | `[".claude/rules"]` | Directories scanned for `*.md`. Replaces the default list. |
 
 Rules for every entry in `files` and `directories`:
 
@@ -176,11 +217,11 @@ Rules for every entry in `files` and `directories`:
   path, and any path with a `..` segment are refused at startup.
 - Setting a list replaces the default list whole; it does not add to it. A block
   with only some keys keeps the defaults for the rest.
-- Unknown keys are refused at every level, including inside `rule_files` and
-  `instruction_files`.
+- Unknown keys are refused at every level, including inside `rule_files`,
+  `instruction_files`, and `claude_rules`.
 
-To turn pieces off, set `read_nested: false`, `rule_files.enabled: false`, or
-`instruction_files.enabled: false`. `files: []` removes the root files too, but not your own files in the Servo home. The
+To turn pieces off, set `read_nested: false`, `rule_files.enabled: false`,
+`instruction_files.enabled: false`, or `claude_rules.enabled: false`. `files: []` removes the root files too, but not your own files in the Servo home. The
 `disabled` key (see
 [Configuration](/reference/configuration/plugin-settings/#context_files)) removes
 the whole plugin:

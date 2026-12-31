@@ -25,6 +25,7 @@ fn log(shape: &str) -> Vec<Event> {
                 'u' | 'w' => CommittedPayload::UserMessage {
                     keyed: Vec::new(),
                     typed: None,
+                    drafted: false,
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: vec![ContentPart::Text {
                         text: "hello".to_owned(),
@@ -310,6 +311,7 @@ fn user(content: Vec<ContentPart>) -> EventPayload {
     EventPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_1"),
         content,
         steered: false,
@@ -433,6 +435,7 @@ fn asked() -> CommittedPayload {
     CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_1"),
         content: vec![ContentPart::Text {
             text: "hello".to_owned(),
@@ -446,6 +449,7 @@ fn steered() -> CommittedPayload {
     CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: MsgId::from("msg_steered"),
         content: vec![ContentPart::Text {
             text: "use the v2 api".to_owned(),

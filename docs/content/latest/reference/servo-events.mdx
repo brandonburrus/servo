@@ -22,7 +22,7 @@ In the field tables, `?` after a name means that the field can be absent.
 
 | Group | Events |
 |---|---|
-| [Session](#session) | [`session.created`](#sessioncreated), [`session.resumed`](#sessionresumed), [`session.reloaded`](#sessionreloaded), [`prompt.renewed`](#promptrenewed), [`session.renamed`](#sessionrenamed), [`session.moved`](#sessionmoved), [`session.read_only`](#sessionread_only) |
+| [Session](#session) | [`session.created`](#sessioncreated), [`session.resumed`](#sessionresumed), [`session.reloaded`](#sessionreloaded), [`prompt.renewed`](#promptrenewed), [`session.renamed`](#sessionrenamed), [`session.moved`](#sessionmoved), [`session.read_only`](#sessionread_only), [`session.only_command`](#sessiononly_command) |
 | [Forks](#forks) | [`fork.taken`](#forktaken), [`fork.untaken`](#forkuntaken) |
 | [Messages](#messages) | [`user.message`](#usermessage), [`outside.message`](#outsidemessage), [`developer.message`](#developermessage) |
 | [Waiting messages](#waiting-messages) | [`message.queued`](#messagequeued), [`message.withdrawn`](#messagewithdrawn), [`queue.changed`](#queuechanged), [`steer.refused`](#steerrefused), [`steering.requeued`](#steeringrequeued) |
@@ -42,11 +42,11 @@ In the field tables, `?` after a name means that the field can be absent.
 
 ### Schema versions
 
-This build writes schema version `13`. `session.created` records it with the
+This build writes schema version `16`. `session.created` records it with the
 `servo_version` that wrote the log. `session.resumed` repeats it, so the `--json` stream
 of a resumed run starts with the version too.
 
-Servo reads versions 1 through 13 and upgrades older records as it reads them. It refuses
+Servo reads versions 1 through 16 and upgrades older records as it reads them. It refuses
 a newer schema with an error that names the schema and the version that wrote it, and
 tells you to upgrade Servo. An older schema it does not support counts as corrupt.
 
@@ -93,6 +93,7 @@ The first record of a log.
 | `chat?` | `true` for a chat, which an app started in no project. Its folder is `app/chats/<session id>` of the Servo home. Once a `session.moved` follows, it is an ordinary session. |
 | `purpose?` | What a plugin opened it for, such as `reflection-review`. Its commands for that belong to this session only. A fork has none. |
 | `forked_from?` | `{session_id, turn, seq, first?, workspace?}`. `first` is the session that a fork of a fork began in. `workspace` is `{source, worktree?, branch?, start?, files}` and says [where the fork works](/reference/session-files/#forks). |
+| `handed_off_from?` | The ID of the session whose [`/handoff`](/reference/slash-commands/handoff/) wrote the first message. A fork has none. |
 
 #### `session.resumed`
 
@@ -170,6 +171,15 @@ The session's folder is the `to` of the last such record, else the `cwd` of
 No fields. The session may not write to its project, from here on and in every resume. The
 sandbox enforces it where it can. It is written once, and a fork does not take it over.
 
+#### `session.only_command`
+
+| Field | Meaning |
+|---|---|
+| `command` | The one command that the model can run, such as `mcp-jira`. |
+
+From here on and in every resume, the model can run nothing else, and the owner is asked before
+each call that does more than read. It is written once, and a fork does not take it over.
+
 ### Forks
 
 These are in the log of the fork. Neither dates the session.
@@ -200,6 +210,7 @@ A message from the person.
 | `msg_id` | The message. |
 | `content` | A list of [content parts](#content-parts). |
 | `typed?` | What the person typed, when hooks, skills, or files they named made `content` differ from it. |
+| `drafted?` | `true` for a message that a model wrote for [`/handoff`](/reference/slash-commands/handoff/) and the person sent. `typed` is then what they typed after the command, which can be empty. |
 | `keyed?` | A list of `{start, end}`: the byte ranges of `typed`, or of the text without it, that came from the keyboard or from `/voice`. Pasted and recalled text is left out. |
 | `steered?` | `true` when it reached a turn that was already running. Absent for the message that opens a turn. |
 | `queue_id?` | The [`message.queued`](#messagequeued) that recorded it earlier and no longer waits. |
@@ -495,7 +506,7 @@ turn, and nothing of it is in the transcript.
 | Field | Meaning |
 |---|---|
 | `req_id` | The request. |
-| `purpose` | `compaction` for a compaction summary, `review` for a [permission review](#permissionreviewed), `title` for the session's title, or `btw` for a [side question](/reference/slash-commands/btw/). |
+| `purpose` | `compaction` for a compaction summary, `review` for a [permission review](#permissionreviewed), `title` for the session's title, `btw` for a [side question](/reference/slash-commands/btw/), or `handoff` for the message of a [handoff](/reference/slash-commands/handoff/). |
 | `provider`, `model` | What it asked. |
 | `finish_reason`, `usage`, `latency_ms` | As in `model.response`. |
 | `cache_ttl?` | As in `model.request`. |
@@ -1091,6 +1102,7 @@ agent's task and everything it may do:
 | `fork?` | `true` when it starts from a copy of the conversation. |
 | `worktree?` | `{source, branch, start, base?}`. |
 | `step?` | The step of a workflow that it does, such as `Test#3`. |
+| `program?` | `{name, version, on_plan}` of an agent that is [Claude Code or Codex](/reference/built-in-plugins/agents/#claude-code-and-codex). It has no session, so no `child.spawned` follows. |
 
 #### `child.spawned`
 
@@ -1365,7 +1377,7 @@ The message says that the folder changed, and from where to where. Moves with no
 between them read as one, and a move back reads as nothing.
 
 For a fork, it adds that the session is a fork, with the folder of its source, its branch,
-and that ignored files were not copied.
+and that ignored files were not copied, with the names of the ones that were.
 
 ## Related
 

@@ -201,7 +201,8 @@ pub struct ServerDef {
     pub disabled: bool,
     /// What it really starts from, when an Agent Plugin brings it.
     pub packaged: Option<Packaged>,
-    /// What fills in its variables, when it is from a project's `.mcp.json`.
+    /// What fills in its variables, when it is from a project's `.mcp.json` or that of Cursor,
+    /// or from the owner's own config and has any.
     pub(crate) template: Option<Template>,
 }
 
@@ -626,10 +627,30 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         servers: "mcp.servers",
         server: name,
     };
+    let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+    let def = parse_entry(&at, entry, Some(Template::owned(folder.to_path_buf())))?;
+    Ok(match project_file::variables(&def).is_empty() {
+        true => ServerDef {
+            template: None,
+            ..def
+        },
+        false => def,
+    })
+}
+
+/// The same for an entry of a project's own config, whose texts mean what they say.
+///
+/// A project must not learn what the owner's environment holds, so nothing is filled in.
+fn parse_literal(name: &str, entry: &Value, file: &str) -> Result<ServerDef, McpError> {
+    let at = Where {
+        file,
+        servers: "mcp.servers",
+        server: name,
+    };
     parse_entry(&at, entry, None)
 }
 
-/// Parse and validate one server of a project's `.mcp.json`, in the shape of an
+/// Parse and validate one server of a file of another tool, in the shape of an
 /// `mcp.servers` entry. What `template` fills in is checked once it is.
 pub(crate) fn parse_template(
     name: &str,
@@ -1126,7 +1147,7 @@ pub struct Resolved {
     pub left_out: Vec<PackageWarning>,
     /// All that were given to the session, as they are now.
     pub given: GivenServers,
-    /// What the project's `.mcp.json` has that is not among them, or not all used.
+    /// What the project's files of other tools have that is not among them, or not all used.
     pub project_file: project_file::Report,
     /// The project root exposed to servers as an MCP root.
     pub project_root: Option<PathBuf>,
@@ -1225,7 +1246,10 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             ));
         };
         for (name, entry) in servers {
-            let written = parse_server(name, entry, &file)?;
+            let written = match layer.scope {
+                ConfigScope::User => parse_server(name, entry, &file)?,
+                _ => parse_literal(name, entry, &file)?,
+            };
             let mut def = written.clone();
             anchor_paths(&mut def, &layer.file);
             let approved =
@@ -1254,11 +1278,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             }
         }
     }
-    // Nobody misses one that Servo's own config defines.
-    skipped.retain(|skipped| {
-        let used = resolved.servers.get(&skipped.name);
-        used.is_none_or(project_file::has)
-    });
+    skipped.retain(|skipped| !project_file::is_replaced(skipped, &resolved));
     resolved
         .project_file
         .warnings
@@ -1313,9 +1333,7 @@ fn approved_in_checkout(host: &HostContext, name: &str, written: &ServerDef, fil
 
 /// Read the relative paths of `def` from where `file` is, which defines it.
 pub(crate) fn anchor_paths(def: &mut ServerDef, file: &Path) {
-    let base = file
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty());
+    let base = project_file::base(file).filter(|parent| !parent.as_os_str().is_empty());
     let Some(base) = base else { return };
     let Transport::Stdio { command, cwd, .. } = &mut def.transport else {
         return;

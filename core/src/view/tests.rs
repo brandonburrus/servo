@@ -934,6 +934,16 @@ fn an_agent_that_started_long_ago_still_has_its_name() {
 }
 
 #[test]
+fn a_message_that_was_handed_off_is_shown_whole() {
+    let mut script = Script::new();
+    script.log(json!({
+        "type": "user.message", "msg_id": "m1", "typed": "and the tests", "drafted": true,
+        "content": [{"type": "text", "text": "Finish the page and the tests"}],
+    }));
+    assert_eq!(script.lines(), ["user: Finish the page and the tests"]);
+}
+
+#[test]
 fn the_owners_words_are_told_from_those_of_others() {
     let mut script = Script::new();
     let user = script.log(json!({

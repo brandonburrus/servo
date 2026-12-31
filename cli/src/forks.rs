@@ -203,7 +203,7 @@ impl<'a> Asked<'a> {
                 INSTEAD,
             )
         };
-        let (held, path, untrusted) = ground.fork(folder, id, then.as_ref()).map_err(failed)?;
+        let (held, filled) = ground.fork(folder, id, then.as_ref()).map_err(failed)?;
         let AgentWorktree {
             start,
             branch,
@@ -211,7 +211,8 @@ impl<'a> Asked<'a> {
             ..
         } = held.clone();
         *made = Some((id.clone(), Made { ground, held }));
-        let place = below(folder, &path)
+        let path = &filled.path;
+        let place = below(folder, path)
             .and_then(|below| Some((below.to_str()?.to_owned(), path.to_str()?.to_owned())));
         let (cwd, root) = place.ok_or_else(|| {
             Fail::new(
@@ -219,11 +220,7 @@ impl<'a> Asked<'a> {
                 "set worktree.root to a path whose name is valid UTF-8",
             )
         })?;
-        if let Some(why) = untrusted {
-            notes.push(format!(
-                "Its worktree is not trusted: {why}. To trust it as it is, run servo trust grant in {root}."
-            ));
-        }
+        notes.extend(filled.notes());
         let files = match then {
             Some(_) => ForkedFiles::Turn,
             None => ForkedFiles::Now,
@@ -231,7 +228,8 @@ impl<'a> Asked<'a> {
         Ok(Ok(ForkPlace {
             cwd,
             workspace: ForkWorkspace::own(point.cwd.as_str(), root, branch, start, files)
-                .with_base(base),
+                .with_base(base)
+                .with_included(filled.included.named()),
         }))
     }
 

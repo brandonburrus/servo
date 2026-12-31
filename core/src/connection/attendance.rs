@@ -116,6 +116,10 @@ pub(super) struct Screen {
 }
 
 impl Screen {
+    pub(super) fn has_view(&self) -> bool {
+        self.in_view
+    }
+
     /// Its owner looks at the session, or does not.
     pub(super) fn is_in_view(&mut self, in_view: bool) {
         if std::mem::replace(&mut self.in_view, in_view) != in_view {

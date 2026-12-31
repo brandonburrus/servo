@@ -445,7 +445,7 @@ async fn attachments_over_the_budget_are_named_not_marked_as_shown() {
     for n in 0..8 {
         fs::write(
             rules.join(format!("r{n}.mdc")),
-            format!("---\nglobs: \"**/*.rs\"\n---\n{}", "z".repeat(90)),
+            format!("---\nglobs: \"**/*.rs\"\n---\n{}{n}", "z".repeat(90)),
         )
         .unwrap();
     }
@@ -507,6 +507,65 @@ fn bookkeeping_hooks_fail_open() {
     assert_eq!(Track { home: None }.fault_policy(), FaultPolicy::FailOpen);
 }
 
+#[tokio::test]
+async fn a_nested_file_brings_what_it_imports_and_not_what_the_prompt_has() {
+    let mut fixture = Fixture::new(serde_json::json!({}));
+    let root = fixture.ctx.cwd().to_path_buf();
+    fs::write(root.join("sub/style.md"), "Use tabs.").unwrap();
+    let text = "See @style.md, @../AGENTS.md and @../../out.md";
+    fs::write(root.join("sub/CLAUDE.md"), text).unwrap();
+    let first = fixture.run("ls sub", "out").await;
+    let expected = format!(
+        "out\n\n<context_files>\n[sub/AGENTS.md]\nsub rules\n\n[sub/CLAUDE.md]\n{text}\n\
+         [sub/CLAUDE.md names @../../out.md, which is outside this project and was not read]\n\n\
+         [sub/style.md]\nUse tabs.\n\n</context_files>\n"
+    );
+    assert_eq!(first, expected);
+    assert_eq!(fixture.run("ls sub", "out").await, "out");
+}
+
+#[tokio::test]
+async fn a_nested_override_and_the_file_of_one_person_are_attached() {
+    let mut fixture = Fixture::new(serde_json::json!({}));
+    let root = fixture.ctx.cwd().to_path_buf();
+    fs::write(root.join("sub/AGENTS.override.md"), "Instead.").unwrap();
+    fs::write(root.join("sub/CLAUDE.local.md"), "Mine.").unwrap();
+    let text = fixture.run("ls sub", "").await;
+    assert!(
+        text.contains("[sub/AGENTS.override.md]\nInstead."),
+        "{text}"
+    );
+    assert!(text.contains("[sub/CLAUDE.local.md]\nMine."), "{text}");
+    assert!(!text.contains("sub rules"), "{text}");
+}
+
+#[tokio::test]
+async fn a_nested_copy_of_a_file_is_attached_once_and_for_good() {
+    let mut fixture = Fixture::new(serde_json::json!({}));
+    let root = fixture.ctx.cwd().to_path_buf();
+    std::os::unix::fs::symlink("AGENTS.md", root.join("sub/CLAUDE.md")).unwrap();
+    fs::write(root.join("sub/GEMINI.md"), "sub rules").unwrap();
+    let text = fixture.run("ls sub", "out").await;
+    assert_eq!(text.matches("sub rules").count(), 1, "{text}");
+    let result = fixture.result(text);
+    fixture.model_request(vec![result]).await;
+    assert_eq!(fixture.run("ls sub", "out").await, "out");
+}
+
+#[tokio::test]
+async fn a_rule_of_claude_code_is_attached_for_its_paths() {
+    let mut fixture = Fixture::new(serde_json::json!({ "read_nested": false }));
+    let root = fixture.ctx.cwd().to_path_buf();
+    fs::create_dir_all(root.join(".claude/rules/web")).unwrap();
+    let rule = "---\npaths:\n  - \"src/**/*.{ts,tsx}\"\n---\nNo any.";
+    fs::write(root.join(".claude/rules/web/ts.md"), rule).unwrap();
+    let text = fixture.run("cat src/new.tsx", "").await;
+    assert!(
+        text.contains("[.claude/rules/web/ts.md]\nNo any."),
+        "{text}"
+    );
+}
+
 use proptest::prelude::*;
 
 proptest! {
@@ -522,14 +581,12 @@ proptest! {
     ) {
         let root = Path::new("/workspace");
         let path = root.join("AGENTS.md");
-        let fresh = vec![(
-            path,
-            Excerpt {
-                text: body.clone(),
-                total: body.len() as u64,
-                cut: None,
-            },
-        )];
+        let excerpt = Excerpt {
+            text: body.clone(),
+            total: body.len() as u64,
+            cut: None,
+        };
+        let fresh = vec![Shown::new(root, path, excerpt)];
         let rendered = render(&output, root, &fresh, &[]);
         prop_assert!(rendered.starts_with(&output));
         prop_assert_eq!(rendered.matches("<context_files>").count(), 1);

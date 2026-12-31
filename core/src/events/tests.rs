@@ -1179,6 +1179,7 @@ fn asked(text: &str) -> CommittedPayload {
     CommittedPayload::UserMessage {
         keyed: Vec::new(),
         typed: None,
+        drafted: false,
         msg_id: "msg_1".into(),
         content: vec![servo_agent_sdk::ContentPart::Text {
             text: text.to_owned(),

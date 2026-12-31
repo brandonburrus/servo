@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use servo_agent_sdk::packages::Package;
 
+use crate::files::{self, CommandFiles};
 use crate::settings::Dirs;
 use crate::skill;
 
@@ -17,7 +18,7 @@ pub(crate) const SKILL_FILE: &str = "SKILL.md";
 
 /// The most a skill file may weigh. The specification asks for under 500 lines; this
 /// only stops a file that is not a skill, or is hostile, from being read whole.
-const FILE_MAX_BYTES: u64 = 1024 * 1024;
+pub(crate) const FILE_MAX_BYTES: u64 = 1024 * 1024;
 
 /// Where a skill came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +134,8 @@ pub(crate) struct Catalog {
     /// The directories that were searched, in precedence order.
     pub(crate) searched: Vec<PathBuf>,
     pub(crate) project_trusted: bool,
+    /// The commands that are files, which only a person is told of.
+    pub(crate) commands: CommandFiles,
 }
 
 impl Catalog {
@@ -248,6 +251,7 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
             });
         }
     }
+    catalog.commands = files::discover(dirs, &catalog);
     catalog
 }
 
@@ -289,25 +293,38 @@ fn candidate(path: &Path) -> Option<PathBuf> {
 /// commands run in, so a `SKILL.md` that links to some other file must not be able
 /// to put that file in the transcript.
 pub(crate) fn read_skill_file(dir: &Path) -> Result<String, String> {
-    let canonical_dir = fs::canonicalize(dir)
-        .map_err(|error| format!("the skill directory could not be read: {error}"))?;
     let file = dir.join(SKILL_FILE);
-    let canonical_file = fs::canonicalize(&file)
-        .map_err(|error| format!("{SKILL_FILE} could not be read: {error}"))?;
-    if !canonical_file.starts_with(&canonical_dir) {
-        return Err(format!(
-            "{SKILL_FILE} resolves outside its skill directory, to {}",
-            canonical_file.display()
-        ));
+    read_text(&file, Some((dir, "skill directory"))).map_err(|problem| {
+        match problem.strip_prefix("it ") {
+            Some(rest) => format!("{SKILL_FILE} {rest}"),
+            None => problem,
+        }
+    })
+}
+
+/// The text of `file`, which has to be in the folder `within`, called that, once links are followed.
+///
+/// The problem starts with "it", which is the file.
+pub(crate) fn read_text(file: &Path, within: Option<(&Path, &str)>) -> Result<String, String> {
+    let unreadable = |error: std::io::Error| format!("it could not be read: {error}");
+    let real = fs::canonicalize(file).map_err(unreadable)?;
+    if let Some((within, called)) = within {
+        let within = fs::canonicalize(within).map_err(unreadable)?;
+        if !real.starts_with(within) {
+            return Err(format!(
+                "it resolves outside its {called}, to {}",
+                real.display()
+            ));
+        }
     }
     let mut bytes = Vec::new();
-    fs::File::open(&canonical_file)
+    fs::File::open(&real)
         .and_then(|file| file.take(FILE_MAX_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|error| format!("{SKILL_FILE} could not be read: {error}"))?;
+        .map_err(unreadable)?;
     if bytes.len() as u64 > FILE_MAX_BYTES {
-        return Err(format!("{SKILL_FILE} is larger than 1 MiB"));
+        return Err("it is larger than 1 MiB".to_owned());
     }
-    String::from_utf8(bytes).map_err(|_| format!("{SKILL_FILE} is not valid UTF-8"))
+    String::from_utf8(bytes).map_err(|_| "it is not valid UTF-8".to_owned())
 }
 
 fn read_metadata(dir: &Path, canonical_dir: &Path) -> Result<skill::Parsed, String> {

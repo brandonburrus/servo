@@ -13,6 +13,8 @@ fn git_directories_and_project_files_are_found_below_a_workspace() {
         "bare.git/HEAD",
         "c/.zed/settings.json",
         "c/settings.json",
+        "d/.cursor/mcp.json",
+        "d/.cursor/rules/mcp.json",
         "node_modules/x/.servo.json",
     ] {
         let path = root.join(file);
@@ -25,6 +27,11 @@ fn git_directories_and_project_files_are_found_below_a_workspace() {
     let at =
         |names: &[&str]| -> Vec<PathBuf> { names.iter().map(|name| root.join(name)).collect() };
     assert_eq!(below.git, at(&[".git", "a/b/.git", "bare.git"]));
-    let files = [".servo.json", "a/.mcp.json", "c/.zed/settings.json"];
+    let files = [
+        ".servo.json",
+        "a/.mcp.json",
+        "c/.zed/settings.json",
+        "d/.cursor/mcp.json",
+    ];
     assert_eq!(below.project_files, at(&files));
 }

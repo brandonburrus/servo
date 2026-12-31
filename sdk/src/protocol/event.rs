@@ -1082,7 +1082,7 @@ impl PromptLayout {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 15;
+pub const EVENT_SCHEMA_VERSION: u32 = 16;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1574,6 +1574,10 @@ event_payload! {
         /// Whether it began as a chat, in a folder of its own that is no project.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         chat: bool,
+        /// The session whose `/handoff` wrote the first message of this one, for the owner
+        /// to edit. Nothing else of that session is here. A fork of this one has none.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        handed_off_from: Option<SessionId>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -1730,6 +1734,11 @@ event_payload! {
     /// resume keeps it to that. The sandbox enforces it where it can. One a fork copied from
     /// its source says nothing of the fork.
     SessionReadOnly("session.read_only") {},
+    /// The session was started with one command of a plugin and no other, and a resume keeps
+    /// it to that. One a fork copied from its source says nothing of the fork.
+    SessionOnlyCommand("session.only_command") {
+        command: String,
+    },
     UserMessage("user.message") {
         msg_id: MsgId,
         content: Vec<ContentPart>,
@@ -1737,6 +1746,11 @@ event_payload! {
         /// that is all the content is, or nobody typed it.
         @serde(default, skip_serializing_if = "Option::is_none")
         typed: Option<String>,
+        /// Whether the content began as a handoff that a model wrote and the owner sent.
+        /// `typed` is then what they asked for with it, which can be nothing, and only that
+        /// counts as their word.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        drafted: bool,
         /// Which bytes of `typed`, or of the text when that is absent, came from the owner's
         /// keyboard or from Servo's own voice input. Absent for a message of a program and in
         /// a log from before this was kept, and then nothing says that the words are theirs.
@@ -2763,6 +2777,9 @@ pub struct ChildSpawnSpec {
     /// also when this process no longer has that run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
+    /// The program that it is, in place of a session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<crate::protocol::ProgramVersion>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -2793,6 +2810,7 @@ impl ChildSpawnSpec {
             worktree: None,
             step: None,
             max_running: None,
+            program: None,
         }
     }
 

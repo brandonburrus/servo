@@ -177,6 +177,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             forked_from: None,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             chat: false,
         },
@@ -194,6 +195,7 @@ fn user_at(seq: u64, at: &str, text: &str) -> Event {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from(format!("msg_{seq}")),
             content: vec![ContentPart::Text {
                 text: text.to_owned(),
@@ -1459,7 +1461,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 15"), "{text}");
+        assert!(text.contains("version 16"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -3011,6 +3013,7 @@ fn a_boundary_that_cannot_sync_is_not_broadcast() {
             CommittedPayload::UserMessage {
                 keyed: Vec::new(),
                 typed: None,
+                drafted: false,
                 msg_id: MsgId::from("msg_1"),
                 content: Vec::new(),
                 steered: false,
@@ -3538,6 +3541,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.30.0",
         include_bytes!("../../tests/fixtures/logs/0.30.0.jsonl"),
     ),
+    (
+        "0.31.0",
+        include_bytes!("../../tests/fixtures/logs/0.31.0.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -3864,6 +3871,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         CommittedPayload::UserMessage {
             keyed: Vec::new(),
             typed: None,
+            drafted: false,
             msg_id: MsgId::from("msg_7"),
             content: vec![ContentPart::Text {
                 text: "first thing said".to_owned(),

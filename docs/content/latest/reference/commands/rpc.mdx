@@ -85,6 +85,11 @@ a reply, a command with its output, or a question:
 A block has the same ID each time it is read. It also has a plain line of text, which an
 app shows for a kind of block it does not know.
 
+`session.handoff` has the model of an open session write the message of a
+[handoff](/reference/slash-commands/handoff/) and answers with its text, for the app to show and
+edit. `session.handoff.stop` stops the writing. The app then opens a session with
+`handed_off_from` and sends the message there.
+
 The three `session.view` calls also take an `agent`, such as `2`, for the conversation of an
 agent that the session started. This works while the agent runs and after it ended. Its changes
 arrive as `session.view.agent`.

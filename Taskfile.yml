@@ -104,7 +104,7 @@ tasks:
       # Build the production and fixture binaries separately so the E2E
       # package's `fixtures` feature does not unify into the production binary.
       - cargo build -p servo-agent --bin servo --locked
-      - cargo build -p servo-agent-e2e --bin servo-fixture --locked
+      - cargo build -p servo-agent-e2e --bins --locked
       - cargo build -p servo-agent-plugin-mcp --example mcp_fixture --locked
       - cargo nextest run -p servo-agent-e2e --no-fail-fast --no-tests=pass --locked
       - task: test:doctests
@@ -147,7 +147,7 @@ tasks:
   test:native:cli:
     desc: Run the native tests of the CLI
     cmds:
-      - cargo nextest run -p servo-agent --lib --locked --no-fail-fast -E 'test(/macos|agent::worktree|automation::script/)'
+      - cargo nextest run -p servo-agent --lib --locked --no-fail-fast -E 'test(/macos|agent::worktree|automation::script|^widgets::/)'
 
   test:native:e2e:
     desc: Run the end-to-end containment tests
@@ -408,21 +408,37 @@ tasks:
       - cargo clippy --workspace --all-targets --locked -- -D warnings
       - cargo test --workspace --locked
 
+  # CI sets SERVO_BIN to the one that its end-to-end jobs use, so nothing is compiled there.
+  mac:servo:
+    internal: true
+    run: once
+    cmds:
+      - cargo build -p servo-agent --locked
+    status:
+      - test -n "$SERVO_BIN"
+
   mac:sessions:
     desc: Run the tests of the Mac app's page, its sessions against a real `servo rpc` included, also on Linux
     deps: [mac:page]
     cmds:
-      - cargo build -p servo-agent --locked
-      - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page test
+      - task: mac:servo
+      - SERVO_BIN="${SERVO_BIN:-{{.ROOT_DIR}}/target/debug/servo}" npm --prefix app/page test
 
   mac:e2e:
     desc: Use the Mac app's page in a real WebKit as an owner would (needs Linux, `webkitgtk-webdriver`, and `xvfb`)
     deps: [mac:page]
     cmds:
       - npm --prefix app/page run build:scenes
-      - cargo build -p servo-agent --locked
+      - task: mac:servo
       - cd app/shell && cargo build -p servo-agent-app-terminals --locked
-      - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page run test:e2e -- {{.CLI_ARGS}}
+      - SERVO_BIN="${SERVO_BIN:-{{.ROOT_DIR}}/target/debug/servo}" npm --prefix app/page run test:e2e -- {{.CLI_ARGS}}
+
+  mac:screens:
+    desc: Measure every screen of the Mac app's page in a real WebKit, which `mac:e2e` does too (needs no `servo`)
+    deps: [mac:page]
+    cmds:
+      - npm --prefix app/page run build:scenes
+      - npm --prefix app/page run test:e2e -- e2e/screens
 
   mac:test:
     desc: Run every check of the Mac app (needs a Mac)

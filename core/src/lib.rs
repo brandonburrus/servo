@@ -40,6 +40,7 @@ mod external_command;
 mod fold;
 mod fork;
 mod grants;
+mod handoff;
 mod hash;
 mod hooks;
 pub mod host;
@@ -100,8 +101,8 @@ pub use background::{Background, BackgroundReconciliation, wake_prompt};
 pub use changes::ChangeSources;
 pub use child::{
     AgentOpen, AgentSetup, ChildHost, ChildRequest, ChildSession, Children, CurrentSession,
-    Hosting, LinePlace, ModelSelector, OpenedAgent, Place, ReasoningSelector, SharedContext,
-    TopSession, commands_from, granted_from, taken,
+    Hosting, LinePlace, ModelSelector, OpenedAgent, Place, ProgramFound, ProgramOpen,
+    ReasoningSelector, SharedContext, TopSession, commands_from, granted_from, taken,
 };
 pub use clock::rfc3339_millis;
 pub use config::{
@@ -126,16 +127,18 @@ pub use config::{
     load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
     load_tui_config, load_with, load_with_report, packages_key, project_config_files,
     refresh_models_dev, replace_file, set_package_disabled, set_plugin_disabled,
+    write_project_agent,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
     Override as ConfigOverride, PluginsCheck, ResolvedSetting, UserConfig, add_provider,
     applies as config_applies, changed_keys as changed_config_keys, check_provider_name,
     check_user_settings, config_json_schema, key_text as config_key_text,
-    locate_key as locate_config_key, parse_key as parse_config_key,
+    locate_key as locate_config_key, parse_jsonc, parse_key as parse_config_key,
     parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
     resolved_value as resolved_config_value, save_plugin_settings, set_default_model,
-    set_provider_key, set_user_key_if as set_user_config_key_if, settings as config_settings,
+    set_provider_key, set_user_key_if as set_user_config_key_if,
+    set_user_keys_if as set_user_config_keys_if, settings as config_settings,
     unset_user_key_if as unset_user_config_key_if, user_file_setting,
     written_key as written_config_key,
 };
@@ -146,7 +149,7 @@ pub use exec::{LocalExecutor, Offline};
 pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use fork::ForkRefusal;
-pub use grants::{GrantedSite, forget_granted_site, granted_sites};
+pub use grants::{GrantedSite, ProgramGrants, forget_granted_site, granted_sites};
 pub use hash::sha256_hex;
 pub use hooks::{
     DEFAULT_HOOK_TIMEOUT, HandlerFault, HandlersRun, HookChain, HookFaults, Verdict, run_handlers,
@@ -191,7 +194,8 @@ pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord
 pub use session::{
     AnswerCheck, BackupSummarizer, BlobStore, HeldRun, Identity, Ids, LastReply, ModelChoice,
     OffersAsked, Providers, RefreshedPermissions, ResumeFindings, SCHEMA_VERSION, Session,
-    SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_purpose, recorded_read_only,
+    SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_only_command,
+    recorded_purpose, recorded_read_only,
 };
 pub use shell::{
     BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,

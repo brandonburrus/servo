@@ -16,15 +16,19 @@ use servo_agent_core::{
     PluginSettings, ProjectContent, ProjectRoot, RunTrust, Standing, TRUST_FILE, TrustError,
     TrustStore,
 };
-use servo_agent_plugin_worktree::git;
+use servo_agent_plugin_worktree::git::include::{INCLUDE_FILE, Included};
+use servo_agent_plugin_worktree::git::{self, Checkout};
 use servo_agent_plugin_worktree::{ID, Settings};
-use servo_agent_sdk::{PluginConfig, SessionId, Warning, WorktreeRemoved};
+use servo_agent_sdk::{ClosedFiles, PluginConfig, SessionId, Warning, WorktreeRemoved};
 
 use crate::app;
 use crate::args::Fail;
 
 /// How `git::add` says a repository has nothing to branch from yet.
 const NO_COMMIT: &str = "has no commit to branch from";
+
+/// What to do about ignored files that a worktree did not get.
+pub(crate) const UNCOPIED: &str = "copy what is missing into the worktree yourself";
 
 /// How many changed files a refused removal names.
 const NAMED_FILES: usize = 20;
@@ -52,14 +56,20 @@ pub(crate) struct Worktrees {
     trust: TrustStore,
     /// What is trusted for this run alone, which is written nowhere.
     run_trust: Option<RunTrust>,
+    /// The files of the main checkout that the model may not read, where that is known.
+    /// Without it a new worktree gets no copies.
+    closed: Option<ClosedFiles>,
 }
 
 /// A worktree [`Worktrees::create`] made.
 #[derive(Clone, Debug)]
 pub(crate) struct Made {
     pub(crate) created: git::Created,
-    /// Why the worktree of a trusted checkout did not come out trusted.
-    pub(crate) untrusted: Option<Warning>,
+    /// The files that git ignores and that it got all the same.
+    pub(crate) included: Included,
+    /// Why the worktree of a trusted checkout did not come out trusted, and what could not
+    /// be copied to it.
+    pub(crate) warnings: Vec<Warning>,
     /// Whether its branch starts at a commit that was asked for.
     pub(crate) based: bool,
 }
@@ -99,6 +109,7 @@ impl Made {
                  {start}"
             ));
         }
+        lines.extend(self.included.line());
         lines
     }
 }
@@ -123,7 +134,32 @@ impl Worktrees {
             &prepared.env,
             prepared.home.clone(),
         )
-        .map(|worktrees| worktrees.trusting(prepared.overrides.trust.clone()))
+        .map(|worktrees| {
+            let main = Checkout::detect(&prepared.cwd).and_then(|checkout| checkout.main());
+            Self {
+                closed: main.map(|main| app::closed_by(prepared, &main)),
+                ..worktrees.trusting(prepared.overrides.trust.clone())
+            }
+        })
+    }
+
+    /// Copy to the new worktree at `path` what `.worktreeinclude` names in the main checkout
+    /// of the repository `source` is in, when that is trusted.
+    pub(crate) fn include(
+        &self,
+        source: &Path,
+        path: &Path,
+        closed: &dyn Fn(&Path) -> bool,
+    ) -> Included {
+        let main = Checkout::detect(source).and_then(|checkout| checkout.main());
+        let named = main.filter(|main| main.join(INCLUDE_FILE).symlink_metadata().is_ok());
+        let trusted = named.filter(|main| {
+            let standing = self.source_standing(main);
+            standing.is_ok_and(|(_, standing)| !matches!(standing, Standing::Untrusted(_)))
+        });
+        trusted.map_or_else(Included::default, |main| {
+            git::include::copy_included(&main, path, closed)
+        })
     }
 
     /// The settings in `plugins`, for a plugin set that has the `worktree` plugin
@@ -161,6 +197,7 @@ impl Worktrees {
             trust: TrustStore::at(servo_home.join(TRUST_FILE)),
             servo_home,
             run_trust: None,
+            closed: None,
         })
     }
 
@@ -372,6 +409,11 @@ impl Worktrees {
         // The plugin is known enabled here: `self.root()` above already refused
         // a disabled one, so the settings this falls back from are never read.
         let created = git::add_from(source, &root, name, self.prefix(), base).map_err(refused)?;
+        // Before its trust is settled, which covers a copied file too.
+        let included = match &self.closed {
+            Some(closed) => self.include(source, &created.path, &|file| closed.has(file)),
+            None => Included::default(),
+        };
         match self.settle_trust(source, &created.path) {
             Ok(why) => {
                 let untrusted = why.map(|why| {
@@ -386,9 +428,12 @@ impl Worktrees {
                         ),
                     )
                 });
+                let problems = included.problems.iter();
+                let problems = problems.map(|problem| Warning::new(problem, UNCOPIED));
                 Ok(Made {
                     created,
-                    untrusted,
+                    warnings: untrusted.into_iter().chain(problems).collect(),
+                    included,
                     based: base.is_some(),
                 })
             }

@@ -288,11 +288,13 @@ async fn finished_turns(session: &dyn SessionHandle, typed: &str) -> Result<Vec<
                 EventPayload::UserMessage {
                     content,
                     typed,
+                    drafted,
                     steered: false,
                     ..
                 } => {
                     if let Some((_, said)) = &mut asked {
-                        let text = typed.as_deref().or_else(|| text_of(content));
+                        let typed = typed.as_deref().filter(|_| !drafted);
+                        let text = typed.or_else(|| text_of(content));
                         *said = text.and_then(first_line).or_else(|| said.take());
                     }
                 }

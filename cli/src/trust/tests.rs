@@ -799,6 +799,37 @@ fn a_folder_outside_a_repository_is_asked_about_for_its_mcp_servers() {
     let config = ("home/config.json", USER_CONFIG);
     let dir = tree(&[config]);
     assert!(inspect_with(&sources_in(&dir)).expect("inspects").is_none());
-    let dir = tree(&[config, (".mcp.json", "{}")]);
-    assert!(inspect_with(&sources_in(&dir)).expect("inspects").is_some());
+    for file in [
+        (".mcp.json", "{}"),
+        (".cursor/mcp.json", "{}"),
+        (".claude/commands/a.md", "Do it"),
+    ] {
+        let dir = tree(&[config, file]);
+        let asked = inspect_with(&sources_in(&dir)).expect("inspects");
+        assert!(asked.is_some(), "{file:?}");
+    }
+}
+
+/// The digest does not cover them, so this is the only time that the owner is told.
+#[test]
+fn the_question_names_the_files_of_other_tools_that_trust_opens() {
+    let dir = tree(&[
+        ("home/config.json", USER_CONFIG),
+        (".claude/commands/a.md", "Do it"),
+        (".worktreeinclude", ".env\n"),
+    ]);
+    let asked = inspect_with(&sources_in(&dir)).expect("inspects");
+    let question = asked.expect("a question");
+    let need = serde_json::to_value(question.need()).expect("json");
+    assert_eq!(
+        need["files"],
+        serde_json::json!([".claude/commands", ".worktreeinclude"])
+    );
+    let detail = question.question().detail;
+    assert!(
+        detail.ends_with(
+            " is not trusted. Its .worktreeinclude copies files that git ignores to new worktrees."
+        ),
+        "{detail}"
+    );
 }

@@ -15,7 +15,7 @@ use servo_agent_sdk::{
 use crate::kept::{Did, Outcome, Pass, Shown};
 use crate::pass::{FILES, Reflection, Running, title};
 use crate::settings::Change;
-use crate::suggest::{self, Because, Does, Draft, Maker, State, Suggestion};
+use crate::suggest::{self, Because, Does, Draft, Flow, Helper, Maker, State, Suggestion};
 use crate::upkeep::Looked;
 
 pub(crate) const SETUP: &str = "setup";
@@ -295,6 +295,15 @@ impl Look {
                 let says = match (&offer.draft, offer.suggestion.kind()) {
                     (Some(Draft::Not(_)), _) => "has no place",
                     (_, Change::Permissions) => "permission",
+                    (_, Change::Workflows) => match &offer.suggestion.does {
+                        Does::Workflow(Flow { old: Some(_), .. }) => "workflow",
+                        _ => "new workflow",
+                    },
+                    (_, Change::Agents) => match &offer.suggestion.does {
+                        Does::Agent(Helper { old: Some(_), .. }) => "agent",
+                        _ => "new agent",
+                    },
+                    (_, Change::Outside) => "ticket",
                     _ if matches!(offer.suggestion.does, Does::Remove { .. }) => "old line",
                     _ => "instructions",
                 };
@@ -306,7 +315,10 @@ impl Look {
                             actions.push(accept.with_read_first(true));
                         }
                         actions.push(letter(REVIEW, 'r', "Review together with Servo"));
-                        actions.push(letter(EDIT, 'e', "Edit"));
+                        let kind = offer.suggestion.kind();
+                        if !matches!(kind, Change::Workflows | Change::Agents) {
+                            actions.push(letter(EDIT, 'e', "Edit"));
+                        }
                         actions.push(letter(DECLINE, 'd', "Decline"));
                     }
                     State::Declined => actions.push(letter(TAKE_BACK, 'u', "Take it back")),
@@ -509,6 +521,21 @@ impl Look {
             parts.push(PagePart::text(self.says(&suggestion.says())));
             parts.push(PagePart::text(""));
         }
+        if let Does::Workflow(flow) = &suggestion.does {
+            parts.push(PagePart::text(self.says(&flow.about)));
+            parts.push(PagePart::heading("Its steps"));
+            parts.push(PagePart::text(self.says(&flow.outline.join("\n"))));
+            parts.push(PagePart::note(
+                self.says(&format!("A run may use at most {}.", flow.limits)),
+            ));
+        }
+        if let Does::Agent(helper) = &suggestion.does {
+            parts.push(PagePart::text(self.says(&helper.about)));
+            parts.push(PagePart::note(match helper.read_only {
+                true => "This agent changes no files.",
+                false => "This agent can change files, as your permissions allow.",
+            }));
+        }
         for edit in offer.draft.iter().flat_map(Draft::edits) {
             let inside = self.root.as_ref().map(|root| edit.file.strip_prefix(root));
             let path = match inside {
@@ -541,7 +568,7 @@ impl Look {
         if let Some(before) = &suggestion.before {
             parts.push(PagePart::note("Written by the model in a review."));
             parts.push(PagePart::heading("It said before"));
-            parts.push(PagePart::text(self.says(&suggest::says(before))));
+            parts.push(PagePart::text(self.says(&suggest::said_before(before))));
         }
         if let Does::Remove { because, .. } = &suggestion.does {
             let (why, other) = because.in_words();
@@ -571,10 +598,21 @@ impl Look {
             parts.push(PagePart::text(self.says(note)));
         }
         parts.push(PagePart::text(""));
-        if waits {
+        if waits && let Does::Correct(fix) = &suggestion.does {
+            let server = fix.command.strip_prefix("mcp-").unwrap_or(&fix.command);
+            let says = format!("Servo makes this change through the {server} MCP server.");
+            parts.push(PagePart::text(self.says(&says)));
             parts.push(PagePart::note(
-                "It works from the next session on, or after /reload. Nothing is committed.",
+                "It asks you once more, with the exact change, before anything is sent.",
             ));
+        } else if waits {
+            parts.push(PagePart::note(match suggestion.kind() {
+                Change::Workflows => {
+                    "You start it in /workflows. Nothing starts and nothing is committed when you \
+                      accept it."
+                }
+                _ => "It works from the next session on, or after /reload. Nothing is committed.",
+            }));
         }
         if from.is_some() {
             let from = format!("{}, {}", title(session), day(suggestion.at));
@@ -587,6 +625,17 @@ impl Look {
         if waits && self.later > 0 {
             let later = format!("{} more, once you have decided on some", self.later);
             parts.push(PagePart::field("Later", later));
+        }
+    }
+
+    /// What they did more than once, on which days, and what they typed the last time.
+    fn by_hand(&self, parts: &mut Vec<PagePart>, what: &str, days: &[i64], said: &[String]) {
+        let mut days: Vec<String> = days.iter().map(|at| day(*at)).collect();
+        days.dedup();
+        let says = format!("{what}, on {}", days.join(" and "));
+        parts.push(PagePart::text(self.says(&says)));
+        for message in said {
+            parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
         }
     }
 
@@ -604,6 +653,41 @@ impl Look {
                 parts.push(PagePart::note("failed"));
                 parts.push(PagePart::text(self.says(passed)));
                 parts.push(PagePart::note("passed"));
+            }
+            Shown::Directed {
+                what,
+                days,
+                said,
+                agents,
+            } => {
+                parts.push(PagePart::heading("What you did by hand"));
+                self.by_hand(parts, what, days, said);
+                parts.push(PagePart::note(match agents {
+                    0 => {
+                        "A model wrote the workflow from what you typed and the commands that \
+                          passed."
+                    }
+                    _ => {
+                        "A model wrote the workflow from what you typed, the commands that \
+                          passed, and what the session's model told its agents."
+                    }
+                }));
+            }
+            Shown::Asked { what, days, said } => {
+                parts.push(PagePart::heading("You asked for it by hand"));
+                self.by_hand(parts, what, days, said);
+                parts.push(PagePart::note(
+                    "A model wrote the definition from what you typed, and from what the \
+                      session's model told that agent.",
+                ));
+            }
+            Shown::Agreed { asked, said } => {
+                parts.push(PagePart::heading("The model asked"));
+                parts.push(PagePart::text(self.says(&format!("\"{asked}\""))));
+                parts.push(PagePart::heading("You said"));
+                for message in said {
+                    parts.push(PagePart::text(self.says(&format!("\"{message}\""))));
+                }
             }
             Shown::Reply(reply) => {
                 parts.push(PagePart::heading("The model said"));

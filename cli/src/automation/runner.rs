@@ -61,11 +61,11 @@ impl Kind {
 }
 
 /// What a sandbox has to let a script's program read.
-#[derive(Debug, Default)]
-pub(super) struct Needs {
-    pub(super) reads: Vec<PathBuf>,
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Needs {
+    pub(crate) reads: Vec<PathBuf>,
     /// What is among those and stays closed.
-    pub(super) closed: Vec<PathBuf>,
+    pub(crate) closed: Vec<PathBuf>,
 }
 
 /// The program that the first line of a script names, which says `line` after its `#!`. It is
@@ -184,6 +184,31 @@ pub(super) fn needs(program: &Path) -> Result<Needs, String> {
     }
     needs.reads.extend(libraries(program, &modules));
     Ok(needs)
+}
+
+/// Where the program is that a widget calls `name`, for work in `cwd`, unless a command could
+/// have put it there. `home` is Servo's own folder, and `path` the owner's `PATH`.
+pub(crate) fn named(name: &str, cwd: &Path, home: &Path, path: &OsStr) -> Result<PathBuf, String> {
+    let named = match name.starts_with('/') {
+        true => PathBuf::from(name),
+        false => on_path(name, path).ok_or_else(|| format!("{name} is not on your PATH"))?,
+    };
+    Open::new(cwd, home)?.refuse(&named).map(|()| named)
+}
+
+/// The program of a widget that `named` leads to, and what it reads to start.
+pub(crate) fn of_widget(named: &Path, cwd: &Path, home: &Path) -> Result<(PathBuf, Needs), String> {
+    let named = named.to_path_buf();
+    let mut program = named.clone();
+    let mut needs = Needs::default();
+    if let Some(kind) = Kind::of(&named) {
+        program = ask(kind, &named)?.program;
+        Open::new(cwd, home)?.refuse(&program)?;
+        needs = self::needs(&program)?;
+    }
+    // As it is named too: a program can go by the name that it was started with.
+    needs.reads.push(named);
+    Ok((program, needs))
 }
 
 /// Every library that `program` and `modules` are linked to, by the path where the system's

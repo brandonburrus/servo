@@ -26,6 +26,7 @@ mod forks;
 mod github_cmd;
 mod hint;
 mod host;
+mod imports;
 mod inspect;
 mod logging;
 mod login;
@@ -39,6 +40,7 @@ mod packages;
 mod permissions_cmd;
 mod plan;
 mod plugins;
+mod program;
 mod projects;
 mod provider_cmd;
 mod providers;
@@ -68,6 +70,7 @@ mod version;
 mod voice_cmd;
 mod waits;
 mod web;
+mod widgets;
 mod workflow_cmd;
 mod workflows;
 mod worktree;
@@ -181,6 +184,9 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         return as_command(&name, &argv);
     }
     let raw_args: Vec<std::ffi::OsString> = args.collect();
+    if raw_args.first().is_some_and(|first| first == program::SIDE) {
+        return program::join(raw_args.get(1).cloned());
+    }
     let access = Access::from_env();
     // Refuse a denied verb path from the raw command line, before parsing can
     // answer with help or usage that names hidden sub-commands.
@@ -265,6 +271,23 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         },
         Command::Web(args) => match web::run(args, &overrides) {
             Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        // A list that nobody can answer is for the options, which say what is meant.
+        Command::Import(args) if !args.dry_run && !args.yes => {
+            if !lists_on_screen() {
+                return usage(imports::no_screen());
+            }
+            surface(
+                "tui",
+                args::TerminalArgs::for_import(args.only),
+                imports::no_screen(),
+                verbs::BARE.needs,
+                overrides,
+            )
+        }
+        Command::Import(args) => match imports::run(&args, &overrides) {
+            Ok(()) => ExitCode::SUCCESS,
             Err(fail) => usage(fail),
         },
         Command::Update(args) => match update::run(&args, needs) {
@@ -642,6 +665,7 @@ fn started(terminal: &TerminalArgs, given: &Given) -> Result<FrontendStart, Fail
         .with_attachments(attachments)
         .with_sessions(terminal.sessions)
         .with_setup(terminal.setup)
+        .with_import(terminal.import.clone())
         .with_notice(terminal.simple.then(|| plugins::SIMPLE_NOTICE.to_owned())))
 }
 
@@ -1153,6 +1177,7 @@ fn frontend_host(
         .with_given_servers(manager.given().servers.clone())
         .with_browser(manager.given().browser.clone())
         .with_providers(Arc::new(providers::admin::Admin::of(manager)))
+        .with_imports(Arc::new(imports::Admin::new(manager.given().clone())))
 }
 
 /// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.

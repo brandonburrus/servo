@@ -1387,6 +1387,8 @@ impl Manager {
             unsaved,
             purpose,
             read_only,
+            only_command,
+            handed_off_from,
             mut open,
             ..
         } = opts;
@@ -1394,6 +1396,8 @@ impl Manager {
         let mut first = first;
         first.purpose = purpose.or(first.purpose);
         first.read_only_if_held |= read_only;
+        first.only_command = only_command.or(first.only_command);
+        first.handed_off_from = handed_off_from.or(first.handed_off_from);
         first.source = first.source.or(*self.sessions_source());
         if first.agent.is_some() {
             let dir = asked.clone().or_else(|| self.surface_dir());
@@ -1690,7 +1694,7 @@ impl Manager {
             left.moved = true;
         }
         let note = made.lines().join("\n");
-        opened.warnings.extend(made.untrusted);
+        opened.warnings.extend(made.warnings);
         Ok(Move::Moved {
             opened: Box::new(opened),
             note,
@@ -2137,6 +2141,22 @@ impl SessionSurfaces for Manager {
         installed.jobs.clone()
     }
 
+    fn widgets(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_sdk::Widgets>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        installed.widgets.clone()
+    }
+
     fn dictations(
         &self,
         session: &Arc<dyn SessionHandle>,
@@ -2398,6 +2418,24 @@ impl ConfigAdmin for Manager {
         self.on_blocking_pool("the project's rules", move |manager| {
             let sources = manager.project_sources(cwd)?;
             servo_agent_core::add_project_rule(&sources, &rule, &draft)
+                .map_err(|error| failed(app::fail_from(error)))
+        })
+        .await
+    }
+
+    async fn write_project_agent(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        file: &Path,
+        old: Option<&str>,
+        new: &str,
+    ) -> Result<bool> {
+        for_a_person("a project's trust is not renewed")?;
+        let (cwd, file) = (session.cwd(), file.to_path_buf());
+        let (old, new) = (old.map(str::to_owned), new.to_owned());
+        self.on_blocking_pool("the project's agents", move |manager| {
+            let sources = manager.project_sources(cwd)?;
+            servo_agent_core::write_project_agent(&sources, &file, &old, &new)
                 .map_err(|error| failed(app::fail_from(error)))
         })
         .await
@@ -2682,12 +2720,7 @@ fn arranged(
         _ => return Ok((prepared, None, Vec::new(), Vec::new())),
     };
     match made.workspace().and_then(prepare_in) {
-        Ok(next) => Ok((
-            next,
-            None,
-            made.lines(),
-            made.untrusted.into_iter().collect(),
-        )),
+        Ok(next) => Ok((next, None, made.lines(), made.warnings)),
         Err(error) => {
             worktrees.discard(&prepared.cwd, &made.created);
             Err(error)

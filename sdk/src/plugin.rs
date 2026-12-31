@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::agent_sources::{AgentSources, AgentSourcesHandle};
 use crate::auto_merge::AutoMerge;
 use crate::changes::ChangeSource;
 use crate::command::{Command, CommandSpec};
@@ -25,6 +26,7 @@ use crate::hooks::{
 };
 use crate::jobs::SessionJobs;
 use crate::manifest::Manifest;
+use crate::mcp_sources::{McpSources, McpSourcesHandle};
 use crate::memory_store::{MemoryHandle, MemoryStore};
 use crate::name_source::NameSource;
 use crate::opening_text::OpeningText;
@@ -39,6 +41,8 @@ use crate::spend::SpendCap;
 use crate::spending::SpendingSource;
 use crate::status::StatusContribution;
 use crate::warning::Warning;
+use crate::widgets::Widgets;
+use crate::workflow_sources::{WorkflowSources, WorkflowSourcesHandle};
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -157,6 +161,9 @@ pub struct HostContext {
     github: Option<GitHubHandle>,
     memories: Option<MemoryHandle>,
     context_sources: Option<ContextSourcesHandle>,
+    agent_sources: Option<AgentSourcesHandle>,
+    mcp_sources: Option<McpSourcesHandle>,
+    workflow_sources: Option<WorkflowSourcesHandle>,
     extensions: Extensions,
 }
 
@@ -344,6 +351,30 @@ impl HostContext {
         self
     }
 
+    /// Give the plugins the project's agent definitions, for one that suggests one.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_agent_sources(mut self, sources: AgentSourcesHandle) -> Self {
+        self.agent_sources = Some(sources);
+        self
+    }
+
+    /// Give the plugins the MCP servers, for one that suggests a change through one.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_mcp_sources(mut self, sources: McpSourcesHandle) -> Self {
+        self.mcp_sources = Some(sources);
+        self
+    }
+
+    /// Give the plugins the project's workflows, for one that suggests one.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_workflow_sources(mut self, sources: WorkflowSourcesHandle) -> Self {
+        self.workflow_sources = Some(sources);
+        self
+    }
+
     /// The host build description.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -442,6 +473,30 @@ impl HostContext {
     #[must_use]
     pub fn context_sources(&self) -> ContextSourcesHandle {
         self.context_sources.clone().unwrap_or_default()
+    }
+
+    /// Where the project's agent definitions are found.
+    ///
+    /// Empty when no enabled plugin has them or the set is still registering.
+    #[must_use]
+    pub fn agent_sources(&self) -> AgentSourcesHandle {
+        self.agent_sources.clone().unwrap_or_default()
+    }
+
+    /// Where the MCP servers are found, with the tools that each had last.
+    ///
+    /// Empty when no enabled plugin connects them or the set is still registering.
+    #[must_use]
+    pub fn mcp_sources(&self) -> McpSourcesHandle {
+        self.mcp_sources.clone().unwrap_or_default()
+    }
+
+    /// Where the project's workflows are found.
+    ///
+    /// Empty when no enabled plugin runs them or the set is still registering.
+    #[must_use]
+    pub fn workflow_sources(&self) -> WorkflowSourcesHandle {
+        self.workflow_sources.clone().unwrap_or_default()
     }
 
     /// Approvals recorded for the current project content.
@@ -870,8 +925,10 @@ impl Registry {
     /// Install a source of slash commands that come and go while a session runs, such as
     /// one for each prompt of an MCP server.
     ///
-    /// Each of its names has a colon in it, which no command registered with
-    /// [`slash_command`](Self::slash_command) can have, so the two never meet.
+    /// A name with a colon in it is one that no command registered with
+    /// [`slash_command`](Self::slash_command) can have, so the two never meet. One without it
+    /// gives way to every other command, and is left out unless it is
+    /// [yielding](crate::SlashCommandOptions::yielding).
     pub fn slash_command_source(&mut self, source: Arc<dyn SlashCommandSource>) {
         self.contributions
             .slash_command_sources
@@ -1048,6 +1105,15 @@ impl Registry {
         ));
     }
 
+    /// Run the owner's widgets. The first one that a plugin registered is asked.
+    pub fn widgets(&mut self, runs: Arc<dyn Widgets>) {
+        self.contributions.widgets.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            runs,
+        ));
+    }
+
     /// Show the session's background jobs to a surface that is not a terminal, and stop them for
     /// it. The first one that a plugin registered is asked.
     pub fn jobs(&mut self, known_by: Arc<dyn SessionJobs>) {
@@ -1088,6 +1154,42 @@ impl Registry {
     /// registered is used.
     pub fn context_sources(&mut self, sources: Arc<dyn ContextSources>) {
         self.contributions.context_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            sources,
+        ));
+    }
+
+    /// Let other plugins find the project's agent definitions and write one.
+    ///
+    /// They reach it through [`HostContext::agent_sources`]. The first one that a plugin
+    /// registered is used.
+    pub fn agent_sources(&mut self, sources: Arc<dyn AgentSources>) {
+        self.contributions.agent_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            sources,
+        ));
+    }
+
+    /// Let other plugins find the MCP servers and what their tools are called.
+    ///
+    /// They reach it through [`HostContext::mcp_sources`]. The first one that a plugin
+    /// registered is used.
+    pub fn mcp_sources(&mut self, sources: Arc<dyn McpSources>) {
+        self.contributions.mcp_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            sources,
+        ));
+    }
+
+    /// Let other plugins find the project's workflows and check the text of one.
+    ///
+    /// They reach it through [`HostContext::workflow_sources`]. The first one that a plugin
+    /// registered is used.
+    pub fn workflow_sources(&mut self, sources: Arc<dyn WorkflowSources>) {
+        self.contributions.workflow_sources.push(Registered::new(
             self.plugin.clone(),
             self.priority.get(),
             sources,
@@ -1174,9 +1276,13 @@ pub struct Contributions {
     dictations: Vec<RegisteredDictation>,
     auto_merges: Vec<Registered<dyn AutoMerge>>,
     jobs: Vec<Registered<dyn SessionJobs>>,
+    widgets: Vec<Registered<dyn Widgets>>,
     github_readers: Vec<Registered<dyn GitHubReader>>,
     memory_stores: Vec<Registered<dyn MemoryStore>>,
     context_sources: Vec<Registered<dyn ContextSources>>,
+    agent_sources: Vec<Registered<dyn AgentSources>>,
+    mcp_sources: Vec<Registered<dyn McpSources>>,
+    workflow_sources: Vec<Registered<dyn WorkflowSources>>,
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
@@ -1212,9 +1318,13 @@ impl Contributions {
             dictations,
             auto_merges,
             jobs,
+            widgets,
             github_readers,
             memory_stores,
             context_sources,
+            agent_sources,
+            mcp_sources,
+            workflow_sources,
             change_sources,
             spending_sources,
             external_commands,
@@ -1245,9 +1355,13 @@ impl Contributions {
         self.dictations.extend(dictations);
         self.auto_merges.extend(auto_merges);
         self.jobs.extend(jobs);
+        self.widgets.extend(widgets);
         self.github_readers.extend(github_readers);
         self.memory_stores.extend(memory_stores);
         self.context_sources.extend(context_sources);
+        self.agent_sources.extend(agent_sources);
+        self.mcp_sources.extend(mcp_sources);
+        self.workflow_sources.extend(workflow_sources);
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
@@ -1363,6 +1477,12 @@ impl Contributions {
         self.auto_merges.first().map(Registered::item_arc)
     }
 
+    /// What runs the owner's widgets: the first that a plugin registered.
+    #[must_use]
+    pub fn widgets(&self) -> Option<Arc<dyn Widgets>> {
+        self.widgets.first().map(Registered::item_arc)
+    }
+
     /// What knows the session's background jobs: the first that a plugin registered.
     #[must_use]
     pub fn jobs(&self) -> Option<Arc<dyn SessionJobs>> {
@@ -1386,6 +1506,24 @@ impl Contributions {
     #[must_use]
     pub fn context_sources(&self) -> Option<Arc<dyn ContextSources>> {
         self.context_sources.first().map(Registered::item_arc)
+    }
+
+    /// What knows the project's agent definitions: the first that a plugin registered.
+    #[must_use]
+    pub fn agent_sources(&self) -> Option<Arc<dyn AgentSources>> {
+        self.agent_sources.first().map(Registered::item_arc)
+    }
+
+    /// What knows the MCP servers: the first that a plugin registered.
+    #[must_use]
+    pub fn mcp_sources(&self) -> Option<Arc<dyn McpSources>> {
+        self.mcp_sources.first().map(Registered::item_arc)
+    }
+
+    /// What knows the project's workflows: the first that a plugin registered.
+    #[must_use]
+    pub fn workflow_sources(&self) -> Option<Arc<dyn WorkflowSources>> {
+        self.workflow_sources.first().map(Registered::item_arc)
     }
 
     /// Every source of what changed in the files, in the order the plugins registered

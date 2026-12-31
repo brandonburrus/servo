@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use lexopt::prelude::*;
 use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride, check_outside_name, chosen_title};
+use servo_agent_plugin_agents::MARKER as PROGRAM_AGENT_ENV;
 use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_plugin_workflows::Ask;
@@ -20,7 +21,8 @@ use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::protocol::OnAsk;
 use servo_agent_sdk::{
-    CommandGlob, CommandLevel, ForkFiles, ForkOpts, ReasoningEffort, SpendLimits,
+    CommandGlob, CommandLevel, ForkFiles, ForkOpts, IMPORT_TOOLS, ImportFrom, ReasoningEffort,
+    SpendLimits,
 };
 
 use crate::answer::SchemaSource;
@@ -91,6 +93,7 @@ pub(crate) enum Command {
     /// The web interface, at `port` when one was named.
     Web(WebArgs),
     Update(UpdateArgs),
+    Import(ImportArgs),
     Uninstall(UninstallArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
@@ -239,9 +242,12 @@ pub(crate) enum Access {
 }
 
 impl Access {
-    /// Read the marker the bash tool set, if any.
+    /// Read the marker the bash tool set, if any, or that of an agent that is another program,
+    /// whose commands are a model's too.
     pub(crate) fn from_env() -> Self {
-        Self::from_marker(std::env::var_os(BASH_ENV).as_deref())
+        let marker = std::env::var_os(BASH_ENV);
+        let marker = marker.or_else(|| std::env::var_os(PROGRAM_AGENT_ENV));
+        Self::from_marker(marker.as_deref())
     }
 
     /// The environment answer, kept separate so tests do not mutate the process.
@@ -314,6 +320,13 @@ impl Access {
     ) -> Option<Fail> {
         if self != Self::AgentBash || !matches!(command, Command::Run(_)) {
             return None;
+        }
+        if get(PROGRAM_AGENT_ENV).is_some() {
+            // It would have none of the rules of the session that the agent works for.
+            return Some(Fail::new(
+                "servo run is not available to an agent of Servo that is another program",
+                "do the work without it",
+            ));
         }
         const DENIED: [&str; 8] = [
             "SERVO_BASE_URL",
@@ -574,6 +587,8 @@ pub(crate) struct TerminalArgs {
     pub sessions: bool,
     /// Set up a provider, and open no session.
     pub setup: bool,
+    /// Bring a setup from other tools, and open no session.
+    pub import: Option<ImportFrom>,
     /// `--on`: the machine that the session runs on, as `ssh` knows it.
     pub on: Option<String>,
     /// `--cwd` with `on`, which names a folder of that machine.
@@ -585,6 +600,14 @@ impl TerminalArgs {
     pub(crate) fn for_setup() -> Self {
         Self {
             setup: true,
+            ..Self::default()
+        }
+    }
+
+    /// The start that only brings a setup, from the tool that `only` names or from all.
+    pub(crate) fn for_import(only: Option<String>) -> Self {
+        Self {
+            import: Some(only.map_or(ImportFrom::All, ImportFrom::Tool)),
             ..Self::default()
         }
     }
@@ -960,6 +983,15 @@ pub(crate) struct UsageArgs {
     pub(crate) json: bool,
 }
 
+/// `servo import`: where a setup is brought from, and how much is asked.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ImportArgs {
+    /// The word of the one tool, or every one there is.
+    pub(crate) only: Option<String>,
+    pub(crate) dry_run: bool,
+    pub(crate) yes: bool,
+}
+
 /// `servo update`: which version to install, and whether to install it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct UpdateArgs {
@@ -1146,6 +1178,7 @@ pub(crate) enum HelpTopic {
     WebStatus,
     WebForget,
     Update,
+    Import,
     Uninstall,
     Docs,
     Config,
@@ -1830,6 +1863,37 @@ pub(crate) fn storage(line: &mut Line<'_>) -> Result<Command, Fail> {
         }
     }
     Ok(Command::Storage(StorageArgs::Show { json }))
+}
+
+/// `servo import [<tool>] [--dry-run] [--yes]`.
+pub(crate) fn import(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut args = ImportArgs::default();
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("dry-run") => args.dry_run = true,
+            Short('y') | Long("yes") => args.yes = true,
+            Value(tool) if args.only.is_none() => {
+                let tool = tool.to_string_lossy().into_owned();
+                let known = IMPORT_TOOLS.map(|(word, _)| word);
+                if !known.contains(&tool.as_str()) {
+                    return Err(Fail::new(
+                        format!("servo import does not know {tool}"),
+                        format!("name one of {}, or none for all of them", known.join(", ")),
+                    ));
+                }
+                args.only = Some(tool);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if args.dry_run && args.yes {
+        return Err(Fail::new(
+            "--dry-run and --yes cannot be used together",
+            "--dry-run prints what --yes would bring",
+        ));
+    }
+    Ok(Command::Import(args))
 }
 
 /// `servo update [--check] [--version V] [--yes] [--json]`.
@@ -4731,6 +4795,7 @@ Commands:
   docs [page]            Read or search the manual built into servo
   completions <shell>    Print a completion script for zsh, bash, or fish
   acp                    Run Servo inside an editor, such as Zed or a JetBrains IDE
+  import [<tool>]        Copy your setup from Claude Code, Codex, and other tools
   update [options]       Install the newest version of Servo
   uninstall [options]    Remove Servo from this computer
   help [command]         Show this text, or one command's
@@ -4999,6 +5064,23 @@ Options:
 
 A session that is open, kept with `servo session keep`, or was cut off with commands
 that may still run is left alone. A trimmed session still resumes and forks.
+";
+
+pub(crate) const IMPORT_HELP: &str = "\
+Usage: servo import [<tool>] [options]
+
+Copy your own setup from other coding tools: instructions, MCP servers, and rules
+about commands. In a terminal it shows what it found, and you choose what to copy.
+Their files are never changed, and keys go to the keychain.
+
+Without a tool it looks for all six: claude, codex, cursor, copilot, opencode, pi.
+
+Options:
+      --dry-run    Print what it found, and write nothing
+  -y, --yes        Copy what is ticked at the start, without asking. Commands that
+                   another tool allows are not ticked
+
+Exits 2 when something cannot be written.
 ";
 
 pub(crate) const UPDATE_HELP: &str = "\
@@ -5343,8 +5425,9 @@ Copy a session up to the end of a finished turn into a new session. The session 
 left as it was, and may be running.
 
 The copy gets a git worktree on a branch of its own, with the files as they are now,
-uncommitted ones too. Files that git ignores are not copied. Outside a git checkout, it
-works in the same directory and says why.
+uncommitted ones too. Files that git ignores are not copied, apart from those that
+.worktreeinclude names. Outside a git checkout, it works in the same directory and says
+why.
 
 If the session went on after the turn and files changed since, --files has to say which
 ones the copy gets.

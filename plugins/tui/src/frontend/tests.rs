@@ -1,14 +1,17 @@
 use super::*;
 use crate::app::{Block, NoteKind};
 use crate::opening::tests::unsent;
+use crate::sessions::fake::FakeLibrary;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
+    AsideSession, NewSession, StartupAnswer, StartupStep, SwitchTo, WorktreeChoice,
+};
+use servo_agent_sdk::{
     CommandActivity, CommittedPayload, Completion, Completions, Event, HistoryPage, Moment,
     SlashCommand, StoredSession, WatchFrom, Watched,
 };
-use servo_agent_sdk::{NewSession, StartupAnswer, StartupStep, SwitchTo, WorktreeChoice};
 
 use servo_agent_sdk::{SessionDriver, SessionOps, SessionRef, SessionSurfaces, Sessions};
 
@@ -1793,6 +1796,7 @@ impl Taking {
                 forked_from: None,
                 automation: None,
                 purpose: None,
+                handed_off_from: None,
                 source: None,
                 chat: false,
             },
@@ -2805,6 +2809,28 @@ async fn switching_to_a_stored_session_resumes_it_by_id_and_says_its_warnings() 
         )),
         "the surface says what the session was opened with"
     );
+}
+
+/// The session on screen stays, and the other one works where nobody looks.
+#[tokio::test]
+async fn a_session_beside_this_one_starts_in_the_background() {
+    let manager = Arc::new(Where::default());
+    let new = NewSession::default().with_cwd("/work");
+    let aside = || SwitchTo::Aside(AsideSession::new(new.clone(), "fix it"));
+    let refused = surface(&manager, None).switch_to(aside()).await;
+    let refused = refused.expect_err("nothing keeps such sessions");
+    assert!(refused.to_string().contains("in the background"));
+
+    let library = FakeLibrary::of([], []);
+    let sessions = Arc::clone(&manager) as Arc<dyn servo_agent_sdk::Sessions>;
+    let host = servo_agent_sdk::FrontendHost::new(sessions)
+        .with_library(Arc::clone(&library) as Arc<dyn servo_agent_sdk::SessionLibrary>);
+    let app = App::new("a/model".to_owned(), History::at(None));
+    let shared = Arc::new(Shared::detached_with(app, host));
+    let started = shared.switch_to(aside()).await.expect("it starts");
+    assert_eq!(library.did(), ["started in /work: fix it"]);
+    assert_eq!(started.id.as_str(), "fresh-0");
+    assert!(shared.take_switch().is_none());
 }
 
 /// A command can ask twice. Only the last session is shown, so the one before

@@ -131,7 +131,7 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
       },
       {
         label: 'Bigger Tasks',
-        pages: ['use/agents', 'use/goals', 'use/worktrees', 'use/auto-merge', 'use/background-jobs'],
+        pages: ['use/agents', 'use/goals', 'use/worktrees', 'use/handoff', 'use/auto-merge', 'use/background-jobs'],
       },
       { label: 'Safety and Cost', pages: ['use/permissions', 'use/sandbox', 'use/budgets'] },
       { label: 'Automation', pages: ['use/automations', 'use/scripting', 'use/github-action'] },
@@ -170,7 +170,7 @@ export const DOC_TABS: Record<DocTabKey, DocTab> = {
         ],
       },
       { label: 'Connections', pages: ['customize/github', 'customize/secrets'] },
-      { label: 'Look and Feel', pages: ['customize/themes', 'customize/keybinds', 'customize/tui'] },
+      { label: 'Look and Feel', pages: ['customize/themes', 'customize/keybinds', 'customize/tui', 'customize/widgets'] },
     ],
   },
 };

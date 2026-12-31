@@ -8,7 +8,23 @@ use nix::fcntl::{OFlag, open, openat};
 use nix::sys::stat::Mode;
 
 /// The bytes of the file at `file` below `folder`, when it is a regular file of at most
-/// `most` bytes and nothing between `folder` and it is a link.
+/// `most` bytes and nothing between `folder` and it is a link: see [`open_unlinked`].
+///
+/// # Errors
+///
+/// There is no such file, or it cannot be read.
+pub fn read_unlinked(folder: &Path, file: &Path, most: u64) -> Result<Vec<u8>> {
+    let file = open_unlinked(folder, file)?;
+    let mut bytes = Vec::new();
+    file.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
+    match bytes.len() as u64 > most {
+        true => Err(refused("it is too large")),
+        false => Ok(bytes),
+    }
+}
+
+/// The file at `file` below `folder`, to read, when it is a regular file and nothing between
+/// `folder` and it is a link.
 ///
 /// Each part is opened through the one before it, so a link that is put there meanwhile is
 /// refused too. A pipe is not waited on. Links on the way to `folder` are followed.
@@ -16,8 +32,7 @@ use nix::sys::stat::Mode;
 /// # Errors
 ///
 /// There is no such file, or it cannot be read.
-pub fn read_unlinked(folder: &Path, file: &Path, most: u64) -> Result<Vec<u8>> {
-    let refused = |why| Error::new(ErrorKind::InvalidInput, why);
+pub fn open_unlinked(folder: &Path, file: &Path) -> Result<File> {
     let pass = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
     let mut held = open(folder, pass, Mode::empty())?;
     let mut names = file.components().peekable();
@@ -31,17 +46,16 @@ pub fn read_unlinked(folder: &Path, file: &Path, most: u64) -> Result<Vec<u8>> {
         }
         let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
         let file = File::from(openat(&held, name, flags, Mode::empty())?);
-        if !file.metadata()?.is_file() {
-            return Err(refused("it is not a file"));
-        }
-        let mut bytes = Vec::new();
-        file.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
-        return match bytes.len() as u64 > most {
-            true => Err(refused("it is too large")),
-            false => Ok(bytes),
+        return match file.metadata()?.is_file() {
+            true => Ok(file),
+            false => Err(refused("it is not a file")),
         };
     }
     Err(refused("it names no file"))
+}
+
+fn refused(why: &str) -> Error {
+    Error::new(ErrorKind::InvalidInput, why)
 }
 
 #[cfg(test)]

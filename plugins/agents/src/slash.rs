@@ -47,7 +47,7 @@ impl AgentsSlash {
                 let redact = |text: &str| session.redact_text(text);
                 let label = one_line(&info.label, &redact);
                 let mut said = format!("Started agent {} ({label})", info.id);
-                for note in agent.start_notes() {
+                for note in self.agents.start_notes(agent.as_ref()).await {
                     said.push_str(&format!("\n\n{}", session.redact_text(&note)));
                 }
                 if let Some(caution) = self.agents.caution(session.agent_load()) {
@@ -79,7 +79,12 @@ impl AgentsSlash {
         });
         let tables: Vec<String> = [
             table(TABLE_HEADER, agents.collect()),
-            table(DEFINITIONS_HEADER, definitions.collect()),
+            table(
+                DEFINITIONS_HEADER,
+                definitions
+                    .chain(self.agents.programs.iter().map(render::program_row))
+                    .collect(),
+            ),
         ]
         .into_iter()
         .flatten()

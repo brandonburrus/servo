@@ -46,6 +46,13 @@ impl App {
             return Some(self.agents_said(outcome));
         }
         if is_click(event)
+            && self.modal_seen().is_none()
+            && self.front() == Front::Prompt
+            && let Some(Press::Widget(widget, does)) = self.pressed(event)
+        {
+            return Some(self.presses_widget(widget, does));
+        }
+        if is_click(event)
             && let Some(Hit::Code { block, tag }) = self.hit_clicked(event)
             && let Some(Block::Reply { text, .. }) = self.blocks.get(block)
             && let Some(text) = crate::markdown::code_tagged(text, tag)
@@ -105,6 +112,7 @@ impl App {
                 .and_then(|screen| screen.click_open(event)),
             // A list and an ask leave the conversation in view.
             Front::Modal => match self.shown() {
+                Some(Shown::Handoff { screen, .. }) if !screen.lists() => None,
                 Some(Shown::List { .. } | Shown::Ask { .. }) => None,
                 _ => Some(self.click_modal(event)),
             },
@@ -149,7 +157,7 @@ impl App {
             Press::Row(row) if front == Front::Modal => self.click_list(row),
             Press::Row(row) if front == Front::Prompt => self.click_row(row),
             Press::Text(from, len) => {
-                let asks = matches!(self.shown(), Some(Shown::Ask { .. }));
+                let asks = self.shown().is_some_and(Shown::has_the_field);
                 if front != Front::Prompt && !asks {
                     return Clicked::Missed;
                 }
@@ -164,7 +172,7 @@ impl App {
             Press::Waiting(action) if front == Front::Prompt => {
                 Clicked::key(self.keymap.first(action))
             }
-            Press::Row(_) | Press::Waiting(_) | Press::Over => Clicked::Missed,
+            Press::Row(_) | Press::Waiting(_) | Press::Widget(..) | Press::Over => Clicked::Missed,
         }
     }
 

@@ -147,6 +147,11 @@ impl Supervisor {
         self.child_mut().output()
     }
 
+    /// The child's standard error, when the spec asked for it apart.
+    pub(crate) fn errors(&mut self) -> Option<Box<dyn tokio::io::AsyncRead + Send + Unpin>> {
+        self.child_mut().errors()
+    }
+
     /// Signal the child's whole process group.
     pub(crate) fn signal_group(&self, signal: Signal) -> servo_agent_sdk::Result<()> {
         self.child

@@ -296,10 +296,16 @@ impl<'a> Page<'a> {
     /// What somebody said or did.
     fn said(&mut self, payload: &EventPayload) {
         match payload {
-            EventPayload::UserMessage { content, typed, .. } => {
+            EventPayload::UserMessage {
+                content,
+                typed,
+                drafted,
+                ..
+            } => {
+                let typed = typed.clone().filter(|_| !drafted);
                 let whole = text_of(content);
                 self.by(Speaker::Asker);
-                self.text(&typed.clone().unwrap_or_else(|| typed_in(&whole)));
+                self.text(&typed.unwrap_or_else(|| typed_in(&whole)));
                 self.came_with(content, &whole);
             }
             EventPayload::OutsideMessage { content, from, .. } => {

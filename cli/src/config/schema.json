@@ -47,6 +47,13 @@
             "null"
           ]
         },
+        "critic_model": {
+          "description": "The model that `/critic` asks, as `provider/model`. Without one the first use asks which.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "disabled": {
           "default": false,
           "description": "Turns the plugin off.",
@@ -127,6 +134,84 @@
             "type": "string"
           },
           "description": "The models that short names in definition files stand for, as `provider/model`.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "programs": {
+          "additionalProperties": false,
+          "description": "Claude Code (`claude-code`) and Codex (`codex`) as agents: another path, whether to leave one out, and variables to hand on to it. Only your own config can set this.",
+          "properties": {
+            "claude-code": {
+              "additionalProperties": false,
+              "properties": {
+                "disabled": {
+                  "default": false,
+                  "description": "Leave it out.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "env": {
+                  "description": "Names of variables to hand on, such as an API key.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "description": "An absolute path to the program, in place of the first on PATH.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "codex": {
+              "additionalProperties": false,
+              "properties": {
+                "disabled": {
+                  "default": false,
+                  "description": "Leave it out.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "env": {
+                  "description": "Names of variables to hand on, such as an API key.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "description": "An absolute path to the program, in place of the first on PATH.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
           "type": [
             "object",
             "null"
@@ -560,6 +645,28 @@
       "additionalProperties": false,
       "description": "Reads AGENTS.md and rule files into the system prompt.",
       "properties": {
+        "claude_rules": {
+          "additionalProperties": false,
+          "description": "Rule files of Claude Code. Their folders default to `.claude/rules`.",
+          "properties": {
+            "directories": {
+              "description": "Folders inside the workspace to read them from. Replaces the default.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Whether these files are read. Default: true.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
         "disabled": {
           "default": false,
           "description": "Turns the plugin off.",
@@ -1902,7 +2009,7 @@
           "type": "boolean"
         },
         "changes": {
-          "description": "What reflection may change or suggest: `memory` for your memories, `context_files` for lines in files such as `AGENTS.md`, and `permissions` for commands to deny or to ask about. Only memories are changed without asking. Only your own config can set it.",
+          "description": "What reflection may change or suggest: `memory` for your memories, `context_files` for lines in files such as `AGENTS.md`, `permissions` for commands to deny or to ask about, `workflows` for work of several steps that you directed by hand, `agents` for definitions of helpers that you keep describing, and `outside` for something that is wrong in a ticket or a page that an MCP server gave. Only memories are changed without asking. Only your own config can set it.",
           "items": {
             "description": "A kind of change that reflection makes or suggests.",
             "oneOf": [
@@ -1919,6 +2026,21 @@
               {
                 "const": "permissions",
                 "description": "Commands that are denied, or that need your permission.",
+                "type": "string"
+              },
+              {
+                "const": "workflows",
+                "description": "Workflows for work that you direct by hand.",
+                "type": "string"
+              },
+              {
+                "const": "agents",
+                "description": "Agent definitions for helpers that you keep describing.",
+                "type": "string"
+              },
+              {
+                "const": "outside",
+                "description": "Corrections of something outside the project, such as a ticket, through an MCP server.",
                 "type": "string"
               }
             ]
@@ -3019,6 +3141,23 @@
             "string",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "widgets": {
+      "additionalProperties": false,
+      "description": "Runs small programs that add lines, pages, and commands to the interface.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

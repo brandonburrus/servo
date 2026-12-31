@@ -1,7 +1,7 @@
 import { type CSSProperties, createContext, createElement, useContext } from "react";
 import drawn from "../design/icons.json";
 import logos from "../design/logos.json";
-import lucide from "../design/lucide.json";
+import spaces from "../design/spaces.json";
 import ui from "../design/ui.json";
 import work from "../design/work.json";
 import type { Kind } from "../model/words";
@@ -52,13 +52,22 @@ export const COLORS: Record<string, string> = {
   gray: "--c0", red: "--c5", orange: "--c8", amber: "--c6", yellow: "--c9", lime: "--c10", green: "--c7",
   teal: "--c1", cyan: "--c11", blue: "--c2", indigo: "--c12", violet: "--c3", magenta: "--c4", rose: "--c13",
 };
-/** The names of the icons that a workspace can have. */
-export const SPACE_ICONS = Object.keys(lucide);
-/** Those that are not drawn in the middle of their box, and how far under it they are. */
-const LOW: Partial<Record<keyof typeof lucide, number>> = {
-  folder: -.33, star: -.33, bug: -.33, brush: -.33, house: -.33, store: -.33, leaf: -.33, coffee: -.33, calendar: -.33, rocket: -.17,
-  heart: .33, "tree-pine": .33, flame: .33, hammer: .33, gem: .33, car: .67,
-};
+/** An icon that a workspace can have: how it is drawn, other words for it, and how far under the middle of its box it is. */
+interface Drawn { d: string; says: string; low?: number }
+/** Those icons, by category. They are from Lucide, and a name that was given away once has to stay. */
+export const SPACE_ICONS = spaces as unknown as { name: string; icons: Record<string, Drawn> }[];
+const drawnAs = new Map(SPACE_ICONS.flatMap((it) => Object.entries(it.icons)));
+export const isSpaceIcon = (name: string) => drawnAs.has(name);
+/** The categories with what matches every word, in the name of the icon, in other words for it, or in the category. */
+export function iconsFor(text: string) {
+  const words = text.toLowerCase().split(/[\s-]+/).filter(Boolean);
+  return SPACE_ICONS.map(({ name, icons }) => ({
+    name, icons: Object.keys(icons).filter((it) => {
+      const says = `${it.replaceAll("-", " ")} ${icons[it]!.says} ${name.toLowerCase()}`;
+      return words.every((word) => says.includes(word));
+    }),
+  })).filter((it) => it.icons.length);
+}
 /** Whether every workspace is a gray folder. */
 export const PlainSpaces = createContext(false);
 
@@ -67,9 +76,9 @@ export function SpaceIcon({ icon, color, size = 16, stroke }: {
   icon: string | null; color: string | null; size?: number; stroke?: number;
 }) {
   const isPlain = useContext(PlainSpaces);
-  const name = !isPlain && icon && Object.hasOwn(lucide, icon) ? (icon as keyof typeof lucide) : "folder";
+  const it = (!isPlain && icon && drawnAs.get(icon)) || drawnAs.get("folder")!;
   const own = !isPlain && color && COLORS[color.toLowerCase()];
-  return <Line d={lucide[name]} low={LOW[name] ?? 0} size={size} color={own ? `var(${own})` : "var(--dim)"} {...(stroke ? { stroke } : {})} />;
+  return <Line d={it.d} low={it.low ?? 0} size={size} color={own ? `var(${own})` : "var(--dim)"} {...(stroke ? { stroke } : {})} />;
 }
 
 export const WorkIcon = ({ kind }: { kind: Kind }) => (

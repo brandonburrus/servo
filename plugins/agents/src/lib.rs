@@ -16,10 +16,12 @@ mod help;
 mod limits;
 mod mention;
 mod pages;
+mod program;
 mod prompt;
 mod render;
 mod settings;
 mod slash;
+mod sources;
 mod start;
 #[cfg(test)]
 mod testing;
@@ -30,8 +32,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    ChildSpec, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
-    SlashCommandOptions, StepAgent, grouped, joined,
+    AgentProgram, ChildSpec, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry,
+    Result, SlashCommandOptions, StepAgent, grouped, joined,
 };
 
 use crate::catalog::{Catalog, in_folder};
@@ -43,6 +45,7 @@ use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING
 use crate::slash::AgentsSlash;
 use crate::start::Agents;
 
+pub use program::{MARKER, Program, Start};
 pub use writing::{defined, defined_at, file_of, hash_of, written};
 
 /// The manifest id, which is also the top-level config key.
@@ -61,6 +64,8 @@ const NARROW_RULES: &[NarrowRule] = &[
     NarrowRule::user_only("critic_model"),
     // Trust in a project covers no folder outside it.
     NarrowRule::user_only("global_dirs"),
+    // It names programs that run outside the sandbox.
+    NarrowRule::user_only("programs"),
 ];
 
 /// The agents plugin, for the CLI composition root.
@@ -111,6 +116,22 @@ pub fn definition_file(config: &PluginConfig, step: &StepAgent) -> Option<(PathB
     Some((definition.path.clone(), definition.skills.clone()))
 }
 
+/// The program that `config` has under `name`, which is the one at `found` unless the owner
+/// named another.
+///
+/// # Errors
+///
+/// Settings that cannot be read, a program that the owner turned off, and one that is not
+/// installed.
+pub fn program(
+    config: &PluginConfig,
+    name: AgentProgram,
+    found: Option<PathBuf>,
+) -> Result<Program> {
+    let settings = Settings::read(config)?;
+    settings.program(name, found)
+}
+
 /// How many agents work at once.
 ///
 /// # Errors
@@ -149,6 +170,7 @@ impl Plugin for AgentsPlugin {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let agents = Arc::new(Agents::load(config)?);
+        registry.agent_sources(Arc::new(sources::Sources(agents.settings.dirs.clone())));
         // Kept when agents are off, so the ones a stored session has stay readable.
         registry.slash_command_with(
             Arc::new(AgentsSlash::new(Arc::clone(&agents))),
@@ -162,7 +184,7 @@ impl Plugin for AgentsPlugin {
             SlashCommandOptions::new().topic(HelpTopic::Background),
         );
         report(registry, &agents.settings.dirs.warnings, &agents.catalog);
-        if let Some(index) = DefinitionIndex::new(&agents.catalog) {
+        if let Some(index) = DefinitionIndex::new(&agents) {
             registry.prompt(Arc::new(index));
         }
         registry.name_source(Arc::new(Mentions::new(Arc::clone(&agents))));

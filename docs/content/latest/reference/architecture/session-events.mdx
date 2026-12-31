@@ -123,6 +123,7 @@ The default view maps each event to at most one message:
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `thinking.dropped`, `turn.finished` | No message. These record the mechanics of a turn. |
 | `model.changed`, `model.backup_skipped` | No message. They record a model switch, and a backup model that could not take over. |
 | `session.read_only` | No message. It records that no command of the session may write to its project. The prompt says so. |
+| `session.only_command` | No message. It records the one command that the session can run. The prompt says so. |
 | `session.renamed` | No message. It records a session name: one a person gave, or with `generated: true` one the summarizer wrote. The title is the latest name a person gave, else the latest generated one. |
 | `fork.taken`, `fork.untaken` | No message. They record that a fork's changes were brought into its source's checkout, and that this was reversed. |
 | `session.moved` | A developer message ahead of the next message, saying which folder the session left and which it is in now, and for a fork with its own worktree, what its files started as. |

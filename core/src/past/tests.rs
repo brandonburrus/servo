@@ -47,6 +47,15 @@ fn a_line_that_cannot_be_read_apart_is_left_out() {
     }
 }
 
+#[test]
+fn what_is_given_on_standard_input_is_kept_apart() {
+    let line = "mcp-jira edit --json - <<'END'\n{\"key\": \"API-42\"}\nEND";
+    let (plain, given) = apart(line).expect("a line");
+    assert_eq!(plain, "mcp-jira edit --json - <<'END'");
+    assert_eq!(given.expect("a text").trim(), "{\"key\": \"API-42\"}");
+    assert_eq!(apart("ls").expect("a line").1, None);
+}
+
 /// A session of `cwd` with `events` in it, and its id.
 fn stored(home: &std::path::Path, cwd: &str, more: Value, events: &[Value]) -> SessionId {
     let store = SessionStore::new(home);
@@ -127,6 +136,25 @@ async fn a_session_is_read_without_what_others_said_in_it() {
         json!({"type": "plugin.event", "plugin": "checkpoints", "kind": "undone",
         "data": {"files": ["src/a.rs"], "of_undo": false}}),
     );
+    let reply = json!({"type": "model.response", "req_id": "req_1", "msg_id": "msg_1",
+        "blocks": [], "finish_reason": "stop", "usage": {"input_tokens": 1, "output_tokens": 1},
+        "latency_ms": 1, "interrupted": false});
+    let child = stored(
+        home.path(),
+        &cwd,
+        json!({"depth": 1}),
+        &[reply.clone(), reply],
+    );
+    let queued = |id: &str, step: Option<&str>| {
+        json!({"type": "agent.queued", "id": id, "label": "one",
+            "spec": {"task": "Review it", "read_only": true, "step": step}})
+    };
+    events.push(queued("1", None));
+    events.push(
+        json!({"type": "agent.ended", "id": "1", "state": "finished",
+        "child_id": child, "reported": true}),
+    );
+    events.push(queued("2", Some("Test#3")));
     let id = stored(home.path(), &cwd, json!({}), &events);
 
     let read = past(home.path(), &cwd, &id)
@@ -151,9 +179,14 @@ async fn a_session_is_read_without_what_others_said_in_it() {
             PastWhat::Undone {
                 files: vec!["src/a.rs".to_owned()],
             },
+            PastWhat::Agent(
+                PastTask::new("Review it")
+                    .with_read_only(true)
+                    .with_requests(2)
+            ),
         ]
     );
-    assert_eq!(read.until, 12);
+    assert_eq!(read.until, 15);
 }
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 //! One model round: build the request, attempt and stream it, record the reply.
 
 use futures::stream::BoxStream;
-use servo_agent_sdk::{BTW_PURPOSE, ModelRef, NoticeKind};
+use servo_agent_sdk::{ModelRef, NoticeKind};
 
 use super::*;
 use crate::changed_messages::{self, logged_view};
@@ -114,7 +114,7 @@ impl<'a> ModelRound<'a> {
             return self.attempt(built, cancel, request).await;
         };
         let stop = cancel.child_token();
-        let closing = meter.closing();
+        let closing = meter.0.closing();
         let attempt = self.attempt(built, &stop, request);
         tokio::pin!(attempt);
         tokio::select! {
@@ -136,9 +136,9 @@ impl<'a> ModelRound<'a> {
             bytes,
         };
         match &self.session.beside {
-            Some(meter) => meter.follow(metering::Sending {
+            Some((meter, purpose)) => meter.follow(metering::Sending {
                 req_id: metering::side_id(),
-                purpose: Some(BTW_PURPOSE.to_owned()),
+                purpose: Some((*purpose).to_owned()),
                 ..asked
             }),
             None => self.session.meter().follow(asked),
@@ -147,13 +147,13 @@ impl<'a> ModelRound<'a> {
 
     /// Record `reply` in the session that this one is a copy of, when it is one.
     fn answered_beside(&self, sending: &Sending, reply: &Reply) {
-        let Some(meter) = &self.session.beside else {
+        let Some((meter, purpose)) = &self.session.beside else {
             return;
         };
         let settings = &self.session.settings;
         meter.answered(metering::Answered {
             req_id: metering::side_id(),
-            purpose: BTW_PURPOSE.to_owned(),
+            purpose: (*purpose).to_owned(),
             model: ModelRef::new(&settings.provider, &settings.model),
             finish: reply.finish.clone(),
             usage: reply.usage,

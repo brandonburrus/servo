@@ -41,6 +41,7 @@ impl Fixture {
             home: Some(self.base.clone()),
             servo_home: self.base.join("home"),
             trust: self.trust.clone(),
+            closed: Some(ClosedFiles::new(|file| file.ends_with("closed.local"))),
         }
     }
 
@@ -104,7 +105,7 @@ fn a_worktree_that_lacks_a_file_of_the_trusted_checkout_is_trusted() {
         .create(&fixture.repo, Some("fix"))
         .expect("created");
     assert!(fixture.trusted(&made.created.path));
-    assert_eq!(made.untrusted, None);
+    assert_eq!(made.warnings, []);
 }
 
 /// The committed config is what the worktree gets, and the person trusted the
@@ -124,7 +125,7 @@ fn a_worktree_whose_trust_file_differs_is_not_trusted_and_says_why() {
         .expect("created");
     assert!(fixture.trusted(&fixture.repo));
     assert!(!fixture.trusted(&made.created.path));
-    let warning = made.untrusted.expect("a warning");
+    let warning = made.warnings.first().expect("a warning");
     assert!(
         warning.message.contains(".servo.json differs there"),
         "{warning:?}"
@@ -830,4 +831,38 @@ fn auto_reports_any_other_failure() {
         .place(&fixture.repo)
         .expect_err("the root is a file");
     assert!(fail.to_string().contains("could not create"), "{fail}");
+}
+
+/// The copies are there before the trust is settled, which covers a config that git ignores.
+#[test]
+fn a_new_worktree_of_a_trusted_project_gets_the_ignored_files_that_are_named() {
+    let fixture = Fixture::new(false);
+    commit(&fixture.repo, ".gitignore", "*.local\n.servo.json\n");
+    commit(&fixture.repo, ".worktreeinclude", "*.local\n.servo.json\n");
+    for name in ["a.local", "closed.local"] {
+        fs::write(fixture.repo.join(name), name).expect("file");
+    }
+    fs::write(fixture.repo.join(".servo.json"), r#"{"secrets": {}}"#).expect("config");
+    let make = |name| fixture.worktrees(false).create(&fixture.repo, Some(name));
+
+    let made = make("before").expect("created");
+    assert!(!made.created.path.join("a.local").exists());
+    assert_eq!(made.lines().len(), 1, "{:?}", made.lines());
+
+    fixture
+        .trust
+        .grant(&ProjectContent::resolve(&fixture.repo).expect("content"))
+        .expect("grant");
+    let made = make("after").expect("created");
+    assert_eq!(
+        made.lines()[1],
+        "Copied .servo.json and a.local, which git ignores and .worktreeinclude names"
+    );
+    assert!(!made.created.path.join("closed.local").exists());
+    assert!(fixture.trusted(&made.created.path));
+    assert_eq!(made.warnings, []);
+    // One made from a worktree has those of the main checkout.
+    let worktrees = fixture.worktrees(false);
+    let below = worktrees.create(&made.created.path, Some("below"));
+    assert_eq!(below.expect("created").included, made.included);
 }

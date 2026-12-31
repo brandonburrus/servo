@@ -179,8 +179,9 @@ impl Conversation {
     /// Put `heading` above the answer at `at`, when it has another one.
     fn retitle(&mut self, at: usize, heading: Heading) {
         let same = |block: &Block| {
-            matches!(block, Block::Report { title, state, took_ms, .. }
-                if (title, state, took_ms) == (&heading.title, &heading.state, &heading.took_ms))
+            matches!(block, Block::Report { title, state, took_ms, program, .. }
+                if (title, state, took_ms, program)
+                    == (&heading.title, &heading.state, &heading.took_ms, &heading.program))
         };
         if self.blocks.get(at).is_none_or(same) {
             return;
@@ -190,12 +191,14 @@ impl Conversation {
             title,
             state,
             took_ms,
+            program,
             ..
         }) = self.blocks.get_mut(at)
         {
             *title = heading.title;
             *state = heading.state;
             *took_ms = heading.took_ms;
+            *program = heading.program;
         }
         // How it ended decides whether it is folded with what is around it.
         self.mark(group_start_at(self.blocks.all(), self.transcript, at));

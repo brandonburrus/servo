@@ -93,7 +93,7 @@ block is checked on its own, before precedence is applied.
 
 ### Scopes and precedence
 
-A server is defined in **user** config, in **project** config, or in the project root's `.mcp.json`:
+A server is defined in **user** config, in **project** config, or in the project root's `.mcp.json` or `.cursor/mcp.json`:
 
 - **User:** `SERVO_CONFIG`, else `$SERVO_HOME/config.json`, else
   `~/.servo/config.json`, over the shared `~/.agents/servo.json` when it exists.
@@ -117,7 +117,7 @@ A server is defined in **user** config, in **project** config, or in the project
   ([ADR-0072](../adr/0072-linked-worktrees-inherit-trust.md)).
   User-scope servers are always approved.
 - **Project `.mcp.json`** ([ADR-0127](../adr/0127-project-mcp-json-interoperability.md)): the project
-  root's `.mcp.json`, in Claude Code's shape, is the lowest server source. The
+  root's `.mcp.json`, in Claude Code's shape, comes after every Servo config. The
   root is the git repository root, or the workspace alone outside a repository.
   The file is a JSON object whose `mcpServers` map holds the servers:
   - **Fields.** `type` is `stdio`, `http`, its alias `streamable-http`, or `sse`; it
@@ -140,6 +140,8 @@ A server is defined in **user** config, in **project** config, or in the project
     a path, and a header run on the filled value. A server with a variable that has no
     value does not start, and says which. A filled value is never written, shown, or
     logged.
+    The owner's own config has its variables filled in the same way, and a `.servo.json`
+    does not.
   - **Trust and approval.** It is project scope: without the trust grant it
     contributes no servers, and each server still needs its own exact-definition
     approval. The approval shows the definition unfilled and names each variable, and
@@ -151,10 +153,13 @@ A server is defined in **user** config, in **project** config, or in the project
     `.servo.json` ([surfaces](#surfaces)). `servo mcp ls` names `.mcp.json` as
     the source.
 
+- **Project `.cursor/mcp.json`** ([other harnesses](other-harnesses.md#mcp-servers)): read from the same root by the same rules, for
+  trust, approval, and writes too. `${env:NAME}` is `${NAME}`, `${workspaceFolder}` the project root, and `${userHome}` the home directory.
+
 When the same name is defined in more than one file, the **nearest** definition
 wins whole: a project file nearer the working directory beats a farther one,
 every project `.servo.json` beats user config, user config beats the project
-root's `.mcp.json`, and `.mcp.json` is the lowest source. Definitions are never
+root's `.mcp.json`, and `.cursor/mcp.json` is the lowest source. Definitions are never
 merged field by field. Every losing definition is reported as `shadowed` with
 the file that won, by `servo mcp ls` and `/mcp ls`.
 
@@ -381,7 +386,9 @@ the kinds that the server says it has, and keeps at most 2,000 of each and 2,000
 **Kept between sessions.** What a server listed is written to `~/.servo/cache/mcp/<name>-<digest>.json`
 (directory `0700`, file `0600`), where the digest is of the server's whole definition, so that prompts and
 resources can be offered before the server has started. It holds names, titles, descriptions, addresses, and
-arguments, and never what a prompt or a resource holds.
+arguments, and never what a prompt or a resource holds. The names of its tools, and whether each is tagged read-only and not
+destructive, are in `<name>-<digest>.tools.json` beside it, for a plugin that asks which servers can change something
+(`HostContext::mcp_sources`, as [reflection](reflection.md#something-wrong-outside-the-project) does) without connecting.
 
 **Prompts.** The prompts of an approved server are the slash commands `/<server>:<prompt>`, through a
 [slash command source](plugin-system.md). A character of a prompt's name that a command cannot have is typed `_`.
@@ -617,7 +624,7 @@ person starts from a shell does. A server of an [Agent Plugin](agent-plugins.md#
   `--insecure`), which allows cleartext `http` even on loopback.
 - The `macos` executor write-protects every `.servo.json` under the working
   directory and from the project root down to it, and the project root's
-  `.mcp.json`, so a sandboxed command cannot ordinarily plant a server in a
+  `.mcp.json` and `.cursor/mcp.json`, so a sandboxed command cannot ordinarily plant a server in a
   trusted project and have it run after the next reload. The
   protection has a known limit: Seatbelt checks the path being created, so a
   command that builds a directory tree outside the workspace and renames it in
@@ -639,6 +646,8 @@ The plugin uses these additive `servo-agent-sdk` contributions, documented in
 the [plugin system](plugin-system.md):
 
 - `Command::help`, for help computed when asked.
+- `Command::preview`, for what the owner reads before a call in [a session with one command](permissions.md#a-session-with-one-command):
+  the tool, every argument, and the lines that differ from the item as the session read it last, when that answer was JSON with a field of the same name.
 - `PluginConfig::extension::<Vec<SettingsLayer>>()` (with `ConfigScope`), each
   file's own settings with its scope and path.
 - `HostContext::secrets()` (a `SecretsHandle`), the build's secret store, readable

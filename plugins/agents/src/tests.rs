@@ -109,6 +109,7 @@ fn the_manifest_is_the_config_key_and_says_what_a_project_may_only_lower() {
             ("allow_unenforced_read_only", NarrowCheck::UserOnly, None),
             ("critic_model", NarrowCheck::UserOnly, None),
             ("global_dirs", NarrowCheck::UserOnly, None),
+            ("programs", NarrowCheck::UserOnly, None),
         ]
     );
 }

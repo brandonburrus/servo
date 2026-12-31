@@ -18,11 +18,12 @@ use serde_json::{Map, Value};
 use servo_agent_core::{
     AgentOpen, AgentSetup, AgentWork, ChildHost, ChildRequest, Children, DiscardEvents, Emitter,
     LOGGING_WARNING_CODE, LinePlace, Lineage, NewSession, OpenedAgent, Permissions, PluginSet,
-    ProjectConfigPolicy, RedactionBoundary, Session, SessionStore, StoredConversation,
-    commands_from, granted_from,
+    ProgramFound, ProgramOpen, ProjectConfigPolicy, RedactionBoundary, Session, SessionStore,
+    StoredConversation, commands_from, granted_from,
 };
 use servo_agent_sdk::{
-    AgentWorktree, ApprovalReport, ChildSpawnSpec, SharedWorktree, SpendLimits, WorktreeLeft,
+    AgentProgram, AgentWorktree, ApprovalReport, ChildSpawnSpec, ProgramLaunch, ProgramPlace,
+    SharedWorktree, SpendLimits, WorktreeLeft,
 };
 use servo_agent_sdk::{CommandFilter, Error, Result as PluginResult};
 use servo_agent_sdk::{CommittedPayload, Event, EventPayload, SessionId, SessionMeta, Warning};
@@ -204,6 +205,37 @@ impl ChildHost for ChildSessions {
             .map_err(|fail| Error::Other(fail.message()))
     }
 
+    async fn find_program(&self, request: &ChildRequest<'_>) -> PluginResult<ProgramFound> {
+        self.check_program(request)
+            .await
+            .map_err(|fail| Error::Invalid(fail.message()))
+    }
+
+    async fn allow_program(
+        &self,
+        cwd: &Path,
+        program: AgentProgram,
+        place: ProgramPlace,
+    ) -> PluginResult<()> {
+        self.keep_allowed(cwd, program, place)
+            .await
+            .map_err(|fail| Error::Other(fail.message()))
+    }
+
+    async fn open_program(self: Arc<Self>, open: ProgramOpen<'_>) -> PluginResult<ProgramLaunch> {
+        self.launch(open)
+            .await
+            .map_err(|fail| Error::Other(fail.message()))
+    }
+
+    fn program_log(&self, session: &SessionId, number: u64) -> PluginResult<PathBuf> {
+        let dir = self
+            .store
+            .dir(session)
+            .map_err(|error| Error::Other(error.to_string()))?;
+        Ok(dir.join("agents").join(format!("{number}.jsonl")))
+    }
+
     fn stored(&self, session: &SessionId) -> PluginResult<Vec<Event>> {
         self.store
             .committed(session)
@@ -361,6 +393,7 @@ impl ChildSessions {
             depth: request.depth,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             approval: Some(self.unattended()),
             parent_redaction: Some(request.parent_redaction.clone()),

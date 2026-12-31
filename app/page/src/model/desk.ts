@@ -529,6 +529,10 @@ export class Desk extends Store implements Listener {
     }
   }
 
+  /** Whether the list stays as it is, because the pointer is over it. */
+  get isHeld() {
+    return this.holds;
+  }
   /** While the pointer is over the sidebar, nothing in it moves. */
   holdOrder(holds: boolean) {
     if (this.holds === holds) return;
@@ -674,6 +678,9 @@ export class Desk extends Store implements Listener {
       if (!find()) await this.list();
       const id = find();
       next = id ? this.conversation(id) : null;
+    } else if (to.type === "aside") {
+      // Servo starts it by itself, and the list then has it.
+      throw new Problem("That session is not there any more");
     } else {
       const cwd = to.cwd ?? at.cwd;
       const { root } = cwd === at.cwd ? at : await this.server.ask("folders.open", { path: cwd });

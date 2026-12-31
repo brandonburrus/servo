@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
-import { askOf } from "../src/model/ask";
+import { type Ask, askOf } from "../src/model/ask";
 import { type Desk } from "../src/model/desk";
 import { dayOf } from "../src/model/hall";
-import { fileOf, quickly } from "../src/model/manage";
+import { briefly, fileOf, quickly } from "../src/model/manage";
 import { runsHere } from "../src/model/own";
 import { Palette } from "../src/model/palette";
 import { Place } from "../src/model/place";
@@ -37,6 +37,24 @@ test("only a short command that hides nothing is answered without its card", () 
   // It is spelled out, so nothing is hidden.
   expect(ask("echo a\u202eb")!.command).toBe("echo a\\u{202e}b");
   expect(quickly(null)).toBeNull();
+  // The sidebar doesn't show the command, so it can't be approved there.
+  expect(briefly(ask("git push origin main"))).toBeNull();
+});
+
+test("only a short question with a few short choices is answered in the sidebar", () => {
+  const ask = (title: string, choices: string[], more = {}) =>
+    ({ kind: "question", id: "1.0", order: 1, title, choices: [], question: { id: "q", choices, takesSeveral: false, ...more } }) as unknown as Ask;
+  // What is shown is spelled out, and what is sent is what Servo offered.
+  expect(briefly(ask("Which one?", ["left", "ri\u202eght"]))!.choices).toEqual([
+    { name: "left", answer: { question_id: "q", reply: { answered_choices: { choices: ["left"] } } } },
+    { name: "ri\\u{202e}ght", answer: { question_id: "q", reply: { answered_choices: { choices: ["ri\u202eght"] } } } },
+  ]);
+  expect(briefly(ask("Which one?", []))).toBeNull();
+  expect(briefly(ask("Which one?", ["a", "b", "c", "d"]))).toBeNull();
+  expect(briefly(ask("Which one?", ["a", "b".repeat(25)]))).toBeNull();
+  expect(briefly(ask("Which one?", ["a", "b"], { takesSeveral: true }))).toBeNull();
+  expect(briefly(ask("W".repeat(161), ["a", "b"]))).toBeNull();
+  expect(briefly(ask("Which one?\nOr none", ["a", "b"]))).toBeNull();
 });
 
 /** A desk with a session of one turn, which nobody looks at. */
@@ -215,7 +233,7 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       await until("its question is known", () => !!desk.manage.known(id)?.ask);
       const quick = quickly(desk.manage.known(id)!.ask)!;
       expect(desk.manage.known(id)!.ask!.command).toBe("touch made");
-      await desk.manage.answer(id, quick.once);
+      expect(await desk.manage.answer(id, quick.once)).toBe(true);
       await until("it did it", () => existsSync(`${world.project}/made`));
       await until("it is done", () => desk.item(id)?.state === "idle");
       expect(desk.manage.toast).toBeNull();
@@ -265,8 +283,8 @@ describe.skipIf(!SERVO)("managing sessions", { timeout: 30_000 }, () => {
       await until("it is listed", () => settings.spaces.length === 1);
       settings.dress(root, { color: "teal" });
       settings.dress(root, { name: "Fresh" });
-      await until("the sidebar has it", () => desk.space(root).name === "Fresh");
-      expect(desk.space(root)).toMatchObject({ color: "teal" });
+      // Servo works on both at once, so either can be there first.
+      await until("the sidebar has both", () => desk.space(root).name === "Fresh" && desk.space(root).color === "teal");
       expect(settings.refusal(`workspace/${root}`)).toBeUndefined();
     } finally {
       await settings.server.leave();

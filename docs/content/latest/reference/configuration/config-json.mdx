@@ -173,7 +173,7 @@ error listing the installed plugins. The default build installs:
 `core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`,
 `context_files`, `skills`, `workflows`, `memory`, `reflection`, `search`, `github`,
-`auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, and `automations`.
+`auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, `automations`, and `widgets`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
 read it, and a project `.servo.json` that sets it needs no trust for it.
@@ -641,7 +641,7 @@ The `sandbox` and `tui` plugin halves are left out in the same way.
     "strategy": "per_message"
   },
   "context_files": {
-    "files": ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
+    "files": ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "CONTEXT.md", ".github/copilot-instructions.md"],
     "read_nested": true,
     "max_context_read_tokens": 3500,
     "max_context_read_lines": 200,
@@ -652,6 +652,10 @@ The `sandbox` and `tui` plugin halves are left out in the same way.
     "instruction_files": {
       "enabled": true,
       "directories": [".github/instructions"]
+    },
+    "claude_rules": {
+      "enabled": true,
+      "directories": [".claude/rules"]
     }
   },
   "mcp": {

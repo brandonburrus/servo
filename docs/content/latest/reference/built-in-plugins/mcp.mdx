@@ -108,6 +108,16 @@ config's directory, or the one holding that `.servo.json`. A `command` with no
 separator is looked up on `PATH`. Neither `args` nor `env` values are
 rewritten.
 
+### Variables
+
+In your own config, `${NAME}` and `${NAME:-default}` in `command`, `args`, `env`, `url`, and
+`headers` are filled from the environment when the server starts. A server with a variable that
+has no value and no default does not start, and the error names the variable. `servo mcp ls`
+shows the text as written.
+
+A project's `.servo.json` is not filled in, so such text there is passed on as it stands. The
+project's [`.mcp.json`](#a-projects-mcpjson) is, after you approve it.
+
 ### Secret references
 
 A value in `env` or `headers` is either a plain string or a secret reference,
@@ -146,7 +156,8 @@ block is checked on its own, before precedence is applied.
 
 ### Scopes and precedence
 
-A server is defined in user config, in project config, or in the project's `.mcp.json`:
+A server is defined in user config, in project config, or in the project's `.mcp.json` or
+`.cursor/mcp.json`:
 
 - **User:** `SERVO_CONFIG`, else `$SERVO_HOME/config.json`, else
   `~/.servo/config.json`, over the shared `~/.agents/servo.json`.
@@ -154,10 +165,11 @@ A server is defined in user config, in project config, or in the project's `.mcp
   directory.
 - **[`.mcp.json`](#a-projects-mcpjson):** the one in the project root, also with the scope
   `project`.
+- **[`.cursor/mcp.json`](#a-projects-cursormcpjson):** the one in the project root, too.
 
 When the same name is defined in more than one file, the definition in the file
 nearest the working directory wins whole. Any `.servo.json` beats the user config, and
-the user config beats `.mcp.json`.
+the user config beats `.mcp.json`, which beats `.cursor/mcp.json`.
 
 Definitions are never merged field by field: Servo merges objects key by
 key, which would build a server that neither file wrote, so the plugin reads
@@ -190,6 +202,17 @@ the variable. The page you approve on shows the text as written.
 
 A `servo run` in a project you do not trust goes on without these servers, and a warning
 names the file. Servo never writes the file: `add` and `rm` change only Servo's own config.
+
+### A project's `.cursor/mcp.json`
+
+A `.cursor/mcp.json` in the project root is read the same way and needs the same approvals. Its
+variables have Cursor's names:
+
+| Variable | Value |
+|---|---|
+| `${env:NAME}` | The same as `${NAME}` |
+| `${workspaceFolder}` | The project root |
+| `${userHome}` | Your home directory |
 
 ### Project trust
 
@@ -370,7 +393,8 @@ that a command name cannot have is typed as `_`.
 `mcp-<server> --read <address>`. The tool list says how many there are.
 
 Servo keeps the names, titles, descriptions, and addresses under `cache/mcp/` in its home,
-so that it can offer them before the server has started. It never keeps what
+so that it can offer them before the server has started. It also keeps the name of each tool and
+whether the tool only reads, for [reflection](/reference/built-in-plugins/reflection/#something-that-an-mcp-server-gave). It never keeps what
 a prompt or a resource holds. You can delete the folder at any time.
 
 ## Permission
@@ -597,7 +621,7 @@ The boundary is the configuration that names a server:
   login is interactive.
 - Config secret references cannot use the reserved `mcp/` login namespace.
 
-On macOS, the `macos` executor also write-protects every `.servo.json` and `.mcp.json`
+On macOS, the `macos` executor also write-protects every `.servo.json`, `.mcp.json`, and `.cursor/mcp.json`
 under the working directory and from the project root down to it, so a sandboxed command
 cannot ordinarily plant a server in a trusted project and have it run after the
 next reload.

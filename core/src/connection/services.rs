@@ -34,7 +34,7 @@ pub(super) struct Services {
     /// What is sent once the command is over, each with the line that is shown for it.
     submitted: Mutex<Vec<(String, Option<String>)>>,
     /// What the command has for the person to go on typing, sent like those.
-    fill: Mutex<Option<String>>,
+    fill: Mutex<Option<FillPrompt>>,
     /// Whether the command said that it did what was asked of it.
     done: AtomicBool,
 }
@@ -81,7 +81,7 @@ impl Services {
                 .tell(&SubmitParams::new(self.link.session(), text).with_line(line));
         }
         if let Some(text) = lock(&self.fill).take() {
-            self.link.tell(&FillPrompt::new(text));
+            self.link.tell(&text);
         }
     }
 }
@@ -218,8 +218,13 @@ impl FrontendServices for Services {
     }
 
     /// Whether the field is free is the client's to say, once it has the text.
+    fn paste_prompt(&self, text: &str) -> Result<()> {
+        *lock(&self.fill) = Some(FillPrompt::new(text).with_pasted(true));
+        Ok(())
+    }
+
     fn fill_prompt(&self, text: &str) -> Result<()> {
-        *lock(&self.fill) = Some(text.to_owned());
+        *lock(&self.fill) = Some(FillPrompt::new(text));
         Ok(())
     }
 

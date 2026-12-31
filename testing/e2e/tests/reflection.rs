@@ -6,7 +6,10 @@
 use std::process::Command;
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Terminal, Workspace, runs, says, told, wait_until};
+use servo_agent_e2e::common::agents::{
+    Terminal, Workspace, offers, runs, says, to, told, tool_result, wait_until,
+};
+use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 
 const CORRECTION: &str = "Always use pnpm here, never npm";
@@ -43,6 +46,14 @@ fn terminal(work: &Workspace, mock: &Mock) -> Terminal {
     Terminal::start(&servo(work, mock))
 }
 
+/// Type `text` by hand and send it. All at once would look like a paste, and a paste proves nothing.
+fn types(open: &mut Terminal, text: &str) {
+    for key in text.chars() {
+        open.press(&key.to_string());
+    }
+    open.press("\r");
+}
+
 /// Hours ago, as `date` of macOS or of Linux says it.
 fn hours_ago(hours: u8) -> String {
     let said = |args: &[&str]| {
@@ -57,21 +68,21 @@ fn hours_ago(hours: u8) -> String {
     String::from_utf8(text).expect("text").trim().to_owned()
 }
 
-/// Rewrite the log of the only session as one that ended hours ago. Gives the number of the
-/// owner's message.
-fn age(work: &Workspace) -> u64 {
-    let id = work.session_of(CORRECTION);
+/// Rewrite the log of the only session as one that ended hours ago. Gives the numbers of the
+/// owner's messages.
+fn age(work: &Workspace, task: &str) -> Vec<u64> {
+    let id = work.session_of(task);
     let folder = work.home.join("sessions").join(id);
     let log = folder.join("events.jsonl");
     let text = std::fs::read_to_string(&log).expect("the log");
-    let (mut aged, mut message) = (String::new(), None);
+    let (mut aged, mut messages) = (String::new(), Vec::new());
     let ago = hours_ago(5);
     for line in text.lines() {
         let mut event: Value = serde_json::from_str(line).expect("an event");
         event["ts"] = ago.clone().into();
         if event["type"] == "user.message" {
             assert!(event["keyed"].is_array(), "it was typed by hand: {event}");
-            message = event["seq"].as_u64();
+            messages.extend(event["seq"].as_u64());
         }
         aged.push_str(&format!("{event}\n"));
     }
@@ -81,7 +92,7 @@ fn age(work: &Workspace) -> u64 {
     let mut meta: Value = serde_json::from_str(&text).expect("JSON");
     meta["updated_at"] = ago.into();
     std::fs::write(&index, meta.to_string()).expect("the index");
-    message.expect("a message")
+    messages
 }
 
 /// This one takes over a minute, since the first look comes that long after a session starts.
@@ -92,15 +103,11 @@ fn what_was_corrected_once_is_there_in_a_later_session() {
     configure(&work, &first, &json!({}));
     let mut open = terminal(&work, &first);
     open.wait_for("reader");
-    // All at once would look like a paste, and a paste proves nothing.
-    for key in CORRECTION.chars() {
-        open.press(&key.to_string());
-    }
-    open.press("\r");
+    types(&mut open, CORRECTION);
     open.wait_for("pnpm it is");
     open.enter("/quit");
     open.wait_to_end();
-    let message = age(&work);
+    let message = age(&work, CORRECTION)[0];
 
     let seen = json!({"lessons": [{
         "kind": "said", "quotes": [{"n": message, "text": CORRECTION}],
@@ -254,6 +261,45 @@ fn what_is_accepted_is_written_and_works_in_the_next_session() {
     assert!(request.contains(LESSON), "{request}");
 }
 
+/// The file is written by the host, so the project stays trusted and the next session starts
+/// without a question.
+#[test]
+fn an_accepted_agent_definition_is_known_in_the_next_session() {
+    const TEXT: &str = "---\nname: race-reviewer\ndescription: Looks for race conditions\n\
+        read_only: true\n---\n\nLook only for race conditions.\n";
+    let work = two_wait();
+    let project = work.project.to_string_lossy().into_owned();
+    let agent = json!({"agent": {"name": "race-reviewer", "about": "Looks for race conditions",
+        "text": TEXT, "old": null, "file": ".servo/agents/race-reviewer.md", "read_only": true}});
+    let waits = json!({"projects": {project: [
+        {"id": "a", "session": "ses_gone", "at": 1_798_000_000, "does": agent, "rank": 2},
+    ]}});
+    let file = work.home.join("plugins/reflection/suggestions.json");
+    std::fs::write(file, waits.to_string()).expect("the suggestions");
+    let mock = Mock::start(vec![says("I know")]);
+    configure(&work, &mock, &json!({}));
+    work.succeeds(&mock, &["trust", "grant"]);
+    let mut open = terminal(&work, &mock);
+    open.wait_for("reader");
+    open.enter("/reflect");
+    open.wait_for("new agent");
+    open.wait_for("This agent changes no files.");
+    open.wait_for("It works from the next session on");
+    open.press("\r");
+    open.wait_for("Done, and not committed");
+    open.press("\x1b");
+    open.wait_until_gone("Done, and not committed");
+    open.enter("/quit");
+    open.wait_to_end();
+    let file = work.project.join(".servo/agents/race-reviewer.md");
+    assert_eq!(std::fs::read_to_string(file).expect("the file"), TEXT);
+
+    let next = servo(&work, &mock).args(["run", "who is there"]).output();
+    assert!(next.expect("servo runs").status.success());
+    let request = mock.requests()[0].to_string();
+    assert!(request.contains("race-reviewer"), "{request}");
+}
+
 /// The model rewords a suggestion in a session of its own, and the user decides on it there.
 #[test]
 fn a_suggestion_is_talked_over_and_reworded_in_a_review() {
@@ -355,4 +401,181 @@ fn a_line_that_names_a_deleted_script_is_found_and_taken_out() {
     let agents = std::fs::read_to_string(work.project.join("AGENTS.md")).expect("the file");
     assert_eq!(agents, "# Rules\n\n- Be kind\n");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}
+
+/// This one takes over a minute too. The owner asks for the same round three times, and accepts a
+/// workflow that does it.
+#[test]
+fn rounds_by_hand_become_a_workflow() {
+    const TEXT: &str = "---\nname: until-clean\ndescription: Review and fix until it is clean\n\
+        limits: none\n---\n\n# Review\nresult: the problems\n\nLook for problems.\n\n\
+        # Fix\n\nFix the problems of Review.\n";
+    let work = Workspace::repo();
+    let first = Mock::start(vec![
+        says("two problems"),
+        says("one left"),
+        says("all clean"),
+    ]);
+    configure(&work, &first, &json!({}));
+    work.succeeds(&first, &["trust", "grant"]);
+    let mut open = terminal(&work, &first);
+    open.wait_for("reader");
+    for (ask, reply) in [
+        ("review the cart", "two problems"),
+        ("fix them and review", "one left"),
+        ("and once more", "all clean"),
+    ] {
+        types(&mut open, ask);
+        open.wait_for(reply);
+    }
+    open.enter("/quit");
+    open.wait_to_end();
+    let rounds = age(&work, "review the cart");
+    assert_eq!(rounds.len(), 3);
+
+    let seen = json!({"lessons": [], "used": [], "by_hand": [
+        {"what": "Review and fix the cart", "times": [rounds], "rounds": rounds, "before": null},
+    ]});
+    let second = Mock::start(vec![
+        says("hello there"),
+        says(&seen.to_string()),
+        says(&json!({"same_as": null, "text": TEXT}).to_string()),
+    ]);
+    configure(&work, &second, &json!({"auto": true}));
+    let mut open = terminal(&work, &second);
+    open.wait_for("reader");
+    open.enter("hi");
+    open.wait_for("hello there");
+    std::thread::sleep(std::time::Duration::from_secs(55));
+    wait_until("the workflow is written", || second.received() == 3);
+    let asked = second.requests();
+    assert!(asked[1].to_string().contains("by_hand"));
+    let input = told(&asked[2], "user").concat();
+    assert!(input.contains("fix them and review"), "{input}");
+
+    open.enter("/reflect");
+    open.wait_for("until-clean");
+    open.wait_for("new workflow");
+    open.wait_for("What you did by hand");
+    // The whole file has to be on screen before it can be accepted.
+    open.press("\r");
+    open.wait_for("Read it to the end first");
+    open.wait_for("You start it in /workflows");
+    open.press("\r");
+    open.wait_for("Done, and not committed");
+    open.press("\x1b");
+    open.wait_until_gone("Done, and not committed");
+    open.enter("/quit");
+    open.wait_to_end();
+    let file = work
+        .project
+        .join(".servo/workflows/until-clean/WORKFLOW.md");
+    let text = std::fs::read_to_string(file).expect("the workflow");
+    let want = TEXT.replace("limits: none", "limits: { requests: 20 }");
+    assert_eq!(text, want);
+    let list = work.succeeds(&second, &["workflow", "list"]);
+    let list = String::from_utf8_lossy(&list.stdout);
+    assert!(list.contains("until-clean"), "{list}");
+    assert!(second.failures().is_empty(), "{:?}", second.failures());
+}
+
+/// This one takes over a minute too. A ticket that an MCP server gave is wrong, and a session that
+/// has only that server's command corrects it, once the owner said yes to the exact change.
+#[test]
+fn a_ticket_that_the_user_corrected_is_updated_after_a_yes() {
+    const READ: &str = "mcp-fixture echo --text 'API-42: the limit is 100'";
+    const SAID: &str = "the ticket is wrong, the limit is 500";
+    let work = Workspace::repo();
+    work.write("tags.json", r#"{"echo": {"readOnlyHint": true}}"#);
+    let with_server = |mock: &Mock, reflection: &Value| {
+        configure(&work, mock, reflection);
+        let file = work.home.join("config.json");
+        let text = std::fs::read_to_string(&file).expect("the config");
+        let mut config: Value = serde_json::from_str(&text).expect("JSON");
+        config["permissions"] = json!({"mode": "all"});
+        config["mcp"] = json!({"servers": {"fixture": {
+            "command": harness::binary(harness::MCP_FIXTURE),
+            "env": {"FIXTURE_TAGS": work.project.join("tags.json")},
+        }}});
+        std::fs::write(&file, config.to_string()).expect("the config");
+    };
+    let first = Mock::start(vec![runs(READ), says("it says 100"), says("500 then")]);
+    with_server(&first, &json!({}));
+    work.succeeds(&first, &["trust", "grant"]);
+    let mut open = terminal(&work, &first);
+    open.wait_for("reader");
+    types(&mut open, "build API-42");
+    open.wait_for("it says 100");
+    types(&mut open, SAID);
+    open.wait_for("500 then");
+    open.enter("/quit");
+    open.wait_to_end();
+    let said = age(&work, "build API-42")[1];
+    let log = work.log_of("build API-42");
+    let read = log.iter().find(|event| event["type"] == "tool.finished");
+    let read = read.expect("the call")["seq"].clone();
+
+    let seen = json!({"lessons": [], "used": [], "outside": [{
+        "read": read, "item": "API-42", "asked": null,
+        "quotes": [{"n": said, "text": "the limit is 500"}],
+    }]});
+    let wrote = json!({"wrong": "The limit is 100.", "right": "The limit is 500.",
+        "all_said": true});
+    let task = "Something in API-42 is wrong";
+    let second = Mock::start(vec![
+        to("hi", says("hello there")),
+        to("build API-42", says(&seen.to_string())),
+        to("read_with", says(&wrote.to_string())),
+        to(task, runs(READ)),
+        to(task, runs("ls; mcp-fixture add --a 1 --b 499")),
+        to(task, runs("mcp-fixture add --a 1 --b 499")),
+        to(task, says("I set it to 500")),
+    ]);
+    with_server(&second, &json!({"auto": true}));
+    let mut open = terminal(&work, &second);
+    open.wait_for("reader");
+    open.enter("hi");
+    open.wait_for("hello there");
+    std::thread::sleep(std::time::Duration::from_secs(55));
+    wait_until("the correction is worded", || second.received() == 3);
+    open.enter("/reflect");
+    open.wait_for("Update API-42?");
+    open.wait_for("Servo makes this change through the fixture MCP server.");
+    open.press("\r");
+    open.wait_for("A session in the background makes the change");
+    open.press("\x1b");
+    open.wait_until_gone("A session in the background makes the change");
+    wait_until("it is asked", || second.received() == 6);
+
+    open.enter("/sessions");
+    open.wait_for("Needs you");
+    open.press("\r");
+    open.wait_for("Send this change through the fixture MCP server?");
+    open.wait_for("b: 499");
+    // It starts on the no, and takes no key for its first moment.
+    wait_until("the yes is marked", || {
+        if !open.selects("Once") {
+            open.press("\x1b[B");
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+        open.selects("Once")
+    });
+    open.press("\r");
+    open.wait_for("I set it to 500");
+    open.enter("/quit");
+    open.wait_to_end();
+
+    let asked = second.requests_to(task);
+    assert_eq!(asked.len(), 4);
+    let system = told(&asked[0], "system").concat();
+    assert!(system.contains("You can run one command in this session, `mcp-fixture`"));
+    assert!(!asked[0].to_string().contains("the ticket is wrong"));
+    assert!(offers(&asked[0], "mcp-fixture"), "{system}");
+    for other in ["memory", "agent", "workflow", "wake"] {
+        assert!(!offers(&asked[0], other), "{system}");
+    }
+    assert!(tool_result(&asked[1]).contains("the limit is 100"));
+    assert!(tool_result(&asked[2]).contains("it can run only `mcp-fixture`"));
+    assert!(tool_result(&asked[3]).contains("500"));
+    assert!(second.failures().is_empty(), "{:?}", second.failures());
 }

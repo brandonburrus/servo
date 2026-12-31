@@ -212,6 +212,8 @@ impl App {
             base,
             purpose,
             read_only,
+            only_command,
+            handed_off_from,
             ..
         } = new.unwrap_or_default();
         let start = Start {
@@ -220,6 +222,8 @@ impl App {
             base,
             purpose,
             read_only_if_held: read_only,
+            only_command,
+            handed_off_from,
             source: Some(SessionSource::App),
             walk,
             ..self.library.start_in(session, dir.as_deref())

@@ -6,13 +6,15 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rmcp::model::Tool;
 use servo_agent_sdk::{
-    Command, CommandEffect, CommandIo, CommandSpec, Invocation, Result, SessionOps,
+    Command, CommandEffect, CommandIo, CommandPreview, CommandSpec, Error, Invocation, Result,
+    SessionOps,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::args;
 use crate::connection::{Connections, Server};
 use crate::error::{Kind, McpError};
+use crate::preview::Reads;
 use crate::render;
 use crate::resources;
 
@@ -156,6 +158,8 @@ fn can_be_named(tool: &str) -> bool {
 pub(crate) struct McpCommand {
     server: Arc<Server>,
     connections: Arc<Connections>,
+    /// What a session with only this command has read of the items it may change.
+    reads: Reads,
 }
 
 impl McpCommand {
@@ -163,6 +167,7 @@ impl McpCommand {
         Self {
             server,
             connections,
+            reads: Reads::default(),
         }
     }
 
@@ -420,6 +425,42 @@ impl Command for McpCommand {
         true
     }
 
+    async fn preview(&self, argv: &[String], stdin: &[u8]) -> Result<Option<CommandPreview>> {
+        let told =
+            |error: &McpError| Error::Invalid(format!("{}: {}", error.problem(), error.hint()));
+        let request = self.read(argv).map_err(|error| told(&error))?;
+        let (
+            Request::Tool {
+                name,
+                arguments: Some(arguments),
+            },
+            Some(cwd),
+        ) = (request, self.connections.known_cwd())
+        else {
+            return Ok(None);
+        };
+        let tools = self
+            .server
+            .tools(&cwd)
+            .await
+            .map_err(|error| told(&error))?;
+        let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
+            let server = self.server.name();
+            return Err(Error::Invalid(format!(
+                "{name} is not a tool of the {server} server"
+            )));
+        };
+        let stdin = (!stdin.is_empty()).then_some(stdin);
+        let arguments = args::parse(&tool.input_schema, arguments, stdin);
+        let arguments = arguments.map_err(|error| told(&error))?;
+        let question = format!(
+            "Send this change through the {} MCP server?",
+            self.server.name()
+        );
+        let about = self.reads.about(name, &arguments);
+        Ok(Some(CommandPreview::new(question, about)))
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         self.connections
             .elicitation()
@@ -433,6 +474,10 @@ impl Command for McpCommand {
                 self.hold(&invocation).as_ref(),
             )
             .await;
+        let session = invocation.session.as_ref();
+        if outcome.exit_code == 0 && session.is_some_and(|it| it.only_command().is_some()) {
+            self.reads.note(&invocation.argv, &outcome.stdout);
+        }
         write(io.stdout(), &outcome.stdout).await?;
         write(io.stderr(), &outcome.stderr).await?;
         Ok(outcome.exit_code)

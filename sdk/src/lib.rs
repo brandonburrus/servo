@@ -39,6 +39,8 @@ macro_rules! with_fields {
 #[cfg(feature = "plugin")]
 mod admin;
 #[cfg(feature = "plugin")]
+mod agent_sources;
+#[cfg(feature = "plugin")]
 mod agents;
 #[cfg(feature = "plugin")]
 mod assignment;
@@ -60,6 +62,8 @@ mod browser;
 mod browsing;
 #[cfg(feature = "plugin")]
 pub mod changes;
+#[cfg(feature = "plugin")]
+mod closed_files;
 #[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
@@ -94,6 +98,8 @@ pub mod host;
 #[cfg(feature = "plugin")]
 mod hosted;
 #[cfg(feature = "plugin")]
+mod import;
+#[cfg(feature = "plugin")]
 mod inputs;
 #[cfg(feature = "plugin")]
 mod inspection;
@@ -110,6 +116,8 @@ mod lines;
 mod manager;
 #[cfg(feature = "plugin")]
 mod manifest;
+#[cfg(feature = "plugin")]
+mod mcp_sources;
 #[cfg(feature = "plugin")]
 mod memory_store;
 #[cfg(feature = "plugin")]
@@ -142,6 +150,8 @@ mod plugin;
 mod pricing;
 #[cfg(all(feature = "process", unix))]
 mod process;
+#[cfg(feature = "plugin")]
+mod programs;
 #[cfg(feature = "plugin")]
 mod prompt;
 #[cfg(feature = "plugin")]
@@ -190,6 +200,8 @@ mod unlinked;
 mod update;
 #[cfg(feature = "plugin")]
 pub mod usage_file;
+#[cfg(feature = "plugin")]
+mod workflow_sources;
 
 #[cfg(feature = "palette")]
 pub mod palette;
@@ -197,6 +209,8 @@ pub mod palette;
 pub mod protocol;
 #[cfg(feature = "plugin")]
 mod warning;
+#[cfg(feature = "plugin")]
+mod widgets;
 #[cfg(feature = "plugin")]
 mod workflow;
 
@@ -206,6 +220,8 @@ pub use futures::stream::BoxStream;
 pub use tokio_util::sync::CancellationToken;
 #[cfg(feature = "plugin")]
 pub use warning::Warning;
+#[cfg(feature = "plugin")]
+pub use widgets::{WidgetChild, WidgetCosts, WidgetHost, WidgetRun, Widgets};
 
 #[cfg(feature = "plugin")]
 pub use github::{
@@ -221,6 +237,8 @@ pub use admin::{
     PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle, SettingChange,
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
+#[cfg(feature = "plugin")]
+pub use agent_sources::{AgentDraft, AgentSources, AgentSourcesHandle, KnownAgent};
 #[cfg(feature = "plugin")]
 pub use agents::{
     AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
@@ -271,9 +289,11 @@ pub use changes::{
     FileDiff, Hunk, LineCounts, LineSide,
 };
 #[cfg(feature = "plugin")]
+pub use closed_files::ClosedFiles;
+#[cfg(feature = "plugin")]
 pub use command::{
-    Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, PictureHost,
-    QuestionHost, SubcommandSpec, TimeoutPaused,
+    Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandPreview, CommandSpec,
+    Invocation, PictureHost, QuestionHost, SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
 pub use context::{
@@ -302,13 +322,13 @@ pub use executor::{
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
-    CommandActivity, CommandDoc, CommandLevel, Completion, CompletionKind, Completions,
-    EditingMode, FormActivity, Frontend, FrontendHost, FrontendServices, FrontendStart, HelpEntry,
-    HelpSection, HelpTopic, KeyNames, Logo, Machine, NewSession, Page, PageContent, PageDetail,
-    PagePart, PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
-    PromptAdornmentSpan, PromptLights, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
-    TranscriptVerbosity,
+    AsideSession, CommandActivity, CommandDoc, CommandLevel, Completion, CompletionKind,
+    Completions, EditingMode, FormActivity, Frontend, FrontendHost, FrontendServices,
+    FrontendStart, HelpEntry, HelpSection, HelpTopic, ImportFrom, KeyNames, Logo, Machine,
+    NewSession, Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptLights, SlashCommand,
+    SlashCommandEntry, SlashCommandOptions, SlashCommandSource, StoredSession, SubmitWhileRunning,
+    SwitchTo, Switched, TakesHandoff, ThinkingVerbosity, TranscriptVerbosity,
 };
 #[cfg(feature = "plugin")]
 pub use given::GivenServers;
@@ -331,6 +351,10 @@ pub use hooks::{
 };
 #[cfg(feature = "plugin")]
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
+#[cfg(feature = "plugin")]
+pub use import::{
+    IMPORT_TOOLS, ImportAdmin, ImportOffer, ImportReport, ImportRow, ImportState, ImportWhole,
+};
 #[cfg(feature = "plugin")]
 pub use inputs::{FilledInputs, FormInput, InputForm, InputTakes};
 #[cfg(feature = "plugin")]
@@ -364,6 +388,8 @@ pub use manifest::{
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "plugin")]
+pub use mcp_sources::{KnownServer, KnownTool, McpSources, McpSourcesHandle};
+#[cfg(feature = "plugin")]
 pub use memory_store::{
     KeptMemory, Memories, MemoryBy, MemoryChange, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed,
     MemoryProblem, MemoryStore, MemoryWhat, SessionMemory,
@@ -392,19 +418,22 @@ pub use page_actions::{
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
-pub use past::{PastCommand, PastPart, PastSession, PastSessions, PastText, PastWhat, PastWords};
+pub use past::{
+    PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat, PastWords,
+};
 #[cfg(feature = "plugin")]
 pub use paths::{
     AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, BROWSER_DIR, CACHE_DIR, CHATS_DIR,
-    CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE,
+    CONFIG_FILE, CREDENTIALS_FILE, CURSOR_MCP_FILE, DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE,
     EDITOR_SETTINGS_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED,
-    HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR,
-    LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGE_CACHE_DIR, PACKAGES_DATA_DIR,
-    PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES, PROJECT_MCP_FILE, REAPED_FILE,
-    RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
-    SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_USAGE_FILE,
-    SESSIONS_DIR, SHARED_CONFIG_FILE, SSH_DIR, SSH_READABLE, STORAGE_FILE, THEMES_DIR, TRUST_FILE,
-    TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE,
+    HOME_WRITE_PROTECTED, IMPORTS_FILE, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX,
+    LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGE_CACHE_DIR,
+    PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES,
+    PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
+    SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_RUN_DIR, SESSION_STATE_DIRS,
+    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_USAGE_FILE, SESSIONS_DIR, SHARED_CONFIG_FILE,
+    SSH_DIR, SSH_READABLE, STORAGE_FILE, THEMES_DIR, TRUST_FILE, TRUST_FILES_FILE, TURN_LOCK_FILE,
+    UNSAVED_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE, WIDGET_STATE_DIR, WIDGETS_DIR,
     WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
     lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
@@ -432,6 +461,11 @@ pub use pricing::{
 };
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
+#[cfg(feature = "plugin")]
+pub use programs::{
+    FoundProgram, FoundPrograms, ProgramDriver, ProgramLaunch, ProgramNews, ProgramPlace,
+    ProgramQuestion, ProgramStep, ProgramWants,
+};
 #[cfg(feature = "plugin")]
 pub use prompt::{InstructionSource, PromptBlock, PromptContribution, PromptEntry};
 #[cfg(feature = "plugin")]
@@ -480,12 +514,12 @@ pub use secrets::{
 #[cfg(feature = "plugin")]
 pub use session::{
     Activity, AgentBrief, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec,
-    ConfigApplied, Delivery, EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo,
-    Moment, OwnTurn, PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd,
-    SessionDriver, SessionHandle, SessionOps, SessionRef, SharedWorktree, Spawned, StayOpen,
-    StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome,
-    ViewItem, ViewPages, ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, WorktreeLeft,
-    counts_as_request,
+    ConfigApplied, Delivery, EventStream, HANDOFF_PURPOSE, HistoryPage, InspectedMessage,
+    Inspection, ModelInfo, Moment, OwnTurn, PromptReport, PromptSize, ReasoningInfo, ReloadReport,
+    ReplyEnd, SessionDriver, SessionHandle, SessionOps, SessionRef, SharedWorktree, Spawned,
+    StayOpen, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TITLE_PURPOSE,
+    TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed, WatchFrom, Watched, WorkOrigin,
+    WorktreeLeft, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
@@ -516,8 +550,10 @@ pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name,
 #[cfg(feature = "plugin")]
 pub use tokens::{calibration, estimate_tokens, scaled};
 #[cfg(all(unix, feature = "files"))]
-pub use unlinked::read_unlinked;
+pub use unlinked::{open_unlinked, read_unlinked};
 #[cfg(feature = "plugin")]
 pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
 #[cfg(feature = "plugin")]
 pub use workflow::{StepAgent, WorkflowHost, WorkflowSupport};
+#[cfg(feature = "plugin")]
+pub use workflow_sources::{KnownWorkflow, WorkflowDraft, WorkflowSources, WorkflowSourcesHandle};

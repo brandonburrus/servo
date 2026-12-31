@@ -294,8 +294,10 @@ pub(crate) struct World {
     pub(crate) shut: AtomicBool,
     lingers: AtomicBool,
     /// What the worktree of each agent has that no commit has.
-    uncommitted: Mutex<Vec<String>>,
+    pub(crate) uncommitted: Mutex<Vec<String>>,
     about_to_end: Mutex<AboutToEnd>,
+    /// What is known of a program, and the shell script that stands for it.
+    pub(crate) program: Mutex<Option<(crate::ProgramFound, String)>>,
     /// The worktrees that were settled, and whether each was to go.
     settled: Mutex<Vec<String>>,
     /// Who each agent is when it asks the owner, in the order they opened.
@@ -375,6 +377,7 @@ impl World {
             depth,
             automation: None,
             purpose: None,
+            handed_off_from: None,
             source: None,
             cwd: cwd.display().to_string(),
             model: "talk".to_owned(),
@@ -536,6 +539,29 @@ impl ChildHost for Host {
         })
     }
 
+    async fn find_program(&self, _: &ChildRequest<'_>) -> Result<crate::ProgramFound> {
+        let program = self.0.program.lock().expect("program");
+        let found = program.as_ref().map(|(found, _)| found.clone());
+        found.ok_or_else(|| Error::Invalid("it is nowhere on PATH".to_owned()))
+    }
+
+    async fn open_program(
+        self: Arc<Self>,
+        open: crate::ProgramOpen<'_>,
+    ) -> Result<servo_agent_sdk::ProgramLaunch> {
+        let program = self.0.program.lock().expect("program");
+        let (_, script) = program.as_ref().expect("a program");
+        Ok(super::program::tests::scripted(
+            script,
+            &self.0.cwd(),
+            &open,
+        ))
+    }
+
+    fn program_log(&self, session: &SessionId, number: u64) -> Result<PathBuf> {
+        Ok(self.0.cwd().join(format!("{session}/{number}.jsonl")))
+    }
+
     async fn retire_agent(&self, spec: &ChildSpawnSpec) {
         self.0.settled("retire", spec);
     }
@@ -603,9 +629,15 @@ impl Top {
             session.hold_to(run).expect("held");
         }
         let host: Arc<dyn ChildHost> = Arc::new(Host(Arc::clone(&world)));
-        let hosting = Hosting::new(id.clone(), 0, world.cwd())
+        let mut hosting = Hosting::new(id.clone(), 0, world.cwd())
             .with_identity(session.identity())
             .with_place(place);
+        if world.program.lock().expect("program").is_some() {
+            // Its questions go through what the session is held to.
+            let context = crate::SharedContext::default();
+            session.share_context(&context);
+            hosting = hosting.with_context(context);
+        }
         if let Some(background) = session.background() {
             hosting.set_background(background);
         }
@@ -1016,6 +1048,7 @@ async fn an_agent_past_the_slots_waits_its_turn_and_takes_messages_meanwhile() {
         top.model.agent_load(),
         servo_agent_sdk::AgentLoad::new(1, 1)
     );
+    assert_eq!(top.model.only_command(), None);
     assert_eq!(two.send("and more").await.expect("sent"), AgentSent::Queued);
     top.world.open("a");
     top.told(2).await;

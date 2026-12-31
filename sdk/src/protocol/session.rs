@@ -70,6 +70,9 @@ pub struct SessionMeta {
     /// Whether it is a chat, which belongs to no project. One that was moved is none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chat: bool,
+    /// The session whose `/handoff` wrote the first message of this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_off_from: Option<SessionId>,
 }
 
 impl SessionMeta {
@@ -106,12 +109,19 @@ impl SessionMeta {
             servo_version,
             source: None,
             chat: false,
+            handed_off_from: None,
         }
     }
 
     #[must_use]
     pub fn as_chat(mut self, chat: bool) -> Self {
         self.chat = chat;
+        self
+    }
+
+    #[must_use]
+    pub fn with_handed_off_from(mut self, from: Option<SessionId>) -> Self {
+        self.handed_off_from = from;
         self
     }
 
@@ -241,6 +251,10 @@ pub struct ForkWorkspace {
     pub base: Option<String>,
     /// Which files it started with.
     pub files: ForkedFiles,
+    /// The files that git ignores and that were copied all the same, or the folders they are
+    /// in when they are many.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub included: Vec<String>,
 }
 
 impl ForkWorkspace {
@@ -254,6 +268,7 @@ impl ForkWorkspace {
             start: None,
             base: None,
             files: ForkedFiles::Here,
+            included: Vec::new(),
         }
     }
 
@@ -274,10 +289,14 @@ impl ForkWorkspace {
             start: Some(start.into()),
             base: None,
             files,
+            included: Vec::new(),
         }
     }
 
-    with_fields!(with_base => base: Option<String>);
+    with_fields!(
+        with_base => base: Option<String>,
+        with_included => included: Vec<String>,
+    );
 }
 
 /// How deep children may go by default: a session, its child, and that child's

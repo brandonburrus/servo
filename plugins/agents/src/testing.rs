@@ -8,9 +8,9 @@ use std::task::{Context, Poll};
 use async_trait::async_trait;
 use servo_agent_sdk::testing::FakeSession;
 use servo_agent_sdk::{
-    AgentInfo, AgentOutcome, AgentSent, ChildHandle, ChildSpec, Error, Event, EventStream,
-    HostContext, PluginConfig, Result, SessionId, SessionOps, SessionRef, Sha256Hex, Spawned,
-    SpendLimits,
+    AgentInfo, AgentOutcome, AgentProgram, AgentSent, ChildHandle, ChildSpec, Error, Event,
+    EventStream, FoundProgram, HostContext, PluginConfig, ProgramPlace, Result, SessionId,
+    SessionOps, SessionRef, Sha256Hex, Spawned, SpendLimits,
 };
 use tokio::io::AsyncWrite;
 
@@ -78,7 +78,18 @@ pub(crate) fn agents(settings: serde_json::Value, definitions: Vec<Definition>) 
             definitions,
             ..Catalog::default()
         },
+        programs: Vec::new(),
+        started_program: Default::default(),
     }
+}
+
+/// The agents of a project whose user has both programs and the definition `reviewer`, and let
+/// the programs work as `allowed` says.
+pub(crate) fn with_programs(allowed: Option<ProgramPlace>) -> Agents {
+    let mut agents = agents(serde_json::json!({}), vec![definition("reviewer")]);
+    let programs = AgentProgram::ALL.map(|name| FoundProgram::new(name, None, allowed));
+    agents.programs = programs.to_vec();
+    agents
 }
 
 /// The SDK's fake session, `depth` below the top one.

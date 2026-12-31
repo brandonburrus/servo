@@ -315,6 +315,7 @@ async fn what_a_review_changed_is_told_and_not_accepted_unseen() {
         let said = up
             .decide(
                 page.as_ref(),
+                &screen,
                 page::ACCEPT,
                 look.offer(&format!("suggestion:{}", ids[0])).unwrap(),
             )
@@ -385,6 +386,9 @@ async fn what_it_cannot_show_is_said() {
         memories: MemoryHandle::default(),
         root: None,
         context: ContextSourcesHandle::default(),
+        workflows: servo_agent_sdk::WorkflowSourcesHandle::default(),
+        agents: servo_agent_sdk::AgentSourcesHandle::default(),
+        servers: servo_agent_sdk::McpSourcesHandle::default(),
         hub: Arc::default(),
     };
     let without = ReflectSlash::On(Arc::new(without));
