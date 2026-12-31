@@ -1120,7 +1120,7 @@ fn attend(
         let ran =
             opened_by(manager, own).and_then(|host| runtime.block_on(frontend.run(host, start)));
         if let Some(farewell) = manager.farewell() {
-            style::say(style::literal(farewell));
+            style::say(style::literal(&farewell));
         }
         ran
     };

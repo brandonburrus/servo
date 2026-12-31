@@ -929,10 +929,6 @@ impl Sessions for Where {
         Ok(Listing::default())
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         self.closed
             .lock()

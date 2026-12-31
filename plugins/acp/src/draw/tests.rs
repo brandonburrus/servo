@@ -281,3 +281,32 @@ fn a_block_that_was_passed_over_is_not_said() {
     drawing.pass_over(&known);
     assert!(drawing.block(&known).is_empty());
 }
+
+#[test]
+fn a_thought_stays_one_whatever_is_said_meanwhile() {
+    let thought = |markdown| {
+        block(
+            "1.0",
+            "live",
+            json!({"kind": "thought", "markdown": markdown}),
+        )
+    };
+    let mut drawing = Drawing::default();
+    drawing.block(&thought("Let"));
+    drawing.line("A line of its own.");
+    let more = as_json(drawing.more(&add("1.0", BlockPart::Markdown, " me")));
+    assert_eq!(more[0]["sessionUpdate"], "agent_thought_chunk");
+    drawing.interrupted();
+    let more = as_json(drawing.more(&add("1.0", BlockPart::Markdown, " see")));
+    assert_eq!(more[0]["sessionUpdate"], "agent_thought_chunk");
+    // It was not a reply that broke off.
+    drawing.line("Another.");
+    let id = thought("").id;
+    assert!(drawing.removed(id).is_empty());
+
+    // A reply is one that did, also behind a line of its own.
+    drawing.block(&reply("2.0", "live", "Hel"));
+    drawing.interrupted();
+    let id = reply("2.0", "live", "").id;
+    assert_eq!(drawing.removed(id).len(), 1);
+}

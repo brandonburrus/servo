@@ -8033,6 +8033,7 @@ async fn a_resume_records_what_the_sessions_below_it_left_running() {
         ResumeFindings {
             left_behind: vec![Reaped::Stopped { pid: 1 }],
             unsettled: false,
+            background: None,
             descendants: vec![
                 below(
                     "c1",
@@ -8085,6 +8086,7 @@ async fn what_the_sessions_below_left_is_recorded_after_the_resume_itself() {
         ResumeFindings {
             left_behind: vec![Reaped::Stopped { pid: 1 }],
             unsettled: false,
+            background: None,
             descendants: vec![below("c1", vec![Reaped::Stopped { pid: 10 }], Vec::new())],
         },
     );
@@ -8218,7 +8220,7 @@ fn a_session_below_is_repaired_and_records_only_what_it_left_running_itself() {
         vec![below("g1", vec![Reaped::Stopped { pid: 20 }], Vec::new())],
     );
 
-    node.settle(&log, &Emitter::new(Arc::new(keeps.clone())));
+    node.settle(&log, None, &Emitter::new(Arc::new(keeps.clone())));
 
     let written: Vec<servo_agent_sdk::Event> = committed(&keeps);
     let seqs: Vec<u64> = written.iter().filter_map(|event| event.seq()).collect();
@@ -8280,7 +8282,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
         ..below("c1", vec![Reaped::Stopped { pid: 10 }], Vec::new())
     };
 
-    node.settle(&log, &Emitter::new(Arc::new(keeps.clone())));
+    node.settle(&log, None, &Emitter::new(Arc::new(keeps.clone())));
 
     assert_eq!(committed(&keeps).len(), 1, "{:?}", committed(&keeps));
     assert_eq!(

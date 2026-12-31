@@ -19,13 +19,15 @@ const SSH: &str = "#!/bin/sh\n\
 struct Both {
     here: Home,
     mini: Home,
+    /// Where the owner's programs are, which no session writes in.
+    bin: tempfile::TempDir,
 }
 
 impl Both {
     fn new() -> Self {
         let (here, mini) = (Home::new(), Home::new());
-        let ssh = here.path().join("bin/ssh");
-        std::fs::create_dir_all(here.path().join("bin")).expect("a folder");
+        let programs = tempfile::tempdir().expect("a folder");
+        let ssh = programs.path().join("ssh");
         std::fs::write(&ssh, SSH).expect("a program");
         std::fs::set_permissions(&ssh, PermissionsExt::from_mode(0o755)).expect("it runs");
         let bin = mini.path().join(".local/bin");
@@ -33,7 +35,11 @@ impl Both {
         symlink(harness::binary("servo-fixture"), bin.join("servo")).expect("a link");
         std::fs::write(mini.path().join(".profile"), "echo Welcome to mini\n").expect("a profile");
         std::fs::create_dir(mini.path().join("app")).expect("a folder");
-        Self { here, mini }
+        Self {
+            here,
+            mini,
+            bin: programs,
+        }
     }
 
     fn open(&self, mock: &Mock, args: &[&str]) -> Terminal {
@@ -48,7 +54,7 @@ impl Both {
 
     /// `path` with this `ssh` before any other.
     fn path_with_ssh(&self, path: Option<&OsStr>) -> OsString {
-        let mut first = self.here.path().join("bin").into_os_string();
+        let mut first = self.bin.path().as_os_str().to_owned();
         first.push(":");
         first.push(path.unwrap_or_default());
         first

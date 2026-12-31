@@ -90,10 +90,6 @@ impl Sessions for ConfigManager {
         Ok(servo_agent_sdk::Listing::default())
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         Ok(())
     }

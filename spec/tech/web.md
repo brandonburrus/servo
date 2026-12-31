@@ -214,7 +214,8 @@ The owner can set a password that is asked for **on top of** the link, never in 
 ([ADR-0160](../adr/0160-an-access-password-comes-on-top-of-the-link.md)).
 
 - **It is asked for** right after a browser signs in with a link, and when a signed-in one comes back
-  after 12 hours away. A page that stays connected is not asked again.
+  after 12 hours away. A page that stays connected is not asked again, and one that waits for the
+  password is still away.
 - **`servo web password`** sets it, from the terminal only, with at least 8 characters, typed twice
   and not shown. `--remove` takes it away. Setting one closes every open page, and all browsers are
   asked for it. It is never an argument, and both are refused for the agent.
@@ -254,9 +255,11 @@ how often it asks and what happens to browsers that already have a key.
   what got no answer, after a moment, a restart, or an hour.
 - **A page that is gone has detached.** It never counts as a [lost
   terminal](detached-sessions.md#when-the-terminal-is-lost), whatever `on_disconnect` says, because
-  a closed tab and a locked phone look the same. That holds when `servo web` itself is killed. Both
-  sides ask every 15 seconds whether the other is there, and a page that does not answer for 30 is
-  gone.
+  a closed tab and a locked phone look the same. That holds when `servo web` itself is killed. Servo
+  asks every 15 seconds whether the page is there, and the page says something empty every 10 by
+  itself, since that question waits behind all that is sent over a slow line. One without a word for
+  30 is gone. What Servo did only for that page ends with it: each session is left, and nothing is
+  watched any more.
 - **A page that nobody looks at is a preview.** After 60 seconds hidden, its sessions change from
   `surface` to `preview`, and back when it is shown. That counts as leaving, as with `/detach`, so
   `session.on_ask_detached` then applies. A host that only previews watch ends after its 10 minutes,
@@ -435,7 +438,8 @@ More rules:
 - **The page cannot tell a false Servo at its own address.** The signature protects against being
   passed on from another address, and against nobody who serves the page itself.
 - **Limits**: 20 connections that have not signed in, each for 10 seconds, where a new one takes the
-  place of the oldest. 32 pages. 100 browsers.
+  place of the oldest, and as many of known browsers that still have to give the password. 32 pages.
+  100 browsers. Only a page that is in counts as there.
 - **The headers** of every answer: a content policy of `default-src 'none'` with Servo's own script,
   font, manifest, worker, and connection, its styles and those that the page writes into itself, as in the
   Mac app, and pictures of its own and from `blob:`;

@@ -124,7 +124,7 @@ impl ChildSessions {
         &self,
         request: &ChildRequest<'_>,
     ) -> Result<ProgramFound, Fail> {
-        let dir = self.agent_dir(request);
+        let dir = self.folder(request);
         if !dir.is_dir() {
             return Err(Fail::new(
                 format!("the directory {} does not exist", dir.display()),

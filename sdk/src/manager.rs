@@ -1064,8 +1064,6 @@ pub trait Sessions: Send + Sync + 'static {
     /// left out of the entries, because one unreadable session is not a reason to
     /// withhold the others or to fail the listing.
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
-    /// The model names a session can be switched to, as `provider/model`.
-    fn models(&self) -> Vec<String>;
     /// Copy a stored session up to a finished turn into a new one, with a git worktree of
     /// its own unless [`ForkOpts::here`] is set or none can be made. Where it works is in
     /// [`ForkedFrom::workspace`].

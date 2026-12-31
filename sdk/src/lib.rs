@@ -132,6 +132,8 @@ pub use executor::*;
 #[cfg(feature = "plugin")]
 mod extensions;
 #[cfg(feature = "plugin")]
+pub mod framing;
+#[cfg(feature = "plugin")]
 mod frontend;
 #[cfg(feature = "plugin")]
 pub use frontend::*;

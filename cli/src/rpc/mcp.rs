@@ -22,6 +22,7 @@ use servo_agent_sdk::{
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
+use super::signing::cancelled;
 use super::workspaces::{Result, beside, whole};
 use super::{App, failure, refusal};
 use crate::manager::for_a_person;
@@ -46,7 +47,8 @@ pub(super) struct SigningIn(Mutex<Waiting>);
 struct Waiting {
     /// How many there were, so that one which ends knows whether it is still the one.
     given: u64,
-    tasks: BTreeMap<String, (u64, AbortHandle)>,
+    /// Each with its task once it has a page.
+    tasks: BTreeMap<String, (u64, Option<AbortHandle>)>,
 }
 
 impl SigningIn {
@@ -54,10 +56,37 @@ impl SigningIn {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn end(&self, name: &str) {
-        if let Some((_, task)) = self.waiting().tasks.remove(name) {
+    /// The number of the sign-in to the server `name` that the app asks for now, which ends
+    /// the one before.
+    pub(super) fn next(&self, name: &str) -> u64 {
+        let mut waiting = self.waiting();
+        waiting.given += 1;
+        let mine = waiting.given;
+        if let Some((_, Some(task))) = waiting.tasks.insert(name.to_owned(), (mine, None)) {
             task.abort();
         }
+        mine
+    }
+
+    fn end(&self, name: &str) {
+        if let Some((_, Some(task))) = self.waiting().tasks.remove(name) {
+            task.abort();
+        }
+    }
+
+    pub(super) fn end_all(&self) {
+        for (_, task) in std::mem::take(&mut self.waiting().tasks).into_values() {
+            if let Some(task) = task {
+                task.abort();
+            }
+        }
+    }
+}
+
+impl Waiting {
+    /// Whether the sign-in `mine` is still the one to the server `name`.
+    fn is_of(&self, name: &str, mine: u64) -> bool {
+        self.tasks.get(name).is_some_and(|(it, _)| *it == mine)
     }
 }
 
@@ -421,7 +450,16 @@ pub(super) async fn remove(app: Arc<App>, asked: RemoveMcpServer) -> Result<McpS
     .await
 }
 
-pub(super) async fn sign_in(app: Arc<App>, asked: SignInToMcp) -> Result<McpSignInPage> {
+pub(super) fn sign_in(
+    app: Arc<App>,
+    asked: SignInToMcp,
+) -> impl Future<Output = Result<McpSignInPage>> + Send {
+    // Taken before the next message is read, so that a cancel after it is of this one.
+    let mine = app.signing_in.next(&asked.name);
+    begin(app, asked, mine)
+}
+
+async fn begin(app: Arc<App>, asked: SignInToMcp, mine: u64) -> Result<McpSignInPage> {
     for_a_person("nobody is signed in").map_err(refusal)?;
     let SignInToMcp { name, cwd, .. } = asked;
     let from = Arc::clone(&app);
@@ -431,20 +469,20 @@ pub(super) async fn sign_in(app: Arc<App>, asked: SignInToMcp) -> Result<McpSign
     let server = name.clone();
     let signs_in =
         async move { servers::sign_in(&known.resolved, &server, &known.secrets, opens).await };
-    app.wait_for_sign_in(name, opened, signs_in).await
+    app.wait_for_sign_in(name, mine, opened, signs_in).await
 }
 
 impl App {
     /// Answer with the page that `opened` gives, and tell the app how `signs_in` ends after that,
     /// unless another one for the server `name` or a cancel comes first. Without a page, why it
-    /// ended is the answer.
+    /// ended is the answer. `mine` is the number that it was given.
     pub(super) async fn wait_for_sign_in(
         self: &Arc<Self>,
         name: String,
+        mine: u64,
         opened: oneshot::Receiver<String>,
         signs_in: impl Future<Output = std::result::Result<Vec<String>, McpError>> + Send + 'static,
     ) -> Result<McpSignInPage> {
-        self.signing_in.end(&name);
         let mut signs_in = Box::pin(signs_in);
         let url = tokio::select! {
             biased;
@@ -463,8 +501,9 @@ impl App {
         };
         let app = Arc::clone(self);
         let mut waiting = self.signing_in.waiting();
-        waiting.given += 1;
-        let mine = waiting.given;
+        if !waiting.is_of(&name, mine) {
+            return Err(cancelled());
+        }
         let server = name.clone();
         let task = tokio::spawn(async move {
             let told = match signs_in.await {
@@ -473,30 +512,35 @@ impl App {
                     .with_problem(Some(Warning::new(error.problem(), error.hint()))),
             };
             let mut waiting = app.signing_in.waiting();
-            if waiting
-                .tasks
-                .get(&server)
-                .is_some_and(|(it, _)| *it == mine)
-            {
+            if waiting.is_of(&server, mine) {
                 waiting.tasks.remove(&server);
                 app.tell(&told);
             }
         });
-        let before = waiting.tasks.insert(name, (mine, task.abort_handle()));
-        if let Some((_, task)) = before {
-            task.abort();
-        }
+        let task = Some(task.abort_handle());
+        waiting.tasks.insert(name, (mine, task));
         Ok(McpSignInPage::new(url))
     }
 }
 
-pub(super) async fn cancel(app: Arc<App>, asked: CancelMcpSignIn) -> Result<EmptyResult> {
+pub(super) fn cancel(
+    app: Arc<App>,
+    asked: CancelMcpSignIn,
+) -> impl Future<Output = Result<EmptyResult>> + Send {
+    // As above: one that is asked for after this is not the one that is cancelled.
     app.signing_in.end(&asked.name);
-    Ok(EmptyResult::new())
+    std::future::ready(Ok(EmptyResult::new()))
 }
 
-pub(super) async fn sign_out(app: Arc<App>, asked: SignOutOfMcp) -> Result<EmptyResult> {
+pub(super) fn sign_out(
+    app: Arc<App>,
+    asked: SignOutOfMcp,
+) -> impl Future<Output = Result<EmptyResult>> + Send {
     app.signing_in.end(&asked.name);
+    signed_out(app, asked)
+}
+
+async fn signed_out(app: Arc<App>, asked: SignOutOfMcp) -> Result<EmptyResult> {
     beside(move || {
         let known = app.servers(asked.cwd.as_deref(), ProjectConfigPolicy::SkipUntrusted)?;
         logout(&known.resolved, &asked.name, &known.secrets).map_err(|error| refused(&error))?;

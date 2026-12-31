@@ -186,9 +186,9 @@ pub use provider::{
 pub use servo_agent_sdk::{Attachment, AttachmentError, AttachmentKind, MAX_ATTACHMENT_BYTES};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    AnswerCheck, BackupSummarizer, BlobStore, HeldRun, Identity, Ids, LastReply, ModelChoice,
-    OffersAsked, Providers, RefreshedPermissions, ResumeFindings, SCHEMA_VERSION, Session,
-    SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_only_command,
+    AnswerCheck, BackupSummarizer, BlobStore, HandedBackground, HeldRun, Identity, Ids, LastReply,
+    ModelChoice, OffersAsked, Providers, RefreshedPermissions, ResumeFindings, SCHEMA_VERSION,
+    Session, SessionRefresh, SessionRefresher, SessionSettings, Turn, recorded_only_command,
     recorded_purpose, recorded_read_only,
 };
 pub use shell::{

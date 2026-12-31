@@ -9,7 +9,7 @@ pub(crate) mod deleting;
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use servo_agent_core::{
     AgentWork, LinePlace, Permissions, PluginSet, ProjectConfigPolicy, ProjectRoot, SandboxConfig,
@@ -32,7 +32,7 @@ use crate::args::Fail;
 use crate::bare_hooks::BareHooks;
 use crate::blocking::block_on;
 use crate::child::ChildSessions;
-use crate::forks::make_below;
+use crate::forks::{Links, place_in_worktree};
 use crate::sandbox::{self, SandboxPaths};
 use crate::verbs::Load;
 use crate::worktree::{Worktrees, refused};
@@ -769,15 +769,17 @@ impl Ground {
             .unwrap_or_default()
     }
 
-    /// Say what an agent left, and remove what is no longer needed. `unmade` is an agent
-    /// whose worktree could not be made.
-    fn end(&self, held: &AgentWorktree, retire: bool, unmade: bool) -> AgentWork {
+    /// Say what an agent left, and remove what is no longer needed.
+    fn end(&self, held: &AgentWorktree, retire: bool) -> AgentWork {
         let root = self.worktrees.root().ok();
         let end = || {
             let Some(tree) = agent::Tree::find(held, root.as_deref())? else {
                 return Ok(agent::Left::default());
             };
             let path = tree.path().map(Path::to_path_buf);
+            // Where a branch that holds changes has no worktree, none could be made. One that
+            // is over has neither.
+            let unmade = path.is_none() && held.base.is_some();
             // Resolved while the worktree is still there: a directory that is gone has
             // no trust identity.
             let trusted = path
@@ -905,17 +907,8 @@ pub(super) fn same_folder(dir: &Path, source: &Path, root: &Path) -> Result<Path
             .and_then(|checkout| dir.strip_prefix(checkout.root).ok().map(Path::to_path_buf))
             .ok_or_else(refused)?,
     };
-    if below.as_os_str().is_empty() {
-        return Ok(root.to_path_buf());
-    }
-    let folder = root.join(&below);
-    make_below(&folder, root);
     // A link there could lead anywhere, the top of the worktree included.
-    let expected = root.canonicalize().map_err(|_| refused())?.join(&below);
-    match folder.canonicalize() {
-        Ok(real) if real == expected && real.is_dir() => Ok(real),
-        _ => Err(refused()),
-    }
+    place_in_worktree(&below, root, Links::Refused).ok_or_else(refused)
 }
 
 /// Where git keeps what it writes about the checkout of `branch` at `path`. The
@@ -960,10 +953,17 @@ fn gone(source: &str) -> Fail {
 }
 
 impl ChildSessions {
-    /// What working on a worktree of the checkout at `source` takes.
-    fn ground(&self, source: &Path) -> Result<Ground, Fail> {
+    /// Do `work` with what working on a worktree of the checkout at `source` takes. That is
+    /// read from the disk each time, as it is then, and git takes long, so both are done
+    /// where a wait is no harm.
+    async fn on<T: Send + 'static>(
+        &self,
+        source: impl AsRef<Path>,
+        work: impl FnOnce(Ground) -> Result<T, Fail> + Send + 'static,
+    ) -> Result<T, Fail> {
         let bounds = (self.run_sandbox(), Arc::clone(&self.permissions));
-        Ground::of(source, &self.overrides, Some(bounds))
+        let (source, overrides) = (source.as_ref().to_path_buf(), self.overrides.clone());
+        blocking(move || work(Ground::of(&source, &overrides, Some(bounds))?)).await
     }
 
     /// Make what an agent with a worktree of its own starts from.
@@ -974,16 +974,14 @@ impl ChildSessions {
         label: Option<String>,
         session: &SessionId,
     ) -> Result<(Option<AgentWorktree>, Vec<String>), Fail> {
-        let ground = self.ground(source)?;
-        let (source, parent_cwd) = (source.to_path_buf(), parent_cwd.to_path_buf());
+        let (from, parent_cwd) = (source.to_path_buf(), parent_cwd.to_path_buf());
         let session = session.clone();
-        let (mut made, notes) = blocking(move || {
-            let (worktree, notes) =
-                ground.start(&source, &parent_cwd, label.as_deref(), &session)?;
+        let started = self.on(source, move |ground| {
+            let (worktree, notes) = ground.start(&from, &parent_cwd, label.as_deref(), &session)?;
             let worktree = Some(worktree);
             Ok((Unclaimed { ground, worktree }, notes))
-        })
-        .await?;
+        });
+        let (mut made, notes) = started.await?;
         Ok((made.worktree.take(), notes))
     }
 
@@ -1016,34 +1014,31 @@ impl ChildSessions {
         cwd: &Path,
         session_dir: Option<PathBuf>,
     ) -> Result<LinePlace, Fail> {
-        let root = self.open_worktree(held).await?.path;
-        let dir = same_folder(cwd, Path::new(&held.source), &root)?;
-        let ground = self.ground(Path::new(&held.source))?;
-        let rules = self.permissions.agent_file_rules(&dir).map_err(unguarded)?;
-        let paths = SandboxPaths {
-            cwd: dir.clone(),
-            ..ground.paths.clone()
-        };
-        let context = sandbox::context(&ground.sandbox, &paths)
-            .with_session_dir(session_dir)
-            .with_audit(Some(Arc::new(Unheard)))
-            .with_file_rules(rules);
-        let executor = app::create_executor(&ground.plugins, &ground.sandbox.mode, &context)?;
-        Ok(LinePlace { dir, executor })
+        let (worktree, cwd) = (held.clone(), cwd.to_path_buf());
+        let permissions = Arc::clone(&self.permissions);
+        self.on(&held.source, move |ground| {
+            let root = ground.open(&worktree)?.path;
+            let dir = same_folder(&cwd, Path::new(&worktree.source), &root)?;
+            let rules = permissions.agent_file_rules(&dir).map_err(unguarded)?;
+            let paths = SandboxPaths {
+                cwd: dir.clone(),
+                ..ground.paths.clone()
+            };
+            let context = sandbox::context(&ground.sandbox, &paths)
+                .with_session_dir(session_dir)
+                .with_audit(Some(Arc::new(Unheard)))
+                .with_file_rules(rules);
+            let executor = app::create_executor(&ground.plugins, &ground.sandbox.mode, &context)?;
+            Ok(LinePlace { dir, executor })
+        })
+        .await
     }
 
     /// The directory of an agent's worktree.
     pub(super) async fn open_worktree(&self, held: &AgentWorktree) -> Result<Opened, Fail> {
-        let ground = self.ground(Path::new(&held.source))?;
         let worktree = held.clone();
-        let opened = blocking(move || ground.open(&worktree)).await;
-        let mut unmade = self.unmade.lock().unwrap_or_else(PoisonError::into_inner);
-        if opened.is_err() && held.base.is_some() {
-            unmade.insert(held.branch.clone());
-        } else {
-            unmade.remove(&held.branch);
-        }
-        opened
+        self.on(&held.source, move |ground| ground.open(&worktree))
+            .await
     }
 
     /// Settle the worktree of an agent that ended, or of one whose parent's session is
@@ -1059,16 +1054,12 @@ impl ChildSessions {
                 held.source, held.branch
             ));
         }
-        let unmade = self
-            .unmade
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&held.branch);
         let worktree = held.clone();
-        let ended = match self.ground(Path::new(&held.source)) {
-            Ok(ground) => blocking(move || Ok(ground.end(&worktree, retire, unmade))).await,
-            Err(fail) => Err(fail),
-        };
+        let ended = self.on(
+            &held.source,
+            move |ground| Ok(ground.end(&worktree, retire)),
+        );
+        let ended = ended.await;
         ended.unwrap_or_else(|_| {
             said(format!(
                 "Its worktree on branch {} was left as it is, because Servo's config could \
@@ -1080,26 +1071,22 @@ impl ChildSessions {
 
     /// The files that an agent has not committed in its worktree.
     pub(crate) async fn uncommitted_files(&self, held: &AgentWorktree) -> Vec<String> {
-        let Ok(ground) = self.ground(Path::new(&held.source)) else {
-            return Vec::new();
-        };
         let worktree = held.clone();
-        blocking(move || Ok(ground.uncommitted(&worktree)))
-            .await
-            .unwrap_or_default()
+        let files = self.on(
+            &held.source,
+            move |ground| Ok(ground.uncommitted(&worktree)),
+        );
+        files.await.unwrap_or_default()
     }
 
     /// Take back what [`start_worktree`](Self::start_worktree) made.
     pub(crate) async fn forget_worktree(&self, held: &AgentWorktree) {
-        let Ok(ground) = self.ground(Path::new(&held.source)) else {
-            return;
-        };
         let worktree = held.clone();
-        let _ = blocking(move || {
+        let forgotten = self.on(&held.source, move |ground| {
             ground.forget(&worktree);
             Ok(())
-        })
-        .await;
+        });
+        let _ = forgotten.await;
     }
 }
 
