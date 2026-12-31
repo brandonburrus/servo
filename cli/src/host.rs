@@ -178,12 +178,7 @@ fn program_now() -> io::Result<PathBuf> {
     if let Some(program) = PROGRAM.get() {
         return Ok(program.clone());
     }
-    let program = std::env::current_exe()?;
-    // Linux says so of one that was replaced while it runs.
-    let replaced = program
-        .to_str()
-        .and_then(|path| path.strip_suffix(" (deleted)"));
-    let program = replaced.map_or(program.clone(), PathBuf::from);
+    let program = servo_agent_sdk::paths::this_program()?;
     // A link to it on `PATH` stays where it is when a package manager moves the program.
     let path = std::env::var_os("PATH").unwrap_or_default();
     Ok(linked(&program, &path).unwrap_or(program))

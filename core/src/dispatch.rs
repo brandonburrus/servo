@@ -73,9 +73,9 @@ const TOKEN_BYTES: usize = 32;
 /// them must not be able to exhaust the session's tasks or memory.
 const MAX_CONNECTIONS: usize = 64;
 
-/// How long a connection may take to send its request line. The shim has the
-/// whole request in memory before it connects, so a line that has not arrived by
-/// now is a client that is not following the protocol.
+/// How long a connection may take to send its request line. The shim has read all of its
+/// input before it opens the connection that carries the request, so a line that has not
+/// arrived by now is a client that is not following the protocol.
 const FIRST_LINE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A dispatcher that could not be started, in the two lines the CLI prints.
@@ -2919,13 +2919,24 @@ fn unbound(socket: &Path, error: BindError) -> DispatchError {
     }
 }
 
+/// The program that the shims start: this one, wherever an update or a package manager has
+/// put the next one meanwhile.
+fn this_program() -> io::Result<PathBuf> {
+    let program = servo_agent_sdk::paths::this_program()?;
+    if program.exists() {
+        return Ok(program);
+    }
+    let name = program.file_name().and_then(OsStr::to_str);
+    Ok(name.and_then(find_on_path).unwrap_or(program))
+}
+
 /// One symlink per command, named after it and pointing at this executable.
 ///
 /// Returns the commands whose name a binary on `PATH` already answers to: a shim
 /// using one of those shadows that binary inside the session.
 fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
     crate::store::create_dir_private(bin)?;
-    let exe = std::env::current_exe()?;
+    let exe = this_program()?;
 
     let wanted: BTreeSet<&str> = names.iter().map(String::as_str).collect();
     // A command this build no longer has would otherwise keep its symlink and

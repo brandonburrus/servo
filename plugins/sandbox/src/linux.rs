@@ -193,7 +193,7 @@ impl ExecutorFactory for LinuxExecutorFactory {
             grants: AtomicU32::new(0),
             broker: broker(context)?,
             servo_home: resolved_servo_home(context),
-            helper: std::env::current_exe()
+            helper: servo_agent_sdk::paths::this_program()
                 .map_err(|error| Error::Process(format!("could not find servo: {error}")))?,
         }))
     }
