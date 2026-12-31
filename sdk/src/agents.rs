@@ -19,7 +19,7 @@ use crate::{ReasoningEffort, Result};
 /// The folders whose `agents/` holds agent definitions, in precedence order: Servo's
 /// own first, then the ones other tools keep them in. Trust in a project covers the
 /// Markdown files directly in one, wherever in the project it is.
-pub const AGENT_DEFINITION_PARENTS: [&str; 7] = [
+pub const AGENT_DEFINITION_PARENTS: [&str; 8] = [
     ".servo",
     ".agents",
     ".claude",
@@ -27,6 +27,7 @@ pub const AGENT_DEFINITION_PARENTS: [&str; 7] = [
     ".opencode",
     ".github",
     ".copilot",
+    ".cursor",
 ];
 
 /// The folders of a project, and of the owner's home, whose `skills` are searched by default,

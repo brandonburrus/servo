@@ -251,6 +251,8 @@ fn an_edit_of_what_steers_later_runs_is_reviewed() {
     let place = place();
     for line in [
         "touch .github/workflows/ci.yml",
+        "touch .claude/commands/ship.md",
+        "touch .worktreeinclude",
         "echo x > .github/actions/build/action.yml",
         "mkdir -p .claude/skills/x",
         "tee .servo/agents/reviewer.md",

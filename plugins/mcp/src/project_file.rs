@@ -1,6 +1,7 @@
-//! The servers of the project root's `.mcp.json`, which Claude Code keeps them in.
+//! The servers of the project root's `.mcp.json`, which Claude Code keeps them in, and of its
+//! `.cursor/mcp.json`, which Cursor does.
 //!
-//! The file is another tool's, so Servo never writes it, and nothing in it stops a start:
+//! The files are other tools', so Servo never writes them, and nothing in them stops a start:
 //! what Servo cannot use is left out and said. Its texts can name variables, which stay
 //! names everywhere but in what a server is started from.
 
@@ -10,31 +11,36 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::packages::{PackageWarning, Placeholder, placeholders};
-use servo_agent_sdk::{ConfigScope, HostContext, PROJECT_MCP_FILE as FILE, grouped, joined};
+use servo_agent_sdk::packages::{PackageWarning, Placeholder, placeholders, plain_name};
+use servo_agent_sdk::{
+    CURSOR_MCP_FILE as CURSOR, ConfigScope, HostContext, PROJECT_MCP_FILE as FILE, grouped, joined,
+};
 
 use crate::config::{
-    self, Address, Entry, Resolved, ServerDef, Transport, ValueSource, accepted_keys, checked_url,
-    is_valid_name, parse_template,
+    self, Address, Entry, Resolved, ServerDef, Shadowed, Transport, ValueSource, accepted_keys,
+    checked_url, is_valid_name, parse_template,
 };
 use crate::error::{Kind, McpError};
 use crate::escape::escape_line;
 
-/// The most of it that is read. One with a hundred servers is a few dozen KiB.
+/// The most of one that is read. One with a hundred servers is a few dozen KiB.
 const MAX_BYTES: u64 = 1024 * 1024;
 /// The variable that is the project's root, as Claude Code has it.
 const PROJECT_DIR: &str = "CLAUDE_PROJECT_DIR";
 
-/// What a project's `.mcp.json` has that is not among the servers, or not all used.
+/// The files, the one that wins first.
+const FILES: [&str; 2] = [FILE, CURSOR];
+
+/// What these files of a project have that is not among the servers, or not all used.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Report {
-    /// The file, when it has servers and the project is not trusted.
-    pub untrusted: Option<PathBuf>,
+    /// Those that have servers, when the project is not trusted.
+    pub untrusted: Vec<PathBuf>,
     /// What was left out, and why.
     pub warnings: Vec<PackageWarning>,
-    /// The fields of its servers that Servo does not read, in one line.
-    pub ignored: Option<String>,
+    /// The fields of their servers that Servo does not read, one line for each file.
+    pub ignored: Vec<String>,
 }
 
 /// A server that was left out.
@@ -48,37 +54,66 @@ pub(crate) struct Skipped {
     hint: String,
 }
 
-/// Fills in the variables of a server of the file, or of the owner's own config.
+/// Fills in the variables of a server of one of the files, or of the owner's own config.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Template {
-    /// The folder that the file is in, which is a project's root when it is a project's.
+    /// The root of the project, or the folder that the owner's config is in.
     root: PathBuf,
-    /// Whether it is the owner's own config.
-    owned: bool,
+    of: Source,
 }
 
-/// Whether the file defines `entry`.
+/// Where a server with variables is defined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    /// The owner's own config.
+    Owner,
+    /// A project's `.mcp.json`.
+    Project,
+    /// A project's `.cursor/mcp.json`, whose variables have no default.
+    Cursor,
+}
+
+/// Whether one of the files defines `entry`.
 pub(crate) fn has(entry: &Entry) -> bool {
     defines(entry.scope, &entry.file)
 }
 
-/// Whether a definition from `file` is from a project's `.mcp.json`.
+/// Whether a definition from `file` is from one of the files of a project.
 pub(crate) fn defines(scope: ConfigScope, file: &Path) -> bool {
-    scope == ConfigScope::Project && file.file_name().is_some_and(|name| name == FILE)
+    scope == ConfigScope::Project && FILES.iter().any(|name| file.ends_with(name))
 }
 
-/// Add the servers of the file of the project in `host` to `resolved`, and answer with those
+/// The folder that the relative paths of a config `file` start from: its own, or the
+/// project's root for `.cursor/mcp.json`.
+pub(crate) fn base(file: &Path) -> Option<&Path> {
+    let folder = file.parent()?;
+    match file.ends_with(CURSOR) {
+        true => folder.parent(),
+        false => Some(folder),
+    }
+}
+
+/// Add the servers of the files of the project in `host` to `resolved`, and answer with those
 /// that were left out.
 pub(crate) fn add(resolved: &mut Resolved, host: &HostContext) -> Vec<Skipped> {
     let Some(root) = host.project_root() else {
         return Vec::new();
     };
-    let file = root.join(FILE);
+    let files = FILES.iter().map(|name| root.join(name));
+    files
+        .flat_map(|file| add_file(resolved, host, file))
+        .collect()
+}
+
+fn add_file(resolved: &mut Resolved, host: &HostContext, file: PathBuf) -> Vec<Skipped> {
     let read = read(&file);
     if !host.project_trusted() {
         // What is wrong with it can wait until the project is trusted.
         let empty = matches!(&read, Ok(servers) if servers.is_empty());
-        resolved.project_file.untrusted = (!empty).then_some(file);
+        resolved
+            .project_file
+            .untrusted
+            .extend((!empty).then_some(file));
         return Vec::new();
     }
     let servers = match read {
@@ -95,8 +130,24 @@ pub(crate) fn add(resolved: &mut Resolved, host: &HostContext) -> Vec<Skipped> {
     let mut ignored = Vec::new();
     for (written, server) in servers {
         let name = command_name(&written);
+        let server = match file.ends_with(CURSOR) {
+            true => with_plain_variables(server),
+            false => server,
+        };
         match entry(&name, &server, host, &file, resolved) {
             Ok((entry, fields)) => {
+                let winner = resolved.servers.get(&name);
+                if let Some(by) = winner.map(|winner| winner.file.clone()) {
+                    resolved.shadowed.push(Shadowed {
+                        name,
+                        scope: entry.scope,
+                        file: entry.file,
+                        by,
+                        disabled: entry.def.disabled,
+                        fixed: entry.fixed,
+                    });
+                    continue;
+                }
                 ignored.extend(fields.into_iter().map(|field| (written.clone(), field)));
                 resolved.servers.insert(name, entry);
             }
@@ -109,8 +160,35 @@ pub(crate) fn add(resolved: &mut Resolved, host: &HostContext) -> Vec<Skipped> {
             }),
         }
     }
-    resolved.project_file.ignored = notice(&file, ignored);
+    resolved.project_file.ignored.extend(notice(&file, ignored));
     skipped
+}
+
+/// Whether nobody misses `skipped`, because something that comes before its file has a server
+/// of that name.
+pub(crate) fn is_replaced(skipped: &Skipped, resolved: &Resolved) -> bool {
+    let used = resolved.servers.get(&skipped.name);
+    used.is_some_and(|used| {
+        !has(used) || used.file != skipped.file && skipped.file.ends_with(CURSOR)
+    })
+}
+
+/// `value` with the variables of Cursor in its texts under the names they have in `.mcp.json`.
+fn with_plain_variables(value: Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(
+            text.replace("${workspaceFolder}", &format!("${{{PROJECT_DIR}}}"))
+                .replace("${userHome}", "${HOME}")
+                .replace("${env:", "${"),
+        ),
+        Value::Array(items) => items.into_iter().map(with_plain_variables).collect(),
+        Value::Object(fields) => {
+            let fields = fields.into_iter();
+            let fields = fields.map(|(key, value)| (key, with_plain_variables(value)));
+            Value::Object(fields.collect())
+        }
+        other => other,
+    }
 }
 
 /// The servers of `file`, in its order. None when there is no such file.
@@ -146,16 +224,7 @@ fn read(file: &Path) -> Result<Map<String, Value>, String> {
 /// digits, and single hyphens.
 #[must_use]
 pub fn command_name(written: &str) -> String {
-    let mut name = String::with_capacity(written.len());
-    for c in written.trim().chars() {
-        let c = c.to_ascii_lowercase();
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            name.push(c);
-        } else if !name.ends_with('-') {
-            name.push('-');
-        }
-    }
-    name.trim_matches('-').to_owned()
+    plain_name(written, "").trim_matches('-').to_owned()
 }
 
 /// The server `server`, and which of its fields are not read; or what is wrong and what to do.
@@ -175,13 +244,19 @@ fn entry(
         );
         return Err((problem, hint));
     }
-    if resolved.servers.contains_key(name) {
+    if resolved.servers.get(name).is_some_and(|it| it.file == file) {
         let problem = format!("another server in the file is also called {name}");
         return Err((problem, "rename one of them to use both".to_owned()));
     }
     let (server, ignored) = translated(server).map_err(|problem| (problem, own.to_owned()))?;
-    let root = file.parent().unwrap_or(file).to_path_buf();
-    let written = parse_template(name, &server, Template { root, owned: false })
+    let template = Template {
+        root: base(file).unwrap_or(file).to_path_buf(),
+        of: match file.ends_with(CURSOR) {
+            true => Source::Cursor,
+            false => Source::Project,
+        },
+    };
+    let written = parse_template(name, &server, template)
         .map_err(|error| (error.problem().to_owned(), error.hint().to_owned()))?;
     let mut def = written.clone();
     config::anchor_paths(&mut def, file);
@@ -310,7 +385,10 @@ pub(crate) fn has_variables(text: &str) -> bool {
 /// The variables of the environment that `def` names, each once.
 pub(crate) fn variables(def: &ServerDef) -> Vec<String> {
     let mut seen = HashSet::new();
-    let owned = def.template.as_ref().is_some_and(|template| template.owned);
+    let owned = def
+        .template
+        .as_ref()
+        .is_some_and(|template| template.of == Source::Owner);
     texts(&def.transport)
         .into_iter()
         .flat_map(placeholders)
@@ -348,7 +426,7 @@ impl Template {
     pub(crate) fn owned(folder: PathBuf) -> Self {
         Self {
             root: folder,
-            owned: true,
+            of: Source::Owner,
         }
     }
 
@@ -361,7 +439,7 @@ impl Template {
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Result<ServerDef, McpError> {
         let value = |placeholder: &Placeholder<'_>| match placeholder.name {
-            PROJECT_DIR if !self.owned => Some(self.root.display().to_string()),
+            PROJECT_DIR if self.of != Source::Owner => Some(self.root.display().to_string()),
             name => lookup(name).or_else(|| placeholder.default.map(str::to_owned)),
         };
         let mut missing: Vec<&str> = Vec::new();
@@ -377,6 +455,15 @@ impl Template {
                 1 => ("variable", "is"),
                 _ => ("variables", "are"),
             };
+            let it = if missing.len() == 1 { "it" } else { "them" };
+            let place = match self.of {
+                Source::Owner => Some("your config"),
+                Source::Project => Some(FILE),
+                Source::Cursor => None,
+            };
+            let default = place.map_or_else(String::new, |place| {
+                format!(", or give a default in {place}, as in ${{{first}:-value}}")
+            });
             return Err(McpError::new(
                 Kind::Connect,
                 format!(
@@ -384,11 +471,7 @@ impl Template {
                     def.name,
                     joined(&missing)
                 ),
-                format!(
-                    "set {} before you start Servo, or give a default in {}, as in ${{{first}:-value}}",
-                    if missing.len() == 1 { "it" } else { "them" },
-                    if self.owned { "your config" } else { FILE }
-                ),
+                format!("set {it} before you start Servo{default}"),
             ));
         }
         let fill = |text: &str| {

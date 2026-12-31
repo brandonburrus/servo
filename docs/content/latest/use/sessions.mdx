@@ -350,7 +350,8 @@ servo session fork <id> --at 2 --files now    # as they are now
 Choose `turn` to go back and try something else from there. Choose `now` to keep the work
 that came after.
 
-Files that git ignores are not copied. If the project keeps its dependencies in such a
+Files that git ignores are not copied, except the ones that a
+[`.worktreeinclude`](/docs/use/worktrees/#bring-ignored-files-along) names. If the project keeps its dependencies in such a
 folder, for example `node_modules`, install them again in the fork.
 
 ### Bring a fork's work back

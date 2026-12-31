@@ -35,7 +35,7 @@ environment, and no sandbox. One from a project
 reached from your host directly, not through the sandbox's network proxy.
 
 Servers in your user config are your own choice. A server in a project's
-`.servo.json` or `.mcp.json` needs two decisions from you: a
+`.servo.json`, `.mcp.json`, or `.cursor/mcp.json` needs two decisions from you: a
 [project trust grant](/docs/customize/configuration-and-trust/#trust-a-project)
 for the project's current content, and an approval for that exact server
 definition:
@@ -156,7 +156,7 @@ Until you approve it, `servo mcp ls` shows the server as `needs approval`.
 ### Use a project's `.mcp.json`
 
 Servo also reads the `.mcp.json` that a project has for Claude Code. Its servers wait for the
-same two decisions. [Working with Other
+same two decisions. So do those of a `.cursor/mcp.json`. [Working with Other
 Harnesses](/docs/use/other-harnesses/#use-a-projects-mcpjson) has an example.
 
 ### When a new server is ready
@@ -217,7 +217,7 @@ on its entry. A command that takes longer than 120 seconds goes on as a
 
 ## A project's servers run in the sandbox
 
-A server that a project defines, in `.servo.json` or `.mcp.json`, is a program
+A server that a project defines, in one of these files, is a program
 you did not choose yourself. So Servo starts it with the limits of the commands
 the model runs: the same [sandbox](/docs/use/sandbox/) and the same environment.
 If the server needs a variable from your shell, name it in the entry's `env`.

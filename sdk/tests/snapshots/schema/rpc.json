@@ -8118,6 +8118,13 @@
           "$ref": "#/$defs/ForkedFiles",
           "description": "Which files it started with."
         },
+        "included": {
+          "description": "The files that git ignores and that were copied all the same, or the folders they are\nin when they are many.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "source": {
           "description": "The folder its source worked in, absolute.",
           "type": "string"

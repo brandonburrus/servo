@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Warning;
 use crate::protocol::AgentProgram;
 
 /// Where the owner lets a program work.
@@ -210,6 +211,8 @@ pub struct ProgramLaunch {
     pub about: String,
     /// What it is told before the next message of a conversation that goes on.
     pub notes: Vec<String>,
+    /// What the owner should know about the place that it works in.
+    pub warnings: Vec<Warning>,
 }
 
 impl ProgramLaunch {
@@ -228,6 +231,7 @@ impl ProgramLaunch {
             side: None,
             about: String::new(),
             notes: Vec::new(),
+            warnings: Vec::new(),
         }
     }
 
@@ -237,6 +241,7 @@ impl ProgramLaunch {
         with_side => side: Option<PathBuf>,
         with_about => about: String,
         with_notes => notes: Vec<String>,
+        with_warnings => warnings: Vec<Warning>,
     );
 }
 

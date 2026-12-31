@@ -10,13 +10,14 @@ use servo_agent_plugin_agents::{PLUGIN_ID as AGENTS, Program, Start};
 use servo_agent_plugin_worktree::git::Checkout;
 use servo_agent_sdk::{
     AgentProgram, FoundProgram, FoundPrograms, HostContext, PluginConfig, ProgramLaunch,
-    ProgramPlace, ProgramVersion,
+    ProgramPlace, ProgramVersion, Warning,
 };
 
 use crate::agent::{WORKTREE_MADE_AGAIN, blocking, worktree_note};
 use crate::app;
 use crate::args::Fail;
 use crate::child::ChildSessions;
+use crate::worktree::UNCOPIED;
 
 /// The first argument of the process that joins a program with the socket of its agent.
 /// Nobody types it, so no help names it.
@@ -176,7 +177,7 @@ impl ChildSessions {
 
     pub(crate) async fn launch(&self, open: ProgramOpen<'_>) -> Result<ProgramLaunch, Fail> {
         let recorded = open.recorded;
-        let (dir, made) = self.agent_folder(&open.child, recorded).await?;
+        let (dir, made, uncopied) = self.agent_folder(&open.child, recorded).await?;
         let Here { program, env, host } = self.program_in(&open.child, &dir)?;
         let checkout = Checkout::detect(&dir).map(|checkout| checkout.root);
         let mut project = vec![dir.clone()];
@@ -208,7 +209,10 @@ impl ChildSessions {
             joins: vec![own.display().to_string(), SIDE.to_owned()],
             env,
         };
-        Ok(program.launch(start).with_about(about).with_notes(notes))
+        let uncopied = uncopied.iter();
+        let uncopied = uncopied.map(|problem| Warning::new(problem, UNCOPIED));
+        let launch = program.launch(start).with_about(about).with_notes(notes);
+        Ok(launch.with_warnings(uncopied.collect()))
     }
 }
 

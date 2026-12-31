@@ -22,18 +22,25 @@ fn the_id_is_a_valid_underscore_id() {
 }
 
 #[test]
-fn defaults_load_the_five_files_and_both_rule_directories() {
+fn defaults_load_the_seven_files_and_all_rule_directories() {
     let resolved = Config::resolve(Settings::default()).unwrap();
     assert_eq!(resolved.files, DEFAULT_FILES);
     assert_eq!(
         resolved.nested_names,
-        ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CONTEXT.md"]
+        [
+            "AGENTS.md",
+            "CLAUDE.md",
+            "CLAUDE.local.md",
+            "GEMINI.md",
+            "CONTEXT.md"
+        ]
     );
     assert!(resolved.read_nested);
     assert_eq!(resolved.limits, Limits::new(3500, 200));
     assert_eq!(resolved.limits.bytes, 14_000);
     assert_eq!(resolved.rule_directories, [".cursor/rules"]);
     assert_eq!(resolved.instruction_directories, [".github/instructions"]);
+    assert_eq!(resolved.claude_rule_directories, [".claude/rules"]);
 }
 
 #[test]
@@ -54,6 +61,7 @@ fn turning_everything_off_leaves_only_the_root_block() {
         "read_nested": false,
         "rule_files": { "enabled": false },
         "instruction_files": { "enabled": false },
+        "claude_rules": { "enabled": false },
     }))
     .unwrap();
     assert_eq!(contributions.prompts().len(), 1);
@@ -123,6 +131,7 @@ fn directory_settings_must_be_objects() {
     for bad in [
         json!({ "rule_files": [false] }),
         json!({ "instruction_files": [{ "enabled": false }] }),
+        json!({ "claude_rules": false }),
     ] {
         let error = registered(bad).unwrap_err().to_string();
         assert!(error.contains("is not an object"), "{error}");

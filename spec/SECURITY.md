@@ -48,7 +48,7 @@ Breaking one of these is a vulnerability.
 - **A project's config cannot loosen the owner's limits**, trusted or not. It can only tighten them. It also cannot change a provider's address or key,
   or telemetry.
 - **A project's hooks, MCP servers, skills, and agent definitions do nothing before the owner trusts the project.** An MCP server also needs a yes
-  for its exact definition. Context files such as `AGENTS.md` load without trust, because the model could read them anyway.
+  for its exact definition. Neither do its slash commands, and no ignored file is copied for its `.worktreeinclude`. Context files such as `AGENTS.md` load without trust, because the model could read them anyway. What they import with `@path` stays inside the project, and is never a file that git ignores or that is closed to the model.
 - **Provider keys are not written in plain text by Servo**, and are removed from the environment of the model's commands and
   of hooks and a project's MCP servers. The owner's own MCP server inherits Servo's environment.
   On Linux Servo also closes its own process, so that a program of the same user cannot read a key from it.

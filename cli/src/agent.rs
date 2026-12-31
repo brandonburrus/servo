@@ -37,6 +37,7 @@ use crate::blocking::block_on;
 use crate::child::{ChildSessions, commit_startup_warnings, resolved};
 use crate::plan::{PlanInput, Role, Scope, SessionPlan, Socket};
 use crate::sessions;
+use crate::worktree::UNCOPIED;
 
 /// The sandbox settings of the run, kept current by whatever reloads its config.
 pub(crate) type RunSandbox = Arc<Mutex<SandboxConfig>>;
@@ -478,18 +479,21 @@ impl ChildSessions {
     }
 
     /// The folder an agent that was started works in, and whether its worktree was made for
-    /// that now.
+    /// that now, with what could not be copied into it.
     pub(crate) async fn agent_folder(
         &self,
         request: &ChildRequest<'_>,
         recorded: &ChildSpawnSpec,
-    ) -> Result<(PathBuf, bool), Fail> {
+    ) -> Result<(PathBuf, bool, Vec<String>), Fail> {
+        let mut uncopied = Vec::new();
         let (dir, made) = match &recorded.worktree {
             Some(worktree) => {
-                let (root, made) = self.open_worktree(worktree).await?;
+                let opened = self.open_worktree(worktree).await?;
+                uncopied = opened.problems;
                 let parent = self.agent_dir(request);
                 let source = Path::new(&worktree.source);
-                (worktree::same_folder(&parent, source, &root)?, made)
+                let dir = worktree::same_folder(&parent, source, &opened.path)?;
+                (dir, opened.made)
             }
             None => (self.agent_dir(request), false),
         };
@@ -499,7 +503,7 @@ impl ChildSessions {
                 "start a new agent in a directory that exists",
             ));
         }
-        Ok((dir, made))
+        Ok((dir, made, uncopied))
     }
 
     pub(crate) async fn open_agent_inner(
@@ -508,7 +512,7 @@ impl ChildSessions {
     ) -> Result<OpenedAgent, Fail> {
         let request = &open.child;
         let recorded = open.recorded;
-        let (dir, made) = self.agent_folder(request, recorded).await?;
+        let (dir, made, uncopied) = self.agent_folder(request, recorded).await?;
         let closing = request
             .place
             .assignment
@@ -549,6 +553,9 @@ impl ChildSessions {
         fanout.set_log(stored.dir().join(servo_agent_core::EVENTS_FILE));
         let emitter = Emitter::new(fanout.clone());
         let mut warnings = self.attach(&prepared, &emitter, &id);
+        let uncopied = uncopied.iter();
+        let uncopied = uncopied.map(|problem| Warning::new(problem, UNCOPIED));
+        warnings.extend(uncopied.map(|warning| ("session", warning)));
 
         let prompt = if recorded.fork {
             AgentPrompt {

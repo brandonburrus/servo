@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 
 use servo_agent_sdk::{
     ChildHandle, ChildSpec, EventPayload, PermissionAnswer, ProgramDriver, ReasoningEffort,
-    SpendLimits, Transcript,
+    SpendLimits, Transcript, Warning,
 };
 
 use super::super::tests::{Top, World, eventually, in_state};
@@ -92,6 +92,7 @@ pub(in crate::agents) fn scripted(
         .with_side(Some(open.side.clone()))
         .with_about("You are an agent.".to_owned())
         .with_notes(vec!["Your worktree is new.".to_owned()])
+        .with_warnings(vec![Warning::new("a.local was not copied", "copy it")])
 }
 
 /// A session whose owner lets a program that is `script` work at `allowed`.
@@ -371,6 +372,11 @@ async fn something_at_its_side_is_heard_and_answered() {
     let heard = next_line(&mut BufReader::new(from)).await;
     assert_eq!(heard, Ok(Some("heard hello".to_owned())));
     let outcome = agent.wait().await.unwrap();
+    asked(&top, |payload| match payload {
+        EventPayload::Warning { message, .. } => message.contains("a.local").then_some(()),
+        _ => None,
+    })
+    .await;
     assert_eq!(outcome.answer.as_deref(), Some("hello"));
     eventually(|| (!Path::new(&side).exists()).then_some(())).await;
 }

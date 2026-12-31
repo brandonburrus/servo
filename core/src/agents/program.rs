@@ -17,10 +17,10 @@ use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
 use servo_agent_sdk::{
-    AgentProgram, AgentState, ContentPart, Error, Event, Executor as _, PermissionCause,
-    PermissionItem, PermissionVerdict, ProgramLaunch, ProgramNews, ProgramPlace, ProgramQuestion,
-    ProgramStep, ProgramVersion, ProgramWants, QuestionReply, QuestionRequest, Result, Signal,
-    SpawnSpec, Stdin, TurnReason,
+    AgentProgram, AgentState, CommittedPayload, ContentPart, Error, Event, Executor as _,
+    PermissionCause, PermissionItem, PermissionVerdict, ProgramLaunch, ProgramNews, ProgramPlace,
+    ProgramQuestion, ProgramStep, ProgramVersion, ProgramWants, QuestionReply, QuestionRequest,
+    Result, Signal, SpawnSpec, Stdin, TurnReason,
 };
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
@@ -330,8 +330,17 @@ impl<'a> Run<'a> {
             side: socket,
             about,
             notes,
+            warnings,
             ..
         } = launch;
+        for warning in warnings {
+            let redaction = hosting.redaction();
+            lineage.emitter.commit(CommittedPayload::Warning {
+                code: "session".to_owned(),
+                message: redaction.redact_text(&warning.message),
+                hint: Some(redaction.redact_text(&warning.hint)),
+            });
+        }
 
         let over = CancellationToken::new();
         // A start that is given up leaves nothing either.
