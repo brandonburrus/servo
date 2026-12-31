@@ -4,7 +4,7 @@ import { type Item, STATES, type State } from "./sidebar";
 import { Store } from "./store";
 
 export type By = "state" | "workspace" | "date";
-export const BYS: Record<By, string> = { state: "State", workspace: "Workspace", date: "Date" };
+export const BYS: Record<By, string> = { state: "State", workspace: "Project", date: "Date" };
 
 export interface HallGroup {
   id: string;

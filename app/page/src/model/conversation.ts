@@ -22,7 +22,7 @@ import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
 import { Merging } from "./merging";
-import { type PullMark, type Pulls, PullsView } from "./pulls";
+import { type PullMark, type Pulls, PullsView, isPending } from "./pulls";
 import { orderOf } from "./rows";
 import { Problem } from "./server";
 import { Slash } from "./slash";
@@ -949,6 +949,8 @@ export class Conversation extends Store {
       if (cwd) this.worksIn(cwd);
       if (branch !== this.branch) {
         this.branch = branch;
+        this.merging.forgetsWork();
+        this.seeksWork();
         void this.branches.read();
         this.files.touch();
       }
@@ -977,6 +979,7 @@ export class Conversation extends Store {
       if (was && !this.isWorking) {
         this.keepUnsent();
         this.refresh();
+        this.seeksWork();
         this.closeIfIdle();
         this.browser?.marks.ended(state.activity.last_turn?.reason === "completed");
       }
@@ -1026,6 +1029,12 @@ export class Conversation extends Store {
     if (is && tab === "Terminal") this.terminals?.opened();
     this.changed();
   }
+  /** It has no side panel until there is a reason for one again. */
+  shutPanel() {
+    this.panel = null;
+    this.hasChanged = false;
+    this.changed();
+  }
   /** The model opened its first page, or needs the owner in one. Only for that the browser opens by itself. */
   private showsBrowser(isUrgent: boolean) {
     if (isUrgent) return this.showPanel(true, "Browser");
@@ -1070,6 +1079,7 @@ export class Conversation extends Store {
     if (this.inside) return this.inside.of.filesChanged();
     this.changes.touch();
     this.files.touch();
+    this.seeksWork();
     if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
     this.looksForChanges = setTimeout(async () => {
       const { handle } = this;
@@ -1398,6 +1408,17 @@ export class Conversation extends Store {
   }
   /** What auto-merge does about `number`, when it is one of the session's. */
   mergeOf = (number: number): Servo.AutoMergePull | null => this.merge?.pulls.find((it) => it.number === number) ?? null;
+  /** Whether a pull request could be created from here, if there is something to create it for. */
+  get canPull(): boolean {
+    return !this.isNew && !this.inside && this.stage.is !== "needs" && this.repository.isShown && !(this.pull && isPending(this.pull.state));
+  }
+  /** Look for that something soon. A session that is not open stays so. */
+  private seeksWork() {
+    if (!this.canPull) return;
+    clearTimeout(this.workLater);
+    this.workLater = setTimeout(() => void (this.handle && this.merging.seeksWork()), 300);
+  }
+  private workLater: ReturnType<typeof setTimeout> | undefined;
   async readMerge() {
     if (this.isNew || this.inside || this.stage.is === "needs") return;
     try {
@@ -1408,6 +1429,7 @@ export class Conversation extends Store {
   }
   private takesMerge(merge: Servo.AutoMergeStatus) {
     this.merge = merge;
+    this.seeksWork();
     this.merging.looks();
     this.changed();
     this.desk.mergeChanged();

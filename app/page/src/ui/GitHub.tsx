@@ -52,8 +52,8 @@ export function GitHubPage({ settings }: { settings: Settings }) {
       </section>
       {problem && <Wrong problem={problem} />}
       {via !== "none" && (
-        <section aria-label="Repositories of your workspaces">
-          <h3>Repositories of your workspaces</h3>
+        <section aria-label="Repositories of your projects">
+          <h3>Repositories of your projects</h3>
           <div className="card2">
             {it.repositories.map((one) => {
               const space = settings.spaces.find((space) => space.root === one.root);

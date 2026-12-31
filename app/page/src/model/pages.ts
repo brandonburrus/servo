@@ -230,7 +230,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
     {
       name: "Sessions", rows: [{
-        id: "terminal", label: "Show terminal sessions", help: "Those started in a terminal, in the workspaces you opened here",
+        id: "terminal", label: "Show terminal sessions", help: "Those started in a terminal, in the projects you opened here",
         control: { is: "switch", on: !!look.terminal, set: (on) => prefer({ terminal: on || null }) },
       }],
     },
@@ -332,7 +332,13 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     },
     {
       name: "Layout", rows: [{
-        id: "icons", label: "Workspace icons and colors",
+        id: "tree", label: "File tree", help: "Where the files stand in the side panel",
+        control: {
+          is: "segments", at: look.tree ?? "right", choices: choices({ left: "Left", right: "Right", above: "Above" }),
+          set: (id) => prefer({ tree: id === "right" ? null : (id as Look["tree"]) }),
+        },
+      }, {
+        id: "icons", label: "Project icons and colors",
         control: { is: "switch", on: look.icons !== false, set: (on) => prefer({ icons: on ? null : false }) },
       }],
     },
@@ -479,7 +485,7 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
     {
       name: "Sandbox", rows: [
         {
-          ...kept("sandbox.mode", "Run commands in the sandbox", "They can write only to the workspace and package caches"),
+          ...kept("sandbox.mode", "Run commands in the sandbox", "They can write only to the project and package caches"),
           control: { is: "switch", on: isConfined, set: (on) => it.set("sandbox.mode", on ? null : NONE) },
         },
         ...(isConfined ? [{

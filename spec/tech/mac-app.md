@@ -69,7 +69,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 |  Export     ? |                             2 jobs|  Agents  ...     |
 | Pinned        |                                   |  3 files  +46 -2 |
 |  Store rewrite|   conversation                    |   limit.rs       |
-| Sessions      |                                   |   router.rs      |
+| Projects      |                                   |   router.rs      |
 | Chats         |                                   |------------------|
 | Public API    |  +-----------------------------+  |                  |
 |  Rate limiter |  | +  message              mic |  |  the changes     |
@@ -85,14 +85,13 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **[The panel](#the-panel)** on the right shows `Changes`, `Files`, `Agents`, `Terminal`, and `Pull requests`, each with an icon, and the pages of [widgets](widgets.md#in-the-mac-app). It
   can be closed, made wider, and shown in the whole window. While it is narrow only the chosen one keeps its name.
   [Canvases](canvases.md) join it later.
-- **The toolbar** has the way to what is in view, the branch, a button for background jobs with how
-  many run, and, while the panel is closed, the button that opens it. The way starts with the workspace, then the session, then each
+- **The toolbar** has the way to what is in view, one group of buttons at the right, and, while the panel is closed, the button that opens it.
+  The group has the background jobs with how many run, the branch, and `More`: what the context menu of the session has, how to create or show its pull request, and the options of that. The way starts with the workspace, then the session, then each
   agent that was entered or the inspector, and a click on a part goes back to it. An agent has its diamond before its
-  name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch opens [a
+  name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch is an icon with its name in the tip, and written out only in a new session. It opens [a
   menu](#the-branch-menu) to switch, to start a new one, and to move into a worktree.
 - **Buttons that stand together look alike.** Every button with words is a pill, and those of a dialog or the settings are 28 points high. Those at the top of the sidebar and in the toolbar have icons of one size and
-  weight on one line, and no ground of their own until the pointer is on them. The one for a new session stands over the filter
-  of the list. In the toolbar, those that belong together share one
+  weight on one line, and no ground of their own until the pointer is on them. In the toolbar, those that belong together share one
   piece of glass.
 - **Back and forward** stand before the way, also as `⌘[` and `⌘]`. They go through what this window showed: sessions, agents, the
   inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
@@ -127,35 +126,38 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   is at its bottom left.
 - **It shows what belongs to the app**: the workspaces that the owner opened in it, and in those the sessions that were started or
   continued there, or by an [automation](automations.md). A folder is opened with `Open folder…`, on the first start, or by [`servo app`](#servo-app).
+- **A workspace is called `Project`** wherever the app names one.
 - **The terminal's sessions are hidden at first.** `Show terminal sessions` in the [settings](#settings) shows them in the same
   workspaces. Nothing else in the app says that there are some. What is hidden is also left out
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
-- **The `+` at the top opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
-  The `+` of a workspace starts a session there at once.
+- **At the top are the button for a new session**, a pen on a square, and under it a field that opens [the search](#search-everything).
+- **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
+  The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
 - **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
-- **`Needs you` is first**, with every shown session that waits for the owner, whatever its workspace and however the rest is
-  grouped. The one that waits longest is on top. Each is an amber card with its workspace's icon and what it asks. The session is
-  only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. Without such a session the
-  group is not there.
+- **Sessions that wait are first**, every shown one, whatever its workspace and however the rest is
+  grouped, and without a heading. The one that waits longest is on top. Each is a card with a thin amber border, a warning sign, and what it asks. The session is
+  only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. The workspace
+  says at its name how many of its sessions wait.
 - **A short question is answered on that card**, without opening the session: one of up to 160 characters on one line, with two or three short choices.
   Anything else has `Answer`, which opens the session, as a click on the card does. The card doesn't show a command, so a command is approved only in
   the session, where all of it is in view.
-- **`Pinned` is next**, with the sessions that the owner pinned. Then come all others, grouped by
+- **`Pinned` is next**, with the sessions that the owner pinned. Then come all others, under `Projects` and grouped by
   workspace. A workspace is a project as the [sessions screen](sessions-screen.md#the-screen) has it:
   a repository with all of its worktrees, or a folder.
-- **`Chats` is the first group.** A [chat](#chats) belongs to no workspace.
-- **A row is a title with a mark on each side.** The one at the right edge says whether the session needs
-  the owner, works, is finished, or has failed, and is not there when it has nothing to do. The one at the
-  left is [its pull request](#pull-requests). A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
+- **`Chats` stands between them**, planned with [chats](#chats), which belong to no workspace. `Pinned`, `Chats`, and `Projects` each have an icon before their name.
+- **A row is a title with its marks at the right.** The last one says whether the session needs
+  the owner, works, is finished, or has failed, and is not there when it has nothing to do. Before it is the one of
+  [its pull request](#pull-requests). Under the headings nothing stands before a title. A name has the whole width, until the time shows under the pointer, and then [a card](#a-card-about-a-session).
 - **A workspace shows its 10 latest sessions**, with one that works always among
-  them, and the rest on a click. One without a session says so, and one whose only sessions are under `Needs you` says how many.
+  them, and the rest on a click. One without a session is its name alone.
 - **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place: `Return`
-  keeps the new one, and `Esc` the old. The heading `Sessions` opens those of every workspace.
+  keeps the new one, and `Esc` the old. The heading `Projects` opens those of every workspace, and so does `Sessions`, which it is called without groups.
+  The icon of `Projects` folds all of them, and stays a chevron while they are folded.
 - **Under the pointer a workspace has three buttons**: [its settings](#settings), `Create from…`,
   and a new session. `Create from…` offers a branch, a pull request, and a worktree that exists.
-- **One menu groups, sorts, and filters.** Groups are by workspace, by status, or none. The order is
+- **One menu groups, sorts, and filters.** Its button is on the line of that heading, and the menu opens below it. Groups are by workspace, by status, or none. The order is
   by last activity, name, status, or the state of the pull request: open, draft, merged, closed, and then none. The filters are status, branch, the state of its pull request (draft, open,
   merged, closed, or none), and where a session was started: the app, an automation, or, when they are shown, a terminal. Each filter takes several
   choices, such as draft and open. The same menu closes or opens every group, and marks everything as read. These choices
@@ -164,9 +166,9 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A context menu** on a session pins, renames, inspects, stops, exports, marks as seen, archives, and
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).
-- **Workspaces stand as close as other rows**, with 4 points more after one whose sessions are open.
+- **6 points stand below a workspace whose sessions are shown**, and none between folded ones. The sections are 13 apart.
 - **Rows do not move** while the pointer is over the sidebar.
-- **Its rows are 30 points high with text of 13**, whatever icon size the system is set to, and a name fills the row from the
+- **Its rows are 28 points high with text of 13**, whatever icon size the system is set to, and a name fills the row from the
   same place. `↑` and `↓` go from session to session.
 
 What the context menu does:
@@ -186,7 +188,7 @@ What the context menu does:
 A card beside a row says what the session is about without opening it. It has at most three parts:
 
 1. The title, when it was last active, and what it does now: the question it asks with its command, the step that runs, how long
-   the last turn took, or why it failed. Under that are the first three lines of its last answer, or of the owner's message while it works.
+   the last turn took, or why it failed. Under that are the first two lines of its last answer, or of the owner's message while it works.
 2. A line for each of these that it has: the workspace, the branch and whether it is a worktree, the pull request and its state, the
    files with the lines added and removed, the agents and jobs that run, and where it was started when that was not the app.
 3. The model, the effort, what it cost, and how full the context is.
@@ -215,7 +217,7 @@ Servo [asks GitHub](github.md#pull-requests-by-branch) for them, for trusted pro
 ### All sessions
 
 A page in the place of the conversation and the panel, for finding one session among many. It opens from the name of a workspace, in the sidebar
-or in the toolbar, with only the sessions of that one, and from the heading `Sessions`, `⌘K`, or `⇧⌘A` with all.
+or in the toolbar, with only the sessions of that one, and from the heading `Projects`, `⌘K`, or `⇧⌘A` with all.
 
 - **At the top are a search**, in names and messages, the workspace, the state, and the grouping: by state, workspace, or date. The workspace it was
   opened from is one of these filters, with a button that takes it away.
@@ -260,7 +262,7 @@ and is in [search](#search-everything) too.
 
 ### A new project
 
-`New project…` (`⇧⌘N`) stands in the menu of the `+` over the sidebar, in the one that picks a workspace, below those there are, in [search](#search-everything), and in the menu `File`. It opens a dialog, which asks for the same three things as a
+`New project…` (`⇧⌘N`) stands in the menu of the button for a new session, in the one that picks a workspace, below those there are, in [search](#search-everything), and in the menu `File`. It opens a dialog, which asks for the same three things as a
 chat that becomes a project, with the same defaults, and the name is empty. The folder is new and stays empty, and the
 session that is being written starts there, or else a new one opens. [`workspaces.create`](rpc.md#about-workspaces) makes it.
 
@@ -283,7 +285,7 @@ Two cyan lights are on the rim of the message field, half a turn apart, and say 
 
 ### The branch menu
 
-The button beside the way names the branch that the session works on, with another icon in a worktree. Without a repository there is none.
+The branch's button in the group at the right says in its tip which branch the session works on, with another icon in a worktree. Without a repository there is none.
 
 - **It lists the current branch first**, with how many files have changes, then the others, the newest commit first. One that only `origin` has says so. From nine on they can be searched.
 - **A click switches the folder.** Servo refuses while files have changes or a session is at work there, and the reason stands above the message field.
@@ -306,7 +308,7 @@ own shortcuts. Each new session shows the next one, and a setting turns them off
 
 ### Automations
 
-A row over `Settings` in the sidebar opens the page, with an amber number when some [automations](automations.md) need the owner.
+A row over `Settings` in the sidebar opens the page, with an amber number when some [automations](automations.md) need the owner. The rows at the bottom of the sidebar are as wide as those of the list and answer the pointer as they do.
 
 - **The list** has what all of them cost today, and the automations in three groups: `Needs you`, `On`, and `Off`. A row says when it runs, in which workspace, and what it did last. It has a switch, or `Look at it` for one that is no longer what the owner approved.
 - **The page of one** has its task or workflow, its scripts, its last runs, and beside them the facts that `/automation` shows. `Run now` asks first when a limit of the day is reached. `Test it` says what its checks find, and starts nothing.
@@ -322,7 +324,7 @@ While one runs, its line in the conversation is a card with a bar for each step.
 
 ### Search everything
 
-`⌘K`, or the button over the sidebar, opens a field over the window that finds sessions, files of
+`⌘K`, or the field at the top of the sidebar, opens a field over the window that finds sessions, files of
 the workspace in view, commands, and settings. With nothing typed it lists the sessions that need the
 owner and those used last. From three letters on it also finds what was said in a session, and a match shows its line and
 opens the session there, with the field of `⌘F` open on the longest word that was typed. `Return` never takes a result of what stood in the field before. The arrows and
@@ -331,10 +333,10 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 ### How it looks and moves
 
 - **It follows Apple's Human Interface Guidelines** for macOS 26, but the sidebar is one plain color with
-  a thin outline, like the panel, and not Liquid Glass. The toolbar's buttons have a soft ground without a rim or a shadow, so that the message field stands out. The message field and Servo's menus are drawn by Servo to look like it, with a rim and a shadow, and the field with a lit
-  top edge, because glass over a solid page shows next to nothing. What is read is always on solid ground: the conversation,
+  a thin outline, like the panel, and not Liquid Glass. The toolbar's buttons have a soft ground without a rim or a shadow, so that the message field stands out. The message field and Servo's menus are drawn by Servo to look like it, because glass over a solid page shows next to nothing. What is read is always on solid ground: the conversation,
   the panel with its code and terminals, dialogs, settings, and the pages of the first start. Glass is never on glass.
-- **The icon of the panel's open tab is teal**, and those of the others are not.
+- **Only the message field has the rim and the lit edge of glass**, and `Send` in it. Every other button is one flat color. Menus, cards, and widgets have the thin plain outline of the sidebar.
+- **In dark the grounds are cool grays**, without the purple of the brand. The panel is a little lighter than the window, and code in it is darker. In light they are cream.
 - **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
   Buttons that are on, folders, what the owner wrote, and the settings have none, and the settings look like
   those of macOS. In dark, a chosen row and every button that is not the one to press next are gray.
@@ -343,6 +345,8 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **`⌘+` and `⌘-` zoom every window as a browser does**, from 75% to 200%, and `⌘0` goes back. `⌘=` zooms in too. The
   app remembers it. The window's own buttons keep their size, so what is beside them stays clear of them
   and level with them at any zoom: from 125% on, what is in the top strip grows only as far as it has room there. In full screen macOS hides the buttons, and their gap closes.
+- **A menu stands 6 points from its button**, or from the group that the button is in, and at one line with a side of it. Where the window ends it moves in.
+  Its lines and what its rows begin with are 16 from its edge, and a small button in a row has the same room above, below, and beside it. A test measures that in every menu.
 - **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
   edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
 - **Menus have an icon for each entry**, except for models, whose provider has its logo where it is named.
@@ -719,8 +723,9 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **`Find a file` stands at the bottom of the tree.** What it finds takes the place of the tree: at most 100 files, those whose name begins with the text first, then those that have it in their name, then in
   their path. The arrows go through them, `Return` opens one, and with `⌘` its tab stays. `Esc` brings the tree back. Hidden files are found too, and gitignored ones while they are shown.
 - **`⌘F` finds text in the file**, also in a formatted one and in the shown lines of a change, with the bar of the [conversation](#the-conversation) over the top right of the text. `Return` and `⌘G` go down, and with `⇧` up. The text
-  stays where it is, with room over it to scroll its first lines out from under the bar. The search stays for the next file and begins there at the first place. Whether `⌘F` is for the file or the conversation follows
-  where the owner clicked or typed last, or that they just opened a file from a message. In the whole window it is for the file.
+  stays where it is, with room over it to scroll its first lines out from under the bar. The search stays for the next file and begins there at the first place. In the whole window `⌘F` is always for the file.
+- **`⌘F` opens the search of what is under the pointer**: `Find a file` over the tree, the file, the conversation, the field over the window that finds sessions over the sidebar, and the field of
+  the page with all sessions there. Over anything else it follows where the owner clicked or typed last, or that they just opened a file from a message. A dialog and the inspector have it to themselves.
 - **Several files can be open at once, each in a tab** over the tree and the text. A click in the tree opens a file in a slanted tab, which the next click takes over. A double
   click, there or on the tab, and typing keep it. A file that is open already comes into view in its own tab, as far down as it was left. `×` or a middle click closes a tab, and
   nothing opens in the place of the last one. The path of the file stands over its text.
@@ -735,7 +740,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   the whole line, dragging over numbers picks several, and a double click on one takes the block. A click on a part of a formatted file picks that part.
 - **What can be done with a selection stands right by it**, in `Files` and in `Changes`: under it, or over it where there is no room below. It scrolls along, and stays in view while a long selection does.
 - **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
-  only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. Each folder has a row of its own, and what is in it stands further in.
+  only a flat list or a menu. The tree is right of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the left or above. Its edge can be dragged, a double click there gives back the usual width, and the app keeps the width for all three. Each folder has a row of its own, and what is in it stands further in.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back. An agent that ended says how, and goes on when it is written to.
@@ -832,9 +837,10 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **Auto-Merge has a switch in that box**, for one that is this session's. `Options` has what Servo looks after and how it ends, and `Use these from now on` makes that the
   [defaults](auto-merge.md#settings). What the owner has to agree to first stands under the switch. While it is on, the line says what it waits for, and has `Continue` when it stopped by itself. The pull request then has an icon of its own
   wherever its state is shown, the sidebar included: the one for its state, with a bolt.
-- **The icon in the conversation's header creates the pull request.** A click has [the model prepare it](auto-merge.md#opening-one), and its page opens once it is there. The arrow beside the icon opens `Draft first`,
-  Auto-Merge with the same options, and `Create PR`. Once the session has an open one, the icon opens its page, and the arrow has Auto-Merge and `Mark as ready for review`.
+- **`More` over the conversation creates the pull request.** A click has [the model prepare it](auto-merge.md#opening-one), and its page opens once it is there. `Pull request options` has `Draft first`,
+  Auto-Merge with the same options, and `Create PR`. Once the session has an open one, `More` opens its page, and the options have Auto-Merge and `Mark as ready for review`.
 - **The same button is at the top right of the view**: `Create PR` over the list, and `Auto-Merge` over the session's own.
+- **Creating one is offered only when the branch has something that its base lacks**, committed or not. After its pull request was merged, only what is not committed counts, since the rest can be there under another commit.
 - **It merges nothing itself**, and changes only what the owner presses ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)). Everything else is behind `Open on GitHub`.
 - **What others wrote is data.** Titles, texts, and comments are drawn as [Markdown](#markdown) without loading pictures from elsewhere, and reach the model only when the
   owner attaches them, [marked as from outside](github.md#the-reference-block).
@@ -1204,7 +1210,7 @@ are there at first.
 | Area | Cases |
 |---|---|
 | All sessions | From a name, the heading, and `⇧⌘A`; each filter and grouping; 2,000 sessions; a command allowed there, and one too long to be; several stopped, archived, exported, and deleted, one of them running; back and forward |
-| Sidebar | The terminal's sessions hidden and shown, one that is continued in the app, one that needs the owner while hidden, and a workspace that has only such ones; a click and a double click on a name; `Needs you` with one, several, and none, over each grouping and filter, a command and a question answered on their cards, one that can't be, and a session that is answered elsewhere while it is there; each grouping, order, and filter; the card for a session in each state, with the keyboard, over a menu, and for one that is deleted while it shows; two choices in one filter; each part of `Show`; no session, then the first one; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
+| Sidebar | The terminal's sessions hidden and shown, one that is continued in the app, one that needs the owner while hidden, and a workspace that has only such ones; a click and a double click on a name; cards that wait, one, several, and none, over each grouping and filter, a command and a question answered on their cards, one that can't be, and a session that is answered elsewhere while it is there; each grouping, order, and filter; the card for a session in each state, with the keyboard, over a menu, and for one that is deleted while it shows; two choices in one filter; each part of `Show`; no session, then the first one; pinned; a closed group with a session that needs the owner; a workspace without sessions; a renamed one seen by a second window; a worktree under its repository |
 | New session | Each kind of target; lines attached first; a chat, its folder gone after it is deleted; a chat made a project, with and without Git, into a folder that exists, with a `.servo.json` that the chat wrote, and stopped halfway |
 | Panel | Closed at first, opened by a first change, closed by the owner and left so, for each session; in the whole window and back, with comments under way; the tree left, right, above, and folded; a folder of 10,000 files |
 | Terminals | Two at once in two sessions; a full-screen program; 100 MB of output; closed with something running, each choice; quitting; sequences that ask for the clipboard, a title, or a link; output attached with and without the shell's marks, with a secret in it; nothing of it in a log |

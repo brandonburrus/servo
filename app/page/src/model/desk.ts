@@ -25,6 +25,7 @@ import type { Terminal } from "./terminals";
 export interface Own {
   roots: string[];
   sessions: string[];
+  /** The projects whose sessions are folded away, and `PROJECTS` when all projects are. */
   closed: string[];
   /** How the sidebar is grouped, ordered, and filtered. */
   view?: Partial<View>;
@@ -47,6 +48,9 @@ export interface Handoff {
   at: string;
   words: string;
 }
+
+/** What stands for the section with the projects among those that are closed. A project has a whole path. */
+export const PROJECTS = "projects";
 
 /** The open files of so many sessions are kept. */
 const TABS_OF = 300;
@@ -618,6 +622,7 @@ export class Desk extends Store implements Listener {
   }
   isWhole = (root: string) => this.whole.has(root);
 
+  /** Whether the sessions of a project are shown, or with `PROJECTS` the projects themselves. */
   isOpen = (root: string) => !this.own.closed.includes(root);
   toggleOpen(root: string) {
     const { closed } = this.own;
@@ -695,7 +700,7 @@ export class Desk extends Store implements Listener {
     this.owns({ closed: this.areClosed ? [] : [...this.own.roots] });
   }
   get areClosed() {
-    return this.own.roots.every((root) => !this.isOpen(root));
+    return !this.isOpen(PROJECTS) || this.own.roots.every((root) => !this.isOpen(root));
   }
 
   /** Take a folder that the owner chose. It gives back the project it belongs to. */
