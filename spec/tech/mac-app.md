@@ -304,6 +304,22 @@ stored before that, as in the terminal.
 **One tip is at the bottom**, of the kind that the terminal shows in an empty conversation, with the app's
 own shortcuts. Each new session shows the next one, and a setting turns them off.
 
+### Automations
+
+A row over `Settings` in the sidebar opens the page, with an amber number when some [automations](automations.md) need the owner.
+
+- **The list** has what all of them cost today, and the automations in three groups: `Needs you`, `On`, and `Off`. A row says when it runs, in which workspace, and what it did last. It has a switch, or `Look at it` for one that is no longer what the owner approved.
+- **The page of one** has its task or workflow, its scripts, its last runs, and beside them the facts that `/automation` shows. `Run now` asks first when a limit of the day is reached. `Test it` says what its checks find, and starts nothing.
+- **One that changed** says so at the top of its page, with what is different and the hosts that are new. Only from there, or from the sheet with all of it, can it be turned on again.
+- **Making or changing one** begins a message to Servo, which proposes it on a card.
+- **A run** is a session that begins with a card: which automation started it, and what set it off.
+
+### Workflows
+
+The row below opens the [workflows](workflows.md), by the folder that they are in. The page of one has its steps as a diagram, and below it what each step does, or its file. `Start…` asks for its inputs and its project, and starts it in a new session.
+
+While one runs, its line in the conversation is a card with a bar for each step. The tab `Workflow` of the [panel](#the-panel) has every step, with the chosen one in full, and in the whole window the diagram with a row for each entry. A step that failed can run again or be skipped there, and the run can be stopped, continued, and saved. A question of a step is a card over the message field, as every question is.
+
 ### Search everything
 
 `⌘K`, or the button over the sidebar, opens a field over the window that finds sessions, files of
@@ -506,7 +522,7 @@ A command that opens a menu or a page, or sets something, leaves no message, and
 | `/handoff` | Teal, an arrow | What was typed, and `Goes on in` with the new session, which it opens. It stands in the earlier session, where the work was handed off |
 | `/goal` | Green, the goal | The goal, the check, and how it stands: the turns, the cost, and a bar for the limit that is nearer. It changes as the work goes on, up to `Met` |
 | `/auto-merge` | Purple, a merge | The pull request, which it opens, what is looked after, and who merges |
-| A workflow | Indigo, the workflow | How many steps it has, and its inputs |
+| A workflow | Indigo, the workflow | How many steps it has, and its inputs. Only its icon has the color: the name of a workflow is plain everywhere in the app |
 
 **Any other command is a normal message that begins with it**, in the accent color and with an icon: a skill, a prompt of an MCP server, `/agents start`, and what a plugin adds. A message that waits as `Next` begins with its command too.
 
@@ -649,7 +665,8 @@ shown, the oldest first, with `1 of 3` when more wait.
   left. `Always`, `This session`, and `Once` are at the right, with `Once` the prominent one. `No` also refuses
   a sandbox rerun, which the terminal calls `Deny` today.
 - **A request that is newer than the app** offers only `No`.
-- **A question with a [page](automations.md#making-one)** shows it where a command would stand. With a page that is newer than the app, the last choice is the only one, which changes nothing.
+- **A workflow that wants to start** shows its steps as a small diagram, with its inputs and its limits. `Cancel` is at the left, `Always allow <name>` and `Start` at the right.
+- **A question with a [page](automations.md#making-one)** shows its sections where a command would stand, with the last choice at the left and the others at the right. With a page that is newer than the app, the last choice is the only one, which changes nothing.
 - **A card never takes the keyboard by itself.** `⌘J` moves there, to `No`, and `Tab` and `Space`
   go on from it. VoiceOver announces a new card. No choice answers to `Return`.
 - **A job that wants to [listen on a port](executors.md#listening-on-this-computer)** asks `Let this job listen on port 4321?`, with its command, the address

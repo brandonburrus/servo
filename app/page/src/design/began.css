@@ -21,4 +21,4 @@
 .syf>span{flex:none;color:var(--dim)}.sv .syf b{flex:1;font-weight:600;color:var(--ink)}.syf svg{color:var(--sy);flex:none}.syf:hover{background:var(--hov)}.syf:nth-child(2){border-top:0}
 .mew:has(.sym) .mec{width:82%}
 /* The command that a message begins with. */
-.stk{font-weight:600;color:var(--sy,var(--accent));overflow-wrap:anywhere}.stk>svg{display:inline-block;margin-right:6px;vertical-align:-2.5px}.waits .stk>svg{margin-right:5px;vertical-align:-2px}
+.stk{font-weight:600;color:var(--sy,var(--accent));overflow-wrap:anywhere}.stk.sy-flow{color:inherit}.stk.sy-flow>svg{color:var(--sy)}.stk>svg{display:inline-block;margin-right:6px;vertical-align:-2.5px}.waits .stk>svg{margin-right:5px;vertical-align:-2px}

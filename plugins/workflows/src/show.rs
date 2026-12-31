@@ -104,12 +104,20 @@ pub(crate) fn brief_lines(text: &str, most: usize) -> String {
 
 /// The entry that a step works on, in a few words.
 pub(crate) fn input(run: &Run, work: usize) -> Option<String> {
-    let entry = run.entry(work)?;
+    let named = entry(run.entry(work)?);
+    (!named.is_empty()).then_some(named)
+}
+
+/// An entry in a few words: its first field, when it has several.
+pub(crate) fn entry(entry: &Value) -> String {
     let text = match entry {
-        Value::ListOf(entries) => entries.first()?.first()?.1.text(),
+        Value::ListOf(entries) => {
+            let first = entries.first().and_then(|fields| fields.first());
+            first.map(|(_, value)| value.text()).unwrap_or_default()
+        }
         other => other.text(),
     };
-    Some(brief(&text, INPUT_MAX))
+    brief(&text, INPUT_MAX)
 }
 
 /// A step and its input: `Test: src/parser.js`.
@@ -311,7 +319,7 @@ pub(crate) fn results(results: &BTreeMap<String, Value>) -> String {
 }
 
 /// Results in a few words, for a table.
-fn results_brief(values: &BTreeMap<String, Value>) -> String {
+pub(crate) fn results_brief(values: &BTreeMap<String, Value>) -> String {
     let shown = values
         .iter()
         .filter(|(name, _)| !matches!(name.as_str(), "lines" | "output" | "answer"));

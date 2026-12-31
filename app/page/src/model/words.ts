@@ -191,3 +191,31 @@ export const MODES = [
   ["auto", "Auto", "shield-check", "A second model checks each command. Safe ones run, and it asks you about risky ones."],
   ["manual", "Manual", "hand", "You are asked before any command that does more than read."],
 ] as const;
+
+const hours = (at: Date) => at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+const dayOf = (at: Date) => new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+/** How many days `at` is after today, by the calendar. */
+const daysTo = (at: Date, now: Date) => Math.round((dayOf(at) - dayOf(now)) / 86_400_000);
+const dated = (at: Date, now: Date) =>
+  at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(at.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+
+/** When something was: `9:02 AM`, `Yesterday`, or `Dec 26`. */
+export function moment(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  const days = daysTo(at, now);
+  return days === 0 ? hours(at) : days === -1 ? "Yesterday" : dated(at, now);
+}
+
+/** `text` with its times, such as `09:00`, as this app says them: `9:00 AM`. */
+export const withHours = (text: string) =>
+  text.replace(/\b([01]\d|2[0-3]):([0-5]\d)\b/gu, (_, hour: string, minute: string) => hours(new Date(2000, 0, 1, Number(hour), Number(minute))));
+
+/** When something comes: `today at 9:00 AM`, `tomorrow at …`, `Monday at …`, or `Jan 12 at …`. */
+export function coming(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  const days = daysTo(at, now);
+  const day = days === 0 ? "today" : days === 1 ? "tomorrow" : days > 1 && days < 7 ? at.toLocaleDateString("en-US", { weekday: "long" }) : dated(at, now);
+  return `${day} at ${hours(at)}`;
+}
