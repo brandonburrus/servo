@@ -257,3 +257,20 @@ fn a_definition_needs_instructions_and_a_place_in_the_project() {
         text
     );
 }
+
+#[tokio::test]
+async fn every_helper_of_a_session_is_taken_up() {
+    let world = world();
+    let parts = [asked_at(1), asked_at(11), asked_at(21)].concat();
+    let past = world.had("ses_1", 5 * HOUR, parts);
+    let one = |what: &str, times: Value| json!({ "what": what, "times": times, "before": null });
+    world.says(&json!({ "lessons": [], "used": [], "helpers": [
+        one("Look at names", json!([[1]])),
+        one("Look for race conditions", json!([[11], [21]])),
+    ] }));
+    world.says(&wrote(None, "racer", "Looks for races"));
+    assert!(read(&world, &past).await.contains("only once so far"));
+    assert_eq!(helper(&world.reflection.suggestions()[0]).name, "racer");
+    let noted = world.reflection.kept.noted("/work/shop").unwrap();
+    assert_eq!((noted.len(), &*noted[0].messages), (1, &[1][..]));
+}

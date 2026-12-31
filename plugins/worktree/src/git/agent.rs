@@ -1552,7 +1552,8 @@ impl<'a> Tree<'a> {
     /// whether it went. What the fork started from stays. `files` can read the worktree.
     ///
     /// It stays when anything in it is not what it started as, or is a file git ignores that
-    /// is not in a folder ignored as a whole, since the owner may have put it there.
+    /// is not in a folder ignored as a whole, since the owner may have put it there. So it does
+    /// for a changed copy of an ignored file, wherever that is.
     ///
     /// # Errors
     ///
@@ -1811,10 +1812,13 @@ fn uncommitted(
     Ok((changed, nested))
 }
 
-/// Whether the worktree at `path` has an ignored file in it that is not in a folder
-/// ignored as a whole, and that is no [copy](super::include) as it was made. git lists such
-/// a folder by its name, with a slash.
+/// Whether the worktree at `path` has an ignored file in it that would be missed: one that is
+/// not in a folder ignored as a whole, or a [copy](super::include) that is not as it was made,
+/// wherever it is. git lists such a folder by its name, with a slash.
 fn has_ignored_file(path: &Path) -> Result<bool, Refusal> {
+    let Some(copies) = unchanged(path) else {
+        return Ok(true);
+    };
     let listed = Repo::at(path)?.git(&[
         "ls-files",
         "--others",
@@ -1825,12 +1829,7 @@ fn has_ignored_file(path: &Path) -> Result<bool, Refusal> {
     ])?;
     let mut files = listed
         .split_terminator('\0')
-        .filter(|entry| !entry.ends_with('/'))
-        .peekable();
-    if files.peek().is_none() {
-        return Ok(false);
-    }
-    let copies = unchanged(path);
+        .filter(|entry| !entry.ends_with('/'));
     Ok(files.any(|file| !copies.contains(file)))
 }
 
