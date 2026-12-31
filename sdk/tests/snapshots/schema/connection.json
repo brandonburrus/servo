@@ -13849,6 +13849,19 @@
       "description": "Read the sums of what the session and everything below it spent.",
       "type": "object"
     },
+    "ReadWidgetPage": {
+      "description": "Read what is on the page of a widget.",
+      "properties": {
+        "widget": {
+          "description": "The name of the widget.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "widget"
+      ],
+      "type": "object"
+    },
     "ReapOutcome": {
       "description": "What opening a session did with a process group a dead process left behind.",
       "oneOf": [
@@ -15484,6 +15497,17 @@
         "name": {
           "description": "Its name, which stands at the right end of its line.",
           "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetTab"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its page, when it has one."
         },
         "place": {
           "$ref": "#/$defs/WidgetPlace",
@@ -17558,6 +17582,65 @@
       ],
       "type": "string"
     },
+    "WidgetPage": {
+      "description": "What is on the page of a widget.",
+      "properties": {
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/WidgetPageRow"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "description": "One line about all of it. It can be empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "type": "object"
+    },
+    "WidgetPageRow": {
+      "description": "A row of a widget's page that can be selected.",
+      "properties": {
+        "button": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetPiece"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The button that belongs to it."
+        },
+        "detail": {
+          "description": "What there is to read while it is selected.",
+          "items": {
+            "items": {
+              "$ref": "#/$defs/WidgetPiece"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "row": {
+          "items": {
+            "$ref": "#/$defs/WidgetPiece"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "row"
+      ],
+      "type": "object"
+    },
     "WidgetPiece": {
       "description": "A part of a row.",
       "oneOf": [
@@ -17761,6 +17844,30 @@
           "type": "object"
         }
       ]
+    },
+    "WidgetTab": {
+      "description": "The page of a widget, for a surface that has it beside the conversation. What is on it is\nread with [`ReadWidgetPage`](super::connection::ReadWidgetPage).",
+      "properties": {
+        "command": {
+          "description": "The slash command that opens it.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "description": "Another number whenever something else is on it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "title",
+        "command",
+        "version"
+      ],
+      "type": "object"
     },
     "Withdrawal": {
       "description": "Why a queued message was not sent.",
@@ -18756,6 +18863,15 @@
       "from": "host",
       "params": {
         "$ref": "#/$defs/ViewText"
+      }
+    },
+    "widget.page": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadWidgetPage"
+      },
+      "reply": {
+        "$ref": "#/$defs/WidgetPage"
       }
     },
     "widget.press": {

@@ -40,6 +40,7 @@ mod packages;
 mod pulls;
 mod settings;
 mod voice;
+mod widgets;
 mod workspaces;
 
 pub use agents::{
@@ -89,6 +90,10 @@ pub use settings::{
 pub use voice::{
     CancelVoice, InstallVoice, ReadVoice, RemoveVoice, StartVoice, StopVoice, VoiceEnded,
     VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
+};
+pub use widgets::{
+    ListWidgets, LookAtWidget, OwnWidget, OwnWidgetState, OwnWidgets, RemoveWidget, SetWidget,
+    TurnOnWidget, WidgetOffer,
 };
 pub use workspaces::{
     AttachFile, BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent,
@@ -276,6 +281,11 @@ methods! {
         SignInToMcp => "mcp.sign_in" -> McpSignInPage,
         CancelMcpSignIn => "mcp.cancel" -> EmptyResult,
         SignOutOfMcp => "mcp.sign_out" -> EmptyResult,
+        ListWidgets => "widgets.list" -> OwnWidgets,
+        LookAtWidget => "widgets.look" -> WidgetOffer,
+        TurnOnWidget => "widgets.turn_on" -> EmptyResult,
+        SetWidget => "widgets.set" -> EmptyResult,
+        RemoveWidget => "widgets.remove" -> EmptyResult,
     }
     tells_servo {
         Bye => "bye",
@@ -329,6 +339,9 @@ pub struct Hello {
     /// Whether the person who uses it is at this machine, so that its microphone is theirs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_voice: bool,
+    /// Whether it draws what the owner's widgets show. None runs for an app that does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub widgets: bool,
 }
 
 impl Hello {
@@ -339,12 +352,14 @@ impl Hello {
             protocol: PROTOCOL,
             client,
             local_voice: false,
+            widgets: false,
         }
     }
 
     with_fields!(
         with_protocol => protocol: u32,
         with_local_voice => local_voice: bool,
+        with_widgets => widgets: bool,
     );
 }
 

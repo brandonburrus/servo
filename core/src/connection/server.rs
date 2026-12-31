@@ -26,7 +26,9 @@ use servo_agent_sdk::protocol::connection::{
     SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest,
     TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome, WriteHandoff,
 };
-use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart, PressWidget};
+use servo_agent_sdk::protocol::connection::{
+    BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
+};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange, ViewMoment};
 use servo_agent_sdk::{
     Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, ContinueAutoMerge, Delivery,
@@ -1392,9 +1394,13 @@ impl Served {
             )),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
             PressWidget::METHOD => self.run(id, params, |asked: PressWidget| async move {
-                let widgets = widgets(&shared)
-                    .ok_or_else(|| Error::Other("this session has no widgets".to_owned()))?;
+                let widgets = widgets(&shared).ok_or_else(no_widgets)?;
                 widgets.press(session, &asked.widget, &asked.id).await
+            }),
+            ReadWidgetPage::METHOD => self.run(id, params, |asked: ReadWidgetPage| async move {
+                widgets(&shared)
+                    .ok_or_else(no_widgets)?
+                    .page(&*session, &asked.widget)
             }),
             ReadAutoMerge::METHOD => {
                 let merges = merges(&self.shared);
@@ -2025,6 +2031,10 @@ fn merges(shared: &Shared) -> std::result::Result<Arc<dyn AutoMerge>, RpcError> 
             "turn the auto_merge plugin on in the config",
         )
     })
+}
+
+fn no_widgets() -> Error {
+    Error::Other("this session has no widgets".to_owned())
 }
 
 /// What runs the owner's widgets in the session.

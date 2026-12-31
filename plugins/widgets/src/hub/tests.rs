@@ -179,6 +179,41 @@ async fn a_press_is_answered_and_cleaned() {
     assert_eq!(answer.fill.as_deref(), Some("a [redacted]"));
 }
 
+#[tokio::test]
+async fn a_page_is_told_of_and_read_apart() {
+    let world = World::new();
+    let more = r#","page":"Last turn","command":{"name":"last-turn","about":"x"}"#;
+    let does = r#"  [ "$method" = tick ] && show '{"page":{"summary":"sk-secret","rows":[
+    {"id":"a","row":["src"],"detail":[["sk-secret"]],"button":{"button":"Ask","fill":"sk-secret"}}]}}'"#;
+    let does = does.replace("\n   ", "");
+    world.on("last", more, &does);
+    world.on("clock", LINE, TICKS);
+    let shown = Shown(Arc::clone(&world.hub));
+    let tab = || {
+        let all = shown.shown(&world.handle());
+        all.into_iter()
+            .find(|it| it.name == "last")
+            .and_then(|it| it.page)
+    };
+    until("it has a page", || tab().is_some_and(|tab| tab.version > 0)).await;
+    let first = tab().unwrap();
+    assert_eq!(
+        (first.title.as_str(), first.command.as_str()),
+        ("Last turn", "last-turn")
+    );
+    // The same page again is no other one.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert_eq!(tab().unwrap(), first);
+
+    let session = world.handle();
+    let page = shown.page(&*session, "last").unwrap();
+    assert_eq!(page.summary, "[redacted]");
+    assert_eq!(page.rows[0].id, "a");
+    assert!(!format!("{page:?}").contains("sk-secret"), "{page:?}");
+    assert!(shown.page(&*session, "clock").is_err(), "it has none");
+    assert!(shown.page(&*session, "other").is_err());
+}
+
 /// Those that ask for facts get them without waiting for a turn.
 #[tokio::test]
 async fn costs_usage_and_files_are_told_at_the_start() {
