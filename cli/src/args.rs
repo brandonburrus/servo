@@ -2488,14 +2488,19 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     // too, and otherwise the task.
     let mut after_resume = None;
     let mut detached_resume = false;
+    // What bare `servo` takes too is read where it reads it.
+    let mut start = TerminalArgs::default();
     while let Some(arg) = parser.next()? {
+        let shared = StartOption::of(&arg).filter(|option| option.is_of_a_run());
+        if let Some(option) = shared {
+            option.read(parser, &mut start)?;
+            continue;
+        }
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
             Long("no-session") => args.no_session = true,
             Short('d') | Long("detach") => args.detach = true,
-            Short('n') | Long("name") => session_name(&mut args.name, parser)?,
             Long("cwd") => set_cwd(&mut line.cwd, parser)?,
-            Short('i') | Long("attach") => args.attach.push(attached_file(parser)?),
             Short('F') | Long("from") => set_from(&mut args.from, parser)?,
             Short('O') | Long("output-schema") => {
                 let value = parser.value().map_err(|_| {
@@ -2553,7 +2558,6 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     }
                 }
             }
-            Short('e') | Long("effort") | Long("thinking") => set_effort(&mut args.effort, parser)?,
             Long("approve") => {
                 let value = parser.value()?.into_string().ok();
                 let policy = value
@@ -2564,7 +2568,6 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     })?;
                 args.approve = Some(policy);
             }
-            Short('P') | Long("permissions") => args.permissions = Some(permission_mode(parser)?),
             Long("on-ask") => {
                 let value = parser.value()?.into_string().ok();
                 let on_ask = value.as_deref().and_then(OnAsk::parse).ok_or_else(|| {
@@ -2578,8 +2581,6 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             }
             Short('N') | Long("no-stream") => args.no_stream = true,
             Short('j') | Long("json") => args.json = true,
-            Short('m') | Long("model") => args.model = Some(model_name(parser)?),
-            Short('A') | Long("agent") => agent_name(&mut args.agent, parser)?,
             Long("workflow") => {
                 let name = text_after(parser, "--workflow", "the name of a workflow")?;
                 if args.workflow.replace(name).is_some() {
@@ -2593,11 +2594,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                 let input = text_after(parser, "--input", "an input as name=value")?;
                 args.inputs.push(input);
             }
-            Short('R') | Long("read-only") => args.read_only = true,
-            Short('S') | Long("simple") => args.simple = true,
             Long("trust") => args.trust = true,
-            Short('f') | Long("fork") => args.fork = true,
-            Short('b') | Long("base") => worktree_base(&mut args.base, parser)?,
             Long("allow") => args.allow.push(command_glob("--allow", parser)?),
             Long("deny") => args.deny.push(command_glob("--deny", parser)?),
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
@@ -2619,12 +2616,21 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     }
                 });
             }
-            Short('w') | Long("worktree") => new_worktree(&mut args.worktree, parser)?,
-            Short('W') | Long("no-worktree") => no_worktree(&mut args.worktree)?,
             Value(value) => set_task(&mut args.task, value)?,
             other => return Err(other.unexpected().into()),
         }
     }
+    args.name = start.name;
+    args.attach = start.attach;
+    args.effort = start.effort;
+    args.permissions = start.permissions;
+    args.model = start.model;
+    args.agent = start.agent;
+    args.read_only = start.read_only;
+    args.simple = start.simple;
+    args.fork = start.fork;
+    args.base = start.base;
+    args.worktree = start.worktree;
     if let Some(word) = after_resume {
         match args.task {
             Task::Missing => set_task(&mut args.task, word)?,
@@ -3164,8 +3170,9 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Session(SessionArgs::Resume(terminal)))
 }
 
-/// An option that bare `servo` and `servo session resume` both take, so that the two
-/// spellings of a resume are one operation.
+/// An option that starts a session. Bare `servo` and `servo session resume` take each of
+/// them, so that the two spellings of a resume are one operation, and `servo run` takes
+/// those that need no terminal and no other machine.
 #[derive(Clone, Copy, Debug)]
 enum StartOption {
     Prompt,
@@ -3203,6 +3210,10 @@ impl StartOption {
             Long("on") => Self::On,
             _ => return None,
         })
+    }
+
+    fn is_of_a_run(self) -> bool {
+        !matches!(self, Self::Prompt | Self::On)
     }
 
     /// Take the option into `terminal`. For one that is about the session which opens,

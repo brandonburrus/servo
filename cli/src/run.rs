@@ -150,15 +150,9 @@ pub(crate) async fn run(
         warn(&warning);
     }
     let resuming = opening.locked.is_some();
-    if simple {
-        style::say(style::stderr(plugins::SIMPLE_NOTICE));
-    }
     let stored = opening.locked.as_ref().and_then(LockedDir::cwd);
     let stored = stored.as_deref().map(Path::new);
-    if trust {
-        given.trust = Some(trusted_for_this_run(stored)?);
-    }
-    let from_stdin = output_schema == Some(SchemaSource::Stdin);
+    noted(simple, trust, stored, &mut given)?;
     let policy = verb.needs.policy()?;
     let workflow = match &workflow {
         Some(name) => {
@@ -167,11 +161,8 @@ pub(crate) async fn run(
         }
         None => None,
     };
-    let task = match &workflow {
-        Some(_) => None,
-        None => Some(read_text(task, "task", !from_stdin)?),
-    };
-    let schema = output_schema.as_ref().map(AnswerSchema::read).transpose()?;
+    let task = workflow.is_none().then_some(task);
+    let (task, schema) = task_and_schema(task, output_schema.as_ref())?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
@@ -182,12 +173,7 @@ pub(crate) async fn run(
         limits,
         read_only,
     };
-    let run_as = agent
-        .map(|name| {
-            let spec = definition(&name, chosen.model.take(), stored, policy, &given)?;
-            chosen.following(spec, resuming, access)
-        })
-        .transpose()?;
+    let run_as = chosen.defined(agent.as_deref(), stored, policy, &given, resuming, access)?;
     let Chosen {
         model,
         effort,
@@ -506,6 +492,31 @@ fn forked(target: &Resume, left: &mut Left, given: &Given) -> Result<Resume, Fai
 
 /// The project of `dir`, or else of this directory, trusted as it is now, and the line that
 /// says so. Nothing of it is stored.
+/// Say what `--simple` leaves out, and take `--trust` for the project in `dir`.
+fn noted(simple: bool, trust: bool, dir: Option<&Path>, given: &mut Given) -> Result<(), Fail> {
+    if simple {
+        style::say(style::stderr(plugins::SIMPLE_NOTICE));
+    }
+    if trust {
+        given.trust = Some(trusted_for_this_run(dir)?);
+    }
+    Ok(())
+}
+
+/// The task, unless a workflow takes its place, and the schema its answer is held to.
+fn task_and_schema(
+    task: Option<Task>,
+    schema: Option<&SchemaSource>,
+) -> Result<(Option<String>, Option<AnswerSchema>), Fail> {
+    // Standard input is read once.
+    let piped = schema != Some(&SchemaSource::Stdin);
+    let task = task
+        .map(|task| read_text(task, "task", piped))
+        .transpose()?;
+    let schema = schema.map(AnswerSchema::read).transpose()?;
+    Ok((task, schema))
+}
+
 fn trusted_for_this_run(dir: Option<&Path>) -> Result<RunTrust, Fail> {
     let here;
     let dir = match dir {
@@ -620,6 +631,24 @@ pub(crate) struct Chosen {
 }
 
 impl Chosen {
+    /// Follow the definition `agent` of the project in `dir`, when one is named.
+    fn defined(
+        &mut self,
+        agent: Option<&str>,
+        dir: Option<&Path>,
+        policy: ProjectConfigPolicy,
+        given: &Given,
+        resuming: bool,
+        access: Access,
+    ) -> Result<Option<ChildSpec>, Fail> {
+        agent
+            .map(|name| {
+                let spec = definition(name, self.model.take(), dir, policy, given)?;
+                self.following(spec, resuming, access)
+            })
+            .transpose()
+    }
+
     /// What is left of the definition `spec` without what was chosen over it.
     pub(crate) fn following(
         &mut self,
