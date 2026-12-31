@@ -1,0 +1,78 @@
+---
+title: Handoffs
+description: "Start the next piece of work in a fresh session, with a message that the model writes and you edit."
+order: 25
+---
+
+A long session carries everything you talked about, and the next piece of work often needs only
+the outcome. With `/handoff`, the model writes a message for someone who knows nothing about the
+conversation. You read it, fix what is wrong, and a new session starts with that message alone.
+
+## Hand off the next step
+
+Say your session has built the payments API, and the support team now needs a page for refunds.
+
+1. Say what comes next:
+
+   <Prompt>
+     /handoff build the refund page for support
+   </Prompt>
+
+2. Wait while the model writes the message. It says what the goal is, what is done, what was
+   decided and why, what failed, and which files matter. It ends with the task.
+3. Read the message in your prompt and change what is wrong. The new session knows only what it
+   says.
+4. Press `Enter`. A new session opens in the same folder, with the same model and permission mode,
+   and starts to work.
+
+`/handoff` without a next step writes about what is left to do. `Esc` drops the message, and you go
+on where you were.
+
+## Choose who gets it
+
+Press `Tab` before you send the message. It can go to:
+
+- **A new session**, also on another model or effort. You go on there.
+- **An [agent](/docs/use/agents/)**. You stay in this session, and the agent reports back to it.
+- **A [workflow](/docs/customize/workflows/)**. The message becomes its text input.
+
+You can also name an agent or a workflow from the start. The model then knows who it is writing for:
+
+<Prompt>
+  /handoff @reviewer check the tests for the refund API
+</Prompt>
+
+## Go back to the earlier session
+
+The session you left stays as it was. Its jobs and agents keep running, and a line above the
+message names them. Open it again from [`/sessions`](/docs/use/sessions/), which says where each
+session was handed off to or from.
+
+Some things don't come along: answers you gave to permission questions, the
+[goal](/docs/use/goals/), pinned messages, and attachments. [Budget](/docs/use/budgets/) limits
+start again in the new session.
+
+The message gives no permission on your behalf. If it says "push it when it is done", the new
+session still needs your yes, or that of the [reviewer](/docs/use/permissions/#have-a-model-review-commands).
+
+## Handoff, compact, or fork
+
+| You want to | Use | What the model still knows |
+|---|---|---|
+| Go on with the same work, with more room | [`/compact`](/docs/use/context-management/) | The conversation, shortened |
+| Try another way without losing this one | [`/fork`](/docs/use/sessions/) | A copy of the conversation |
+| Start the next piece of work | `/handoff` | One message |
+
+## If it does not work
+
+- **`/handoff` is refused.** It needs a session with at least one finished turn, and no turn that is
+  still running.
+- **The conversation is too long for the model.** Run `/compact` first, then `/handoff` again.
+- **The end of the message is missing.** The model reached its output limit, and a line says so.
+  Add the rest yourself before you send it.
+
+## Next
+
+- [Worktrees](/docs/use/worktrees/)
+- [Agents](/docs/use/agents/)
+- [`/handoff`](/reference/slash-commands/handoff/)
