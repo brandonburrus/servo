@@ -14,3 +14,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
   - [ ] **S269** — Route bare `servo` and `servo app` to their surfaces, reporting unavailable surfaces with fixes.
   - [x] **S358** — Open the Mac app on the current folder with `servo app`, and say how to get it when there is none. It is left out of the help and of completions until the owner makes the app public. ([code](../../../cli/src/mac_app.rs), [E2E](../../../app/page/e2e/window.test.ts), `a folder that servo app opens has a new session`)
+- [ ] **F230 — Set a session aside (proposed)** (M15) (P5) (after `F100`, `F23`). A small addition to [automations](../../tech/automations.md), which the owner asked for on 2026-12-31.
+  - [ ] **S1094** — Let the owner set a session aside until a time they pick. It is hidden from the lists of sessions until then, and a one-time automation (`once`) brings that same session back and tells the owner, with no new session started. In a [workspace](e07-desktop.md) (`F229`) it comes back in the Inbox.
