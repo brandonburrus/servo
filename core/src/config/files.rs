@@ -469,6 +469,8 @@ fn locked_edit<E: From<ConfigError>>(
 pub(super) enum Change {
     /// Store the value, replacing what is there.
     Set(Value),
+    /// Put the value at the end of the list that is there, or start one with it.
+    Add(Value),
     /// Delete the key.
     Remove,
 }
@@ -536,7 +538,7 @@ pub(super) fn edited(
 ) -> Result<Option<(Option<String>, String)>, ConfigError> {
     let mut old = None;
     let existed = path.exists();
-    let new = file_edit(path, matches!(change, Change::Set(_)), |text| {
+    let new = file_edit(path, !matches!(change, Change::Remove), |text| {
         old = existed.then(|| text.to_owned());
         edit_keys(text, keys, change)
     })?;
@@ -715,7 +717,23 @@ fn edit_keys(text: &str, keys: &[String], change: &Change) -> Result<String, (St
             ));
         }
     }
+    let started;
     let value = match change {
+        Change::Add(value) => match held {
+            None => {
+                started = Value::from(vec![value.clone()]);
+                &started
+            }
+            Some(Value::Array(there)) if there.contains(value) => return Ok(text.to_owned()),
+            Some(Value::Array(_)) => return super::write::add_to_list(text, keys, value),
+            Some(_) => {
+                let list = super::keys::display(keys);
+                return Err((
+                    format!("{list} is not a list"),
+                    format!("make {list} a list"),
+                ));
+            }
+        },
         Change::Remove if held.is_none() => return Ok(text.to_owned()),
         Change::Set(value) if held == Some(value) => return Ok(text.to_owned()),
         Change::Remove => {

@@ -337,6 +337,45 @@ fn an_accepted_skill_can_be_loaded_in_the_next_session() {
     assert!(request.contains("Adds a field to a wire type"), "{request}");
 }
 
+/// As above, for a hook, whose program is found by its name.
+#[test]
+fn an_accepted_hook_runs_at_the_end_of_a_turn() {
+    let work = two_wait();
+    let project = work.project.to_string_lossy().into_owned();
+    let waits = json!({"projects": {project: [
+        {"id": "a", "session": "ses_gone", "at": 1_798_000_000, "rank": 0,
+         "does": {"hook": {"command": "touch formatted"}}},
+    ]}});
+    let file = work.home.join("plugins/reflection/suggestions.json");
+    std::fs::write(file, waits.to_string()).expect("the suggestions");
+    let mock = Mock::start(vec![says("I know")]);
+    configure(&work, &mock, &json!({}));
+    work.succeeds(&mock, &["trust", "grant"]);
+    let mut open = terminal(&work, &mock);
+    open.wait_for("reader");
+    open.enter("/reflect");
+    open.wait_for("Run touch formatted at the end of each turn");
+    open.wait_for("It works from the next session on");
+    open.press("\r");
+    open.wait_for("Done, and not committed");
+    open.press("\x1b");
+    open.wait_until_gone("Done, and not committed");
+    open.enter("/quit");
+    open.wait_to_end();
+    let config = std::fs::read_to_string(work.project.join(".servo.json")).expect("the config");
+    let config: Value = serde_json::from_str(&config).expect("JSON");
+    let hook = json!({"event": "turn_end", "type": "command", "command": "touch",
+        "args": ["formatted"]});
+    assert_eq!(config["hooks"]["handlers"], json!([hook]));
+
+    let made = work.project.join("formatted");
+    assert!(!made.exists(), "accepting it runs nothing");
+    let next = servo(&work, &mock).args(["run", "add one"]).output();
+    let next = next.expect("servo runs");
+    assert!(next.status.success(), "{next:?}");
+    assert!(made.exists(), "{next:?}");
+}
+
 /// The model rewords a suggestion in a session of its own, and the user decides on it there.
 #[test]
 fn a_suggestion_is_talked_over_and_reworded_in_a_review() {

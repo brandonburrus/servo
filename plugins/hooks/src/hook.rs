@@ -40,6 +40,7 @@ impl ConfiguredHandler {
                 args,
                 outside,
             } => {
+                let command = process::program(command, std::env::var_os("PATH"))?;
                 let ran = match outside {
                     true => {
                         let mut command = Command::new(command);

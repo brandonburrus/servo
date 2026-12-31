@@ -198,6 +198,11 @@ pub(crate) fn turns_off(text: &str, before: &str) -> Option<String> {
     })
 }
 
+/// Whether `program` runs another as somebody else, or changes who may do what.
+pub(crate) fn runs_as_somebody(program: &str) -> bool {
+    RIGHTS.contains(&program)
+}
+
 /// `line` with the names of the variables that it sets and not their values.
 pub(crate) fn masked(line: &str) -> String {
     let mut masked = String::with_capacity(line.len());

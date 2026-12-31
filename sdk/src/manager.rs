@@ -1456,19 +1456,20 @@ impl StricterRule {
     }
 }
 
-/// What a [`StricterRule`] would write into the project's config.
+/// What a [`StricterRule`] or a [`CommandHook`](crate::CommandHook) would write into the
+/// project's config.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct RuleDraft {
+pub struct ConfigDraft {
     pub file: PathBuf,
     /// What the file says now. `None` when it is not there.
     pub old: Option<String>,
     pub new: String,
-    /// Whether no other rule holds a command back so far.
+    /// Whether it is a rule, and no other holds a command back so far.
     pub is_first: bool,
 }
 
-impl RuleDraft {
+impl ConfigDraft {
     #[must_use]
     pub fn new(file: impl Into<PathBuf>, old: Option<String>, new: impl Into<String>) -> Self {
         Self {
@@ -1533,7 +1534,7 @@ pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
         rule: &StricterRule,
-    ) -> Result<Option<RuleDraft>> {
+    ) -> Result<Option<ConfigDraft>> {
         let _ = (session, rule);
         Err(no_project_rules())
     }
@@ -1545,9 +1546,32 @@ pub trait ConfigAdmin: ThemeAdmin + Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
         rule: &StricterRule,
-        draft: &RuleDraft,
+        draft: &ConfigDraft,
     ) -> Result<bool> {
         let _ = (session, rule, draft);
+        Err(no_project_rules())
+    }
+    /// What `hook` would change in the config of the project that the session is in, or `None`
+    /// when it is there. Nothing is written. The default refuses, for a host that writes no
+    /// project's config.
+    async fn draft_project_hook(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        hook: &crate::CommandHook,
+    ) -> Result<Option<ConfigDraft>> {
+        let _ = (session, hook);
+        Err(no_project_rules())
+    }
+    /// Write `hook` as [`ConfigAdmin::add_project_rule`] writes a rule: when it changes exactly
+    /// what `draft` says, in a project that is trusted as it is and stays so, and only for a
+    /// person who has read the draft.
+    async fn add_project_hook(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        hook: &crate::CommandHook,
+        draft: &ConfigDraft,
+    ) -> Result<bool> {
+        let _ = (session, hook, draft);
         Err(no_project_rules())
     }
     /// Change an agent definition or the `SKILL.md` of a skill, in the project that the session

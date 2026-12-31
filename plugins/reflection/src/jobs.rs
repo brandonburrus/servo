@@ -26,7 +26,7 @@ const WHAT: usize = 200;
 /// How many steps make a job, and have to come in the same order each time.
 const STEPS: usize = 3;
 /// Programs that only look, or that any work uses, so they are no step of a job.
-const NO_STEPS: &[&str] = &[
+pub(crate) const NO_STEPS: &[&str] = &[
     "cd", "ls", "pwd", "cat", "head", "tail", "less", "wc", "tree", "file", "stat", "which",
     "echo", "printf", "true", "sleep", "grep", "rg", "find", "fd", "sed", "awk", "sort", "uniq",
     "diff", "read", "edit", "write", "skill", "memory", "job", "agent", "web",

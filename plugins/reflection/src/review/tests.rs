@@ -142,7 +142,13 @@ async fn what_a_new_suggestion_could_not_say_is_refused() {
     refuses(&["revise", rule], "allow git push", 2, "deny <pattern>").await;
     refuses(&["revise", rule], "deny", 2, "start of a command").await;
     refuses(&["revise", line, "--as", "memory"], "x", 2, "`memory`").await;
-    refuses(&["revise", line, "--as", "hooks"], "x", 2, "no kind hooks").await;
+    refuses(
+        &["revise", line, "--as", "hooks"],
+        "x",
+        2,
+        "cannot become a hook",
+    )
+    .await;
     refuses(&["revise"], "x", 2, "takes an ID").await;
     refuses(&["note", line], "", 2, "why").await;
     refuses(&["note", line, " "], "", 2, "empty").await;
@@ -452,6 +458,36 @@ fn only_a_review_has_the_command() {
     assert!(command.honors_read_only() && command.has_model_only());
     let asks = |word: &str| command.model_only(&[Some(word.to_owned())]);
     assert_eq!([asks("show"), asks("--help")], [true, false]);
+}
+
+#[tokio::test]
+async fn the_command_of_a_hook_is_the_users_to_say() {
+    let (world, _) = world();
+    let kept = &world.reflection.kept;
+    kept.change_suggestions("/work/shop", |there| {
+        there[0].does = Does::Hook {
+            command: "task fmt".to_owned(),
+        };
+    })
+    .unwrap();
+    let waiting = world.reflection.waiting();
+    let hook = waiting
+        .iter()
+        .find(|one| matches!(one.does, Does::Hook { .. }));
+    let id = short(hook.unwrap()).to_owned();
+    let (_, shown) = runs(&world, &["show", &id], "").await;
+    assert!(
+        shown.contains(".servo.json\n+ turn_end task fmt"),
+        "{shown}"
+    );
+    let (code, said) = runs(&world, &["revise", &id], "rm -r x").await;
+    assert!(
+        code == 1 && said.contains("only the user can say"),
+        "{said}"
+    );
+    let argv = ["revise", &id, "--as", "context_files"];
+    let (code, _) = runs(&world, &argv, "Run `task fmt` when you are done").await;
+    assert_eq!(code, 0);
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 //! Reading and changing the user's own config file.
 
-use servo_agent_sdk::{RuleDraft, StricterRule};
+use servo_agent_sdk::{CommandHook, ConfigDraft, StricterRule};
 
 use super::*;
 
@@ -388,16 +388,8 @@ pub fn edit_project_key(
 pub fn draft_project_rule(
     sources: &Sources,
     rule: &StricterRule,
-) -> Result<Option<RuleDraft>, ConfigError> {
-    let root = files::repository_root(&sources.cwd).unwrap_or_else(|| sources.cwd.clone());
-    let file = root.join(files::PROJECT_FILE);
-    if file.is_symlink() {
-        return Err(ConfigError::file(
-            &file,
-            "is a link, which is not followed",
-            "change the file that it leads to in an editor",
-        ));
-    }
+) -> Result<Option<ConfigDraft>, ConfigError> {
+    let file = unlinked_project_file(sources)?;
     let glob = CommandGlob::parse(&rule.pattern).map_err(|error| {
         ConfigError::file(&file, error.to_string(), "name a command as it is typed")
     })?;
@@ -409,7 +401,33 @@ pub fn draft_project_rule(
     }
     let key = ["permissions", "commands", &rule.pattern].map(str::to_owned);
     let change = files::Change::Set(Value::from(verdict.as_str()));
-    let Some((old, new)) = files::edited(&file, &key, &change)? else {
+    let holds = |one: &CommandRule| one.verdict != PermissionVerdict::Allow;
+    let draft = draft_of(sources, file, &key, &change)?;
+    Ok(draft.map(|draft| draft.with_is_first(!there.iter().any(holds))))
+}
+
+/// The `.servo.json` at the root of the project that `sources` is in, when it is no link.
+fn unlinked_project_file(sources: &Sources) -> Result<PathBuf, ConfigError> {
+    let root = files::repository_root(&sources.cwd).unwrap_or_else(|| sources.cwd.clone());
+    let file = root.join(files::PROJECT_FILE);
+    if file.is_symlink() {
+        return Err(ConfigError::file(
+            &file,
+            "is a link, which is not followed",
+            "change the file that it leads to in an editor",
+        ));
+    }
+    Ok(file)
+}
+
+/// What `change` at `key` makes of the project's `file`, when a session can read that.
+fn draft_of(
+    sources: &Sources,
+    file: PathBuf,
+    key: &[String],
+    change: &files::Change,
+) -> Result<Option<ConfigDraft>, ConfigError> {
+    let Some((old, new)) = files::edited(&file, key, change)? else {
         return Ok(None);
     };
     let mut candidate = sources
@@ -417,9 +435,38 @@ pub fn draft_project_rule(
         .with_project_config(ProjectConfigPolicy::RequireTrust);
     candidate.instead = Some((file.clone(), new.clone()));
     LoadedConfig::read(&candidate)?;
-    let holds = |one: &CommandRule| one.verdict != PermissionVerdict::Allow;
-    let draft = RuleDraft::new(file, old, new);
-    Ok(Some(draft.with_is_first(!there.iter().any(holds))))
+    Ok(Some(ConfigDraft::new(file, old, new)))
+}
+
+/// What `hook` would add to the `.servo.json` at the root of the project that `sources` is in.
+/// `None` when it is there.
+pub fn draft_project_hook(
+    sources: &Sources,
+    hook: &CommandHook,
+) -> Result<Option<ConfigDraft>, ConfigError> {
+    let file = unlinked_project_file(sources)?;
+    let mut entry = serde_json::json!({
+        "event": hook.event,
+        "type": "command",
+        "command": hook.command,
+    });
+    if !hook.args.is_empty() {
+        entry["args"] = Value::from(hook.args.clone());
+    }
+    let key = ["hooks", "handlers"].map(str::to_owned);
+    draft_of(sources, file, &key, &files::Change::Add(entry))
+}
+
+/// Write `hook` when that changes exactly what `draft` says, as [`add_project_rule`] does.
+pub fn add_project_hook(
+    sources: &Sources,
+    hook: &CommandHook,
+    draft: &ConfigDraft,
+) -> Result<bool, ConfigError> {
+    match draft_project_hook(sources, hook)?.as_ref() == Some(draft) {
+        true => write_draft(sources, draft),
+        false => Ok(false),
+    }
 }
 
 /// Write `rule` when that changes exactly what `draft` says, and say whether it did. The
@@ -427,11 +474,15 @@ pub fn draft_project_rule(
 pub fn add_project_rule(
     sources: &Sources,
     rule: &StricterRule,
-    draft: &RuleDraft,
+    draft: &ConfigDraft,
 ) -> Result<bool, ConfigError> {
-    if draft_project_rule(sources, rule)?.as_ref() != Some(draft) {
-        return Ok(false);
+    match draft_project_rule(sources, rule)?.as_ref() == Some(draft) {
+        true => write_draft(sources, draft),
+        false => Ok(false),
     }
+}
+
+fn write_draft(sources: &Sources, draft: &ConfigDraft) -> Result<bool, ConfigError> {
     let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
     let home = store.path().parent().unwrap_or(Path::new("/"));
     let locks = home.join(servo_agent_sdk::LOCKS_DIR);

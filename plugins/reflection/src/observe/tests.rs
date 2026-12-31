@@ -50,6 +50,7 @@ fn a_correction_stands_with_all_that_was_typed() {
         memory: None,
         known: None,
         costly: false,
+        again: false,
     };
     assert_eq!(checked.lessons, [lesson]);
 }

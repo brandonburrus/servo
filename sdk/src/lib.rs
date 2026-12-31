@@ -92,6 +92,8 @@ mod grouping;
 #[cfg(feature = "plugin")]
 mod home;
 #[cfg(feature = "plugin")]
+mod hook_sources;
+#[cfg(feature = "plugin")]
 mod hooks;
 #[cfg(feature = "host")]
 pub mod host;
@@ -176,7 +178,6 @@ mod secrets;
 mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
-#[cfg(feature = "plugin")]
 mod skill_sources;
 #[cfg(feature = "plugin")]
 mod snippet;
@@ -338,6 +339,8 @@ pub use frontend::{
 pub use given::GivenServers;
 #[cfg(feature = "plugin")]
 pub use home::{home_dir, shown_path, tilde, tilde_said};
+#[cfg(feature = "plugin")]
+pub use hook_sources::{CommandHook, HookSources, HookSourcesHandle};
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
 #[cfg(feature = "plugin")]
@@ -380,9 +383,9 @@ pub use lines::{
 };
 #[cfg(feature = "plugin")]
 pub use manager::{
-    ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
-    Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, Reconnected, ResumeOpts,
-    ResumeTarget, RuleDraft, SessionControl, SessionSurfaces, Sessions, StartupAnswer,
+    ConfigAdmin, ConfigDraft, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked,
+    ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, Reconnected,
+    ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions, StartupAnswer,
     StartupQuestion, StartupStep, StricterRule, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
     WorktreeRemoved,
 };
@@ -525,7 +528,6 @@ pub use session::{
     TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed, WatchFrom, Watched, WorkOrigin,
     WorktreeLeft, counts_as_request,
 };
-#[cfg(feature = "plugin")]
 pub use skill_sources::{KnownSkill, SkillDraft, SkillSources, SkillSourcesHandle};
 #[cfg(feature = "plugin")]
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};

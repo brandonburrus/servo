@@ -30,6 +30,7 @@ use crate::settings::Settings;
 use crate::slash::ReflectSlash;
 
 mod again;
+mod always;
 mod by_hand;
 mod entries;
 mod files;
@@ -114,6 +115,7 @@ impl Plugin for ReflectionPlugin {
                     workflows: host.workflow_sources(),
                     agents: host.agent_sources(),
                     skills: host.skill_sources(),
+                    hooks: host.hook_sources(),
                     servers: host.mcp_sources(),
                     hub: Arc::clone(&self.hub),
                 });

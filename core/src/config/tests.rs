@@ -1,7 +1,7 @@
 use super::*;
 use crate::trust::{TRUST_FILE, TrustStore};
 use serde_json::json;
-use servo_agent_sdk::StricterRule;
+use servo_agent_sdk::{CommandHook, StricterRule};
 use std::fs;
 
 /// A config directory with the given files, plus `.git` so it reads as a
@@ -6871,6 +6871,39 @@ fn a_stricter_rule_is_written_as_it_was_shown() {
         .expect("a draft")
         .expect("a change");
     add_project_rule(&sources, &other, &draft).expect_err("somebody else changed it");
+}
+
+#[test]
+fn a_hook_is_written_as_it_was_shown() {
+    let dir = trusted_project(&[]);
+    let sources = project_sources(&dir);
+    let file = dir.path().join(".servo.json");
+    let format = CommandHook::new("turn_end", "task", vec!["fmt".to_owned()]);
+    let draft = |hook| draft_project_hook(&sources, hook).expect("a draft");
+    let shown = draft(&format).expect("a change");
+    assert_eq!((&shown.old, shown.is_first), (&None, false));
+    assert!(add_project_hook(&sources, &format, &shown).expect("written"));
+    let one = json!({ "event": "turn_end", "type": "command", "command": "task", "args": ["fmt"] });
+    assert_eq!(read_json(&file)["hooks"]["handlers"], json!([one]));
+    assert!(is_trusted(&sources));
+    assert_eq!(draft(&format), None);
+    assert!(!add_project_hook(&sources, &format, &shown).expect("it is there already"));
+
+    let text = "{ \"hooks\": { \"handlers\": [\n    // Why.\n    { \"event\": \"turn_end\", \
+                \"type\": \"command\", \"command\": \"/bin/true\" } // here\n] } }\n";
+    let dir = trusted_project(&[(".servo.json", text)]);
+    let sources = project_sources(&dir);
+    let shown = draft_project_hook(&sources, &format).expect("a draft");
+    let shown = shown.expect("a change");
+    assert!(shown.new.contains("// Why.") && shown.new.contains("// here"));
+    let new = super::files::parse_jsonc(&shown.new).expect("it can be read");
+    let new = new.expect("it holds something");
+    assert_eq!(new["hooks"]["handlers"][1], one);
+    assert!(add_project_hook(&sources, &format, &shown).expect("written"));
+
+    let dir = trusted_project(&[(".servo.json", r#"{ "hooks": { "handlers": {} } }"#)]);
+    let refused = draft_project_hook(&project_sources(&dir), &format).expect_err("no list");
+    assert!(refused.to_string().contains("not a list"), "{refused}");
 }
 
 #[test]

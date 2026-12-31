@@ -259,6 +259,8 @@ pub(crate) struct Lesson {
     pub(crate) known: Option<String>,
     /// Whether the owner typed that forgetting it is costly.
     pub(crate) costly: bool,
+    /// Whether a line that the owner accepted says it already, so that only a hook is more.
+    pub(crate) again: bool,
 }
 
 impl Lesson {
@@ -307,6 +309,7 @@ pub(crate) fn check(answer: &str, text: &Text) -> Option<Checked> {
                     memory,
                     known,
                     costly,
+                    again: false,
                 };
                 if !checked.lessons.contains(&lesson) {
                     checked.lessons.push(lesson);

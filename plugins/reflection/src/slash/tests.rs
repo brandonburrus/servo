@@ -201,6 +201,43 @@ async fn a_suggestion_shows_its_whole_change_and_what_speaks_for_it() {
 }
 
 #[tokio::test]
+async fn a_hook_says_what_it_does_and_can_be_edited() {
+    let world = suggest::tests::world("- Be kind\n");
+    let ids = offered(&world);
+    let kept = &world.reflection.kept;
+    kept.change_suggestions(&world.reflection.project, |there| {
+        there[0].does = Does2::Hook {
+            command: "task fmt".to_owned(),
+        };
+    })
+    .unwrap();
+    let screen = Screen::doing([
+        act(page::EDIT, &ids[0]),
+        Does::Types("task format"),
+        act(page::ACCEPT, &ids[0]),
+        Does::Back,
+    ]);
+    runs(&on(&world), "", &screen, &world).await;
+    let pages = screen.shown.pages.lock().unwrap();
+    let list = drawn(&pages[0]);
+    assert!(
+        list.contains("Run task fmt at the end of each turn: hook"),
+        "{list}"
+    );
+    let PageContent::Browser { sheets, .. } = &pages[0].content else {
+        panic!("rows are shown");
+    };
+    let shown = lines(sheets.read(1, Sheet::default())).join("\n");
+    assert!(shown.contains("+turn_end task fmt"), "{shown}");
+    assert!(
+        shown.contains("runs once when the model is done"),
+        "{shown}"
+    );
+    let hooks = screen.set.hooks.lock().unwrap();
+    assert_eq!(hooks[0].args, ["format"]);
+}
+
+#[tokio::test]
 async fn the_session_behind_a_memory_can_be_opened() {
     let world = learned().await;
     let screen = Screen::doing([
@@ -389,6 +426,7 @@ async fn what_it_cannot_show_is_said() {
         workflows: servo_agent_sdk::WorkflowSourcesHandle::default(),
         agents: servo_agent_sdk::AgentSourcesHandle::default(),
         skills: servo_agent_sdk::SkillSourcesHandle::default(),
+        hooks: servo_agent_sdk::HookSourcesHandle::default(),
         servers: servo_agent_sdk::McpSourcesHandle::default(),
         hub: Arc::default(),
     };

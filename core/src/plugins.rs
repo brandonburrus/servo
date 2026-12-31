@@ -234,6 +234,7 @@ impl PluginSet {
         let workflow_sources = servo_agent_sdk::WorkflowSourcesHandle::default();
         let agent_sources = servo_agent_sdk::AgentSourcesHandle::default();
         let skill_sources = servo_agent_sdk::SkillSourcesHandle::default();
+        let hook_sources = servo_agent_sdk::HookSourcesHandle::default();
         let mcp_sources = servo_agent_sdk::McpSourcesHandle::default();
         let host = host
             .clone()
@@ -244,6 +245,7 @@ impl PluginSet {
             .with_workflow_sources(workflow_sources.clone())
             .with_agent_sources(agent_sources.clone())
             .with_skill_sources(skill_sources.clone())
+            .with_hook_sources(hook_sources.clone())
             .with_mcp_sources(mcp_sources.clone());
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
@@ -305,6 +307,7 @@ impl PluginSet {
         workflow_sources.provide(contributions.workflow_sources());
         agent_sources.provide(contributions.agent_sources());
         skill_sources.provide(contributions.skill_sources());
+        hook_sources.provide(contributions.hook_sources());
         mcp_sources.provide(contributions.mcp_sources());
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));

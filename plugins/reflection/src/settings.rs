@@ -27,18 +27,21 @@ pub(crate) enum Change {
     Agents,
     /// Skills for jobs of several steps that the model did more than once.
     Skills,
+    /// Hooks for commands that you want to run each time.
+    Hooks,
     /// Corrections of something outside the project, such as a ticket, through an MCP server.
     Outside,
 }
 
 impl Change {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Memory,
         Self::ContextFiles,
         Self::Permissions,
         Self::Workflows,
         Self::Agents,
         Self::Skills,
+        Self::Hooks,
         Self::Outside,
     ];
 }
@@ -67,9 +70,9 @@ pub(crate) struct Raw {
     /// lines in files such as `AGENTS.md`, `permissions` for commands to deny or to ask about,
     /// `workflows` for work of several steps that you directed by hand, `agents` for
     /// definitions of helpers that you keep describing, `skills` for jobs of several steps that
-    /// the model did more than once, and `outside` for something that is wrong in a ticket or a
-    /// page that an MCP server gave. Only memories are changed without asking. Only your own
-    /// config can set it.
+    /// the model did more than once, `hooks` for commands that you want to run each time, and
+    /// `outside` for something that is wrong in a ticket or a page that an MCP server gave. Only
+    /// memories are changed without asking. Only your own config can set it.
     pub(crate) changes: Vec<Change>,
 }
 
