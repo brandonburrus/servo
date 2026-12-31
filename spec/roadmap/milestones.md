@@ -127,7 +127,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Show a PR run the owner can review and stop, with no merge without explicit authorization.
   - [x] Apply a theme.
 - [ ] **M15 — Automations.** Start or wake a session on a schedule or a trigger, inside the owner's limits. **Requires:** `F100`.
-  The design is [automations](../tech/automations.md). Its tests are the acceptance test. Attaching over SSH (`F137`) and setting a session aside (`F230`) are assigned here and do not gate the milestone.
+  The design is [automations](../tech/automations.md). Its tests are the acceptance test. Attaching over SSH (`F137`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [ ] Run a scheduled automation, review what it did, and stop it.
   - [ ] Let the model write a check, approve it, and have it start a run.
@@ -170,6 +170,6 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] On Linux and container backends, demonstrate workspace containment, interrupt, and resume.
   - [ ] Sign in to Bedrock and Vertex.
 - [ ] **M22 — Workspaces.** Hand work to a coordinator that runs many sessions, and answer what needs the owner in one place. **Requires:** `F229`.
-  This is a proposal, at the back of the roadmap by the owner's choice. Nothing is designed yet.
+  This is a proposal, at the back of the roadmap by the owner's choice. Nothing is designed yet. Setting a session aside (`F230`) is assigned here and does not gate the milestone.
   **Exit gate:**
   - [ ] Ask the coordinator for two pieces of work, answer a question of one from the Inbox, and open an artifact that the other made.
