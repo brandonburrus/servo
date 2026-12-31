@@ -7,6 +7,19 @@
 /** The version of the protocol, which an app names in `hello`. */
 export const PROTOCOL = 1;
 
+/** The blocks an event can have: `seq.place` stands at `seq` times this and `place`. */
+export const BLOCK_PLACES = 4096;
+
+/** The characters that nobody could see, as in Servo's `is_hidden`: from and to. */
+export const HIDDEN_CHARACTERS: readonly (readonly [number, number])[] = [
+  [0x0, 0x1f], [0x7f, 0xa0], [0xad, 0xad], [0x34f, 0x34f], [0x600, 0x605], [0x61c, 0x61c],
+  [0x6dd, 0x6dd], [0x70f, 0x70f], [0x890, 0x891], [0x8e2, 0x8e2], [0x115f, 0x1160],
+  [0x1680, 0x1680], [0x17b4, 0x17b5], [0x180b, 0x180f], [0x2000, 0x200f], [0x2028, 0x202f],
+  [0x205f, 0x206f], [0x2800, 0x2800], [0x3000, 0x3000], [0x3164, 0x3164], [0xfe00, 0xfe0f],
+  [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff0, 0xfffb], [0x110bd, 0x110bd], [0x110cd, 0x110cd],
+  [0x13430, 0x1343f], [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a], [0xe0000, 0xe0fff],
+];
+
 /** A word that is newer than this app: any string, with the known ones still offered. */
 export type NewerWord = string & {};
 
@@ -6451,6 +6464,8 @@ export interface PageAnswered {
 
 /** One answer to choose. */
 export interface PageChoice {
+  /** What an app knows this answer by, for one that it gives itself. The label is only for a person. */
+  id?: string;
   label: string;
   /** What there is to know of it, beside it. */
   note?: string;

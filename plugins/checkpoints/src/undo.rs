@@ -188,7 +188,11 @@ impl Open<'_> {
         // The answer that keeps comes first, so that a hasty Enter restores nothing.
         let question = PageQuestion::new("Restore the files to before this change?")
             .with_text(text)
-            .with_choices(vec![PageChoice::new("Keep"), PageChoice::new("Restore")]);
+            .with_choices(vec![
+                PageChoice::new("Keep"),
+                // The Mac app asks in a dialog of its own, and gives this answer by its ID.
+                PageChoice::new("Restore").with_id("restore".into()),
+            ]);
         if page.ask(question).await != Some(PageAnswer::Chosen(1)) {
             return Ok(Asked::Keep);
         }

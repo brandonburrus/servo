@@ -33,7 +33,8 @@ def app(defs: dict) -> dict:
 
 
 def read(defs: dict, session: dict | None = None) -> object:
-    return app_types.read_protocol(app(defs), session or {"methods": {}, "$defs": {}})
+    facts = {"block_places": 4096, "hidden_characters": [[0, 31], [127, 160]]}
+    return app_types.read_protocol(app(defs), session or {"methods": {}, "$defs": {}}, facts)
 
 
 class ReadTests(unittest.TestCase):
@@ -75,6 +76,11 @@ class WriteTests(unittest.TestCase):
         ask = {"type": "object", "properties": {"effort": effort}, "required": ["effort"]}
         typescript = app_types.write_typescript(read({"Ask": ask}))
         self.assertIn("  effort: string | null;\n", typescript)
+
+    def test_what_no_schema_says_is_written_too(self) -> None:
+        typescript = app_types.write_typescript(read({}))
+        self.assertIn("export const BLOCK_PLACES = 4096;", typescript)
+        self.assertIn("  [0x0, 0x1f], [0x7f, 0xa0],\n];", typescript)
 
     def test_a_link_that_only_rust_knows_is_plain_text(self) -> None:
         said = {"description": "As [`Block`] and [`it`](Self::it) say. [Docs](a.md)"}

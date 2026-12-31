@@ -11,6 +11,8 @@ use std::path::PathBuf;
 
 use schemars::JsonSchema;
 use servo_agent_sdk::json::sorted;
+use servo_agent_sdk::protocol::is_hidden;
+use servo_agent_sdk::protocol::view::BlockId;
 use servo_agent_sdk::{ContentPart, Event, Logged, Message, ToolDefinition};
 
 fn check<T: JsonSchema>(name: &str) {
@@ -38,6 +40,24 @@ fn check_rendered(name: &str, schema: &impl serde::Serialize) {
         rendered, committed,
         "{name} schema differs from its snapshot; update the snapshot and bump the version"
     );
+}
+
+/// What an app has to know that no schema says, which `scripts/app-types.py` hands on.
+#[test]
+fn what_an_app_counts_by_matches_its_committed_snapshot() {
+    let mut hidden: Vec<(u32, u32)> = Vec::new();
+    for character in ('\0'..=char::MAX).filter(|it| is_hidden(*it)) {
+        let code = u32::from(character);
+        match hidden.last_mut() {
+            Some((_, to)) if *to + 1 == code => *to = code,
+            _ => hidden.push((code, code)),
+        }
+    }
+    let facts = serde_json::json!({
+        "block_places": BlockId::new(1, 0).order(),
+        "hidden_characters": hidden,
+    });
+    check_rendered("facts", &sorted(facts));
 }
 
 #[test]
