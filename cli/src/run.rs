@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
+use servo_agent_core::{HandedBackground, LockedDir, ProjectConfigPolicy, SinkError, StoreError};
 use servo_agent_core::{Inherited, LastReply, ProjectContent, RunTrust, TuiConfig};
-use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
 use servo_agent_plugin_workflows::Ready;
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult, WorkflowState};
 use servo_agent_sdk::signals::SignalWatcher;
@@ -152,15 +152,9 @@ pub(crate) async fn run(
         warn(&warning);
     }
     let resuming = opening.locked.is_some();
-    if simple {
-        style::say(style::stderr(plugins::SIMPLE_NOTICE));
-    }
     let stored = opening.locked.as_ref().and_then(LockedDir::cwd);
     let stored = stored.as_deref().map(Path::new);
-    if trust {
-        given.trust = Some(trusted_for_this_run(stored)?);
-    }
-    let from_stdin = output_schema == Some(SchemaSource::Stdin);
+    noted(simple, trust, stored, &mut given)?;
     let policy = verb.needs.policy()?;
     let workflow = match &workflow {
         Some(name) => {
@@ -169,11 +163,8 @@ pub(crate) async fn run(
         }
         None => None,
     };
-    let task = match &workflow {
-        Some(_) => None,
-        None => Some(read_text(task, "task", !from_stdin)?),
-    };
-    let schema = output_schema.as_ref().map(AnswerSchema::read).transpose()?;
+    let task = workflow.is_none().then_some(task);
+    let (task, schema) = task_and_schema(task, output_schema.as_ref())?;
     // Read and checked before a session is made for them, like the task: a file
     // that cannot be sent ends the run with nothing stored under its name.
     let attachments = read_attachments(&attach)?;
@@ -184,12 +175,7 @@ pub(crate) async fn run(
         limits,
         read_only,
     };
-    let run_as = agent
-        .map(|name| {
-            let spec = definition(&name, chosen.model.take(), stored, policy, &given)?;
-            chosen.following(spec, resuming, access)
-        })
-        .transpose()?;
+    let run_as = chosen.defined(agent.as_deref(), stored, policy, &given, resuming, access)?;
     let Chosen {
         model,
         effort,
@@ -272,8 +258,10 @@ pub(crate) async fn run(
     }
     relay.install(sink.clone());
 
-    let cancel = CancellationToken::new();
-    watch_interrupt(cancel.clone());
+    // Only a signal stops the writing of the answer. The time limit cancels the run alone.
+    let signalled = CancellationToken::new();
+    let cancel = signalled.child_token();
+    watch_interrupt(signalled.clone());
 
     // A background job armed with `wake` can wake this headless run into a
     // developer turn too, and so can an agent's answer. The run takes both listeners
@@ -364,7 +352,7 @@ pub(crate) async fn run(
                 // Progress goes to stderr, and may still be on its way there.
                 sink.settle();
                 let write = move || write_answer(&mut std::io::stdout().lock(), &reply.text);
-                match unless_cancelled(write, &cancel).await {
+                match unless_cancelled(write, &signalled).await {
                     Some(written) => {
                         finished.code = delivered(written.map_err(|error| error.to_string()));
                         Some(result)
@@ -415,6 +403,10 @@ pub(crate) async fn run(
     let (stopping, log_failure) = manager.end(&session, finished.reason, result).await;
     if answered {
         finished.code = delivered(sink.delivered());
+    } else if finished.code == 0
+        && let Some(why) = sink.unwritten()
+    {
+        finished.code = delivered(Err(why));
     }
     // After the answer and the teardown, so the fetch never holds up a turn.
     manager.settle_refreshes().await;
@@ -502,6 +494,31 @@ fn forked(target: &Resume, left: &mut Left, given: &Given) -> Result<Resume, Fai
 
 /// The project of `dir`, or else of this directory, trusted as it is now, and the line that
 /// says so. Nothing of it is stored.
+/// Say what `--simple` leaves out, and take `--trust` for the project in `dir`.
+fn noted(simple: bool, trust: bool, dir: Option<&Path>, given: &mut Given) -> Result<(), Fail> {
+    if simple {
+        style::say(style::stderr(plugins::SIMPLE_NOTICE));
+    }
+    if trust {
+        given.trust = Some(trusted_for_this_run(dir)?);
+    }
+    Ok(())
+}
+
+/// The task, unless a workflow takes its place, and the schema its answer is held to.
+fn task_and_schema(
+    task: Option<Task>,
+    schema: Option<&SchemaSource>,
+) -> Result<(Option<String>, Option<AnswerSchema>), Fail> {
+    // Standard input is read once.
+    let piped = schema != Some(&SchemaSource::Stdin);
+    let task = task
+        .map(|task| read_text(task, "task", piped))
+        .transpose()?;
+    let schema = schema.map(AnswerSchema::read).transpose()?;
+    Ok((task, schema))
+}
+
 fn trusted_for_this_run(dir: Option<&Path>) -> Result<RunTrust, Fail> {
     let here;
     let dir = match dir {
@@ -616,6 +633,25 @@ pub(crate) struct Chosen {
 }
 
 impl Chosen {
+    /// Follow the definition `agent` of the project in `dir`, when one is named.
+    #[allow(clippy::too_many_arguments)]
+    fn defined(
+        &mut self,
+        agent: Option<&str>,
+        dir: Option<&Path>,
+        policy: ProjectConfigPolicy,
+        given: &Given,
+        resuming: bool,
+        access: Access,
+    ) -> Result<Option<ChildSpec>, Fail> {
+        agent
+            .map(|name| {
+                let spec = definition(name, self.model.take(), dir, policy, given)?;
+                self.following(spec, resuming, access)
+            })
+            .transpose()
+    }
+
     /// What is left of the definition `spec` without what was chosen over it.
     pub(crate) fn following(
         &mut self,
@@ -899,6 +935,34 @@ impl Conversation<'_> {
     }
 }
 
+/// What a killed servo left running of one session, now that it is settled.
+///
+/// A resume records it. Whoever resumes nothing drops it, and the background jobs with it.
+#[derive(Debug)]
+pub(crate) struct LeftRunning {
+    /// The verdicts on the commands it left behind.
+    pub(crate) left_behind: Vec<Reaped>,
+    /// Whether this run may rewrite the file those verdicts were written to, or remove it
+    /// once they are recorded. It may not when it could not read it.
+    pub(crate) rewrite: bool,
+    /// Whether something was left that could not be settled, and may still run.
+    pub(crate) unsettled: bool,
+    /// What became of its background jobs, for the session that takes them over.
+    pub(crate) background: Option<HandedBackground>,
+}
+
+impl LeftRunning {
+    /// A session that had nothing before.
+    pub(crate) fn nothing() -> Self {
+        Self {
+            left_behind: Vec::new(),
+            rewrite: true,
+            unsettled: false,
+            background: None,
+        }
+    }
+}
+
 /// Settle every command a killed servo left running, and keep what was found.
 ///
 /// Called on a resume, before anything that can fail, and the executor it uses is
@@ -911,10 +975,9 @@ impl Conversation<'_> {
 /// whose index or log cannot be read is exactly the one whose leftover command
 /// must not be left running.
 ///
-/// Returns the verdicts `Session::resume` has to report, whether this run may
-/// rewrite the file an earlier one wrote them to, whether this pass left a record
-/// it could not settle, and what could not be done about any of it.
-pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Warning>) {
+/// Returns what it found, and what could not be done about any of it, which the person has
+/// to be told.
+pub(crate) fn reconcile(locked: &LockedDir) -> (LeftRunning, Vec<Warning>) {
     let mut recovery = Vec::new();
     let (pending, rewrite) = pending_outcomes(locked.pending_reaped(), &mut recovery);
     let (mut left_behind, mut background_pending) = split_pending(pending);
@@ -961,12 +1024,12 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<War
             "check whether that command is still running and stop it, then resume again",
         )
     }));
-    let service = Arc::new(servo_agent_core::Background::new(
+    let service = servo_agent_core::Background::new(
         Arc::new(servo_agent_core::LocalExecutor::new()),
         Vec::new(),
         std::time::Duration::from_secs(2),
         locked.dir(),
-    ));
+    );
     let background = service.reconcile();
     for outcome in &background.reaped {
         // Each background verdict is its own fact: `merge_verdict` collapses
@@ -1023,13 +1086,13 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<War
         unverified: background.unverified.clone(),
         failed: background.failed.clone(),
     };
-    if !report.reaped.is_empty() || !report.unverified.is_empty() || !report.failed.is_empty() {
-        // The live session adopts this service and reports this reconciliation:
-        // reconciling again would lose the job ids and unverified statuses this
-        // pass found, and reporting the verdicts here would attribute them to the
-        // foreground command the tuple belongs to.
-        Session::remember_background_handoff(locked.id().clone(), Arc::clone(&service), report);
-    }
+    let found_any =
+        !report.reaped.is_empty() || !report.unverified.is_empty() || !report.failed.is_empty();
+    // The live session adopts this service and reports this reconciliation:
+    // reconciling again would lose the job ids and unverified statuses this
+    // pass found, and reporting the verdicts here would attribute them to the
+    // foreground command that `left_behind` is about.
+    let background = found_any.then(|| HandedBackground::new(service, report));
     // A record this pass could not settle, a pass that could not read what an
     // earlier one found, and a pass that stopped because it could not store a
     // verdict all leave a command that may still be running. Nothing here can say
@@ -1041,14 +1104,15 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<War
     let unsettled = !found.failed.is_empty() || !rewrite || unstoreable;
     // `Session::resume` reports the verdicts; the records they settled have done
     // their work by now, and the log's `command.reaped` names a process, not a
-    // file. Background outcomes travel through the handoff above instead, because
-    // a background job is not the foreground command that was running.
-    (
-        left_behind.into_iter().map(|(reaped, _)| reaped).collect(),
+    // file. Background outcomes are beside them, because a background job is not the
+    // foreground command that was running.
+    let left = LeftRunning {
+        left_behind: left_behind.into_iter().map(|(reaped, _)| reaped).collect(),
         rewrite,
         unsettled,
-        recovery,
-    )
+        background,
+    };
+    (left, recovery)
 }
 
 /// Sidecar record-name prefix marking a verdict that belongs to a background job
@@ -1298,22 +1362,14 @@ pub(crate) fn read_text(given: Task, what: &str, piped: bool) -> Result<String, 
             if !piped || stdin.is_terminal() {
                 return Ok(text);
             }
-            return Ok(match read_piped(stdin, STILL_READING)? {
+            return Ok(match read_piped(stdin, LARGEST_INPUT, STILL_READING)? {
                 Some(input) => with_piped(&text, &input),
                 None => text,
             });
         }
         Task::Stdin => {
-            let mut text = String::new();
-            std::io::stdin()
-                .read_to_string(&mut text)
-                .map_err(|error| {
-                    Fail::new(
-                        format!("stdin could not be read: {error}"),
-                        format!("pass the {what} as an argument instead"),
-                    )
-                })?;
-            text
+            let stdin = std::io::stdin();
+            read_piped(stdin, LARGEST_TASK, STILL_READING)?.ok_or_else(|| empty(what))?
         }
     };
     if text.trim().is_empty() {
@@ -1332,12 +1388,15 @@ fn empty(what: &str) -> Fail {
 /// The most that can be piped in beside a task.
 const LARGEST_INPUT: usize = 1024 * 1024;
 
+/// The most that a task read from stdin can be.
+const LARGEST_TASK: usize = 4 * LARGEST_INPUT;
+
 /// How long the pipe is read before the person is told what is waited for.
 const STILL_READING: Duration = Duration::from_secs(2);
 
 /// All of `input`, or `None` when there is nothing in it. It is read until whoever writes
 /// to it closes it, which is said once after `patience`.
-fn read_piped(input: impl Read, patience: Duration) -> Result<Option<String>, Fail> {
+fn read_piped(input: impl Read, most: usize, patience: Duration) -> Result<Option<String>, Fail> {
     const HINT: &str = "write it to a file and name the file in the task, or attach an image, \
                         a PDF, or audio with --attach";
     let (done, waits) = std::sync::mpsc::channel::<()>();
@@ -1351,7 +1410,7 @@ fn read_piped(input: impl Read, patience: Duration) -> Result<Option<String>, Fa
         }
     });
     let mut bytes = Vec::new();
-    let read = input.take(LARGEST_INPUT as u64 + 1).read_to_end(&mut bytes);
+    let read = input.take(most as u64 + 1).read_to_end(&mut bytes);
     drop(done);
     read.map_err(|error| {
         Fail::new(
@@ -1359,8 +1418,12 @@ fn read_piped(input: impl Read, patience: Duration) -> Result<Option<String>, Fa
             "pass </dev/null when nothing is piped in",
         )
     })?;
-    if bytes.len() > LARGEST_INPUT {
-        return Err(Fail::new("the piped input is over 1 MiB", HINT));
+    if bytes.len() > most {
+        let most = most / LARGEST_INPUT;
+        return Err(Fail::new(
+            format!("the piped input is over {most} MiB"),
+            HINT,
+        ));
     }
     let text = String::from_utf8(bytes)
         .ok()

@@ -194,6 +194,18 @@ fn unread(method: &str, error: &serde_json::Error) -> Error {
     Error::Decode(format!("the answer to {method} could not be read: {error}"))
 }
 
+/// Where in `line` a message begins that goes on to its end, whatever its fields come in.
+fn message_in(line: &[u8]) -> Option<usize> {
+    #[derive(Deserialize)]
+    struct Message {
+        #[serde(rename = "jsonrpc")]
+        _version: String,
+    }
+    let marked = line.windows(9).any(|at| at == b"\"jsonrpc\"");
+    let mut starts = (0..line.len()).filter(|at| marked && line[*at] == b'{');
+    starts.find(|at| serde_json::from_slice::<Message>(&line[*at..]).is_ok())
+}
+
 /// The first line that is a message, with what a shell printed before it left out.
 async fn first_line(from: &mut (impl AsyncBufRead + Unpin)) -> Option<Vec<u8>> {
     let mut noise = 0;
@@ -205,8 +217,7 @@ async fn first_line(from: &mut (impl AsyncBufRead + Unpin)) -> Option<Vec<u8>> {
             return None;
         }
         // What was printed without a line break stands before the message.
-        let starts = line.windows(10).position(|at| at == b"{\"jsonrpc\"");
-        if let Some(starts) = starts {
+        if let Some(starts) = message_in(&line) {
             return Some(line.split_off(starts));
         }
         noise += line.len();

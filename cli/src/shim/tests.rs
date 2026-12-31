@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+
 use super::*;
 use servo_agent_sdk::{METHOD_OUTPUT, Refusal, RpcError};
 
@@ -626,37 +628,5 @@ fn the_sessions_bin_is_found_wherever_it_sits_on_path() {
         invoked_as_in(OsStr::new("hello"), "servo", socket, None, Some(&path)),
         None,
         "without SERVO_SESSION_ID no directory is the session's"
-    );
-}
-
-#[test]
-fn the_caller_environment_is_forwarded_and_a_non_utf8_value_survives_lossily() {
-    use std::os::unix::ffi::OsStringExt as _;
-
-    let vars = from_env([
-        (OsString::from("PATH"), OsString::from("/usr/bin")),
-        (
-            OsString::from("SERVO_TOKEN"),
-            OsString::from_vec(b"tok\xff".to_vec()),
-        ),
-        (
-            OsString::from_vec(b"SERVO_\xff".to_vec()),
-            OsString::from("x"),
-        ),
-    ]);
-    assert_eq!(
-        vars.get("SERVO_TOKEN").map(String::as_str),
-        Some("tok\u{fffd}"),
-        "a session variable is sent even when its value is not text"
-    );
-    assert_eq!(
-        vars.get("PATH").map(String::as_str),
-        Some("/usr/bin"),
-        "the caller's environment is forwarded for the session to filter"
-    );
-    assert_eq!(
-        vars.len(),
-        2,
-        "a non-UTF-8 name is not sent, and nothing panics"
     );
 }

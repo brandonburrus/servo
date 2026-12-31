@@ -387,10 +387,6 @@ impl Sessions for Owner {
         not_here()
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn fork(&self, _: ForkOpts) -> Result<Forked> {
         not_here()
     }
@@ -799,7 +795,9 @@ fn tempdir() -> Folder {
 fn shell(cwd: &Path) -> Shell {
     let mut settings = ShellSettings::new(cwd);
     settings.env_allow.push("DISPLAY".to_owned());
-    let own = std::env::vars().filter(|(name, _)| name != "DISPLAY");
+    let own = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| name != "DISPLAY");
     let own = own.chain([("DISPLAY".to_owned(), "the host's".to_owned())]);
     Shell::with_env(Arc::new(LocalExecutor::new()), settings, own)
 }

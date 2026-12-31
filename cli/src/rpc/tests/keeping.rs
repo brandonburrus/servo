@@ -37,7 +37,14 @@ fn an_app_finds_names_keeps_and_archives_a_stored_session() {
             let named = other.call("sessions.rename", name).await;
             assert_eq!(named["result"]["title"], "The shed", "{named}");
             let keep = json!({"id": STORED, "kept": true});
-            assert_eq!(other.call("sessions.keep", keep).await["result"], json!({}));
+            assert_eq!(
+                other.call("sessions.keep", keep.clone()).await["result"],
+                json!({"changed": true})
+            );
+            assert_eq!(
+                other.call("sessions.keep", keep).await["result"],
+                json!({"changed": false})
+            );
             let seen = json!({"id": STORED});
             assert_eq!(other.call("sessions.seen", seen).await["result"], json!({}));
             let listed = other.call("sessions.list", json!({})).await;
@@ -54,7 +61,7 @@ fn an_app_finds_names_keeps_and_archives_a_stored_session() {
 
             let archive = json!({"id": STORED, "archived": true});
             let archived = other.call("sessions.archive", archive).await;
-            assert_eq!(archived["result"], json!({}), "{archived}");
+            assert_eq!(archived["result"], json!({"changed": true}), "{archived}");
             let listed = other.call("sessions.list", json!({})).await;
             assert_eq!(listed["result"]["sessions"], json!([]), "{listed}");
             let found = other.call("sessions.search", find).await;
@@ -170,7 +177,8 @@ fn an_export_is_a_new_file_and_never_written_over_another() {
             assert_eq!(code(&again), "exists", "{again}");
             let beside = json!({"id": STORED, "out": "shed.md"});
             let beside = other.call("sessions.export", beside).await;
-            assert_eq!(code(&beside), "invalid", "{beside}");
+            let path = beside["result"]["path"].as_str().expect("a path");
+            assert_eq!(Path::new(path), root.join("home/.servo/exports/shed.md"));
 
             let named = json!({"id": STORED, "format": "json"});
             let named = other.call("sessions.export", named).await;

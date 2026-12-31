@@ -23,6 +23,11 @@ const WAITS = [0, 1000, 2000, 5000, 10_000];
 const HANGS = 5000;
 /** A connection that held for so long was a good one, so the next is tried at once. */
 const HOLDS = 10_000;
+/**
+ * How often to say something empty. Servo takes a page for gone after 30 seconds without a word, and
+ * over a slow line its question waits behind all that it sends.
+ */
+const SAYS = 10_000;
 /** The most that goes in one message. */
 const PART = 1024 * 1024;
 const LOOK: Look = { glass: false, lights: "monotone", theme: "system" };
@@ -245,7 +250,12 @@ export class WebHost implements Host {
       rest = lines.pop()!;
       if (lines.length) heard(lines);
     };
-    socket.onclose = () => over("");
+    const on = socket;
+    const says = setInterval(() => on.send(""), SAYS);
+    socket.onclose = () => {
+      clearInterval(says);
+      over("");
+    };
   }
   send(line: string) {
     // When it can't be sent, the connection has ended, and `over` says so.

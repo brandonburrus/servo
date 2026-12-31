@@ -129,18 +129,41 @@ use servo_agent_sdk::AttachmentKind;
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = servo_agent_sdk::EVENT_SCHEMA_VERSION;
 
-struct HandedBackground {
+/// The background jobs of a session, reconciled before it was rebuilt. Whoever opens a session
+/// settles process groups and background guards before it can read the log or build the live
+/// shell, so it hands the reconciled service over instead of having the same guards reconciled
+/// a second time, which would lose the job ids and unverified statuses the first pass found.
+/// Dropping it lets go of both.
+#[derive(Clone)]
+pub struct HandedBackground {
     service: Arc<Background>,
     reconciliation: BackgroundReconciliation,
 }
 
-/// Background reconciliation already done before a session was rebuilt. The CLI
-/// settles process groups and background guards before it can read the log or
-/// build the live shell, so it hands the reconciled service across that boundary
-/// instead of reconciling the same guards a second time and losing the job ids
-/// and unverified statuses the first pass found.
-static HANDED_BACKGROUNDS: LazyLock<Mutex<HashMap<SessionId, HandedBackground>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+impl HandedBackground {
+    #[must_use]
+    pub fn new(service: Arc<Background>, reconciliation: BackgroundReconciliation) -> Self {
+        Self {
+            service,
+            reconciliation,
+        }
+    }
+
+    /// What the pass found.
+    #[must_use]
+    pub fn reconciliation(&self) -> &BackgroundReconciliation {
+        &self.reconciliation
+    }
+}
+
+impl fmt::Debug for HandedBackground {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HandedBackground")
+            .field("reconciliation", &self.reconciliation)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The service a resumed session adopted from the early pass. Weak because the
 /// session's shell owns it; a handle that asks for the session's background uses
 /// this instead of the fresh service its shell was built with before resume.
@@ -930,6 +953,8 @@ pub struct ResumeFindings {
     /// The sessions it started, each with what the opening found of it, which the
     /// resume records against the session it settled them for.
     pub descendants: Vec<crate::recover::Descendant>,
+    /// Its background jobs, when they were reconciled already. Else the resume does it.
+    pub background: Option<HandedBackground>,
 }
 
 /// Closes any questions a finished call left pending, so a background command
@@ -1215,37 +1240,6 @@ fn save_session_usage(emitter: &Emitter, dir: Option<&std::path::Path>) {
 }
 
 impl Session {
-    /// Hand background reconciliation done before this session was rebuilt to the
-    /// session that will adopt it.
-    #[doc(hidden)]
-    pub fn remember_background_handoff(
-        id: SessionId,
-        service: Arc<Background>,
-        reconciliation: BackgroundReconciliation,
-    ) {
-        HANDED_BACKGROUNDS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(
-                id,
-                HandedBackground {
-                    service,
-                    reconciliation,
-                },
-            );
-    }
-
-    /// Take the background reconciliation handed to `id`, if this process has one.
-    #[doc(hidden)]
-    pub fn take_background_handoff(
-        id: &SessionId,
-    ) -> Option<(Arc<Background>, BackgroundReconciliation)> {
-        HANDED_BACKGROUNDS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id)
-            .map(|handed| (handed.service, handed.reconciliation))
-    }
     /// Open a session, and commit its `session.created` when it is first used.
     pub fn start(
         settings: SessionSettings,
@@ -1387,6 +1381,7 @@ impl Session {
             left_behind,
             unsettled,
             descendants,
+            background,
         } = findings;
         let recovery = repair(
             &emitter,
@@ -1487,6 +1482,7 @@ impl Session {
             &settings.session_id,
             &left_behind,
             &descendants,
+            background,
         );
 
         // The repairs are committed payloads that were never logged, so they
@@ -1571,6 +1567,7 @@ impl Session {
         id: &SessionId,
         left_behind: &[Reaped],
         descendants: &[crate::recover::Descendant],
+        handed: Option<HandedBackground>,
     ) {
         // A record can only belong to the call the log says was running, and the
         // group it named is a fact the transcript would otherwise lose: the
@@ -1580,16 +1577,15 @@ impl Session {
         // resumed session's log is the one the person and the model read, and a
         // middle level does not repeat what a grandchild left.
         record_descendants(emitter, descendants);
-        let handoff = Self::take_background_handoff(id);
-        let background = match &handoff {
-            Some((_, reconciliation)) => reconciliation.clone(),
+        let background = match &handed {
+            Some(handed) => handed.reconciliation.clone(),
             None => shell
                 .background()
                 .map(|service| service.reconcile())
                 .unwrap_or_default(),
         };
         report_background(emitter, &background);
-        if let Some((service, _)) = handoff {
+        if let Some(HandedBackground { service, .. }) = handed {
             shell.adopt_background(Some(Arc::clone(&service)));
             ADOPTED_BACKGROUNDS
                 .lock()
@@ -3887,6 +3883,13 @@ impl Session {
     fn warn_unread(&self, unread: Option<Warning>) {
         if let Some(unread) = unread {
             self.warn_of_names("mention_unread", unread);
+        }
+    }
+
+    /// Say what a reload has for the owner, once nobody waits for the answer.
+    pub(crate) fn config_applied(&self, report: ReloadReport) {
+        for warning in report.attention {
+            self.warn_of_names("config_applied", warning);
         }
     }
 
@@ -6627,11 +6630,17 @@ impl crate::recover::Descendant {
     /// and nothing of its own is rebuilt, only what the kill left unfinished is
     /// closed. What was found below it feeds the note on the call that was running,
     /// and what it left running is recorded without a session id, since it is its
-    /// own. What its children left is recorded by the resumed session, once.
+    /// own. What its children left is recorded by the resumed session, once. `background` is
+    /// what became of its background jobs.
     ///
     /// A commit that fails latches on `emitter`, and the caller decides what that
     /// means for the files that remember what was found.
-    pub fn settle(&self, log: &crate::recover::StoredLog, emitter: &Emitter) {
+    pub fn settle(
+        &self,
+        log: &crate::recover::StoredLog,
+        background: Option<&HandedBackground>,
+        emitter: &Emitter,
+    ) {
         repair(
             emitter,
             log,
@@ -6639,10 +6648,9 @@ impl crate::recover::Descendant {
             &self.children,
         );
         record_reaped(emitter, &self.reaped, None);
-        let background = Session::take_background_handoff(&self.id)
-            .map(|(_, reconciliation)| reconciliation)
-            .unwrap_or_default();
-        report_background(emitter, &background);
+        if let Some(background) = background {
+            report_background(emitter, background.reconciliation());
+        }
     }
 }
 

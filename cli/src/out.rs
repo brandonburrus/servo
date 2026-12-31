@@ -21,6 +21,15 @@ impl Out<io::Stdout> {
     }
 }
 
+/// What a command says when it could not write its output, for one that writes through an
+/// [`Out`], which keeps a closed pipe to itself.
+pub(crate) fn unwritten(error: io::Error) -> Fail {
+    Fail::new(
+        format!("the output could not be written: {error}"),
+        "redirect stdout to a file or pipe",
+    )
+}
+
 impl<W: Write> Out<W> {
     pub(crate) fn new(inner: W) -> Self {
         Self {

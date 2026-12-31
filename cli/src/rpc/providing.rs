@@ -19,13 +19,10 @@ use crate::providers::admin::Admin;
 
 type Result<T> = std::result::Result<T, RpcError>;
 
-/// The refusal of an [`Admin`], which writes a failure and its hint as one line.
+/// The refusal of an [`Admin`], with its hint.
 fn told(error: Error) -> RpcError {
     match &error {
-        Error::Other(line) => match Fail::read(line, "") {
-            fail if fail.hint().is_empty() => refusal(error),
-            fail => failure(&fail),
-        },
+        Error::Hinted { .. } => failure(&Fail::of(&error, "")),
         _ => refusal(error),
     }
 }

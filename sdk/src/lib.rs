@@ -85,6 +85,8 @@ mod executor;
 #[cfg(feature = "plugin")]
 mod extensions;
 #[cfg(feature = "plugin")]
+pub mod framing;
+#[cfg(feature = "plugin")]
 mod frontend;
 #[cfg(feature = "plugin")]
 mod github;
@@ -313,8 +315,9 @@ pub use command::{
 pub use confined::{Finished, Keep, RunLimits};
 #[cfg(feature = "plugin")]
 pub use context::{
-    ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
-    IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
+    CHANGED_NOTHING, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
+    IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, SUMMARY_PREFIX, Summary, pinned_ids,
+    removed_ids, summaries,
 };
 #[cfg(feature = "plugin")]
 pub use context_sources::{ContextDraft, ContextSources, ContextStrategy, NoDraft, ProjectContext};
@@ -395,8 +398,8 @@ pub use manager::{
     ConfigAdmin, ConfigDraft, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked,
     ListFilter, Listing, OpenOptions, Opened, Placed, PluginAdmin, Presentation, Reconnected,
     ResumeOpts, ResumeTarget, SessionControl, SessionSurfaces, Sessions, StartupAnswer,
-    StartupQuestion, StartupStep, StricterRule, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
-    WorktreeRemoved,
+    StartupQuestion, StartupStep, StricterRule, Taken, ThemeAdmin, TurnHold, WorktreeAdmin,
+    WorktreeChoice, WorktreeRemoved,
 };
 #[cfg(feature = "plugin")]
 pub use manifest::{
@@ -455,10 +458,11 @@ pub use paths::{
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
-    CommandGlob, FileAccess, FileRule, GlobCheck, LocalPortGrants, NAMES_IGNORE_CASE, PathGlob,
-    PathMatcher, PathPlaces, PermissionAnswer, PermissionCheck, PermissionCheckPart,
-    PermissionEntry, PermissionModeSource, PermissionReport, PolicyEntry, ProjectMode,
-    ReviewedLine, ReviewerReport, SiteGrants, SiteRule, folded_name,
+    ASKED_FOR, CHOSEN_BY_PERMISSIONS, CHOSEN_BY_SERVO, CommandGlob, FileAccess, FileRule,
+    GlobCheck, LocalPortGrants, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
+    PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry, PermissionModeSource,
+    PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport, SiteGrants, SiteRule,
+    folded_name,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
@@ -512,9 +516,9 @@ pub use rows::{
 #[cfg(feature = "plugin")]
 pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, GIT_STEERS,
-    HostPort, MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy,
-    ReadScope, SandboxPosture, TextRedactor, canonical_ip, default_env_allow, env_allowed,
-    steers_git, web_ports,
+    HostPort, MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NETWORK_DENIED, NOT_ON_ALLOWLIST,
+    NetworkDenial, NetworkMode, NetworkPolicy, ReadScope, SandboxPosture, TextRedactor,
+    canonical_ip, default_env_allow, env_allowed, steers_git, web_ports,
 };
 #[cfg(feature = "schema")]
 pub use schema::settings_schema;
@@ -543,8 +547,8 @@ pub use skill_sources::{KnownSkill, SkillDraft, SkillSources};
 pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
 #[cfg(feature = "plugin")]
 pub use spend::{
-    COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,
-    format_count, format_usd,
+    COST_UNITS_PER_USD, LimitReached, LimitSource, Spend, SpendCap, SpendKind, SpendLimit,
+    Spending, format_count, format_usd,
 };
 #[cfg(feature = "plugin")]
 pub use spending::{

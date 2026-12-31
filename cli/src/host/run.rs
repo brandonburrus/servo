@@ -93,5 +93,5 @@ pub(super) async fn begin(session: &Arc<dyn SessionHandle>, first: First) -> Res
         First::Task(task) => session.send(*task).await.map(drop),
         First::Workflow(workflow) => workflow.start(Arc::clone(session) as _).await,
     };
-    begun.map_err(|error| Fail::read(error.message(), super::start::HINT))
+    begun.map_err(|error| Fail::of(&error, super::start::HINT))
 }

@@ -3994,8 +3994,8 @@ export interface ExportSession {
   format?: ExportFormat;
   id: SessionId;
   /**
-   * The file, absolute, which must not exist. Left out, it is named after the title, in the
-   * exports of Servo's home.
+   * The file, which must not exist. One that is not absolute is in the exports of Servo's
+   * home. Left out, it is named after the title, there too.
    */
   out?: string | null;
   /** Whether Markdown has what the model thought. The log always has it. */
@@ -9249,6 +9249,12 @@ export interface SessionList {
   warnings?: Warning[];
 }
 
+/** Whether a session was not already as it was to be. */
+export interface SessionMarked {
+  /** Left out by a Servo that did not say it yet, whose word is that it was done. */
+  changed?: boolean;
+}
+
 /**
  * An open session goes on in another folder: a new one that got a worktree for its first
  * message, as another session, or a chat that was made a project or one that was moved to a
@@ -11355,7 +11361,7 @@ export interface AppCalls {
   "pulls.log": { params: ReadCheckLog; reply: CheckLog };
   "pulls.read": { params: ReadPull; reply: PullAnswer };
   "pulls.rerun": { params: RerunCheck; reply: EmptyResult };
-  "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
+  "sessions.archive": { params: ArchiveSession; reply: SessionMarked };
   "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
@@ -11366,7 +11372,7 @@ export interface AppCalls {
   "sessions.fork": { params: ForkSession; reply: ForkAnswer };
   "sessions.fork_changes": { params: ReadForkChanges; reply: ForkChanges };
   "sessions.fork_file": { params: ReadForkFile; reply: FileDiff };
-  "sessions.keep": { params: KeepSession; reply: EmptyResult };
+  "sessions.keep": { params: KeepSession; reply: SessionMarked };
   "sessions.list": { params: ListSessions; reply: SessionList };
   "sessions.make_project": { params: MakeProject; reply: EmptyResult };
   "sessions.move_to_worktree": { params: MoveToWorktree; reply: MovedToWorktree };

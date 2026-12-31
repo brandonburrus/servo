@@ -16,8 +16,10 @@ use servo_agent_plugin_worktree::{assess, counts_of, git, removed_message};
 
 use crate::args::{Fail, WorktreeArgs};
 use crate::bare_hooks::{BareHooks, Removal, Said};
+use crate::out::{Out, unwritten as write_error};
 use crate::sandbox::SandboxPaths;
-use crate::table::{Gives, column};
+use crate::sessions::working::Working;
+use crate::table::{Gives, column, printable_json};
 use crate::verbs::Verb;
 use crate::worktree::Worktrees;
 use crate::{app, manager, sessions, style, table};
@@ -102,7 +104,7 @@ pub(crate) type Ask<'a> = &'a mut dyn FnMut(&str) -> io::Result<String>;
 
 /// Ask on standard output, and read a line from standard input.
 pub(crate) fn on_terminal(question: &str) -> io::Result<String> {
-    let mut out = io::stdout().lock();
+    let mut out = Out::stdout();
     write!(out, "{question}")?;
     out.flush()?;
     let mut answer = String::new();
@@ -116,16 +118,14 @@ pub(crate) fn run(
     overrides: &[ConfigOverride],
 ) -> Result<u8, Fail> {
     let context = Context::load(verb, overrides)?;
-    let mut out = io::stdout().lock();
     match args {
-        WorktreeArgs::Ls { json } => ls(&context, json, &mut out),
+        WorktreeArgs::Ls { json } => ls(&context, json, &mut Out::stdout()),
         WorktreeArgs::Rm { name, yes } => {
             let mut on_terminal = on_terminal;
             let ask: Option<Ask<'_>> = match io::stdin().is_terminal() {
                 true => Some(&mut on_terminal),
                 false => None,
             };
-            drop(out);
             rm(&context, &name, yes, ask)
         }
     }
@@ -137,9 +137,11 @@ fn ls(context: &Context, json: bool, out: &mut dyn Write) -> Result<u8, Fail> {
         .iter()
         .find(|entry| entry.main)
         .map(|entry| entry.path.clone());
+    let working = Working::read(&context.store, &[]).map_err(sessions::fail)?;
     let mut rows = Vec::with_capacity(entries.len());
     for entry in &entries {
-        let held = manager::holder_of(&context.store, &[], &entry.path)?;
+        let held = working.holder(&context.store, &entry.path);
+        let held = held.map_err(sessions::fail)?;
         let counts = counts_of(
             &entry.path,
             entry.branch.as_deref(),
@@ -165,7 +167,10 @@ fn ls(context: &Context, json: bool, out: &mut dyn Write) -> Result<u8, Fail> {
                 })
             })
             .collect();
-        format!("{}\n", sorted(serde_json::Value::Array(rows)))
+        format!(
+            "{}\n",
+            printable_json(sorted(serde_json::Value::Array(rows)).to_string())
+        )
     } else {
         let headers = vec![
             column("PATH", Gives::Start),
@@ -256,7 +261,7 @@ fn refuse(problem: &str, hint: &str) -> Result<u8, Fail> {
 }
 
 fn say(line: &str) -> Result<(), Fail> {
-    let mut out = io::stdout().lock();
+    let mut out = Out::stdout();
     writeln!(out, "{}", style::stdout(line)).map_err(write_error)
 }
 
@@ -402,13 +407,6 @@ fn rm(context: &Context, asked: &str, yes: bool, ask: Option<Ask<'_>>) -> Result
             Ok(1)
         }
     }
-}
-
-fn write_error(error: io::Error) -> Fail {
-    Fail::new(
-        format!("the output could not be written: {error}"),
-        "redirect stdout to a file or pipe",
-    )
 }
 
 #[cfg(test)]

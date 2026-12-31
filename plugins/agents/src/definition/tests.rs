@@ -114,9 +114,12 @@ fn a_file_without_a_description_or_a_frontmatter_is_refused() {
         read("---\n- a\n---\n"),
         "the frontmatter is not valid YAML: it is not a mapping of fields"
     );
-    assert!(read("---\nname: [a\n---\n").starts_with("the frontmatter is not valid YAML: "));
+    assert!(
+        read("---\nname: a\ncommands: [a\n---\n")
+            .starts_with("the frontmatter is not valid YAML: ")
+    );
     assert_eq!(
-        read("---\nname: a\ndescription: [d]\n---\n"),
+        read("---\nname: a\ndescription:\n- d\n---\n"),
         "description must be text"
     );
 }

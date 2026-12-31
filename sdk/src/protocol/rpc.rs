@@ -65,7 +65,8 @@ pub use library::{
     ArchiveSession, CardChanges, CardFrom, CardText, DeleteSession, ExportSession, ForkAnswer,
     ForkSession, ForkTaken, FoundRow, FoundSessions, KeepSession, NewFork, PinSession, ReadCard,
     ReadDeletion, ReadForkChanges, ReadForkFile, RenameSession, SearchSessions, SeeSession,
-    SessionCard, SessionExported, SessionRenamed, StartFromPull, TakeFork, UntakeFork,
+    SessionCard, SessionExported, SessionMarked, SessionRenamed, StartFromPull, TakeFork,
+    UntakeFork,
 };
 pub use mcp::{
     CancelMcpSignIn, CheckMcpServer, ListMcpServers, McpArgument, McpCheckState, McpChecked,
@@ -115,13 +116,14 @@ pub const LIST_LIMIT: usize = 200;
 
 macro_rules! methods {
     (
-        calls { $($params:ty => $method:literal -> $reply:ty,)+ }
+        calls { $($params:ty => $method:literal $(holds_a_key = $holds:literal)? -> $reply:ty,)+ }
         tells_servo { $($bye:ty => $word:literal,)+ }
         tells_app { $($told:ty => $name:literal,)+ }
     ) => {
         $(impl Call for $params {
             const METHOD: &'static str = $method;
             type Reply = $reply;
+            $(const HOLDS_A_KEY: bool = $holds;)?
         })+
         $(impl Tell for $bye {
             const METHOD: &'static str = $word;
@@ -177,7 +179,7 @@ methods! {
         ReadSession => "sessions.read" -> BlockPage,
         ReadEvents => "sessions.events" -> HistoryPage,
         ReadSessionBlob => "sessions.blob" -> BlobPart,
-        OpenSession => "sessions.open" -> Opening,
+        OpenSession => "sessions.open" holds_a_key = true -> Opening,
         PresentSession => "sessions.present" -> EmptyResult,
         TellOwner => "sessions.tell" -> EmptyResult,
         CloseSession => "sessions.close" -> EmptyResult,
@@ -185,8 +187,8 @@ methods! {
         SearchSessions => "sessions.search" -> FoundSessions,
         RenameSession => "sessions.rename" -> SessionRenamed,
         SeeSession => "sessions.seen" -> EmptyResult,
-        KeepSession => "sessions.keep" -> EmptyResult,
-        ArchiveSession => "sessions.archive" -> EmptyResult,
+        KeepSession => "sessions.keep" -> SessionMarked,
+        ArchiveSession => "sessions.archive" -> SessionMarked,
         PinSession => "sessions.pin" -> EmptyResult,
         StartFromPull => "sessions.started_from" -> EmptyResult,
         ReadCard => "sessions.card" -> SessionCard,
@@ -202,10 +204,10 @@ methods! {
         UntakeFork => "sessions.untake" -> ForkTaken,
         ListProviders => "providers.list" -> ProviderList,
         ListChoices => "providers.presets" -> ProviderChoices,
-        CheckProvider => "providers.check" -> ProviderChecked,
-        AddProvider => "providers.add" -> ProviderAdded,
-        SetProviderKey => "providers.set_key" -> ProviderChecked,
-        ListReviewers => "providers.reviewers" -> ReviewerChoices,
+        CheckProvider => "providers.check" holds_a_key = true -> ProviderChecked,
+        AddProvider => "providers.add" holds_a_key = true -> ProviderAdded,
+        SetProviderKey => "providers.set_key" holds_a_key = true -> ProviderChecked,
+        ListReviewers => "providers.reviewers" holds_a_key = true -> ReviewerChoices,
         RemoveProvider => "providers.remove" -> ProviderRemoved,
         TestProvider => "providers.test" -> ProviderTested,
         ListModels => "models.list" -> ModelOffers,
@@ -275,8 +277,8 @@ methods! {
         ChangePackage => "packages.set" -> EmptyResult,
         RemovePackage => "packages.remove" -> EmptyResult,
         ListMcpServers => "mcp.list" -> McpServers,
-        CheckMcpServer => "mcp.check" -> McpChecked,
-        SaveMcpServer => "mcp.save" -> ConfigChange,
+        CheckMcpServer => "mcp.check" holds_a_key = true -> McpChecked,
+        SaveMcpServer => "mcp.save" holds_a_key = true -> ConfigChange,
         RemoveMcpServer => "mcp.remove" -> McpServerRemoved,
         SignInToMcp => "mcp.sign_in" -> McpSignInPage,
         CancelMcpSignIn => "mcp.cancel" -> EmptyResult,

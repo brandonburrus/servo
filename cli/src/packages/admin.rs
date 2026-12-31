@@ -10,7 +10,7 @@ use servo_agent_core::packages::{
     self, At, Candidate, Contents, Found, Grant, Inside, Installed, Newer, Offer, Origin,
     PackageError, Shelf, Source, State, Status, Transport, Update,
 };
-use servo_agent_core::{Sources, change_package, forget_package};
+use servo_agent_core::{Sources, change_package};
 use servo_agent_sdk::packages::{
     ListedPackage, PackageAbout, PackageAdmin, PackageAnswers, PackageDifference, PackageFile,
     PackageFound, PackageGrant, PackageInside, PackageListing, PackageNews, PackageOffer,
@@ -191,9 +191,7 @@ impl PackageAdmin for Owned {
         blocking(move || {
             let context = Context::of(sources)?;
             installed(&context, &name)?;
-            // First, for the reason that `servo plugin rm` has.
-            forget_package(&context.sources, &name).map_err(app::fail_from)?;
-            packages::remove(&context.home, &name, saved).map_err(failed)?;
+            super::forget_and_remove(&context, &name, saved)?.map_err(failed)?;
             Ok(())
         })
         .await

@@ -319,6 +319,46 @@ fn another_repository_starts_over() {
     assert!(found("turn_2").is_ok());
 }
 
+/// A record that cannot be read is no reason to delete what the turns before it left.
+#[test]
+fn an_unreadable_record_leaves_the_files_alone() {
+    let world = World::new();
+    world.write("new", "one\n");
+    world.ends("turn_1");
+    let record_file = world.dir.join(RECORD);
+    fs::write(&record_file, "{\"turns\": [{\"id\": 7}]}").expect("written");
+    let before = fs::read(&record_file).expect("read");
+    let refused = record(
+        &world.dir,
+        &world.repo,
+        "turn_2",
+        100,
+        session(&|| StorageRoom::Free),
+    )
+    .expect_err("unreadable");
+    assert!(
+        refused.problem.starts_with("could not read "),
+        "{}",
+        refused.problem
+    );
+    assert_eq!(fs::read(&record_file).expect("read"), before);
+    assert!(world.dir.join(STORE).join("objects").exists());
+    assert!(!is_stored(&world.dir));
+}
+
+/// The list is read at every command, so it does not grow with the session.
+#[test]
+fn old_turns_leave_the_record() {
+    let world = World::new();
+    for turn in 0..LET_GO + 5 {
+        world.ends_keeping(&format!("turn_{turn}"), 2);
+    }
+    let record = Record::read(&world.dir).expect("readable");
+    assert_eq!(record.turns.len(), LET_GO + 2);
+    let found = find(&world.dir, &world.repo, "turn_0", &|_| false).expect("git answers");
+    assert_eq!(found.expect_err("dropped"), "they are no longer kept");
+}
+
 /// Only the latest are kept, what the others had goes, and what is left can still be read.
 #[test]
 fn the_oldest_turns_are_let_go() {
