@@ -3875,6 +3875,13 @@ impl Session {
         }
     }
 
+    /// Say what a reload has for the owner, once nobody waits for the answer.
+    pub(crate) fn config_applied(&self, report: ReloadReport) {
+        for warning in report.attention {
+            self.warn_of_names("config_applied", warning);
+        }
+    }
+
     /// Say that a changed config was left alone, once nobody waits for the answer.
     pub(crate) fn config_not_applied(&self, error: &Error) {
         self.warn_of_names(
