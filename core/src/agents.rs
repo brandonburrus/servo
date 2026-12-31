@@ -999,7 +999,8 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
                 turn: turn.clone(),
                 reported,
             });
-            let after = std::mem::replace(&mut stored.turn, turn.clone());
+            let after = stored.turn.clone();
+            stored.turn = turn.clone().or(stored.turn.take());
             if !reported {
                 stored.owed.push(Owed {
                     state: AgentState::Interrupted,
