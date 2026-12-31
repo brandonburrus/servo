@@ -133,3 +133,16 @@ fn before_any_report_a_known_terminal_is_in_front_and_any_other_goes_by_the_keys
     other.edited(start + AWAY * 2);
     assert!(!other.away(start + AWAY * 2 + SECOND));
 }
+
+/// What stands between may drop a notification, and it forwards a bell.
+#[test]
+fn a_terminal_behind_a_multiplexer_is_rung() {
+    for between in ["TMUX", "STY", "ZELLIJ"] {
+        let behind = Known::behind(|name| match name {
+            "TERM" => "xterm-ghostty".to_owned(),
+            name if name == between => "1".to_owned(),
+            _ => String::new(),
+        });
+        assert_eq!(behind, Known::Other, "{between}");
+    }
+}

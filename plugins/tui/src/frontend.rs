@@ -193,7 +193,7 @@ impl Interactive {
             self.adornments.get().cloned().unwrap_or_default(),
             host,
         ));
-        shared.is_in(Known::here());
+        shared.is_in(Known::reached());
         if daylight::tells(|name| std::env::var(name).unwrap_or_default()) {
             shared.follow_page();
         }

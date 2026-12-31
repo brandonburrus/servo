@@ -7,6 +7,7 @@
 //! learn it here: the reader swallows the keys typed after one. So the terminal is asked again
 //! when it comes to the front, and every few seconds while it is there.
 
+use crate::notify::Between;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -67,7 +68,7 @@ pub(crate) fn follow(follows: bool) {
 pub(crate) fn tells(read: impl Fn(&str) -> String) -> bool {
     let (program, term) = (read("TERM_PROGRAM"), read("TERM"));
     // It answers with what it was told of the terminal around it, if anything.
-    if program == "tmux" || !read("TMUX").is_empty() || term.starts_with("screen") {
+    if matches!(Between::of(&read), Some(Between::Tmux | Between::Screen)) {
         return false;
     }
     let terms = [
