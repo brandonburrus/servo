@@ -6,8 +6,8 @@ use crate::ahead::Followed;
 use crate::caches::Caches;
 use servo_agent_sdk::{
     AUTOMATIONS_CHECKS, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CURSOR_MCP_FILE, Error, ExecutorContext,
-    HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES,
-    ReadScope, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
+    GIT_STEERS, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR,
+    PROJECT_FILES, ReadScope, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
     SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE,
     TURN_LOCK_FILE, WIDGET_STATE_DIR, WORKTREES_DIR, follow_links, lock_beside,
 };
@@ -338,7 +338,8 @@ pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
     // Only what Servo writes here has its letters doubled: a folder that is there is always
     // checked under the name it has on the disk.
     let git = format!("(.*/)?[^/]*{}", any_case("\\.git"));
-    let steers = any_case("(config\\.worktree|config|hooks|commondir)");
+    let steering = GIT_STEERS.map(regex_escape).join("|");
+    let steers = any_case(&format!("({steering})"));
     let modules = any_case("modules");
     let mut patterns = vec![
         format!("^{escaped_workspace}/{git}$"),
@@ -348,7 +349,7 @@ pub(crate) fn git_write_patterns(workspace: &Path) -> Vec<String> {
     // Another worktree's configuration and pointers decide what git runs there,
     // and moving its directory would take them out from under these rules.
     let folder = any_case("worktrees");
-    let pointers = any_case("(config\\.worktree|config|hooks|commondir|gitdir|locked)");
+    let pointers = any_case(&format!("({steering}|gitdir|locked)"));
     let worktrees = |dir: &str| {
         [
             format!("^{dir}/{folder}(/[^/]+)?$"),

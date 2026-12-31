@@ -503,9 +503,9 @@ pub use rows::{
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{
-    AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, HostPort,
-    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy, ReadScope,
-    SandboxPosture, TextRedactor, default_env_allow, env_allowed, web_ports,
+    AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, GIT_STEERS,
+    HostPort, MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy,
+    ReadScope, SandboxPosture, TextRedactor, default_env_allow, env_allowed, steers_git, web_ports,
 };
 #[cfg(feature = "schema")]
 pub use schema::settings_schema;

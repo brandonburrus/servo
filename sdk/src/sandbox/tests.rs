@@ -370,3 +370,28 @@ fn the_web_interface_keeps_the_ports_it_was_at() {
     std::fs::write(folder.join(WEB_PORTS_FILE), "[7612, 5470]").expect("written");
     assert_eq!(web_ports(Some(home.path())), [DEFAULT_WEB_PORT, 7612]);
 }
+
+#[test]
+fn what_steers_git_is_known_by_where_it_is() {
+    let is = |path: &str| steers_git(Path::new(path));
+    for path in [
+        ".git/config",
+        "a/.git/config.worktree",
+        "tools/x.git/hooks/pre-commit",
+        ".git/modules/a/config",
+        ".git/modules/a/b/hooks",
+        ".git/worktrees/one/config.worktree",
+    ] {
+        assert!(is(path), "{path}");
+    }
+    for path in [
+        "config",
+        ".git",
+        "tools/x.git/sub/config",
+        ".git/refs/heads/config",
+        ".git/worktrees/config",
+        "x.github/config",
+    ] {
+        assert!(!is(path), "{path}");
+    }
+}

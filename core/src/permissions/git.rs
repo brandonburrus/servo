@@ -5,12 +5,13 @@
 //! run, with [`hardened_git_env`]. The rest are looked for in the configuration
 //! itself, because turning off a filter would show differences that are not there.
 
+use std::ffi::OsStr;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::resolve_links;
+use servo_agent_sdk::{GIT_STEERS, resolve_links, steers_git};
 
 use super::examine::Surroundings;
 use super::line::{Places, Word};
@@ -293,19 +294,9 @@ impl OwnFiles {
     }
 
     fn holds(&self, file: &Path) -> bool {
-        let named = file
-            .file_name()
-            .is_some_and(|name| name == "config" || name == "config.worktree");
-        let inside = |file: &Path| {
-            file.strip_prefix(&self.checkout).is_ok_and(|rest| {
-                rest.parent().is_some_and(|folder| {
-                    folder
-                        .iter()
-                        .any(|part| part.to_string_lossy().ends_with(".git"))
-                })
-            })
-        };
-        named && (inside(file) || file.parent() == self.elsewhere.as_deref())
+        let steers = |name: &OsStr| GIT_STEERS.iter().any(|steers| name == *steers);
+        let inside = file.strip_prefix(&self.checkout).is_ok_and(steers_git);
+        inside || file.file_name().is_some_and(steers) && file.parent() == self.elsewhere.as_deref()
     }
 }
 
