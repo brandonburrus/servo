@@ -18,6 +18,7 @@ fn dirs(global: &[PathBuf], project: &[PathBuf], trusted: bool) -> Dirs {
         global: global.to_vec(),
         project: project.to_vec(),
         project_root: Some(PathBuf::from("/project")),
+        home: None,
         project_trusted: trusted,
         packages: Vec::new(),
         warnings: Vec::new(),

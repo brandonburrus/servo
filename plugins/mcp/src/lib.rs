@@ -45,7 +45,7 @@ pub use config::{
 pub use error::{Kind, McpError};
 pub use given::named_for_editor;
 pub use plugin::plugin;
-pub use project_file::Report as ProjectFileReport;
+pub use project_file::{Report as ProjectFileReport, command_name};
 pub use surface::{
     AddRequest, definition_text, forget_removed_login, login_report, logout_report, parse_scope,
     server_from_json, status_text, tool_listing,

@@ -39,6 +39,7 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
             "inspect",
             "effort",
             "provider",
+            "import",
             "plugin",
             "permissions",
             "sandbox",
@@ -52,7 +53,7 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
         let entry = registered.item();
         assert_eq!(
             entry.is_for_surface(),
-            matches!(entry.name(), "model" | "provider" | "update"),
+            matches!(entry.name(), "import" | "model" | "provider" | "update"),
             "/{}",
             entry.name()
         );
@@ -142,6 +143,7 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
             ("provider add", "", ""),
             ("provider rm", "", "<name>"),
             ("provider test", "", "<name>"),
+            ("import", "", "[tool]"),
             ("plugin", "", "[command]"),
             ("plugin ls", "list", ""),
             ("plugin add", "", "<source> [name]"),

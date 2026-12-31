@@ -522,8 +522,9 @@ and the fork opens in the same subfolder of it that the source was in.
   [as an earlier turn left them](#which-files-a-fork-starts-with). Staged, unstaged,
   and untracked changes become one commit on the new branch. The source's files,
   index, and stash stay as they are.
-- Files that git ignores, such as `node_modules` or `.env`, are not copied, and
-  submodules are empty.
+- Files that git ignores, such as `node_modules` or `.env`, are not copied, except the ones
+  that a [`.worktreeinclude`](/reference/built-in-plugins/worktree/#ignored-files) names.
+  Submodules are empty.
 - The model is told once, with your next message, that it works in another folder. The
   system prompt stays as it was, so the conversation so far stays in the provider's cache.
 - `worktree_create` hooks are not asked.
@@ -546,7 +547,7 @@ its branch. It stays when:
 
 - a file was changed, added, or committed;
 - it holds a file that git ignores, unless that is in a folder ignored as a whole, such
-  as `target/`;
+  as `target/`, or an unchanged copy that a `.worktreeinclude` brought;
 - another session works in it, or was forked from it.
 
 Resuming a fork whose worktree is gone makes it again at the same path. The files come

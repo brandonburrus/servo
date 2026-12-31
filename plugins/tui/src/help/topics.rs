@@ -57,7 +57,7 @@ const NO_SKILLS: &str = "You have none yet. A skill is a folder with a `SKILL.md
      `~/.agents/skills/`, or in `.agents/skills/` for one project.";
 
 /// The commands in the order their topics list them. One that is not here follows them.
-const ORDER: [&str; 34] = [
+const ORDER: [&str; 35] = [
     "new",
     "sessions",
     "fork",
@@ -85,6 +85,7 @@ const ORDER: [&str; 34] = [
     "config",
     "theme",
     "keybinds",
+    "import",
     "plugin",
     "mcp",
     "storage",

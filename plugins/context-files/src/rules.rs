@@ -1,10 +1,12 @@
-//! Rule files: Cursor-style `*.mdc` and Copilot-style `*.instructions.md`.
+//! Rule files: Cursor-style `*.mdc`, Copilot-style `*.instructions.md`, and the `*.md` of
+//! Claude Code.
 //!
-//! Both are markdown with a small front matter block deciding when the rule
+//! All are markdown with a small front matter block deciding when the rule
 //! applies. The front matter is a handful of `key: value` lines, so it is read by
 //! hand rather than by pulling in a YAML parser for three keys.
 
-use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -25,6 +27,8 @@ pub(crate) enum Kind {
     Cursor,
     /// `*.instructions.md` with `applyTo`.
     Copilot,
+    /// `*.md` with `paths`. One without it always applies.
+    Claude,
 }
 
 impl Kind {
@@ -32,6 +36,7 @@ impl Kind {
         match self {
             Self::Cursor => name.ends_with(".mdc"),
             Self::Copilot => name.ends_with(".instructions.md"),
+            Self::Claude => name.ends_with(".md"),
         }
     }
 }
@@ -122,6 +127,47 @@ pub(crate) fn load(root: &Path, dirs: &[String], kind: Kind) -> (Vec<Rule>, Vec<
     (rules, problems)
 }
 
+/// `rules` with one of each text that two tools have a rule for.
+///
+/// One that always applies wins over the others, since the text is in the prompt then. The
+/// first of those that are for some files gets the patterns of the rest.
+pub(crate) fn without_copies(rules: Vec<Rule>) -> Vec<Rule> {
+    // Of a longer one, only a part was read that can be the same.
+    let is_whole = |rule: &Rule| rule.body_total <= RULE_READ_LIMIT as u64;
+    let always: HashSet<String> = rules
+        .iter()
+        .filter(|rule| matches!(rule.mode, Mode::Always) && is_whole(rule))
+        .map(|rule| rule.body.clone())
+        .collect();
+    let mut kept: Vec<Rule> = Vec::new();
+    let mut first: HashMap<(bool, String), usize> = HashMap::new();
+    for rule in rules {
+        let is_always = matches!(rule.mode, Mode::Always);
+        let can_be_one = is_always || matches!(rule.mode, Mode::Glob(_));
+        if !can_be_one || !is_whole(&rule) {
+            kept.push(rule);
+            continue;
+        }
+        if !is_always && always.contains(&rule.body) {
+            continue;
+        }
+        match first.entry((is_always, rule.body.clone())) {
+            Entry::Vacant(place) => {
+                place.insert(kept.len());
+                kept.push(rule);
+            }
+            Entry::Occupied(place) => {
+                if let (Mode::Glob(all), Mode::Glob(more)) =
+                    (&mut kept[*place.get()].mode, rule.mode)
+                {
+                    all.extend(more);
+                }
+            }
+        }
+    }
+    kept
+}
+
 /// Rule files under `dir`, skipping anything a link sends outside `root`.
 fn walk(root: &Path, dir: &Path, kind: Kind, out: &mut Vec<std::path::PathBuf>) {
     if !files::contained(root, dir) {
@@ -162,6 +208,7 @@ fn parse(text: &str, kind: Kind) -> Result<(Mode, String, usize), String> {
     let mode = match kind {
         Kind::Cursor => cursor_mode(&fields)?,
         Kind::Copilot => copilot_mode(&fields)?,
+        Kind::Claude => claude_mode(&fields)?,
     };
     Ok((mode, body, front))
 }
@@ -210,6 +257,14 @@ fn copilot_mode(fields: &BTreeMap<String, Vec<String>>) -> Result<Mode, String> 
     Ok(Mode::Glob(compile(&apply)?))
 }
 
+fn claude_mode(fields: &BTreeMap<String, Vec<String>>) -> Result<Mode, String> {
+    let paths = patterns(fields.get("paths"));
+    if paths.is_empty() {
+        return Ok(Mode::Always);
+    }
+    Ok(Mode::Glob(compile(&paths)?))
+}
+
 /// Patterns from a value that is a list, a comma-separated string, or both.
 pub(crate) fn patterns(values: Option<&Vec<String>>) -> Vec<String> {
     values
@@ -247,13 +302,16 @@ fn split_commas(value: &str) -> Vec<String> {
 }
 
 /// Compile patterns the way the editors read them: `*` stays inside one path
-/// segment, and a pattern with no `/` matches at any depth (`*.tsx` is `**/*.tsx`).
+/// segment, and a pattern with no `/` matches at any depth (`*.tsx` is `**/*.tsx`). One that
+/// starts with a `/` starts at the root.
 fn compile(patterns: &[String]) -> Result<Vec<GlobMatcher>, String> {
     patterns
         .iter()
         .map(|pattern| {
             let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
-            let anchored = if pattern.contains('/') {
+            let anchored = if let Some(from_root) = pattern.strip_prefix('/') {
+                from_root.to_owned()
+            } else if pattern.contains('/') {
                 pattern.to_owned()
             } else {
                 format!("**/{pattern}")

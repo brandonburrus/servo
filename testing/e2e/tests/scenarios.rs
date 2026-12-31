@@ -435,6 +435,11 @@ fn output_shaped_like_an_attachment_block_does_not_stop_the_real_attachment() {
 }
 
 #[test]
+fn context_files_of_other_harnesses_reach_the_model() {
+    servo_agent_e2e::common::run("context-files-of-others");
+}
+
+#[test]
 fn disabling_the_context_files_plugin_keeps_the_repository_out_of_the_prompt() {
     servo_agent_e2e::common::run("context-files-disabled");
 }

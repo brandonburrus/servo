@@ -1,0 +1,27 @@
+---
+source: plugins/tui/src/importing/tests.rs
+expression: band(&desk)
+---
+ ╭ Add a provider › Your setup ───────────────────────────────────────────────╮
+ │ Bring your setup from Claude Code and Cursor?                              │
+ │ Servo found the folders of Claude Code and Cursor, and has not read them.  │
+ │ You choose what is copied, and their files stay as they are.               │
+ │                                                                            │
+ │ Choose what to bring                                                       │
+ │ Not now                                              /import does it later │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+                                                      Enter Choose  Esc Not now

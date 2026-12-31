@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use servo_agent_core::{ProjectContent, TrustStore};
 use servo_agent_sdk::{ForkOpts, Sessions as _};
 
 use super::*;
@@ -189,6 +190,38 @@ fn an_unused_worktree_goes_and_comes_back() {
             let elsewhere = world.project.to_str().expect("utf8");
             store.record_move(open, elsewhere).expect("moved");
             come_back(&meta(&store), &given).expect("nothing to do");
+            assert_eq!(world.worktrees(), 0);
+        },
+    );
+}
+
+/// Its model is told of the ignored files that it has, and an unchanged copy is nothing that
+/// anybody would miss.
+#[test]
+fn a_fork_has_the_ignored_files_that_are_named_and_can_go_all_the_same() {
+    forking(
+        "a_fork_has_the_ignored_files_that_are_named_and_can_go_all_the_same",
+        "scratch",
+        |world| {
+            let names = [(".gitignore", ".env\n"), (".worktreeinclude", ".env\n")];
+            for (name, text) in names {
+                crate::worktree::testing::commit(&world.project, name, text);
+            }
+            std::fs::write(world.project.join(".env"), "KEY=1").expect("a file");
+            let content = ProjectContent::resolve(&world.project).expect("content");
+            let trust = TrustStore::at(world.home.join(servo_agent_core::TRUST_FILE));
+            trust.grant(&content).expect("trusted");
+
+            let store = SessionStore::new(&world.home);
+            let forked = world.fork(false).expect("a fork");
+            assert!(forked.notes.is_empty(), "{:?}", forked.notes);
+            let meta = store.open(&forked.id).expect("it opens").meta();
+            let from = meta.forked_from.expect("a fork");
+            let place = from.workspace.expect("a folder of its own");
+            assert_eq!(place.included, [".env"]);
+            let copy = Path::new(&place.worktree.expect("a worktree")).join(".env");
+            assert_eq!(std::fs::read_to_string(&copy).expect("a copy"), "KEY=1");
+            tidy(&store, &forked.id, &Given::default());
             assert_eq!(world.worktrees(), 0);
         },
     );

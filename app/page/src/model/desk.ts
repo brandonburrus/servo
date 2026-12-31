@@ -529,6 +529,10 @@ export class Desk extends Store implements Listener {
     }
   }
 
+  /** Whether the list stays as it is, because the pointer is over it. */
+  get isHeld() {
+    return this.holds;
+  }
   /** While the pointer is over the sidebar, nothing in it moves. */
   holdOrder(holds: boolean) {
     if (this.holds === holds) return;

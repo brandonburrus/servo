@@ -205,6 +205,41 @@ fn the_host_context_places_a_plugin_set_in_the_sessions_workspace() {
 }
 
 #[test]
+fn a_plugin_is_told_which_files_the_config_closes() {
+    let config = r#"{
+        "permissions": { "files": {
+            "**/*.pem": { "read": "deny" },
+            "ask.md": { "read": "ask" },
+            "kept.md": { "write": "deny" }
+        } },
+        "sandbox": { "read_deny": ["~/private"] }
+    }"#;
+    let dir = tree(&[
+        ("home/config.json", config),
+        ("home/private/a.md", ""),
+        ("repo/.git/HEAD", ""),
+    ]);
+    let root = dir.path().canonicalize().expect("a root");
+    let home = root.join("home");
+    let sources = sources_in(&root, "repo").with_env("HOME", home.to_str().expect("utf-8"));
+    let closed = |path: &str| {
+        let host = host_context(&sources);
+        let files = host.extension::<ClosedFiles>().expect("they are told");
+        files.has(&root.join(path))
+    };
+
+    for path in ["repo/a/key.pem", "repo/ask.md", "home/private/a.md"] {
+        assert!(closed(path), "{path}");
+    }
+    for path in ["repo/kept.md", "repo/README.md", "home/other.md"] {
+        assert!(!closed(path), "{path}");
+    }
+
+    fs::write(root.join("home/config.json"), "{").expect("write");
+    assert!(closed("repo/README.md"), "a config that cannot be read");
+}
+
+#[test]
 fn a_granted_project_is_trusted_in_the_host_context() {
     let dir = tree(&[("repo/.git/HEAD", "")]);
     let servo_home = dir.path().join("servo");

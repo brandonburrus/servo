@@ -9,6 +9,10 @@ pub const PROJECT_FILE: &str = ".servo.json";
 pub const EDITOR_SETTINGS_FILE: &str = ".zed/settings.json";
 /// The MCP servers that Claude Code keeps at a project's root, which Servo reads too.
 pub const PROJECT_MCP_FILE: &str = ".mcp.json";
+/// The MCP servers that Cursor keeps for a project, which Servo reads too. No command in the
+/// sandbox writes it. It is not among [`PROJECT_FILES`], beside which nothing is made either,
+/// because its folder has rules and commands as well.
+pub const CURSOR_MCP_FILE: &str = ".cursor/mcp.json";
 /// The files of a project that can name programs Servo starts outside the sandbox, by
 /// themselves or through an editor, so no command in it writes them, wherever they are.
 pub const PROJECT_FILES: [&str; 3] = [PROJECT_FILE, PROJECT_MCP_FILE, EDITOR_SETTINGS_FILE];
@@ -31,6 +35,9 @@ pub const SECRETS_FILE: &str = "secrets.json";
 pub const CREDENTIALS_FILE: &str = "credentials.json";
 /// Project grants the owner gave from a question, in the servo home.
 pub const GRANTS_FILE: &str = "grants.json";
+
+/// What `servo import` brought from other tools, in the servo home.
+pub const IMPORTS_FILE: &str = "imports.json";
 
 /// Default directory name for the servo home under the user's home.
 pub const SERVO_HOME_DIR: &str = ".servo";
@@ -156,6 +163,7 @@ pub const SERVO_HOME_READABLE: &[&str] = &[
     TRUST_FILES_FILE,
     GRANTS_FILE,
     WORKSPACES_FILE,
+    IMPORTS_FILE,
     SESSIONS_DIR,
     USAGE_DIR,
     HISTORY_DIR,
@@ -217,6 +225,7 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.claude.json",
     "~/.claude/.credentials.json",
     "~/.codex/auth.json",
+    "~/.codex/config.toml",
     "~/.config/containers/auth.json",
     "~/.config/doctl",
     "~/.config/gcloud",
@@ -227,10 +236,14 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.config/heroku",
     "~/.config/hub",
     "~/.config/op",
+    "~/.config/opencode/opencode.json",
+    "~/.config/opencode/opencode.jsonc",
     "~/.config/pip/pip.conf",
     "~/.config/rclone",
     "~/.config/sops",
     "~/.config/stripe",
+    "~/.copilot/mcp-config.json",
+    "~/.cursor/mcp.json",
     "~/.databrickscfg",
     "~/.docker/config.json",
     "~/.fly/config.yml",
@@ -244,6 +257,7 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.netrc",
     "~/.npmrc",
     "~/.pgpass",
+    "~/.pi/agent/mcp.json",
     "~/.pypirc",
     "~/.s3cfg",
     "~/.terraform.d/credentials.tfrc.json",

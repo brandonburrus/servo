@@ -15,6 +15,11 @@ use crate::rules::{front_matter, patterns};
 use crate::{Config, files};
 
 const COPILOT_FILE: &str = ".github/copilot-instructions.md";
+const CLAUDE: &str = "CLAUDE.md";
+/// Where Claude Code also has the `CLAUDE.md` of a project's root.
+const CLAUDE_FILE: &str = ".claude/CLAUDE.md";
+/// One person's own file, even where git tracks it.
+const CLAUDE_LOCAL: &str = "CLAUDE.local.md";
 /// Files that tell other agents how to work, which this plugin never loads.
 const NOT_LOADED: [&str; 5] = [
     ".cursorrules",
@@ -33,7 +38,8 @@ pub(crate) struct Sources(pub(crate) Arc<Config>);
 /// The three ways to say something, by what a file of each looks like.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
-    /// Files of one name, in the root and in folders.
+    /// Files of one name, in the root and in folders. That of `CLAUDE.md` has the rules of
+    /// Claude Code too.
     Plain(String),
     Copilot,
     Cursor,
@@ -191,28 +197,42 @@ impl<'a> Project<'a> {
         Some(slashed(real.strip_prefix(&self.root).ok()?))
     }
 
+    /// The file that is loaded for `path`: the project's `AGENTS.override.md` beside an
+    /// `AGENTS.md`.
+    fn instead(&self, path: &str) -> String {
+        let folder = path.strip_suffix(files::OVERRIDDEN);
+        let over = folder.map(|folder| format!("{folder}{}", files::OVERRIDE));
+        over.filter(|over| self.has(over))
+            .unwrap_or_else(|| path.to_owned())
+    }
+
     /// Every file that is loaded, with its kind.
     fn loaded(&self) -> Vec<(Kind, String)> {
         let mut loaded = Vec::new();
         for name in &self.config.files {
+            if name == CLAUDE_LOCAL {
+                continue;
+            }
             if name.contains('/') {
                 let kind = match name.as_str() {
                     COPILOT_FILE => Kind::Copilot,
+                    CLAUDE_FILE => Kind::Plain(CLAUDE.to_owned()),
                     _ => Kind::Plain(name.clone()),
                 };
                 loaded.push((kind, name.clone()));
                 continue;
             }
             let kind = Kind::Plain(name.clone());
-            loaded.push((kind.clone(), name.clone()));
+            loaded.push((kind.clone(), self.instead(name)));
             if self.config.read_nested {
-                let nested = self.below("").into_iter();
-                let nested = nested.filter(|path| path.rsplit('/').next() == Some(name.as_str()));
-                loaded.extend(
-                    nested
-                        .filter(|path| path != name)
-                        .map(|path| (kind.clone(), path)),
-                );
+                let is_one = |path: &String| {
+                    let file = path.rsplit('/').next().unwrap_or(path);
+                    path.contains('/')
+                        && (file == name || name == files::OVERRIDDEN && file == files::OVERRIDE)
+                };
+                let nested = self.below("").into_iter().filter(is_one);
+                let nested: BTreeSet<String> = nested.map(|path| self.instead(&path)).collect();
+                loaded.extend(nested.into_iter().map(|path| (kind.clone(), path)));
             }
         }
         let folders = [
@@ -222,6 +242,11 @@ impl<'a> Project<'a> {
                 ".instructions.md",
             ),
             (Kind::Cursor, &self.config.rule_directories, ".mdc"),
+            (
+                Kind::Plain(CLAUDE.to_owned()),
+                &self.config.claude_rule_directories,
+                ".md",
+            ),
         ];
         for (kind, folders, ending) in folders {
             for folder in folders {
@@ -289,7 +314,7 @@ impl<'a> Project<'a> {
                 if targets.iter().any(|target| is_loaded(target)) {
                     continue;
                 }
-                // Servo does not follow it, so a new line stands here, beside the import.
+                // Only this file leads to it, so a new line stands here, beside the import.
                 let texts = targets.iter().filter_map(|target| self.text(target));
                 lines += texts.map(|text| lines_of(&text)).sum::<usize>();
             }
@@ -385,17 +410,25 @@ impl Project<'_> {
         };
         match kind {
             Kind::Plain(name) => {
-                let nested = folder.map(|folder| format!("{folder}/{name}"));
+                let nested = folder.map(|folder| self.instead(&format!("{folder}/{name}")));
                 if let Some(nested) = nested.filter(|nested| same(nested)) {
                     return Some(at(nested, String::new(), line.to_owned()));
                 }
+                let is_claude = name == CLAUDE;
+                let mut rules = there.iter().filter(|_| is_claude);
+                let rule = folder
+                    .and_then(|folder| rules.find(|rule| is_for(&rule.text, "paths", folder)));
+                if let Some(rule) = rule {
+                    return Some(at(rule.path.clone(), String::new(), line.to_owned()));
+                }
                 // The root's own, which can lead to a file of another name.
-                let root = self.real(name).filter(|real| same(real));
-                Some(at(
-                    root.unwrap_or_else(|| name.clone()),
-                    String::new(),
-                    named,
-                ))
+                let root = self.instead(name);
+                let paths = [Some(root.as_str()), is_claude.then_some(CLAUDE_FILE)];
+                let own = paths.into_iter().flatten();
+                let own = own
+                    .filter_map(|path| self.real(path))
+                    .find(|real| same(real));
+                Some(at(own.unwrap_or(root), String::new(), named))
             }
             Kind::Copilot | Kind::Cursor => {
                 let (key, folders, ending) = match kind {

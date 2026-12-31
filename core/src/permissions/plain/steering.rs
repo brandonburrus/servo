@@ -1,24 +1,26 @@
 //! Files that decide what runs later, or what an agent is told: the workflows of CI,
-//! skills, and agent definitions. A change to one is never a plain edit.
+//! skills, commands, and agent definitions, and which ignored files a new worktree
+//! gets. A change to one is never a plain edit.
 
 use std::path::{Component, Path};
 
 use servo_agent_sdk::folded_name;
 
-/// Folders whose `skills` and `agents` hold what a coding agent is told.
+/// Folders whose `skills`, `agents`, and `commands` hold what a coding agent is told.
 const AGENT_FOLDERS: [&str; 9] = [
     ".servo", ".agents", ".claude", ".pi", ".codex", ".gemini", ".github", ".copilot", ".cursor",
 ];
 /// Folders that hold nothing but the settings of a CI service.
 const CI_FOLDERS: [&str; 2] = [".circleci", ".buildkite"];
-/// Files that are a CI service's workflow by their name.
-const CI_FILES: [&str; 6] = [
+/// Files that are one by their name.
+const FILES: [&str; 7] = [
     ".gitlab-ci.yml",
     ".travis.yml",
     "azure-pipelines.yml",
     "bitbucket-pipelines.yml",
     "jenkinsfile",
     "skill.md",
+    ".worktreeinclude",
 ];
 
 /// Whether `path` is one of those files, or a folder that holds them and would take
@@ -37,7 +39,7 @@ pub(super) fn steers(path: &Path) -> bool {
         return false;
     };
     let holder = |name: &str| AGENT_FOLDERS.contains(&name) || CI_FOLDERS.contains(&name);
-    if holder(last) || CI_FILES.contains(&last) {
+    if holder(last) || FILES.contains(&last) {
         return true;
     }
     if parts.iter().any(|part| CI_FOLDERS.contains(&part.as_str())) {
@@ -45,7 +47,7 @@ pub(super) fn steers(path: &Path) -> bool {
     }
     parts.windows(2).any(|pair| {
         let (folder, inside) = (pair[0].as_str(), pair[1].as_str());
-        (AGENT_FOLDERS.contains(&folder) && matches!(inside, "skills" | "agents"))
+        (AGENT_FOLDERS.contains(&folder) && matches!(inside, "skills" | "agents" | "commands"))
             || (folder == ".github" && matches!(inside, "workflows" | "actions"))
     })
 }

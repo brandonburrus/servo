@@ -140,6 +140,22 @@ the skill.
 A skill whose name starts with a digit, or is over 32 characters, cannot be
 typed as a slash command; the model can still load it.
 
+## Command files
+
+Servo also reads the commands that Claude Code keeps as Markdown files, from `.claude/commands`
+in the project root and in your home directory. Each file is a slash command that only a person can
+send. The model is not told of it.
+
+- The name is the path without `.md`, with a colon for each folder: `db/migrate.md` is
+  `/db:migrate`.
+- `description` and `argument-hint` in the frontmatter are shown as for a skill. Arguments are
+  filled in as they are in a skill. Other fields, such as `allowed-tools` and `model`, are
+  ignored, and no command in the text is run.
+- A project's files need [project trust](/docs/customize/configuration-and-trust/#trust-a-project).
+  Later changes to them do not ask again.
+- A skill, a command of an Agent Plugin, or a built-in command with the same name wins, and a
+  project's file wins over yours. `servo skill ls` names the ones that lost.
+
 ## Who can invoke a skill
 
 By default both you and the model can. Two fields narrow that:

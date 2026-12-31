@@ -177,7 +177,7 @@ result goes to the model as a fact, and code uses it again to pick the files tha
 | Strategy | Found by | A rule for some files goes |
 |---|---|---|
 | `AGENTS.md` | The file, in the root or a folder | Into the nested file of that folder |
-| Claude | `CLAUDE.md`, in the root or a folder | Into the nested file of that folder |
+| Claude | `CLAUDE.md`, in the root or a folder, `.claude/CLAUDE.md`, `.claude/rules/**/*.md` | Into the nested file of that folder |
 | Gemini | `GEMINI.md`, in the root or a folder | Into the nested file of that folder |
 | `CONTEXT.md` | The file, in the root or a folder | Into the nested file of that folder |
 | Copilot | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` | Into an instructions file, with `applyTo` |
@@ -186,7 +186,7 @@ result goes to the model as a fact, and code uses it again to pick the files tha
 **Only what Servo loads counts**, by the [`context_files`](config.md) settings in force, which can replace these files and folders, add to them, and turn kinds off. A file that the settings add is a strategy of its own, with plain lines.
 
 - **In use** means tracked by git and not empty. Outside git, the file is there. A file that git ignores is one person's own, and is left alone.
-- **Files that belong together are one.** A link to another file, and a file that only imports others with `@<path>`, lead to the file that holds the text, and that is the one changed. When Servo does not load that file, since it does not follow imports, a line goes into the file that imports it.
+- **Files that belong together are one.** A link to another file, and a file that only imports others with `@<path>`, lead to the file that holds the text, and that is the one changed. When Servo does not load that file, a line goes into the file that imports it.
 - **A new line goes where the project keeps its instructions**, as the [weight](#the-weight-of-a-strategy) of each strategy says.
 - **The form is the strategy's own**, its front matter included:
 

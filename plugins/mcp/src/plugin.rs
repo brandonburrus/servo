@@ -8,7 +8,7 @@ use servo_agent_sdk::protocol::NoticeKind;
 use servo_agent_sdk::{
     HelpTopic, KnownServer, KnownTool, Manifest, McpSources, NarrowRule, Plugin, PluginConfig,
     Registry, Result, SecretsHandle, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
-    SessionStartAnswer, SessionStartHook, SessionStartInput, SlashCommandOptions,
+    SessionStartAnswer, SessionStartHook, SessionStartInput, SlashCommandOptions, joined,
 };
 
 use crate::changes;
@@ -185,18 +185,25 @@ fn warn_left_out(registry: &mut Registry, resolved: &Resolved) {
     );
 }
 
-/// Say what the project's `.mcp.json` has that is not used.
+/// Say what the project's files of other tools have that is not used.
 fn warn_project_file(registry: &mut Registry, resolved: &Resolved) {
     let report = &resolved.project_file;
     for warning in &report.warnings {
         registry.warning(warning.problem.clone(), warning.hint.clone());
     }
-    if let Some(file) = &report.untrusted {
+    if !report.untrusted.is_empty() {
+        let files = report.untrusted.iter();
+        let files: Vec<String> = files.map(|file| file.display().to_string()).collect();
+        let it = if files.len() == 1 {
+            "it is"
+        } else {
+            "they are"
+        };
         registry.warning(
             format!(
-                "the MCP servers in {} were not loaded because it is not trusted; \
+                "the MCP servers in {} were not loaded because {it} not trusted; \
                  run servo trust grant there to load them",
-                file.display()
+                joined(&files)
             ),
             "trust the project with servo trust grant, or define the servers in your user config",
         );
@@ -225,8 +232,8 @@ impl McpSources for Servers {
 /// Remembers the session directory and stops the servers when the session ends.
 struct Lifecycle {
     connections: Arc<Connections>,
-    /// What the project's `.mcp.json` has that Servo does not read.
-    ignored: Option<String>,
+    /// What the project's files of other tools have that Servo does not read.
+    ignored: Vec<String>,
 }
 
 #[async_trait]
@@ -236,7 +243,7 @@ impl SessionStartHook for Lifecycle {
         _input: SessionStartInput,
         ctx: &SessionCtx,
     ) -> Result<SessionStartAnswer> {
-        if let Some(ignored) = &self.ignored {
+        for ignored in &self.ignored {
             ctx.notice(NoticeKind::Feedback, ignored);
         }
         self.connections.reap_stale_pids().await;

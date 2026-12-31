@@ -121,6 +121,7 @@ fn the_defaults_search_servo_first_then_the_other_tools() {
             "/home/u/.opencode/agents",
             "/home/u/.github/agents",
             "/home/u/.copilot/agents",
+            "/home/u/.cursor/agents",
         ]
     );
     assert_eq!(
@@ -133,6 +134,7 @@ fn the_defaults_search_servo_first_then_the_other_tools() {
             "/repo/.opencode/agents",
             "/repo/.github/agents",
             "/repo/.copilot/agents",
+            "/repo/.cursor/agents",
         ]
     );
     assert!(dirs.project_trusted);
