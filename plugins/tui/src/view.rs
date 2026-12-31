@@ -552,12 +552,8 @@ fn skill_marks(draft: &crate::input::Draft, candidates: &[Candidate]) -> Vec<(Ra
 impl View<'_> {
     /// Whether something other than the field has the keyboard, so that its keys are taught
     /// whatever the status line shows.
-    fn boxed(&self) -> bool {
-        self.on_a_screen()
-            || self.agents.is_some()
-            || self.diff.is_some()
-            || self.sessions.is_some()
-            || self.page.is_some()
+    pub(crate) fn boxed(&self) -> bool {
+        self.screened()
             || self.picker.is_some()
             || self.inputs.is_some()
             || self.aside.is_some()
@@ -568,6 +564,23 @@ impl View<'_> {
             || self.force_stop
             || self.cancellable
             || self.dictating
+    }
+
+    /// Whether any screen has the band between the title and the status row: a command's
+    /// page, or one of [`View::own_screen`]. Ask this or that, and never list the screens
+    /// again, so that a new one is added here alone.
+    fn screened(&self) -> bool {
+        self.own_screen() || self.page.is_some()
+    }
+
+    /// The screens that are not a command's page.
+    fn own_screen(&self) -> bool {
+        self.on_a_screen()
+            || self.agents.is_some()
+            || self.diff.is_some()
+            || self.cost.is_some()
+            || self.used.is_some()
+            || self.sessions.is_some()
     }
 
     /// Whether a screen a command opened has the band between the title and the status
@@ -1003,13 +1016,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     view.begins();
     let whole = frame.area();
     // A screen has the whole width, and so have the lines around it.
-    let screened = view.on_a_screen()
-        || view.agents.is_some()
-        || view.diff.is_some()
-        || view.cost.is_some()
-        || view.used.is_some()
-        || view.sessions.is_some()
-        || view.page.is_some();
+    let screened = view.screened();
     let (band, beside) = match view.aside.is_some() && !screened {
         true => columns(whole, view.max_width),
         false => (column(whole, view.max_width), None),
@@ -1237,15 +1244,7 @@ fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             rows,
             // Under a list that came up in the middle of a line, that is still where
             // letters go.
-            !view.on_a_screen()
-                && view.agents.is_none()
-                && view.diff.is_none()
-                && view.cost.is_none()
-                && view.used.is_none()
-                && view.sessions.is_none()
-                && view.aside.is_none()
-                && view.browse.is_none()
-                && view.page.is_none(),
+            !view.screened() && view.aside.is_none() && view.browse.is_none(),
         );
     }
     if view.browse.is_some() {
@@ -3774,12 +3773,7 @@ fn waits_for_programs(view: &View<'_>) -> Option<Piece> {
 /// The row under the field: what waits for the person, what stays to be said about this
 /// start of the surface, and the prompt adornments, which a screen hides.
 fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let screen = view.on_a_screen()
-        || view.agents.is_some()
-        || view.sessions.is_some()
-        || view.diff.is_some()
-        || view.cost.is_some()
-        || view.used.is_some();
+    let screen = view.own_screen();
     let adorned = |slot| match screen {
         true => Vec::new(),
         false => prompt_adornment_pieces(view, slot),
