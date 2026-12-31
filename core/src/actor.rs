@@ -841,15 +841,21 @@ impl SessionRef for Driven {
     }
 
     fn activity(&self) -> Activity {
-        let state = self.idle.state();
+        // Let go of before anything else is asked: a workflow that ends holds its own lock
+        // while it says so here, and asking it how it stands takes that one.
+        let (busy, is_over, last, surfaces) = {
+            let state = self.idle.state();
+            let surfaces = state.shown_by.as_ref().map(|now| now.borrow().surfaces);
+            (state.busy > 0, state.ended, state.last.clone(), surfaces)
+        };
         // No more turns run from the moment an ending is asked for, and what ends with
         // it can take as long as a hook does. It is over when the log is let go of.
         let ended = match &self.fanout {
             Some(fanout) => fanout.released(),
-            None => state.ended,
+            None => is_over,
         };
         Activity::default()
-            .with_busy(!ended && (state.busy > 0 || state.ended))
+            .with_busy(!ended && (busy || is_over))
             .with_ended(ended)
             .with_turn_ms(self.fanout.as_ref().and_then(|fanout| fanout.turn_ms()))
             .with_turn_started_at_ms(
@@ -857,8 +863,8 @@ impl SessionRef for Driven {
                     .as_ref()
                     .and_then(|fanout| fanout.turn_started_at_ms()),
             )
-            .with_last(state.last.clone())
-            .with_surfaces(state.shown_by.as_ref().map(|now| now.borrow().surfaces))
+            .with_last(last)
+            .with_surfaces(surfaces)
             .with_workflow(self.running_workflow())
     }
 

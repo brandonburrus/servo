@@ -355,3 +355,40 @@ async fn a_host_without_worktrees_says_so() {
         assert_eq!(left, servo_agent_sdk::WorktreeLeft::default());
     }
 }
+
+/// Work that looks at the session it is in while it is asked where it stands, as one does that
+/// ends at that moment.
+#[derive(Default)]
+struct Looks {
+    session: Mutex<Option<Arc<dyn servo_agent_sdk::SessionHandle>>>,
+    answered: Mutex<Vec<bool>>,
+}
+
+#[async_trait]
+impl HostedWork for Looks {
+    async fn stop(&self, _: JobStop) {}
+
+    fn at(&self) -> Option<servo_agent_sdk::WorkflowAt> {
+        let session = self.session.lock().unwrap().clone()?;
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            session.standing();
+            let _ = tell.send(());
+        });
+        let is_free = told.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+        self.answered.lock().unwrap().push(is_free);
+        None
+    }
+}
+
+#[tokio::test]
+async fn a_job_is_asked_where_it_stands_with_nothing_of_the_session_held() {
+    let top = Top::new().await;
+    top.hosting.set_background(top.background());
+    let work = Arc::new(Looks::default());
+    let job = HostedJob::new("workflows", "sort-issues", work.clone());
+    let _post = top.model.host_job(job).await.expect("hosted");
+    *work.session.lock().unwrap() = Some(top.session.clone());
+    assert!(top.session.activity().workflow.is_some());
+    assert_eq!(*work.answered.lock().unwrap(), [true]);
+}

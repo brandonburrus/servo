@@ -594,6 +594,8 @@ pub(crate) struct Top {
     pub(crate) id: SessionId,
     tree: Tree,
     agents: AgentTable,
+    /// What the session and its handles share.
+    pub(crate) hosting: Hosting,
 }
 
 impl Top {
@@ -659,7 +661,7 @@ impl Top {
             children.clone(),
         );
         session.set_session_handle(Arc::clone(&model));
-        let surface = CurrentSession::surface(hosting, host, emitter, children.clone());
+        let surface = CurrentSession::surface(hosting.clone(), host, emitter, children.clone());
         let started = crate::actor::start(session, surface, children, fanout);
         Self {
             world,
@@ -669,6 +671,7 @@ impl Top {
             id,
             tree,
             agents,
+            hosting,
         }
     }
 
