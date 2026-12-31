@@ -13,6 +13,16 @@ use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Reply, ToolCall};
 
+/// A PNG file of one pixel.
+#[cfg(target_os = "linux")]
+const PIXEL: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x3a, 0x7e, 0x9b,
+    0x55, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x01, 0x48, 0xaf, 0xa4, 0x71, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+];
+
 struct Ran {
     code: Option<i32>,
     stdout: String,
@@ -971,6 +981,66 @@ fn a_command_in_the_linux_sandbox_works_in_the_project_and_harms_nothing_else() 
     assert!(
         world.has("fine.txt") && world.has("by-a-job"),
         "{results:?}"
+    );
+}
+
+/// `view-image` opens what a program of the same call could, and no more, whatever way the
+/// line names the file. Passes without trying as the one above does.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_picture_is_read_as_a_program_in_the_linux_sandbox_would() {
+    let world = World::new(
+        &json!({"sandbox": {"mode": "linux"}, "permissions": {
+            "mode": "manual",
+            "files": {
+                "~/private/**": {"read": "deny"},
+                "closed.png": {"read": "deny"},
+                "asked.png": {"read": "ask"},
+            },
+            "commands": {"cp": "allow", "ln": "allow", "sh": "allow"},
+        }}),
+        &[
+            "view-image open.png",
+            "view-image closed.png",
+            "view-image ~/private/x.png",
+            "f=closed; view-image $f.png",
+            "ln -s closed.png link.png; view-image link.png",
+            "sh ./look.sh",
+            "view-image asked.png",
+            "f=asked; view-image $f.png",
+            "cp open.png \"$TMPDIR/shot.png\" && view-image \"$TMPDIR/shot.png\"",
+            "view-image ~/.servo/config.json",
+        ],
+    );
+    let status = world.servo(&["sandbox", "status"]);
+    if std::env::var_os("SERVO_TEST_BUBBLEWRAP").is_none()
+        && !status.stdout.contains("containment: sandboxed")
+    {
+        return;
+    }
+    for name in [
+        "open.png",
+        "closed.png",
+        "asked.png",
+        "../home/private/x.png",
+    ] {
+        world.write(name, "");
+        std::fs::write(world.project.join(name), PIXEL).expect("a picture");
+    }
+    world.write("look.sh", "view-image closed.png\n");
+
+    let ran = world.servo(&["run", "go"]);
+
+    let results = world.results();
+    let seen = |index: usize| results[index].contains(": 1 x 1");
+    assert!(seen(0), "{results:?} {}", ran.stderr);
+    for (index, result) in results.iter().enumerate().take(8).skip(1) {
+        assert!(!seen(index), "{index}: {result}");
+    }
+    assert!(seen(8), "{results:?}");
+    assert!(
+        results[9].contains("not a picture"),
+        "it can be read: {results:?}"
     );
 }
 

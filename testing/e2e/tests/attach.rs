@@ -17,12 +17,12 @@ use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply, ToolCall};
 
-/// The smallest PNG there is: one transparent pixel.
+/// The smallest PNG there is: one black pixel.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
-    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x00, 0x00, 0x00, 0x00, 0x3a, 0x7e, 0x9b,
+    0x55, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x01, 0x48, 0xaf, 0xa4, 0x71, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
     0x42, 0x60, 0x82,
 ];
 
@@ -104,6 +104,15 @@ fn image_url(bytes: &[u8]) -> Value {
         "type": "image_url",
         "image_url": { "url": format!("data:image/png;base64,{}", BASE64.encode(bytes)) }
     })
+}
+
+/// The width and height of a PNG in a request.
+fn size_of_picture(part: &Value) -> (u32, u32) {
+    let url = part["image_url"]["url"].as_str().expect("a picture");
+    let data = url.strip_prefix("data:image/png;base64,").expect("a PNG");
+    let bytes = BASE64.decode(data).expect("base64");
+    let number = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
+    (number(16), number(20))
 }
 
 fn pdf_file(name: &str, bytes: &[u8]) -> Value {
@@ -270,10 +279,13 @@ fn a_commands_picture_reaches_the_model_and_survives_a_resume_an_inspect_and_a_f
     let sent = &mock.requests()[1]["messages"];
     let result = sent[3]["content"].as_str().expect("text");
     assert!(result.contains("here it is"), "{result}");
-    assert!(result.contains("spec.pdf"), "the PDF is refused: {result}");
+    assert!(
+        result.contains("it is not a PNG"),
+        "the PDF is refused: {result}"
+    );
     let picture = &sent[4]["content"];
     assert_eq!(sent[4]["role"], "user");
-    assert_eq!(picture[0], image_url(PNG), "{picture}");
+    assert_eq!(size_of_picture(&picture[0]), (1, 1), "{picture}");
     assert_eq!(picture.as_array().map(Vec::len), Some(2), "{picture}");
 
     let said = fixture(scratch.path(), &mock, &["run", "-r", "and now?"]);
@@ -309,6 +321,55 @@ fn a_commands_picture_reaches_the_model_and_survives_a_resume_an_inspect_and_a_f
         })
         .unwrap_or_else(|| panic!("the fork names how to resume it: {forked}"));
     replays(fork);
+    assert_eq!(mock.failures(), Vec::<String>::new());
+}
+
+/// The model opens a picture file by itself, and the next request has the picture.
+#[test]
+fn the_model_looks_at_a_picture_file() {
+    let scratch = scratch();
+    let mock = Mock::start(vec![
+        runs("view-image shot.png spec.pdf; echo exit=$?"),
+        runs("view-image --region 0,0,1,1 shot.png | cat; sh -c 'view-image shot.png'"),
+        runs("job start --name look -- view-image shot.png; sleep 1; job logs 1"),
+        reply("one pixel"),
+    ]);
+    let output = servo(scratch.path(), &mock, &["run", "look at it"]);
+    assert!(succeeded(&output).contains("one pixel"), "{output:?}");
+
+    let last = &mock.requests()[3]["messages"];
+    let of_role = |role: &str| -> Vec<&Value> {
+        let messages = last.as_array().expect("messages");
+        messages.iter().filter(|it| it["role"] == role).collect()
+    };
+    let results = of_role("tool");
+    let result = |index: usize| results[index]["content"].as_str().expect("text");
+    assert!(
+        result(0).contains(
+            "shot.png: 1 x 1\nspec.pdf: not shown: it is a PDF, so convert it to a PNG first\nexit=1"
+        ),
+        "{}",
+        result(0)
+    );
+    assert!(
+        result(1).contains("shot.png: 1 x 1, region 0,0,1,1\nshot.png: 1 x 1\n"),
+        "{}",
+        result(1)
+    );
+    assert!(result(2).contains("not in a job"), "{}", result(2));
+    // Beside the prompt there is a message with the pictures of each call that has some.
+    let shown: Vec<usize> = of_role("user")
+        .iter()
+        .filter_map(|message| message["content"].as_array())
+        .map(|parts| {
+            parts
+                .iter()
+                .filter(|part| part["type"] == "image_url")
+                .count()
+        })
+        .filter(|count| *count > 0)
+        .collect();
+    assert_eq!(shown, [1, 2], "{last}");
     assert_eq!(mock.failures(), Vec::<String>::new());
 }
 

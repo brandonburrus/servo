@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Pictures for the model
-description: "The planned view-image command and pictures from MCP servers: which files the model may look at, how a picture is made small enough, what the model reads beside it, and what happens where a picture can't go."
+description: "The view-image command and pictures from MCP servers: which files the model may look at, how a picture is made small enough, what the model reads beside it, and what happens where a picture can't go."
 tags: [spec, tech, attachments, mcp, permissions]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
@@ -9,14 +9,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-31T00:00:00Z" }
 
 # Pictures for the model
 
-**Status**: Planned · **Owner**: @brandonburrus
+**Status**: Built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F232`)
 
-The model makes a chart, takes a screenshot in a test, or gets a mock, and can't look at it. Only the owner can attach a picture, and only
-[`browser picture`](browser.md#pictures-for-the-model) can show the model one. With this the model opens a picture file by itself, and sees the pictures that MCP servers return.
-
-The way for a picture from a command to the model exists: `CommandIo::picture`, its record in `tool.finished`, and [every provider API](provider-apis.md#rules-for-every-encoder).
-This adds two uses of it.
+The model makes a chart, takes a screenshot in a test, or gets a mock, and looks at it with `view-image`. It also sees the pictures that MCP servers return, and those of
+[`browser picture`](browser.md#pictures-for-the-model). All of them go one way: `CommandIo::pictures`, their record in `tool.finished`, and [every provider API](provider-apis.md#rules-for-every-encoder).
 
 ## The `view-image` command
 
@@ -29,7 +26,11 @@ It prints one line for each file, and the pictures come with the result:
 
 ```text
 shot.png: 2880 x 1800, shown at 1568 x 980
+shot.png: 2880 x 1800, region 1200,40,600,300
+spec.pdf: not shown: it is a PDF, so convert it to a PNG first
 ```
+
+The size at which it is shown is left out when nothing was made smaller.
 
 - **`--region` is for detail.** A large screenshot loses small text when it is made smaller. The numbers count in the pixels of the file, which the first look printed. A region that
   reaches past the edge is cut there, and one that is wholly outside is refused.
@@ -51,9 +52,10 @@ shot.png: 2880 x 1800, shown at 1568 x 980
 ### Which files it may open
 
 **Those that `cat` could read in the same call, and no others.** Servo commands run in the session's process, outside the sandbox, so the command doesn't open the file there. It starts a small reader through the session's
-executor, as commands that a plugin brings as a program are started, and takes the bytes from its output.
+executor, `cat`, and takes the bytes from its output. `CommandIo::read_file` does that for any command, in a `bash` call of the model's own.
 
-- **The sandbox then holds as for any program**: protected paths, `sandbox.read_deny`, and `deny` and `ask` rules, also for a link, a path from a variable, and a file that is swapped meanwhile. A file whose `ask` rule the owner has settled for this call is let past, as it is for the rest of the call.
+- **The sandbox then holds as for any program**: protected paths, `sandbox.read_deny`, and `deny` and `ask` rules, also for a link, a path from a variable, and a file that is swapped meanwhile. A file whose `ask` rule the owner has settled for this call is let past, as it is for the rest of the call. One that
+  only the sandbox finds, because a variable or a script named it, is refused and not asked about.
 - **`$TMPDIR` and `/tmp` are the ones that the model's programs write to.** Screenshots often go there, and the check of `browser upload` would refuse them, because it closes the whole folder of sessions.
 - **The line is checked before it runs**, with the paths in it held against the file rules, as for every command.
 - **Without a sandbox** it is as open as `cat` is there, and no more.
@@ -66,36 +68,36 @@ executor, as commands that a plugin brings as a program are started, and takes t
 Core makes every picture fit, in place of each command doing it. `view-image`, `browser picture`, MCP servers, and plugins then follow one rule:
 
 - **A longer side over 1,568 pixels is scaled down to it.** A smaller picture keeps its size, and none is made larger. A region is cut out first, so that it is encoded only once.
-- **It is written anew**, turned as its Exif data says and without any of that data, such as where a photo was taken. A color profile stays. A JPEG stays one, at quality 85, and all others become a PNG.
+- **It is written anew**, turned as its Exif data says and without any of that data, such as where a photo was taken. A color profile stays when it is about the colors that are sent. A JPEG stays one, at quality 85, and all others become a PNG.
+- **A PNG over 3.75 MB becomes a JPEG**, on white where it was see-through. Some providers refuse a picture of more than 5 MB in base64, and the session would then send it again with each request.
 - **At most 4 for each `bash` call**, as today. A place is taken before the picture is decoded.
 - **A picture can't take the session down.** Bytes and pixels are limited before it is decoded, the decoder has a limit for memory, only one is decoded at a time in a process, and that happens off the session's own threads.
 
-`CommandIo::picture` returns nothing today and takes a picture that fits already. It becomes `CommandIo::pictures`: asynchronous, for one or more, with an optional region, and with an answer for each: its number in the call and both sizes, or why it is not shown.
-`browser picture` moves to it. Core gets the `image` package that the terminal has already.
+`CommandIo::pictures` takes one or more, each with an optional region, and has an answer for each: its number in the call and both sizes, or why it is not shown.
+`CommandIo::picture_refusal` says beforehand that none would be taken. Core uses the `image` package for it, as the terminal does.
 
-When a picture can't be stored after the command has ended, the result says so to the model. Today only the owner is told.
+When a picture can't be stored after the command has ended, a note ahead of the result says so to the model, and a warning to the owner.
 
 ## Pictures from MCP servers
 
-A tool of an MCP server can return pictures, such as a screenshot of a page or a design. [Today](mcp.md#the-mcp-server-command) each becomes a line with its size and is thrown away. That was right while no command
-could show a picture, and now keeps the model from the only thing such a tool returns.
+A tool of an MCP server can return pictures, such as a screenshot of a page or a design.
 
 **The model sees them** with the result of the call, in the order of the result. The text stays, and says what became of each:
 
 | Where the picture is | Shown | Not shown |
 |---|---|---|
 | An `image` block | `{"data":"<48213 bytes elided>","mimeType":"image/png","picture":1,"type":"image"}` | The same with `"not_shown":"<reason>"` in place of `picture` |
-| A resource in the result | Its line as today, with `picture` beside `type` | The same with `not_shown` |
+| A resource in the result whose kind is `image/…` | Its [line](mcp.md#the-mcp-server-command), with `picture` beside `type` | The same with `not_shown` |
 | `--read` | `[image/png, 48 KB, picture 1]` | `[image/png, 48 KB, not shown: <reason>]` |
 
 - **A picture that can't be shown never fails the call.** Reasons are a fifth picture, a model that takes none, a job, more than 32 MiB, and bytes that are no picture. The size is known from the length of the text, before it is decoded.
 - **The result of a tool that failed** shows its pictures too, since a screenshot often says why.
 - **It comes from outside**, like the rest of a server's result, and approves nothing.
-- **Audio stays a line.** `structuredContent` prints as it does now.
+- **Audio stays a line**, and so does any other data.
 
 ## What the owner sees
 
-Nothing new. `view-image shot.png` stands in the conversation as a command, and its pictures show where those of [`browser picture`](browser.md#what-the-owner-sees) do.
+`view-image shot.png` stands in the conversation as a command, and its pictures show where those of [`browser picture`](browser.md#what-the-owner-sees) do.
 
 ## Left out
 

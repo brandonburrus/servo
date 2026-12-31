@@ -77,7 +77,7 @@ pub(crate) use permission::JobPasses;
 use permission::Permitted;
 pub(crate) use permission::{Asked, Settled, Subject};
 pub(crate) use permission::{
-    Checkpoint, Desk, Refusal, checkout_of, not_run, settle_hosted, spelled,
+    Checkpoint, Desk, Refusal, checkout_of, file_access, not_run, settle_hosted, spelled,
 };
 use phase::SessionPhase;
 use reasoning::ReasoningMemory;
@@ -2754,6 +2754,14 @@ impl Session {
             around: self.surroundings(None, None),
             clocks: Arc::clone(&self.call_clocks),
             offline: Arc::clone(&self.place.offline),
+            confinement: {
+                let (executor, env) = self.shell.confinement();
+                crate::dispatch::Confinement {
+                    executor,
+                    env,
+                    guard_dir: self.shell.settings().guard_dir.clone(),
+                }
+            },
         };
         dispatcher.install_checkpoint(checkpoint);
         if let Some(background) = self.shell.background() {
@@ -4505,17 +4513,18 @@ impl Session {
 
     /// Store what a call's commands handed over, and say which parts its result holds. When
     /// one cannot be kept, all of them are left out, and the user is told: the command itself
-    /// is done.
-    async fn keep_pictures(&self, pictures: Vec<Attachment>) -> Vec<ContentPart> {
+    /// is done. The note tells the model, whose command said that the pictures are shown.
+    async fn keep_pictures(&self, pictures: Vec<Attachment>) -> (Vec<ContentPart>, Option<String>) {
         match self.prepare_attachments(pictures).await {
-            Ok(parts) => parts,
+            Ok(parts) => (parts, None),
             Err(error) => {
                 self.emitter.commit(CommittedPayload::Warning {
                     code: ATTACHMENTS_WARNING.to_owned(),
                     message: self.scrubbed(format!("a command's pictures were left out: {error}")),
                     hint: Some("fix what it names, then ask for the pictures again".to_owned()),
                 });
-                Vec::new()
+                let note = format!("[Servo: no picture of this call is shown: {error}]");
+                (Vec::new(), Some(note))
             }
         }
     }
@@ -5695,11 +5704,14 @@ impl Session {
             Ok(mut outcome) => {
                 let after = outcome.state.take();
                 let shell = self.leave_shell(args.shell.as_deref(), state, after);
+                let (kept, unkept) = self.keep_pictures(pictures).await;
+                let notes: Vec<_> = note.into_iter().chain(unkept).collect();
+                let note = (!notes.is_empty()).then(|| notes.join("\n"));
                 let mut payload = self
                     .ran((&call_id, &args), outcome, shell, note.as_deref(), cancel)
                     .await;
                 if let CommittedPayload::ToolFinished { parts, .. } = &mut payload {
-                    *parts = self.keep_pictures(pictures).await;
+                    *parts = kept;
                 }
                 payload
             }

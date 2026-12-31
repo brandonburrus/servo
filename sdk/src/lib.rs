@@ -259,6 +259,10 @@ mod permissions;
 #[cfg(feature = "plugin")]
 pub use permissions::*;
 #[cfg(feature = "plugin")]
+mod picture;
+#[cfg(feature = "plugin")]
+pub use picture::*;
+#[cfg(feature = "plugin")]
 mod plugin;
 #[cfg(feature = "plugin")]
 pub use plugin::*;

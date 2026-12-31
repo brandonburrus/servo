@@ -51,7 +51,7 @@ the topic that owns the contract you are changing.
 * [Claude Code and Codex as agents](program-agents.md) - @claude-code and @codex: how a session hands a task to the owner's own Claude Code or Codex, what Servo can and can't guard there, and how the answer comes back.
 * [Widgets](widgets.md) - Small programs that an owner asks Servo to make, which add an entry, a line, a page, or a command to the interface, and run in the sandbox without a say in permissions.
 * [Terminal attachments](terminal-attachments.md) - The ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.
-* [Pictures for the model](pictures.md) - The planned `view-image` command and pictures from MCP servers: which files the model may look at, how a picture is made to fit, and what happens where one can't go.
+* [Pictures for the model](pictures.md) - The `view-image` command and pictures from MCP servers: which files the model may look at, how a picture is made to fit, and what happens where one can't go.
 * [Vim-style editing](vim-editing.md) - The modal editing of the prompt field: the modes, the commands, what Esc does in each mode, and how the mode is shown.
 * [Title line and status line](title-and-status-rows.md) - The tui.components keys: the templates and owner programs of the terminal's first and last row, and who may configure them.
 * [servo rpc](rpc.md) - The servo rpc command: one process that an app in any language starts and talks to, for every session, the conversation as finished blocks, and what an app would otherwise read from Servo's files.

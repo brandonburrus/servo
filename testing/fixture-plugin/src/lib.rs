@@ -19,7 +19,7 @@ use servo_agent_sdk::{
     ChildSpec, Command, CommandActivity, CommandIo, CommandSpec, ContentPart, ContextPolicy, Error,
     Executor, ExecutorContext, ExecutorFactory, ExecutorInfo, FrontendServices, Invocation,
     Manifest, Message, ModelDelta, ModelRequest, ModelRequestAnswer, ModelRequestHook,
-    ModelRequestInput, Plugin, PluginConfig, PromptBlock, PromptContribution, Provider,
+    ModelRequestInput, Picture, Plugin, PluginConfig, PromptBlock, PromptContribution, Provider,
     ProviderEndpoint, ProviderFactory, Registry, Result, SessionCtx, SessionHandle,
     SessionSnapshot, SlashCommand, StopKind, WireRequest,
 };
@@ -311,8 +311,8 @@ impl Command for Hello {
             let bytes = tokio::fs::read(invocation.cwd.join(file))
                 .await
                 .map_err(|error| Error::Other(error.to_string()))?;
-            return match io.picture(file, bytes) {
-                Ok(()) => write(io.stdout(), b"here it is\n").await.map(|()| 0),
+            return match io.pictures(vec![Picture::new(file, bytes)]).await.remove(0) {
+                Ok(_) => write(io.stdout(), b"here it is\n").await.map(|()| 0),
                 Err(error) => {
                     let said = format!("{error}\n");
                     write(io.stderr(), said.as_bytes()).await.map(|()| 1)
