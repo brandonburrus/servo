@@ -140,6 +140,7 @@ impl Pages {
                 ViewChange::Block(Box::new(block))
             }
             Said::Text { id, part, add } => ViewChange::Text(ViewText::new(id, part, add)),
+            Said::Plan(plan) => ViewChange::Plan(plan),
             Said::Removed(id) => ViewChange::Removed(ViewRemoved::new(id)),
         })
     }

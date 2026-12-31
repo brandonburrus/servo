@@ -2006,6 +2006,7 @@ fn tell_change(link: &Link, change: ViewChange) {
         ViewChange::Text(text) => link.tell(&text),
         ViewChange::Removed(removed) => link.tell(&removed),
         ViewChange::Queue(queue) => link.tell(&queue),
+        ViewChange::Plan(plan) => link.tell(&*plan),
         // Whoever adds one says here how it is told.
         _ => {}
     }

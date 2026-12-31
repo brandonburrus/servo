@@ -204,6 +204,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         agents_asking: 0,
         agents_ask_more: false,
         agents_held: false,
+        waiting: None,
         cwd: "~/src/servo",
         max_width: None,
         thinking: ThinkingVerbosity::Block,

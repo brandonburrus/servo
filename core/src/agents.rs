@@ -36,7 +36,7 @@ use tokio_util::sync::CancellationToken;
 
 use hosted::Hosted;
 pub(crate) use hosted::host;
-pub(crate) use mail::{Directed, Doorbell, Mail, Report, directions};
+pub(crate) use mail::{Directed, Doorbell, Mail, Report, Said, directions};
 use program::{Known, Working};
 use record::{Owed, Recorded};
 

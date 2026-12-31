@@ -236,6 +236,7 @@ impl RunOutput {
             | EventPayload::OutsideMessage { .. }
             | EventPayload::DeveloperMessage { .. }
             | EventPayload::HookContext { .. }
+            | EventPayload::QuestionAnswered { .. }
             | EventPayload::Notice { .. }
             | EventPayload::ModelResponse { .. }
             | EventPayload::ModelRetry { .. }

@@ -126,6 +126,7 @@ returns a `QuestionReply`:
 
 - `QuestionReply::Answered(String)`
 - `QuestionReply::AnsweredChoices { choices, context }`
+- `QuestionReply::AnsweredSteps(Vec<Option<QuestionReply>>)`, for several questions
 - `QuestionReply::Declined`
 
 The request carries the question text, an optional one-line title, optional
@@ -140,6 +141,11 @@ These builders of `QuestionRequest` say more about the choices, each with one en
 | `with_details(Vec<String>)` | Shows a text while the person is on that choice. |
 | `with_groups(Vec<String>)` | Puts choices under headings. Neighbors with the same heading share it. |
 | `with_picked(Vec<usize>)` | Selects the choices at these places, counted from 0, before the person changes anything. It needs a multi-select question. |
+| `with_recommended(usize)` | Marks the choice at this place as recommended and starts the selection there. Not with a multi-select question. |
+| `with_previews(Vec<String>)` | Shows what each choice looks like, up to 100 lines and 8 KiB each. |
+
+`QuestionRequest::of_steps(steps)` asks two to four questions in one box, each a `QuestionStep` with
+a title of its own.
 
 | Question | Accepts |
 |---|---|

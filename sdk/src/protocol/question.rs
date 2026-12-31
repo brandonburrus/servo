@@ -33,6 +33,8 @@ pub enum QuestionOutcome {
     Declined,
     /// The turn, call, or surface ended before an answer was resolved.
     Cancelled,
+    /// The model took back a question that waited.
+    Withdrawn,
 }
 
 impl QuestionOutcome {
@@ -66,6 +68,11 @@ pub enum QuestionReply {
     /// other question takes it, and that one takes one of its choices too, from a surface that
     /// shows no review.
     Reviewed(ReviewReply),
+    /// What the owner says to each of the [`steps`](QuestionRequest::steps) of a question, in
+    /// their order. Each is an [`Answered`](Self::Answered), an
+    /// [`AnsweredChoices`](Self::AnsweredChoices), or nothing for one that was left out. At
+    /// least one has an answer.
+    AnsweredSteps(Vec<Option<QuestionReply>>),
     /// The owner declined to answer.
     Declined,
     /// This surface has no way to put the question to a person. It is not a no: the model is
@@ -117,6 +124,9 @@ pub enum Asked {
     Cancelled,
     /// Nobody answers here, for the reason given.
     Nobody(String),
+    /// It waits, as [`later`](QuestionRequest::later) says. The answer comes to the model as
+    /// a message.
+    Waits(QuestionId),
 }
 
 impl Asked {
@@ -132,8 +142,87 @@ impl Asked {
             Self::Declined => "the user declined to answer".to_owned(),
             Self::Cancelled => "the question was cancelled".to_owned(),
             Self::Nobody(why) => why,
+            Self::Waits(id) => format!("question {id} waits for the user"),
         }))
     }
+}
+
+/// What the owner said to a question that [waited](QuestionRequest::later), as the model
+/// reads it and as a person is shown it. It has no secret that Servo knows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct LateAnswer {
+    /// What the model reads, which names the question.
+    pub content: String,
+    /// The words of the question, which are the model's.
+    pub asked: String,
+    /// What the question is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The answer. `None` when there is none, as when the owner declined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// Whether nobody was there to answer, so that the owner said nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
+}
+
+impl LateAnswer {
+    #[must_use]
+    pub fn new(
+        content: String,
+        asked: String,
+        title: Option<String>,
+        answer: Option<String>,
+    ) -> Self {
+        Self {
+            content,
+            asked,
+            title,
+            answer,
+            unattended: false,
+        }
+    }
+
+    /// Nobody was there to answer.
+    #[must_use]
+    pub fn unattended(mut self) -> Self {
+        self.unattended = true;
+        self
+    }
+
+    /// What the question is called on one line.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        let first = || self.asked.lines().next().unwrap_or_default();
+        self.title.as_deref().unwrap_or_else(first)
+    }
+
+    /// The line that tells a person about a question that has no answer. `None` for one
+    /// that has.
+    #[must_use]
+    pub fn refusal(&self) -> Option<String> {
+        let name = self.name();
+        let end = "The model hears it with its next step.";
+        match (self.answer.is_some(), self.unattended) {
+            (true, _) => None,
+            (false, true) => Some(format!("Nobody was there to answer {name}. {end}")),
+            (false, false) => Some(format!("You declined {name}. {end}")),
+        }
+    }
+}
+
+/// Whether a message in the role that reports have is a [`LateAnswer`], and not what agents
+/// answered or a hook said.
+#[must_use]
+pub fn is_late_answer(content: &str) -> bool {
+    const STARTS: [&str; 3] = [
+        "The user answered your question q_",
+        "The user declined to answer your question q_",
+        "Your question q_",
+    ];
+    STARTS.iter().any(|start| content.starts_with(start))
 }
 
 /// What the model asked: its question, an optional title, and optional
@@ -162,7 +251,91 @@ pub struct QuestionRequest {
     /// What the owner has to read before they can choose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<Box<QuestionPage>>,
+    /// The questions that are asked together, when it is several. The request then has their
+    /// titles as its own words, and nothing else to answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<QuestionStep>,
+    /// Whether the call that asks does not wait for the answer, which then comes to the
+    /// model as a message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub later: bool,
 }
+
+/// One of the questions that a [`QuestionRequest`] asks together.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct QuestionStep {
+    /// What it is called among the others, on one line.
+    pub title: String,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
+    /// Whether the owner may answer in their own words instead of with a choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_words: bool,
+    #[serde(flatten)]
+    pub look: QuestionLook,
+}
+
+impl QuestionStep {
+    /// The step that asks what `request` does. `None` without a title, or for what cannot be
+    /// asked together with others.
+    #[must_use]
+    pub fn of(request: QuestionRequest) -> Option<Self> {
+        let is_plain = request.steps.is_empty()
+            && request.page.is_none()
+            && !request.allow_blank
+            && !request.look.secret;
+        Some(Self {
+            title: request.title.filter(|_| is_plain)?,
+            question: request.question,
+            choices: request.choices,
+            multiple: request.multiple,
+            own_words: request.own_words,
+            look: request.look,
+        })
+    }
+
+    /// The question by itself.
+    #[must_use]
+    pub fn alone(self) -> QuestionRequest {
+        QuestionRequest {
+            question: self.question,
+            title: Some(self.title),
+            choices: self.choices,
+            multiple: self.multiple,
+            own_words: self.own_words,
+            look: self.look,
+            ..QuestionRequest::default()
+        }
+    }
+
+    /// Every text of it, for what has to change each of them.
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let Self {
+            title,
+            question,
+            choices,
+            multiple: _,
+            own_words: _,
+            look,
+        } = self;
+        [title, question]
+            .into_iter()
+            .chain(choices)
+            .chain(look.all_texts_mut())
+    }
+}
+
+/// The most questions that are asked together.
+pub const MOST_STEPS: usize = 4;
+
+/// The most lines and bytes that the preview of a choice has.
+pub const PREVIEW_LINES: usize = 100;
+pub const PREVIEW_BYTES: usize = 8 * 1024;
 
 /// What a surface shows of a question beside its words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +381,15 @@ pub struct QuestionLook {
     /// The choice that is selected first, counted from 0.
     #[serde(default, skip_serializing_if = "is_first")]
     pub first: usize,
+    /// The choice that the asker would take, counted from 0. It only sets a label: where the
+    /// selection starts is [`first`](Self::first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended: Option<usize>,
+    /// What each choice looks like, such as code or a layout, in the order of the choices.
+    /// An empty one is none. It is shown exactly as it is, but for a
+    /// [fence](preview_of) around all of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previews: Vec<String>,
     /// What there is to know before answering, under the question's words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<QuestionLine>,
@@ -225,9 +407,73 @@ impl QuestionLook {
     /// them.
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
         let texts = self.about.iter_mut().chain(&mut self.details);
+        let texts = texts.chain(&mut self.previews);
         let lines = self.lines.iter_mut().flat_map(QuestionLine::texts_mut);
         texts.chain(&mut self.groups).chain(lines)
     }
+
+    /// Every text it has.
+    ///
+    /// The destructuring names every field, so a new one does not compile until it is
+    /// yielded here or named as having no text.
+    fn all_texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let Self {
+            warning,
+            refused: _,
+            only_choices: _,
+            secret: _,
+            one_line: _,
+            submit,
+            decline,
+            about,
+            details,
+            groups,
+            picked: _,
+            first: _,
+            recommended: _,
+            previews,
+            lines,
+            workflow,
+            is_beside: _,
+        } = self;
+        warning
+            .iter_mut()
+            .chain(submit)
+            .chain(decline)
+            .chain(about)
+            .chain(details)
+            .chain(groups)
+            .chain(previews)
+            .chain(lines.iter_mut().flat_map(QuestionLine::texts_mut))
+            .chain(workflow)
+    }
+}
+
+/// The text of a preview, and the language to color it in, when all of it is one fenced block
+/// of Markdown. Any other is returned as it is.
+#[must_use]
+pub fn preview_of(preview: &str) -> (&str, Option<&str>) {
+    let fenced = || {
+        let trimmed = preview.trim();
+        let ticks = trimmed.len() - trimmed.trim_start_matches('`').len();
+        if ticks < 3 {
+            return None;
+        }
+        let (first, rest) = trimmed[ticks..].split_once('\n')?;
+        let (body, last) = match rest.rsplit_once('\n') {
+            Some((body, last)) => (body, last),
+            None => ("", rest),
+        };
+        let fence = &trimmed[..ticks];
+        let is_one = last.trim_end() == fence
+            && !first.contains('`')
+            && !body
+                .lines()
+                .any(|line| line.trim_start().starts_with(fence));
+        let language = first.split_whitespace().next();
+        is_one.then_some((body, language))
+    };
+    fenced().unwrap_or((preview, None))
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -395,7 +641,25 @@ impl QuestionRequest {
             own_words: false,
             look: QuestionLook::default(),
             page: None,
+            steps: Vec::new(),
+            later: false,
         }
+    }
+
+    /// Several questions that are answered together.
+    #[must_use]
+    pub fn of_steps(steps: Vec<QuestionStep>) -> Self {
+        let titles: Vec<_> = steps.iter().map(|step| step.title.trim()).collect();
+        let mut request = Self::new(titles.join(", "));
+        request.steps = steps;
+        request
+    }
+
+    /// Do not wait for the answer.
+    #[must_use]
+    pub fn for_later(mut self) -> Self {
+        self.later = true;
+        self
     }
 
     /// Every text of it that the owner sees and the log keeps, for what has to change each
@@ -413,35 +677,14 @@ impl QuestionRequest {
             own_words: _,
             look,
             page,
+            steps,
+            later: _,
         } = self;
-        let QuestionLook {
-            warning,
-            refused: _,
-            only_choices: _,
-            secret: _,
-            one_line: _,
-            submit,
-            decline,
-            about,
-            details,
-            groups,
-            picked: _,
-            first: _,
-            lines,
-            workflow,
-            is_beside: _,
-        } = look;
         std::iter::once(question)
             .chain(title)
             .chain(choices)
-            .chain(warning)
-            .chain(submit)
-            .chain(decline)
-            .chain(about)
-            .chain(details)
-            .chain(groups)
-            .chain(lines.iter_mut().flat_map(QuestionLine::texts_mut))
-            .chain(workflow)
+            .chain(look.all_texts_mut())
+            .chain(steps.iter_mut().flat_map(QuestionStep::texts_mut))
             .chain(page.iter_mut().flat_map(|page| page.texts_mut()))
     }
 
@@ -463,6 +706,8 @@ impl QuestionRequest {
             own_words,
             look,
             page,
+            steps,
+            later,
         } = self;
         CommittedPayload::QuestionRequested {
             question_id,
@@ -475,8 +720,46 @@ impl QuestionRequest {
             own_words,
             look,
             page,
+            steps,
+            later,
             agent,
         }
+    }
+
+    /// The question that `payload` is the [record](Self::requested) of.
+    #[must_use]
+    pub fn recorded(payload: &crate::EventPayload) -> Option<(QuestionId, Self)> {
+        let crate::EventPayload::QuestionRequested {
+            question_id,
+            call_id: _,
+            question,
+            title,
+            choices,
+            multiple,
+            allow_blank,
+            own_words,
+            look,
+            page,
+            steps,
+            later,
+            agent: _,
+        } = payload
+        else {
+            return None;
+        };
+        let request = Self {
+            question: question.clone(),
+            title: title.clone(),
+            choices: choices.clone(),
+            multiple: *multiple,
+            allow_blank: *allow_blank,
+            own_words: *own_words,
+            look: look.clone(),
+            page: page.clone(),
+            steps: steps.clone(),
+            later: *later,
+        };
+        Some((question_id.clone(), request))
     }
 
     /// Say on a line of its own what is not as usual.
@@ -599,6 +882,46 @@ impl QuestionRequest {
         self
     }
 
+    /// Name the choice at `at` as the one that the asker would take, and select it first.
+    #[must_use]
+    pub fn with_recommended(mut self, at: usize) -> Self {
+        self.look.recommended = Some(at);
+        self.look.first = at;
+        self
+    }
+
+    /// Show what each choice looks like while the owner is on it.
+    #[must_use]
+    pub fn with_previews(mut self, previews: Vec<String>) -> Self {
+        self.look.previews = previews;
+        self
+    }
+
+    /// Check the questions that are asked together, and that nothing else is.
+    fn validate_steps(&mut self) -> Result<()> {
+        let refused = |why: &str| Err(Error::Invalid(why.to_owned()));
+        if self.steps.is_empty() {
+            return Ok(());
+        }
+        if self.steps.len() > MOST_STEPS {
+            return Err(Error::Invalid(format!(
+                "at most {MOST_STEPS} questions can be asked together"
+            )));
+        }
+        if !self.choices.is_empty() || self.page.is_some() || self.look.secret {
+            return refused("several questions have their choices each");
+        }
+        for step in std::mem::take(&mut self.steps) {
+            let step = QuestionStep::of(step.alone().validate()?)
+                .ok_or_else(|| Error::Invalid("a question for a secret stands alone".to_owned()))?;
+            if self.steps.iter().any(|other| other.title == step.title) {
+                return refused("the titles of several questions must be distinct");
+            }
+            self.steps.push(step);
+        }
+        Ok(())
+    }
+
     /// Trim the title and choices and refuse blank or multiline metadata. The
     /// question keeps its exact whitespace for display.
     pub fn validate(mut self) -> Result<Self> {
@@ -664,6 +987,23 @@ impl QuestionRequest {
                 "a choice that starts selected must be one of the choices".to_owned(),
             ));
         }
+        if let Some(at) = look.recommended
+            && (self.multiple || at >= self.choices.len())
+        {
+            return Err(Error::Invalid(
+                "a recommended choice must be one of the choices, of which one is taken".to_owned(),
+            ));
+        }
+        if look
+            .previews
+            .iter()
+            .any(|preview| preview.len() > PREVIEW_BYTES || preview.lines().count() > PREVIEW_LINES)
+        {
+            return Err(Error::Invalid(format!(
+                "a preview has at most {PREVIEW_LINES} lines and {} KiB",
+                PREVIEW_BYTES / 1024
+            )));
+        }
         let lines = [&look.warning, &look.submit, &look.decline];
         if lines
             .into_iter()
@@ -674,6 +1014,7 @@ impl QuestionRequest {
                 "a question's warning and the words of its keys must be one line each".to_owned(),
             ));
         }
+        self.validate_steps()?;
         Ok(self)
     }
 }

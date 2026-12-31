@@ -149,11 +149,19 @@ impl App {
         match press {
             Press::Key(key) => Clicked::Key(key),
             // The question waits while the conversation is read, and a click goes back to it.
-            Press::Choice(_) | Press::Beside if self.browses() => {
+            Press::Choice(_) | Press::Step(_) | Press::Beside if self.browses() => {
                 self.ends_browsing();
                 Clicked::Moved
             }
             Press::Choice(choice) => self.click_choice(front, choice),
+            Press::Step(step) => {
+                let is_read = self.question.as_ref().is_some_and(|it| it.standing.seen());
+                if front != Front::Question || !is_read {
+                    return Clicked::Missed;
+                }
+                self.go_to_step(step);
+                Clicked::Moved
+            }
             Press::Beside => {
                 if let Some(question) = &mut self.question {
                     question.context_focused = true;

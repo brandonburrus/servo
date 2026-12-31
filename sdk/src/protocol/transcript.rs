@@ -429,6 +429,17 @@ impl Transcript {
                 );
                 change.appended += 1;
             }
+            EventPayload::QuestionAnswered { msg_id, said, .. } => {
+                change.first_changed = Some(self.entries.len());
+                self.tell_of_move(&mut change);
+                self.push_entry(
+                    Some(msg_id.clone()),
+                    Message::Report {
+                        content: said.content.clone(),
+                    },
+                );
+                change.appended += 1;
+            }
             EventPayload::AgentReport {
                 msg_id, content, ..
             }

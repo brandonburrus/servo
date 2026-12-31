@@ -43,9 +43,9 @@ use crate::protocol::Excerpt;
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
     ForkTake, NoticeKind, OutsideText, PermissionId, PermissionMode, PickParams, PickResult,
-    QuestionId, QuestionReply, QuestionReview, QueueId, RunTerms, RunningWorkflow, SessionId,
-    ShownWidget, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, WidgetAnswer, WidgetPage,
-    id_type,
+    PlanFacts, QuestionId, QuestionReply, QuestionReview, QueueId, RunTerms, RunningWorkflow,
+    SessionId, ShownWidget, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, WidgetAnswer,
+    WidgetPage, id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -74,7 +74,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;
@@ -340,6 +340,7 @@ methods! {
         ViewText => "view.text",
         ViewRemoved => "view.removed",
         ViewQueue => "view.queue",
+        PlanFacts => "view.plan",
         AgentViewed => "view.agent",
         Print => "ui.print",
         Progress => "ui.progress",

@@ -273,6 +273,13 @@ impl History {
                     push(&mut self.said, Said::new(Speaker::Owner, answered.notes));
                 }
             }
+            // One that waited is not in the log as the output of a command, so a resume has
+            // it from here. It takes back no refusal and no flag.
+            EventPayload::QuestionAnswered { said, .. } if self.top.as_ref() == Some(session) => {
+                if let Some(answer) = &said.answer {
+                    self.answered(said.asked.clone(), answer.clone());
+                }
+            }
             EventPayload::RunStarted { terms } if self.top.as_ref() == Some(session) => {
                 self.run_ends();
                 if terms.permissions.is_some() {

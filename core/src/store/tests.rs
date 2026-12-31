@@ -1462,7 +1462,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 16"), "{text}");
+        assert!(text.contains("version 17"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -4324,10 +4324,13 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     };
     let settled = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_2"),
         outcome: servo_agent_sdk::QuestionOutcome::Declined,
+        said: None,
     };
     let asked = CommittedPayload::QuestionRequested {
         question_id: servo_agent_sdk::QuestionId::from("q_2"),
@@ -4341,6 +4344,8 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     };
     let extra = [
         Event::committed(11, "2026-12-18T10:00:11.000Z", open),
@@ -4356,15 +4361,13 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         &earlier.last().expect("a copied record").payload,
         EventPayload::QuestionResolved {
             question_id,
-            outcome: servo_agent_sdk::QuestionOutcome::Declined,
-        } if question_id.as_str() == "q_2"
+            outcome: servo_agent_sdk::QuestionOutcome::Declined,said: None, } if question_id.as_str() == "q_2"
     ));
     assert!(matches!(
         &last.payload,
         EventPayload::QuestionResolved {
             question_id,
-            outcome: servo_agent_sdk::QuestionOutcome::Cancelled,
-        } if question_id.as_str() == "q_1"
+            outcome: servo_agent_sdk::QuestionOutcome::Cancelled,said: None, } if question_id.as_str() == "q_1"
     ));
     assert_eq!(last.seq(), Some(14), "the fork numbers its own repair next");
     let source_events = store.committed(&source).expect("the source's log");

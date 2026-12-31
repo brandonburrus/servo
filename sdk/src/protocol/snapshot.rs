@@ -300,6 +300,7 @@ impl SessionSnapshot {
             EventPayload::QuestionResolved {
                 question_id,
                 outcome,
+                ..
             } => {
                 if let Some(record) = self
                     .questions

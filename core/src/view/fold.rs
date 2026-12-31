@@ -3,20 +3,23 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::{CommandFacts, CommandNews, WorkflowFacts, WorkflowNews};
+use servo_agent_sdk::protocol::{
+    CommandFacts, CommandNews, PlanFacts, WorkflowFacts, WorkflowNews,
+};
 use servo_agent_sdk::view::{
-    AgentBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState, CommandBlock,
-    CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock, NamedFile, NoteAbout,
-    NoteBlock, OutsideBlock, PermissionBlock, Problem, QuestionBlock, ReplyBlock, SandboxBlock,
-    ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
+    AgentBlock, AnswerBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState,
+    CommandBlock, CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock,
+    NamedFile, NoteAbout, NoteBlock, OutsideBlock, PermissionBlock, Problem, QuestionBlock,
+    ReplyBlock, SandboxBlock, ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock,
+    WarningBlock,
 };
 use servo_agent_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
     EventPayload, ExecOutcome, FinishReason, GrantDecision, GrantId, GrantRequest, InvocationId,
     MemoryCounts, ModelNames, MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId,
-    PermissionMode, QuestionId, QuestionOutcome, ReapOutcome, ReportedAgent, ReqId, ReviewResult,
-    StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
-    agent_answers, display_safe, ended_caption, format_usd, hook_caption, hook_words,
+    PermissionMode, QuestionId, QuestionOutcome, QuestionStep, ReapOutcome, ReportedAgent, ReqId,
+    ReviewResult, StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage,
+    WakeTrigger, agent_answers, display_safe, ended_caption, format_usd, hook_caption, hook_words,
     is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
     model_error_hint, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
 };
@@ -43,6 +46,7 @@ pub(crate) enum Said {
         add: String,
     },
     Removed(BlockId),
+    Plan(Box<PlanFacts>),
 }
 
 /// What is kept of a block beside its events, because they are too many to go through again.
@@ -107,6 +111,8 @@ pub(crate) struct Fold {
     /// The owner's message that set the newest goal, and the line that started the newest workflow.
     goal: Option<u64>,
     workflow: Option<u64>,
+    /// The newest plan of the session, as it stands.
+    plan: Option<PlanFacts>,
     /// The newest question of a workflow, until it has an answer.
     workflow_asks: Option<WorkflowAsks>,
     /// The answers gone through, by `seq`. Only to make blocks again.
@@ -132,6 +138,7 @@ enum Change {
     Block(u64),
     Text(u64, BlockPart, String),
     Removed(u64),
+    Plan,
 }
 
 #[derive(Debug)]
@@ -221,6 +228,12 @@ impl Fold {
             .ok()
     }
 
+    /// The plan that is written, waits, or is worked on.
+    pub(super) fn plan(&self) -> Option<Box<PlanFacts>> {
+        let open = self.plan.as_ref().filter(|plan| plan.is_open());
+        open.cloned().map(Box::new)
+    }
+
     /// The `seq` of the last event of the log.
     pub(crate) fn position(&self) -> u64 {
         self.last
@@ -277,6 +290,10 @@ impl Fold {
                     add: add.clone(),
                 },
                 Change::Removed(order) => Said::Removed(BlockId::at(*order)),
+                Change::Plan => match &self.plan {
+                    Some(plan) => Said::Plan(Box::new(plan.clone())),
+                    None => continue,
+                },
             });
         }
         self.let_go();
@@ -293,11 +310,21 @@ impl Fold {
         under_way.iter().for_each(|event| self.go_through(event));
         let mut told = Vec::new();
         let mut seen = HashSet::new();
+        let mut is_planned = false;
         for change in std::mem::take(&mut self.said) {
-            let (Change::Block(order) | Change::Text(order, ..) | Change::Removed(order)) = change;
+            let order = match change {
+                Change::Block(order) | Change::Text(order, ..) | Change::Removed(order) => order,
+                Change::Plan => {
+                    is_planned = true;
+                    continue;
+                }
+            };
             if seen.insert(order) {
                 told.push(self.said_now(order));
             }
+        }
+        if is_planned && let Some(plan) = &self.plan {
+            told.push(Said::Plan(Box::new(plan.clone())));
         }
         self.let_go();
         told
@@ -333,6 +360,11 @@ impl Fold {
     #[cfg(test)]
     pub(super) fn held_none(&self) -> bool {
         self.held.is_empty()
+    }
+
+    /// Whether the block at `order` is a question that has no answer yet.
+    pub(super) fn is_asked(&self, order: u64) -> bool {
+        self.questions.values().any(|(at, _)| *at == order)
     }
 
     fn live(&self) -> impl Iterator<Item = u64> {
@@ -806,6 +838,8 @@ impl Fold {
                 own_words,
                 look,
                 page,
+                steps,
+                later,
                 agent,
             } => {
                 if let Some(order) = self.calls.get(call_id).copied() {
@@ -820,10 +854,12 @@ impl Fold {
                 asked.allow_blank = *allow_blank;
                 asked.own_words = *own_words;
                 asked.look = look.clone();
-                asked.look.warning = look.warning.as_deref().map(safe);
-                for text in asked.look.texts_mut() {
+                asked.steps.clone_from(steps);
+                let steps = asked.steps.iter_mut().flat_map(QuestionStep::texts_mut);
+                for text in asked.look.texts_mut().chain(steps) {
                     *text = safe(text);
                 }
+                asked.later = *later;
                 // As it is written: a surface has to show what would mislead the owner.
                 asked.page = page.as_deref().cloned();
                 asked.agent.clone_from(agent);
@@ -837,12 +873,13 @@ impl Fold {
                 }
                 self.questions.insert(
                     question_id.clone(),
-                    (order, !look.is_beside && agent.is_none()),
+                    (order, !look.is_beside && !later && agent.is_none()),
                 );
             }
             EventPayload::QuestionResolved {
                 question_id,
                 outcome,
+                said,
             } => {
                 if let Some((order, _)) = self.questions.remove(question_id) {
                     self.change(order, |block| {
@@ -851,6 +888,23 @@ impl Fold {
                             asked.outcome = Some(*outcome);
                         }
                     });
+                }
+                if let Some(refusal) = said.as_ref().and_then(|said| said.refusal()) {
+                    let note = NoteBlock::new(NoteAbout::Other);
+                    self.add(BlockKind::Note(note), safe(&refusal));
+                }
+            }
+            EventPayload::QuestionAnswered {
+                msg_id,
+                question_id,
+                said,
+            } => {
+                if let Some(answer) = &said.answer {
+                    let name = safe(said.name());
+                    let text = format!("Your answer to {name}");
+                    let answer =
+                        AnswerBlock::new(msg_id.clone(), question_id.clone(), name, safe(answer));
+                    self.message(msg_id, BlockKind::Answer(answer), text);
                 }
             }
             // The line and what it is made of stay as they are written: a surface has to show
@@ -1080,6 +1134,14 @@ impl Fold {
                 message,
                 ..
             } => self.note(NoteAbout::Other, safe(message)),
+            EventPayload::Notice {
+                kind: NoticeKind::Plan(plan),
+                message,
+                ..
+            } => {
+                let note = NoteBlock::new(NoteAbout::Plan).with_plan(Some(*plan));
+                self.add(BlockKind::Note(note), safe(message));
+            }
             _ => {}
         }
     }
@@ -1782,9 +1844,12 @@ impl Fold {
             }
             // No message of the owner shows how a plan stands.
             Some(CommandNews::Stands {
-                facts: CommandFacts::Plan(_),
+                facts: CommandFacts::Plan(plan),
                 ..
-            }) => {}
+            }) => {
+                self.plan = Some(plan);
+                self.said.push(Change::Plan);
+            }
             Some(CommandNews::Stands { begins, facts, .. }) => {
                 if begins {
                     self.goal = self.user;

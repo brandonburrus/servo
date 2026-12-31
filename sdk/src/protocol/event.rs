@@ -13,12 +13,12 @@ use crate::attention::AttentionKind;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
-    ForkWorkspace, ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, ModelRef,
-    OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
+    ForkWorkspace, ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, LateAnswer,
+    ModelRef, OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
     PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
-    QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext,
-    ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage, Withdrawal,
-    display_safe, id_type,
+    QuestionStep, QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer,
+    ReviewContext, ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage,
+    Withdrawal, display_safe, id_type,
 };
 use crate::protocol::{Excerpt, OutsideText};
 
@@ -410,7 +410,9 @@ impl GoalNote {
 ///
 /// The message is the whole of it. Its first line can end in two spaces and words that matter
 /// less, and the lines after it are the owner's notes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PlanNote {
     /// Plan mode is on.
@@ -432,6 +434,9 @@ pub enum PlanNote {
     /// It is to be done again.
     TaskOpen,
     Completed,
+    /// One that this build does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl PlanNote {
@@ -467,6 +472,7 @@ impl PlanNote {
             Self::TaskAdded => "plan_task_added",
             Self::TaskOpen => "plan_task_open",
             Self::Completed => "plan_completed",
+            Self::Unknown => "plan_unknown",
         }
     }
 
@@ -1512,6 +1518,7 @@ macro_rules! event_payload {
                     })
                     .collect(),
                 Self::DeveloperMessage { .. }
+                | Self::QuestionAnswered { .. }
                 | Self::AgentReport { .. }
                 | Self::HookContext { .. }
                 | Self::AgentDirected { .. }
@@ -2719,15 +2726,34 @@ event_payload! {
         look: crate::protocol::QuestionLook,
         @serde(default, skip_serializing_if = "Option::is_none")
         page: Option<Box<QuestionPage>>,
+        /// The questions that are asked together, when it is several.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        steps: Vec<QuestionStep>,
+        /// Whether the model works on while it waits. It then outlives its call, its turn,
+        /// and the process.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        later: bool,
         /// The agent that asks, when it comes from one below the session that
         /// records it.
         @serde(default, skip_serializing_if = "Option::is_none")
         agent: Option<AskingAgent>,
     },
-    /// The pending question was answered, declined, or cancelled.
+    /// The model is told what the owner said to a question that waited while it worked. It
+    /// is a message for the model, and never one that the owner typed.
+    QuestionAnswered("question.answered") {
+        msg_id: MsgId,
+        question_id: QuestionId,
+        @serde(flatten)
+        said: LateAnswer,
+    },
+    /// The pending question was answered, declined, cancelled, or withdrawn.
     QuestionResolved("question.resolved") {
         question_id: QuestionId,
         outcome: QuestionOutcome,
+        /// For one that waited while the model worked: what the model is told with its next
+        /// request, in a `question.answered`. A log without that still owes it to the model.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        said: Option<Box<LateAnswer>>,
     },
     Warning("session.warning") {
         code: String,

@@ -31,6 +31,17 @@ export interface Question {
   /** Whether what the owner writes in the field is an answer. */
   takesWords: boolean;
   allowsBlank: boolean;
+  /** The choice that the model recommends, counted from 0. */
+  recommended: number | null;
+  /** The choice that is in view first, counted from 0. */
+  first: number;
+  /** What each choice would look like, in their order, and empty where nothing is. Empty when none has any. */
+  previews: string[];
+}
+/** One of several questions that are asked together. */
+export interface Step extends Question {
+  title: string;
+  text: string;
 }
 
 /** Something that waits for the owner, as its card shows it. */
@@ -57,6 +68,10 @@ export interface Ask {
   /** From left to right. `No` is first. */
   choices: Choice[];
   question?: Question;
+  /** The questions, when it is several. `question` then only names all of them. */
+  steps?: Step[];
+  /** The model goes on without the answer, so it stays closed until the owner opens it. */
+  isLater?: boolean;
   rules: Rule[];
   ports?: number[];
   /** The folder that it runs in. */
@@ -119,20 +134,17 @@ const oneLine = (text: string) => spelled(text).replaceAll("\n", " ");
 function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   const ask = empty(it.order, spelled(it.question));
   if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
-  if (it.title && it.title !== it.question) ask.reasons.push(spelled(it.title));
+  if (it.title && it.title !== it.question && !it.steps?.length) ask.reasons.push(spelled(it.title));
   if (it.workflow) ask.reasons.push(`The workflow ${flowTitle(it.workflow)} asks`);
   if (it.warning) ask.warning = spelled(it.warning);
   const choices = it.choices ?? [];
-  ask.question = {
-    id: it.question_id, choices, takesSeveral: !!it.multiple && !it.page,
-    notes: choices.map((_, n) => {
-      const said = [it.groups?.[n], it.about?.[n], it.details?.[n]];
-      return said.filter((one) => !!one).map((one) => spelled(one!)).join(" · ");
-    }),
-    picked: it.multiple && !it.page ? choices.filter((_, n) => it.picked?.includes(n)) : [],
-    takesWords: !it.page && !it.only_choices && !it.secret && (!choices.length || !!it.own_words),
-    allowsBlank: !!it.allow_blank,
-  };
+  ask.question = { ...questionOf(it.question_id, it), allowsBlank: !!it.allow_blank };
+  if (it.later) ask.isLater = true;
+  if (it.steps?.length) {
+    ask.steps = it.steps.map((one) => ({ ...questionOf(it.question_id, one), title: spelled(one.title), text: spelled(one.question) }));
+    ask.question.takesWords = false;
+  }
+  if (it.page) Object.assign(ask.question, { takesSeveral: false, picked: [], takesWords: false });
   // The field shows what is typed in it, and a secret is not to be shown.
   if (it.secret) ask.reasons.push("This app cannot hide what you type. Answer it in a terminal");
   if (it.lines?.length) ask.lines = it.lines;
@@ -154,6 +166,22 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
     ask.reasons.push("This app is too old to show all of it. Answer it in a terminal");
   }
   return ask;
+}
+
+function questionOf(id: Servo.QuestionId, it: Servo.QuestionStep | Servo.QuestionBlock): Question {
+  const choices = it.choices ?? [];
+  const recommended = it.recommended ?? null;
+  return {
+    id, choices, recommended, first: it.first || recommended || 0, takesSeveral: !!it.multiple,
+    notes: choices.map((_, n) => {
+      const said = [it.groups?.[n], it.about?.[n], it.details?.[n]];
+      return said.filter((one) => !!one).map((one) => spelled(one!)).join(" · ");
+    }),
+    picked: it.multiple ? choices.filter((_, n) => it.picked?.includes(n)) : [],
+    takesWords: !it.only_choices && !it.secret && (!choices.length || !!it.own_words),
+    allowsBlank: false,
+    previews: it.previews?.some(Boolean) ? choices.map((_, n) => it.previews![n] ?? "") : [],
+  };
 }
 
 /** Whether this version draws all that is in `sections`. A yes to what it leaves out would be a yes to something unseen. */

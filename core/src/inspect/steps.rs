@@ -337,6 +337,9 @@ impl Reader<'_> {
                     }
                 }
             }
+            EventPayload::QuestionAnswered { said, .. } => {
+                self.head(&said.content, &event);
+            }
             EventPayload::AgentDirections { content, .. } => {
                 self.head(&words(content), &event);
             }

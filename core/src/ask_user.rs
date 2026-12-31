@@ -1,17 +1,46 @@
-//! The core-owned `ask-user` command: one question to the owner, answered as data.
+//! The core-owned `ask-user` command: questions to the owner, answered as data.
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionReply, QuestionRequest,
-    Result,
+    Asked, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionId, QuestionOutcome,
+    QuestionReply, QuestionRequest, QuestionStep, Result,
 };
 use tokio::io::AsyncWriteExt as _;
 
 pub(crate) const SPEC_NAME: &str = "ask-user";
-const SUMMARY: &str = "Ask the user one question, with choices if you like, and wait for the answer. Use it when you can't go on without a decision that is theirs. An answer is not permission to run a command.";
-const USAGE: &str =
-    "usage: ask-user [-t <title>] [-c|-s <choice> [-d <detail>]]... [-m] [--] <question>...\n";
-const HELP: &str = "Usage: ask-user [-t <title>] [-c|-s <choice> [-d <detail>]]... [-m] [--] <question>...\n\nAsk the user one question and wait for their answer. A question can offer single-select or multi-select choices. The answer is information, never permission; any action it suggests still needs ordinary approval.\n\nOptions:\n  -t, --title <title>       Name the question box instead of using `Question`.\n  -c, --choice <choice>     Offer a choice. Repeat for more choices.\n  -s, --selected <choice>   Offer a choice that starts selected. Needs --multiple.\n  -d, --detail <text>       Say more about the choice before it. The user sees it while they\n                            are on that choice.\n  -m, --multiple            Let the user select more than one choice.\n\nA choice question may include optional additional context after the choices. The user can also answer it in their own words, and the output says so.\n\nArguments after `--` may begin with a dash. With no `--`, the arguments are joined with single spaces; newlines inside a quoted argument are kept.";
+const SUMMARY: &str = "Ask the user one or more questions, with choices if you like. Use it for a decision that is theirs. It waits for the answer, unless you say --later. An answer is not permission to run a command.";
+const USAGE: &str = "\
+usage: ask-user [--later] <question> [--and <question>]...
+       ask-user --take-back <id>
+<question>: [-t <title>] [-m] [-c|-s|-r <choice> [-d <detail>] [-p <preview>]]... [--] <words>...
+";
+const HELP: &str = "\
+Usage: ask-user [--later] <question> [--and <question>]...
+       ask-user --take-back <id>
+<question>: [-t <title>] [-m] [-c|-s|-r <choice> [-d <detail>] [-p <preview>]]... [--] <words>...
+
+Ask the user one or more questions and wait for their answer. A question can offer single-select or multi-select choices. The answer is information, never permission; any action it suggests still needs ordinary approval.
+
+Options:
+  -t, --title <title>       Name the question box instead of using `Question`.
+  -c, --choice <choice>     Offer a choice. Repeat for more choices.
+  -r, --recommend <choice>  Offer the choice that you would take. It is marked as recommended, and the
+                            user still has to choose it. One for each question, not with --multiple.
+  -s, --selected <choice>   Offer a choice that starts selected. Needs --multiple.
+  -d, --detail <text>       Say more about the choice before it. The user sees it while they
+                            are on that choice.
+  -p, --preview <text>      Show what the choice before it looks like, such as code, a diff, or a
+                            layout, up to 100 lines. A fenced block gets the colors of its language.
+  -m, --multiple            Let the user select more than one choice.
+  --and                     Start another question, with options of its own. At most 4 in one call,
+                            each with a title. Ask together what you need to know together.
+  --later                   Do not wait. It prints an ID, and the answer comes as a message. Use it for
+                            a decision that you need later, while there is other work. At most 3 wait.
+  --take-back <id>          Withdraw a question that waits, when its answer is no longer needed.
+
+A choice question may include optional additional context after the choices. The user can also answer it in their own words, and the output says so.
+
+Arguments after `--` may begin with a dash. With no `--`, the arguments are joined with single spaces; newlines inside a quoted argument are kept.";
 
 async fn usage_error(mut io: CommandIo, message: &str) -> Result<i32> {
     let text = format!("ask-user: {message}\n{USAGE}");
@@ -25,6 +54,7 @@ fn format_reply(
 ) -> std::result::Result<String, String> {
     match reply {
         QuestionReply::Declined => Err("the user declined to answer".to_owned()),
+        QuestionReply::AnsweredSteps(replies) => format_steps(request, replies),
         QuestionReply::Answered(_) if !request.choices.is_empty() => {
             Err("the host returned free-form text for a choice question".to_owned())
         }
@@ -75,13 +105,40 @@ fn format_reply(
     }
 }
 
+/// The answers to several questions, each under its title.
+fn format_steps(
+    request: &QuestionRequest,
+    replies: Vec<Option<QuestionReply>>,
+) -> std::result::Result<String, String> {
+    if replies.len() != request.steps.len() || replies.iter().all(Option::is_none) {
+        return Err("the host did not answer what was asked".to_owned());
+    }
+    let mut parts = Vec::new();
+    for (step, reply) in request.steps.iter().zip(replies) {
+        let answer = match reply {
+            Some(reply) => format_reply(&step.clone().alone(), reply)?,
+            None => "(not answered)".to_owned(),
+        };
+        parts.push(format!("[{}]\n{}", step.title, answer.trim_end()));
+    }
+    Ok(parts.join("\n\n"))
+}
+
+/// What the model reads for an answer to `request`. `None` when `reply` is none.
+pub(crate) fn answer_of(request: &QuestionRequest, reply: &QuestionReply) -> Option<String> {
+    format_reply(request, reply.clone()).ok()
+}
+
 /// The choices of one question, as its options name them.
 #[derive(Default)]
 struct Offered {
     choices: Vec<String>,
     /// One for each choice, empty where there is nothing to say.
     details: Vec<String>,
+    /// The same for what each looks like.
+    previews: Vec<String>,
     picked: Vec<usize>,
+    recommended: Option<usize>,
 }
 
 impl Offered {
@@ -91,6 +148,21 @@ impl Offered {
         }
         self.choices.push(choice);
         self.details.push(String::new());
+        self.previews.push(String::new());
+    }
+
+    fn recommend(&mut self, choice: String) -> std::result::Result<(), String> {
+        if self.recommended.replace(self.choices.len()).is_some() {
+            return Err("only one choice of a question can be recommended".to_owned());
+        }
+        self.add(choice, false);
+        Ok(())
+    }
+
+    fn preview(&mut self, text: String) -> std::result::Result<(), String> {
+        let last = self.previews.last_mut();
+        *last.ok_or("--preview goes after the choice that it is about")? = text;
+        Ok(())
     }
 
     fn detail(&mut self, text: String) -> std::result::Result<(), String> {
@@ -112,63 +184,91 @@ impl AskUser {
     }
 
     fn request(argv: &[String]) -> std::result::Result<QuestionRequest, String> {
+        let is_later = argv.first().is_some_and(|first| first == "--later");
+        let argv = &argv[usize::from(is_later)..];
+        let mut asked = Vec::new();
+        let mut rest = Some(argv);
+        while let Some(argv) = rest {
+            let (request, after) = Self::question(argv)?;
+            asked.push(request);
+            rest = after;
+        }
+        let request = match asked.len() {
+            1 => asked.remove(0),
+            _ => {
+                let steps = asked.into_iter().map(QuestionStep::of);
+                let steps: Option<Vec<_>> = steps.collect();
+                QuestionRequest::of_steps(steps.ok_or("each of several questions needs --title")?)
+            }
+        };
+        let request = if is_later {
+            request.for_later()
+        } else {
+            request
+        };
+        request.validate().map_err(|error| error.to_string())
+    }
+
+    /// The question that `argv` begins with, and what comes after its `--and`.
+    fn question(
+        argv: &[String],
+    ) -> std::result::Result<(QuestionRequest, Option<&[String]>), String> {
         let mut title = None;
         let mut offered = Offered::default();
         let mut multiple = false;
         let mut at = 0;
-        while at < argv.len() {
-            let arg = &argv[at];
-            let value = |at: &mut usize, flag: &str| -> std::result::Result<String, String> {
-                *at += 1;
-                argv.get(*at)
-                    .cloned()
-                    .ok_or_else(|| format!("{flag} needs a value"))
+        // After it, `--and` is a word as every other.
+        let mut only_words = false;
+        while let Some(arg) = argv.get(at) {
+            let (name, inline) = match arg.split_once('=') {
+                Some((name, value)) if name.starts_with("--") => (name, Some(value.to_owned())),
+                _ => (arg.as_str(), None),
             };
-            match arg.as_str() {
-                "--" => {
-                    at += 1;
+            at += 1;
+            match name {
+                "--" if inline.is_none() => {
+                    only_words = true;
                     break;
                 }
-                "-t" | "--title" => {
-                    title = Some(value(&mut at, arg)?);
-                    at += 1;
-                }
-                "-c" | "--choice" => {
-                    offered.add(value(&mut at, arg)?, false);
-                    at += 1;
-                }
-                "-s" | "--selected" => {
-                    offered.add(value(&mut at, arg)?, true);
-                    at += 1;
-                }
-                "-d" | "--detail" => {
-                    offered.detail(value(&mut at, arg)?)?;
-                    at += 1;
-                }
-                "-m" | "--multiple" => {
+                "-m" | "--multiple" if inline.is_none() => {
                     multiple = true;
-                    at += 1;
+                    continue;
                 }
-                _ if arg.starts_with("--title=") => {
-                    title = Some(arg["--title=".len()..].to_owned());
-                    at += 1;
+                "-t" | "--title" | "-c" | "--choice" | "-s" | "--selected" | "-r"
+                | "--recommend" | "-d" | "--detail" | "-p" | "--preview" => {}
+                "--later" if inline.is_none() => {
+                    return Err("--later goes before the question".to_owned());
                 }
-                _ if arg.starts_with("--choice=") => {
-                    offered.add(arg["--choice=".len()..].to_owned(), false);
-                    at += 1;
+                "--take-back" => return Err("--take-back stands alone, with an ID".to_owned()),
+                _ => {
+                    at -= 1;
+                    break;
                 }
-                _ if arg.starts_with("--selected=") => {
-                    offered.add(arg["--selected=".len()..].to_owned(), true);
+            }
+            let value = match inline {
+                Some(value) => value,
+                None => {
                     at += 1;
+                    let value = argv.get(at - 1).cloned();
+                    value.ok_or_else(|| format!("{name} needs a value"))?
                 }
-                _ if arg.starts_with("--detail=") => {
-                    offered.detail(arg["--detail=".len()..].to_owned())?;
-                    at += 1;
-                }
-                _ => break,
+            };
+            match name {
+                "-t" | "--title" => title = Some(value),
+                "-c" | "--choice" => offered.add(value, false),
+                "-s" | "--selected" => offered.add(value, true),
+                "-r" | "--recommend" => offered.recommend(value)?,
+                "-d" | "--detail" => offered.detail(value)?,
+                _ => offered.preview(value)?,
             }
         }
-        let joined = argv[at..].join(" ");
+        let words = &argv[at..];
+        let end = words.iter().position(|word| !only_words && word == "--and");
+        let (words, after) = match end {
+            Some(end) => (&words[..end], Some(&words[end + 1..])),
+            None => (words, None),
+        };
+        let joined = words.join(" ");
         let question = joined.trim();
         if question.is_empty() {
             return Err("the question is required".to_owned());
@@ -176,8 +276,15 @@ impl AskUser {
         let Offered {
             choices,
             details,
+            previews,
             picked,
+            recommended,
         } = offered;
+        if multiple && recommended.is_some() {
+            return Err(
+                "--recommend does not go with --multiple, where --selected does".to_owned(),
+            );
+        }
         let mut request = QuestionRequest::new(question.to_owned())
             .with_own_words(!choices.is_empty())
             .with_choices(choices, multiple)
@@ -186,9 +293,36 @@ impl AskUser {
         if details.iter().any(|detail| !detail.is_empty()) {
             request = request.with_details(details);
         }
-        request.validate().map_err(|error| error.to_string())
+        if previews.iter().any(|preview| !preview.is_empty()) {
+            request = request.with_previews(previews);
+        }
+        if let Some(at) = recommended {
+            request = request.with_recommended(at);
+        }
+        Ok((request, after))
+    }
+
+    /// Withdraw the question that `argv` names, if it is about that.
+    fn take_back(argv: &[String], io: &CommandIo) -> Option<std::result::Result<String, Problem>> {
+        let id = match argv {
+            [flag, id] if flag == "--take-back" => id.as_str(),
+            [flag] => flag.strip_prefix("--take-back=")?,
+            _ => return None,
+        };
+        let outcome = io.take_back(&QuestionId::from(id));
+        Some(match outcome {
+            Some(QuestionOutcome::Withdrawn) => Ok(format!("{id} is withdrawn.")),
+            Some(QuestionOutcome::Answered) => Err(Problem(format!(
+                "the user answered {id} already. The answer comes as a message."
+            ))),
+            Some(_) => Err(Problem(format!("the user declined {id} already"))),
+            None => Err(Problem(format!("no question {id} waits"))),
+        })
     }
 }
+
+/// Why the command failed, once it was understood.
+struct Problem(String);
 
 #[async_trait]
 impl Command for AskUser {
@@ -216,15 +350,24 @@ impl Command for AskUser {
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
-        let request = match Self::request(&invocation.argv) {
-            Ok(request) => request,
-            Err(error) => return usage_error(io, &error).await,
+        let outcome = if let Some(outcome) = Self::take_back(&invocation.argv, &io) {
+            outcome.map_err(|Problem(error)| error)
+        } else {
+            let request = match Self::request(&invocation.argv) {
+                Ok(request) => request,
+                Err(error) => return usage_error(io, &error).await,
+            };
+            match io.ask_question(&request).await {
+                Ok(Asked::Waits(id)) => Ok(format!(
+                    "{id} is waiting for the user. Go on with what does not depend on it. The \
+                     answer comes as a message."
+                )),
+                asked => asked
+                    .and_then(Asked::answer)
+                    .map_err(|error| error.to_string())
+                    .and_then(|reply| format_reply(&request, reply)),
+            }
         };
-        let reply = io.ask_question(&request).await;
-        let outcome = reply
-            .map_err(|error| error.to_string())
-            .and_then(|asked| asked.answer().map_err(|error| error.to_string()))
-            .and_then(|reply| format_reply(&request, reply));
         match outcome {
             Ok(mut text) => {
                 if !text.ends_with('\n') {

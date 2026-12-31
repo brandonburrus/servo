@@ -19,6 +19,7 @@ mod notifying;
 mod opening;
 mod paging;
 mod previewing;
+mod questions;
 mod relay;
 mod resuming;
 mod rpc;

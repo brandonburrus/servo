@@ -68,10 +68,11 @@ pub(crate) use escalation::Approvals;
 use escalation::Watch;
 pub(crate) use lines::LineHost;
 use model_round::Sent;
+use owner::LaterLog;
 pub(crate) use owner::asking::{Asked as OwnerAsked, ask as ask_owner};
 #[cfg(test)]
 pub(crate) use owner::waiting::tests::nobody_at;
-pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
+pub(crate) use owner::{LaterDesk, Nobody, OwnerRequests, Waiting};
 pub(crate) use permission::Gate;
 #[cfg(test)]
 pub(crate) use permission::JobPasses;
@@ -95,7 +96,7 @@ use turn_state::{Ending, ToolMode, TurnState};
 
 use crate::Attachment;
 use crate::accounts::SpendingSources;
-use crate::agents::{AgentTable, Directed, Stop as StopAgents};
+use crate::agents::{AgentTable, Directed, Said, Stop as StopAgents};
 use crate::aside::{AsideSeed, Seed};
 use crate::attention::Moment;
 use crate::background::{Background, BackgroundReconciliation};
@@ -1097,6 +1098,8 @@ pub struct Session {
     call_clocks: Arc<CallClocks>,
     /// Whether a person is attached to answer model questions this session.
     owner_questions: bool,
+    /// The questions of its log that wait while the model works, until it is driven.
+    later: LaterLog,
     settings: SessionSettings,
     prompt: Prompt,
     prompt_sha256: Sha256Hex,
@@ -1316,6 +1319,7 @@ impl Session {
             remembered: Remembered::default(),
             call_clocks: Arc::default(),
             owner_questions: false,
+            later: LaterLog::default(),
             redaction: RedactionBoundary::default(),
             names: names::Lookup::of(names::Folder {
                 root: PathBuf::from(&settings.cwd),
@@ -1522,6 +1526,7 @@ impl Session {
 
         let mut session = Self::unannounced(settings, prompt, provider, shell, emitter, true);
         session.announce_source = "resume";
+        session.later = LaterLog::read(&log.events);
         session.standing = standing;
         session.reasoning = reasoning;
         session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
@@ -2836,8 +2841,25 @@ impl Session {
                 Arc::clone(&self.approvals),
                 Arc::clone(&self.call_clocks),
                 self.ids.clone(),
+                self.agents().mail().clone(),
             );
         }
+    }
+
+    /// Go on with the questions that waited when the session was closed, if there is
+    /// somebody to answer them. For whoever drives it, once what the owner says can start a
+    /// turn.
+    pub(crate) fn take_up_questions(&mut self) {
+        if !self.owner_questions {
+            return;
+        }
+        let desk = LaterDesk {
+            emitter: self.emitter.clone(),
+            mail: self.agents().mail().clone(),
+            redaction: Some(self.redaction.clone()),
+        };
+        self.approvals
+            .take_up(std::mem::take(&mut self.later), &desk);
     }
 
     /// Title this session from its first message.
@@ -3315,6 +3337,7 @@ impl Session {
                 Arc::clone(&self.approvals),
                 Arc::clone(&self.call_clocks),
                 self.ids.clone(),
+                self.agents().mail().clone(),
             );
         }
         dispatcher.activate();
@@ -4392,6 +4415,7 @@ impl Session {
     /// turn and one steered into it are redacted and recorded alike. What comes
     /// back is the text as it was recorded, after redaction.
     fn record_user_message(&mut self, mut text: String, message: FromPerson) -> String {
+        self.approvals.owner_spoke();
         let FromPerson {
             attachments,
             typed,
@@ -4810,6 +4834,17 @@ impl Session {
             self.deliver_told(told, steered);
         }
         self.deliver_directions(std::mem::take(&mut delivery.directed), steered);
+        for Said {
+            question_id, said, ..
+        } in std::mem::take(&mut delivery.said)
+        {
+            let msg_id = MsgId::from(self.mint("msg"));
+            self.record_message(CommittedPayload::QuestionAnswered {
+                msg_id,
+                question_id,
+                said,
+            });
+        }
         if delivery.notes.is_empty() && delivery.reports.is_empty() {
             return;
         }

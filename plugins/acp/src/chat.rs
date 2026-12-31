@@ -4,7 +4,7 @@
 //! Everything here happens in the order in which the session says it, with the chats locked.
 //! What has to wait for something is a task of `agent.rs`, or runs when the answer comes.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,8 +25,8 @@ use servo_agent_sdk::{
 use tokio::sync::oneshot;
 
 use crate::acp::{
-    ConfigOption, FormAbout, PermissionAnswer, Prompted, SessionUpdate, StopReason, ToolCall,
-    ToolContent, ToolStatus, Update,
+    ConfigOption, FormAbout, FormAnswer, PermissionAnswer, Prompted, SessionUpdate, StopReason,
+    ToolCall, ToolContent, ToolStatus, Update,
 };
 use crate::agent::Agent;
 use crate::asking::{self, Choosing};
@@ -91,6 +91,8 @@ pub(crate) struct Chat {
     asked: HashMap<BlockId, Asked>,
     /// The questions that wait for another surface, since the editor has no forms.
     unasked: HashMap<BlockId, QuestionBlock>,
+    /// The questions that the model does not wait for, until the turn is over.
+    later: BTreeMap<BlockId, QuestionBlock>,
 }
 
 /// Something the session said of its conversation.
@@ -185,6 +187,7 @@ impl Chat {
             lines: HashMap::new(),
             asked: HashMap::new(),
             unasked: HashMap::new(),
+            later: BTreeMap::new(),
         }
     }
 
@@ -457,6 +460,7 @@ impl Chat {
         self.unseen.clear();
         self.asked.clear();
         self.unasked.clear();
+        self.later.clear();
     }
 
     fn block(&mut self, agent: &Arc<Agent>, block: &Block) {
@@ -571,6 +575,7 @@ impl Chat {
                 self.emit(agent, said);
             }
         }
+        self.ask_later(agent);
         let (ready, others): (Vec<_>, _) = std::mem::take(&mut self.prompts)
             .into_iter()
             .partition(|prompt| matches!(&prompt.stage, Stage::Sent(read) if *read == turn));
@@ -908,9 +913,28 @@ impl Chat {
     }
 
     fn question(&mut self, agent: &Arc<Agent>, block: BlockId, asked: &QuestionBlock) {
-        if self.asked.contains_key(&block) || self.unasked.contains_key(&block) {
+        if self.asked.contains_key(&block)
+            || self.unasked.contains_key(&block)
+            || self.later.contains_key(&block)
+        {
             return;
         }
+        if asked.later && agent.has_forms() {
+            self.later.insert(block, asked.clone());
+            let line = asking::waits(asked);
+            return self.line(agent, &line);
+        }
+        self.ask(agent, block, asked);
+    }
+
+    /// Ask what waited for the end of the turn.
+    fn ask_later(&mut self, agent: &Arc<Agent>) {
+        for (block, asked) in std::mem::take(&mut self.later) {
+            self.ask(agent, block, &asked);
+        }
+    }
+
+    fn ask(&mut self, agent: &Arc<Agent>, block: BlockId, asked: &QuestionBlock) {
         // Its choices count only after the owner has read a page to its end, which nothing here
         // could tell. So it waits for a surface with pages.
         if asked.page.is_some() {
@@ -937,6 +961,9 @@ impl Chat {
             }
             return;
         }
+        if let Some(previews) = asking::previews(asked) {
+            self.line(agent, &previews);
+        }
         let (id, about) = (self.id.clone(), asked.clone());
         let form = asking::question(asked);
         let session = FormAbout::Session {
@@ -946,6 +973,11 @@ impl Chat {
             agent.with(&id, |chat| {
                 chat.answered(block);
                 match answer {
+                    // It was only closed, so it waits on.
+                    Ok(FormAnswer::Other) if about.later => {
+                        chat.asked.remove(&block);
+                        chat.later.insert(block, about);
+                    }
                     Ok(answer) => {
                         let reply = asking::replied(&about, Some(answer));
                         chat.reply(agent, &about, reply);
@@ -1069,6 +1101,7 @@ impl Chat {
     /// The question of `block` is settled, so the editor need not ask it any longer.
     fn withdraw(&mut self, agent: &Agent, block: BlockId) {
         self.unasked.remove(&block);
+        self.later.remove(&block);
         let Some(asked) = self.asked.remove(&block) else {
             return;
         };
@@ -1096,6 +1129,7 @@ impl Chat {
         self.over.clear();
         self.queue = ViewQueue::default();
         self.unasked.clear();
+        self.later.clear();
         let blocks: Vec<BlockId> = self.asked.keys().copied().collect();
         for block in blocks {
             self.withdraw(agent, block);

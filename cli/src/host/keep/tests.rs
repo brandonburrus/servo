@@ -198,6 +198,8 @@ fn question() -> Event {
             look: servo_agent_sdk::QuestionLook::default(),
             page: None,
             agent: None,
+            steps: Vec::new(),
+            later: false,
         },
     )
 }
