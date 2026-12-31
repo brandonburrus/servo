@@ -1223,6 +1223,9 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   becomes a space, and `Shift+Enter` does nothing.
 - **A question from an agent** has the `Agent:` row of the [permission box](#permission-box) above it, with a blank row between.
   `Ctrl+C` then stops the agent's command and not the turn.
+- **What there is to know before answering stands under the question**, after a blank row: facts with their names `DIM` in a column
+  of their own and those that deserve a second look in `WARN`, notes in `DIM`, and rows as a [widget](#widget-lines) draws them. A
+  question whose title says all of it, such as `Turn on staging?`, does not repeat it inside the box.
 - **An answer that did not do is asked for again.** Why stands on a line of its own below the question, in the alert tone, and the
   field is empty.
 - **The status line carries the keys.** A plugin's question can have its own words for the keys that answer and refuse, such as
@@ -1958,6 +1961,16 @@ is 80 ms for each character, 3 s at least and 8 s at most, while the terminal is
 stays until it is dealt with: an agent or a session that asks, a reviewer that does not answer, and the answer of a side question.
 
 What the person has to act on comes first. It stands under a screen too, without the adornments.
+
+### Widget lines
+
+What a [widget](tech/widgets.md) shows is Servo's to draw, and never looks like something that Servo says.
+
+- **A line is a band** in `BAND`, inside the margin, 1 to 4 rows high, in one of five places: above the title line, below it, above the field, below it, and below the status line. The name of the widget stands at the right end of its first row in `DIM`, and what does not fit before it ends in `…`.
+- **An entry** follows the model and effort on the status line. It goes before anything else there when the line is too narrow.
+- **Text is `PROSE`**, or one of the eight colors of the [templates](tech/title-and-status-rows.md#templates). A bar is `█` in its color and `░` in `FAINT`, a mark that turns is the wedge of a busy row, and a button is underlined in `STEER`. A slash command that Servo has is `ACCENT`, as where it is typed.
+- **While Servo asks something**, all of it is `DIM` and nothing in it can be pressed.
+- **The conversation keeps 5 rows.** Lines that were turned on last go first when the terminal is too low, and none stands over a page or another screen.
 
 ### The readout
 
