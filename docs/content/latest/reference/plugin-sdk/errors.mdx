@@ -67,8 +67,9 @@ though `is_retryable()` is still true.
 `Connect`, `Timeout`, `ProviderStatus`, `ProviderRefused`, `Stream`, `Decode`, `Process`, `Invalid`,
 `Reentrant`, `Locked`, `Secret`, `Plugin`, `Other`
 
-`envelope()` returns an `ErrorEnvelope` of `code`, `message`, `hint`, `retryable`, and `status`, which is safe
-to log.
+`envelope()` returns an `ErrorEnvelope` of `code`, `message`, `hint`, `retryable`, `status`, `retry_after_ms`,
+`api_error`, and `plugin`, which is safe to log. `Error::from(envelope)` gives an error with the same code, hint,
+and details, which is how one crosses the connection between a session and its surface.
 
 Narrower types convert into `Error`, so `?` works from them:
 
