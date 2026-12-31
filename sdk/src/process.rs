@@ -188,7 +188,7 @@ impl Executor for ProcessExecutor {
         let _ = owner;
         let expected = i64::try_from(started_ms).unwrap_or(i64::MAX);
         let Some(members) = group_members() else {
-            // `ps` could not run or could not be parsed. That is not proof the
+            // Neither `/proc` nor `ps` could be read. That is not proof the
             // group is gone, so the record is kept for the next resume.
             return Ok(unverified(
                 guard,
@@ -462,7 +462,7 @@ fn parse_guard(record: &str) -> Option<(&str, u32, u64)> {
     Some((owner, pid, started_ms))
 }
 
-/// One process in the table `ps -A` lists.
+/// One process in the table that `ps -A` or `/proc` lists.
 struct Process {
     pid: u32,
     pgid: u32,
@@ -478,8 +478,11 @@ impl Process {
     }
 }
 
-/// Every process on the machine, or `None` when `ps` cannot run, does not finish
-/// before [`PS_CAPTURE_BUDGET`], or its output cannot be parsed.
+/// Every process on the machine, or `None` when it cannot be listed: `ps` cannot run,
+/// does not finish before [`PS_CAPTURE_BUDGET`], or its output cannot be parsed.
+///
+/// Linux is asked through `/proc`, because small container images have no `ps`. The rest
+/// of this is about the `ps` that every other system needs.
 ///
 /// `ps -A -o pid=,pgid=,stat=,etime=` is the portable spelling: macOS and Linux both
 /// answer it, and both report a process group for every process. `etime` is included
@@ -500,6 +503,10 @@ fn group_members() -> Option<Vec<Process>> {
 /// A caller that waits on repeated listings passes one deadline of its own, so a
 /// stalled `ps` cannot spend a fresh budget on every poll.
 fn group_members_before(deadline: std::time::Instant) -> Option<Vec<Process>> {
+    #[cfg(target_os = "linux")]
+    if let Some(members) = proc_members(Path::new("/proc")) {
+        return Some(members);
+    }
     let now = now_ms().cast_signed();
     let mut command = std::process::Command::new("ps");
     command
@@ -507,6 +514,56 @@ fn group_members_before(deadline: std::time::Instant) -> Option<Vec<Process>> {
         .args(["-A", "-o", "pid=,pgid=,stat=,etime="]);
     let stdout = capture(command, deadline)?;
     parse_members(&String::from_utf8_lossy(&stdout), now)
+}
+
+/// Every process that a Linux `/proc` lists, or `None` when a part of it cannot be read.
+///
+/// A partial table cannot decide whether a group is gone, so only a process that ended
+/// while the table was read is left out.
+#[cfg(target_os = "linux")]
+fn proc_members(proc: &Path) -> Option<Vec<Process>> {
+    let uptime = std::fs::read_to_string(proc.join("uptime")).ok()?;
+    let uptime_s: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+    let booted_ms = now_ms().cast_signed() - (uptime_s * 1_000.0) as i64;
+    let mut members = Vec::new();
+    for entry in std::fs::read_dir(proc).ok()? {
+        let entry = entry.ok()?;
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
+            continue;
+        };
+        match std::fs::read(entry.path().join("stat")) {
+            Ok(stat) => members.push(parse_stat(pid, &String::from_utf8_lossy(&stat), booted_ms)?),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || error.raw_os_error() == Some(nix::libc::ESRCH) => {}
+            Err(_) => return None,
+        }
+    }
+    // It always lists at least this process.
+    (!members.is_empty()).then_some(members)
+}
+
+/// Read one `/proc/<pid>/stat`, whose start time is in ticks since the machine booted.
+///
+/// The program's name comes second, in parentheses, and can hold spaces and parentheses
+/// of its own, so the fields are counted from the last one that closes.
+#[cfg(target_os = "linux")]
+fn parse_stat(pid: u32, stat: &str, booted_ms: i64) -> Option<Process> {
+    // `USER_HZ`, which the kernel keeps at 100 on every architecture that Servo has.
+    const TICK_MS: i64 = 10;
+    let (_, rest) = stat.rsplit_once(')')?;
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    let started: i64 = fields.get(19)?.parse().ok()?;
+    Some(Process {
+        pid,
+        pgid: fields.get(2)?.parse().ok()?,
+        stat: (*fields.first()?).to_owned(),
+        started_ms: booted_ms + started * TICK_MS,
+    })
 }
 
 /// Run a command and return its standard output, or `None` when it fails or has not
