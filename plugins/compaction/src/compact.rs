@@ -6,7 +6,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use servo_agent_sdk::{
     COMPACTION_PURPOSE, ContextEdit, HookOutcome, HookPayload, HookPoint, MsgId, ReplyEnd,
-    SessionOps, SummarizerRequest,
+    SessionOps, SummarizerRequest, format_count,
 };
 use tokio::time::Instant;
 
@@ -138,8 +138,8 @@ impl Compacted {
         let about = if measured { "" } else { "~" };
         let mut said = format!(
             "Compaction complete, compacted {about}{} tokens down to ~{} tokens across {}.",
-            grouped(before),
-            grouped(self.after),
+            format_count(before),
+            format_count(self.after),
             counted(self.replaced, "message", "messages"),
         );
         if self.folded {
@@ -169,19 +169,6 @@ impl Compacted {
 
 fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
-}
-
-/// `101009` as `101,009`.
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// Replace what `run` allows of everything before the last turn.

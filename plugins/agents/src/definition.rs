@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::helpers::front_matter;
 use servo_agent_sdk::packages::{Package, PackageAgent};
 use servo_agent_sdk::{ReasoningEffort, Sha256Hex, SpendLimits};
 use sha2::{Digest, Sha256};
@@ -73,7 +74,7 @@ pub(crate) fn parse_packaged(
 
 fn read_as(text: &str, path: &Path, agent: Option<&PackageAgent>) -> Result<Definition, String> {
     let (yaml, body) = split(text)?;
-    let mut front = frontmatter(yaml)?;
+    let mut front = front_matter::fields(yaml)?;
     if agent.is_some_and(|agent| agent.for_copilot) {
         // It can be a list there, too.
         front.remove("model");
@@ -138,7 +139,7 @@ fn read_as(text: &str, path: &Path, agent: Option<&PackageAgent>) -> Result<Defi
 pub(crate) fn name_of(text: &str, path: &Path) -> Option<String> {
     let read = split(text)
         .ok()
-        .and_then(|(yaml, _)| frontmatter(yaml).ok());
+        .and_then(|(yaml, _)| front_matter::fields(yaml).ok());
     if let Some(mut front) = read {
         return text_field(&mut front, "name").ok()?;
     }
@@ -256,81 +257,11 @@ fn names(value: Value) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// The text between the opening `---` line and the next one, and what follows.
+/// The frontmatter that `text` opens with, and what follows it.
 pub(crate) fn split(text: &str) -> Result<(&str, &str), String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.split_inclusive('\n');
-    let opening = lines.next().unwrap_or_default();
-    if opening.trim_end() != "---" {
-        return Err("the file does not open with a --- frontmatter line".to_owned());
-    }
-    let start = opening.len();
-    let mut offset = start;
-    for line in lines {
-        if line.trim_end() == "---" {
-            return Ok((&text[start..offset], &text[offset + line.len()..]));
-        }
-        offset += line.len();
-    }
-    Err("the frontmatter is not closed by a --- line".to_owned())
-}
-
-pub(crate) fn frontmatter(yaml: &str) -> Result<Map<String, Value>, String> {
-    read(yaml).or_else(|problem| {
-        // An unquoted value with a colon in it is not YAML, and is how descriptions
-        // are often written for more forgiving tools: "Use when: ...". Quoting the
-        // two fields that are always text and trying once more loads such a file
-        // without loosening anything else.
-        requote(yaml)
-            .and_then(|requoted| read(&requoted).ok())
-            .ok_or_else(|| format!("the frontmatter is not valid YAML: {problem}"))
-    })
-}
-
-/// The frontmatter as a mapping. Nothing at all is an empty one.
-pub(crate) fn read(yaml: &str) -> Result<Map<String, Value>, String> {
-    if yaml.trim().is_empty() {
-        return Ok(Map::new());
-    }
-    match serde_saphyr::from_str::<Value>(yaml) {
-        Ok(Value::Object(front)) => Ok(front),
-        Ok(Value::Null) => Ok(Map::new()),
-        Ok(_) => Err("it is not a mapping of fields".to_owned()),
-        Err(error) => {
-            let text = error.to_string();
-            Err(text.lines().next().unwrap_or_default().trim().to_owned())
-        }
-    }
-}
-
-/// The frontmatter with each plain `name:` or `description:` value that YAML would
-/// misread put in single quotes, or `None` when there is nothing to change.
-fn requote(yaml: &str) -> Option<String> {
-    let mut changed = false;
-    let lines: Vec<String> = yaml
-        .lines()
-        .map(|line| {
-            for key in ["name", "description"] {
-                let Some(value) = line
-                    .strip_prefix(key)
-                    .and_then(|rest| rest.strip_prefix(':'))
-                else {
-                    continue;
-                };
-                let value = value.trim();
-                let plain =
-                    !value.is_empty() && !value.starts_with(|c: char| "\"'>|[{&*!%@#".contains(c));
-                let ambiguous =
-                    value.contains(": ") || value.contains(" #") || value.ends_with(':');
-                if plain && ambiguous {
-                    changed = true;
-                    return format!("{key}: '{}'", value.replace('\'', "''"));
-                }
-            }
-            line.to_owned()
-        })
-        .collect();
-    changed.then(|| lines.join("\n"))
+    let front = front_matter::split(text)?
+        .ok_or_else(|| "the file does not open with a --- frontmatter line".to_owned())?;
+    Ok((front.yaml, front.body))
 }
 
 #[cfg(test)]
