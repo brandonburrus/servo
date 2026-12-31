@@ -1,4 +1,5 @@
 use serde_json::json;
+use servo_agent_sdk::ProgramPlace;
 
 use super::*;
 use crate::testing::{Stage, agents, definition, fake, with_programs};
@@ -258,6 +259,11 @@ fn an_unknown_definition_is_refused_with_the_ones_there_are() {
     assert_eq!(
         refusal(agents(json!({}), Vec::new()).defined("three", None)),
         "no agent definition is called three, and there are no others"
+    );
+    // The model reads this too, and hears of a program only when the user names it.
+    assert_eq!(
+        refusal(with_programs(Some(ProgramPlace::Folder)).defined("three", None)),
+        "no agent definition is called three; there is reviewer"
     );
 }
 

@@ -353,7 +353,8 @@ its own loop, tools, model, settings, and sign-in, and not a session of Servo.
 | Run as | `claude -p` with JSON over its input and output | `codex app-server` |
 | Open its conversation | `claude --resume <id>` | `codex resume <id>` |
 
-A definition of the same name wins. The model is told about one only in a project where the user has let it work.
+A definition of the same name wins. The model is told about one only when the user names it: with an `@` mention,
+`/agents start`, or `/handoff`.
 
 **Before the first start** in a project, the user is asked, whoever started it: in a worktree of its own, in this
 folder, or no. A yes is kept in `~/.servo/grants.json` for the project and the program. The start is refused in a project
