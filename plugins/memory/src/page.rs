@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use servo_agent_sdk::helpers::grouped::{self, Grouped};
+use servo_agent_sdk::helpers::headings::{self, Grouped};
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserView, OpenPage, Page, PageAct, PageAction, PageAnswer,
     PageChoice, PageField, PageKey, PagePart, PageQuestion, PromptAdornment, PromptAdornmentEnv,
@@ -183,7 +183,7 @@ impl Look {
     }
 
     pub(crate) fn page(&self) -> Page {
-        let (rows, source) = grouped::rows(self.clone(), &Group::ALL.map(Group::title));
+        let (rows, source) = headings::rows(self.clone(), &Group::ALL.map(Group::title));
         let browser = Browser::new(vec![BrowserView::new("", vec![0])], Vec::new(), rows);
         let empty = vec![
             PagePart::text("No memories yet."),

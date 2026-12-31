@@ -173,7 +173,7 @@ fn a_row_says_what_it_rests_on_and_no_secret() {
 #[test]
 fn the_page_can_be_searched() {
     let look = look(&world());
-    let (rows, source) = grouped::rows(look, &Group::ALL.map(Group::title));
+    let (rows, source) = headings::rows(look, &Group::ALL.map(Group::title));
     let found: Vec<&str> = source
         .find("MORE OF")
         .iter()

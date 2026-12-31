@@ -11,10 +11,12 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   `PluginConfig::extension::<Vec<SettingsLayer>>()`, never the merged settings, because core merges objects key
   by key and would build a server neither file wrote. `ServerDef::definition_sha256()`
   hashes `servo-mcp-server-definition-v1\0` plus the compact JSON of the anchored
-  `to_json()`, so every effective field invalidates a project approval when changed;
+  `to_json()` and the names of the variables in it, so every effective field invalidates a project approval when changed.
+  `to_json()` takes `ServerDef` apart field by field, so a new field does not compile until it is in it, and the page and
+  `servo mcp approve` show what it holds;
   path anchoring must stay before the digest. User-scope entries are always approved;
   project entries need `host.approves("mcp", name, &digest)` for trusted current
-  content, and config secret references cannot start with the reserved `mcp/` prefix.
+  content. `SecretName::owner` says which names config cannot refer to: `mcp/` nowhere, `provider/` and `github/` not in a project.
   `servo secret set` refuses that prefix in `cli/src/secrets.rs`. The store does not,
   because this plugin writes its logins through `SecretStore::set`.
   A worktree that inherits trust is handed its main checkout's approvals, whose
@@ -88,7 +90,7 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   neutral directory or use project scope.
 - **`roots` is advisory.** When a project root is known, `Handler` advertises
   the roots capability and answers `roots/list` with a `file://` URI for that
-  root. rmcp 3.16 roots helpers are deprecated by SEP-2577 and server-to-client
+  root. rmcp's roots helpers are deprecated by SEP-2577 and server-to-client
   requests are not supported on `2026-07-28+`; keep roots logic in
   `client.rs` and test it directly rather than relying on live fixture calls.
 - **No TLS feature of rmcp is enabled.** HTTP and OAuth run on the workspace `reqwest`
@@ -97,7 +99,7 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   `reqwest` 0.13 without TLS; nothing calls it. Do not use rmcp's reqwest-typed
   constructors (`OAuthState::new`, `AuthorizationManager::new`).
 - `http.rs` is adapted from rmcp 3.16.0 (Apache-2.0); keep the attribution at its top.
-- rmcp is pinned exactly (`=3.16.0`): the protocol moves with each release, and
+- rmcp is pinned exactly (`=3.17.0`): the protocol moves with each release, and
   `preferred_versions` must not be empty or rmcp panics.
 - Servers run on the host, outside the executor. Never log or print a resolved secret,
   token, authorization code, or verifier; rmcp logs the code at DEBUG, so keep its target
@@ -106,9 +108,12 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   server connects. The handle is empty inside `register`.
 - A plugin keeps no process-global state: `/reload` registers again and builds new
   connections, so servers restart on first use afterwards. A reload registers the same `Mcp` instance, and its
-  `Hub` remembers the last `Setup`. When `/mcp` made the change it calls `Hub::keep_running(true)` first, and
-  `Connections::after` then takes over each `Server` whose entry is the same. `retire` stops the rest. A failed
-  reload leaves the old setup in use, so stop nothing before the new one is.
+  `Hub` remembers the `Setup` that the session goes by. For `Registering::Changed`, `Connections::after` takes over each
+  `Server` whose entry is the same. `Registry::on_used` makes the new setup the one in use, and only then does `retire` stop
+  the rest, and each project server that was started in another sandbox than the one that holds now. A reload can fail before
+  that, so stop and replace nothing in `register`.
+- `Link` in `connection.rs` is the one state of a server: down, failed, or up with its tools. Do not add a field beside it that
+  can disagree with it.
 - `unsafe_code` is forbidden. Process groups are rmcp's (`process-wrap`).
 
 ## Testing

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use servo_agent_sdk::helpers::grouped::{self, Grouped};
+use servo_agent_sdk::helpers::headings::{self, Grouped};
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserView, Memories, MemoryBy, Page, PageAction, PageKey,
     PagePart, PastSession, PromptAdornmentSpan, Role, SessionId, display_safe,
@@ -409,7 +409,7 @@ impl Look {
     }
 
     pub(crate) fn page(&self) -> Page {
-        let (rows, source) = grouped::rows(self.clone(), &Group::ALL.map(Group::title));
+        let (rows, source) = headings::rows(self.clone(), &Group::ALL.map(Group::title));
         let mut empty = vec![
             PagePart::text("Nothing to look at yet."),
             PagePart::text(""),
