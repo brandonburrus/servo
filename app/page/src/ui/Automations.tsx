@@ -155,7 +155,7 @@ function One({ all, desk, place, name }: { all: Model; desk: Desk; place: Place;
   const isAtWork = !!it.running?.length;
   const isStarting = all.isStarting(name);
   const { state } = it;
-  const root = it.cwd ?? place.root;
+  const root = it.cwd ?? place.folder;
   const writes = (text: string) => {
     if (root) place.new(root);
     place.writes(text);

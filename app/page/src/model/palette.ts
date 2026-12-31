@@ -2,7 +2,7 @@ import type { PageId } from "./pages";
 import type { Place } from "./place";
 import { Problem } from "./server";
 import { Search } from "./search";
-import { type Item, itemOf } from "./sidebar";
+import { CHATS, type Item, itemOf } from "./sidebar";
 import { Store } from "./store";
 import { ago } from "./words";
 
@@ -17,6 +17,8 @@ export interface Hit {
   end: string;
   /** The workspace whose icon it has. */
   root?: string;
+  /** The icon of a command that has its own. */
+  icon?: "folder";
   path?: string;
   /** It was found for what stood in the field before, and stays only until there is more. */
   isOld?: boolean;
@@ -66,7 +68,7 @@ export class Palette extends Store {
     clearTimeout(this.timer);
     const mine = (this.asked += 1);
     const { root } = this.place;
-    if (!text || !root) {
+    if (!text || !root || root === CHATS) {
       this.paths = [];
       return;
     }
@@ -134,10 +136,11 @@ export class Palette extends Store {
       does("workflows", "Workflows", "Plans that several agents carry out", "", () => place.toPage({ is: "workflows" })),
       does("folder", "Open folder…", "Adds a project", "⌘O"),
       ...(own ? [
-        does("changes", "Show changes", "", "⌘1"),
+        ...(place.canMakeProject ? [{ ...does("make", "Make this chat a project", "Its own folder, with git", "", () => place.makesProject(true)), icon: "folder" } as const] : []),
+        ...(own.isChat ? [] : [does("changes", "Show changes", "", "⌘1")]),
         ...(own.terminals ? [does("terminal", "Show the terminal", "Your own shell, in this session’s folder", "⌃`")] : []),
         ...(own.repository.isShown ? [does("pulls", "Show pull requests", "", "⌘5")] : []),
-        does("undo-files", "Undo changes to files…", "Shows what would change first", "", () => own.openUndo()),
+        ...(own.isChat ? [] : [does("undo-files", "Undo changes to files…", "Shows what would change first", "", () => own.openUndo())]),
         does("cost", "See what this session cost", "By agent, message or model", "", () => desk.runs(own, "cost", "")),
         does("side", "Ask a side question", "Not part of the conversation", "", () => own.slash.showSide()),
         does("compact", "Compact the conversation", "", "", () => desk.runs(own, "compact", "")),

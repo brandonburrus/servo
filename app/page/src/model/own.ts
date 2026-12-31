@@ -38,9 +38,17 @@ export function runsHere(place: Place, at: Conversation, name: string, args: str
       place.toMenu("Effort");
       return true;
     case "diff":
+      if (at.isChat) {
+        at.slash.sayOf(name, "A chat has no files to show. Make it a project first.");
+        return true;
+      }
       place.toTab("Changes");
       return true;
     case "agents":
+      if (!at.hasTab("Agents")) {
+        at.slash.sayOf(name, "No agents in this chat");
+        return true;
+      }
       place.toTab("Agents");
       return true;
     case "jobs":

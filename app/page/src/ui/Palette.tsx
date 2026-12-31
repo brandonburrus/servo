@@ -73,7 +73,7 @@ function Field({ palette, close, place }: { palette: Model; close: () => void; p
                 type="button" id={`hit ${it.id}`} role="option" aria-selected={it === at} tabIndex={-1} className={`hit ${it.id === at?.id ? "on" : ""}`}
                 onMouseMove={() => palette.choose(it.id)} onClick={() => take(it)}
               >
-                <HitIcon place={place} kind={it.kind} {...(it.root ? { root: it.root } : {})} {...(it.path ? { path: it.path } : {})} />
+                <HitIcon place={place} kind={it.kind} {...(it.icon ? { icon: it.icon } : {})} {...(it.root ? { root: it.root } : {})} {...(it.path ? { path: it.path } : {})} />
                 <span className="cut" style={{ flex: "0 1 auto", maxWidth: "60%" }}>{spelled(it.name)}</span>
                 <span className="cut" style={{ flex: 1, textAlign: "left", color: "var(--dim)" }}>{spelled(it.note)}</span>
                 <span style={{ color: "var(--dim)", fontSize: 12 }}>{it.end}</span>
@@ -88,11 +88,11 @@ function Field({ palette, close, place }: { palette: Model; close: () => void; p
   );
 }
 
-function HitIcon({ place, kind, root, path }: { place: Place; kind: string; root?: string; path?: string }) {
+function HitIcon({ place, kind, icon, root, path }: { place: Place; kind: string; icon?: "folder"; root?: string; path?: string }) {
   if (path) return <FileIcon path={path} />;
   if (root) {
     const space = place.desk.space(root);
     return <SpaceIcon icon={space.icon ?? null} color={space.color ?? null} />;
   }
-  return <Ui of={kind === "Settings" ? "sliders-horizontal" : "terminal"} color="var(--dim)" />;
+  return <Ui of={icon ? icon : kind === "Settings" ? "sliders-horizontal" : "terminal"} color="var(--dim)" />;
 }

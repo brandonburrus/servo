@@ -15,11 +15,11 @@ export class Branches extends Store {
   private reading = 0;
   private folder: string | null = null;
 
-  constructor(private readonly ask: Ask, private readonly cwd: () => string) {
+  constructor(private readonly ask: Ask, private readonly cwd: () => string | null) {
     super();
   }
 
-  /** Read where it stands, and with `counts` also how many files have changes. */
+  /** Read where it stands, unless it has no folder that could have a repository, and with `counts` also how many files have changes. */
   async read(counts = false): Promise<Servo.Branches | null> {
     const mine = (this.reading += 1);
     const folder = this.cwd();
@@ -27,6 +27,11 @@ export class Branches extends Store {
       // What another folder had says nothing of this one.
       this.now = null;
       this.folder = folder;
+    }
+    if (folder === null) {
+      this.problem = null;
+      this.changed();
+      return null;
     }
     try {
       const now = await this.ask("workspaces.branches", { folder, changes: counts });
