@@ -496,6 +496,29 @@ async fn a_provider_added_from_the_model_list_is_in_it() {
     assert_eq!(pick.model, "anthropic/large");
 }
 
+/// A command that offers the models itself gets the name and is asked for no model.
+#[tokio::test(start_paused = true)]
+async fn a_provider_added_for_a_command_is_named_to_it() {
+    let admin = Arc::new(Admin::with(vec![with_key()]));
+    let desk = Desk::over(
+        FrontendStart::default(),
+        Some(Arc::clone(&admin) as Arc<dyn ProviderAdmin>),
+    );
+    desk.host.goes_on();
+    desk.ready().await;
+    let shared = Arc::clone(&desk.shared);
+    let session = Arc::clone(desk.host.session()) as Arc<dyn SessionHandle>;
+    let adding = tokio::spawn(seen::acting_on(session, async move {
+        shared.add_provider().await
+    }));
+    desk.step("Another address").await;
+    desk.enter();
+    desk.step("Use $ANTHROPIC_API_KEY").await;
+    desk.enter();
+    let name = adding.await.expect("it ends").expect("well");
+    assert_eq!(name.as_deref(), Some("anthropic"));
+}
+
 #[test]
 fn an_address_is_read_for_its_host_and_its_blanks() {
     assert_eq!(

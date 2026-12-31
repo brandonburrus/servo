@@ -391,3 +391,15 @@ fn only_an_answer_is_one() {
     assert!(why(Asked::Cancelled).contains("cancelled"));
     assert!(why(Asked::Nobody("gone".to_owned())).contains("gone"));
 }
+
+#[test]
+fn only_choices_of_a_question_that_takes_several_start_picked() {
+    let asked = |multiple, picked| {
+        let choices = vec!["Lint".to_owned(), "Tests".to_owned()];
+        let asked = QuestionRequest::new("Which?").with_choices(choices, multiple);
+        asked.with_picked(picked).validate()
+    };
+    assert_eq!(asked(true, vec![0, 1]).unwrap().look.picked, [0, 1]);
+    assert!(asked(false, vec![0]).is_err());
+    assert!(asked(true, vec![2]).is_err());
+}

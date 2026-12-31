@@ -386,12 +386,13 @@ impl Started {
         self.driver.ask_detailed(task).await
     }
 
-    /// Give the session `text`, in the turn that is running or as one of its own, with those
-    /// of `attachments` that its model takes. `false` when it has ended and will read nothing more, which is decided under
-    /// the lock [`end_if_quiet`](Self::end_if_quiet) ends it under.
-    pub(crate) async fn tell(&self, text: &str, attachments: Vec<Attachment>) -> Result<bool> {
+    /// Give the session `input`, in the turn that is running or as one of its own, with those
+    /// of its attachments that the session's model takes. `false` when it has ended and will
+    /// read nothing more, which is decided under the lock that
+    /// [`end_if_quiet`](Self::end_if_quiet) ends it under.
+    pub(crate) async fn tell(&self, input: Input) -> Result<bool> {
         let driver = &self.driver;
-        let input = Input::new(text).with_attachments(attachments);
+        check_from(&input)?;
         let input = that_fit(&driver.aside, &driver.hosted.id(), input)?;
         let files = kept_files(&driver.aside, &driver.hosted.id(), &input).await?;
         let idle = &driver.idle;
@@ -1123,6 +1124,21 @@ impl SessionOps for Driven {
         question: servo_agent_sdk::QuestionRequest,
     ) -> Result<Option<servo_agent_sdk::QuestionReply>> {
         self.hosted.ask_owner(question).await
+    }
+
+    async fn plugin_settings(
+        &self,
+        plugin: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        self.hosted.plugin_settings(plugin).await
+    }
+
+    async fn save_plugin_settings(
+        &self,
+        plugin: &str,
+        settings: Vec<(Vec<String>, serde_json::Value)>,
+    ) -> Result<std::path::PathBuf> {
+        self.hosted.save_plugin_settings(plugin, settings).await
     }
 
     fn apply_config_later(&self) -> Result<()> {

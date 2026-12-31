@@ -5083,8 +5083,11 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
     }
     // What each does stands in a column of its own beside them.
     let label = |choice: &str| cells(&servo_agent_sdk::without_escapes(choice));
-    let widest = question.choices.iter().map(|it| label(it)).max();
-    let about = question.look.about.get(index).filter(|it| !it.is_empty());
+    let about = |index: usize| question.look.about.get(index).filter(|it| !it.is_empty());
+    let explained = question.choices.iter().enumerate();
+    let explained = explained.filter(|(index, _)| about(*index).is_some());
+    let widest = explained.map(|(_, it)| label(it)).max();
+    let about = about(index);
     let about = about.map(|about| {
         let gap = widest.unwrap_or_default().saturating_sub(cells(&choice)) + 3;
         let about = servo_agent_sdk::without_escapes(about);
@@ -5107,6 +5110,54 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
         .collect()
 }
 
+/// One row of the choices of a question.
+enum ChoiceRow {
+    Choice(usize),
+    /// What the choices below it have in common.
+    Heading(String),
+    Gap,
+}
+
+/// The choices of `question` with the headings that they stand under. A gap sets each group
+/// apart, also from the choices after it that have no heading.
+fn choice_rows(question: &Question) -> Vec<ChoiceRow> {
+    let mut rows = Vec::with_capacity(question.choices.len());
+    let mut under = "";
+    for index in 0..question.choices.len() {
+        let group = question.look.groups.get(index).map_or("", String::as_str);
+        if group != under {
+            if index > 0 {
+                rows.push(ChoiceRow::Gap);
+            }
+            if !group.is_empty() {
+                let heading = servo_agent_sdk::without_escapes(group);
+                rows.push(ChoiceRow::Heading(one_line(&heading, usize::MAX)));
+            }
+            under = group;
+        }
+        rows.push(ChoiceRow::Choice(index));
+    }
+    rows
+}
+
+/// What the question says of the selected choice, in as many rows as the longest of these
+/// texts takes, so that the box keeps its height while the selection moves.
+fn choice_detail(question: &Question, inner: usize) -> Vec<String> {
+    let of = |detail: &String| match detail.trim().is_empty() {
+        true => Vec::new(),
+        false => wrap(&servo_agent_sdk::without_escapes(detail), inner),
+    };
+    let details = question.look.details.iter();
+    let height = details.map(|it| of(it).len()).max().unwrap_or_default();
+    let on = question.look.details.get(question.pick);
+    let mut rows = on.map(of).unwrap_or_default();
+    rows.resize(height, String::new());
+    for row in rows.iter_mut().skip(1) {
+        row.drain(..row.len() - row.trim_start().len());
+    }
+    rows
+}
+
 /// How many inner rows the owner-question box needs, within what the layout lends
 /// it. The choices or draft keep at least one row so they are always visible.
 fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
@@ -5121,7 +5172,9 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
             true => 0,
             false => 1 + context,
         };
-        question.choices.len() + usize::from(question.blank) + context
+        let detail = choice_detail(question, inner).len();
+        let detail = detail + usize::from(detail > 0);
+        choice_rows(question).len() + detail + usize::from(question.blank) + context
     } else {
         question_answer(question, inner).lines.len().max(1)
     };
@@ -5190,6 +5243,9 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     let choice_lines: Vec<Vec<(String, Role)>> = (0..question.choices.len())
         .map(|index| question_choice(view, index, inner))
         .collect();
+    let laid = choice_rows(question);
+    let detail = choice_detail(question, inner);
+    let detail_total = detail.len() + usize::from(!detail.is_empty());
     let answer = question_answer(question, inner);
     let takes_context = choice && !question.look.only_choices;
     let context_input = takes_context.then(|| question_input(&question.context, inner));
@@ -5212,7 +5268,7 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         .as_ref()
         .map_or(0, |input| input.lines.len().max(1));
     let body_total = if choice {
-        choice_lines.len() + usize::from(choice_alert) + context_gap + context_total
+        laid.len() + detail_total + usize::from(choice_alert) + context_gap + context_total
     } else {
         answer.lines.len().max(1)
     };
@@ -5233,28 +5289,32 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     };
 
     let alert_rows = usize::from(choice_alert && body_rows >= 2);
-    let show_context = choice
-        && context_input.is_some()
-        && body_rows > choice_lines.len() + alert_rows + context_gap;
+    // What a choice does stays in view before the other choices do, which scroll.
+    let detail_rows = detail.len().min(body_rows.saturating_sub(alert_rows + 1));
+    let whole = laid.len() + detail_rows + alert_rows;
+    let detail_gap = usize::from(detail_rows > 0 && body_rows > whole);
+    let whole = whole + detail_gap;
+    let show_context = choice && context_input.is_some() && body_rows > whole + context_gap;
     let context_gap_rows = if show_context { context_gap } else { 0 };
     let context_rows = if show_context {
         body_rows
-            .saturating_sub(choice_lines.len() + alert_rows + context_gap_rows)
+            .saturating_sub(whole + context_gap_rows)
             .min(context_total)
     } else {
         0
     };
-    let choice_rows = body_rows
-        .saturating_sub(alert_rows + context_gap_rows + context_rows)
-        .min(choice_lines.len());
-    let first_choice = if choice_rows == 0 {
-        0
-    } else {
-        question
-            .pick
-            .saturating_sub(choice_rows.saturating_sub(1))
-            .min(question.choices.len().saturating_sub(choice_rows))
-    };
+    let below = detail_gap + detail_rows + alert_rows + context_gap_rows + context_rows;
+    let choice_rows = body_rows.saturating_sub(below).min(laid.len());
+    let picked = laid
+        .iter()
+        .position(|row| matches!(row, ChoiceRow::Choice(index) if *index == question.pick))
+        .unwrap_or_default();
+    let first_choice = picked
+        .saturating_sub(choice_rows.saturating_sub(1))
+        .min(laid.len().saturating_sub(choice_rows));
+    let detail_start = choice_rows + detail_gap;
+    let alert_start = detail_start + detail_rows;
+    let context_start = alert_start + alert_rows + context_gap_rows;
     let first_answer = if body_rows == 0 {
         0
     } else {
@@ -5309,21 +5369,34 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
             if choice {
                 let inside = inside_box(area);
                 if at < choice_rows {
-                    let index = first_choice + at;
-                    view.press(inside, y, Press::Choice(index));
-                    if index == question.pick {
-                        on = Some(y);
+                    match laid.get(first_choice + at) {
+                        Some(&ChoiceRow::Choice(index)) => {
+                            view.press(inside, y, Press::Choice(index));
+                            if index == question.pick {
+                                on = Some(y);
+                            }
+                            for (text, role) in choice_lines.get(index).into_iter().flatten() {
+                                text_width += cells(text);
+                                spans.push(Span::styled(text.clone(), palette.style(*role)));
+                            }
+                        }
+                        Some(ChoiceRow::Heading(heading)) => {
+                            let line = clamp(heading, inner);
+                            text_width = cells(&line);
+                            spans.push(Span::styled(line, palette.style(Role::Dim)));
+                        }
+                        Some(ChoiceRow::Gap) | None => {}
                     }
-                    for (text, role) in choice_lines.get(index).into_iter().flatten() {
-                        text_width += cells(text);
-                        spans.push(Span::styled(text.clone(), palette.style(*role)));
-                    }
-                } else if alert_rows == 1 && at == choice_rows {
+                } else if at >= detail_start && at < alert_start {
+                    let line = question_drawn_line(&detail, at - detail_start, detail_rows, inner);
+                    text_width = cells(&line);
+                    spans.push(Span::styled(line, palette.style(Role::Dim)));
+                } else if alert_rows == 1 && at == alert_start {
                     let line = clamp("Select at least one choice.", inner);
                     text_width = cells(&line);
                     spans.push(Span::styled(line, palette.style(Role::Alert)));
-                } else if show_context && at >= choice_rows + alert_rows + context_gap_rows {
-                    let context_at = at - choice_rows - alert_rows - context_gap_rows;
+                } else if show_context && at >= context_start {
+                    let context_at = at - context_start;
                     view.press(inside, y, Press::Beside);
                     if let Some(context) = &context_input {
                         if context_at == 0 && context.empty {
@@ -5404,7 +5477,7 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         && let Some(context) = &context_input
     {
         let input_at = context.cursor_row.saturating_sub(first_context);
-        let row = body_start + choice_rows + alert_rows + context_gap_rows + input_at;
+        let row = body_start + context_start + input_at;
         let y = area.y + 1 + row as u16;
         let x = area.x + FIELD_INSET as u16 + context.cursor_col as u16;
         frame.set_cursor_position((

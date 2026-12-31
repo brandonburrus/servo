@@ -44,7 +44,7 @@ the topic that owns the contract you are changing.
 * [Long commands](long-commands.md) - What happens when a `bash` call reaches the default time limit: it goes on as a background job, with its output, its permissions, and a wake.
 * [Wakes](wakes.md) - The `wake` command: how the model waits for background commands and agents, which jobs a wake covers, waking on a time or on output, and how a job's end is told once.
 * [Agent mentions](agent-mentions.md) - The `@agent` mention in the prompt field: what counts as one, and what the main session, which does the delegating, is told.
-* [Critic](critic.md) - The planned critic: a read-only agent on a model from another company that looks for problems in a plan or a change when the owner asks.
+* [Critic](critic.md) - `/critic`, a read-only agent on a model from another company that looks for problems in a plan or a change when the owner asks.
 * [Claude Code and Codex as agents](program-agents.md) - The planned @claude-code and @codex: how a session hands a task to the owner's own Claude Code or Codex, what Servo can and can't guard there, and how the answer comes back.
 * [Widgets](widgets.md) - The planned widgets: small programs that an owner asks Servo to make, which add an entry, a line, a page, or a command to the interface, and run in the sandbox without a say in permissions.
 * [Terminal attachments](terminal-attachments.md) - The ways to attach an image, a PDF, or a recording from the terminal: a key that reads the clipboard, a pasted path, and an @ mention, with the placeholder the field shows.

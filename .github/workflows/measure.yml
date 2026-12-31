@@ -1,0 +1,246 @@
+name: Measure
+
+# What the workflows `Benchmark` and `Evals` have in common: build Servo, share the work among
+# machines, and report. The environment `evals` makes every start wait for the owner's
+# approval, since only its jobs get the key.
+on:
+  workflow_call:
+    inputs:
+      kind:
+        description: benchmark or evals
+        type: string
+        required: true
+      suites:
+        type: string
+      tasks:
+        type: string
+        required: true
+      repeats:
+        type: string
+      jobs:
+        type: string
+        required: true
+      total_usd:
+        type: string
+        required: true
+      month_share:
+        type: string
+        required: true
+      base:
+        type: string
+      goes_on:
+        type: string
+    secrets:
+      OPENCODE_API_KEY:
+        required: true
+
+permissions: {}
+
+env:
+  # Terminal-Bench 4.1.0 and the version of OpenCode that Servo is compared with. A new one
+  # of either starts a new series of results.
+  TERMINAL_BENCH: 4070d6cef56a7d20cb5dc98d5e10ada88a6b9440
+  OPENCODE_VERSION: 1.19.6
+  OPENCODE_INTEGRITY: sha512-SUQS023u46+2+wMUej1Cm8VSFpHUd2c6cO4m2r7suRaCgrdIjR1iXr7ebl31xb/gHzaYS65xnj1fxRqHpzhU1A==
+  KIND: ${{ inputs.kind }}
+  IMAGE: python:3.13@sha256:c755b9da2bbf247d2ee0b9ea65436657f28b6e16fe086a8f5a3db99eea1d46de
+
+jobs:
+  build:
+    name: Build Servo
+    runs-on: ubuntu-latest
+    # Twice the limit of a release's build in release.yml, since there can be two.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      - name: Number the machines
+        id: parts
+        env:
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          case "$JOBS" in [1-9] | 10) ;; *) echo "::error::jobs is from 1 to 10"; exit 1 ;; esac
+          echo "parts=$(seq "$JOBS" | jq --slurp --compact-output .)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # Before anybody is asked to approve a run that would stop at once.
+      - name: Check the inputs
+        env:
+          SUITES: ${{ inputs.suites }}
+          TASKS: ${{ inputs.tasks }}
+          REPEATS: ${{ inputs.repeats }}
+          TOTAL_USD: ${{ inputs.total_usd }}
+          MONTH_SHARE: ${{ inputs.month_share }}
+          PART: 1/${{ inputs.jobs }}
+          BASE: ${{ inputs.base }}
+        run: quality/run.sh --plan
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          target: x86_64-unknown-linux-musl
+          cache: false
+      - name: Install the musl C compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+      - name: Build
+        run: |
+          cargo build --profile dist --locked -p servo-agent --bin servo \
+            --target x86_64-unknown-linux-musl
+      - name: Get the other commit
+        if: inputs.base != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.base }}
+          path: base
+          persist-credentials: false
+      # In a folder for its output of its own: the two builds share no files.
+      - name: Build the other commit
+        if: inputs.base != ''
+        working-directory: base
+        run: |
+          cargo build --profile dist --locked -p servo-agent --bin servo \
+            --target x86_64-unknown-linux-musl
+          mv target/x86_64-unknown-linux-musl/dist/servo \
+            ../target/x86_64-unknown-linux-musl/dist/servo-base
+      - name: Keep the binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: servo
+          path: |
+            target/x86_64-unknown-linux-musl/dist/servo
+            target/x86_64-unknown-linux-musl/dist/servo-base
+          if-no-files-found: error
+          retention-days: 7
+
+  run:
+    name: Run part ${{ matrix.part }}
+    needs: build
+    runs-on: ubuntu-latest
+    environment: evals
+    # An exception to the 10 minute cap of the other jobs: one attempt at a task may take an
+    # hour. What is done after this time is kept, and another run goes on from there.
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.build.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check out Terminal-Bench
+        if: inputs.kind == 'benchmark'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: harbor-framework/terminal-bench
+          ref: ${{ env.TERMINAL_BENCH }}
+          path: terminal-bench
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Get the binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: servo
+          path: bin
+      - name: Get OpenCode
+        if: inputs.kind == 'benchmark'
+        run: |
+          curl -fsSL --retry 3 --output opencode.tgz \
+            "https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-$OPENCODE_VERSION.tgz"
+          test "sha512-$(openssl dgst -sha512 -binary opencode.tgz | base64 --wrap=0)" = "$OPENCODE_INTEGRITY"
+          tar -xzf opencode.tgz --strip-components=2 --directory bin package/bin/opencode
+      - name: Get what the earlier run did
+        if: inputs.goes_on != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: results
+          path: out
+          run-id: ${{ inputs.goes_on }}
+          github-token: ${{ github.token }}
+      - name: Run
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          SUITES: ${{ inputs.suites }}
+          TASKS: ${{ inputs.tasks }}
+          REPEATS: ${{ inputs.repeats }}
+          TOTAL_USD: ${{ inputs.total_usd }}
+          MONTH_SHARE: ${{ inputs.month_share }}
+          PART: ${{ matrix.part }}/${{ inputs.jobs }}
+          BASE: ${{ inputs.base }}
+        run: |
+          chmod 0755 bin/*
+          code=0
+          quality/run.sh || code=$?
+          # Stopped at a limit: what is done counts, and another run can go on.
+          if [ "$code" = 3 ]; then echo "::warning::Part $PART stopped at a limit"; else exit "$code"; fi
+      # Agents run in containers that hold the key, and anyone can read what is kept here.
+      - name: Drop every file with the key in it
+        if: always()
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          test -n "$OPENCODE_API_KEY"
+          mkdir -p out/trials
+          sudo chown -R "$(id -u)" out
+          { grep -rlaF --null -e "$OPENCODE_API_KEY" out || true; } | xargs -0r rm -v --
+      - name: Keep the records
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: part-${{ matrix.part }}
+          path: |
+            out/trials.jsonl
+            out/trials/**/events-*.jsonl
+            out/trials/**/errors-*.txt
+            out/trials/**/agent/servo.jsonl
+            out/trials/**/agent/servo.stderr
+            out/trials/**/agent/opencode.txt
+            out/trials/**/verifier/*
+          if-no-files-found: ignore
+          retention-days: 30
+
+  report:
+    name: Report
+    needs: run
+    if: always() && needs.run.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Get the records
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: part-*
+          path: parts
+      - name: Say what they show
+        run: |
+          mkdir results
+          # Each part starts from all that the earlier run did, so lines can come twice.
+          # One part alone is unpacked without a folder of its own.
+          find parts -name trials.jsonl -print0 | xargs -0 cat | awk '!seen[$0]++' > results/trials.jsonl
+          test -s results/trials.jsonl
+          uv run --locked --project quality python -m servo_bench "$KIND" report results \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep all records
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: results
+          path: results/trials.jsonl
+          retention-days: 90

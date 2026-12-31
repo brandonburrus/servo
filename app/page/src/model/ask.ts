@@ -22,6 +22,10 @@ export interface Rule {
 export interface Question {
   id: Servo.QuestionId;
   choices: string[];
+  /** What is said of each choice, in their order, and empty where nothing is. */
+  notes: string[];
+  /** The choices that start picked. */
+  picked: string[];
   takesSeveral: boolean;
   /** Whether what the owner writes in the field is an answer. */
   takesWords: boolean;
@@ -86,6 +90,11 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
   const choices = it.choices ?? [];
   ask.question = {
     id: it.question_id, choices, takesSeveral: !!it.multiple && !it.page,
+    notes: choices.map((_, n) => {
+      const said = [it.groups?.[n], it.about?.[n], it.details?.[n]];
+      return said.filter((one) => !!one).map((one) => spelled(one!)).join(" · ");
+    }),
+    picked: it.multiple && !it.page ? choices.filter((_, n) => it.picked?.includes(n)) : [],
     takesWords: !it.page && !it.only_choices && !it.secret && (!choices.length || !!it.own_words),
     allowsBlank: !!it.allow_blank,
   };
@@ -99,6 +108,7 @@ function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
     } else {
       // What it asks for is not all known, so only the choice that changes nothing is left.
       ask.question.choices = choices.slice(-1);
+      ask.question.notes = ask.question.notes.slice(-1);
       ask.reasons.push("This app is too old to show all of it. Answer it in a terminal");
     }
   }
