@@ -2,9 +2,7 @@
 
 use std::sync::Arc;
 
-use servo_agent_sdk::{
-    CallId, CommittedPayload, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
-};
+use servo_agent_sdk::{CallId, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest};
 
 use super::super::Ids;
 use super::waiting::Waiting;
@@ -45,19 +43,7 @@ pub(crate) async fn ask(
     if emitter.failure().is_some() {
         return Asked::Cancelled("the session log cannot record a question".to_owned());
     }
-    let requested = attempt.request(CommittedPayload::QuestionRequested {
-        question_id: question_id.clone(),
-        call_id: call_id.clone(),
-        question: request.question,
-        title: request.title,
-        choices: request.choices,
-        multiple: request.multiple,
-        allow_blank: request.allow_blank,
-        own_words: request.own_words,
-        look: request.look,
-        page: request.page,
-        agent: None,
-    });
+    let requested = attempt.request(request.requested(question_id.clone(), call_id.clone(), None));
     if !requested {
         return Asked::Cancelled("the session log cannot record a question".to_owned());
     }
