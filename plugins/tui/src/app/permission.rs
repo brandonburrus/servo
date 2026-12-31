@@ -785,7 +785,10 @@ impl App {
     /// the line it was pressed over.
     pub(crate) fn take_agents(&mut self) {
         self.taking_agents = !self.agent_asks.is_empty();
-        self.bring_agents_forward();
+        match self.taking_agents {
+            true => self.bring_agents_forward(),
+            false => self.open_later(),
+        }
     }
 
     /// A key while a permission question is on screen.

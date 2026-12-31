@@ -7751,6 +7751,8 @@ fn owner_question_full(
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     })
 }
 
@@ -7811,6 +7813,7 @@ fn question_resolved(id: &str, outcome: servo_agent_sdk::QuestionOutcome) -> Str
     event(CommittedPayload::QuestionResolved {
         question_id: QuestionId::from(id.to_owned()),
         outcome,
+        said: None,
     })
 }
 
@@ -8137,6 +8140,8 @@ fn paged_question(id: &str) -> StreamItem {
         look: servo_agent_sdk::QuestionLook::default(),
         page: Some(Box::new(page)),
         agent: None,
+        steps: Vec::new(),
+        later: false,
     })
 }
 
@@ -11411,6 +11416,8 @@ fn every_text_of_an_event_is_cleaned() {
         look,
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     }
     .into();
     Conversation::sanitize(&mut payload);

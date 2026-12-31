@@ -234,7 +234,7 @@ pub fn recovery_with(
     // outlives the turn that started it, and one that never ran in a turn can ask as well.
     let mut recovery = Recovery {
         turn_id: None,
-        repair: open.closing(UNANSWERED_PERMISSION_NOTE),
+        repair: open.closing(UNANSWERED_PERMISSION_NOTE, true),
         last_seq,
         last_counter: events.iter().map(counter_of).max().unwrap_or(0),
     };
@@ -249,7 +249,7 @@ pub(crate) fn copy_recovery(events: &[Event]) -> Vec<CommittedPayload> {
     let open = Unsettled::in_log(events);
     let mut recovery = Recovery {
         turn_id: None,
-        repair: open.closing("the session was forked before the user answered"),
+        repair: open.closing("the session was forked before the user answered", false),
         last_seq: 0,
         last_counter: events.iter().map(counter_of).max().unwrap_or(0),
     };
@@ -601,6 +601,7 @@ fn counter_of(event: &Event) -> u64 {
         | EventPayload::OutsideMessage { msg_id, .. }
         | EventPayload::DeveloperMessage { msg_id, .. }
         | EventPayload::AgentReport { msg_id, .. }
+        | EventPayload::QuestionAnswered { msg_id, .. }
         | EventPayload::HookContext { msg_id, .. }
         | EventPayload::AgentDirections { msg_id, .. }
         | EventPayload::ModelResponse { msg_id, .. } => [Some(msg_id.as_str()), None],

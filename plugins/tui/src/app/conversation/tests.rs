@@ -88,6 +88,7 @@ fn read_of(block: &Block) -> Vec<String> {
             };
             vec![line(ran, &it.command)]
         }
+        Block::Answer { name, answer } => vec![line(&format!("answer to {name}"), answer)],
         Block::Skill { name } => vec![format!("ok: skill {name}")],
         Block::Report { title, words, .. } => {
             let from = match (title.strip_prefix("From "), title.split_once(" agent ")) {

@@ -17,8 +17,8 @@ use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, BrowserCell, CallId, ContentPart,
     Escalation, Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, Machine,
     NetworkGrant, NoticeKind, PermissionAnswer, PermissionId, QuestionId, QuestionLook,
-    QuestionReply, ReapOutcome, SecretAnswer, StartupQuestion, ToolCallDelta, TransientPayload,
-    TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    QuestionReply, QuestionStep, ReapOutcome, SecretAnswer, StartupQuestion, ToolCallDelta,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, SessionId, StreamItem,
@@ -394,6 +394,9 @@ pub(crate) enum Block {
     /// It is drawn the way a reply is and is not part of the conversation: a
     /// command talks to the person, so nothing it says is logged or sent.
     Output(String),
+    /// What the person answered to a question that waited, which came to the model as a
+    /// message.
+    Answer { name: String, answer: String },
     /// Something the session could not do, or wants read.
     Note { kind: NoteKind, text: String },
     /// What happened to a run of a workflow.
@@ -1165,6 +1168,15 @@ impl Standing {
         self.drawn = true;
     }
 
+    /// A box that the person opened with a key, so that what they type next is for it.
+    pub(crate) fn opened() -> Self {
+        Self {
+            drawn: true,
+            since: Some(Instant::now()),
+            told: false,
+        }
+    }
+
     /// The reader has nothing left to read.
     pub(crate) fn caught_up(&mut self) {
         if self.drawn {
@@ -1175,6 +1187,13 @@ impl Standing {
     /// Whether a key read now was typed with the box on screen.
     pub(crate) fn seen(&self) -> bool {
         self.since.is_some()
+    }
+
+    /// Start the time again that the box has to stand before it is answered.
+    pub(crate) fn wait_again(&mut self) {
+        if let Some(since) = &mut self.since {
+            *since = Instant::now();
+        }
     }
 
     /// Whether the box has also stood long enough to have been read.
@@ -1466,6 +1485,13 @@ pub(crate) struct Question {
     pub(crate) blank: bool,
     /// What has to be read first. It has the whole screen.
     pub(crate) reading: Option<ReadFirst>,
+    /// What was answered, when it is one of [`several`](Self::several).
+    taken: Option<QuestionReply>,
+    /// The questions that are asked together with it.
+    pub(crate) several: Option<Box<steps::Several>>,
+    /// Whether no call waits for the answer, so that it can be closed and stays.
+    pub(crate) later: bool,
+    pub(crate) preview: steps::PreviewScroll,
     pub(crate) standing: Standing,
 }
 
@@ -1496,6 +1522,10 @@ impl Question {
             selected,
             blank: false,
             reading: None,
+            taken: None,
+            several: None,
+            later: false,
+            preview: steps::PreviewScroll::default(),
             standing: Standing::default(),
         }
     }
@@ -1541,6 +1571,9 @@ impl Question {
         if let Some(reading) = &self.reading {
             return Some(reading.scroll_by(down, WHEEL));
         }
+        if self.in_summary() {
+            return None;
+        }
         if self.is_choice() {
             let last = self.choices.len() - 1;
             let next = match down {
@@ -1574,11 +1607,13 @@ pub(crate) struct WaitingQuestion {
     allow_blank: bool,
     look: QuestionLook,
     page: Option<Box<QuestionPage>>,
+    steps: Vec<QuestionStep>,
+    later: bool,
 }
 
 impl From<WaitingQuestion> for Question {
     fn from(asked: WaitingQuestion) -> Self {
-        Self::new(
+        let mut question = Self::new(
             asked.id,
             asked.text,
             asked.title,
@@ -1588,7 +1623,9 @@ impl From<WaitingQuestion> for Question {
         )
         .with_look(asked.look)
         .on_page(asked.page)
-        .asked_by(asked.agent, asked.call_id)
+        .asked_by(asked.agent, asked.call_id);
+        question.later = asked.later;
+        question.in_steps(asked.steps)
     }
 }
 
@@ -2855,7 +2892,7 @@ impl App {
             | Front::Leaving
             | Front::Grant
             | Front::Permission
-            | Front::Question) => self.wheel_box(front, event.row, down),
+            | Front::Question) => self.wheel_box(front, (event.column, event.row), down),
             Front::Startup | Front::ForceStop | Front::Prompt => None,
         };
         moved.unwrap_or_else(|| self.scroll_by(!down, WHEEL))
@@ -2867,7 +2904,7 @@ impl App {
     /// transcript above is what a person reads to answer it. The wheel never moves
     /// the choice of an approval, a grant request or a permission question: a scroll nobody meant
     /// must not change what `Enter` grants. Nor does it move a box nobody has seen.
-    fn wheel_box(&mut self, front: Front, row: u16, down: bool) -> Option<bool> {
+    fn wheel_box(&mut self, front: Front, (column, row): (u16, u16), down: bool) -> Option<bool> {
         let over_answer = self.answer_top.is_some_and(|top| row >= top);
         match front {
             Front::Approval => {
@@ -2894,6 +2931,9 @@ impl App {
                 let question = self.question.as_mut()?;
                 let paged = question.reading.is_some() && !browses;
                 let read = (over_answer || paged) && question.standing.seen();
+                if read && !paged && question.is_preview_at(column, row) {
+                    return Some(question.scroll_preview(down, WHEEL));
+                }
                 read.then(|| question.wheel(down)).flatten()
             }
             _ => None,
@@ -3075,6 +3115,7 @@ impl App {
             if self.covers_the_prompt() {
                 self.paste_into_prompt(text);
             }
+        } else if question.in_summary() {
         } else if question.is_choice() {
             if question.context_focused {
                 question.context.paste(text);
@@ -4136,10 +4177,7 @@ impl App {
     fn question_key(&mut self, keymap: &Keymap, key: &KeyEvent) -> Action {
         let standing = self.question.as_ref().map(|question| &question.standing);
         let settled = standing.is_some_and(Standing::settled);
-        let refuses = matches!(
-            keymap.question(key),
-            Some(KeyAction::QuestionDecline | KeyAction::Cancel | KeyAction::Interrupt)
-        );
+        let refuses = steps::refuses(keymap.question(key));
         if !refuses && !standing.is_some_and(Standing::seen) {
             if self.covers_the_prompt() {
                 self.write_beneath(key);
@@ -4152,6 +4190,9 @@ impl App {
             .is_some_and(|question| question.reading.is_some())
         {
             return self.reading_key(keymap, key, settled);
+        }
+        if let Some(action) = self.step_key(keymap, key) {
+            return action;
         }
         if self.scroll_behind(keymap, key, Context::Question) {
             return Action::None;
@@ -4195,7 +4236,8 @@ impl App {
                 true => self.submit_question(),
                 false => Action::None,
             },
-            Some(KeyAction::QuestionDecline | KeyAction::Cancel) => self.decline_question(),
+            Some(KeyAction::QuestionDecline | KeyAction::Cancel) => self.leave_question(key, false),
+            Some(KeyAction::QuestionRefuse) => self.leave_question(key, true),
             Some(KeyAction::Interrupt) => self.interrupt_question(),
             Some(KeyAction::CursorUp) => {
                 if choice && !context {
@@ -4250,7 +4292,7 @@ impl App {
                 };
             }
             Some(KeyAction::QuestionDecline | KeyAction::Cancel) => {
-                return self.decline_question();
+                return self.leave_question(key, false);
             }
             Some(KeyAction::Interrupt) => return self.interrupt_question(),
             _ => {
@@ -4307,51 +4349,38 @@ impl App {
     }
 
     fn submit_question(&mut self) -> Action {
-        let Some(question) = &self.question else {
+        let Some(question) = &mut self.question else {
             return Action::None;
         };
-        if !question.is_choice() {
-            if !question.allow_blank && question.answer.text().trim().is_empty() {
-                if let Some(question) = &mut self.question {
-                    question.blank = true;
-                }
-                return Action::None;
-            }
-            let answer = question.answer.draft().text;
-            if question.look.secret {
-                let secret = SecretAnswer::new(answer.trim());
-                return self.resolve_question(QuestionReply::Secret(secret));
-            }
-            return self.resolve_question(QuestionReply::Answered(answer));
-        }
-        let choices: Vec<String> = if question.multiple {
-            let selected: Vec<String> = question
-                .choices
-                .iter()
-                .zip(&question.selected)
-                .filter(|(_, picked)| **picked)
-                .map(|(choice, _)| choice.clone())
-                .collect();
-            if selected.is_empty() {
-                if let Some(question) = &mut self.question {
-                    question.blank = true;
-                }
-                return Action::None;
-            }
-            selected
-        } else {
-            let Some(choice) = question.choices.get(question.pick) else {
-                return Action::None;
+        if question.in_summary() {
+            return match question.replies() {
+                Some(replies) => self.resolve_question(replies),
+                None => Action::None,
             };
-            vec![choice.clone()]
+        }
+        let Some(reply) = question.reply() else {
+            return Action::None;
         };
-        let draft = question.context.draft().text;
-        let context = (!draft.trim().is_empty()).then_some(draft);
-        self.resolve_question(QuestionReply::AnsweredChoices { choices, context })
+        if question.several.is_none() {
+            return self.resolve_question(reply);
+        }
+        question.taken = Some(reply);
+        let next = question.step() + 1;
+        self.go_to_step(next);
+        Action::None
     }
 
-    fn decline_question(&mut self) -> Action {
-        self.resolve_question(QuestionReply::Declined)
+    /// End the question without an answer. One that waits is only closed, unless the person
+    /// `refuses` it.
+    fn leave_question(&mut self, key: &KeyEvent, refuses: bool) -> Action {
+        let waits = self.question.as_ref().is_some_and(|it| it.later);
+        match (waits, refuses) {
+            (true, false) => self.close_later(),
+            (false, true) => {}
+            _ if self.asks_twice(key) => {}
+            _ => return self.resolve_question(QuestionReply::Declined),
+        }
+        Action::None
     }
 
     /// Stop the turn, which takes its question with it. What an agent asks is no reason to stop
@@ -4363,6 +4392,9 @@ impl App {
         if self.status.busy() {
             self.status = Status::Stopping;
             return Action::Interrupt;
+        }
+        if self.question.as_ref().is_some_and(|it| it.later) {
+            self.close_later();
         }
         Action::None
     }
@@ -4843,6 +4875,7 @@ impl App {
             | KeyAction::QuestionSubmit
             | KeyAction::QuestionNewline
             | KeyAction::QuestionDecline
+            | KeyAction::QuestionRefuse
             | KeyAction::ForceStopConfirm
             | KeyAction::ForceStopCancel
             | KeyAction::AgentsPrevious
@@ -5224,11 +5257,13 @@ pub(crate) use browse::{Browse, Reveal, Stood};
 pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) use open::{Opened, Spot};
+mod later;
 pub(crate) mod permission;
 pub(crate) mod proofing;
 mod queue;
 pub(crate) mod recall;
 mod reviewing;
+mod steps;
 pub(crate) mod vim;
 mod widgets;
 

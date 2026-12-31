@@ -115,6 +115,7 @@ impl InspectedStep {
                     | EventPayload::OutsideMessage { msg_id, .. }
                     | EventPayload::DeveloperMessage { msg_id, .. }
                     | EventPayload::AgentReport { msg_id, .. }
+                    | EventPayload::QuestionAnswered { msg_id, .. }
                     | EventPayload::HookContext { msg_id, .. }
                     | EventPayload::AgentDirections { msg_id, .. },
                     StepKind::Message,

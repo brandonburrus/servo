@@ -118,7 +118,8 @@ The default view maps each event to at most one message:
 | `permission.reviewed`, `permission.requested`, `permission.resolved`, `permission.remembered`, `permission.forgotten`, `permission.mode_changed` | No message. These record whether a line may run, what the session was allowed, and its permission mode. A refused call's `tool.vetoed` tells the model. |
 | `grant.requested`, `grant.resolved`, `grant.forgotten` | No message. A grant changes what a job may listen on; its refusal is the job command's error. |
 | `hook.completed`, `steer.refused`, `mcp.elicitation.requested`, `mcp.elicitation.resolved` | No message. Hook outcomes, refused steers, and MCP elicitation records are bookkeeping. |
-| `question.requested`, `question.resolved` | No message. These record a model-authored question to the owner and its outcome on a plane separate from approvals; the answer and context reach the model only as the hosting command's output. |
+| `question.requested`, `question.resolved` | No message. These record a model-authored question to the owner and its outcome on a plane separate from approvals; the answer and context reach the model as the hosting command's output. |
+| `question.answered` | A report message with what the owner said to a question that waited while the model worked. |
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `thinking.dropped`, `turn.finished` | No message. These record the mechanics of a turn. |
 | `model.changed`, `model.backup_skipped` | No message. They record a model switch, and a backup model that could not take over. |
@@ -131,8 +132,10 @@ The default view maps each event to at most one message:
 Question records are kept apart from approvals: a question is information, never
 permission, and an answer never approves a rerun. `question.requested` carries
 the redacted question text, its optional title, choices, multi-select flag, and
-the call waiting for it; `question.resolved` carries only the outcome
-(`answered`, `declined`, or `cancelled`), never the answer or context.
+the call waiting for it; `question.resolved` carries the outcome
+(`answered`, `declined`, `cancelled`, or `withdrawn`) and not the answer or context. Only for a
+question that waits while the model works, the log holds the redacted answer, because the
+model's context is rebuilt from it.
 
 The fold produces a `questions` list of redacted question metadata and outcome
 records in log order, with no transcript message. A question has no deadline of
@@ -323,7 +326,8 @@ turn:
   with `deny` by `policy`, and a call that had not started receives
   `tool.vetoed`, which says that nothing on its line ran,
 - every question request with no resolution receives `question.resolved` with
-  `cancelled`, and the result of its call says no answer was given,
+  `cancelled`, and the result of its call says no answer was given. One that waits while
+  the model works stays open instead,
 - every open MCP elicitation receives `mcp.elicitation.resolved` with action
   `cancel`, source `cancel`, and reason `cancelled`,
 - every tool call with no result receives a tool result,

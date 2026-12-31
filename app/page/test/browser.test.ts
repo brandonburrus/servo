@@ -576,6 +576,10 @@ describe.skipIf(!CHROMIUM)("a tab", () => {
     const [, next] = /Go on with `browser read --from (e\d+)`/.exec(first)!;
     const last = Number(/Row (\d+) of(?![\s\S]*Row \d+ of)/.exec(first)![1]);
     expect(await run("read", "--from", next!)).toMatch(new RegExp(`Row ${last + 1} of`));
+  });
+
+  it("finds a row of a long page that was cut, and says when nothing is there", async () => {
+    await run("open", `${own}/long`);
     expect(await run("read", "--find", "row 1999 of")).toContain("Row 1999");
     expect(await run("read", "--find", "nowhere")).toContain('Nothing here has "nowhere"');
   });

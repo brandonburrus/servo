@@ -161,6 +161,8 @@ curl https://crates.io/api/v1/crates/serde
 - **Anything but one of the offered choices is a no.**
 - **A question of the model** (`ask-user`) is a form. When the editor has none and no other surface is open, the
   model is told that nobody can answer it here and to ask in its reply. That is not told as a no from the owner.
+  [Several questions](questions.md) are one form, `(recommended)` stands behind a choice, and previews go into the chat above it. A
+  question that waits is named in the chat, and its form comes when the turn has ended.
 - **A question with a page to read first**, such as one that turns on an [automation](automations.md), waits for a terminal, and the chat says how to open the session there.
   Its choices count only once the page was read to its end, which an editor cannot tell.
 - **Commands never run in the editor's terminal**, and files never go through the editor. Both would be outside the sandbox and the permission rules.

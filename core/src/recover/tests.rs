@@ -152,6 +152,8 @@ fn question_requested(question_id: &str, call_id: &str) -> CommittedPayload {
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
         agent: None,
+        steps: Vec::new(),
+        later: false,
     }
 }
 
@@ -177,6 +179,7 @@ fn a_question_left_open_in_a_finished_turn_is_closed_as_cancelled() {
         [CommittedPayload::QuestionResolved {
             question_id: QuestionId::from("q_5"),
             outcome: QuestionOutcome::Cancelled,
+            said: None,
         }]
     );
 }
@@ -207,6 +210,7 @@ fn an_agents_question_is_closed_even_when_a_later_turn_started() {
         [CommittedPayload::QuestionResolved {
             question_id: QuestionId::from("q_5"),
             outcome: QuestionOutcome::Cancelled,
+            said: None,
         }]
     );
 }
@@ -233,6 +237,7 @@ fn a_pending_question_closes_its_call_with_the_unanswered_note() {
         CommittedPayload::QuestionResolved {
             question_id: QuestionId::from("q_5"),
             outcome: QuestionOutcome::Cancelled,
+            said: None,
         }
     );
     let CommittedPayload::ToolFinished {
@@ -263,6 +268,7 @@ fn an_answered_question_is_not_closed_again_on_recovery() {
         CommittedPayload::QuestionResolved {
             question_id: QuestionId::from("q_5"),
             outcome: QuestionOutcome::Answered,
+            said: None,
         },
         finished("turn_1", TurnReason::Completed),
     ]

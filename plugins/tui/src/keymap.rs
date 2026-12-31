@@ -256,7 +256,7 @@ actions! {
     Sessions, Prompt, "sessions", "Sessions", ["ctrl+g"], false;
     SearchPrompts, Prompt, "search_prompts", "Earlier prompts", ["ctrl+r"], false;
     Spelling, Prompt, "spelling", "Spelling", ["ctrl+s"], false;
-    AnswerAgent, Prompt, "answer_agent", "Answer an agent", ["ctrl+y"], false;
+    AnswerAgent, Prompt, "answer_agent", "Answer what waits for you", ["ctrl+y"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;
     EditFirstQueued, Prompt, "edit_first_queued", "Edit next waiting message", ["alt+up"], false;
@@ -312,6 +312,7 @@ actions! {
     QuestionSubmit, Question, "submit", "Submit answer", ["enter"], true;
     QuestionNewline, Question, "newline", "New line", ["shift+enter"], true;
     QuestionDecline, Question, "decline", "Decline question", ["esc"], true;
+    QuestionRefuse, Question, "refuse", "Decline a question that waits", ["ctrl+x"], false;
     ForceStopConfirm, ForceStop, "confirm", "Force-stop jobs", ["enter"], true;
     ForceStopCancel, ForceStop, "cancel", "Cancel", ["esc", "ctrl+c"], true;
     AgentsPrevious, Agents, "previous", "Previous agent", ["up", "k"], false;

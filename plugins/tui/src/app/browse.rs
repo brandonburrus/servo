@@ -72,6 +72,7 @@ fn texts(block: &Block) -> (Vec<&str>, Vec<&str>) {
         Block::Tool(tool) => (vec![&tool.description], vec![&tool.command, &tool.output]),
         Block::Skill { name } => (vec![name], vec![]),
         Block::Report { title, words, .. } => (vec![title], vec![words]),
+        Block::Answer { name, answer } => (vec![name, answer], vec![]),
         Block::Models(note) => (vec![&note.said], vec![]),
         // Its line is put together, so the search asks for that itself.
         Block::Workflow(_) => (vec![], vec![]),
@@ -121,6 +122,7 @@ fn copied(block: &Block) -> Option<(String, &'static str)> {
             });
         }
         Block::Report { words, .. } => (words, "the answer"),
+        Block::Answer { answer, .. } => (answer, "the answer"),
         Block::Output(text) | Block::Note { text, .. } => (text, "the text"),
         Block::Models(note) => (&note.said, "the text"),
         Block::Warning { message, .. } => (message, "the warning"),

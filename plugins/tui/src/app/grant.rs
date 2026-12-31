@@ -95,7 +95,7 @@ impl Grant {
 }
 
 /// `text` on one line, with nothing in it a terminal would act on.
-fn safe_line(text: &str) -> String {
+pub(super) fn safe_line(text: &str) -> String {
     crate::view::one_line(&display_safe(text), usize::MAX)
 }
 

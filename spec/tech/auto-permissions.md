@@ -243,8 +243,8 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
   as `/name` and its arguments.
 - **Answers to `ask-user` are included**, with the question labelled as written by a model. They
   show what the owner wants. They approve nothing by themselves
-  ([ADR-0035](../adr/0035-owner-questions.md)). The log does not hold them, so a resumed session
-  reviews without the ones from before.
+  ([ADR-0035](../adr/0035-owner-questions.md)). The log holds only those to [questions that
+  waited](questions.md#asking-and-working-on), so a resumed session reviews without the others from before.
 - **Text from outside is not shown**, such as what [`--from`](detached-sessions.md#sending-from-a-script) marks. The reviewer is told as a fact
   that such text started the turn, and in an [automation](automations.md#permissions-of-a-run) gets only the approved task and what the owner said during that run.
 - **An agent's task is labelled as written by a model.** Only the owner's words can show that the

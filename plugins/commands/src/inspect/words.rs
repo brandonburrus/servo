@@ -499,6 +499,15 @@ pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> Str
                 };
                 said.mark = BrowserCell::new("↵", Role::Dim);
             }
+            EventPayload::QuestionAnswered { said: late, .. } => {
+                let name = display_safe(late.name());
+                said.title = match late.answer {
+                    Some(_) => format!("You answered {name}"),
+                    None => format!("{name} has no answer"),
+                };
+                said.text.clone_from(&said.title);
+                said.mark = BrowserCell::new("↵", Role::Accent);
+            }
             EventPayload::AgentReport { agents, .. } => {
                 let names: Vec<String> = agents.iter().map(|ended| agent(&ended.id)).collect();
                 said.title = match names.as_slice() {
