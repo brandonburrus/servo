@@ -584,6 +584,7 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
   const notesOf = (some: Thread[]) => <Notes threads={some} me={me} url={summary.url} fix={fix ? (it) => fix([it]) : undefined} />;
   const notes = new Map([...placed.at].map(([line, some]) => [line, notesOf(some)]));
   const box = useRef<HTMLDivElement>(null);
+  const dots = useRef<HTMLButtonElement>(null);
   const [hasRoom, setRoom] = useState(false);
   useEffect(() => {
     const eye = new ResizeObserver(([it]) => setRoom(it!.contentRect.width >= TWO));
@@ -607,8 +608,8 @@ function PullFiles({ at, pull, me, isOwn, fix, isWide }: Shown & { isWide: boole
             at.showPanel(true, "Changes");
           }}>Comment in Changes</button>
         )}
-        <button type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!diff} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
-        {hasMenu && <More close={() => setMenu(false)} find={() => at.inFile.open()} top={30} right={side === "right" ? 42 : 12} />}
+        <button ref={dots} type="button" className={`ib sm ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} disabled={!diff} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
+        {hasMenu && <More close={() => setMenu(false)} find={() => at.inFile.open()} button={() => dots.current} />}
       </div>
       <div style={layAt(side)}>
         {hasTree && <Tree isAbove={isAbove} nodes={nodes} chosen={file?.path ?? null} attach={() => null} edit={() => null} choose={(path) => view.choose(path)} fold={(folder) => view.fold(folder)} markOf={markOf} />}

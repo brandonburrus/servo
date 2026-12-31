@@ -6,6 +6,7 @@ import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { useBelow } from "./below";
 import { Awaited } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { PullIcon } from "./PullParts";
@@ -13,12 +14,6 @@ import { PullIcon } from "./PullParts";
 const WIDTH = 248;
 /** From this many on, the branches can be searched. */
 const SEARCHED = 9;
-
-/** How far the group that `button` is in ends from the right of the conversation. */
-export function rightOf(button: HTMLElement) {
-  const group = button.closest<HTMLElement>(".grp")!;
-  return Math.round(button.closest("main")!.getBoundingClientRect().right - group.getBoundingClientRect().right);
-}
 
 /** The branch that a session works on. Its menu goes to another, makes one, or moves the session to a worktree. */
 export function BranchButton({ at, place }: { at: Conversation; place: Place }) {
@@ -28,16 +23,16 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
   const [isOpen, setOpen] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
-  const [right, setRight] = useState(0);
   /** The menu is beside the glass of its button, as it would be cut off in it. */
   const [main, setMain] = useState<HTMLElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useBelow(isOpen, () => button.current, menu);
   useEffect(() => void at.branches.read(), [at, at.cwd]);
 
   const open = () => {
     // Its rows are there from the last time, and what is new comes in.
     void at.branches.read(true);
-    setRight(rightOf(button.current!));
     setName(null);
     setTyped("");
     setOpen(true);
@@ -94,8 +89,8 @@ export function BranchButton({ at, place }: { at: Conversation; place: Place }) 
       {main && createPortal(<>
       {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={close} />}
       <div
-        className={`glass pop tr ${isOpen ? "on" : ""}`} role="group" aria-label="Branch" inert={!isOpen}
-        style={{ position: "absolute", top: 54, right, width: WIDTH, borderRadius: 16, padding: 6, boxSizing: "border-box", zIndex: 4 }}
+        ref={menu} className={`glass pop tr ${isOpen ? "on" : ""}`} role="group" aria-label="Branch" inert={!isOpen}
+        style={{ position: "absolute", top: 0, left: 0, width: WIDTH, borderRadius: 16, padding: 6, boxSizing: "border-box", zIndex: 4 }}
       >
         {all.length >= SEARCHED && (
           <label className="well fldb"><Icon of="FINDT" /><input type="text" aria-label="Find a branch" placeholder="Find a branch" spellCheck={false} value={typed} onChange={(event) => setTyped(event.target.value)} /></label>

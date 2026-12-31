@@ -982,6 +982,12 @@ export class Conversation extends Store {
     if (is && tab === "Terminal") this.terminals?.opened();
     this.changed();
   }
+  /** It has no side panel until there is a reason for one again. */
+  shutPanel() {
+    this.panel = null;
+    this.hasChanged = false;
+    this.changed();
+  }
   /** The model opened its first page, or needs the owner in one. Only for that the browser opens by itself. */
   private showsBrowser(isUrgent: boolean) {
     if (isUrgent) return this.showPanel(true, "Browser");

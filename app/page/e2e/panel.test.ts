@@ -49,6 +49,57 @@ test("the open files of a session are there again after a restart, without one t
     await tabs("main.ts", "README.md? <");
   }));
 
+test("a new session leaves the side panel closed, also when it was open in one that was begun", () =>
+  inApp({ files: FILES, replies: [{ text: "Hello." }] }, async (app) => {
+    const isShut = () => app.page.run(() => !!document.querySelector(".slot.panel.shut"));
+    await app.send("Hi");
+    await app.says("Hello.");
+    const begin = async () => {
+      await app.hover(".wsh");
+      await app.click('.wsh button[aria-label^="New session in"]');
+      await app.box("h2", "New session in work");
+    };
+    await begin();
+    app.shell.menu("files");
+    await app.box(".nd", "README.md");
+    await app.click('nav[aria-label="Sessions"] .row');
+    await app.says("Hello.");
+    await expect.poll(isShut).toBe(true);
+    await begin();
+    await app.frames(5);
+    expect(await isShut()).toBe(true);
+  }));
+
+test("the file list is as wide as the owner drags it, also after a restart", () =>
+  inApp({ files: FILES, size: [1500, 860] }, async (app) => {
+    app.shell.menu("files");
+    await app.box(".nd", "README.md");
+    const width = () => app.page.run(() => document.querySelector<HTMLElement>(".flc")?.offsetWidth ?? 0);
+    /** The panel opens, and the list comes with it. */
+    const settled = async () => {
+      let was = 0;
+      await expect.poll(async () => was === (was = (await app.box(".flc")).left), { interval: 200 }).toBe(true);
+    };
+    await settled();
+    const usual = await width();
+    const pull = async (by: number) => {
+      const { left, y } = await app.box(".flc");
+      await app.page.drag({ x: left - 3, y }, { x: left - 3 + by / 2, y }, { x: left - 3 + by, y });
+    };
+    await pull(-30);
+    await expect.poll(width).toBe(usual + 30);
+    await pull(120);
+    await expect.poll(width).toBe(120);
+    await app.again();
+    app.shell.menu("files");
+    await app.box(".nd", "README.md");
+    await settled();
+    expect(await width()).toBe(120);
+    const { left, y } = await app.box(".flc");
+    await app.page.click({ x: left - 3, y }, 2);
+    await expect.poll(width).toBe(usual);
+  }));
+
 test("lines are picked by dragging, and attached with the bar beside them", () =>
   inApp({ files: FILES }, async (app) => {
     app.shell.menu("files");
@@ -138,7 +189,7 @@ test("the panel gets wider and narrower by dragging, and leaves room for the con
     await app.frames(30);
     const panel = () => app.box('aside[aria-label="Side panel"]');
     const main = () => app.box("main");
-    const grip = async () => ({ x: (await app.box(".grip")).x, y: 400 });
+    const grip = async () => ({ x: (await app.box(".slot.panel>.grip")).x, y: 400 });
     const before = await panel();
     let from = await grip();
     await app.page.drag(from, { x: from.x - 60, y: 400 }, { x: from.x - 120, y: 400 });

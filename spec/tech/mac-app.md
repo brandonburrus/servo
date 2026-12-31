@@ -134,7 +134,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
 - **At the top are the button for a new session**, a pen on a square, and under it a field that opens [the search](#search-everything).
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
-  The `+` of a workspace starts a session there at once.
+  The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
 - **A double click on a session's name changes it in place**, here and in the toolbar, with `Return` and `Esc` as above. The first click opens the session at once.
 - **Sessions that wait are first**, every shown one, whatever its workspace and however the rest is
   grouped, and without a heading. The one that waits longest is on top. Each is a card with a thin amber border, a warning sign, and what it asks. The session is
@@ -154,6 +154,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   them, and the rest on a click. One without a session is its name alone.
 - **A workspace's name opens [its sessions](#all-sessions)**, its icon folds it, and a double click on the name changes it in place: `Return`
   keeps the new one, and `Esc` the old. The heading `Projects` opens those of every workspace, and so does `Sessions`, which it is called without groups.
+  The icon of `Projects` folds all of them, and stays a chevron while they are folded.
 - **Under the pointer a workspace has three buttons**: [its settings](#settings), `Create from…`,
   and a new session. `Create from…` offers a branch, a pull request, and a worktree that exists.
 - **One menu groups, sorts, and filters.** Its button is on the line of that heading, and the menu opens below it. Groups are by workspace, by status, or none. The order is
@@ -165,7 +166,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **A context menu** on a session pins, renames, inspects, stops, exports, marks as seen, archives, and
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).
-- **Workspaces are 6 points apart**, and the sections 13.
+- **6 points stand below a workspace whose sessions are shown**, and none between folded ones. The sections are 13 apart.
 - **Rows do not move** while the pointer is over the sidebar.
 - **Its rows are 28 points high with text of 13**, whatever icon size the system is set to, and a name fills the row from the
   same place. `↑` and `↓` go from session to session.
@@ -187,7 +188,7 @@ What the context menu does:
 A card beside a row says what the session is about without opening it. It has at most three parts:
 
 1. The title, when it was last active, and what it does now: the question it asks with its command, the step that runs, how long
-   the last turn took, or why it failed. Under that are the first three lines of its last answer, or of the owner's message while it works.
+   the last turn took, or why it failed. Under that are the first two lines of its last answer, or of the owner's message while it works.
 2. A line for each of these that it has: the workspace, the branch and whether it is a worktree, the pull request and its state, the
    files with the lines added and removed, the agents and jobs that run, and where it was started when that was not the app.
 3. The model, the effort, what it cost, and how full the context is.
@@ -307,7 +308,7 @@ own shortcuts. Each new session shows the next one, and a setting turns them off
 
 ### Automations
 
-A row over `Settings` in the sidebar opens the page, with an amber number when some [automations](automations.md) need the owner.
+A row over `Settings` in the sidebar opens the page, with an amber number when some [automations](automations.md) need the owner. The rows at the bottom of the sidebar are as wide as those of the list and answer the pointer as they do.
 
 - **The list** has what all of them cost today, and the automations in three groups: `Needs you`, `On`, and `Off`. A row says when it runs, in which workspace, and what it did last. It has a switch, or `Look at it` for one that is no longer what the owner approved.
 - **The page of one** has its task or workflow, its scripts, its last runs, and beside them the facts that `/automation` shows. `Run now` asks first when a limit of the day is reached. `Test it` says what its checks find, and starts nothing.
@@ -344,6 +345,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **`⌘+` and `⌘-` zoom every window as a browser does**, from 75% to 200%, and `⌘0` goes back. `⌘=` zooms in too. The
   app remembers it. The window's own buttons keep their size, so what is beside them stays clear of them
   and level with them at any zoom: from 125% on, what is in the top strip grows only as far as it has room there. In full screen macOS hides the buttons, and their gap closes.
+- **A menu stands 6 points from its button**, or from the group that the button is in, and at one line with a side of it. Where the window ends it moves in.
 - **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
   edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
 - **Menus have an icon for each entry**, except for models, whose provider has its logo where it is named.
@@ -717,8 +719,9 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **`Find a file` stands at the bottom of the tree.** What it finds takes the place of the tree: at most 100 files, those whose name begins with the text first, then those that have it in their name, then in
   their path. The arrows go through them, `Return` opens one, and with `⌘` its tab stays. `Esc` brings the tree back. Hidden files are found too, and gitignored ones while they are shown.
 - **`⌘F` finds text in the file**, also in a formatted one and in the shown lines of a change, with the bar of the [conversation](#the-conversation) over the top right of the text. `Return` and `⌘G` go down, and with `⇧` up. The text
-  stays where it is, with room over it to scroll its first lines out from under the bar. The search stays for the next file and begins there at the first place. Whether `⌘F` is for the file or the conversation follows
-  where the owner clicked or typed last, or that they just opened a file from a message. In the whole window it is for the file.
+  stays where it is, with room over it to scroll its first lines out from under the bar. The search stays for the next file and begins there at the first place. In the whole window `⌘F` is always for the file.
+- **`⌘F` opens the search of what is under the pointer**: `Find a file` over the tree, the file, the conversation, the field over the window that finds sessions over the sidebar, and the field of
+  the page with all sessions there. Over anything else it follows where the owner clicked or typed last, or that they just opened a file from a message. A dialog and the inspector have it to themselves.
 - **Several files can be open at once, each in a tab** over the tree and the text. A click in the tree opens a file in a slanted tab, which the next click takes over. A double
   click, there or on the tab, and typing keep it. A file that is open already comes into view in its own tab, as far down as it was left. `×` or a middle click closes a tab, and
   nothing opens in the place of the last one. The path of the file stands over its text.
@@ -733,7 +736,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   the whole line, dragging over numbers picks several, and a double click on one takes the block. A click on a part of a formatted file picks that part.
 - **What can be done with a selection stands right by it**, in `Files` and in `Changes`: under it, or over it where there is no room below. It scrolls along, and stays in view while a long selection does.
 - **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
-  only a flat list or a menu. The tree is right of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the left or above. Each folder has a row of its own, and what is in it stands further in.
+  only a flat list or a menu. The tree is right of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the left or above. Its edge can be dragged, a double click there gives back the usual width, and the app keeps the width for all three. Each folder has a row of its own, and what is in it stands further in.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back. An agent that ended says how, and goes on when it is written to.

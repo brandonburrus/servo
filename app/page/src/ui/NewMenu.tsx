@@ -1,16 +1,18 @@
 import type { Place } from "../model/place";
+import { useBelow } from "./below";
 import { MenuItem, useMenuKeys } from "./RowMenu";
 
 /** What the plus at the top starts. It opens below the button. */
-export function NewMenu({ place, isOpen, close, className, style }: {
-  place: Place; isOpen: boolean; close: () => void; className: string; style: React.CSSProperties;
+export function NewMenu({ place, isOpen, close, button, side }: {
+  place: Place; isOpen: boolean; close: () => void; button: () => Element | null; side: "left" | "right";
 }) {
   const keys = useMenuKeys<HTMLDivElement>(isOpen);
+  useBelow(isOpen, button, keys.ref, side);
   const act = (does: () => void) => () => { close(); does(); };
   return (
     <div
-      {...keys} className={`glass pop ${className} ${isOpen ? "on" : ""}`} role="menu" aria-label="New" inert={!isOpen}
-      style={{ position: "absolute", width: 206, boxSizing: "border-box", borderRadius: 16, padding: 6, outline: "none", ...style }}
+      {...keys} className={`glass pop ${side === "left" ? "tl2" : "tr"} ${isOpen ? "on" : ""}`} role="menu" aria-label="New" inert={!isOpen}
+      style={{ position: "absolute", top: 0, left: 0, width: 206, boxSizing: "border-box", borderRadius: 16, padding: 6, outline: "none" }}
     >
       <MenuItem name="New Session" icon="message-square-plus" keys="⌘N" pick={act(() => place.newHere())} />
       <div className="sepl" />

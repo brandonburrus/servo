@@ -1,5 +1,5 @@
 /* The pages of automations and workflows, the card and the panel of a run, and what stands for them in a conversation. */
-.at-nav{width:100%;height:28px!important;border-radius:8px!important;gap:8px!important;margin:0;padding:0 8px!important}.at-nav:hover{background:var(--hov)}.at-nav.on{background:var(--fill);color:var(--ink)!important}.at-foot{display:flex;flex-direction:column;margin:0 0 -8px}
+.at-nav{width:100%;height:28px!important;border-radius:8px!important;gap:8px!important;margin:0;padding:0 8px!important}.at-nav:hover{background:var(--hov)}.at-nav.on{background:var(--fill);color:var(--ink)!important}.at-foot{display:flex;flex-direction:column;margin:0 0 -4px}
 .at-in{gap:26px!important}.at-in section{min-width:0}
 .at-top{display:flex;align-items:center;gap:16px;min-height:34px}.at-lead{margin:0;max-width:620px;font-size:14px;line-height:21px;color:var(--dim);text-wrap:pretty}
 .at-day{display:flex;align-items:center;gap:6px;font-size:13px;line-height:20px;color:var(--dim);font-variant-numeric:tabular-nums}.at-day b{color:var(--ink);font-weight:600}.at-bar{display:block;width:120px;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden;margin-left:8px}.at-bar i{display:block;height:100%;border-radius:2px;background:var(--accent)}

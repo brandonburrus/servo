@@ -273,11 +273,11 @@ svg[aria-hidden]{rotate:0deg}
 .needs .as{position:relative;display:flex;flex-wrap:wrap;gap:6px;min-height:28px;margin-top:10px;pointer-events:none}.needs .as>*{pointer-events:auto}
 .needs .ch{color:var(--ink)!important;flex:1 1 auto;height:28px;padding:0 8px!important;border-radius:8px;font-size:12.5px!important;white-space:nowrap;text-align:center;background:color-mix(in srgb,var(--ink) 11%,transparent)!important}.needs .ch:hover{background:color-mix(in srgb,var(--ink) 18%,transparent)!important}
 /* The sidebar's sections: what waits, what is pinned, and the projects. The names of all rows start at one line. */
-.nfind{display:flex!important;align-items:center;gap:8px;flex:none;height:32px;padding:0 11px!important;border-radius:16px;background:var(--msg)!important;color:var(--dim)!important;font-size:13px!important}.nfind:hover{background:var(--fill)!important}
+.nnew{width:30px;height:30px}.nfind{display:flex!important;align-items:center;gap:9px;flex:none;height:32px;padding:0 11px 0 9px!important;border-radius:16px;background:var(--msg)!important;color:var(--dim)!important;font-size:13px!important}.nfind:hover{background:var(--fill)!important}
 .side1 .scroll{font-size:13px;line-height:18px}
-.sech{position:absolute;top:0;left:9px;margin:0;height:26px;display:flex;align-items:center;gap:9px;font-size:12px;line-height:18px;font-weight:600;color:var(--dim)}.sech .hgo svg{opacity:0}.sech .hgo:hover svg,.sech .hgo:focus-visible svg{opacity:1}
-.wsh{border-radius:8px}.wfo{padding:0 4px 0 8px!important}.wsn{padding-top:1px!important}.wnote{flex:none;margin-left:auto;font-size:12px;font-weight:400;color:var(--dim)}.wsh:is(:hover,:focus-within) .wnote{visibility:hidden}.wsh .renm{margin-left:-3px}
-.wsh .acts{position:absolute;right:0;top:calc((100% - 26px)/2)}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:86px!important}
+.sech{position:absolute;top:0;left:8px;margin:0;height:26px;display:flex;align-items:center;gap:8px;font-size:12px;line-height:18px;font-weight:600;color:var(--dim)}.sic,.sfo,.sfo .a{display:flex!important;align-items:center;justify-content:center}.sic{width:16px}.sfo{color:inherit!important}.sech .hgo svg{opacity:0}.sech .hgo:hover svg,.sech .hgo:focus-visible svg{opacity:1}
+.wsh{border-radius:8px}.wfo{padding:0 4px 0 8px!important}.wsn{padding-top:1px!important;padding-right:8px!important}.wnote{flex:none;margin-left:auto;font-size:12px;font-weight:400;color:var(--dim)}.wsh:is(:hover,:focus-within) .wnote{visibility:hidden}.wsh .renm{margin-left:-3px;font-weight:400!important}
+.wsh .acts .ib{border-radius:8px}.wsh .acts{position:absolute;right:0;padding-right:2px;top:calc((100% - 26px)/2)}.wsh:not(.gone):is(:hover,:focus-within) .wsn{padding-right:86px!important}
 .side1 .row[aria-current=true] .ttl{font-weight:600}
 /* Jobs, branch and what else there is, in one group over the conversation. */
 .grp{padding:2px;flex:none}.grp .ib{width:32px;height:26px;border-radius:13px}.sv .grp .njob{width:auto;padding:0 9px!important;gap:6px;font-size:13px}.grp .njob .cut{max-width:200px}.grp .ib[aria-expanded=true]{background:var(--fill)}

@@ -8,6 +8,7 @@ import { type Item, STATES, type State } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago } from "../model/words";
 import type icons from "../design/ui.json";
+import { GAP } from "./below";
 import { type About, Tone, aboutOf } from "./About";
 import { ComingRows } from "./Coming";
 import { Icon, SpaceIcon, Ui } from "./icons";
@@ -64,7 +65,7 @@ export function Hall({ hall, desk, place }: { hall: Model; desk: Desk; place: Pl
             <label className="well">
               <Icon of="FIND" />
               <input
-                ref={field} type="text" aria-label="Search sessions" placeholder="Search names and messages" spellCheck={false}
+                ref={field} type="text" data-find aria-label="Search sessions" placeholder="Search names and messages" spellCheck={false}
                 value={hall.text} onChange={(event) => hall.set({ text: event.target.value })}
               />
             </label>
@@ -151,7 +152,7 @@ function Choose({ name, label, icon, isSet = false, isOpen, flip, clear, options
       {isOpen && <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed" }} onClick={flip} />}
       <span
         {...keys} className={`glass pop tl2 scroll ${isOpen ? "on" : ""}`} role="group" aria-label={name} inert={!isOpen}
-        style={{ position: "absolute", top: 38, left: 0, width: 196, maxHeight: "60vh", overflowY: "auto", borderRadius: 16, padding: 6, zIndex: 5, boxSizing: "border-box", outline: "none" }}
+        style={{ position: "absolute", top: `calc(100% + ${GAP}px)`, left: 0, width: 196, maxHeight: "60vh", overflowY: "auto", borderRadius: 16, padding: 6, zIndex: 5, boxSizing: "border-box", outline: "none" }}
       >
         {options.map((it, n) => (
           <button key={n} type="button" className="opt" aria-pressed={it.isOn} onClick={() => { flip(); it.pick(); }}>

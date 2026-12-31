@@ -67,8 +67,8 @@
 .fnr::after{content:"";position:absolute;top:100%;left:0;width:1px;height:44px;pointer-events:none}
 .cme .fnd{background:color-mix(in srgb,var(--need) 28%,transparent)}
 .cme .fnw,.cme .fnw *{background:#f4bb4f;color:#1b1408!important}
-.flc{flex:none;display:flex;flex-direction:column;gap:5px;min-height:0}
-.flc.beside{width:clamp(130px,32%,250px)}
+.flc{flex:none;position:relative;display:flex;flex-direction:column;gap:5px;min-height:0}
+.flc.beside{width:min(var(--tree,clamp(120px,26%,210px)),calc(100% - 200px))}.flc>.grip{left:-8px;top:0;bottom:0;z-index:4}.flc>.grip.end{left:auto;right:-8px}
 .flc.above{max-height:36%}
 .fl{flex:0 1 auto;min-height:0}
 .flc.beside>.fl{flex:1;padding-top:2px}

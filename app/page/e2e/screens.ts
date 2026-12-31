@@ -83,6 +83,21 @@ export async function isLevel(name: string, isOpen = false) {
   expect(found, name).toEqual([]);
 }
 
+/** Click the button and measure how its menu stands to it: 6 below, or below the group of the button, and at one line with a side of it. */
+export async function isUnder(css: string, side: "left" | "right" = "right") {
+  await click(css);
+  await isLevel(css, true);
+  const off = await page.run((css: string, side: "left" | "right") => {
+    const button = [...document.querySelectorAll(css)].find((it) => it.getBoundingClientRect().width)!;
+    const menu = document.querySelector(".pop.on")!.getBoundingClientRect();
+    return { below: menu.top - (button.closest(".cap") ?? button).getBoundingClientRect().bottom, aside: menu[side] - button.getBoundingClientRect()[side] };
+  }, css, side);
+  expect(Math.round(off.below), css).toBe(6);
+  expect(Math.abs(off.aside), css).toBeLessThan(1);
+  await page.press("Escape");
+  await until("the menu closes", () => !document.querySelector(".pop.on"));
+}
+
 export const QUESTION = 'aside[aria-label="Side question"]';
 /** Ask one, by the menu of the message field. */
 export async function ask() {

@@ -6,6 +6,7 @@ import { type Person, type PullMark, type Pulls, isPending, lookOf } from "../mo
 import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
+import { useBelow } from "./below";
 import { Bar, ComingRows, ComingText } from "./Coming";
 import { Dialog } from "./Dialog";
 import type icons from "../design/ui.json";
@@ -42,8 +43,9 @@ const Why = ({ of: problem }: { of: Problem | null }) => problem && (
 );
 
 /** A small window under its button, for one part of the pull request. */
-function Pop({ name, close, className = "", style, children }: { name: string; close: () => void; className?: string; style?: React.CSSProperties; children: ReactNode }) {
+function Pop({ name, close, className = "", style, under, children }: { under?: ((menu: HTMLElement) => Element | null) | undefined; name: string; close: () => void; className?: string; style?: React.CSSProperties; children: ReactNode }) {
   const own = useRef<HTMLDivElement>(null);
+  useBelow(!!under, () => own.current && under?.(own.current), own);
   useEffect(() => (own.current!.querySelector("input") ?? own.current!).focus({ preventScroll: true }), []);
   return (
     <>
@@ -75,7 +77,7 @@ function Several({ name, find, rows, had, act, save, close }: {
   const [more, less] = [on.filter((it) => !had.includes(it)), had.filter((it) => !on.includes(it))];
   const found = all?.filter((it) => it.id.toLowerCase().includes(typed.trim().toLowerCase())) ?? [];
   return (
-    <Pop name={name} close={close} className="tl2 pwho">
+    <Pop name={name} close={close} className="tr pwho" style={{ top: 0, left: 0 }} under={(menu) => menu.closest("section")!.querySelector(".ped")}>
       <label className="well fldb"><Icon of="FINDT" /><input type="text" aria-label={find} placeholder={find} spellCheck={false} value={typed} onChange={(event) => setTyped(event.target.value)} /></label>
       <div className="scroll" style={{ maxHeight: 236, overflowY: "auto" }}>
         {found.map((it) => {
@@ -376,14 +378,14 @@ export function PullButton({ at, pull }: { at: Conversation; pull: PullMark | nu
 }
 
 /** How the pull request is created, or what Auto-Merge does with it. */
-export function PullOptions({ at, pull, close, style }: { at: Conversation; pull: PullMark | null; close: () => void; style: React.CSSProperties }) {
+export function PullOptions({ at, pull, close, style, under }: { at: Conversation; pull: PullMark | null; close: () => void; style?: React.CSSProperties; under?: () => Element | null }) {
   const it = useStore(at.merging);
   const ready = useDoing();
   const number = pull?.number ?? 0;
   const isOn = it.isOn(number);
   const isDraft = pull ? pull.state === "draft" : it.isDraft;
   return (
-    <Pop name={pull ? "Auto-Merge" : "Create a pull request"} close={close} className="tr pbp" style={{ width: 332, ...style }}>
+    <Pop name={pull ? "Auto-Merge" : "Create a pull request"} close={close} className="tr pbp" under={under} style={{ width: 332, ...(under ? { top: 0, left: 0 } : style) }}>
       <div className="scroll pbs">
         {pull ? (
           isDraft && (

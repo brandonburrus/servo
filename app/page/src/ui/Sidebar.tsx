@@ -1,6 +1,6 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import guides from "../design/guides.json";
-import type { Desk } from "../model/desk";
+import { type Desk, PROJECTS } from "../model/desk";
 import { type Details, briefly } from "../model/manage";
 import type { Place } from "../model/place";
 import { lookOf } from "../model/pulls";
@@ -8,6 +8,7 @@ import { short, spelled } from "../model/seen";
 import { nameOf, type Group, type Item, type Mark, SHOWN, SHOWN_IN_ALL, isFiltered } from "../model/sidebar";
 import { useStore } from "../model/store";
 import { ago, told } from "../model/words";
+import { GAP, edgesOf } from "./below";
 import { CreateFrom } from "./CreateFrom";
 import { useHover } from "./HoverCard";
 import { Icon, Line, SpaceIcon, Ui } from "./icons";
@@ -28,7 +29,7 @@ export const MARKS: Record<Mark, [icon: ReactNode, words: string]> = {
 const SECOND = 17;
 /** What the card of a session that waits is high until it was measured, and the gap below it. */
 const CARD = { height: 101, gap: 6 };
-/** Above the name of a section and from there to its first row, and between two projects. */
+/** Above the name of a section and from there to its first row, and below a project whose sessions are shown. */
 const SECTION = { above: 13, name: 27, between: 6 };
 
 const rowHeight = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--row"));
@@ -47,10 +48,10 @@ function whereOf(item: Item, view: Desk["view"]): string {
 function layOut(desk: Desk, row: number, tall: Map<string, number>) {
   const { waiting, pinned, groups, sections } = desk.lists;
   const { view } = desk;
-  const heads: { name: string; y: number; icon?: "pin" | "folder"; opens?: boolean }[] = [];
+  const heads: { name: string; y: number; icon?: "pin" | "folder"; opens?: boolean; folds?: boolean }[] = [];
   const rows: { item: Item; group: Group | undefined; y: number; h: number; isApart: boolean; isOff: boolean; where: string }[] = [];
   const cards: { item: Item; group: Group | undefined; y: number; h: number; where: string }[] = [];
-  const spaces: { group: Group; y: number; isOpen: boolean }[] = [];
+  const spaces: { group: Group; y: number; isOpen: boolean; isOff: boolean }[] = [];
   const texts: { key: string; y: number; text: string; press?: () => void }[] = [];
   let y = 0;
   const put = (item: Item, group: Group | undefined, isApart: boolean, folded?: number) => {
@@ -85,7 +86,7 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
   }
   /** The button that arranges the rest stands on the line of its first heading. */
   const arranged = y ? y + SECTION.above : 0;
-  if (view.group === "workspace") head("Projects", { icon: "folder", opens: true });
+  if (view.group === "workspace") head("Projects", { icon: "folder", opens: true, folds: groups.some((it) => !it.isOff) });
   if (view.group === "none") head("Sessions", { opens: true });
   for (const it of sections) {
     if (it.name) head(it.name);
@@ -99,14 +100,25 @@ function layOut(desk: Desk, row: number, tall: Map<string, number>) {
     texts.push({ key: "none", y, text: isFiltered(view) ? "No session matches" : "No sessions yet" });
     y += row;
   }
+  /** Whether the sessions of the project above are shown. Folded ones follow each other like any rows. */
+  let isAfterRows = false;
+  const isFolded = !desk.isOpen(PROJECTS);
   for (const group of view.group === "workspace" ? groups.filter((it) => !it.isOff) : []) {
     const isOpen = desk.isOpen(group.root);
-    if (spaces.length) y += SECTION.between;
+    if (isFolded) {
+      // They go up into their heading.
+      const top = y - SECTION.name;
+      spaces.push({ group, y: top, isOpen, isOff: true });
+      for (const item of group.items) put(item, group, false, top);
+      continue;
+    }
+    if (isAfterRows) y += SECTION.between;
     const top = y;
-    spaces.push({ group, y, isOpen });
+    spaces.push({ group, y, isOpen, isOff: false });
     y += row;
     for (const item of group.items) put(item, group, false, isOpen ? undefined : top);
     if (isOpen) rest(group.root, group.more, group.items.length, SHOWN);
+    isAfterRows = isOpen && y > top + row;
   }
   return { heads, rows, cards, spaces, texts, arranged, height: y };
 }
@@ -120,7 +132,8 @@ export function Sidebar({ desk, place, hide, search }: {
   const { needing } = useStore(desk.automations);
   const { view } = desk;
   const [menu, setMenu] = useState<Menu | "view" | "new" | null>(null);
-  const [viewAt, setViewAt] = useState(0);
+  const plus = useRef<HTMLButtonElement>(null);
+  const filter = useRef<HTMLButtonElement>(null);
   const [row] = useState(rowHeight);
   const list = useRef<HTMLDivElement>(null);
   const [, tick] = useState(0);
@@ -180,14 +193,14 @@ export function Sidebar({ desk, place, hide, search }: {
         borderRadius: "var(--corner)", padding: "0 8px 12px", display: "flex", flexDirection: "column", gap: 14,
       }}
     >
-      <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 16px)", marginBottom: -8, flex: "none", padding: "0 2px 0 10px" }}>
+      <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 16px)", marginBottom: -8, flex: "none", padding: "0 0 0 10px" }}>
         <Lights margin={12} />
         <button type="button" className="ib" aria-label="Hide the sidebar" title="Hide the sidebar" onClick={hide}>
           <Icon of="SIDE" />
         </button>
         <span style={{ flex: 1 }} data-tauri-drag-region />
         <button
-          type="button" className={`ib ${menu === "new" ? "on" : ""}`} aria-label="New" title="New session or project"
+          ref={plus} type="button" className={`ib nnew ${menu === "new" ? "on" : ""}`} aria-label="New" title="New session or project"
           aria-haspopup="menu" aria-expanded={menu === "new"} onClick={() => { hover.hide(); setMenu(menu === "new" ? null : "new"); }}
         >
           <Icon of="COMPOSE" />
@@ -206,31 +219,34 @@ export function Sidebar({ desk, place, hide, search }: {
             style={at(last.current.y, { left: 0, right: 0, borderRadius: 8, height: last.current.h })}
           />
           <button
-            type="button" className={`glide ib sm ${menu === "view" || isFiltered(view) ? "on" : ""}`} aria-label="Group, sort and filter"
+            ref={filter} type="button" className={`glide ib sm ${menu === "view" || isFiltered(view) ? "on" : ""}`} aria-label="Group, sort and filter"
             aria-expanded={menu === "view"} title={isFiltered(view) ? "Group, sort and filter. A filter is on" : "Group, sort and filter"}
-            onClick={(event) => {
+            onClick={() => {
               hover.hide();
-              setViewAt(event.currentTarget.getBoundingClientRect().bottom + 4);
               setMenu(menu === "view" ? null : "view");
             }}
-            style={at(arranged, { right: 4, zIndex: 2 })}
+            style={at(arranged, { right: 2, zIndex: 2 })}
           >
             <Icon of="FILTER" />
           </button>
           {heads.map((it) => (
-            <h3 key={it.name} className="glide sech" style={at(it.y)}>
-              {it.icon && <Ui of={it.icon} size={14} stroke={1.6} />}
+            <h3 key={it.name} className={`glide sech ${it.folds ? "folds" : ""} ${it.folds && !desk.isOpen(PROJECTS) ? "shut" : ""}`} style={at(it.y)}>
+              {it.folds ? (
+                <button type="button" className="sfo" aria-expanded={desk.isOpen(PROJECTS)} aria-label="Show the projects" onClick={() => { hover.hide(); desk.toggleOpen(PROJECTS); }}>
+                  <Swap isOpen={desk.isOpen(PROJECTS)}><Ui of={it.icon!} size={14} stroke={1.6} /></Swap>
+                </button>
+              ) : it.icon && <span className="sic"><Ui of={it.icon} size={14} stroke={1.6} /></span>}
               {it.opens ? (
-                <button type="button" className="hgo" title="See all sessions  ⇧⌘A" onClick={() => place.openAll()}>{it.name}<Icon of="CHEV" /></button>
+                <button type="button" className="hgo" title="See all sessions  ⇧⌘A" onClick={() => place.openAll()}>{it.name}{!it.folds && <Icon of="CHEV" />}</button>
               ) : it.name}
             </h3>
           ))}
-          {spaces.map(({ group, y, isOpen }) => (
+          {spaces.map(({ group, y, isOpen, isOff }) => (
             <Space
-              key={group.root} {...{ group, y, isOpen, desk, place }}
+              key={group.root} {...{ group, y, isOpen, isOff, desk, place }}
               isChosen={place.hall?.root === group.root}
               openMenu={(x, top) => { hover.hide(); setMenu({ group, x, y: top }); }}
-              createFrom={(top) => { hover.hide(); setMenu({ from: group.root, x: 0, y: top }); }}
+              createFrom={(x, top) => { hover.hide(); setMenu({ from: group.root, x, y: top }); }}
               isFrom={typeof menu === "object" && !!menu && "from" in menu && menu.from === group.root}
             />
           ))}
@@ -266,10 +282,8 @@ export function Sidebar({ desk, place, hide, search }: {
         <button type="button" className={`tx t13 at-nav ${place.page?.is === "workflows" ? "on" : ""}`} aria-current={place.page?.is === "workflows" ? "page" : undefined} onClick={() => place.toPage({ is: "workflows" })}>
           <Line d={guides.workflow} stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Workflows</span>
         </button>
-      </div>
-      <div style={{ display: "flex", alignItems: "center" }}>
-        <button type="button" className="tx t13" style={{ gap: 8 }} title="Settings  ⌘," onClick={() => desk.host.openSettings()}>
-          <Ui of="settings" stroke={1.4} />Settings
+        <button type="button" className="tx t13 at-nav" onClick={() => desk.host.openSettings()}>
+          <Ui of="settings" stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Settings</span>
         </button>
       </div>
       {manage.toast && (
@@ -280,11 +294,11 @@ export function Sidebar({ desk, place, hide, search }: {
       )}
     </nav>
     {menu && <button type="button" className="veil" aria-label="Close" onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />}
-    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} className="tr" style={{ top: "calc(var(--strip) - 12px)", left: 64 }} />
-    <ViewMenu desk={desk} isOpen={menu === "view"} under={viewAt} close={closeMenu} />
+    <NewMenu place={place} isOpen={menu === "new"} close={closeMenu} button={() => plus.current} side="right" />
+    <ViewMenu desk={desk} isOpen={menu === "view"} button={() => filter.current} close={closeMenu} />
     {menu && typeof menu !== "string" && ("item" in menu
       ? <RowMenu desk={desk} place={place} item={menu.item} x={menu.x} y={menu.y} at="sidebar" close={closeMenu} />
-      : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} y={menu.y} close={closeMenu} desk={desk} place={place} />
+      : "from" in menu ? <CreateFrom key={menu.from} root={menu.from} x={menu.x} y={menu.y} close={closeMenu} desk={desk} place={place} />
       : <SpaceMenu menu={menu} close={closeMenu} desk={desk} place={place} />)}
     {hover.card(desk)}
     </>
@@ -300,8 +314,16 @@ export const Lights = ({ margin }: { margin: number }) => (
   </span>
 );
 
-function Space({ group, y, isOpen, isChosen, desk, place, openMenu, createFrom, isFrom }: {
-  createFrom: (y: number) => void; isFrom: boolean; group: Group; y: number; isOpen: boolean; isChosen: boolean; desk: Desk; place: Place;
+/** An icon that gives way to a chevron under the pointer, where it folds what is below. */
+const Swap = ({ isOpen, children }: { isOpen: boolean; children: ReactNode }) => (
+  <span className="swap">
+    <span className="a">{children}</span>
+    <span className="b"><span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span></span>
+  </span>
+);
+
+function Space({ group, y, isOpen, isOff, isChosen, desk, place, openMenu, createFrom, isFrom }: {
+  createFrom: (x: number, y: number) => void; isFrom: boolean; group: Group; y: number; isOpen: boolean; isOff: boolean; isChosen: boolean; desk: Desk; place: Place;
   openMenu: (x: number, y: number) => void;
 }) {
   const { root, name, isMissing, waiting } = group;
@@ -309,7 +331,7 @@ function Space({ group, y, isOpen, isChosen, desk, place, openMenu, createFrom, 
   const [renames, setRenames] = useState(false);
   return (
     <div
-      className={`glide wsh ${isMissing ? "gone" : ""} ${isChosen ? "sel" : ""}`} style={at(y, { left: 0, right: 0 })}
+      className={`glide wsh ${isOff ? "off" : ""} ${isMissing ? "gone" : ""} ${isChosen ? "sel" : ""}`} style={at(y, { left: 0, right: 0 })}
       title={isMissing ? `${root} is not there any more` : short(root)}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -317,10 +339,7 @@ function Space({ group, y, isOpen, isChosen, desk, place, openMenu, createFrom, 
       }}
     >
       <button type="button" className="wfo" aria-expanded={isOpen} aria-label={`Show the sessions of ${name}`} onClick={toggle}>
-        <span className="swap">
-          <span className="a"><SpaceIcon icon={group.icon} color={group.color} /></span>
-          <span className="b"><span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span></span>
-        </span>
+        <Swap isOpen={isOpen}><SpaceIcon icon={group.icon} color={group.color} /></Swap>
       </button>
       {renames ? (
         <NameField
@@ -349,7 +368,10 @@ function Space({ group, y, isOpen, isChosen, desk, place, openMenu, createFrom, 
           </button>
           <button
             type="button" className={`ib sm ${isFrom ? "on" : ""}`} data-tip="Create from…" aria-label={`Create from, in ${name}`} aria-haspopup="menu" aria-expanded={isFrom}
-            onClick={(event) => createFrom(event.currentTarget.getBoundingClientRect().bottom + 4)}
+            onClick={(event) => {
+              const { left, bottom } = edgesOf(event.currentTarget);
+              createFrom(left, bottom + GAP);
+            }}
           >
             <Ui of="git-branch" size={15} />
           </button>

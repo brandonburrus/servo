@@ -4,7 +4,8 @@ import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
-import { BranchButton, rightOf } from "./Branch";
+import { useBelow } from "./below";
+import { BranchButton } from "./Branch";
 import { Icon, Ui } from "./icons";
 import { JobsButton } from "./JobList";
 import { PullOptions, usePullHere } from "./PullEdit";
@@ -16,9 +17,9 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
   const jobs = useStore(at.jobs);
   const pull = usePullHere(at);
   const [open, setOpen] = useState<"more" | "pull" | null>(null);
-  const [right, setRight] = useState(0);
   const button = useRef<HTMLButtonElement>(null);
   const keys = useMenuKeys<HTMLDivElement>(open === "more");
+  useBelow(open === "more", () => button.current, keys.ref);
   const { agent, inspector } = place;
   const item = at.isBlank || !at.session ? null : desk.item(at.session);
   const hasJobs = !inspector && !jobs.isEmpty;
@@ -38,10 +39,7 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
         {item && (
           <button
             ref={button} type="button" className="ib" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={open === "more"}
-            onClick={() => {
-              setRight(rightOf(button.current!));
-              setOpen(open ? null : "more");
-            }}
+            onClick={() => setOpen(open ? null : "more")}
           ><Icon of="MORE" /></button>
         )}
       </span>
@@ -49,7 +47,7 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
       {item && (
         <div
           {...keys} className={`glass pop tr ${open === "more" ? "on" : ""}`} role="menu" aria-label="More" inert={open !== "more"}
-          style={{ position: "absolute", top: 54, right, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 4, outline: "none" }}
+          style={{ position: "absolute", top: 0, left: 0, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 4, outline: "none" }}
         >
           {own && !own.isMaking && (
             <>
@@ -68,7 +66,7 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
           />
         </div>
       )}
-      {open === "pull" && own && <PullOptions at={at} pull={own.pull} close={close} style={{ top: 54, right }} />}
+      {open === "pull" && own && <PullOptions at={at} pull={own.pull} close={close} under={() => button.current} />}
     </>
   );
 }

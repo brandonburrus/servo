@@ -13,6 +13,7 @@ import { useDrawn } from "./drawn";
 import { useLight } from "./App";
 import { ClearBrowser } from "./ClearBrowser";
 import { GitHubPage } from "./GitHub";
+import { GAP, edgesOf } from "./below";
 import { Icon, Line, Logo, SpaceIcon, Ui } from "./icons";
 import { ProviderForm } from "./ProviderForm";
 import { Segments } from "./Segments";
@@ -367,8 +368,7 @@ function NumberField({ control, label, isFixed }: { control: Numbered; label: st
   );
 }
 
-/** What stays free between a menu, its button, and the edge of the window. */
-const AWAY = 4;
+/** What stays free between a menu and the edge of the window. */
 const EDGE = 10;
 
 function Menu({ control, label, isFixed }: { control: Listed; label: string; isFixed: boolean }) {
@@ -391,15 +391,15 @@ function Menu({ control, label, isFixed }: { control: Listed; label: string; isF
     setLit(null);
     setWords("");
     setOpened(new Set());
-    const it = button.current!.getBoundingClientRect();
-    const below = innerHeight - it.bottom - AWAY - EDGE;
-    const above = it.top - AWAY - EDGE;
+    const it = edgesOf(button.current!);
+    const below = innerHeight - it.bottom - GAP - EDGE;
+    const above = it.top - GAP - EDGE;
     const isBelow = Math.min(list.current!.scrollHeight, 360) <= below || below > above;
     setSpot({
       isBelow,
       style: {
         right: innerWidth - it.right, ["--room" as string]: `${Math.min(isBelow ? below : above, 360)}px`,
-        ...(isBelow ? { top: it.bottom + AWAY } : { bottom: innerHeight - it.top + AWAY }),
+        ...(isBelow ? { top: it.bottom + GAP } : { bottom: innerHeight - it.top + GAP }),
       },
     });
   };

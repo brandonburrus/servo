@@ -8,6 +8,7 @@ import type { Host } from "../model/host";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import type { Node } from "../model/tree";
+import { useBelow } from "./below";
 import { ComingFiles, ComingText } from "./Coming";
 import { Icon, Ui } from "./icons";
 import { FileIcon } from "./FileIcon";
@@ -78,6 +79,7 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
     return status ? (status === "added" ? ADDED : CHANGED) : null;
   };
   const [hasMenu, setMenu] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
   const { content } = it;
   const canFind = it.path !== null && (content?.is === "text" || content?.is === "lines");
   const { now: place } = useStore(at.branches);
@@ -110,14 +112,14 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
               onClick={flipTree}
             ><Icon of="TREE" /></button>
             <Tabs label="Open files" all="All open files" tabs={tabs} end={(canFind || repository) && (
-              <button type="button" className={`ib sm fmo ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
+              <button ref={more} type="button" className={`ib sm fmo ${hasMenu ? "on" : ""}`} aria-label="More" title="More" aria-expanded={hasMenu} onClick={() => setMenu(!hasMenu)}><Icon of="MORE" /></button>
             )} />
           </>
         )}
       </div>
       {hasMenu && (
         <More
-          right={side === "right" ? 46 : 12} close={() => setMenu(false)} find={canFind ? () => at.inFile.open() : null}
+          button={() => more.current} close={() => setMenu(false)} find={canFind ? () => at.inFile.open() : null}
           ignored={repository ? { isOn: showsIgnored, flip: () => flipIgnored(!showsIgnored) } : null}
         />
       )}
@@ -142,14 +144,15 @@ export function Files({ at, host, isOpen, opensFormatted, showsIgnored, showIgno
 }
 
 /** What a view of files offers beside them, here and for a pull request. */
-export function More({ find, ignored = null, close, top = 78, right = 12 }: { top?: number; right?: number; find: (() => void) | null; ignored?: { isOn: boolean; flip: () => void } | null; close: () => void }) {
+export function More({ find, ignored = null, close, button }: { button: () => Element | null; find: (() => void) | null; ignored?: { isOn: boolean; flip: () => void } | null; close: () => void }) {
   const keys = useMenuKeys<HTMLDivElement>(true);
+  useBelow(true, button, keys.ref);
   return (
     <>
       <button type="button" className="veil" aria-label="Close" tabIndex={-1} style={{ position: "fixed", zIndex: 4 }} onClick={close} />
       <div
         {...keys} className="glass pop tr on" role="menu" aria-label="More"
-        style={{ position: "absolute", top, right, width: 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+        style={{ position: "absolute", top: 0, left: 0, width: 226, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
       >
         {find && (
           <button type="button" className="opt" role="menuitem" onClick={() => { close(); find(); }}>

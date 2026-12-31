@@ -5,6 +5,7 @@ import type { Place } from "../model/place";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
 import { ago, clock } from "../model/words";
+import { useBelow } from "./below";
 import { Icon, Line } from "./icons";
 import { Grow } from "./Parts";
 
@@ -32,7 +33,7 @@ export function JobsButton({ at, place }: { at: Conversation; place: Place }) {
   if (jobs.isEmpty) return null;
   return (
     <button
-      type="button" className="ib njob" aria-label={`Background jobs, ${jobs.count} running`} title="Background jobs" aria-expanded={place.areJobsOpen}
+      data-jobs type="button" className="ib njob" aria-label={`Background jobs, ${jobs.count} running`} title="Background jobs" aria-expanded={place.areJobsOpen}
       onClick={() => place.toJobs(!place.areJobsOpen)}
     >
       <Icon of="TERM" /><span className="cnt">{jobs.count}</span>
@@ -44,6 +45,8 @@ export function JobsButton({ at, place }: { at: Conversation; place: Place }) {
 export function JobList({ at, place }: { at: Conversation; place: Place }) {
   const jobs = useStore(at.jobs);
   const isOpen = place.areJobsOpen && !jobs.isEmpty;
+  const own = useRef<HTMLDivElement>(null);
+  useBelow(isOpen, () => document.querySelector(".grp [data-jobs]"), own);
   useEffect(() => (isOpen ? jobs.watch() : undefined), [jobs, isOpen]);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -56,9 +59,9 @@ export function JobList({ at, place }: { at: Conversation; place: Place }) {
     <>
       {isOpen && <button type="button" className="veil" aria-label="Close" onClick={() => place.toJobs(false)} />}
       <div
-        className={`glass pop tr scroll ${isOpen ? "on" : ""}`} role="group" aria-label="Background jobs" inert={!isOpen}
+        ref={own} className={`glass pop tr scroll ${isOpen ? "on" : ""}`} role="group" aria-label="Background jobs" inert={!isOpen}
         style={{
-          position: "absolute", top: 54, right: 14, width: 400, maxWidth: "calc(100% - 28px)", maxHeight: "calc(100% - 68px)", overflow: "auto",
+          position: "absolute", top: 0, left: 0, width: 400, maxWidth: "calc(100% - 28px)", maxHeight: "calc(100% - 68px)", overflow: "auto",
           boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 4,
         }}
       >

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Desk } from "../model/desk";
 import { type From, STATES, type State, type View, isFiltered } from "../model/sidebar";
 import type icons from "../design/ui.json";
+import { useBelow } from "./below";
 import { Icon, Ui } from "./icons";
 import { STATES as PULLS } from "../model/pulls";
 import { useMenuKeys } from "./RowMenu";
@@ -23,15 +24,16 @@ const GROUPS: [View["group"], string][] = [["workspace", "Project"], ["status", 
 const SORTS: [View["sort"], string][] = [["used", "Last activity"], ["name", "Name"], ["status", "Status"]];
 const SHOWS = [["repository", "Repository"], ["branch", "Branch"], ["time", "Time"], ["archived", "Archived"]] as const;
 
+const WIDTH = 236;
+
 /** How the sidebar is grouped, ordered, and filtered. */
-export function ViewMenu({ desk, isOpen, under, close }: { desk: Desk; isOpen: boolean; under: number; close: () => void }) {
+export function ViewMenu({ desk, isOpen, button, close }: { desk: Desk; isOpen: boolean; button: () => Element | null; close: () => void }) {
   const { view } = desk;
   const [open, setOpen] = useState<string | null>(null);
-  /** Under its button, unless that is so low that the menu would not fit. */
-  const below = Math.max(44, Math.min(under, innerHeight - 400));
-  const [top, setTop] = useState(below);
+  const [top, setTop] = useState(0);
   const keys = useMenuKeys<HTMLDivElement>(isOpen);
   const side = useRef<HTMLDivElement>(null);
+  useBelow(isOpen, button, keys.ref);
   useEffect(() => {
     if (!isOpen) setOpen(null);
   }, [isOpen]);
@@ -80,7 +82,7 @@ export function ViewMenu({ desk, isOpen, under, close }: { desk: Desk; isOpen: b
   const shown = now ?? last.current;
 
   const show = (id: string, button: HTMLElement) => {
-    setTop(below + button.offsetTop - 6);
+    setTop(keys.ref.current!.offsetTop + button.offsetTop - 6);
     setOpen(id);
   };
   useLayoutEffect(() => {
@@ -116,7 +118,7 @@ export function ViewMenu({ desk, isOpen, under, close }: { desk: Desk; isOpen: b
     <>
       <div
         {...keys} className={`glass pop tr ${isOpen ? "on" : ""}`} role="group" aria-label="Group, sort and filter" inert={!isOpen}
-        style={{ position: "absolute", top: below, left: 34, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, outline: "none" }}
+        style={{ position: "absolute", top: 0, left: 0, width: WIDTH, boxSizing: "border-box", borderRadius: 16, padding: 6, outline: "none" }}
       >
         {subs.slice(0, 3).map(row)}
         <div className="sepl" />
@@ -139,7 +141,7 @@ export function ViewMenu({ desk, isOpen, under, close }: { desk: Desk; isOpen: b
           event.preventDefault();
           event.stopPropagation();
         }}
-        style={{ position: "absolute", top, left: 274, width: 196, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5 }}
+        style={{ position: "absolute", top, left: (keys.ref.current?.offsetLeft ?? 0) + WIDTH + 4, width: 196, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5 }}
       >
         <div className="scroll" style={{ maxHeight: "min(330px,60vh)", overflowY: "auto" }}>
           {shown?.picks.map((it) => (
