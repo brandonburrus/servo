@@ -142,8 +142,8 @@ test("a file is found by its name at the bottom of the tree", () =>
     const before = await names(app);
     await app.click('input[aria-label="Find a file"]');
     await app.page.type("made");
-    await app.box(".ffr", "made-up.ts");
-    expect(await names(app)).toEqual(["made-up.ts < src"]);
+    // The first letters find more.
+    await expect.poll(() => names(app)).toEqual(["made-up.ts < src"]);
     await app.page.press("Enter");
     await app.box(".tmt.on.pv", "made-up.ts");
     await app.page.press("Meta", "Enter");
