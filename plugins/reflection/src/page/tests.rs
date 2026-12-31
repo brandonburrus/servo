@@ -49,7 +49,7 @@ fn world() -> World {
     let all = vec![changed, removed, waits, theirs, full, undone];
 
     let first = world.had("one", 5 * HOUR, vec![typed(1, "x")]);
-    let mut about = world.reflection.kept.about(&first.id);
+    let mut about = world.reflection.kept.about(&first.id).unwrap();
     about.passes = vec![pass(1_798_000_000, Vec::new()), pass(1_798_500_000, all)];
     world.reflection.kept.keep(&first.id, &mut about).unwrap();
     let second = world.had("two", 6 * HOUR, vec![typed(1, "x")]);

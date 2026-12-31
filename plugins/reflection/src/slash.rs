@@ -13,7 +13,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::kept::now;
 use crate::outside;
-use crate::page::{self, Look, Offer, Offers, Redact};
+use crate::page::{self, Drafts, Look, Offer, Offers, Redact};
 use crate::pass::Reflection;
 use crate::review::{About, PURPOSE};
 use crate::settings::Change;
@@ -99,13 +99,6 @@ impl SlashCommand for ReflectSlash {
             );
             return Ok(());
         };
-        if reflection.memories.store().is_none() {
-            tell(
-                "Reflection keeps what it learns as memories, and memory is off. Set \
-                 memory.disabled to false",
-            );
-            return Ok(());
-        }
         if is_setup {
             return setup::run(reflection, services, &session).await;
         }
@@ -118,6 +111,7 @@ impl SlashCommand for ReflectSlash {
             redact,
             sessions: Vec::new(),
             config: services.config(),
+            drafts: Drafts::default(),
         };
         if let Err(why) = up.list().await {
             tell(&(up.redact)(&format!(
@@ -166,6 +160,7 @@ struct Up {
     redact: Arc<Redact>,
     sessions: Vec<PastSession>,
     config: Option<Arc<dyn ConfigAdmin>>,
+    drafts: Drafts,
 }
 
 impl Up {
@@ -184,12 +179,13 @@ impl Up {
         Ok(())
     }
 
-    async fn look(&self) -> std::result::Result<Look, MemoryProblem> {
+    async fn look(&mut self) -> std::result::Result<Look, MemoryProblem> {
         let memories = match self.reflection.memories.store() {
             Some(store) => store.read().await?,
             None => Memories::default(),
         };
-        let offers = Offers::read(&self.reflection, &self.maker()).await;
+        let maker = self.maker();
+        let offers = Offers::read(&self.reflection, &maker, &mut self.drafts).await;
         let redact = Arc::clone(&self.redact);
         Ok(Look::new(
             &self.reflection,
@@ -213,10 +209,10 @@ impl Up {
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         tick.reset();
         loop {
-            let act = tokio::select! {
-                act = page.next() => Some(act?),
-                _ = changes.changed() => None,
-                _ = tick.tick() => None,
+            let (act, is_new) = tokio::select! {
+                act = page.next() => (Some(act?), true),
+                _ = changes.changed() => (None, true),
+                _ = tick.tick() => (None, false),
             };
             let said = match &act {
                 None => None,
@@ -251,6 +247,10 @@ impl Up {
                     }
                 }
             };
+            match is_new {
+                true => self.drafts = Drafts::default(),
+                false => self.drafts.age(),
+            }
             if let Ok(now) = self.look().await
                 && !now.is_same(&look)
             {
@@ -371,7 +371,7 @@ impl Up {
                 }
             }
         });
-        Some(match kept {
+        Some(match kept.await {
             Ok(()) => said.to_owned(),
             Err(error) => format!("What you decided could not be written down: {error}"),
         })

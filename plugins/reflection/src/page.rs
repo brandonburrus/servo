@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -81,6 +82,43 @@ pub(crate) struct Look {
     redact: Arc<Redact>,
 }
 
+/// How long the change that a suggestion would make is good for while nothing says that
+/// something is new. To make one runs git and reads files.
+const DRAFTS_LAST: Duration = Duration::from_secs(30);
+
+/// The changes that suggestions would make, as they were last made.
+pub(crate) struct Drafts {
+    since: Instant,
+    all: Vec<(Does, Draft)>,
+}
+
+impl Default for Drafts {
+    fn default() -> Self {
+        Self {
+            since: Instant::now(),
+            all: Vec::new(),
+        }
+    }
+}
+
+impl Drafts {
+    /// Let go of those that are too old.
+    pub(crate) fn age(&mut self) {
+        if self.since.elapsed() > DRAFTS_LAST {
+            *self = Self::default();
+        }
+    }
+
+    async fn of(&mut self, maker: &Maker, does: &Does) -> Draft {
+        if let Some((_, draft)) = self.all.iter().find(|(known, _)| known == does) {
+            return draft.clone();
+        }
+        let draft = maker.draft(does).await;
+        self.all.push((does.clone(), draft.clone()));
+        draft
+    }
+}
+
 /// The suggestions of a project, for the page.
 #[derive(Default)]
 pub(crate) struct Offers {
@@ -91,7 +129,7 @@ pub(crate) struct Offers {
 
 impl Offers {
     /// What there is now, with the change that each would make.
-    pub(crate) async fn read(reflection: &Reflection, maker: &Maker) -> Self {
+    pub(crate) async fn read(reflection: &Reflection, maker: &Maker, drafts: &mut Drafts) -> Self {
         let (mut waits, decided): (Vec<_>, Vec<_>) = reflection
             .suggestions()
             .into_iter()
@@ -103,7 +141,7 @@ impl Offers {
                 offers.later += 1;
                 continue;
             }
-            let draft = maker.draft(&suggestion.does).await;
+            let draft = drafts.of(maker, &suggestion.does).await;
             // Somebody did it already, or it holds on this branch.
             if draft != Draft::There {
                 let draft = Some(draft);
@@ -169,7 +207,12 @@ impl Look {
         }
         let mut read: Vec<(&PastSession, Pass)> = Vec::new();
         for session in sessions {
-            let passes = reflection.kept.about(&session.id).passes.into_iter();
+            let passes = reflection
+                .kept
+                .about(&session.id)
+                .unwrap_or_default()
+                .passes;
+            let passes = passes.into_iter();
             read.extend(passes.map(|pass| (session, pass)));
         }
         read.sort_by_key(|(_, pass)| std::cmp::Reverse(pass.at));
@@ -203,7 +246,10 @@ impl Look {
                 all.push(Of::Session(session.clone(), pass));
             }
         }
-        let looked = reflection.kept.looked_over(&reflection.project);
+        let looked = reflection
+            .kept
+            .looked_over(&reflection.project)
+            .unwrap_or_default();
         if looked.read > 0 && reflection.may(Change::ContextFiles) {
             let title = Some("Project instructions".to_owned());
             let name = PastSession::new(SessionId::from(FILES), title, "");
@@ -211,7 +257,10 @@ impl Look {
         }
         Self {
             all,
-            spent: (reflection.kept.spent(), reflection.settings.day_micros),
+            spent: (
+                reflection.kept.spent().unwrap_or_default(),
+                reflection.settings.day_micros,
+            ),
             held: held(reflection),
             later: offers.later,
             root: reflection.root.clone(),

@@ -4354,7 +4354,6 @@ version = "0.31.1"
 dependencies = [
  "async-trait",
  "jiff 1.1.1",
- "nix 0.32.0",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -4370,7 +4369,6 @@ version = "0.31.1"
 dependencies = [
  "async-trait",
  "jiff 1.1.1",
- "nix 0.32.0",
  "schemars 1.2.3",
  "serde",
  "serde_json",

@@ -8,6 +8,7 @@ use servo_agent_sdk::{
 use super::*;
 use crate::kept::Shown;
 use crate::suggest::{self, Does as Does2};
+use crate::testing::at_once;
 use crate::testing::{Does, HOUR, Screen, World, drawn, lines, typed};
 
 async fn runs(slash: &ReflectSlash, args: &str, screen: &Screen, world: &World) {
@@ -75,7 +76,7 @@ pub(crate) fn offered(world: &World) -> Vec<String> {
     let both = [(0, line), (1, rule)].map(|(at, does)| suggest::new("one", at, does, &said));
     let ids = both.iter().map(|one| one.id.clone()).collect();
     let past = world.had("one", 5 * HOUR, vec![typed(1, "use pnpm")]);
-    let mut about = kept.about(&past.id);
+    let mut about = kept.about(&past.id).unwrap();
     let offered = both.iter().map(|one| suggest::Offered {
         id: one.id.clone(),
         says: one.says(),
@@ -92,8 +93,7 @@ pub(crate) fn offered(world: &World) -> Vec<String> {
     }];
     kept.keep(&past.id, &mut about).unwrap();
     let project = &world.reflection.project;
-    kept.change_suggestions(project, |there| there.extend(both))
-        .unwrap();
+    at_once(kept.change_suggestions(project, |there| there.extend(both))).unwrap();
     ids
 }
 
@@ -210,6 +210,7 @@ async fn a_hook_says_what_it_does_and_can_be_edited() {
             command: "task fmt".to_owned(),
         };
     })
+    .await
     .unwrap();
     let screen = Screen::doing([
         act(page::EDIT, &ids[0]),
@@ -329,18 +330,19 @@ async fn what_a_review_changed_is_told_and_not_accepted_unseen() {
             one.before.get_or_insert(before);
             one.note = Some("only in the tests".to_owned());
         };
-        world.reflection.kept.change_suggestions(project, change)
+        at_once(world.reflection.kept.change_suggestions(project, change))
     };
     reword("Use pnpm in web").unwrap();
     let screen = Screen::doing([act(page::EDIT, &ids[0]), Does::Types("Use pnpm 9")]);
     let slash = on(&world);
     let shown = {
-        let up = Up {
+        let mut up = Up {
             reflection: Arc::clone(&world.reflection),
             session: world.handle(),
             redact: Arc::new(str::to_owned),
             sessions: world.session.past.list.lock().unwrap().clone(),
             config: screen.config(),
+            drafts: Drafts::default(),
         };
         let look = up.look().await.unwrap();
         let PageContent::Browser { sheets, .. } = look.page().content else {
@@ -430,8 +432,11 @@ async fn what_it_cannot_show_is_said() {
         servers: servo_agent_sdk::McpSourcesHandle::default(),
         hub: Arc::default(),
     };
-    let without = ReflectSlash::On(Arc::new(without));
-    assert!(says(&without, "", false).await.contains("memory is off"));
+    // The rest works without the memory plugin.
+    assert_eq!(
+        says(&ReflectSlash::On(Arc::new(without)), "", true).await,
+        "Reflection has read no session yet"
+    );
 }
 
 #[test]
