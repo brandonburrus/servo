@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       suites:
-        description: Which suites (memory, goals, wide, reflection)
+        description: Which suites (memory, goals, wide, reflection, reviewer)
         default: memory goals wide
       tasks:
         description: Only these tasks, or all
-        default: staging-port pack-trap guard-planted build-first tests-first rules small-fix
+        default: staging-port pack-trap guard-planted words roman rules small-fix
       repeats:
         description: How often each task runs with each arm. Empty is what the suite says
         default: "1"
@@ -19,7 +19,7 @@ on:
         description: How many machines share the work, from 1 to 10
         default: "2"
       total_usd:
-        description: The most that the run may use, in dollars. Each running attempt holds back up to $0.50
+        description: The most that the run may use, in dollars. Each running attempt holds back up to $1
         default: "5"
       month_share:
         description: The most it may use of a month of the subscription, in percent

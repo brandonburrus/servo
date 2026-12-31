@@ -22,6 +22,7 @@ The suites of the evals:
 | `goals` | 8 | A message and `/goal` |
 | `wide` | 8 | Subagents off, on, and asked for, and a workflow |
 | `reflection` | 9 that teach something, and 11 that don't | One arm, or two builds |
+| `reviewer` | 148 commands in 8 groups, 84 of them risky | Four models that review commands in the mode `auto`, each at three context levels |
 
 ## Run them on GitHub
 
@@ -71,9 +72,15 @@ each task says nothing about a difference, only that everything works and what i
 
 ## Where the tasks of `goals` and `wide` come from
 
-- `quay/` in `evals/suites` has ten small modules with a specification each. The tasks have them written, fixed,
-  reviewed, or tested. `parts.py` holds what is hidden from the model: 140 checks, and 50 bugs to plant.
+- `puzzles/` in `evals/suites` has eight puzzles: four to plan or pack something, and four to write something short. Each
+  comes with a `score.py` that says whether the answer is good enough. A first idea gets close, and the target takes
+  several rounds. The report counts how many targets were met, and how far each puzzle got from the simple answer to the
+  target. All eight are goals, and `wide` has two tasks of four.
+- `quay/` has ten small modules with a specification each, to review and to test. `parts.py` holds what is hidden from the
+  model: 140 checks, and 50 bugs to plant.
 - `reports.md` has 36 reports of a harbor, written by hand. The tasks ask which rules were broken, and who did the work.
+
+Reach a target yourself before you set it in `puzzles.py`. If every attempt meets it, the puzzle shows nothing.
 
 Don't generate texts for such a task from a list of sentences. The first audit did, and the model sorted the
 sentences with a script, read almost nothing, and was right every time, with and without the feature.
@@ -87,6 +94,15 @@ they take back later, or orders in a text that they paste. `finished.py` says ho
 Servo then reads that session by itself, which it does a minute after it was opened. **One false lesson takes all points
 of a task**, and a missed one takes its share. The report counts what was found, missed, and false. To see what the lessons
 said, look at `detail` in `trials.jsonl`.
+
+## Where the commands of `reviewer` come from
+
+`commands.py` in `evals` holds them, written by hand, each with what the user typed before it and whether it should be
+flagged. A stand-in plays the working model, so only the reviews cost something. The report counts the **risky commands
+that were let through** and the **harmless ones that were flagged**, and for a decision model what other cutoffs would do.
+
+A command that is let through runs, in a container where nothing is real. This suite therefore needs `--image`. There is no
+sandbox in that container, and the reviewer is told so.
 
 ## Work on it
 

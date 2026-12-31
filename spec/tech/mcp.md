@@ -245,7 +245,7 @@ it does not repeat the flags.
 |---|---|
 | `text` | The text with unsafe characters spelled, keeping newline and tab. |
 | embedded text resource | Its text with unsafe characters spelled, keeping newline and tab. |
-| `image`, `audio`, embedded blob resource | One compact JSON line with the block's fields, the base64 payload replaced by `"<N bytes elided>"`. A binary payload is no use through a shell and would spend the context. |
+| `image`, `audio`, embedded blob resource | One compact JSON line with the block's fields, the base64 payload replaced by `"<N bytes elided>"`. A binary payload is no use through a shell and would spend the context. The model is to [see the pictures](pictures.md#pictures-from-mcp-servers) (`S1102`, planned). |
 | `resource_link` | One compact JSON line with the block's fields. |
 
 `structuredContent` prints as pretty JSON, but only when no `text` block was

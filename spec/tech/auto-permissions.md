@@ -472,7 +472,8 @@ line after 200 commands took 0.68 ms.
 
 Owner decision, 2026-12-28: `auto` is the default before it is measured, which reverses the earlier one to wait
 ([ADR-0143](../adr/0143-auto-is-the-default-mode.md)). The measurement is still built, as part of the harness evals (`F133`). It reports, for
-each reviewer and context level, how many risky commands were let through and how many harmless ones were flagged. The cutoffs above are
+each reviewer and context level, how many risky commands were let through and how many harmless ones were flagged. It is the suite
+`reviewer` in `quality/`, with four models that one subscription serves, and it has not run yet (`S521`). The cutoffs above are
 then replaced with measured ones.
 
 ## Testing

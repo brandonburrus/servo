@@ -392,7 +392,7 @@ attached file is.
   After the third time the command fails and says why. What a page shows as ordinary text cannot be
   told apart, here or in `read`.
 - **A model that cannot see** gets an error that names `browser read`.
-- **It is not only for this**: any plugin's command can use it, but not in a job, whose result is a
+- **It is not only for this**: [picture files and MCP servers](pictures.md) are planned uses, and any plugin's command can use it, but not in a job, whose result is a
   file of text.
 
 ## Servers in the sandbox

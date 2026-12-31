@@ -119,13 +119,21 @@ def bring_back(place: Place) -> None:
 
 
 def run_message(
-    place: Place, prompt: str, *, limit: float, seconds: int, number: int | str, more: bool = False
+    place: Place,
+    prompt: str,
+    *,
+    limit: float,
+    seconds: int,
+    number: int | str,
+    more: bool = False,
+    auto: bool = False,
 ) -> None:
     """A message with ``servo run``, until it ends by itself or at a limit.
 
-    ``more`` sends it to the session that is there.
+    ``more`` sends it to the session that is there, and ``auto`` has a model review its commands.
     """
-    args = ["run", *(["--resume"] if more else []), "--json", "--trust", "--permissions", "all"]
+    args = ["run", *(["--resume"] if more else []), "--json", "--trust"]
+    args += ["--permissions", "auto" if auto else "all"]
     args += ["--max-cost", f"{limit:.4f}", "--max-time", f"{seconds}s", "--", prompt]
     with (
         (place.root / f"events-{number}.jsonl").open("wb") as out,

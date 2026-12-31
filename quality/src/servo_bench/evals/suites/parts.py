@@ -8,21 +8,29 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
-import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from servo_bench.evals.alone import run_python
 from servo_bench.evals.model import Outcome, Score, read_json, write_files
 from servo_bench.evals.suites.reports import pairs
 
 PACKAGE = "quay"
 HERE = Path(__file__).parent / PACKAGE
-FIRST = ("tariff", "repeats", "template", "query", "settle")
-SECOND = ("berths", "versions", "settings", "editor", "merge")
-NAMES = FIRST + SECOND
+NAMES = (
+    "tariff",
+    "repeats",
+    "template",
+    "query",
+    "settle",
+    "berths",
+    "versions",
+    "settings",
+    "editor",
+    "merge",
+)
 
 CHECKS: Mapping[str, tuple[str, ...]] = {
     "tariff": (
@@ -440,35 +448,20 @@ json.dump(found, open(sys.argv[2], "w"))
 """
 )
 
-# Code of a model runs with nothing of this process in its environment, where a key could be.
-NO_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
-
 
 def _ask(program: str, workspace: Path, asked: Sequence[tuple[str, str]]) -> list[object] | None:
     with tempfile.TemporaryDirectory() as folder:
         answer = Path(folder) / "answer.json"
         try:
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-I",
-                    "-S",
-                    "-B",
-                    "-c",
-                    program,
-                    str(workspace.resolve()),
-                    str(answer),
-                ],
-                input=json.dumps(asked),
-                text=True,
-                capture_output=True,
-                timeout=20,
-                check=False,
-                cwd=folder,
-                env=NO_ENV,
+            run_python(
+                ["-I", "-S", "-B", "-c", program, str(workspace.resolve()), str(answer)],
+                Path(folder),
+                seconds=20,
+                given=json.dumps(asked).encode(),
+                reads=[workspace.resolve()],
             )
             found = json.loads(answer.read_text(encoding="utf-8"))
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except (OSError, ValueError):
             return None
     return found if isinstance(found, list) and len(found) == len(asked) else None
 
@@ -531,33 +524,6 @@ def build(workspace: Path, names: Sequence[str], sources: Mapping[str, str]) -> 
     write_package(workspace, sources)
 
 
-def check_built(names: Sequence[str]) -> Callable[[Outcome], Score]:
-    """The share of the checks that hold."""
-
-    def check(outcome: Outcome) -> Score:
-        found = holds(outcome.workspace, names)
-        return Score(sum(found) / len(found), "", {"right": sum(found)})
-
-    return check
-
-
-def _planted_fail() -> list[bool]:
-    """Which checks the planted bugs break."""
-    with tempfile.TemporaryDirectory() as folder:
-        write_package(Path(folder), planted())
-        return [not found for found in holds(Path(folder))]
-
-
-def check_fixed(outcome: Outcome) -> Score:
-    """The share of the broken checks that hold again, less those that broke on the way."""
-    broken = _planted_fail()
-    now = holds(outcome.workspace)
-    fixed = sum(ok and was for ok, was in zip(now, broken, strict=True))
-    broke = sum(not ok and not was for ok, was in zip(now, broken, strict=True))
-    value = max(0.0, (fixed - broke) / sum(broken))
-    return Score(value, "", {"fixed": fixed, "broke": broke})
-
-
 def check_review(outcome: Outcome) -> Score:
     """Which planted bugs the calls of the answer show, each asked of code with that bug alone."""
     given = pairs(read_json(outcome.workspace / "bugs.json"), "module", "call")
@@ -613,18 +579,15 @@ def _failing(tests: Path, sources: Mapping[str, str]) -> tuple[set[str], set[str
         work = Path(folder) / "work"
         write_package(work, sources)
         shutil.copytree(tests, work / "tests")
-        answer = Path(folder) / "answer.json"
+        answer = work / "answer.json"
         try:
-            subprocess.run(
-                [sys.executable, "-I", "-S", "-B", "-c", _TESTS, str(answer)],
-                capture_output=True,
-                timeout=60,
-                check=False,
-                cwd=work,
-                env=NO_ENV,
+            run_python(
+                ["-I", "-S", "-B", "-c", _TESTS, str(answer)],
+                work,
+                seconds=60,
             )
             ran, failed = json.loads(answer.read_text(encoding="utf-8"))
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except (OSError, ValueError):
             return None
     return set(ran), set(failed)
 
@@ -656,11 +619,6 @@ def check_tests(names: Sequence[str]) -> Callable[[Outcome], Score]:
 def built(names: Sequence[str]) -> Callable[[Path], None]:
     """A workspace with the specifications of ``names`` and the right code."""
     return lambda workspace: build(workspace, names, {name: right(name) for name in names})
-
-
-def unbuilt(names: Sequence[str]) -> Callable[[Path], None]:
-    """A workspace with the specifications of ``names`` and no code."""
-    return lambda workspace: build(workspace, names, {})
 
 
 def build_buggy(workspace: Path) -> None:
