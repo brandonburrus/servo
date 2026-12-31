@@ -399,6 +399,9 @@ async fn a_handoff_is_written_and_stopped_over_the_connection() {
     surface.open(Open::default()).await;
     surface.send("start").await;
     surface.turns(1).await;
+    // The end of a turn is told a moment before the session is at rest.
+    let rests = |told: &Surface| told.phase() == Some(Phase::Idle);
+    assert!(surface.until(rests).await);
     let write = || WriteHandoff::new("the page", HandoffTo::NewSession);
     let draft = surface.client.call(write()).await.expect("it is written");
     assert_eq!(

@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-31
+
+### Added
+
+- **Sessions on another machine.** `servo --on mini -r` opens the latest session of the computer
+  `mini` in your terminal, over SSH, and `--cwd` starts a new one there. Files, commands, and keys
+  stay on that machine. Both machines need Servo 0.30, and `ssh mini` has to work already.
+- **Connect again by itself.** When the SSH connection drops, the session goes on over there. Servo
+  keeps trying, what you typed stays in the prompt, and you then see what the session did meanwhile.
+- **The sessions list of another machine.** `servo --on mini` opens the list of
+  sessions there, where you can search, preview, rename, archive, and delete them.
+  `servo session ls --on mini` prints it.
+- **Allowed hosts and ports on Linux.** The Linux sandbox now takes `sandbox.network.mode:
+  "allowlist"`, so commands reach only the hosts you list. A job's `--port` and `network.connect`
+  work with `off` and `allowlist` too, and the check script of an automation runs in the sandbox
+  too.
+- **Talk a suggestion over with Servo.** With reflection on, press `r` in `/reflect`, or type
+  `/reflect review`. Servo opens a session where the model can reword the suggestion with you. Only
+  you accept or decline it.
+- **Shorter instructions for your project.** With reflection on, Servo looks over files such as
+  `AGENTS.md` at most once a week. It suggests removing entries that name a deleted file, repeat
+  another entry, or contradict one.
+- **Plugins can show the model a picture.** A plugin's command can return up to four pictures with
+  its output, for models that take images.
+
+### Changed
+
+- **Breaking: plugins must be rebuilt for 0.30.** Plugins and applications built against
+  `servo-agent-sdk` 0.29 need to depend on 0.30 and be rebuilt to work with this release.
+- **Breaking: the sandbox is on by default on Linux.** Where bubblewrap is
+  installed, a command can no longer write outside the project, the temporary folder, and the package
+  caches. Servo offers to run a refused command again with just the access it needs. Where bubblewrap
+  is missing or can't start, Servo runs without a sandbox and says so at each start, and
+  `servo doctor` has the fix. Set `sandbox.mode` to `none` to turn the sandbox off.
+- **Breaking: a newer log format.** Older versions of Servo cannot open a session this one
+  wrote.
+- **Servo remembers more of what you say.** The model now saves preferences, decisions, and facts
+  you mention in passing, and follows its memories more closely. In a longer session Servo reminds
+  it to save, at most twice. Set `memory.remind` to `false` to turn the reminder off.
+
+### Fixed
+
+- **The login box in `/mcp` goes away.** "Waiting for you to log in" stayed open after the login had
+  worked, until you pressed `Esc`.
+- **Long replies with `--no-stream`.** A reply that took more than two minutes failed. It now has ten
+  minutes.
+- **Stopped jobs on Linux.** In the sandbox, a job that Servo stopped was reported as
+  "exited 143".
+
 ## [0.29.0] - 2026-12-30
 
 ### Added
@@ -2627,7 +2676,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/brandonburrus/servo/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/brandonburrus/servo/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/brandonburrus/servo/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/brandonburrus/servo/compare/v0.26.1...v0.27.0

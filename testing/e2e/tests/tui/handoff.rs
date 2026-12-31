@@ -78,7 +78,7 @@ fn a_handoff_is_edited_and_starts_a_session_that_knows_only_that() {
     surface.type_at("/sessions\r");
     surface.wait_for("Handed off to \"Build the refund page");
     surface.wait_for("Handed off from \"Plan the shop\"");
-    surface.type_at("\u{1b}");
+    surface.press_until_gone("\u{1b}", "to search");
     desk.leave(surface);
 }
 
