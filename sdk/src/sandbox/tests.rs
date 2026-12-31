@@ -370,3 +370,18 @@ fn the_web_interface_keeps_the_ports_it_was_at() {
     std::fs::write(folder.join(WEB_PORTS_FILE), "[7612, 5470]").expect("written");
     assert_eq!(web_ports(Some(home.path())), [DEFAULT_WEB_PORT, 7612]);
 }
+
+#[test]
+fn an_address_is_the_same_one_behind_a_translating_network() {
+    let policy = NetworkPolicy {
+        deny: vec![rule("203.0.113.7")],
+        ..NetworkPolicy::default()
+    };
+    for address in ["203.0.113.7", "::ffff:203.0.113.7", "64:ff9b::cb00:7107"] {
+        let address = address.parse().expect("an address");
+        assert_eq!(canonical_ip(address).to_string(), "203.0.113.7");
+        assert!(policy.ip_denial_reason(address, 443).is_some(), "{address}");
+    }
+    let other = "64:ff9b:1::cb00:7107".parse().expect("an address");
+    assert_eq!(canonical_ip(other), other);
+}

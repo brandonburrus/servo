@@ -1046,6 +1046,31 @@ impl PromptSection {
             end,
         }
     }
+
+    /// `text` cut before each of `sections`, each piece with the id of its section: one under
+    /// the other they are the lines of `text` again. Sections that do not each begin a line of
+    /// it, in order, name nothing.
+    #[must_use]
+    pub fn pieces<'a>(text: &'a str, sections: &'a [Self]) -> Vec<(Option<&'a str>, &'a str)> {
+        let whole = vec![(None, text)];
+        let mut pieces = Vec::with_capacity(sections.len() + 1);
+        let (mut from, mut id) = (0, None);
+        for section in sections {
+            if section.start > from || id.is_some() {
+                let before = text.get(from..section.start);
+                let Some(before) = before.and_then(|piece| piece.strip_suffix('\n')) else {
+                    return whole;
+                };
+                pieces.push((id, before));
+            }
+            (from, id) = (section.start, Some(section.id.as_str()));
+        }
+        let Some(rest) = text.get(from..) else {
+            return whole;
+        };
+        pieces.push((id, rest));
+        pieces
+    }
 }
 
 /// What a system prompt was put together from.
