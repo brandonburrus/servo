@@ -191,6 +191,14 @@ describe.skipIf(!SERVO)("the quick window", { timeout: 30_000 }, () => {
       expect(blocks.find((it) => it.kind === "outside")).toMatchObject({ from: "Google-Chrome", message: quote.text });
     }));
 
+  test("text can start a chat, which adds no project", () =>
+    opened([{ text: "Read." }], async ({ desk, panel, fresh }) => {
+      const chats = knownOf(desk).fresh.find((it) => it.root === "chats")!;
+      expect(await panel.send("What is it?", chats, false, { text: "One", from: "Notes" })).toBeNull();
+      await until("it is there", () => desk.items().some((it) => it.root === "chats"));
+      expect(desk.own.roots).toEqual([fresh.root]);
+    }));
+
   test("text whose message could not go stands in the field as a quote", () =>
     opened([], async ({ world, place, panel }) => {
       const other = join(world.home, "other");

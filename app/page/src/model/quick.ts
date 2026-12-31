@@ -202,7 +202,7 @@ export class Quick {
   /** A folder that was brought is the app's from now on. */
   private async joins(root: string) {
     const { desk } = this;
-    if (!desk.lists.groups.some((it) => it.root === root)) await desk.add(root).catch((error: unknown) => desk.manage.fails(error));
+    if (root !== CHATS && !desk.lists.groups.some((it) => it.root === root)) await desk.add(root).catch((error: unknown) => desk.manage.fails(error));
   }
 
   private drops() {

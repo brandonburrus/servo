@@ -20,7 +20,7 @@ from app import COMMAND, ESCAPE, FAILED, RETURN, App, Screen, box, check, key, m
 from quick import Editor, app_in_front, comes, goes, says, until
 
 FOLDER, TEXT = "New Servo Session Here", "Send to Servo"
-A, N = 0, 45
+A, W, N = 0, 13, 45
 SUPPORT = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 
@@ -84,6 +84,9 @@ def brings(app: App, home: Path, finder: Finder, editor: Editor) -> None:
     Screen().show("service-folder")
     key(ESCAPE)
     goes(app, "Escape closes it")
+    # Its window would lie over the one that a file is dragged out of.
+    check("and the Finder is in front", until(lambda: "Finder" in app_in_front()))
+    key(W, COMMAND)
 
     editor.front()
     key(A, COMMAND)
@@ -121,7 +124,7 @@ def goes_out(app: App, home: Path) -> None:
     time.sleep(1)
     left, top, right, bottom = box(window)
     to = (right - 60, bottom - 60)
-    row = app.find("limits.md", "AXButton", seconds=20, starts=True)
+    row = app.find("limits.md", seconds=20, starts=True)
     check("Changes has the file", row is not None)
     if row is None:
         print(app.says(), flush=True)
@@ -139,7 +142,7 @@ def goes_out(app: App, home: Path) -> None:
     mouse(Quartz.kCGEventLeftMouseUp, *to)
     check("another app has the file", until(lambda: (out / "limits.md").exists(), 10))
     check("and Servo still has it", (home / "work/limits.md").exists())
-    check("a click works after that", app.press("limits.md", "AXButton", starts=True))
+    check("a click works after that", app.press("limits.md", starts=True))
     Screen().show("dragged")
 
 

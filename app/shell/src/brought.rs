@@ -99,13 +99,6 @@ fn yields(main: MainThreadMarker) -> bool {
 
 /// Several can be chosen, and a session is in one.
 fn folder_on(pasteboard: &NSPasteboard) -> Option<Brought> {
-    eprintln!("TRY types {:?}", pasteboard.types());
-    for it in pasteboard.pasteboardItems().iter().flat_map(|it| it.iter()) {
-        for kind in &it.types() {
-            eprintln!("TRY item {kind}: {:?}", it.stringForType(&kind));
-        }
-    }
-    eprintln!("TRY files {:?}", files_on(pasteboard));
     let mut files = files_on(pasteboard).into_iter();
     files
         .find(|it| std::path::Path::new(it).is_dir())

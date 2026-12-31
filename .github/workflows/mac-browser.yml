@@ -31,7 +31,7 @@ concurrency:
 jobs:
   browser:
     name: Browser in the app
-    if: ${{ false }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -104,9 +104,9 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install --quiet pyobjc-framework-Quartz==13.1 pyobjc-framework-ApplicationServices==13.1 pillow==13.0.0
-          true || "$RUNNER_TEMP/python/bin/python" app/shell/test/app.py app/shell/target/release/bundle/macos/Servo.app
+          "$RUNNER_TEMP/python/bin/python" app/shell/test/app.py app/shell/target/release/bundle/macos/Servo.app
       - name: Use its quick window and its item in the menu bar
-        if: ${{ false }}
+        if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/python/bin/python" app/shell/test/quick.py app/shell/target/release/bundle/macos/Servo.app'
       - name: Bring things to it from other apps, and drag a file out
         if: ${{ !cancelled() }}
