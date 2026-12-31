@@ -111,6 +111,22 @@ pub(crate) fn sort(
     refused
 }
 
+/// Whether commands may not read the file at the real path `file`, or not without a question:
+/// it is one of the sandbox's `protected` paths or below one, or an entry guards it.
+pub(crate) fn is_closed(
+    file: &Path,
+    protected: &[PathBuf],
+    policy: &Policy,
+    around: &Surroundings,
+) -> bool {
+    let holds = |path: &PathBuf| {
+        file.starts_with(path) || path.canonicalize().is_ok_and(|real| file.starts_with(real))
+    };
+    let read = Denial::new("file-read-data", file.display().to_string());
+    let refused = sort(&[read], policy, around, &FileAccess::Unrestricted);
+    protected.iter().any(holds) || refused.denied || !refused.asks.is_empty()
+}
+
 /// One entry, read against one checkout.
 struct Held<'a> {
     file: &'a GuardedFile,

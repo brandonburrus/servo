@@ -249,8 +249,7 @@ impl Changes {
             .chain(skipped.iter().map(String::as_str))
             .collect();
         let patch = repo.answer(&args, b"")?;
-        let file = scratch.dir.join("taken.patch");
-        fs::write(&file, patch).map_err(|error| {
+        let file = scratch.write("taken.patch", patch).map_err(|error| {
             Refusal::new(format!("the changes could not be written down: {error}"))
         })?;
         let mut args: Vec<String> = APPLY.map(str::to_owned).to_vec();
@@ -413,8 +412,8 @@ impl Changes {
         back.push("[ $failed = 0 ]".to_owned());
         // Written down, because the line could be longer than a command may be.
         let script = |name: &str, lines: &[String]| -> Result<String, String> {
-            let file = scratch.dir.join(name);
-            fs::write(&file, lines.join("\n") + "\n").map_err(unwritable)?;
+            let file = scratch.write(name, lines.join("\n") + "\n");
+            let file = file.map_err(unwritable)?;
             Ok(format!("sh {}", quoted(&file.to_string_lossy())))
         };
         let copy = script("copy.sh", &copy)?;

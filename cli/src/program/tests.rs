@@ -12,20 +12,30 @@ fn script(folder: &Path, name: &str, text: &str, mode: u32) -> PathBuf {
 }
 
 #[test]
-fn a_program_is_the_first_one_that_can_run_in_an_absolute_folder() {
+fn a_program_is_the_first_one_that_can_run_and_that_no_command_could_write() {
     let dir = tempfile::tempdir().unwrap();
-    let folders = ["a", "b"].map(|name| dir.path().join(name));
-    for folder in &folders {
+    let [project, a, b] = ["project", "a", "b"].map(|name| dir.path().join(name));
+    for folder in [&project, &a, &b] {
         std::fs::create_dir(folder).unwrap();
     }
-    script(&folders[0], "claude", "", 0o644);
-    let wanted = script(&folders[1], "claude", "", 0o755);
-    let path = format!("bin:{}:{}", folders[0].display(), folders[1].display());
+    script(&project, "claude", "", 0o755);
+    script(&a, "claude", "", 0o644);
+    let wanted = script(&b, "claude", "", 0o755);
+    let path = [&project, &a, &b].map(|folder| folder.display().to_string());
+    let path = format!("bin:{}", path.join(":"));
 
-    let found = |program| on_path(Some(&path), program);
-    assert_eq!(found(AgentProgram::ClaudeCode), Some(wanted));
-    assert_eq!(found(AgentProgram::Codex), None);
-    assert_eq!(on_path(None, AgentProgram::ClaudeCode), None);
+    let host = HostContext::new().with_cwd(&project);
+    let found = found(Some(&path), &host);
+    let path_of = |program| found.get(program).unwrap().path.clone();
+    assert_eq!(path_of(AgentProgram::ClaudeCode), Some(wanted));
+    assert_eq!(path_of(AgentProgram::Codex), None);
+    assert_eq!(on_path(None, AgentProgram::ClaudeCode, &project), None);
+
+    let env = [("PATH", path.as_str()), ("HOME", "/home")];
+    let env = env.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let env = with_search_path(env.into(), &project);
+    assert_eq!(env["PATH"], format!("{}:{}", a.display(), b.display()));
+    assert_eq!(env["HOME"], "/home");
 }
 
 #[test]

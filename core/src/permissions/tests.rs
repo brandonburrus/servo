@@ -190,6 +190,49 @@ fn a_line_records_each_model_only_place_with_its_known_words() {
     );
 }
 
+/// A command speaks for itself, or needs no review, only when the line cannot make its name
+/// that of another program.
+#[test]
+fn a_name_is_servos_own_command_only_where_nothing_changes_what_it_runs() {
+    let hosted = ["agent", "only"].map(|name| {
+        let command = std::sync::Arc::new(ModelOnly);
+        (
+            name.to_owned(),
+            command as std::sync::Arc<dyn servo_agent_sdk::Command>,
+        )
+    });
+    let around = Surroundings {
+        hosted: std::sync::Arc::new(hosted.into()),
+        ..around()
+    };
+    let look = |mode, line: &str| {
+        let policy = Policy {
+            mode,
+            ..Policy::default()
+        };
+        examine(line, &policy, &around)
+    };
+    for mode in [PermissionMode::Manual, PermissionMode::Auto] {
+        assert_eq!(look(mode, "only list").unsettled.len(), 1);
+    }
+    assert!(look(PermissionMode::Auto, "agent start x").items.is_empty());
+    for set in [
+        "PATH=./x:$PATH ",
+        "PATH=./x:$PATH; ",
+        "export PATH=./x:$PATH; ",
+        "env PATH=./x:$PATH ",
+        "for PATH in ./x; do :; done; ",
+    ] {
+        for mode in [PermissionMode::Manual, PermissionMode::Auto] {
+            let examined = look(mode, &format!("{set}only list"));
+            assert!(examined.unsettled.is_empty(), "{set}");
+            assert_eq!(examined.verdict(), PermissionVerdict::Ask, "{set}");
+        }
+        let examined = look(PermissionMode::Auto, &format!("{set}agent start x"));
+        assert_eq!(examined.verdict(), PermissionVerdict::Ask, "{set}");
+    }
+}
+
 /// What a command on a line reads, only as far as the line writes it out.
 #[test]
 fn a_model_only_place_has_the_input_that_the_line_writes_out() {

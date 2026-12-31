@@ -1,5 +1,6 @@
 //! The policy a session shares, and what becomes of a refusal.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use servo_agent_sdk::{
@@ -10,7 +11,7 @@ use servo_agent_sdk::{
 
 use crate::config::{CommandRule, GuardedFile, PermissionsConfig};
 use crate::permissions::{
-    Inherited, Lineage, Permissions, Policy, Remembered, Surroundings, sort_refused,
+    Inherited, Lineage, Permissions, Policy, Remembered, Surroundings, is_closed, sort_refused,
 };
 use crate::plugins::RedactionBoundary;
 use crate::session::Identity;
@@ -589,6 +590,18 @@ fn refusals_are_sorted_by_who_can_allow_them() {
         others,
         ["/work/migrations/1.sql", "example.test:443", "/opt/x"]
     );
+
+    let protected = ["/work/.env".into()];
+    for (path, expected) in [
+        ("/work/key.pem", true),
+        ("/work/.env", true),
+        ("/work/.env/a", true),
+        ("/work/.envs", false),
+        ("/work/migrations/1.sql", false),
+    ] {
+        let closed = is_closed(Path::new(path), &protected, &policy, &around);
+        assert_eq!(closed, expected, "{path}");
+    }
 }
 
 #[test]

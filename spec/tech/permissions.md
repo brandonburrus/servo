@@ -84,7 +84,8 @@ nothing about the file being removed. For a command, the first row that applies 
 last part, so `/bin/rm` is `rm`. An `allow` or an answer covers a command written with a path only
 when it is the file `PATH` would find for that name, or when the glob writes the path itself.
 Otherwise a script at `./x/cargo` would pass as `cargo`. A line that changes `PATH` is a limit
-[ADR-0054](../adr/0054-command-permissions.md) accepts.
+[ADR-0054](../adr/0054-command-permissions.md) accepts for entries and answers. Row 5 takes no
+line that sets a variable, because a name such as `job` could then be another program.
 
 **So do options in front of a subcommand.** `ask` and `deny` also read the command without the options right after its name, so
 `git push` covers `git -C api push`. Servo does not know which option takes a value, so it tries both readings and may ask once too
@@ -143,7 +144,7 @@ about the file settles it.
 **Servo commands** take part like any other, by their name and arguments. `job start -- npm
 install` is also checked as `npm install`, because a command says where the one it starts begins
 (`Command::starts`). The ones that only touch the session are row 5: `context`, `skill`,
-`ask-user`, [`wake`](wakes.md), `job` with `list`, `logs`, or `kill`, and `agent` with `list`, `transcript`,
+`ask-user`, [`view-image`](pictures.md), [`wake`](wakes.md), `job` with `list`, `logs`, or `kill`, and `agent` with `list`, `transcript`,
 or `stop`. So is an MCP tool tagged read-only and not destructive. The planned
 [`canvas`](canvases.md) and [`browser`](browser.md) will be too, and ask about sites by themselves. `job start`,
 `agent start`, `agent send`, and every other MCP tool are not. In `manual`, a command
