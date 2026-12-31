@@ -31,6 +31,7 @@ members = [
   "plugins/tui",
   "plugins/voice",
   "plugins/web",
+  "plugins/widgets",
   "plugins/workflows",
   "plugins/worktree",
   "sdk",
@@ -85,6 +86,7 @@ servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.30.0" }
 servo-agent-plugin-skills = { path = "plugins/skills", version = "0.30.0" }
 servo-agent-plugin-voice = { path = "plugins/voice", version = "0.30.0" }
 servo-agent-plugin-web = { path = "plugins/web", version = "0.30.0" }
+servo-agent-plugin-widgets = { path = "plugins/widgets", version = "0.30.0" }
 servo-agent-plugin-workflows = { path = "plugins/workflows", version = "0.30.0" }
 servo-agent-plugin-worktree = { path = "plugins/worktree", version = "0.30.0" }
 

@@ -21,8 +21,9 @@ use servo_agent_sdk::{
     QueueId, Reconnected, Result, ResumeOpts, Row, RowEntry, RowTemplate, RunningSession,
     RunningState, SearchStream, SessionControl, SessionDriver, SessionHandle, SessionId,
     SessionLibrary, SessionOps, SessionQuery, SessionRef, SessionSnapshot, SessionSurfaces,
-    Sessions, SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList, ThemeAdmin,
-    ThemeList, TurnId, TurnOutcome, TurnReason, UsageQuery, UsageStream, WatchFrom, Watched,
+    Sessions, ShownWidget, SlashCommandEntry, Spawned, Standing, StatusContribution, StoredList,
+    ThemeAdmin, ThemeList, TurnId, TurnOutcome, TurnReason, UsageQuery, UsageStream, WatchFrom,
+    Watched, WidgetAnswer,
 };
 use tokio::sync::watch;
 
@@ -51,6 +52,8 @@ pub(super) enum Call {
     Permissions,
     PermissionMode,
     StopJobs,
+    /// A button of a widget.
+    Widget,
     /// The work of a command.
     Command,
     /// Where a session belongs, asked before its first prompt.
@@ -239,6 +242,7 @@ impl SlowHost {
             title: Mutex::default(),
             shown: AtomicBool::default(),
             ended: Mutex::default(),
+            widgets: Mutex::default(),
             sent: Mutex::default(),
         });
         opened.push(Arc::clone(&session));
@@ -498,6 +502,7 @@ pub(super) struct SlowSession {
     /// Whether the surface has asked for it to be put on screen.
     shown: AtomicBool,
     ended: Mutex<bool>,
+    pub(super) widgets: Mutex<Vec<ShownWidget>>,
     /// The prompts it was sent.
     pub(super) sent: Mutex<Vec<Input>>,
 }
@@ -618,6 +623,18 @@ impl SessionDriver for SlowSession {
         self.gates.pass(Call::Queue).await?;
         self.does(format!("take {id}"));
         self.tree.take_queued(id).await
+    }
+
+    fn widgets(&self) -> Vec<ShownWidget> {
+        lock(&self.widgets).clone()
+    }
+
+    async fn press_widget(&self, widget: &str, id: &str) -> Result<WidgetAnswer> {
+        self.gates.pass(Call::Widget).await?;
+        self.does(format!("press {id} of {widget}"));
+        let mut answer = WidgetAnswer::default();
+        answer.text = Some("Asked again".to_owned());
+        Ok(answer)
     }
 
     async fn run_shell(&self, command: &str) -> Result<CallId> {

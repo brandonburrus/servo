@@ -8,6 +8,7 @@ use std::cell::RefCell;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Position, Rect};
+use servo_agent_sdk::protocol::WidgetPress;
 
 /// Where the last draw put what takes a click.
 ///
@@ -102,6 +103,8 @@ pub(crate) enum Press {
     Text(usize, usize),
     /// A message that waits to be sent.
     Waiting(crate::keymap::KeyAction),
+    /// A button of the widget of that name.
+    Widget(String, WidgetPress),
     /// Something that lies over the rest of the view.
     Over,
 }

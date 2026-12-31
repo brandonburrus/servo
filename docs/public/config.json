@@ -3033,6 +3033,23 @@
       },
       "type": "object"
     },
+    "widgets": {
+      "additionalProperties": false,
+      "description": "Runs small programs that add lines, pages, and commands to the interface.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "workflows": {
       "additionalProperties": false,
       "description": "Runs workflows of agents and commands.",

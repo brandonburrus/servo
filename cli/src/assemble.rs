@@ -833,6 +833,7 @@ pub(crate) struct Installed {
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
     pub(crate) auto_merge: Option<Arc<dyn servo_agent_sdk::AutoMerge>>,
     pub(crate) jobs: Option<Arc<dyn servo_agent_sdk::SessionJobs>>,
+    pub(crate) widgets: Option<Arc<dyn servo_agent_sdk::Widgets>>,
 }
 
 impl Installed {
@@ -852,6 +853,7 @@ impl Installed {
             dictations: crate::plugins::dictations(&prepared.plugins),
             auto_merge: prepared.plugins.contributions().auto_merge(),
             jobs: prepared.plugins.contributions().jobs(),
+            widgets: prepared.plugins.contributions().widgets(),
         }
     }
 
@@ -862,10 +864,14 @@ impl Installed {
         // A command of an Agent Plugin and a prompt of a server can be spelled alike.
         let registered = commands.iter().map(|command| command.name().to_owned());
         let mut named: BTreeSet<String> = registered.collect();
+        let aliases = commands.iter().flat_map(|command| command.aliases());
+        named.extend(aliases.map(|alias| (*alias).to_owned()));
         for source in &self.slash_sources {
             commands.extend(source.commands().into_iter().filter(|command| {
-                CommandSpec::is_valid_sourced_spelling(command.name())
-                    && named.insert(command.name().to_owned())
+                let name = command.name();
+                let is_plain = command.yields() && CommandSpec::is_valid_spelling(name);
+                (is_plain || CommandSpec::is_valid_sourced_spelling(name))
+                    && named.insert(name.to_owned())
             }));
         }
         commands

@@ -70,6 +70,7 @@ mod version;
 mod voice_cmd;
 mod waits;
 mod web;
+mod widgets;
 mod workflow_cmd;
 mod workflows;
 mod worktree;

@@ -12,7 +12,7 @@ use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::ProgramVersion;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, WorkflowNews};
+use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, ShownWidget, WorkflowNews};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AskingAgent, AssistantBlock, BrowserCell, CallId, ContentPart,
     Escalation, Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, Machine,
@@ -1106,6 +1106,8 @@ pub(crate) enum Action {
     Queue(editing::Ask),
     /// Copy something from the conversation, or an answer that is not in it.
     Copy(Copying),
+    /// Tell a widget that its button was pressed.
+    PressWidget { widget: String, id: String },
 }
 
 /// The refusals an approval box names, at most.
@@ -1747,6 +1749,8 @@ pub(crate) struct App {
     pub(crate) keymap: Arc<Keymap>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
+    /// What the owner's widgets show.
+    pub(crate) widgets: Vec<ShownWidget>,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
     /// What the command on the line offers for its arguments.
@@ -1960,6 +1964,7 @@ impl App {
             held: Vec::new(),
             keymap: Arc::new(Keymap::default()),
             commands: CommandLevel::default(),
+            widgets: Vec::new(),
             candidates: Vec::new(),
             offered: Offered::default(),
             files: Files::default(),
@@ -2464,6 +2469,7 @@ impl App {
         if self.adornment_ticks.is_multiple_of(WEDGE) {
             changed |= self.spin_page();
         }
+        changed |= self.spins_widgets();
         changed |= self.moves_logo() && self.adornment_ticks.is_multiple_of(crate::logo::EVERY);
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
@@ -5267,6 +5273,7 @@ mod queue;
 pub(crate) mod recall;
 mod reviewing;
 pub(crate) mod vim;
+mod widgets;
 
 use vim::Field;
 

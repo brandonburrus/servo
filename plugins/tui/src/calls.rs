@@ -19,7 +19,7 @@ use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
     Delivery, EndReason, Error, HistoryPage, PermissionReport, Result, SessionHandle, Sessions,
-    TurnId, Warning,
+    TurnId, Warning, WidgetAnswer,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -105,6 +105,11 @@ pub(crate) enum Came {
     },
     /// What came of copying an answer that is not in the conversation.
     Copied(String),
+    /// What `widget` said to its button.
+    Widget {
+        widget: String,
+        answer: Result<WidgetAnswer>,
+    },
     /// The command came to an end.
     Ran(Ran),
 }

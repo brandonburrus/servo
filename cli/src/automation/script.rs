@@ -48,15 +48,15 @@ const THEIRS: [&str; 4] = ["PATH", "HOME", "LANG", "TZ"];
 /// What a stored value reads as wherever a script prints it.
 const HIDDEN: &str = "[secret]";
 
-/// The owner's settings that a script runs under. No project has a say in it.
-struct Setup {
+/// The owner's settings that a script or a widget runs under. No project has a say in it.
+pub(crate) struct Setup {
     plugins: PluginSet,
-    sandbox: SandboxConfig,
-    paths: SandboxPaths,
+    pub(crate) sandbox: SandboxConfig,
+    pub(crate) paths: SandboxPaths,
 }
 
 impl Setup {
-    fn read() -> Result<Self, Fail> {
+    pub(crate) fn read() -> Result<Self, Fail> {
         let loaded = owners()?;
         let setup = loaded.sandbox_setup();
         let (sources, _, plugins) = app::load_at(
@@ -73,12 +73,29 @@ impl Setup {
     }
 
     /// What makes the sandbox of a script, when the owner's own sandbox can.
-    fn closes(&self) -> Option<&dyn ExecutorFactory> {
+    pub(crate) fn closes(&self) -> Option<&dyn ExecutorFactory> {
         let factory = self.plugins.executor(&self.sandbox.mode)?.item();
         (factory.availability().is_ok() && factory.enforces_read_scope()).then_some(factory)
     }
 
-    fn servo_home(&self) -> Result<&Path, Fail> {
+    /// The network of a program that reaches only `hosts`, over HTTPS.
+    pub(crate) fn reaches(&self, hosts: &[String]) -> NetworkPolicy {
+        if hosts.is_empty() {
+            return NetworkPolicy::default().with_mode(NetworkMode::Off);
+        }
+        let hosts = hosts.iter().filter_map(|host| HostPort::parse(host));
+        let hosts = hosts.map(|mut host| {
+            host.port = Some(443);
+            host
+        });
+        NetworkPolicy::default()
+            .with_mode(NetworkMode::Allowlist)
+            .with_allow(hosts.collect())
+            // What the owner denies stays denied.
+            .with_deny(self.sandbox.network.deny.clone())
+    }
+
+    pub(crate) fn servo_home(&self) -> Result<&Path, Fail> {
         let home = self.paths.servo_home.as_deref();
         home.ok_or_else(|| Fail::new("the home folder is not known", "set HOME"))
     }
@@ -158,10 +175,7 @@ impl Ready {
         let folder = Folder::of(setup.servo_home()?, check)?;
 
         let mut hidden = Vec::new();
-        let mut env: Vec<(String, String)> = THEIRS
-            .into_iter()
-            .filter_map(|name| Some((name.to_owned(), std::env::var(name).ok()?)))
-            .collect();
+        let mut env = theirs();
         for name in &check.secrets {
             let store = secrets::store_of(&setup.plugins)?;
             let value = store.get(name).map_err(secrets::store_error)?;
@@ -190,7 +204,7 @@ impl Ready {
             Some(factory) => {
                 give("OPENSSL_CONF", Path::new("/dev/null"));
                 if has_hosts {
-                    let roots = folder.roots()?;
+                    let roots = roots(&folder.whole)?;
                     give("SSL_CERT_FILE", &roots);
                     give("NODE_EXTRA_CA_CERTS", &roots);
                 }
@@ -321,22 +335,30 @@ impl Folder {
             .map_err(|error| no_folder(&folder.whole, &error))?;
         Ok(folder)
     }
+}
 
-    /// The certificates that the system trusts, in a file. The programs of a script cannot ask
-    /// the keychain of macOS for them, or read the folder where Linux has them.
-    fn roots(&self) -> Result<PathBuf, Fail> {
-        let file = self.whole.join(ROOTS_FILE);
-        let written = fs::metadata(&file).and_then(|meta| meta.modified());
-        let age = written
-            .ok()
-            .and_then(|at| SystemTime::now().duration_since(at).ok());
-        if age.is_some_and(|age| age < ROOTS_LAST) {
-            return Ok(file);
-        }
-        let trusted = trusted().map_err(|error| no_folder(&file, &error))?;
-        write(&file, &trusted).map_err(|error| no_folder(&file, &error))?;
-        Ok(file)
+/// The variables of the owner that a script or a widget gets.
+pub(crate) fn theirs() -> Vec<(String, String)> {
+    THEIRS
+        .into_iter()
+        .filter_map(|name| Some((name.to_owned(), std::env::var(name).ok()?)))
+        .collect()
+}
+
+/// The certificates that the system trusts, in a file in `folder`. A program in the sandbox
+/// cannot ask the keychain of macOS for them, or read the folder where Linux has them.
+pub(crate) fn roots(folder: &Path) -> Result<PathBuf, Fail> {
+    let file = folder.join(ROOTS_FILE);
+    let written = fs::metadata(&file).and_then(|meta| meta.modified());
+    let age = written
+        .ok()
+        .and_then(|at| SystemTime::now().duration_since(at).ok());
+    if age.is_some_and(|age| age < ROOTS_LAST) {
+        return Ok(file);
     }
+    let trusted = trusted().map_err(|error| no_folder(&file, &error))?;
+    write(&file, &trusted).map_err(|error| no_folder(&file, &error))?;
+    Ok(file)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -409,19 +431,7 @@ fn context(
     folder: &Folder,
     needs: Needs,
 ) -> servo_agent_sdk::ExecutorContext {
-    let hosts = check.hosts.iter().filter_map(|host| HostPort::parse(host));
-    let hosts = hosts.map(|mut host| {
-        host.port = Some(443);
-        host
-    });
-    let policy = match check.hosts.is_empty() {
-        true => NetworkPolicy::default().with_mode(NetworkMode::Off),
-        false => NetworkPolicy::default()
-            .with_mode(NetworkMode::Allowlist)
-            .with_allow(hosts.collect())
-            // What the owner denies stays denied.
-            .with_deny(setup.sandbox.network.deny.clone()),
-    };
+    let policy = setup.reaches(&check.hosts);
     let paths = SandboxPaths {
         cwd: folder.notes.clone(),
         ..setup.paths.clone()

@@ -517,7 +517,11 @@ fn serve<'a>(
             return drop(sent);
         }
         HostSaid::Fill(fill) => {
-            if let Err(error) = services.fill_prompt(&fill.text) {
+            let filled = match fill.pasted {
+                true => services.paste_prompt(&fill.text),
+                false => services.fill_prompt(&fill.text),
+            };
+            if let Err(error) = filled {
                 services.warn(&Warning::new(
                     crate::permissions::plain_error(&error),
                     format!("type {} yourself", fill.text.trim_end()),

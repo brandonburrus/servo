@@ -1339,6 +1339,11 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         let _ = session;
         None
     }
+    /// What runs the owner's widgets for an open session, when one of its plugins does.
+    fn widgets(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn crate::Widgets>> {
+        let _ = session;
+        None
+    }
     /// What knows the background jobs of an open session, when one of its plugins does.
     fn jobs(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn SessionJobs>> {
         let _ = session;
