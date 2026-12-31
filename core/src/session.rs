@@ -83,7 +83,7 @@ use phase::SessionPhase;
 use reasoning::ReasoningMemory;
 use reply::{Reply, ReplyBlock, ToolCallSlots};
 pub(crate) use review::Reviews;
-pub use run::{AnswerCheck, HeldRun};
+pub use run::{AnswerCheck, AnswerForm, HeldRun};
 pub(crate) use run::{RunAtWork, RunTime};
 use standing_prompt::{MARKERS_CHANGED, PROMPT_CHANGED, Reopened, StandingPrompt};
 use stream_redaction::{RedactingTap, StreamedReply, delta_event, redacted_tool_call_events};
@@ -1195,6 +1195,8 @@ pub struct Session {
     /// Whether every request asks for no `response_format`. See
     /// [`Session::omit_response_format`].
     response_format_omitted: bool,
+    /// How a run that begins here answers in a schema. See [`Session::answer_with`].
+    answer_form: Option<AnswerForm>,
     /// The served models this session has already named in a `served_model`
     /// warning, so a gateway that always answers with the same alias says so once.
     /// In memory only: a resume names an alias again.
@@ -1357,6 +1359,7 @@ impl Session {
             rejected_for_length: false,
             tools: ToolMode::default(),
             response_format_omitted: false,
+            answer_form: None,
             served_models_noted: BTreeSet::new(),
             last_fingerprint: None,
             effort_noted: Mutex::default(),

@@ -986,8 +986,8 @@ fn check_terms(input: &Input, terms: &RunTerms) -> Result<()> {
     } else if input.send_id.is_some() {
         // It would be written down as one that waits, without its terms.
         "a message that a run begins with has no send_id"
-    } else if terms.output_schema.is_some() || terms.approve.is_some() {
-        "a run in a session that is open already has no output_schema and no approve"
+    } else if terms.approve.is_some() {
+        "a run in a session that is open already has no approve"
     } else {
         return Ok(());
     };

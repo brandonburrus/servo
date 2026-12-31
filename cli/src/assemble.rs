@@ -20,9 +20,9 @@ use servo_agent_core::{
     ChangeSources, ChildHost, Children, Config, CurrentSession, Descendant, DiscardEvents, Emitter,
     Endpoint, FANOUT_CAPACITY, Fanout, HeldRun, Hosting, Inherited, KeySource, LockedDir,
     OpenSession, Permissions, PermissionsConfig, Place, ProviderConfig,
-    REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResponseFormat, ResumeFindings, Session,
-    SessionRefresh, SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError,
-    StoredKey, StoredLog, TuiConfig, recorded_only_command, recorded_purpose, recorded_read_only,
+    REASONING_CAPABILITIES_HINT, RefreshedPermissions, ResumeFindings, Session, SessionRefresh,
+    SessionRefresher, SessionSettings, SessionStore, SpendingSources, StoreError, StoredKey,
+    StoredLog, TuiConfig, recorded_only_command, recorded_purpose, recorded_read_only,
     turn_left_open,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
@@ -1258,12 +1258,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     });
     // After the children have theirs: only this session answers in the schema.
     if let Some(schema) = output_schema {
-        let format = ResponseFormat::JsonSchema {
-            name: SCHEMA_NAME.to_owned(),
-            schema,
-            strict: Some(true),
-        };
-        params.insert("response_format".to_owned(), format.wire());
+        params.insert("response_format".to_owned(), held::format(schema));
     }
     let plan = crate::plan::SessionPlan::build(crate::plan::PlanInput {
         open: Arc::clone(&open),
@@ -1358,6 +1353,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     if let Some(answer) = last_answer {
         session.read_beside_first(LAST_RUN, answer);
     }
+    session.answer_with(held::form(&installed));
     if let Some(run) = run {
         let entries = held::Entries {
             given: prepared.overrides.clone(),
