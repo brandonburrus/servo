@@ -159,13 +159,21 @@ fn normalize_host(host: &str) -> String {
     host
 }
 
-fn canonical_ip(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V6(address) => address
-            .to_ipv4_mapped()
-            .map_or(IpAddr::V6(address), IpAddr::V4),
-        IpAddr::V4(address) => IpAddr::V4(address),
-    }
+/// The one form of `address` that rules and checks compare: an IPv4 address that is written as
+/// an IPv6 one, `::ffff:a.b.c.d` or the `64:ff9b::a.b.c.d` of a network without IPv4, is that
+/// IPv4 address.
+#[must_use]
+pub fn canonical_ip(address: IpAddr) -> IpAddr {
+    let IpAddr::V6(v6) = address else {
+        return address;
+    };
+    let translated = || {
+        let [.., a, b, c, d] = v6.octets();
+        let is = v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+        is.then(|| Ipv4Addr::new(a, b, c, d))
+    };
+    let v4 = v6.to_ipv4_mapped().or_else(translated);
+    v4.map_or(address, IpAddr::V4)
 }
 
 fn local_host(host: &str) -> bool {

@@ -270,3 +270,34 @@ fn a_redactor_without_streaming_holds_every_fragment() {
     assert!(redaction.text.is_empty());
     assert_eq!(redaction.consumed, 0);
 }
+
+#[test]
+fn a_secret_has_one_name_however_it_is_written() {
+    let name = |written| SecretName::parse(written).map(|name| name.to_string());
+    assert_eq!(name("mcp/linear").as_deref(), Some("mcp/linear"));
+    assert_eq!(
+        name("servo-agent/mcp/linear").as_deref(),
+        Some("mcp/linear")
+    );
+    for wrong in [
+        "",
+        "servo-agent/",
+        "servo-agent/servo-agent/a",
+        "/a",
+        "a/",
+        "a//b",
+        "a b",
+        "é",
+    ] {
+        assert_eq!(name(wrong), None, "{wrong}");
+    }
+    assert_eq!(name(&"a".repeat(201)), None);
+
+    let of = |written| SecretName::parse(written).expect("a name");
+    assert_eq!(of("servo-agent/mcp/a").owner(), SecretOwner::McpLogin);
+    assert!(of("servo-agent/mcp/a").is_reserved());
+    assert!(of("github/github.com").is_reserved());
+    assert!(!of("provider/openai").is_reserved());
+    assert_eq!(of("mcp").owner(), SecretOwner::Other);
+    assert_eq!(of("a").account(), "servo-agent/a");
+}

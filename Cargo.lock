@@ -4562,6 +4562,7 @@ dependencies = [
  "regex",
  "schemars 1.2.3",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "tempfile",
  "tokio",

@@ -89,6 +89,8 @@ mod github;
 #[cfg(feature = "plugin")]
 mod given;
 mod grouping;
+#[cfg(all(unix, feature = "helpers"))]
+pub mod helpers;
 #[cfg(feature = "plugin")]
 pub mod handoff;
 #[cfg(feature = "plugin")]
@@ -235,7 +237,7 @@ pub use github::{
     GitHubHandle, GitHubMethod, GitHubNeed, GitHubProblem, GitHubReader, GitHubRefusal,
     GitHubRepository, GitHubWriter,
 };
-pub use grouping::{grouped, joined};
+pub use grouping::{brief, grouped, joined};
 
 #[cfg(feature = "plugin")]
 pub use admin::{
@@ -501,13 +503,13 @@ pub use review::{
 #[cfg(feature = "plugin")]
 pub use rows::{
     ROW_ENV_PREFIX, Row, RowEntry, RowPart, RowScript, RowTemplate, RowTemplateError, RowValue,
-    Rows,
+    Rows, letters_apart,
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, HostPort,
     MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy, ReadScope,
-    SandboxPosture, TextRedactor, default_env_allow, env_allowed, web_ports,
+    SandboxPosture, TextRedactor, canonical_ip, default_env_allow, env_allowed, web_ports,
 };
 #[cfg(feature = "schema")]
 pub use schema::settings_schema;
@@ -517,8 +519,8 @@ pub use secrets::SecretsSlot;
 pub use secrets::SecretsSlot;
 #[cfg(feature = "plugin")]
 pub use secrets::{
-    Redaction, RedactionStream, Redactor, SecretEntry, SecretStore, SecretValue, SecretsHandle,
-    StreamRedaction,
+    Redaction, RedactionStream, Redactor, SECRET_PREFIX, SecretEntry, SecretName, SecretOwner,
+    SecretStore, SecretValue, SecretsHandle, StreamRedaction,
 };
 #[cfg(feature = "plugin")]
 pub use session::{
