@@ -101,16 +101,21 @@ struct Data {
 }
 
 impl Data {
-    fn read(home: &Path) -> Result<Self, Fail> {
+    fn read(home: &Path, user: Option<&Path>) -> Result<Self, Fail> {
+        let unread = |error: std::io::Error| {
+            failed(
+                format!("{} could not be read: {error}", home.display()),
+                "check that the folder is yours",
+            )
+        };
+        let mut made = made::read(home).map_err(unread)?;
+        if let Some(user) = user {
+            made::with_secrets_index(&mut made, home, user).map_err(unread)?;
+        }
         Ok(Self {
             secrets: Secrets::read()?,
             worktrees: Worktrees::read(&home.join(WORKTREES_DIR)),
-            made: made::read(home).map_err(|error| {
-                failed(
-                    format!("{} could not be read: {error}", home.display()),
-                    "check that the folder is yours",
-                )
-            })?,
+            made,
         })
     }
 
@@ -309,18 +314,23 @@ fn warning(open: usize) -> Option<String> {
 }
 
 /// Stop every session under `home`.
-fn stop_sessions(home: &Path, out: &mut Out<impl io::Write>) -> Result<(), Fail> {
-    let removed_nothing = |fail: Fail| {
-        failed(
-            format!("nothing was removed: {}", fail.problem()),
-            fail.hint(),
-        )
+fn stop_sessions(
+    home: &Path,
+    service_gone: bool,
+    out: &mut Out<impl io::Write>,
+) -> Result<(), Fail> {
+    let removed = if service_gone {
+        "only the background service of your automations was removed"
+    } else {
+        "nothing was removed"
     };
+    let removed_nothing =
+        |fail: Fail| failed(format!("{removed}: {}", fail.problem()), fail.hint());
     stopping::stop_all(home, |line| out.line(line)).map_err(removed_nothing)?;
     match Open::read(home)?.len() {
         0 => Ok(()),
         _ => Err(failed(
-            "nothing was removed: a session was opened meanwhile".to_owned(),
+            format!("{removed}: a session was opened meanwhile"),
             "run it again",
         )),
     }
@@ -348,23 +358,29 @@ pub(crate) fn run(args: &UninstallArgs) -> Result<u8, Fail> {
         false => None,
     };
     let installed = Installed::read()?;
-    uninstall(args, installed, sessions::home()?, ask, &mut Out::stdout())
+    let user = std::env::var_os("HOME").filter(|user| !user.is_empty());
+    let user = user.map(PathBuf::from);
+    let home = sessions::home()?;
+    uninstall(args, installed, home, user, ask, &mut Out::stdout())
 }
 
 fn uninstall(
     args: &UninstallArgs,
     installed: Installed,
     home: PathBuf,
+    user: Option<PathBuf>,
     ask: Option<Ask<'_>>,
     out: &mut Out<impl io::Write>,
 ) -> Result<u8, Fail> {
     if !args.dry_run && installed.by == By::Release {
         check_writable(&installed)?;
     }
-    let user = std::env::var_os("HOME").filter(|user| !user.is_empty());
     let mut plan = Plan {
-        data: args.data.then(|| Data::read(&home)).transpose()?,
-        user: user.map(PathBuf::from),
+        data: args
+            .data
+            .then(|| Data::read(&home, user.as_deref()))
+            .transpose()?,
+        user,
         service: Service::of(&home)
             .ok()
             .filter(|service| service.installed().is_some()),
@@ -397,10 +413,10 @@ fn uninstall(
         }
         // One may have been opened while the question waited, so this looks again.
         if Open::read(&plan.home)?.len() > 0 {
-            stop_sessions(&plan.home, out)?;
+            stop_sessions(&plan.home, plan.service.is_some(), out)?;
             // What they wrote last goes too, and work that they left in a worktree stays.
             if args.data {
-                plan.data = Some(Data::read(&plan.home)?);
+                plan.data = Some(Data::read(&plan.home, plan.user.as_deref())?);
             }
         }
         if let Some(data) = &plan.data {
