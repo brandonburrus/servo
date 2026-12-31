@@ -83,7 +83,7 @@ pub(in crate::automation) fn run(verb: &Verb, given: &[ConfigOverride]) -> Resul
         }
     }
     let automations = Automations::new(Arc::new(Runs), 0)
-        .map_err(|error| Fail::read(error.message(), "set HOME to your home folder"))?;
+        .map_err(|error| Fail::of(&error, "set HOME to your home folder"))?;
     let failed = |why: String| Fail::new(why, HINT).exiting(1);
     let Some(_alone) = automations.serve_alone().map_err(failed)? else {
         style::say(style::stderr("The service runs already."));
@@ -337,7 +337,7 @@ impl Looks {
     /// Read each folder that macOS guards as soon as an automation works there. macOS asks
     /// the owner about that, who has just turned it on and is there to answer.
     fn try_folders(&mut self) {
-        let Some(home) = crate::app::user_home(&std::env::vars().collect()) else {
+        let Some(home) = crate::app::own_home() else {
             return;
         };
         for cwd in self.automations.folders().unwrap_or_default() {

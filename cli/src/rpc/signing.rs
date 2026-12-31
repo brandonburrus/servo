@@ -33,12 +33,19 @@ impl Signing {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn end(&self) {
+    /// The number of the sign-in that the app asks for now, which ends the one before.
+    pub(super) fn next(&self) -> u64 {
         let mut waiting = self.waiting();
         waiting.given += 1;
         if let Some(task) = waiting.task.take() {
             task.abort();
         }
+        waiting.given
+    }
+
+    /// End the one that waits, or that is still on its way to.
+    pub(super) fn end(&self) {
+        self.next();
     }
 }
 
@@ -63,14 +70,17 @@ impl App {
         Ok(Account::new(plugins.service(), host.servo_home()))
     }
 
-    /// Tell the app how `entered` ends, unless another sign-in or a cancel comes first.
+    /// Tell the app how `entered` ends, unless another sign-in or a cancel comes first. One that
+    /// came since the number `mine` was given ends it here.
     pub(super) fn sign_in_with(
         self: &Arc<Self>,
+        mine: u64,
         entered: impl Future<Output = std::result::Result<String, SignInProblem>> + Send + 'static,
-    ) {
-        self.signing.end();
+    ) -> Result<()> {
         let mut waiting = self.signing.waiting();
-        let mine = waiting.given;
+        if waiting.given != mine {
+            return Err(cancelled());
+        }
         let app = Arc::clone(self);
         let task = tokio::spawn(async move {
             let said = match entered.await {
@@ -86,7 +96,17 @@ impl App {
             app.tell(&said);
         });
         waiting.task = Some(task.abort_handle());
+        Ok(())
     }
+}
+
+/// The answer to a sign-in that the app gave up before it could begin.
+pub(super) fn cancelled() -> RpcError {
+    RpcError::of(
+        ErrorCode::Other,
+        "the sign-in was cancelled",
+        "start another one",
+    )
 }
 
 fn kind_of(problem: &SignInProblem) -> GitHubSignInProblem {
@@ -124,21 +144,41 @@ pub(super) async fn status(app: Arc<App>, _: ReadGitHub) -> Result<GitHubStandin
     Ok(GitHubStanding::new(via, account.choose_url()).with_login(login))
 }
 
-pub(super) async fn sign_in(app: Arc<App>, _: SignInToGitHub) -> Result<GitHubCode> {
+pub(super) fn sign_in(
+    app: Arc<App>,
+    _: SignInToGitHub,
+) -> impl Future<Output = Result<GitHubCode>> + Send {
+    // Taken before the next message is read, so that a cancel after it is of this one.
+    let mine = app.signing.next();
+    begin(app, mine)
+}
+
+async fn begin(app: Arc<App>, mine: u64) -> Result<GitHubCode> {
     let account = account_of(&app).await?;
     let entering = account.begin().await.map_err(|why| refused(&why))?;
     let code = GitHubCode::new(&entering.code, entering.url, entering.lasts.as_secs());
-    app.sign_in_with(async move { account.finish(entering).await });
+    app.sign_in_with(mine, async move { account.finish(entering).await })?;
     Ok(code)
 }
 
-pub(super) async fn cancel(app: Arc<App>, _: CancelGitHubSignIn) -> Result<EmptyResult> {
+pub(super) fn cancel(
+    app: Arc<App>,
+    _: CancelGitHubSignIn,
+) -> impl Future<Output = Result<EmptyResult>> + Send {
+    // As above: one that is asked for after this is not the one that is cancelled.
     app.signing.end();
-    Ok(EmptyResult::new())
+    std::future::ready(Ok(EmptyResult::new()))
 }
 
-pub(super) async fn sign_out(app: Arc<App>, _: SignOutOfGitHub) -> Result<EmptyResult> {
+pub(super) fn sign_out(
+    app: Arc<App>,
+    _: SignOutOfGitHub,
+) -> impl Future<Output = Result<EmptyResult>> + Send {
     app.signing.end();
+    signed_out(app)
+}
+
+async fn signed_out(app: Arc<App>) -> Result<EmptyResult> {
     let account = account_of(&app).await?;
     account.sign_out().await.map_err(|why| refused(&why))?;
     app.pulling.forget();

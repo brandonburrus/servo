@@ -5,12 +5,13 @@
 //! owner turned that on.
 
 use std::fs::{self, File};
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files::{self, Replace, Sync};
 
 use super::admin::{Put, Updates, already};
 use super::installed::By;
@@ -73,17 +74,12 @@ impl Looked {
     }
 }
 
-/// Write `bytes` to `path` whole or not at all.
+/// Write `bytes` to `path` whole or not at all. A power cut can lose them, so this is for what
+/// can be looked up or done again.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
-    let mut new = tempfile::Builder::new()
-        .prefix(".new.")
-        .suffix(".tmp")
-        .tempfile_in(dir)?;
-    new.write_all(bytes)?;
-    new.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    files::private_dir(dir)?;
+    Replace::new(path).synced(Sync::Not).write(bytes)
 }
 
 /// The look of one terminal.

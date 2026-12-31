@@ -16,7 +16,6 @@ mod model;
 mod names;
 mod permissions;
 mod plugin;
-mod prompt;
 mod provider;
 mod reload;
 mod rename;

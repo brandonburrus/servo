@@ -8033,6 +8033,7 @@ async fn a_resume_records_what_the_sessions_below_it_left_running() {
         ResumeFindings {
             left_behind: vec![Reaped::Stopped { pid: 1 }],
             unsettled: false,
+            background: None,
             descendants: vec![
                 below(
                     "c1",
@@ -8085,6 +8086,7 @@ async fn what_the_sessions_below_left_is_recorded_after_the_resume_itself() {
         ResumeFindings {
             left_behind: vec![Reaped::Stopped { pid: 1 }],
             unsettled: false,
+            background: None,
             descendants: vec![below("c1", vec![Reaped::Stopped { pid: 10 }], Vec::new())],
         },
     );
@@ -8218,7 +8220,7 @@ fn a_session_below_is_repaired_and_records_only_what_it_left_running_itself() {
         vec![below("g1", vec![Reaped::Stopped { pid: 20 }], Vec::new())],
     );
 
-    node.settle(&log, &Emitter::new(Arc::new(keeps.clone())));
+    node.settle(&log, None, &Emitter::new(Arc::new(keeps.clone())));
 
     let written: Vec<servo_agent_sdk::Event> = committed(&keeps);
     let seqs: Vec<u64> = written.iter().filter_map(|event| event.seq()).collect();
@@ -8280,7 +8282,7 @@ fn a_session_below_with_nothing_to_repair_still_records_what_it_left_running() {
         ..below("c1", vec![Reaped::Stopped { pid: 10 }], Vec::new())
     };
 
-    node.settle(&log, &Emitter::new(Arc::new(keeps.clone())));
+    node.settle(&log, None, &Emitter::new(Arc::new(keeps.clone())));
 
     assert_eq!(committed(&keeps).len(), 1, "{:?}", committed(&keeps));
     assert_eq!(
@@ -11337,6 +11339,42 @@ async fn reload_warnings(
         Ok(fresh)
     })));
     session.reload().await.expect("a warning never stops it")
+}
+
+/// A reload that waited for a turn to end has nobody to hand its report to.
+#[tokio::test]
+async fn a_reload_that_nobody_waits_for_says_what_needs_attention() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let keeps = Keeps::default();
+    let session = Session::start(
+        settings(cwd.path()),
+        reload_prompt("before"),
+        Arc::new(UnusedProvider),
+        Shell::new(
+            Arc::new(Posed(
+                "tight",
+                policy(servo_agent_sdk::NetworkMode::Off, &[], &[]),
+                Vec::new(),
+            )),
+            ShellSettings::new(cwd.path()),
+        ),
+        Emitter::new(Arc::new(keeps.clone())),
+    );
+    session.config_applied(
+        servo_agent_sdk::ReloadReport::new(
+            servo_agent_sdk::Sha256Hex::new("abc"),
+            servo_agent_sdk::BlobRef::new("sha256:abc"),
+        )
+        .with_attention(vec![servo_agent_sdk::Warning::new(
+            "a setting is ignored",
+            "remove it",
+        )]),
+    );
+    let said = keeps.events().into_iter().any(|event| {
+        matches!(&event.payload, servo_agent_sdk::protocol::EventPayload::Warning { message, .. }
+            if message == "a setting is ignored")
+    });
+    assert!(said);
 }
 
 #[tokio::test]

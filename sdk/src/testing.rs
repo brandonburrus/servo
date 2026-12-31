@@ -1561,10 +1561,6 @@ impl Sessions for FakeManager {
         })
     }
 
-    fn models(&self) -> Vec<String> {
-        self.models.clone()
-    }
-
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
         if let Some(message) = self
             .fails_to_close

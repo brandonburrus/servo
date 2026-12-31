@@ -11,6 +11,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Executor, SessionId, WEB_DIR, WEB_PORTS_FILE};
 
+/// Why a host that an allowlist does not name is refused.
+pub const NOT_ON_ALLOWLIST: &str = "not on allowlist";
+/// The type of the record of a connection that was refused.
+pub const NETWORK_DENIED: &str = "network.denied";
+
 /// How much network a command may use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -360,7 +365,7 @@ impl NetworkPolicy {
         } else {
             Some(match self.mode {
                 NetworkMode::Off => "network off",
-                NetworkMode::Allowlist => "not on allowlist",
+                NetworkMode::Allowlist => NOT_ON_ALLOWLIST,
                 NetworkMode::Open => "denied",
             })
         }

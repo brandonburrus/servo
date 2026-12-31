@@ -30,10 +30,6 @@ impl Sessions for Bare {
         Err(Error::Invalid("bare".to_owned()))
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }

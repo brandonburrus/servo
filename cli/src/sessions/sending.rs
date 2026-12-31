@@ -41,7 +41,7 @@ pub(crate) fn run(args: SendArgs, verb: &Verb, overrides: Vec<ConfigOverride>) -
     let sent = crate::see_out("sending the message", || runtime.block_on(sending));
     let session = sent.map_err(|error: Error| {
         let hint = format!("servo session resume {id} shows what it has");
-        Fail::read(error.message(), &hint)
+        Fail::of(&error, &hint)
     })?;
     if let Some(view) = view {
         return runtime.block_on(view.follow(&session));

@@ -509,3 +509,22 @@ async fn a_post_compaction_hook_that_stalls_is_given_up_on() {
     assert_eq!(reported.load(Ordering::Relaxed), 4);
     assert!(begun.elapsed() < std::time::Duration::from_secs(120));
 }
+
+/// A handler that is slow before anything is read costs the attempt, and not the hook,
+/// which the host would turn off for the session once its own limit was up.
+#[tokio::test(start_paused = true)]
+async fn a_pre_compaction_hook_that_stalls_fails_the_attempt_in_time() {
+    let mut session = Fake::new(conversation(), answers("short"));
+    Arc::get_mut(&mut session).unwrap().pre_stalls = true;
+    let begun = Instant::now();
+    let run = Run {
+        deadline: Some(begun + std::time::Duration::from_secs(90)),
+        ..run(Trigger::Auto, Choice::Named(Strategy::FullWindow), &|| {})
+    };
+
+    let failed = compact(&*session, run).await;
+
+    assert!(failed.is_err_and(|why| why.contains("did not finish in time")));
+    assert!(session.asked.lock().unwrap().is_empty());
+    assert!(begun.elapsed() < std::time::Duration::from_secs(120));
+}

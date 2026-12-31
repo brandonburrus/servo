@@ -138,6 +138,22 @@ impl<'a> Log<'a> {
     }
 }
 
+/// Why `changes`, which were just made, could not be written down: `fail`. The files are made
+/// as they were, so that they are what the log says.
+fn unwritten(ground: &Ground, changes: &Changes, fail: Fail) -> Fail {
+    match ground.apply(&changes.reversed(), false) {
+        Ok(misfits) if misfits.is_empty() => fail,
+        _ => Fail::new(
+            format!(
+                "{}. The files stay changed in {}",
+                fail.problem(),
+                changes.to().display()
+            ),
+            fail.hint().to_owned(),
+        ),
+    }
+}
+
 fn in_a_turn(id: &SessionId) -> Fail {
     Fail::new(
         format!("session {id} is running a turn"),
@@ -395,18 +411,7 @@ impl<'a> Fork<'a> {
             return Ok(());
         };
         // Not known, it could neither be reversed nor left out of the next take.
-        let before = self.taken.last().map(|taken| taken.snapshot.as_str());
-        let start = &self.own.held.start;
-        let back = Changes::of_take(changes.to(), start, before, &changes.snapshot)
-            .map_err(refused)
-            .and_then(|back| ground.apply(&back, false));
-        Err(match back {
-            Ok(misfits) if misfits.is_empty() => fail,
-            _ => Fail::new(
-                format!("{}. The files stay changed in {to}", fail.problem()),
-                fail.hint().to_owned(),
-            ),
-        })
+        Err(unwritten(ground, changes, fail))
     }
 
     /// Reverse the last take that stands.
@@ -437,7 +442,10 @@ impl<'a> Fork<'a> {
             ));
         }
         let snapshot = last.snapshot.clone();
-        log.write(self.store, ForkTake::Untaken { snapshot })?;
+        if let Err(fail) = log.write(self.store, ForkTake::Untaken { snapshot }) {
+            // By the log the files still have the take, and the next one goes by the log.
+            return Err(unwritten(&ground, &changes, fail));
+        }
         // One that stays holds a commit and nothing else.
         let _ = ground.note(&changes, &self.id);
         let notes = self.tell(&changes, to, true).into_iter().collect();

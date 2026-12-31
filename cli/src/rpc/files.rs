@@ -94,7 +94,7 @@ pub(super) async fn write(app: Arc<App>, asked: WriteFile) -> Result<WrittenFile
 pub(super) async fn attach(app: Arc<App>, asked: AttachFile) -> Result<FileToAttach> {
     let places = Arc::clone(&app.places);
     beside(move || {
-        let home = app::user_home(&std::env::vars().collect());
+        let home = app::own_home();
         let browse = places.around(&asked.folder)?;
         Ok(browse.attach(&asked.path, home.as_deref())?)
     })
@@ -129,7 +129,7 @@ async fn begin(app: Arc<App>, asked: WatchFiles, number: u64) -> Result<EmptyRes
     })
     .await?;
     let told = Arc::clone(&app);
-    let watch = tokio::spawn(async move { tell_changes(&told, root, paths, first).await });
+    let watch = app.go_on_with(async move { tell_changes(&told, root, paths, first).await });
     app.watching.begin(number, watch);
     Ok(EmptyResult::new())
 }

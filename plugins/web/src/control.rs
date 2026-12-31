@@ -75,7 +75,7 @@ impl Reply {
 pub async fn tell(folder: &Path, request: Request) -> io::Result<Reply> {
     let browsers = match Browsers::open(folder) {
         Ok(browsers) => browsers,
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
             return ask(folder, &request).await;
         }
         Err(error) => return Err(error),

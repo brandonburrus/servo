@@ -793,6 +793,26 @@ async fn a_message_that_is_not_sent_yet_can_be_stopped() {
     assert_eq!(stop_reason(&talk.stopped(id).await), "cancelled");
 }
 
+/// Also when it is a command, and its session has to be opened again for it.
+#[tokio::test]
+async fn a_command_that_did_not_begin_can_be_stopped() {
+    let mut talk = Talk::new("{}").await;
+    talk.open().await;
+    let sent = talk.send("Hello", "t1").await;
+    let ended = json!({"handle": "h1", "how": "crashed"});
+    talk.servo
+        .say(json!({"jsonrpc": "2.0", "method": "sessions.ended", "params": ended}))
+        .await;
+    talk.editor.answer_to(sent).await;
+    let id = talk.prompt("/compact").await;
+    let cancel =
+        json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "s1"}});
+    talk.editor.say(cancel).await;
+    talk.opened("h1").await;
+    assert_eq!(stop_reason(&talk.editor.answer_to(id).await), "cancelled");
+    assert!(!talk.servo.is_told("session.slash.run"));
+}
+
 // ---- Commands ----
 
 #[tokio::test]

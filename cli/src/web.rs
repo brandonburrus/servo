@@ -104,7 +104,7 @@ mod serving {
             style::say(format_args!("✓ {} signed in.", browser.name));
         }) {
             Ok(web) => Arc::new(web),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
                 return again(folder, port).await;
             }
             Err(error) => {

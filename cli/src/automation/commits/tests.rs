@@ -1,6 +1,5 @@
-use std::time::SystemTime;
-
 use std::process::Command;
+use std::time::SystemTime;
 
 use super::*;
 

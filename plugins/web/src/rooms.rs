@@ -1,4 +1,5 @@
-//! The connections there are: those at the door, and the pages that are in.
+//! The connections there are: those at the door, those of a known browser that still has to give
+//! the password, and the pages that are in.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -7,6 +8,8 @@ use tokio_util::sync::CancellationToken;
 
 /// How many can be at the door at once.
 const DOOR_MOST: usize = 20;
+/// How many of known browsers can be on their way in at once.
+const KNOWN_MOST: usize = 20;
 /// How many pages can be open.
 const PAGES_MOST: usize = 32;
 
@@ -14,6 +17,8 @@ const PAGES_MOST: usize = 32;
 struct All {
     last: u64,
     door: BTreeMap<u64, CancellationToken>,
+    /// Those that are known, by the ID of their browser, and are not in.
+    known: BTreeMap<u64, (String, CancellationToken)>,
     pages: BTreeMap<u64, (String, CancellationToken)>,
 }
 
@@ -49,18 +54,20 @@ impl Rooms {
         }
     }
 
-    /// Put a page back at the door, where it is nobody's and can still be told why it goes.
+    /// Put one that is known back at the door, where it is nobody's and can still be told why it
+    /// goes.
     pub(crate) fn show_out(&self, number: u64) {
         let mut all = self.all();
-        if let Some((_, ends)) = all.pages.remove(&number) {
+        if let Some((_, ends)) = all.known.remove(&number) {
             all.door.insert(number, ends);
         }
     }
 
-    /// End every page of these browsers.
-    pub(crate) fn end(&self, browsers: &BTreeSet<String>) {
-        for (browser, ends) in self.all().pages.values() {
-            if browsers.contains(browser) {
+    /// End every connection of the browsers that `goes` is true for, in or not.
+    pub(crate) fn end(&self, goes: impl Fn(&str) -> bool) {
+        let all = self.all();
+        for (browser, ends) in all.known.values().chain(all.pages.values()) {
+            if goes(browser) {
                 ends.cancel();
             }
         }
@@ -69,10 +76,11 @@ impl Rooms {
     pub(crate) fn end_all(&self) {
         let all = self.all();
         all.door.values().for_each(CancellationToken::cancel);
-        all.pages.values().for_each(|(_, ends)| ends.cancel());
+        let known = all.known.values().chain(all.pages.values());
+        known.for_each(|(_, ends)| ends.cancel());
     }
 
-    /// The browsers that have a page open.
+    /// The browsers that have a page open. One that was not let in yet has none.
     pub(crate) fn there(&self) -> BTreeSet<String> {
         self.all()
             .pages
@@ -87,15 +95,31 @@ impl Rooms {
 }
 
 impl Room {
-    /// Come in as `browser`, if there is room.
-    pub(crate) fn enter(&self, browser: &str) -> bool {
+    /// Be known as `browser` from now on, so that whatever ends that one's pages ends this too.
+    /// As at the door, the one that waited longest makes room.
+    pub(crate) fn is_of(&self, browser: &str) {
         let mut all = self.rooms.all();
         all.door.remove(&self.number);
+        if all.known.len() >= KNOWN_MOST
+            && let Some((_, (_, oldest))) = all.known.pop_first()
+        {
+            oldest.cancel();
+        }
+        all.known
+            .insert(self.number, (browser.to_owned(), self.ends.clone()));
+    }
+
+    /// Come in as the browser that it is known as, if there is room for one more page and nothing
+    /// ended it meanwhile.
+    pub(crate) fn enter(&self) -> bool {
+        let mut all = self.rooms.all();
+        let Some(known) = all.known.remove(&self.number) else {
+            return false;
+        };
         if all.pages.len() >= PAGES_MOST {
             return false;
         }
-        all.pages
-            .insert(self.number, (browser.to_owned(), self.ends.clone()));
+        all.pages.insert(self.number, known);
         true
     }
 }
@@ -104,6 +128,7 @@ impl Drop for Room {
     fn drop(&mut self) {
         let mut all = self.rooms.all();
         all.door.remove(&self.number);
+        all.known.remove(&self.number);
         all.pages.remove(&self.number);
     }
 }
@@ -111,6 +136,32 @@ impl Drop for Room {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn comes_in(room: &Room, browser: &str) -> bool {
+        room.is_of(browser);
+        room.enter()
+    }
+
+    #[test]
+    fn a_browser_is_there_once_it_is_in_and_not_while_it_is_only_known() {
+        let rooms = Arc::new(Rooms::default());
+        let room = rooms.wait();
+        assert!(!room.enter(), "nobody knows it yet");
+        room.is_of("a");
+        assert!(rooms.there().is_empty());
+        assert!(room.enter());
+        assert_eq!(rooms.there(), BTreeSet::from(["a".to_owned()]));
+
+        // Those that wait for a password take no page, and make room for each other.
+        let waiting: Vec<Room> = (0..=KNOWN_MOST).map(|_| rooms.wait()).collect();
+        waiting.iter().for_each(|it| it.is_of("b"));
+        let ended = waiting.iter().filter(|it| it.ends.is_cancelled()).count();
+        assert_eq!((ended, waiting[0].ends.is_cancelled()), (1, true));
+        assert!(!waiting[0].enter());
+        rooms.end(|it| it == "b");
+        assert!(waiting.iter().all(|it| it.ends.is_cancelled()));
+        assert!(!room.ends.is_cancelled());
+    }
 
     #[test]
     fn the_door_makes_room_for_who_comes_last() {
@@ -127,25 +178,25 @@ mod tests {
     fn pages_have_an_end_and_leave_their_place() {
         let rooms = Arc::new(Rooms::default());
         let pages: Vec<Room> = (0..PAGES_MOST).map(|_| rooms.wait()).collect();
-        assert!(pages.iter().all(|it| it.enter("b")));
+        assert!(pages.iter().all(|it| comes_in(it, "b")));
         let more = rooms.wait();
-        assert!(!more.enter("b"));
+        assert!(!comes_in(&more, "b"));
         drop(pages);
         assert!(rooms.there().is_empty());
-        assert!(rooms.wait().enter("b"));
+        assert!(comes_in(&rooms.wait(), "b"));
     }
 
     #[test]
     fn a_browser_that_is_forgotten_loses_its_pages() {
         let rooms = Arc::new(Rooms::default());
         let (one, other) = (rooms.wait(), rooms.wait());
-        assert!(one.enter("a") && other.enter("b"));
-        rooms.end(&BTreeSet::from(["a".to_owned()]));
+        assert!(comes_in(&one, "a") && comes_in(&other, "b"));
+        rooms.end(|it| it == "a");
         assert!(one.ends.is_cancelled() && !other.ends.is_cancelled());
         let shown_out = rooms.wait();
-        assert!(shown_out.enter("a"));
+        shown_out.is_of("a");
         rooms.show_out(shown_out.number);
-        rooms.end(&BTreeSet::from(["a".to_owned()]));
+        rooms.end(|it| it == "a");
         assert!(!shown_out.ends.is_cancelled());
         rooms.end_all();
         assert!(shown_out.ends.is_cancelled());

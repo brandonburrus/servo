@@ -150,7 +150,7 @@ pub(crate) fn run(
         }
         StorageArgs::Trim(args) => {
             let mut on_terminal = |question: &str| {
-                let mut out = io::stdout().lock();
+                let mut out = crate::out::Out::stdout();
                 write!(out, "{question}")?;
                 out.flush()?;
                 let mut answer = String::new();
@@ -793,8 +793,8 @@ fn warn(line: &str) {
 
 /// What Servo will not do: the two lines, and exit `1`.
 fn refuse(refusal: &TrimRefusal) -> Result<u8, Fail> {
-    eprintln!("{}", style::error(refusal));
-    eprintln!("{}", style::hint(hint(refusal)));
+    style::say(style::error(refusal));
+    style::say(style::hint(hint(refusal)));
     Ok(1)
 }
 
@@ -889,7 +889,7 @@ impl StorageAdmin for Admin {
 }
 
 fn failed(fail: Fail) -> Error {
-    Error::Other(fail.message())
+    fail.into_error()
 }
 
 /// A refusal is what a person can act on; what the store could not do is a failure.
