@@ -95,6 +95,9 @@ pub trait Call: Serialize + DeserializeOwned + Send + 'static {
     const METHOD: &'static str;
     /// What a successful answer holds.
     type Reply: Serialize + DeserializeOwned + Send + 'static;
+    /// Whether a key can be in what it is given. What could not be read of it is not said then,
+    /// since that can be the key.
+    const HOLDS_A_KEY: bool = false;
 }
 
 /// The parameters of a notification, which is not answered.

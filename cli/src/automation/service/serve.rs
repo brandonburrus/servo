@@ -235,7 +235,7 @@ impl Looks {
     /// Read each folder that macOS guards as soon as an automation works there. macOS asks
     /// the owner about that, who has just turned it on and is there to answer.
     fn try_folders(&mut self) {
-        let Some(home) = crate::app::user_home(&std::env::vars().collect()) else {
+        let Some(home) = crate::app::own_home() else {
             return;
         };
         for cwd in self.automations.folders().unwrap_or_default() {

@@ -458,10 +458,6 @@ impl Sessions for NoManager {
         Ok(servo_agent_sdk::Listing::default())
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
         Ok(())
     }
@@ -593,10 +589,6 @@ impl Sessions for Manager {
 
     async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
         Ok(servo_agent_sdk::Listing::default().with_entries(self.stored.clone()))
-    }
-
-    fn models(&self) -> Vec<String> {
-        Vec::new()
     }
 
     async fn fork_changes(&self, session: &SessionId) -> Result<ForkChanges> {

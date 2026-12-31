@@ -53,22 +53,22 @@ impl World {
                 })
                 .expect("a parent"),
         );
-        let host = ChildSessions::new(
+        let host = Arc::new(ChildSessions {
             store,
-            Children::new(),
-            Map::new(),
-            TelemetryCell::default(),
-            LoggingCell::default(),
-            ProjectConfigPolicy::RequireTrust,
-            Given::default(),
-            Arc::new(Mutex::new(ApprovalReport::new(ApprovalPolicy::Never))),
-            Arc::<Permissions>::default(),
-            Arc::new(Mutex::new(SandboxConfig {
+            children: Children::new(),
+            params: Map::new(),
+            telemetry: TelemetryCell::default(),
+            logging: LoggingCell::default(),
+            policy: ProjectConfigPolicy::RequireTrust,
+            overrides: Given::default(),
+            headless: Arc::new(Mutex::new(ApprovalReport::new(ApprovalPolicy::Never))),
+            permissions: Arc::<Permissions>::default(),
+            sandbox: Arc::new(Mutex::new(SandboxConfig {
                 mode: mode.to_owned(),
                 ..SandboxConfig::default()
             })),
-            Default::default(),
-        );
+            hooks: Default::default(),
+        });
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()

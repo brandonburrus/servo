@@ -15,6 +15,7 @@ mod hosted;
 mod mail;
 mod program;
 mod record;
+pub use record::{leaves_agents, moved_path};
 
 use std::collections::BTreeMap;
 use std::fmt;

@@ -577,6 +577,11 @@ fn a_second_start_is_refused_and_changes_nothing() {
                 is_the_projects(&answer),
                 "the question is still the first's"
             );
+            for accept in [true, false] {
+                let refused = manager.answer_startup(accept).await;
+                let refused = refused.expect_err("it was answered");
+                assert!(matches!(&refused, Error::Invalid(_)), "{refused:?}");
+            }
             assert!(manager.startup().await.is_err());
             assert!(manager.take_startup().is_some());
 

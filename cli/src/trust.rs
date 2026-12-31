@@ -331,7 +331,7 @@ fn decline(
 }
 
 pub(crate) fn run(args: TrustArgs) -> Result<u8, Fail> {
-    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let env = crate::app::process_env();
     let cwd = std::env::current_dir().map_err(|error| {
         Fail::new(
             format!("the current directory could not be read: {error}"),

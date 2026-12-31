@@ -153,10 +153,6 @@ impl Sessions for Host {
         Ok(listing)
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
         self.closed
             .lock()

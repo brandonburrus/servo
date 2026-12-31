@@ -30,12 +30,16 @@ fn local() -> Value {
 
 /// An app whose helper is [`HELPER`].
 async fn listening(root: &Path) -> Other {
+    listening_at(root, At::Process).await
+}
+
+async fn listening_at(root: &Path, at: At) -> Other {
     let helper = root.join("helper");
     std::fs::write(&helper, HELPER).expect("written");
     std::fs::set_permissions(&helper, PermissionsExt::from_mode(0o755)).expect("set");
     let home = root.join("home/.servo");
     let hosts = Hosts::new(home.clone(), program(root));
-    let mut app = App::new(home, hosts, Given::default());
+    let mut app = App::new(home, hosts, Given::default(), at);
     app.voicing = Voicing::new(Some(helper));
     let mut other = Other::silent(&Arc::new(app));
     other.call("hello", local()).await;
@@ -184,5 +188,21 @@ fn an_app_over_ssh_gets_no_microphone_whatever_it_says() {
         "rpc::tests::voicing::an_app_over_ssh_gets_no_microphone_whatever_it_says",
         &[("SSH_CONNECTION", "10.0.0.1 1 10.0.0.2 22")],
         |root| async move { refused(&root, local()).await },
+    );
+}
+
+/// A page can be anywhere, so its word that it is here counts for nothing.
+#[test]
+fn a_page_of_a_browser_never_hears_the_microphone() {
+    at_home(
+        "rpc::tests::voicing::a_page_of_a_browser_never_hears_the_microphone",
+        |root| async move {
+            let mut other = listening_at(&root, At::Page).await;
+            for method in ["voice.status", "voice.start", "voice.install"] {
+                let refused = other.call(method, json!({})).await;
+                let code = &refused["error"]["data"]["code"];
+                assert_eq!(code, "not_available", "{method}: {refused}");
+            }
+        },
     );
 }

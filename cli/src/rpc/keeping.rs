@@ -10,8 +10,8 @@ use servo_agent_core::{SessionStore, storage};
 use servo_agent_sdk::protocol::rpc::{
     ArchiveSession, DeleteSession, ExportSession, ForkAnswer, ForkSession, ForkTaken, FoundRow,
     FoundSessions, KeepSession, NewFork, PinSession, ReadDeletion, ReadEvents, ReadForkChanges,
-    ReadForkFile, RenameSession, SearchSessions, SeeSession, SessionExported, SessionRenamed,
-    StartFromPull, TakeFork, TellOwner, UntakeFork,
+    ReadForkFile, RenameSession, SearchSessions, SeeSession, SessionExported, SessionMarked,
+    SessionRenamed, StartFromPull, TakeFork, TellOwner, UntakeFork,
 };
 use servo_agent_sdk::{
     Deleted, Deletion, EmptyResult, Error, ErrorCode, ExportRequest, FileDiff, ForkChanges,
@@ -38,6 +38,10 @@ impl Searching {
         // Dropped, the one before is told of it.
         *running = Some(end);
         ended
+    }
+
+    pub(super) fn end(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -115,11 +119,11 @@ pub(super) async fn tell(app: Arc<App>, asked: TellOwner) -> Result<EmptyResult>
     .await
 }
 
-pub(super) async fn keep(app: Arc<App>, asked: KeepSession) -> Result<EmptyResult> {
+pub(super) async fn keep(app: Arc<App>, asked: KeepSession) -> Result<SessionMarked> {
     beside(move || {
         let store = SessionStore::new(&app.home);
         let kept = storage::keep(&store, &asked.id, asked.kept);
-        done(kept.map(drop).map_err(stored::refused))
+        marked(kept.map_err(stored::refused))
     })
     .await
 }
@@ -141,9 +145,13 @@ pub(super) async fn started_from(app: Arc<App>, asked: StartFromPull) -> Result<
     .await
 }
 
-pub(super) async fn archive(app: Arc<App>, asked: ArchiveSession) -> Result<EmptyResult> {
+pub(super) async fn archive(app: Arc<App>, asked: ArchiveSession) -> Result<SessionMarked> {
     let archived = app.library.archive(&asked.id, asked.archived).await;
-    done(archived.map(drop))
+    marked(archived)
+}
+
+fn marked(changed: servo_agent_sdk::Result<bool>) -> Result<SessionMarked> {
+    changed.map(SessionMarked::new).map_err(refusal)
 }
 
 fn done(done: servo_agent_sdk::Result<()>) -> Result<EmptyResult> {
@@ -170,18 +178,15 @@ pub(super) async fn delete(app: Arc<App>, asked: DeleteSession) -> Result<Delete
 }
 
 pub(super) async fn export(app: Arc<App>, asked: ExportSession) -> Result<SessionExported> {
-    if let Some(out) = &asked.out {
-        if !out.is_absolute() {
-            let problem = format!("{} is not an absolute path", out.display());
-            return Err(refusal(Error::Invalid(problem)));
-        }
-        if out.symlink_metadata().is_ok() {
-            return Err(RpcError::of(
-                ErrorCode::Exists,
-                format!("{} exists already", out.display()),
-                "name a file that is not there yet",
-            ));
-        }
+    // One that is not absolute is in the exports, which the library knows.
+    if let Some(out) = asked.out.as_ref().filter(|out| out.is_absolute())
+        && out.symlink_metadata().is_ok()
+    {
+        return Err(RpcError::of(
+            ErrorCode::Exists,
+            format!("{} exists already", out.display()),
+            "name a file that is not there yet",
+        ));
     }
     let request = ExportRequest::new()
         .with_format(asked.format)

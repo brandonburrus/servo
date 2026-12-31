@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
+use servo_agent_core::{HandedBackground, LockedDir, ProjectConfigPolicy, SinkError, StoreError};
 use servo_agent_core::{Inherited, LastReply, ProjectContent, RunTrust, TuiConfig};
-use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
 use servo_agent_plugin_workflows::Ready;
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult, WorkflowState};
 use servo_agent_sdk::signals::SignalWatcher;
@@ -889,6 +889,34 @@ impl Conversation<'_> {
     }
 }
 
+/// What a killed servo left running of one session, now that it is settled.
+///
+/// A resume records it. Whoever resumes nothing drops it, and the background jobs with it.
+#[derive(Debug)]
+pub(crate) struct LeftRunning {
+    /// The verdicts on the commands it left behind.
+    pub(crate) left_behind: Vec<Reaped>,
+    /// Whether this run may rewrite the file those verdicts were written to, or remove it
+    /// once they are recorded. It may not when it could not read it.
+    pub(crate) rewrite: bool,
+    /// Whether something was left that could not be settled, and may still run.
+    pub(crate) unsettled: bool,
+    /// What became of its background jobs, for the session that takes them over.
+    pub(crate) background: Option<HandedBackground>,
+}
+
+impl LeftRunning {
+    /// A session that had nothing before.
+    pub(crate) fn nothing() -> Self {
+        Self {
+            left_behind: Vec::new(),
+            rewrite: true,
+            unsettled: false,
+            background: None,
+        }
+    }
+}
+
 /// Settle every command a killed servo left running, and keep what was found.
 ///
 /// Called on a resume, before anything that can fail, and the executor it uses is
@@ -901,10 +929,9 @@ impl Conversation<'_> {
 /// whose index or log cannot be read is exactly the one whose leftover command
 /// must not be left running.
 ///
-/// Returns the verdicts `Session::resume` has to report, whether this run may
-/// rewrite the file an earlier one wrote them to, whether this pass left a record
-/// it could not settle, and what could not be done about any of it.
-pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<Warning>) {
+/// Returns what it found, and what could not be done about any of it, which the person has
+/// to be told.
+pub(crate) fn reconcile(locked: &LockedDir) -> (LeftRunning, Vec<Warning>) {
     let mut recovery = Vec::new();
     let (pending, rewrite) = pending_outcomes(locked.pending_reaped(), &mut recovery);
     let (mut left_behind, mut background_pending) = split_pending(pending);
@@ -951,12 +978,12 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<War
             "check whether that command is still running and stop it, then resume again",
         )
     }));
-    let service = Arc::new(servo_agent_core::Background::new(
+    let service = servo_agent_core::Background::new(
         Arc::new(servo_agent_core::LocalExecutor::new()),
         Vec::new(),
         std::time::Duration::from_secs(2),
         locked.dir(),
-    ));
+    );
     let background = service.reconcile();
     for outcome in &background.reaped {
         // Each background verdict is its own fact: `merge_verdict` collapses
@@ -1013,13 +1040,13 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<War
         unverified: background.unverified.clone(),
         failed: background.failed.clone(),
     };
-    if !report.reaped.is_empty() || !report.unverified.is_empty() || !report.failed.is_empty() {
-        // The live session adopts this service and reports this reconciliation:
-        // reconciling again would lose the job ids and unverified statuses this
-        // pass found, and reporting the verdicts here would attribute them to the
-        // foreground command the tuple belongs to.
-        Session::remember_background_handoff(locked.id().clone(), Arc::clone(&service), report);
-    }
+    let found_any =
+        !report.reaped.is_empty() || !report.unverified.is_empty() || !report.failed.is_empty();
+    // The live session adopts this service and reports this reconciliation:
+    // reconciling again would lose the job ids and unverified statuses this
+    // pass found, and reporting the verdicts here would attribute them to the
+    // foreground command that `left_behind` is about.
+    let background = found_any.then(|| HandedBackground::new(service, report));
     // A record this pass could not settle, a pass that could not read what an
     // earlier one found, and a pass that stopped because it could not store a
     // verdict all leave a command that may still be running. Nothing here can say
@@ -1031,14 +1058,15 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<War
     let unsettled = !found.failed.is_empty() || !rewrite || unstoreable;
     // `Session::resume` reports the verdicts; the records they settled have done
     // their work by now, and the log's `command.reaped` names a process, not a
-    // file. Background outcomes travel through the handoff above instead, because
-    // a background job is not the foreground command that was running.
-    (
-        left_behind.into_iter().map(|(reaped, _)| reaped).collect(),
+    // file. Background outcomes are beside them, because a background job is not the
+    // foreground command that was running.
+    let left = LeftRunning {
+        left_behind: left_behind.into_iter().map(|(reaped, _)| reaped).collect(),
         rewrite,
         unsettled,
-        recovery,
-    )
+        background,
+    };
+    (left, recovery)
 }
 
 /// Sidecar record-name prefix marking a verdict that belongs to a background job
