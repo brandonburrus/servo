@@ -103,6 +103,25 @@ Each git command Servo runs for a worktree is stopped after 60 seconds. The
 action then fails with `git did not finish in time`, so check the repository for a
 held git lock or a slow filesystem.
 
+### Ignored files
+
+When a trusted project has a `.worktreeinclude` in the root of its main checkout, a new
+worktree gets a copy of the files that the patterns in it match and that Git ignores. The file
+has the format of `.gitignore`. It works for the worktrees of sessions, forks, and agents.
+
+- A tracked file is never copied this way, and a file that the worktree already has stays.
+- Symlinks are not followed and not copied. Neither is a repository inside this one.
+- A file that a [`read` rule](/reference/configuration/sandbox-and-permissions/) or the sandbox closes
+  to the model is left out.
+- At most 50,000 files and 2 GB are copied, and a warning says when that ends it.
+- What could not be copied is a warning, and the worktree is used without it.
+- Nothing is copied back.
+
+An unused worktree of a fork or an agent is still removed when its copies are as they were
+made. One that was changed keeps the worktree.
+
+A `.worktreeinclude` that changes later, also through a pull, works without a new question.
+
 ## Automatic worktrees
 
 With `worktree.auto` set to `true`, every new top-level session gets a worktree

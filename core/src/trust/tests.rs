@@ -194,6 +194,7 @@ fn an_agent_definition_is_part_of_what_was_trusted() {
         ".opencode",
         ".github",
         ".copilot",
+        ".cursor",
     ] {
         for at in [
             format!("{folder}/agents/reviewer.md"),

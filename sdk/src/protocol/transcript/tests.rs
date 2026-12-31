@@ -289,6 +289,26 @@ fn a_fork_is_told_where_it_works_and_what_its_files_are() {
     );
 }
 
+/// The names come from files, so what they could do to a screen is taken out.
+#[test]
+fn a_fork_is_told_which_ignored_files_it_has() {
+    let fork = ForkWorkspace::own("/a", "/w", "agents/otter", "abc", ForkedFiles::Now)
+        .with_included(vec![".env".to_owned(), "app/\u{1b}x".to_owned()]);
+    let mut transcript = Transcript::new();
+    transcript.apply(&EventPayload::SessionMoved {
+        from: "/a".to_owned(),
+        to: "/w".to_owned(),
+        fork: Some(fork),
+    });
+    transcript.apply(&said("another way"));
+    let told = notes(&transcript);
+    assert!(
+        told[0].contains("Files that git ignores were not copied, except .env and app/"),
+        "{told:?}"
+    );
+    assert!(!told[0].contains('\u{1b}'), "{told:?}");
+}
+
 /// The first commit on its branch can be work that nobody had committed.
 #[test]
 fn a_fork_is_told_when_its_branch_starts_with_uncommitted_changes() {

@@ -39,6 +39,15 @@ the grant. In a skill, `.DS_Store` files and folders named `__pycache__` or
 `node_modules` do not count, because running a script can change them. A skill inside
 such a folder still counts.
 
+Trust also turns on three things whose files are not in the digest, so changing them later, also
+through a pull, does not end the grant:
+
+| Files | What they do in a trusted project |
+|---|---|
+| `.mcp.json` and `.cursor/mcp.json` | Define [MCP servers](/reference/built-in-plugins/mcp/), and each needs an approval for its exact definition |
+| `.claude/commands` | Add [slash commands](/reference/built-in-plugins/skills/#command-files) that only a person sends |
+| `.worktreeinclude` | Has [ignored files](/reference/built-in-plugins/worktree/#ignored-files) copied into new worktrees |
+
 Links are followed, except one that leads back to a folder that holds it. A file
 that cannot be read leaves the project untrusted.
 

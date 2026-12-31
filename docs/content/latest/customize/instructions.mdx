@@ -19,13 +19,18 @@ they describe, so you do not paste instructions into every prompt.
 
 ### Whole-repository files
 
-These live at the top of the workspace: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
-`CONTEXT.md`, and `.github/copilot-instructions.md`. Each one that exists reaches
-the model on every turn.
+These live at the top of the workspace: `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md`,
+`CLAUDE.local.md`, `GEMINI.md`, `CONTEXT.md`, and `.github/copilot-instructions.md`. Each one
+that exists reaches the model on every turn. An `AGENTS.override.md` takes the place of the
+`AGENTS.md` beside it.
 
 A `CLAUDE.md` that is a symlink to `AGENTS.md` counts once. Two files with the
 same text also count once, so copying a file into a second name does not double
 its cost.
+
+A `CLAUDE.md` or `AGENTS.md` can bring in another file of the project. Write its path after an
+`@`, as in `See @docs/style.md for naming.` The model then gets `docs/style.md` too.
+[The reference](/reference/built-in-plugins/context-files/#imports) says which files can be imported.
 
 ### Your own files
 
@@ -52,9 +57,9 @@ If you run `cat services/billing/handler.rs`, the model also sees
 ### Scoped rules
 
 Rule files attach an instruction to a kind of file or a situation. Servo reads
-`*.mdc` files under `.cursor/rules` and `*.instructions.md` files under
-`.github/instructions`. [Working with Other
-Harnesses](/docs/use/other-harnesses/#rules-for-some-files-only) explains both formats.
+`*.mdc` files under `.cursor/rules`, `*.instructions.md` files under
+`.github/instructions`, and `*.md` files under `.claude/rules`. [Working with Other
+Harnesses](/docs/use/other-harnesses/#rules-for-some-files-only) explains the formats.
 
 Always-on rules reach the model at the start. Pattern-scoped rules attach like
 nested files the first time a command touches a matching path. Described and

@@ -5761,7 +5761,8 @@ async fn sandbox_exec_protects_the_project_file_outside_a_repository() {
 /// The project files under any case of their letters.
 const ANY_PROJECT_FILE: &str = "\\.[Ss][Ee][Rr][Vv][Oo]\\.[Jj][Ss][Oo][Nn]|\
      \\.[Mm][Cc][Pp]\\.[Jj][Ss][Oo][Nn]|\
-     \\.[Zz][Ee][Dd]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss]\\.[Jj][Ss][Oo][Nn]";
+     \\.[Zz][Ee][Dd]/[Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss]\\.[Jj][Ss][Oo][Nn]|\
+     \\.[Cc][Uu][Rr][Ss][Oo][Rr]/[Mm][Cc][Pp]\\.[Jj][Ss][Oo][Nn]";
 
 #[test]
 fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {

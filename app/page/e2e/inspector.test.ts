@@ -9,6 +9,8 @@ const inInspector = (body: (app: App) => Promise<void>, size: [number, number] =
   inApp({ replies: REPLIES, size }, async (app) => {
     await app.send("Look around");
     await app.says("It is done.");
+    // Its words are there before the step has ended, and one that ends while the session is read counts as new.
+    await app.says("Completed in");
     app.shell.menu("inspector");
     await app.box(".ilist .stp.on");
     await body(app);

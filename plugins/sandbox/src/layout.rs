@@ -5,11 +5,11 @@ use std::path::{Component, Path, PathBuf};
 use crate::ahead::Followed;
 use crate::caches::Caches;
 use servo_agent_sdk::{
-    AUTOMATIONS_CHECKS, CACHE_DIR, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
-    HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope,
-    Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_STATE_DIRS,
-    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE, TURN_LOCK_FILE,
-    WIDGET_STATE_DIR, WORKTREES_DIR, follow_links, lock_beside,
+    AUTOMATIONS_CHECKS, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CURSOR_MCP_FILE, Error, ExecutorContext,
+    HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES,
+    ReadScope, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
+    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE,
+    TURN_LOCK_FILE, WIDGET_STATE_DIR, WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -276,9 +276,9 @@ fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
 /// limit.
 pub(crate) fn project_file_pattern(workspace: &Path) -> Option<String> {
     let workspace = regex_escape(workspace.to_str()?.trim_end_matches('/'));
-    let names = PROJECT_FILES
-        .map(|name| any_case(&regex_escape(name)))
-        .join("|");
+    let names = PROJECT_FILES.iter().chain([&CURSOR_MCP_FILE]);
+    let names: Vec<String> = names.map(|name| any_case(&regex_escape(name))).collect();
+    let names = names.join("|");
     Some(format!("^{workspace}/(.*/)?({names})$"))
 }
 

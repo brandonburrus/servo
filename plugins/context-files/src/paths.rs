@@ -496,7 +496,7 @@ fn looks_creatable(word: &str) -> bool {
 
 /// Resolve `.` and `..` without touching the filesystem, so a path that does not
 /// exist yet (`touch src/new.rs`) still resolves.
-fn normalize(path: &Path) -> PathBuf {
+pub(crate) fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {

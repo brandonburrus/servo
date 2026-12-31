@@ -9,6 +9,10 @@ pub const PROJECT_FILE: &str = ".servo.json";
 pub const EDITOR_SETTINGS_FILE: &str = ".zed/settings.json";
 /// The MCP servers that Claude Code keeps at a project's root, which Servo reads too.
 pub const PROJECT_MCP_FILE: &str = ".mcp.json";
+/// The MCP servers that Cursor keeps for a project, which Servo reads too. No command in the
+/// sandbox writes it. It is not among [`PROJECT_FILES`], beside which nothing is made either,
+/// because its folder has rules and commands as well.
+pub const CURSOR_MCP_FILE: &str = ".cursor/mcp.json";
 /// The files of a project that can name programs Servo starts outside the sandbox, by
 /// themselves or through an editor, so no command in it writes them, wherever they are.
 pub const PROJECT_FILES: [&str; 3] = [PROJECT_FILE, PROJECT_MCP_FILE, EDITOR_SETTINGS_FILE];

@@ -1,7 +1,8 @@
-//! The commands of Agent Plugins: prompts that a person sends with `/<package>:<command>`.
-//! The model is not told of them.
+//! The commands of Agent Plugins, prompts that a person sends with `/<package>:<command>`, and
+//! those that are [files](crate::files). The model is not told of them.
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -12,7 +13,8 @@ use servo_agent_sdk::{
 };
 
 use crate::arguments::filled_in;
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, read_text};
+use crate::files::{CommandFile, PROJECT};
 use crate::skill::{one_line, parse_packaged};
 use crate::slash::{usage_of, wrapped};
 
@@ -46,11 +48,30 @@ pub(crate) fn register(registry: &mut Registry, packages: &[Arc<Package>], catal
     }
 }
 
+/// Register the commands `files`.
+pub(crate) fn register_files(registry: &mut Registry, files: &[CommandFile]) {
+    for file in files {
+        registry.slash_command_with(
+            Arc::new(Prompt::of_file(file)),
+            SlashCommandOptions::default()
+                .yielding()
+                .with_kind("Command"),
+        );
+    }
+}
+
 struct Prompt {
-    package: Arc<Package>,
-    command: PackageCommand,
+    name: String,
     summary: String,
     usage: String,
+    text: Text,
+}
+
+/// Where the text of a command is, which is read when it is sent.
+enum Text {
+    Packaged(Arc<Package>, PackageText),
+    /// A file, and the folder that what it leads to has to be in.
+    File(PathBuf, Option<PathBuf>),
 }
 
 impl Prompt {
@@ -61,23 +82,49 @@ impl Prompt {
         Self {
             summary: summary.unwrap_or_else(|| format!("A command of {}", package.name)),
             usage: hint.as_deref().map(usage_of).unwrap_or_default(),
-            package,
-            command,
+            name: command.name,
+            text: Text::Packaged(package, command.text),
+        }
+    }
+
+    fn of_file(file: &CommandFile) -> Self {
+        Self {
+            name: file.name.clone(),
+            summary: one_line(&file.description),
+            usage: file
+                .argument_hint
+                .as_deref()
+                .map(usage_of)
+                .unwrap_or_default(),
+            text: Text::File(file.file.clone(), file.within.clone()),
         }
     }
 
     fn turn(&self, args: &str) -> Result<String> {
-        let written = match &self.command.text {
-            PackageText::Inline(text) => text.clone(),
-            PackageText::File(file) => fs::read_to_string(file).map_err(|error| {
-                Error::Invalid(format!("{} could not be read: {error}", file.display()))
-            })?,
+        let written = match &self.text {
+            Text::Packaged(_, PackageText::Inline(text)) => text.clone(),
+            Text::Packaged(_, PackageText::File(file)) => {
+                fs::read_to_string(file).map_err(|error| {
+                    Error::Invalid(format!("{} could not be read: {error}", file.display()))
+                })?
+            }
+            Text::File(file, within) => {
+                read_text(file, within.as_deref().map(|root| (root, PROJECT))).map_err(
+                    |problem| Error::Invalid(format!("{} was not sent: {problem}", file.display())),
+                )?
+            }
         };
-        let body = parse_packaged(&self.command.name, &written)
-            .map_err(|problem| Error::Invalid(format!("/{}: {problem}", self.command.name)))?
+        let body = parse_packaged(&self.name, &written)
+            .map_err(|problem| Error::Invalid(format!("/{}: {problem}", self.name)))?
             .body;
-        let body = without_execution(&self.package.fill_in(&body, None));
-        Ok(wrapped(&self.command.name, &filled_in(&body, args)))
+        let body = match &self.text {
+            Text::Packaged(package, _) => package.fill_in(&body, None),
+            Text::File(..) => body,
+        };
+        Ok(wrapped(
+            &self.name,
+            &filled_in(&without_execution(&body), args),
+        ))
     }
 }
 
@@ -116,7 +163,7 @@ fn without_execution(text: &str) -> String {
 #[async_trait]
 impl SlashCommand for Prompt {
     fn name(&self) -> &str {
-        &self.command.name
+        &self.name
     }
 
     fn summary(&self) -> &str {
@@ -124,7 +171,7 @@ impl SlashCommand for Prompt {
     }
 
     fn activity(&self) -> CommandActivity {
-        CommandActivity::new(format!("Starting {}", self.command.name))
+        CommandActivity::new(format!("Starting {}", self.name))
     }
 
     fn usage(&self) -> &str {

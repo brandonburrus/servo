@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use servo_agent_sdk::{Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, Result};
 use tokio::io::AsyncWriteExt;
 
-use crate::catalog::{Catalog, Shadowed, Skill};
+use crate::catalog::{Catalog, Shadowed, Skill, Skipped};
 use crate::load;
 use crate::skill::one_line;
 
@@ -106,14 +106,24 @@ impl SkillCommand {
     /// one it may not load, nor of one held back that took the name from it: either
     /// would name, with its path, a skill it is meant not to know exists.
     fn visible_shadowed(&self) -> impl Iterator<Item = &Shadowed> {
-        self.catalog.shadowed.iter().filter(|shadowed| {
+        let commands = self.catalog.commands.shadowed.iter();
+        let commands = commands.filter(|_| self.audience == Audience::Person);
+        let skills = self.catalog.shadowed.iter().filter(|shadowed| {
             self.audience == Audience::Person
                 || (shadowed.model_invocable
                     && self
                         .catalog
                         .find(&shadowed.name)
                         .is_some_and(|winner| winner.model_invocable))
-        })
+        });
+        skills.chain(commands)
+    }
+
+    /// What could not be used, of which the model is told the skills.
+    fn visible_skipped(&self) -> impl Iterator<Item = &Skipped> {
+        let commands = self.catalog.commands.skipped.iter();
+        let commands = commands.filter(|_| self.audience == Audience::Person);
+        self.catalog.skipped.iter().chain(commands)
     }
 
     fn list(&self, json: bool) -> String {
@@ -148,7 +158,7 @@ impl SkillCommand {
                 "path": shadowed.dir.to_string_lossy(),
                 "by": shadowed.by.to_string_lossy(),
             })).collect::<Vec<_>>(),
-            "skipped": catalog.skipped.iter().map(|skipped| json!({
+            "skipped": self.visible_skipped().map(|skipped| json!({
                 "path": skipped.dir.to_string_lossy(),
                 "problem": skipped.problem,
             })).collect::<Vec<_>>(),
@@ -192,9 +202,9 @@ impl SkillCommand {
                 ));
             }
         }
-        if !catalog.skipped.is_empty() {
+        if self.visible_skipped().next().is_some() {
             out.push_str("\nskipped:\n");
-            for skipped in &catalog.skipped {
+            for skipped in self.visible_skipped() {
                 out.push_str(&format!(
                     "- {}: {}\n",
                     skipped.dir.display(),

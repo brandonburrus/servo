@@ -29,9 +29,10 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::{
-    AuditSink, BrowserLink, BuildInfo, CommittedPayload, GivenServers, HostContext, ModelNames,
-    NetworkDenial, ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor,
-    Warning,
+    AuditSink, BrowserLink, BuildInfo, ClosedFiles, CommittedPayload, GivenServers, HostContext,
+    ModelNames, NetworkDenial, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
+    ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
+    resolve_links,
 };
 
 /// What the command line says about every config read of this process, which the
@@ -364,9 +365,86 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         }
     }
     let packages = installed_packages(sources, &host);
+    let closed = closed_files(sources, host.project_root());
     host.with_extension(packages)
+        .with_extension(closed)
         .with_extension(sources.given_servers.clone())
         .with_extension(sources.browser.clone())
+}
+
+/// The files that the config of `sources` keeps from being read, in the project at `root`.
+///
+/// The config is read when a plugin first asks, which most sessions never do. With one that
+/// cannot be read, every file is closed.
+fn closed_files(sources: &Sources, root: Option<&Path>) -> ClosedFiles {
+    let (sources, known) = (sources.clone(), std::sync::OnceLock::new());
+    let root = root.unwrap_or(&sources.cwd).to_path_buf();
+    ClosedFiles::new(move |path| {
+        let closed = known.get_or_init(|| Closed::read(&sources, &root));
+        closed.as_ref().is_none_or(|closed| closed.has(path))
+    })
+}
+
+/// The files that the config of `prepared` keeps from being read, in the project at `root`.
+pub(crate) fn closed_by(prepared: &Prepared, root: &Path) -> ClosedFiles {
+    let config = &prepared.config;
+    let paths = read_denied(
+        &prepared.env,
+        prepared.home.as_deref(),
+        prepared.user_config.as_deref(),
+        &config.sandbox.read_deny,
+    );
+    let writable = [prepared.cwd.clone()];
+    let closed = Closed::of(&prepared.env, paths, &config.permissions, &writable, root);
+    ClosedFiles::new(move |path| closed.as_ref().is_none_or(|closed| closed.has(path)))
+}
+
+struct Closed {
+    /// Each stands for what is below it too.
+    paths: Vec<PathBuf>,
+    globs: Vec<PathMatcher>,
+}
+
+impl Closed {
+    fn read(sources: &Sources, root: &Path) -> Option<Self> {
+        let loaded = LoadedConfig::read(sources).ok()?;
+        let absolute = |path: PathBuf| crate::sessions::absolute_home(&path).ok();
+        let paths = read_denied(
+            &sources.env,
+            sources.servo_home().and_then(absolute).as_deref(),
+            sources.user_config.clone().and_then(absolute).as_deref(),
+            &loaded.sandbox_setup().sandbox.read_deny,
+        );
+        let writable = [sources.cwd.clone()];
+        Self::of(&sources.env, paths, &loaded.permissions(), &writable, root)
+    }
+
+    /// What `permissions` closes in the project at `root`, and `paths`.
+    fn of(
+        env: &BTreeMap<String, String>,
+        paths: Vec<PathBuf>,
+        permissions: &PermissionsConfig,
+        writable: &[PathBuf],
+        root: &Path,
+    ) -> Option<Self> {
+        let home = user_home(env);
+        let places = PathPlaces::new(root, home.as_deref(), writable);
+        let rules = permissions.files.iter().map(|file| &file.rule);
+        // One that asks is closed too, because nobody is asked here.
+        let rules = rules.filter(|rule| {
+            rule.access == PermissionAccess::Read && rule.verdict != PermissionVerdict::Allow
+        });
+        let globs: Result<_, _> = rules.map(|rule| rule.pattern.resolve(&places)).collect();
+        Some(Self {
+            paths: paths.iter().map(|path| resolve_links(path)).collect(),
+            globs: globs.ok()?,
+        })
+    }
+
+    fn has(&self, path: &Path) -> bool {
+        self.paths.iter().any(|closed| path.starts_with(closed))
+            || self.globs.iter().any(|glob| glob.is_match(path))
+    }
 }
 
 /// What `loaded` comes to for a session, which was read as `given` says.

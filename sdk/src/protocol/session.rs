@@ -241,6 +241,10 @@ pub struct ForkWorkspace {
     pub base: Option<String>,
     /// Which files it started with.
     pub files: ForkedFiles,
+    /// The files that git ignores and that were copied all the same, or the folders they are
+    /// in when they are many.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub included: Vec<String>,
 }
 
 impl ForkWorkspace {
@@ -254,6 +258,7 @@ impl ForkWorkspace {
             start: None,
             base: None,
             files: ForkedFiles::Here,
+            included: Vec::new(),
         }
     }
 
@@ -274,10 +279,14 @@ impl ForkWorkspace {
             start: Some(start.into()),
             base: None,
             files,
+            included: Vec::new(),
         }
     }
 
-    with_fields!(with_base => base: Option<String>);
+    with_fields!(
+        with_base => base: Option<String>,
+        with_included => included: Vec<String>,
+    );
 }
 
 /// How deep children may go by default: a session, its child, and that child's

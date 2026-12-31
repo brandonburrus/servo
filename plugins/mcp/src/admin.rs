@@ -273,7 +273,7 @@ pub fn add_edit(
     ))
 }
 
-/// The project's `.mcp.json` or the user config that tools share, when it defines `name`. A
+/// The project's file of another tool, or the user config that tools share, when it defines `name`. A
 /// definition in any config that Servo writes is used instead of that one.
 #[must_use]
 pub fn overridden<'a>(resolved: &'a Resolved, name: &str) -> Option<&'a Path> {

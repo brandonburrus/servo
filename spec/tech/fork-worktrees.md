@@ -122,7 +122,8 @@ record files and one to restore them.
 
 The copied conversation is full of the old folder's paths, so the fork's first request carries a
 message from Servo: it is a fork, its folder and branch, the folder it came from, which files it
-has, and that ignored files were not copied.
+has, and that ignored files were not copied, with the names of those that [`.worktreeinclude`](other-harnesses.md#ignored-files-in-worktrees)
+brought.
 
 - With the `macos` sandbox the source folder is not writable from the fork. Without one, only this
   message keeps the model away from it.
@@ -196,7 +197,7 @@ mock. Only what is described here reads or writes.
   uncommitted work and asks first ([ADR-0073](../adr/0073-confirmed-forced-worktree-removal.md)).
 - **One that was never used is removed when its session closes**, with its branch. It counts as unused
   when nothing changed since the start, it holds no ignored file, which could be something the
-  owner put there, and no other stored session works in it or was forked from it. A file git was told to
+  owner put there, apart from an unchanged copy that [`.worktreeinclude`](other-harnesses.md#ignored-files-in-worktrees) brought, and no other stored session works in it or was forked from it. A file git was told to
   pass over (`--assume-unchanged`, `--skip-worktree`) counts as a change, because git does not look at it. A folder that is ignored as a whole, such
   as `target/`, is build output and does not count, as with [agents](subagents.md).
 - **What it started from is kept** under `refs/servo/forks/<session>/`, with what was taken (`taken/<commit>`), until
@@ -280,5 +281,4 @@ A conflicting patch changed nothing.
 ## Out of scope
 
 - **Resolving conflicts in `take`.** The owner or the model merges the branch.
-- **Copying ignored files.** Revisit for every worktree at once, not only forks.
 - **Comparing two forks side by side.** `/diff` shows each.
