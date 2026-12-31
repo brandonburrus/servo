@@ -382,21 +382,22 @@ pub(super) fn read_text(path: &Path) -> Result<Option<String>, ConfigError> {
 
 /// The text of the file at `target`, which stands for `path` in an error.
 fn read_at(path: &Path, target: &Path) -> Result<Option<String>, ConfigError> {
-    read_any(target).map_err(|error| unread(path, &error))
+    read_own(target, MOST_WRITTEN).map_err(|error| unread(path, &error))
 }
 
-/// The text at `path`, which can also be a pipe: `SERVO_CONFIG` may name one that a shell made,
-/// as `<(...)` does.
-fn read_any(path: &Path) -> std::io::Result<Option<String>> {
+/// The text of a file that the owner looks after, up to `most` bytes, or `None` when there is
+/// none. It can be a link, as those who keep such files elsewhere make, or a pipe, as `<(...)`
+/// of a shell is.
+pub(crate) fn read_own(path: &Path, most: u64) -> std::io::Result<Option<String>> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
     let mut text = Vec::new();
-    file.take(MOST_WRITTEN + 1).read_to_end(&mut text)?;
-    if text.len() as u64 > MOST_WRITTEN {
-        let problem = format!("it has more than {MOST_WRITTEN} bytes");
+    file.take(most.saturating_add(1)).read_to_end(&mut text)?;
+    if text.len() as u64 > most {
+        let problem = format!("it has more than {most} bytes");
         return Err(std::io::Error::new(ErrorKind::FileTooLarge, problem));
     }
     let text = String::from_utf8(text);
