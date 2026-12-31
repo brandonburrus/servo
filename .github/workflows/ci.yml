@@ -370,7 +370,7 @@ jobs:
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-deny and cargo-machete
-        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           # Keep these in step with CARGO_DENY and CARGO_MACHETE in Taskfile.yml.
           tool: cargo-deny@0.21,cargo-machete@0.9.2
@@ -415,7 +415,7 @@ jobs:
           cache-key: ${{ matrix.group.name }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest and cargo-llvm-cov
-        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           # Keep these in step with CARGO_NEXTEST and CARGO_LLVM_COV in Taskfile.yml.
           tool: cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4
@@ -478,7 +478,7 @@ jobs:
           cache-key: ${{ matrix.os }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: cargo-nextest@0.9.152
       - name: Allow bubblewrap
@@ -593,7 +593,7 @@ jobs:
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: cargo-nextest@0.9.152
       - name: Build
@@ -626,7 +626,7 @@ jobs:
         with:
           version: 3.53.1
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: cargo-nextest@0.9.152
       - name: Download the tests
@@ -698,7 +698,7 @@ jobs:
           cache-key: ${{ matrix.part }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: cargo-nextest@0.9.152
       - name: Run native sandbox tests
