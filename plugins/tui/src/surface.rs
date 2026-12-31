@@ -847,7 +847,8 @@ impl Shared {
             let event = pin!(keys.next()).poll(cx);
             // Looked at once before it is waited for, which is what tells a key that was
             // there from one still to be typed.
-            if event.is_pending() && !std::mem::replace(&mut waited, true) {
+            if event.is_pending() && !waited && keys.is_through() {
+                waited = true;
                 self.app().caught_up();
             }
             self.ask_page(&mut keys);

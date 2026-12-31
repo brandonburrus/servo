@@ -425,6 +425,11 @@ impl Keyboard {
         poll_fn(|cx| self.daylight.poll(events, cx)).await
     }
 
+    /// Whether nothing is left to read once [`Keyboard::next`] has nothing to hand over.
+    pub(crate) fn is_through(&self) -> bool {
+        self.reader.as_ref().is_none_or(Reader::is_through)
+    }
+
     /// Leave the terminal to somebody else until what this comes to is dropped.
     pub(crate) fn pause(&self) -> impl Future<Output = Option<Paused>> + use<> {
         let paused = self.reader.as_ref().map(Reader::pause);
