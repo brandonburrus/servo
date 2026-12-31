@@ -8,7 +8,7 @@ use super::*;
 use crate::by_hand;
 use crate::settings::Change;
 use crate::slash::ReflectSlash;
-use crate::suggest::{Does, State, Suggestion, helper_edit};
+use crate::suggest::{Does, State, Suggestion, file_edit};
 use crate::testing::{
     Agents, Does as Do, HOUR, Screen, TIDIER, World, drawn, lines, replied, settings, told, typed,
 };
@@ -90,7 +90,7 @@ async fn the_second_time_it_becomes_a_definition_that_the_owner_accepts() {
     let why = read(&world, &first).await;
     assert!(why.contains("such an agent only once"), "{why}");
     let noted = world.reflection.kept.noted("/work/shop");
-    assert!(noted[0].helper && noted[0].messages == [1]);
+    assert!(noted[0].came == by_hand::Came::Helper && noted[0].messages == [1]);
 
     let second = world.had("ses_2", 5 * HOUR, asked_at(4));
     world.says(&seen(&json!([[4]]), Some(&noted[0].id)));
@@ -209,18 +209,22 @@ async fn one_that_is_there_is_changed_or_left_alone() {
     );
     assert_eq!(one.old.as_deref(), Some(TIDIER));
     let file = root.join(&one.file);
-    assert!(helper_edit(&root, one).is_err(), "it is gone");
+    assert!(file_edit(&root, &there[0].does).is_err(), "it is gone");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, TIDIER).unwrap();
-    assert!(helper_edit(&root, one).unwrap().is_some());
+    assert!(file_edit(&root, &there[0].does).unwrap().is_some());
     fs::write(&file, &one.text).unwrap();
-    assert_eq!(helper_edit(&root, one), Ok(None));
+    assert_eq!(file_edit(&root, &there[0].does), Ok(None));
     let new = Helper {
         old: None,
         text: "x".to_owned(),
         ..one.clone()
     };
-    assert!(helper_edit(&root, &new).unwrap_err().contains("by now"));
+    assert!(
+        file_edit(&root, &Does::Agent(new))
+            .unwrap_err()
+            .contains("by now")
+    );
 
     let kept = &world.reflection.kept;
     kept.change_suggestions("/work/shop", |there| there[0].state = State::Declined)

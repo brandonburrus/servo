@@ -9,15 +9,16 @@ use servo_agent_sdk::{
     AgentSourcesHandle, ContextSourcesHandle, KnownServer, KnownWorkflow, McpSourcesHandle,
     Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore,
     ModelRef, NoDraft, OwnChoice, OwnModel, OwnRequest, PastPart, PastSession, PastSessions,
-    PastWhat, ReplyEnd, SessionCtx, SessionId, SessionMemory, SessionOps, WorkflowSources,
-    WorkflowSourcesHandle,
+    PastWhat, ReplyEnd, SessionCtx, SessionId, SessionMemory, SessionOps, SkillSourcesHandle,
+    WorkflowSources, WorkflowSourcesHandle,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::again::{self, Rule};
-use crate::by_hand::{self, Noted, Plan, Time, Written};
+use crate::by_hand::{self, Came, Noted, Plan, Time, Written};
 use crate::helpers::{self, Defines};
+use crate::jobs::{self, Skills};
 use crate::kept::{About, Did, Kept, Outcome, Pass, Shown, now};
 use crate::observe::{self, Lesson};
 use crate::outside::{self, Became};
@@ -68,6 +69,7 @@ pub(crate) const FILES: &str = "files";
 /// How often a workflow is written, when the first one does not work.
 const TRIES: u64 = 2;
 const ONCE: &str = "you directed it by hand only once so far";
+const DID_ONCE: &str = "such a job came up only once so far";
 const HELPED_ONCE: &str = "you asked for such an agent only once so far";
 
 /// The pass that runs in this process.
@@ -165,6 +167,7 @@ pub(crate) struct Reflection {
     pub(crate) context: ContextSourcesHandle,
     pub(crate) workflows: WorkflowSourcesHandle,
     pub(crate) agents: AgentSourcesHandle,
+    pub(crate) skills: SkillSourcesHandle,
     pub(crate) servers: McpSourcesHandle,
     pub(crate) hub: Arc<Hub>,
 }
@@ -235,6 +238,7 @@ fn room(model: &dyn OwnModel) -> u64 {
 struct Looks {
     flows: Option<Flows>,
     defines: Option<Defines>,
+    skills: Option<Skills>,
     /// The MCP servers, when something outside the project may be corrected.
     servers: Option<Vec<KnownServer>>,
     /// What was written down before the session, when it could come up again.
@@ -252,6 +256,9 @@ fn observing(
     let outside = looks.servers.is_some();
     let plans = flows.map(|flows| &*flows.there);
     let mut input = observe::input(text, memories, start, noted, plans, helpers);
+    if looks.skills.is_some() {
+        input["jobs_before"] = observe::before(noted, Came::Job);
+    }
     let again = !looks.rules.is_empty();
     if again {
         input["rules"] = again::input(&looks.rules);
@@ -261,6 +268,7 @@ fn observing(
         (flows.is_some() || helpers, by_hand::TOLD),
         (flows.is_some(), by_hand::LOOKS),
         (helpers, helpers::LOOKS),
+        (looks.skills.is_some(), jobs::LOOKS),
         (outside, outside::LOOKS),
         (again, again::LOOKS),
     ] {
@@ -269,6 +277,7 @@ fn observing(
     let more = [
         (flows.is_some(), "by_hand", by_hand::seen_schema()),
         (helpers, "helpers", helpers::seen_schema()),
+        (looks.skills.is_some(), "jobs", jobs::seen_schema()),
         (outside, "outside", outside::seen_schema()),
         (again, "again", again::seen_schema()),
     ];
@@ -316,6 +325,12 @@ fn defining(input: String) -> OwnRequest {
         .with_max_output_tokens(ANSWER)
 }
 
+fn skilling(input: String) -> OwnRequest {
+    OwnRequest::new(PURPOSE, jobs::INSTRUCTIONS, input)
+        .with_schema(Some(jobs::schema()))
+        .with_max_output_tokens(ANSWER)
+}
+
 fn correcting(input: String) -> OwnRequest {
     OwnRequest::new(PURPOSE, outside::INSTRUCTIONS, input)
         .with_schema(Some(outside::schema()))
@@ -345,6 +360,13 @@ fn most(model: &dyn OwnModel, first: &OwnRequest, asks: Asks, looks: &Looks) -> 
         }
         None => 0,
     };
+    let skill = match &looks.skills {
+        Some(_) => {
+            let input = "x".repeat(jobs::EVIDENCE + by_hand::THERE);
+            model.most(&skilling(input))? * TRIES
+        }
+        None => 0,
+    };
     let correct = match &looks.servers {
         Some(_) => {
             let many = u64::try_from(outside::MOST).unwrap_or(u64::MAX);
@@ -352,7 +374,7 @@ fn most(model: &dyn OwnModel, first: &OwnRequest, asks: Asks, looks: &Looks) -> 
         }
         None => 0,
     };
-    Some(model.most(first)? + later? + places + flow + define + correct)
+    Some(model.most(first)? + later? + places + flow + define + skill + correct)
 }
 
 /// What a session's lessons became.
@@ -401,12 +423,14 @@ impl Reflection {
         let mut there = self.kept.suggestions(&self.project);
         let has_flows = self.workflows.sources().is_some();
         let has_agents = self.agents.sources().is_some();
+        let has_skills = self.skills.sources().is_some();
         let has_servers = self.servers.sources().is_some();
         there.retain(|one| {
             let kind = one.kind();
             self.may(kind)
                 && (kind != Change::Workflows || has_flows)
                 && (kind != Change::Agents || has_agents)
+                && (kind != Change::Skills || has_skills)
                 && (kind != Change::Outside || has_servers)
                 && !one.is_old()
         });
@@ -435,6 +459,23 @@ impl Reflection {
         };
         let read = tokio::task::spawn_blocking(move || {
             Some(Defines {
+                there: sources.find(),
+                folder: sources.folder()?,
+                root,
+                sources,
+            })
+        });
+        read.await.map_err(failed)
+    }
+
+    /// What is needed to suggest a skill, when that may be done.
+    async fn skills(&self) -> Result<Option<Skills>, NotRead> {
+        let sources = self.skills.sources().filter(|_| self.may(Change::Skills));
+        let (Some(sources), Some(root)) = (sources, self.root.clone()) else {
+            return Ok(None);
+        };
+        let read = tokio::task::spawn_blocking(move || {
+            Some(Skills {
                 there: sources.find(),
                 folder: sources.folder()?,
                 root,
@@ -558,7 +599,7 @@ impl Reflection {
     ) -> Result<Option<Vec<(Time, i64)>>, NotRead> {
         let same = plan.before.as_ref();
         let same = same.and_then(|id| {
-            let is_it = |one: &Noted| one.id == *id && one.helper == plan.helper;
+            let is_it = |one: &Noted| one.id == *id && one.came == plan.came;
             noted.iter().position(is_it)
         });
         let before = same.map(|at| noted.remove(at));
@@ -570,26 +611,45 @@ impl Reflection {
             if is_same && before.messages.iter().any(is_told) {
                 // The same time, seen again.
             } else if let Ok(read) = sessions.read(&id).await {
-                let time = Time::of(&Text::new(read, u64::MAX, 0), &before.messages);
-                if !time.said.is_empty() {
+                let text = Text::new(read, u64::MAX, 0);
+                let time = match plan.came {
+                    Came::Job => Time::ran(&text, &before.messages),
+                    _ => Time::of(&text, &before.messages),
+                };
+                if !time.said.is_empty() || !time.commands.is_empty() {
                     times.push((time, before.at));
                 }
             }
         }
         let last = used(past);
         for messages in &plan.times {
-            times.push((Time::of(text, messages), last));
+            let time = match plan.came {
+                Came::Job => Time::ran(text, messages),
+                _ => Time::of(text, messages),
+            };
+            times.push((time, last));
+        }
+        if plan.came == Came::Job
+            && let Some(last) = times.pop()
+        {
+            // The same name is not enough.
+            times.retain(|(time, _)| jobs::is_same(time, &last.0));
+            times.push(last);
         }
         let is_enough = plan.has_rounds || times.len() > 1;
-        if !is_enough && let Some(messages) = plan.times.first() {
-            let kind = if plan.helper { "-helper" } else { "" };
+        if !is_enough && let Some(messages) = plan.times.last() {
+            let kind = match plan.came {
+                Came::Directed => "",
+                Came::Helper => "-helper",
+                Came::Job => "-job",
+            };
             noted.push(Noted {
                 id: format!("{}-{}{kind}", past.id, messages[0]),
                 what: plan.what.clone(),
                 session: past.id.to_string(),
                 messages: messages.clone(),
                 at: last,
-                helper: plan.helper,
+                came: plan.came,
             });
         }
         let kept = self.kept.note(&self.project, noted.clone());
@@ -686,6 +746,7 @@ impl Reflection {
         let mut looks = Looks {
             flows: self.flows().await?,
             defines: self.defines().await?,
+            skills: self.skills().await?,
             servers: self.servers().await?,
             rules: Vec::new(),
         };
@@ -697,9 +758,11 @@ impl Reflection {
                 }
             }
         }
-        if looks.flows.is_some() || looks.defines.is_some() {
+        let reads_agents = looks.flows.is_some() || looks.defines.is_some();
+        if reads_agents || looks.skills.is_some() {
             noted = self.noted().await?;
-        } else {
+        }
+        if !reads_agents {
             // What agents were told is read for nothing else.
             let is_told = |part: &PastPart| !matches!(part.what, PastWhat::Agent(_));
             text.parts.retain(is_told);
@@ -899,6 +962,50 @@ impl Reflection {
                             said: last.said.clone(),
                         };
                         sorted.suggest(&past.id, Does::Agent(*helper), &from);
+                    }
+                    (Err(why), _) => sorted.dropped.push(why),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(skills) = &looks.skills {
+            for plan in jobs::check(&said, &text).iter().take(1) {
+                let sessions = sessions.as_ref();
+                let times = self.times(sessions, past, &text, plan, &mut noted);
+                let Some(times) = times.await? else {
+                    sorted.dropped.push(DID_ONCE);
+                    continue;
+                };
+                let (times, days): (Vec<Time>, Vec<i64>) = times.into_iter().unzip();
+                let evidence = jobs::Evidence {
+                    what: &plan.what,
+                    times: &times,
+                    skills,
+                    declined: crate::declined(&memories),
+                };
+                let mut wrong: Option<(String, String)> = None;
+                let mut tries = 0;
+                let skill = loop {
+                    let was = wrong.as_ref().map(|(text, why)| (&**text, &**why));
+                    let said = ask(skilling(evidence.input(was))).await?;
+                    tries += 1;
+                    match evidence.read(&said) {
+                        jobs::Written::Skill(skill) => break Ok(skill),
+                        jobs::Written::Nothing(why) => break Err(why),
+                        jobs::Written::Wrong(_) if tries == TRIES => {
+                            break Err("the skill for it does not work");
+                        }
+                        jobs::Written::Wrong(why) => wrong = Some((said, why)),
+                    }
+                };
+                match (skill, times.last()) {
+                    (Ok(skill), Some(last)) => {
+                        let from = Shown::Job {
+                            what: plan.what.clone(),
+                            days,
+                            commands: last.commands.clone(),
+                        };
+                        sorted.suggest(&past.id, Does::Skill(*skill), &from);
                     }
                     (Err(why), _) => sorted.dropped.push(why),
                     _ => {}

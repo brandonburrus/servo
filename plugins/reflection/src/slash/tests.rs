@@ -388,6 +388,7 @@ async fn what_it_cannot_show_is_said() {
         context: ContextSourcesHandle::default(),
         workflows: servo_agent_sdk::WorkflowSourcesHandle::default(),
         agents: servo_agent_sdk::AgentSourcesHandle::default(),
+        skills: servo_agent_sdk::SkillSourcesHandle::default(),
         servers: servo_agent_sdk::McpSourcesHandle::default(),
         hub: Arc::default(),
     };

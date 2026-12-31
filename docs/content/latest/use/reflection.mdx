@@ -24,6 +24,8 @@ Where a lesson goes depends on who needs it:
   them out the next time.
 - **You keep describing the same helper.** It becomes a suggestion for an [agent](/docs/use/agents/) that you can ask
   for by name.
+- **The model works out the same steps again.** They become a suggestion for a [skill](/docs/customize/skills/) that says
+  them from the start.
 - **A ticket is wrong.** You corrected something that an [MCP server](/docs/customize/mcp/) gave the model. It becomes a
   suggestion to update that ticket.
 
@@ -95,6 +97,16 @@ have another agent look for race conditions, change nothing
 When you asked for it on two pieces of work, reflection suggests a definition for it. It holds what you asked for each
 time. After you accept it, the next session starts such an agent when it fits, or when you name it with `@`. Agents that
 Servo started without you asking for them don't count.
+
+### A job with the same steps
+
+Some jobs have steps that are easy to miss. After a new field in an interface, for example, the model may have to run
+`task schema`, then `npm run types`, then one of the tests, and it finds that out anew each time.
+
+When it did such a job on two pieces of work, with the same steps in the same order, reflection suggests a
+[skill](/docs/customize/skills/) with those steps. After you accept it, the next session loads the skill when the job comes
+up, and you can run it with `/` and its name. What every change needs, such as a test and a commit, isn't made into a
+skill.
 
 ### A ticket that is wrong
 
@@ -198,7 +210,7 @@ To approve every memory first, set `approve` to `reflection`, or to `both` for t
 Your messages, the model's replies, what it told its agents, and the commands that ran go to one model. What the
 commands printed, what MCP servers answered, and the files and pages the model read are left out. The model can still have quoted from them in a
 reply. To find the right place for a suggestion, the same model also gets the text of your project's instruction
-files. To write a workflow, it gets the workflows of your project, and for an agent the definitions there.
+files. To write a workflow, it gets the workflows of your project, and for an agent or a skill those that are there.
 
 By default a session goes to the provider it ran on, or to your own `model.summarizer` if you set one. If you choose a
 model in `/reflect setup`, its provider receives every session that is read.

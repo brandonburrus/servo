@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use servo_agent_sdk::{AgentDraft, AgentSources, KnownAgent, display_safe};
 
-use crate::by_hand::{Plan, THERE, Time, times_in};
+use crate::by_hand::{Came, Plan, THERE, Time, times_in};
 use crate::suggest::Helper;
 use crate::text::Text;
 
@@ -126,7 +126,7 @@ pub(crate) fn check(answer: &str, text: &Text) -> Vec<Plan> {
             times,
             has_rounds: false,
             before: seen.before.filter(|id| !id.is_empty()),
-            helper: true,
+            came: Came::Helper,
         })
     });
     helpers.collect()

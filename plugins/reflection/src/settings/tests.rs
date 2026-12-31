@@ -39,7 +39,7 @@ fn what_makes_no_sense_is_refused() {
         (json!({"day_cost": -1}), "day_cost"),
         (json!({"dayly": 1}), "dayly"),
         (json!({"changes": []}), "names nothing"),
-        (json!({"changes": ["skills"]}), "skills"),
+        (json!({"changes": ["hooks"]}), "hooks"),
     ] {
         let error = read(wrong).unwrap_err().to_string();
         assert!(error.contains(says), "{error}");

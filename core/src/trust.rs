@@ -1375,6 +1375,16 @@ pub(crate) fn is_agent(relative: &Path) -> bool {
     is_markdown && is_in_agents
 }
 
+/// Whether `relative` is the `SKILL.md` of a skill in a folder that a project keeps them in.
+pub(crate) fn is_skill(relative: &Path) -> bool {
+    let folder = relative.parent().and_then(Path::parent);
+    relative.file_name() == Some(OsStr::new(SKILL_FILE))
+        && folder.is_some_and(|folder| {
+            let mut parents = servo_agent_sdk::SKILL_PARENTS.iter();
+            parents.any(|parent| folder == Path::new(parent).join(SKILLS))
+        })
+}
+
 /// Record the file listed as `name` in a directory of a skill at `relative`.
 fn add_skill_file(
     root: &Path,

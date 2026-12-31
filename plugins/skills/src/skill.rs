@@ -5,6 +5,7 @@
 //! breaks a rule here is not loaded, and the rule it broke is the reason reported.
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::set_yaml_field;
 
 /// The longest `name` the specification allows.
 const NAME_MAX: usize = 64;
@@ -115,6 +116,64 @@ pub(crate) fn parse_packaged(name: &str, text: &str) -> Result<Parsed, String> {
         user_invocable: flag(&front, "user-invocable", true)?,
         body: without_leading_blank_lines(body).to_owned(),
     })
+}
+
+/// Read a skill file that is in no directory yet, with the names of the fields that it has
+/// besides its name and description.
+pub(crate) fn parse_draft(text: &str) -> Result<(Parsed, Vec<String>), String> {
+    let mut front = frontmatter(split(text)?.0)?;
+    let name = text_field(&front, "name")?.unwrap_or_default();
+    front.retain(|key, _| !matches!(key.as_str(), "name" | "description"));
+    let others = front.into_iter().map(|(key, _)| key).collect();
+    Ok((parse(text, &name)?, others))
+}
+
+/// The skill file that says `name`, `description`, and `body`, made from `old`, whose other
+/// fields, comments, and order stay.
+pub(crate) fn written(
+    old: Option<&str>,
+    name: &str,
+    description: &str,
+    body: &str,
+) -> Result<String, String> {
+    let (yaml, was_body) = match old {
+        Some(old) => split(old)?,
+        None => ("name:\ndescription:\n", ""),
+    };
+    let was = old.map(parse_draft).transpose()?;
+    let mut yaml = yaml.to_owned();
+    if was.as_ref().is_none_or(|(was, _)| was.name != name) {
+        set_yaml_field(&mut yaml, "name", Some(name));
+    }
+    if was
+        .as_ref()
+        .is_none_or(|(was, _)| was.description != description)
+    {
+        set_yaml_field(&mut yaml, "description", Some(&scalar(description)));
+    }
+    let body = match body.trim() == was_body.trim() {
+        true => was_body.to_owned(),
+        false => format!("\n{}\n", body.trim()),
+    };
+    let text = format!("---\n{yaml}---\n{body}");
+    // Read again, since a field may not be where it seems to be.
+    let (is, others) = parse_draft(&text)?;
+    let holds = is.name == name && is.description == description && is.body.trim() == body.trim();
+    match holds && was.is_none_or(|(_, were)| were == others) {
+        true => Ok(text),
+        false => Err("its file is written in a way that only an editor can change".to_owned()),
+    }
+}
+
+/// `text` as a YAML value, in quotes only where it would be read as something else.
+fn scalar(text: &str) -> String {
+    let is_plain = read(&format!("value: {text}\n"))
+        .is_ok_and(|front| front.get("value").and_then(Value::as_str) == Some(text));
+    match is_plain && !text.contains(['\n', '#', '\'']) {
+        true => text.to_owned(),
+        // A JSON string is a double-quoted one of YAML.
+        false => Value::from(text).to_string(),
+    }
 }
 
 /// What a person is shown after the name, on one line that has room for it.

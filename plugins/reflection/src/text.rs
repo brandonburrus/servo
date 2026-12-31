@@ -141,6 +141,12 @@ impl Text {
         message.map(|part| part.seq)
     }
 
+    /// What the owner typed last before the part `n`.
+    pub(crate) fn typed_before(&self, n: u64) -> Option<String> {
+        let earlier = self.parts.iter().rev().filter(|part| part.seq < n);
+        earlier.filter_map(|part| typed(owners(&part.what)?)).next()
+    }
+
     /// The commands that ran after the part `n`.
     pub(crate) fn commands_after(&self, n: u64) -> impl Iterator<Item = &PastCommand> {
         let later = self.parts.iter().filter(move |part| part.seq > n);

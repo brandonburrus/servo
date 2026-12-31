@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use servo_agent_sdk::{KeptMemory, KnownWorkflow, Memories, PastWhat, SessionMemory};
 
-use crate::by_hand::Noted;
+use crate::by_hand::{Came, Noted};
 use crate::text::{self, Text};
 use crate::weaken::masked;
 
@@ -141,21 +141,23 @@ pub(crate) fn input(
         "parts_left_out": text.left_out,
         "session": text.json(),
     });
-    let before = |helper: bool| -> Value {
-        let noted = noted.iter().filter(|one| one.helper == helper);
-        let noted = noted.map(|one| json!({ "id": one.id, "what": one.what }));
-        noted.collect()
-    };
     if helpers {
-        input["helpers_before"] = before(true);
+        input["helpers_before"] = before(noted, Came::Helper);
     }
     if let Some(workflows) = plans {
-        input["seen_before"] = before(false);
+        input["seen_before"] = before(noted, Came::Directed);
         let known = workflows.iter();
         let known = known.map(|one| json!({ "name": one.name, "description": one.description }));
         input["workflows"] = known.collect();
     }
     input
+}
+
+/// Those of `noted` that came up as `came` says.
+pub(crate) fn before(noted: &[Noted], came: Came) -> Value {
+    let noted = noted.iter().filter(|one| one.came == came);
+    let noted = noted.map(|one| json!({ "id": one.id, "what": one.what }));
+    noted.collect()
 }
 
 /// How `note` was at the start of the session.

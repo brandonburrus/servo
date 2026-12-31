@@ -6,7 +6,7 @@ use super::*;
 use crate::kept::Shown;
 use crate::settings::Change;
 use crate::slash::ReflectSlash;
-use crate::suggest::{Does, State, Suggestion};
+use crate::suggest::{Does, State, Suggestion, file_edit};
 use crate::testing::{
     Does as Do, Flows, HOUR, Screen, World, drawn, lines, pasted, ran, replied, settings, told,
     typed,
@@ -232,7 +232,7 @@ async fn a_note_goes_with_its_session_and_with_time() {
         session: session.to_owned(),
         messages: vec![1],
         at,
-        helper: false,
+        came: Came::Directed,
     };
     let all = vec![
         note("gone", now()),
@@ -302,18 +302,18 @@ async fn one_that_is_there_is_changed_or_left_alone() {
     let there = world.reflection.suggestions();
     let one = flow(&there[0]);
     assert_eq!((&one.text, &one.old), (&new, &Some(old.clone())));
-    let edit = crate::suggest::flow_edit(&root, one).unwrap().unwrap();
+    let edit = file_edit(&root, &there[0].does).unwrap().unwrap();
     assert_eq!(edit.old, Some(old));
     fs::write(&file, "another").unwrap();
-    assert!(crate::suggest::flow_edit(&root, one).is_err());
+    assert!(file_edit(&root, &there[0].does).is_err());
     fs::write(&file, &new).unwrap();
-    assert_eq!(crate::suggest::flow_edit(&root, one), Ok(None));
+    assert_eq!(file_edit(&root, &there[0].does), Ok(None));
     let fresh = Flow {
         old: None,
         text: "x".to_owned(),
         ..one.clone()
     };
-    assert!(crate::suggest::flow_edit(&root, &fresh).is_err());
+    assert!(file_edit(&root, &Does::Workflow(fresh)).is_err());
 
     // Once it is declined, it is not made again.
     let kept = &world.reflection.kept;
@@ -342,4 +342,19 @@ async fn it_is_not_looked_for_when_it_is_off() {
     assert_eq!(asked.len(), 1);
     assert!(!asked[0].input.contains("Review src/cart.js"));
     assert!(!asked[0].instructions.contains("by_hand"));
+}
+
+#[test]
+fn a_notebook_of_before_is_read() {
+    let noted = |more: Value| {
+        let mut one = json!({ "id": "a", "what": "b", "session": "c", "messages": [], "at": 1 });
+        one.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        serde_json::from_value::<Noted>(one).unwrap().came
+    };
+    assert_eq!(noted(json!({})), Came::Directed);
+    assert_eq!(noted(json!({ "helper": false })), Came::Directed);
+    assert_eq!(noted(json!({ "helper": true })), Came::Helper);
+    assert_eq!(noted(json!({ "came": "job" })), Came::Job);
 }

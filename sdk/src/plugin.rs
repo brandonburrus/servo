@@ -36,6 +36,7 @@ use crate::provider::ProviderFactory;
 use crate::review::{DecisionFactory, Reviewer, UndoCheck};
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
+use crate::skill_sources::{SkillSources, SkillSourcesHandle};
 use crate::snippet::SnippetReader;
 use crate::spend::SpendCap;
 use crate::spending::SpendingSource;
@@ -162,6 +163,7 @@ pub struct HostContext {
     memories: Option<MemoryHandle>,
     context_sources: Option<ContextSourcesHandle>,
     agent_sources: Option<AgentSourcesHandle>,
+    skill_sources: Option<SkillSourcesHandle>,
     mcp_sources: Option<McpSourcesHandle>,
     workflow_sources: Option<WorkflowSourcesHandle>,
     extensions: Extensions,
@@ -359,6 +361,14 @@ impl HostContext {
         self
     }
 
+    /// Give the plugins the project's skills, for one that suggests one.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_skill_sources(mut self, sources: SkillSourcesHandle) -> Self {
+        self.skill_sources = Some(sources);
+        self
+    }
+
     /// Give the plugins the MCP servers, for one that suggests a change through one.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -481,6 +491,14 @@ impl HostContext {
     #[must_use]
     pub fn agent_sources(&self) -> AgentSourcesHandle {
         self.agent_sources.clone().unwrap_or_default()
+    }
+
+    /// Where the project's skills are found.
+    ///
+    /// Empty when no enabled plugin has them or the set is still registering.
+    #[must_use]
+    pub fn skill_sources(&self) -> SkillSourcesHandle {
+        self.skill_sources.clone().unwrap_or_default()
     }
 
     /// Where the MCP servers are found, with the tools that each had last.
@@ -1172,6 +1190,18 @@ impl Registry {
         ));
     }
 
+    /// Let other plugins find the project's skills and write one.
+    ///
+    /// They reach it through [`HostContext::skill_sources`]. The first one that a plugin
+    /// registered is used.
+    pub fn skill_sources(&mut self, sources: Arc<dyn SkillSources>) {
+        self.contributions.skill_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            sources,
+        ));
+    }
+
     /// Let other plugins find the MCP servers and what their tools are called.
     ///
     /// They reach it through [`HostContext::mcp_sources`]. The first one that a plugin
@@ -1281,6 +1311,7 @@ pub struct Contributions {
     memory_stores: Vec<Registered<dyn MemoryStore>>,
     context_sources: Vec<Registered<dyn ContextSources>>,
     agent_sources: Vec<Registered<dyn AgentSources>>,
+    skill_sources: Vec<Registered<dyn SkillSources>>,
     mcp_sources: Vec<Registered<dyn McpSources>>,
     workflow_sources: Vec<Registered<dyn WorkflowSources>>,
     change_sources: Vec<RegisteredChangeSource>,
@@ -1323,6 +1354,7 @@ impl Contributions {
             memory_stores,
             context_sources,
             agent_sources,
+            skill_sources,
             mcp_sources,
             workflow_sources,
             change_sources,
@@ -1360,6 +1392,7 @@ impl Contributions {
         self.memory_stores.extend(memory_stores);
         self.context_sources.extend(context_sources);
         self.agent_sources.extend(agent_sources);
+        self.skill_sources.extend(skill_sources);
         self.mcp_sources.extend(mcp_sources);
         self.workflow_sources.extend(workflow_sources);
         self.change_sources.extend(change_sources);
@@ -1512,6 +1545,12 @@ impl Contributions {
     #[must_use]
     pub fn agent_sources(&self) -> Option<Arc<dyn AgentSources>> {
         self.agent_sources.first().map(Registered::item_arc)
+    }
+
+    /// What knows the project's skills: the first that a plugin registered.
+    #[must_use]
+    pub fn skill_sources(&self) -> Option<Arc<dyn SkillSources>> {
+        self.skill_sources.first().map(Registered::item_arc)
     }
 
     /// What knows the MCP servers: the first that a plugin registered.

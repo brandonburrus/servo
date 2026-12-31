@@ -304,6 +304,73 @@ async fn an_agent_definition_is_rewritten_and_gets_no_more_rights() {
 }
 
 #[tokio::test]
+async fn a_skill_is_rewritten_and_keeps_its_other_fields() {
+    let (mut world, ids) = world();
+    let sources = world.reflection.skills.sources().unwrap();
+    let root = world.reflection.root.clone().unwrap();
+    let text = "---\nname: add-field\ndescription: Adds a field\n---\nRun it.\n";
+    let new = root.join(".servo/skills/add-field/SKILL.md");
+    let new = jobs::checked(sources.as_ref(), &root, &new, text, None).unwrap();
+    let old = crate::testing::RELEASE.to_owned();
+    let file = root.join(".servo/skills/release/SKILL.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, &old).unwrap();
+    let changed = old.replace("Ships", "Ships it");
+    let change = jobs::checked(sources.as_ref(), &root, &file, &changed, Some(old.clone()));
+    let kept = &world.reflection.kept;
+    kept.change_suggestions("/work/shop", |there| {
+        there[0].does = Does::Skill(new);
+        there[1].does = Does::Skill(change.unwrap());
+    })
+    .unwrap();
+    let mut settings = world.reflection.settings.clone();
+    settings.changes = Change::ALL.to_vec();
+    world.reflection = world.set(settings);
+
+    let (_, shown) = runs(&world, &["show", &ids[0]], "").await;
+    for says in ["a new skill", ".servo/skills/add-field/SKILL.md\n+ ---"] {
+        assert!(shown.contains(says), "{shown}");
+    }
+    let (_, shown) = runs(&world, &["show", &ids[1]], "").await;
+    assert!(shown.contains("a change to a skill"), "{shown}");
+
+    // A new one can have another name, and then has another folder.
+    let other = text.replace("add-field", "new-field");
+    let (code, said) = runs(&world, &["revise", &ids[0]], &other).await;
+    assert_eq!(code, 0, "{said}");
+    let (_, shown) = runs(&world, &["show", &ids[0]], "").await;
+    assert!(
+        shown.contains(".servo/skills/new-field/SKILL.md"),
+        "{shown}"
+    );
+    let shorter = old.replace("Tag it.", "Tag.");
+    assert_eq!(runs(&world, &["revise", &ids[1]], &shorter).await.0, 0);
+    for (id, text, why) in [
+        (&ids[0], String::new(), "has to hold the new text"),
+        (&ids[0], "no".to_owned(), "it is no skill"),
+        (&ids[0], format!("{text}hunter2"), "a secret"),
+        (
+            &ids[0],
+            format!("{text}npm i --force"),
+            "may turn off a check",
+        ),
+        (&ids[1], text.to_owned(), "its other fields"),
+        (
+            &ids[1],
+            old.replace("release", "ship"),
+            "has to stay release",
+        ),
+    ] {
+        let (code, said) = runs(&world, &["revise", id], &text).await;
+        assert!(code != 0 && said.contains(why), "{why}: {said}");
+    }
+    let as_line = ["revise", &ids[0], "--as", "context_files"];
+    assert_eq!(runs(&world, &as_line, "Look").await.0, 0);
+    let (_, said) = runs(&world, &["revise", &ids[0], "--as", "skills"], text).await;
+    assert!(said.contains("only a suggested skill"), "{said}");
+}
+
+#[tokio::test]
 async fn a_change_at_the_same_time_wins() {
     let (world, _) = world();
     let call = Call {
