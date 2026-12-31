@@ -646,5 +646,5 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 ## Out of scope
 
 - **A public, stable API for other people's programs.** The protocol is for Servo's own apps until a
-  version says otherwise. Scripts have `servo run` and `servo session send`.
+  version says otherwise. Scripts have `servo run` and `servo session send`. The planned [SDK for agents](agent-sdk.md) speaks it for a developer's program, with a few methods of its own.
 - **Serving a network port.** That is the [web interface](web.md).

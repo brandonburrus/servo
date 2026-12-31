@@ -1605,7 +1605,7 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
   - Declared in config as a top-level entry keyed by plugin id with host-reserved `command` and `args` fields (rejected until the subprocess host exists), matching the JSONC config shape rather than a TOML `[[external]]` table.
   - Each will be spawned once per Servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins will contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.
   - Protocol: [protocols.md](protocols.md#external-plugin-protocol).
-- **`@tool` functions (deferred, `F82`):** the Python SDK's decorator will turn a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol.
+- **`@tool` functions (deferred, `F82`):** the Python SDK's decorator will turn a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol. The `@tool` of an [agent built in code](agent-sdk.md) (`F228`) looks the same and is not this: it adds a command to that agent and not to the owner's Servo.
 
 ## Crate features
 
