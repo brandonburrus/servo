@@ -25,7 +25,7 @@ tests, which a good plan needs. The owner said on 2026-12-31 that the model shou
 3. **In a folder without git, all of it is read-only** where the sandbox runs.
 4. **The model or the owner starts it, and only the owner approves.** The model can start it by itself, unless a setting says otherwise, and has to ask the owner to leave it.
 5. **The approval lets the project be changed, and nothing else.** The plan's words are the model's, so no permission follows from them.
-6. **The approved plan is a copy that doesn't change.** Its tasks are kept by Servo, and the model marks them.
+6. **The approved plan is a copy that doesn't change.** Its tasks are kept by Servo, and the model marks them. The model may change tasks while the approach stays the same. When the approach changes, it proposes the plan again, and the project is held until the owner answers.
 7. **Servo reminds, and never blocks or marks.** A turn that ends with open tasks gets one more request.
 8. **Each plan has a numbered folder in the session**, `$SESSION/plan/<id>`, and each session has a scratch folder for anything else. Both are kept with it.
 
