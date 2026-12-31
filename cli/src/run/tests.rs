@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 use servo_agent_core::{BLOBS_DIR, LastReply, NewSession, SessionStore, SinkError, TuiConfig};
-use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
+use servo_agent_sdk::{CommandLevel, Error, Presentation, Reaped, StopKind, StoppedBy};
 
 use crate::args::{Access, Fail, Task};
 use crate::assemble::store_prompt;
@@ -186,7 +186,7 @@ fn a_kind_the_model_is_declared_not_to_take_is_refused_naming_the_model_and_the_
 #[test]
 fn the_command_level_is_the_flag_or_the_setting_and_never_the_flag_default() {
     let configured = TuiConfig {
-        bash_verbosity: CommandLevel::Output,
+        shown: Presentation::default().with_commands(CommandLevel::Output),
         ..TuiConfig::default()
     };
     assert_eq!(

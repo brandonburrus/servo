@@ -1613,3 +1613,12 @@ fn a_config_file_past_the_limit_is_refused_unread() {
     assert!(error.to_string().contains("4194304 bytes"), "{error}");
     assert!(error.hint().contains("smaller"), "{error}");
 }
+
+include!("../../../../testing/jsonc/cases.rs");
+
+#[test]
+fn a_config_is_read_in_the_dialect_it_shares_with_the_keybinds_file() {
+    for (text, is_read) in JSONC_CASES {
+        assert_eq!(parse_jsonc(text).is_ok(), *is_read, "{text}");
+    }
+}

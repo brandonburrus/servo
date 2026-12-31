@@ -11,10 +11,8 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, KeyNames, Logo,
-    NetworkMode, NetworkPolicy, NotifyMethod, Pricing, PromptLights, ReasoningEcho,
-    ReasoningEffort, SubmitWhileRunning, SystemRole, ThinkingVerbosity, TranscriptVerbosity,
-    parse_size,
+    CacheRates, CacheTtl, CommandLevel, HostPort, NetworkMode, NetworkPolicy, Pricing,
+    ReasoningEcho, ReasoningEffort, SystemRole, TranscriptVerbosity, parse_size,
 };
 
 use crate::packages::PackagesConfig;
@@ -26,19 +24,18 @@ use super::env::Variable;
 use super::error::ConfigError;
 use super::facts::KnownFacts;
 use super::files::{KeyPath, LayerSource, Origins};
-use super::rows::extract_rows;
-use super::schema::{CORE_ROOTS, NOTIFIED_OF};
+use super::schema::CORE_ROOTS;
 use super::source::FactSource;
+use super::terminal;
 use super::theme;
-use super::types::{MIN_MAX_WIDTH, MOST_COMPLETIONS};
 use super::{
     AVAILABLE_LOG_LEVELS, AppConfig, BashConfig, BudgetsConfig, CacheMode, Cutoff, DEFAULT_API,
     Endpoint, INTERACTIONS_API, KeySource, LogLevel, LoggingConfig, MESSAGES_API,
-    ModelCapabilities, ModelProfile, NotifyDetached, OnAskDetached, OnDisconnect, OtlpConfig,
-    OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, Preset,
-    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities,
-    RequestKnobs, RequestParam, ResponseFormat, SandboxConfig, SessionConfig, StorageConfig,
-    TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, TuiStart, UpdateConfig, by_glob,
+    ModelCapabilities, ModelProfile, OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol,
+    OverLimit, PARTS_CAPABILITIES_HINT, Part, PermissionsConfig, Preset, ProviderCapabilities,
+    ProviderConfig, REASONING_CAPABILITIES_HINT, ReasoningCapabilities, RequestKnobs, RequestParam,
+    ResponseFormat, SandboxConfig, SessionConfig, StorageConfig, TelemetryConfig, TrustConfig,
+    TrustDenyBehavior, TuiConfig, UpdateConfig, by_glob,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -1476,7 +1473,7 @@ pub(super) fn extract_sandbox(
     })
 }
 
-fn extract_strings(
+pub(super) fn extract_strings(
     values: &Value,
     origins: &Origins,
     path: &KeyPath,
@@ -1504,127 +1501,20 @@ fn extract_strings(
     Ok(strings)
 }
 
-/// Read `block`, which is `tui.notifications`, into `tui`.
-fn extract_notifications(
-    block: &Value,
-    origins: &Origins,
-    tui: &mut TuiConfig,
-) -> Result<(), ConfigError> {
-    let path = key("tui.notifications.method");
-    if let Some(method) = string_field(block, "method", origins, &path)? {
-        tui.notifications.method = NotifyMethod::parse(&method).ok_or_else(|| {
-            located(
-                origins,
-                &path,
-                format!("tui.notifications.method is {method}, which is not a way to be told"),
-                format!(
-                    "use one of: {}",
-                    NotifyMethod::ALL.map(NotifyMethod::as_str).join(", ")
-                ),
-            )
-        })?;
-    }
-    if let Some(events) = block.get("on") {
-        let path = key("tui.notifications.on");
-        let events = extract_strings(events, origins, &path)?;
-        if let Some(unknown) = events
-            .iter()
-            .find(|event| !NOTIFIED_OF.contains(&event.as_str()))
-        {
-            return Err(located(
-                origins,
-                &path,
-                format!("tui.notifications.on has {unknown}, which is not something to be told of"),
-                format!("use any of: {}", NOTIFIED_OF.join(", ")),
-            ));
-        }
-        let on = |kind: AttentionKind| events.iter().any(|event| event == kind.as_str());
-        tui.notifications.needs_you = on(AttentionKind::NeedsYou);
-        tui.notifications.error = on(AttentionKind::Error);
-        tui.notifications.finished = on(AttentionKind::Finished);
-    }
-    let path = key("tui.notifications.min_work_s");
-    if let Some(seconds) = integer_field(block, "min_work_s", origins, &path)? {
-        tui.notifications.min_work_s = seconds;
-    }
-    let path = key("tui.notifications.detached");
-    if let Some(way) = string_field(block, "detached", origins, &path)? {
-        tui.notify_detached = NotifyDetached::parse(&way).ok_or_else(|| {
-            located(
-                origins,
-                &path,
-                format!("tui.notifications.detached is {way}, which is not a way to be told"),
-                format!(
-                    "use one of: {}",
-                    NotifyDetached::ALL.map(NotifyDetached::as_str).join(", ")
-                ),
-            )
-        })?;
-    }
-    Ok(())
-}
-
-/// How much of a command the surface whose settings are in `block` shows.
-fn command_level(
-    merged: &Value,
-    origins: &Origins,
-    block: &str,
-) -> Result<CommandLevel, ConfigError> {
-    let name = format!("{block}.bash_verbosity");
-    let level = match merged.get(block) {
-        Some(block) => string_field(block, "bash_verbosity", origins, &key(&name))?,
-        None => None,
-    };
-    let Some(level) = level else {
-        return Ok(CommandLevel::default());
-    };
-    CommandLevel::parse(&level).ok_or_else(|| {
-        located(
-            origins,
-            &key(&name),
-            format!("{name} is {level}, which is not a command level"),
-            format!(
-                "use one of: {}",
-                CommandLevel::ALL.map(CommandLevel::as_str).join(", ")
-            ),
-        )
-    })
-}
-
-/// Whether the surface whose settings are in `block` folds work.
-fn transcript_verbosity(
-    merged: &Value,
-    origins: &Origins,
-    block: &str,
-) -> Result<TranscriptVerbosity, ConfigError> {
-    let name = format!("{block}.transcript_verbosity");
-    let level = match merged.get(block) {
-        Some(block) => string_field(block, "transcript_verbosity", origins, &key(&name))?,
-        None => None,
-    };
-    let Some(level) = level else {
-        return Ok(TranscriptVerbosity::default());
-    };
-    TranscriptVerbosity::parse(&level).ok_or_else(|| {
-        located(
-            origins,
-            &key(&name),
-            format!("{name} is {level}, which is not a transcript verbosity"),
-            format!(
-                "use one of: {}",
-                TranscriptVerbosity::ALL
-                    .map(TranscriptVerbosity::as_str)
-                    .join(", ")
-            ),
-        )
-    })
-}
-
 fn extract_app(merged: &Value, origins: &Origins) -> Result<AppConfig, ConfigError> {
-    Ok(AppConfig {
-        bash_verbosity: command_level(merged, origins, "app")?,
-        transcript_verbosity: transcript_verbosity(merged, origins, "app")?,
-    })
+    let mut app = AppConfig::default();
+    let Some(block) = merged.get("app") else {
+        return Ok(app);
+    };
+    let (path, what) = ("app.bash_verbosity", terminal::COMMAND_LEVEL);
+    if let Some(level) = terminal::word(block, path, origins, what, CommandLevel::parse)? {
+        app.bash_verbosity = level;
+    }
+    let (path, what) = ("app.transcript_verbosity", terminal::TRANSCRIPT_VERBOSITY);
+    if let Some(level) = terminal::word(block, path, origins, what, TranscriptVerbosity::parse)? {
+        app.transcript_verbosity = level;
+    }
+    Ok(app)
 }
 
 fn extract_tui(
@@ -1636,198 +1526,10 @@ fn extract_tui(
         theme: extract_theme(merged, origins, env)?,
         ..TuiConfig::default()
     };
-    tui.bash_verbosity = command_level(merged, origins, "tui")?;
-    tui.transcript_verbosity = transcript_verbosity(merged, origins, "tui")?;
-    if let Some(block) = merged.get("tui")
-        && let Some(mode) = string_field(
-            block,
-            "submit_while_running",
-            origins,
-            &key("tui.submit_while_running"),
-        )?
-    {
-        tui.submit_while_running = SubmitWhileRunning::parse(&mode).ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.submit_while_running"),
-                format!("tui.submit_while_running is {mode}, which is not a submit mode"),
-                format!(
-                    "use one of: {}",
-                    SubmitWhileRunning::ALL
-                        .iter()
-                        .map(|mode| mode.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )
-        })?;
-    }
-    if let Some(block) = merged
-        .get("tui")
-        .and_then(|block| block.get("notifications"))
-    {
-        extract_notifications(block, origins, &mut tui)?;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(mode) = string_field(block, "editing_mode", origins, &key("tui.editing_mode"))?
-    {
-        tui.editing_mode = EditingMode::parse(&mode).ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.editing_mode"),
-                format!("tui.editing_mode is {mode}, which is not an editing mode"),
-                format!(
-                    "use one of: {}",
-                    EditingMode::ALL
-                        .iter()
-                        .map(|mode| mode.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )
-        })?;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(tinted) = bool_field(block, "diff_tint", origins, &key("tui.diff_tint"))?
-    {
-        tui.diff_tint = tinted;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(start) = string_field(block, "start", origins, &key("tui.start"))?
-    {
-        tui.start = match start.as_str() {
-            "new" => TuiStart::New,
-            "sessions" => TuiStart::Sessions,
-            other => {
-                return Err(located(
-                    origins,
-                    &key("tui.start"),
-                    format!("tui.start is {other}, which it cannot be"),
-                    "set tui.start to new or sessions",
-                ));
-            }
-        };
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(level) = string_field(
-            block,
-            "thinking_verbosity",
-            origins,
-            &key("tui.thinking_verbosity"),
-        )?
-    {
-        tui.thinking_verbosity = ThinkingVerbosity::parse(&level).ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.thinking_verbosity"),
-                format!("tui.thinking_verbosity is {level}, which is not a thinking verbosity"),
-                "use one of: line, block",
-            )
-        })?;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(tips) = bool_field(block, "tips", origins, &key("tui.tips"))?
-    {
-        tui.tips = tips;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(motion) = bool_field(block, "motion", origins, &key("tui.motion"))?
-    {
-        tui.motion = motion;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(says) = bool_field(block, "tab_status", origins, &key("tui.tab_status"))?
-    {
-        tui.tab_status = says;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(shown) = integer_field(
-            block,
-            "max_completions",
-            origins,
-            &key("tui.max_completions"),
-        )?
-    {
-        tui.max_completions = u8::try_from(shown)
-            .ok()
-            .filter(|shown| *shown <= MOST_COMPLETIONS)
-            .ok_or_else(|| {
-                located(
-                    origins,
-                    &key("tui.max_completions"),
-                    format!("sets tui.max_completions to {shown}"),
-                    format!("use 1 to {MOST_COMPLETIONS}, or 0 for no completion list"),
-                )
-            })?;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(names) = string_field(block, "key_names", origins, &key("tui.key_names"))?
-    {
-        tui.key_names = KeyNames::parse(&names).ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.key_names"),
-                format!("tui.key_names is {names}, which is no way to name keys"),
-                "use auto, symbols, or words".to_owned(),
-            )
-        })?;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(kind) =
-            string_field(block, "prompt_lights", origins, &key("tui.prompt_lights"))?
-    {
-        tui.prompt_lights = PromptLights::parse(&kind).ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.prompt_lights"),
-                format!("tui.prompt_lights is {kind}, which is no kind of light"),
-                "use none, monotone, or rainbow".to_owned(),
-            )
-        })?;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(spelling) = bool_field(block, "spelling", origins, &key("tui.spelling"))?
-    {
-        tui.spelling = spelling;
-    }
-    if let Some(block) = merged.get("tui")
-        && let Some(logo) = string_field(block, "logo", origins, &key("tui.logo"))?
-    {
-        tui.logo = Logo::parse(&logo).ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.logo"),
-                format!("tui.logo is {logo}, which is no way to draw the mark"),
-                "use moving, still, or off".to_owned(),
-            )
-        })?;
-    }
-    if let Some(width) = merged.pointer("/tui/max_width") {
-        tui.max_width = extract_max_width(width, origins)?;
-    }
-    if let Some(components) = merged.pointer("/tui/components") {
-        tui.components = extract_rows(components, origins)?;
+    if let Some(block) = merged.get("tui") {
+        terminal::read(&mut tui, block, origins)?;
     }
     Ok(tui)
-}
-
-/// `tui.max_width`: a number of columns, or `full` for all there are.
-fn extract_max_width(width: &Value, origins: &Origins) -> Result<Option<u16>, ConfigError> {
-    if width.as_str() == Some("full") {
-        return Ok(None);
-    }
-    width
-        .as_u64()
-        .filter(|columns| *columns >= MIN_MAX_WIDTH)
-        .map(|columns| Some(u16::try_from(columns).unwrap_or(u16::MAX)))
-        .ok_or_else(|| {
-            located(
-                origins,
-                &key("tui.max_width"),
-                format!("sets tui.max_width to {width}"),
-                format!("use {MIN_MAX_WIDTH} or more columns, or \"full\" for the whole terminal"),
-            )
-        })
 }
 
 /// The theme to draw with: a `-c theme`, else `SERVO_THEME`, else the `theme` key.
@@ -2514,7 +2216,7 @@ fn extract_permissions(
     })
 }
 
-fn key(path: &str) -> KeyPath {
+pub(super) fn key(path: &str) -> KeyPath {
     path.split('.').map(str::to_owned).collect()
 }
 
@@ -2528,7 +2230,7 @@ fn wrong_type(origins: &Origins, path: &KeyPath, display: &str, wanted: &str) ->
     )
 }
 
-fn string_field(
+pub(super) fn string_field(
     value: &Value,
     field: &str,
     origins: &Origins,
@@ -2541,7 +2243,7 @@ fn string_field(
     }
 }
 
-fn integer_field(
+pub(super) fn integer_field(
     value: &Value,
     field: &str,
     origins: &Origins,

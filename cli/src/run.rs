@@ -50,7 +50,7 @@ mod detached;
 /// flag at all are different requests, and only the first of them outranks the
 /// setting the terminal surface reads from the same file.
 fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
-    flag.unwrap_or(tui.bash_verbosity)
+    flag.unwrap_or(tui.shown.commands)
 }
 
 /// What a run leaves for its caller to delete, once nothing holds it any more.

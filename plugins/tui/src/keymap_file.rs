@@ -83,7 +83,8 @@ pub(crate) fn from_text(text: &str) -> (Keymap, Vec<Warning>) {
 
 /// The same strictness the config files are read with (`core/src/config/files.rs`):
 /// comments and trailing commas, and none of the other JSON5 extensions. The two
-/// are the same dialect so a person never has to remember which file takes what.
+/// are the same dialect so a person never has to remember which file takes what, and
+/// `testing/jsonc/cases.rs` holds them to it.
 fn strict() -> ParseOptions {
     ParseOptions {
         allow_comments: true,

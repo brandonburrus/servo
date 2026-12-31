@@ -45,6 +45,7 @@ mod rows;
 mod schema;
 mod settings;
 pub(crate) mod source;
+mod terminal;
 mod theme;
 mod types;
 mod write;
@@ -61,11 +62,10 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
-    FileRule, HostPort, KeyNames, Logo, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
-    PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, PromptLights,
-    ReasoningEcho, ReasoningEffort, ReviewContext, Rows, SubmitWhileRunning, SystemRole,
-    ThinkingVerbosity, TranscriptVerbosity, redacted_url,
+    CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EndpointSecrets, FileRule, HostPort,
+    NetworkMode, NetworkPolicy, PermissionMode, PermissionModeSource, PermissionVerdict,
+    Presentation, PriceCatalog, PriceTable, Pricing, ReasoningEcho, ReasoningEffort, ReviewContext,
+    SystemRole, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{
