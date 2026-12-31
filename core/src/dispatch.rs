@@ -1895,10 +1895,8 @@ impl QuestionHost for ModelQuestionHost {
             for choice in &mut request.choices {
                 pass.text(choice);
             }
-            for line in &mut request.look.lines {
-                for text in line.texts_mut() {
-                    pass.text(text);
-                }
+            for text in request.look.texts_mut() {
+                pass.text(text);
             }
             if let Some(page) = request.page.as_mut() {
                 for text in page.texts_mut() {

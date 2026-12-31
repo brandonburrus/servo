@@ -14,6 +14,7 @@ use tokio::time::MissedTickBehavior;
 use crate::page::{self, Look, Offer, Offers, Redact};
 use crate::pass::Reflection;
 use crate::review::{About, PURPOSE};
+use crate::settings::Change;
 use crate::setup;
 use crate::suggest::{Does, Maker, State, Suggestion};
 
@@ -167,6 +168,7 @@ struct Up {
 impl Up {
     fn maker(&self) -> Maker {
         Maker {
+            root: self.reflection.root.clone(),
             project: self.reflection.project(),
             config: self.config.clone(),
             session: Arc::clone(&self.session),
@@ -322,7 +324,10 @@ impl Up {
                     }
                     Err(why) => return Some(format!("Nothing was accepted: {why}")),
                 }
-                let said = "Done, and not committed. It works from the next session on";
+                let said = match suggestion.kind() {
+                    Change::Workflows => "Done, and not committed. /workflows has it now",
+                    _ => "Done, and not committed. It works from the next session on",
+                };
                 (State::Accepted, None, said)
             }
             page::DECLINE => (State::Declined, None, "Declined. It is not suggested again"),
@@ -368,6 +373,8 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
         Does::Remove { from, .. } => ("Write what stands there instead", &from.line),
         Does::Line { line, .. } => ("Edit the line", line),
         Does::Rule { pattern, .. } => ("Edit the command", pattern),
+        // It is a whole file, which one field does not hold.
+        Does::Workflow(_) => return None,
     };
     let field = PageField::new(now.clone());
     let question = PageQuestion::new(title).with_field(Some(field));
@@ -388,6 +395,7 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
                 instead_of: Some(from.clone()),
             };
         }
+        Does::Workflow(_) => return None,
     }
     Some(does)
 }

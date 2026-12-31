@@ -1,0 +1,130 @@
+---
+title: /workflows
+description: "Watch the running workflow, repair or stop it, look at its diagram, and start one."
+order: 37
+---
+
+`/workflows` opens the current run and every [workflow](/docs/customize/workflows/) that you can
+start. It comes from the [workflows plugin](/reference/built-in-plugins/workflows/) and exists
+only while that plugin is enabled.
+
+```text
+/workflows [list | start <name> [input=value]... [text] | save [name] [--global] | resume | stop | visualize [name]]
+```
+
+`/help workflows` shows the full usage.
+
+## The screen
+
+The list has the steps of the current run, then the workflows, then the last 20 runs of this
+session. It keeps itself up to date.
+
+Beside it are the details of the step under the cursor: its input, its results, why it failed,
+and the last five lines of what its agent or its command is doing.
+
+| Mark | Step |
+|---|---|
+| `○` | Waiting |
+| `◆` | Running |
+| `✓` | Finished |
+| `✕` | Failed |
+
+| Key | Action |
+|---|---|
+| `Enter` | Open the agent's conversation or the command's output. On a workflow, put its name into the prompt. |
+| `r` | Run a failed step again. |
+| `s` | Go on without a failed step. |
+| `x` | Stop the run, after a question. |
+| `v` | Show the run or the workflow as a diagram. |
+| `d` | Show the `WORKFLOW.md` and the other files that belong to it. |
+| `/` | Search. |
+| `Esc` | Go back, or close the screen. |
+
+## The diagram
+
+`/workflows visualize` draws the current run from left to right, with a box for each step and
+each entry that it works on. `/workflows visualize <name>` draws a workflow without running it.
+`vis` and `viz` are short for `visualize`, and `/workflow` does the same as `/workflows`.
+
+| Key | Action |
+|---|---|
+| Arrows | Move between boxes. |
+| `Enter` | Open what is behind a box. |
+| `f` | Fold the entries of a step into one box with their counts, or unfold them. |
+| `c` | Copy the diagram as [Mermaid](https://mermaid.js.org/) text. |
+
+The view scrolls in both directions. A run with more than 20 boxes opens folded.
+
+The same drawing appears in the conversation, between the line you typed and the one that says
+the workflow has started.
+It is left out when the terminal is too narrow for it.
+
+## The files
+
+`d` lists what a workflow is made of: `WORKFLOW.md`, its scripts, agents, skills, and
+references, and the agents and skills from elsewhere that its steps name. On a step,
+`WORKFLOW.md` opens at that step. Of a run you see the copy that the run uses, which stays the
+same when you edit the workflow.
+
+| Key | Action |
+|---|---|
+| `Enter` | Open a file, with line numbers. |
+| `c` | Copy the open file. |
+| `Esc` | Go back. |
+
+## Starting a workflow
+
+`/<name>` starts a workflow, and so does `/workflows start <name>`. Inputs follow as
+`name=value`, with quotes around a value that has spaces. Text after them is for the first input
+that is needed and has no value.
+
+<Prompt>
+  /review branch=main look at the error handling
+</Prompt>
+
+Completion offers the names of the inputs and the values of files and choices. When an input is
+missing or does not fit, Servo shows a form for all of them. `Esc` leaves the form and puts what
+you filled in back into the prompt.
+
+`/<name>` gives way to a slash command or a skill of the same name. Start the workflow with
+`/workflows start <name>` then.
+
+## Saving and resuming
+
+`/workflows save` writes the workflow of the current or last run, with the changes made to it, to
+`.servo/workflows/`. A name after `save` gives it another one, and `--global` writes it to your own
+workflows, for every project.
+
+`/workflows resume` goes on with a run that was interrupted when Servo exited or that reached a
+limit. Finished steps stay finished. A limit has to be raised first.
+
+## Questions of a workflow
+
+A step with `ask` shows its question over the prompt, as other questions of Servo do. Pick a
+choice, and type beside it when you want to say more. The run waits for as long as you need, and
+steps that do not need the answer go on. When you close the question, the step has failed, and
+`r` asks again.
+
+## The check before a start
+
+Servo checks a workflow before it runs. It asks you when something is wrong with the file, or
+when a `read only` step could still write because the sandbox is off.
+
+| Choice | What happens |
+|---|---|
+| Run anyway | The workflow starts as it is. A step that is wrong fails when its turn comes. |
+| Fix it for me | The model repairs the workflow and starts it. When the sandbox is off, Servo asks you first whether to turn it on. |
+| Cancel | Nothing starts, and your line is back in the prompt. |
+
+A file that Servo cannot read as a workflow has no Run anyway.
+
+## Refusals
+
+`/workflows` refuses a start while another workflow runs in the session, and in a read-only
+session. `/workflows stop` is an error when nothing runs.
+
+## Related
+
+- [Workflows guide](/docs/customize/workflows/)
+- [Workflows plugin](/reference/built-in-plugins/workflows/)
+- [`/agents`](/reference/slash-commands/agents/)

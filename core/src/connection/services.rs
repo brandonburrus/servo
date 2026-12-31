@@ -9,7 +9,7 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::{
     Aside, AskOnPage, Call, ChangePage, FillIn, FillPrompt, PickModel, Print, Progress, SayOnPage,
-    ShowAgent, ShowPage, SlashEnded, SlashOutcome,
+    SetUpProvider, ShowAgent, ShowPage, SlashEnded, SlashOutcome,
 };
 use servo_agent_sdk::{
     AskParams, CommandDoc, ConfigAdmin, Error, FilledInputs, FrontendServices, InputForm,
@@ -270,6 +270,14 @@ impl FrontendServices for Services {
     async fn pick_model(&self, offers: ModelOffers) -> Result<Option<ModelPick>> {
         match self.ask_person(&PickModel::new(offers)).await {
             Ok(reply) => Ok(reply.pick),
+            Err(Unanswered::Left) => Ok(None),
+            Err(Unanswered::Refused(error)) => Err(error),
+        }
+    }
+
+    async fn add_provider(&self) -> Result<Option<String>> {
+        match self.ask_person(&SetUpProvider::default()).await {
+            Ok(chosen) => Ok(chosen.name),
             Err(Unanswered::Left) => Ok(None),
             Err(Unanswered::Refused(error)) => Err(error),
         }

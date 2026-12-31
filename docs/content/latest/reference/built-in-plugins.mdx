@@ -69,7 +69,7 @@ To turn any other plugin off, set `<plugin>.disabled` to `true`:
 | [`worktree`](/reference/built-in-plugins/worktree/) | `/worktree`, `/branch`, and the uncommitted and branch views of `/diff`. `--worktree` is refused, and `worktree.auto` has no effect. |
 | [`checkpoints`](/reference/built-in-plugins/checkpoints/) | `/undo`, and the last turn and session views of `/diff`. No restore points are recorded. |
 | [`jobs`](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, and the jobs hooks and metadata. Servo still supervises background jobs and stops them when the session ends, and a resume still reconciles their guards. |
-| [`agents`](/reference/built-in-plugins/agents/) | The `agent` command, the text form of `/agents`, and definition files. No agent can be started, and `servo run --agent` is refused. The `/agents` screen still lists the agents a session has. |
+| [`agents`](/reference/built-in-plugins/agents/) | The `agent` command, `/critic`, the text form of `/agents`, and definition files. No agent can be started, and `servo run --agent` is refused. The `/agents` screen still lists the agents a session has. |
 | [`btw`](/reference/built-in-plugins/btw/) | `/btw`. |
 | [`reviewer`](/reference/built-in-plugins/reviewer/) | The reviewer of the `auto` permission mode. Starting in that mode or switching to it is an error, and the default mode is `all`. |
 | [`voice`](/reference/built-in-plugins/voice/) | `/voice`, and the `dictate` key does nothing. Downloads stay until you run `servo voice rm`. |

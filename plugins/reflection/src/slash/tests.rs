@@ -385,6 +385,7 @@ async fn what_it_cannot_show_is_said() {
         memories: MemoryHandle::default(),
         root: None,
         context: ContextSourcesHandle::default(),
+        workflows: servo_agent_sdk::WorkflowSourcesHandle::default(),
         hub: Arc::default(),
     };
     let without = ReflectSlash::On(Arc::new(without));

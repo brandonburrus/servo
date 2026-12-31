@@ -14,14 +14,15 @@ use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, ConfigApply, ConfigChange, ConfigEntry,
     ContextDraft, ContextSources, ContextSourcesHandle, ContextStrategy, Error, EventStream,
-    FileDiff, FrontendServices, Input, KeptMemory, LineSide, Memories, MemoryBy, MemoryEdit,
-    MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelInfo, ModelOffers,
-    ModelPick, ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest,
-    Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion, PastCommand, PastPart,
-    PastSession, PastSessions, PastText, PastWhat, PastWords, PickItem, ProjectContext, ReplyEnd,
-    Result, RuleDraft, SessionCtx, SessionDriver, SessionHandle, SessionId, SessionMemory,
-    SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, StricterRule, SwitchTo, Switched,
-    Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome, WorkOrigin,
+    FileDiff, FrontendServices, Input, KeptMemory, KnownWorkflow, LineSide, Memories, MemoryBy,
+    MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelInfo,
+    ModelOffers, ModelPick, ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply,
+    OwnRequest, Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion, PastCommand,
+    PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat, PastWords, PickItem,
+    ProjectContext, ReplyEnd, Result, RuleDraft, SessionCtx, SessionDriver, SessionHandle,
+    SessionId, SessionMemory, SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned,
+    StricterRule, SwitchTo, Switched, Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
+    WorkOrigin, WorkflowDraft, WorkflowSources, WorkflowSourcesHandle,
 };
 
 use crate::kept::{Kept, now};
@@ -322,6 +323,38 @@ impl ContextSources for Files {
     }
 }
 
+/// Workflows of which one has a step for each heading and a command for each `- run:`.
+pub(crate) struct Flows;
+
+impl WorkflowSources for Flows {
+    fn guide(&self) -> &str {
+        "THE GUIDE"
+    }
+
+    fn find(&self) -> Vec<KnownWorkflow> {
+        let ship = KnownWorkflow::new("ship", "Ship it");
+        let text = "---\nname: tidy\ndescription: Tidy up\n---\n\n# Tidy\n";
+        let tidy = KnownWorkflow::new("tidy", "Tidy up").with_text(Some(text.to_owned()));
+        vec![ship, tidy]
+    }
+
+    fn check(&self, text: &str) -> std::result::Result<WorkflowDraft, String> {
+        let all = |mark: &str| -> Vec<String> {
+            let lines = text.lines().filter_map(|line| line.strip_prefix(mark));
+            lines.map(str::to_owned).collect()
+        };
+        let first = |mark: &str| all(mark).into_iter().next().unwrap_or_default();
+        let steps = all("# ");
+        match steps.is_empty() {
+            true => Err("workflow:1: it has no steps".to_owned()),
+            false => Ok(WorkflowDraft::new(first("name: "), first("description: "))
+                .with_outline(steps)
+                .with_limits(first("limits: "))
+                .with_commands(all("- run: "))),
+        }
+    }
+}
+
 pub(crate) struct World {
     pub(crate) home: tempfile::TempDir,
     pub(crate) notes: Arc<Notes>,
@@ -369,6 +402,7 @@ impl World {
             memories: MemoryHandle::of(notes.clone()),
             root: Some(project),
             context: ContextSourcesHandle::of(context.clone()),
+            workflows: WorkflowSourcesHandle::of(Arc::new(Flows)),
             hub: Arc::<Hub>::default(),
         });
         let state = SessionState::new();
@@ -394,6 +428,7 @@ impl World {
             memories: self.reflection.memories.clone(),
             root: self.reflection.root.clone(),
             context: self.reflection.context.clone(),
+            workflows: self.reflection.workflows.clone(),
             hub: Arc::clone(&self.reflection.hub),
         })
     }
@@ -483,6 +518,12 @@ pub(crate) fn ran(seq: u64, line: &str, passed: bool) -> PastPart {
 
 pub(crate) fn replied(seq: u64, text: &str) -> PastPart {
     PastPart::new(seq, PastWhat::Model(text.to_owned()))
+}
+
+/// The model gave an agent something to do, which took `requests`.
+pub(crate) fn told(seq: u64, task: &str, requests: u64) -> PastPart {
+    let task = PastTask::new(task).with_requests(requests);
+    PastPart::new(seq, PastWhat::Agent(task))
 }
 
 /// What the owner does on pages, in order.

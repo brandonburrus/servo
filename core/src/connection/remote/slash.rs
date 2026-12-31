@@ -18,8 +18,8 @@ use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, Aside, AskOnPage, Call, CancelSlash, ChangePage, CloseAside, Complete, FindInPage,
-    ModelPicked, PageAnswered, PreviewAnswer, Print, ReadDetail, RunSlash, ShownContent,
-    SlashEnded, SlashOutcome, SlashState,
+    ModelPicked, PageAnswered, PreviewAnswer, Print, ProviderChosen, ReadDetail, RunSlash,
+    ShownContent, SlashEnded, SlashOutcome, SlashState,
 };
 use servo_agent_sdk::{
     AskResult, BrowserSource, CancellationToken, CommandActivity, CommandDoc, CommandSpec,
@@ -116,6 +116,7 @@ impl Slash {
             | HostSaid::Ask(..)
             | HostSaid::Pick(..)
             | HostSaid::PickModel(..)
+            | HostSaid::SetUpProvider(..)
             | HostSaid::FillIn(..)
             | HostSaid::ShowAgent(..)
             | HostSaid::Page(..)
@@ -545,6 +546,13 @@ fn serve<'a>(
         HostSaid::PickModel(asked, answering) => async move {
             match services.pick_model(asked.offers).await {
                 Ok(pick) => answering.answer(&ModelPicked::new(pick)),
+                Err(error) => answering.refuse(&error),
+            }
+        }
+        .boxed(),
+        HostSaid::SetUpProvider(_, answering) => async move {
+            match services.add_provider().await {
+                Ok(name) => answering.answer(&ProviderChosen::new(name)),
                 Err(error) => answering.refuse(&error),
             }
         }

@@ -2672,11 +2672,25 @@
             "null"
           ]
         },
+        "details": {
+          "description": "What to say of each choice while the owner is on it, in the order of the choices.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "first": {
           "description": "The choice that is selected first, counted from 0.",
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "groups": {
+          "description": "The heading that each choice stands under, in the order of the choices. Choices that\nfollow each other under the same one share it, and an empty one is none.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "is_beside": {
           "description": "Whether it waits on when the turn that runs beside it ends, because no call of that\nturn asked it. The host says so.",
@@ -2714,6 +2728,15 @@
               "type": "null"
             }
           ]
+        },
+        "picked": {
+          "description": "The choices that are picked before the owner changes anything, counted from 0. Only a\nquestion that takes several has any.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
         },
         "question": {
           "type": "string"

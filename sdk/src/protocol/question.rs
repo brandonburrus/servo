@@ -187,6 +187,17 @@ pub struct QuestionLook {
     /// What each choice does, in the order of the choices. Empty when they say it themselves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub about: Vec<String>,
+    /// What to say of each choice while the owner is on it, in the order of the choices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<String>,
+    /// The heading that each choice stands under, in the order of the choices. Choices that
+    /// follow each other under the same one share it, and an empty one is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    /// The choices that are picked before the owner changes anything, counted from 0. Only a
+    /// question that takes several has any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picked: Vec<usize>,
     /// The choice that is selected first, counted from 0.
     #[serde(default, skip_serializing_if = "is_first")]
     pub first: usize,
@@ -200,6 +211,16 @@ pub struct QuestionLook {
     /// turn asked it. The host says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_beside: bool,
+}
+
+impl QuestionLook {
+    /// Every text it has about the choices and in its lines, for what has to change each of
+    /// them.
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let texts = self.about.iter_mut().chain(&mut self.details);
+        let lines = self.lines.iter_mut().flat_map(QuestionLine::texts_mut);
+        texts.chain(&mut self.groups).chain(lines)
+    }
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -421,6 +442,27 @@ impl QuestionRequest {
         self
     }
 
+    /// Say `details` of the choices, each while the owner is on that choice.
+    #[must_use]
+    pub fn with_details(mut self, details: Vec<String>) -> Self {
+        self.look.details = details;
+        self
+    }
+
+    /// Put each choice under the heading at its place in `groups`.
+    #[must_use]
+    pub fn with_groups(mut self, groups: Vec<String>) -> Self {
+        self.look.groups = groups;
+        self
+    }
+
+    /// Start with the choices at `picked` picked. The question has to take several.
+    #[must_use]
+    pub fn with_picked(mut self, picked: Vec<usize>) -> Self {
+        self.look.picked = picked;
+        self
+    }
+
     /// Ask about `workflow`, by the name that a person reads, which becomes the title.
     #[must_use]
     pub fn about_workflow(mut self, workflow: &str) -> Self {
@@ -515,6 +557,16 @@ impl QuestionRequest {
             ));
         }
         let look = &self.look;
+        if !look.picked.is_empty() && !self.multiple {
+            return Err(Error::Invalid(
+                "only a multi-select question can start with choices selected".to_owned(),
+            ));
+        }
+        if look.picked.iter().any(|at| *at >= self.choices.len()) {
+            return Err(Error::Invalid(
+                "a choice that starts selected must be one of the choices".to_owned(),
+            ));
+        }
         let lines = [&look.warning, &look.submit, &look.decline];
         if lines
             .into_iter()

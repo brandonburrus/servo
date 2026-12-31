@@ -1,0 +1,52 @@
+name: Benchmark
+
+# How Servo compares with OpenCode, with the same model on public tasks. It costs something, so
+# someone starts it by hand and the owner approves it. `spec/tech/quality.md` says more.
+on:
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: Only these tasks, or all
+        default: all
+      repeats:
+        description: How often each task runs with each agent. Empty is three times
+      jobs:
+        description: How many machines share the work, from 1 to 10
+        default: "6"
+      total_usd:
+        description: The most that the run may use, in dollars. Each running attempt holds back $1
+        default: "24"
+      month_share:
+        description: The most it may use of a month of the subscription, in percent
+        default: "10"
+      base:
+        description: >-
+          A commit, whose build of Servo takes the place of OpenCode. Empty compares with OpenCode
+      goes_on:
+        description: The number in the address of an earlier run that this one finishes
+
+permissions: {}
+
+concurrency:
+  # The benchmark and the evals share the subscription, so one run of either at a time.
+  group: evals
+
+jobs:
+  measure:
+    name: Measure
+    uses: ./.github/workflows/measure.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      kind: benchmark
+      tasks: ${{ inputs.tasks }}
+      repeats: ${{ inputs.repeats }}
+      jobs: ${{ inputs.jobs }}
+      total_usd: ${{ inputs.total_usd }}
+      month_share: ${{ inputs.month_share }}
+      base: ${{ inputs.base }}
+      goes_on: ${{ inputs.goes_on }}
+    secrets:
+      # Empty here: the job that has the environment gets its value.
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}

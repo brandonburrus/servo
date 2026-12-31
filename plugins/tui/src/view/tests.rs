@@ -8448,6 +8448,91 @@ fn a_question_about_a_workflow_explains_its_choices() {
     assert_ne!(frame.style(x, y - 1).bg, selected);
 }
 
+fn question_that_says_more() -> Question {
+    let q = owner_question(
+        "Which model should look for mistakes?",
+        Some("Critic"),
+        &["one", "two", "three", "+ Another"],
+        false,
+    );
+    let mut look = q.look.clone();
+    look.only_choices = true;
+    look.groups = ["Acme", "Acme", "Other", ""].map(str::to_owned).to_vec();
+    look.details = ["Acme gets it.", "Acme gets it.", "Other gets it.", ""]
+        .map(str::to_owned)
+        .to_vec();
+    q.with_look(look)
+}
+
+/// Choices stand under what they have in common, and the text below them is about the
+/// selected one. The box keeps its height when that one has no text.
+#[test]
+fn a_question_groups_its_choices_and_says_more_of_the_selected_one() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let mut q = question_that_says_more();
+    let draw = |q: &Question| {
+        let mut screen = view(&blocks, &status);
+        screen.question = Some(q);
+        screen.hide_timers = true;
+        drawn_at(&screen, 60, 24)
+    };
+    let inside = |drawn: &str| {
+        let boxed = drawn.lines().skip_while(|row| !row.contains("─ Critic"));
+        let boxed = boxed.skip(1).take_while(|row| !row.contains('╰'));
+        let rows = boxed.map(|row| row.replace('│', "").trim().to_owned());
+        rows.collect::<Vec<_>>()
+    };
+    let head = [
+        "Which model should look for mistakes?",
+        "",
+        "Acme",
+        "one",
+        "two",
+        "",
+        "Other",
+        "three",
+        "",
+        "+ Another",
+        "",
+    ];
+    for (pick, detail) in [(0, "Acme gets it."), (2, "Other gets it."), (3, "")] {
+        q.pick = pick;
+        let mut rows = head.to_vec();
+        rows.push(detail);
+        assert_eq!(inside(&draw(&q)), rows);
+    }
+}
+
+/// In a small terminal the choices scroll before the text about the selected one goes.
+#[test]
+fn a_question_in_a_small_terminal_keeps_what_it_says_of_the_selected_choice() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let mut q = question_that_says_more();
+    for height in 10..24 {
+        for (pick, choice, detail) in [(0, "one", "Acme gets it."), (2, "three", "Other gets it.")]
+        {
+            q.pick = pick;
+            let mut screen = view(&blocks, &status);
+            screen.question = Some(&q);
+            screen.hide_timers = true;
+            let drawn = drawn_at(&screen, 60, height);
+            assert!(drawn.contains(choice), "{height}: {drawn}");
+            assert!(drawn.contains(detail), "{height}: {drawn}");
+        }
+    }
+}
+
+/// What a question picks beforehand is ticked, and the rest is not.
+#[test]
+fn a_multi_select_question_starts_with_what_it_picked() {
+    let q = owner_question("What should be fixed?", None, &["A", "B", "C"], true);
+    let mut look = q.look.clone();
+    look.picked = vec![0, 2];
+    assert_eq!(q.with_look(look).selected, [true, false, true]);
+}
+
 /// A multi-select question marks its choices like a Markdown task list, keeps the
 /// pointer apart from a check, requires a selection, and teaches Space and Submit.
 #[test]

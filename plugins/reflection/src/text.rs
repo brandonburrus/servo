@@ -127,6 +127,13 @@ impl Text {
         said.collect::<Vec<_>>().join("\n")
     }
 
+    /// What came after the part `n`, up to the next message of the owner.
+    pub(crate) fn until_next_message(&self, n: u64) -> impl Iterator<Item = &PastWhat> {
+        let later = self.parts.iter().filter(move |part| part.seq > n);
+        let later = later.map(|part| &part.what);
+        later.take_while(|what| !matches!(what, PastWhat::Owner(_)))
+    }
+
     /// What the owner typed after the part `n`, one text for each message.
     pub(crate) fn typed_after(&self, n: u64) -> Vec<String> {
         let later = self.parts.iter().filter(|part| part.seq > n);
@@ -168,6 +175,13 @@ fn part_of(part: &PastPart) -> Value {
             };
             let by = if command.by_owner { "user" } else { "model" };
             json!({ "n": n, "command": command.line, "run_by": by, "ended": ended })
+        }
+        PastWhat::Agent(task) => {
+            let mut told = json!({ "n": n, "agent_was_told": task.task });
+            if let Some(definition) = &task.definition {
+                told["definition"] = json!(definition);
+            }
+            told
         }
         PastWhat::Refused { line, reason } => {
             let why = reason.as_ref().map(segments);

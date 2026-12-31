@@ -163,6 +163,7 @@ written to the shell.
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
 | `pick_model` | Shows a `ModelOffers` as a list of models to search, and answers the `ModelPick`: the model, its effort, and whether new sessions start on it too. `None` means the person backed out. The surface changes nothing itself. The default is an error, for a surface that draws no such list. |
 | `fill_in` | Fill in an `InputForm`, a list of named inputs shown at once. Returns `FilledInputs`, whose `sent` is false when the person backed out. The default refuses. |
+| `add_provider` | Have the person set up a provider, and return its name once it is in their config. `None` means they went back. The command calls `apply_config` to use it. The default refuses. |
 | `show_agent` | Open the conversation of an agent of this session over the page that is up, and return when the person goes back. The default refuses. |
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made. See [A choice with a preview](#a-choice-with-a-preview). The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colors of its own. |
@@ -1421,6 +1422,7 @@ with `spawn` and an [agent](#agents) with `start_child`.
 | `max_depth` | The deepest child allowed, counted as `depth()` is. `DEFAULT_MAX_DEPTH` is `2`. |
 | `limits` | `SpendLimits` for the child and everything below it. |
 | `instructions` | Agent only. Text added after the base prompt. |
+| `brief` | Agent only. An `AgentBrief`: text the agent reads after its task, and text from elsewhere beside it, marked as data. The session that starts the agent is told only the task. |
 | `skills` | Agent only. Skills it has read when it starts, by name. |
 | `effort` | Agent only. The reasoning effort its requests ask for. |
 | `fork` | Agent only. Start with a copy of this conversation, on this session's system prompt and model. |
