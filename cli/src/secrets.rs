@@ -430,10 +430,10 @@ impl TerminalRestore {
     }
 
     fn restore(&self) {
-        if let Some(saved) = self.take() {
-            if let Some(mut stty) = stty() {
-                let _ = stty.arg(saved).status();
-            }
+        if let Some(saved) = self.take()
+            && let Some(mut stty) = stty()
+        {
+            let _ = stty.arg(saved).status();
         }
     }
 }

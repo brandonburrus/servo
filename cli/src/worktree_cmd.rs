@@ -117,16 +117,14 @@ pub(crate) fn run(
     overrides: &[ConfigOverride],
 ) -> Result<u8, Fail> {
     let context = Context::load(verb, overrides)?;
-    let mut out = Out::stdout();
     match args {
-        WorktreeArgs::Ls { json } => ls(&context, json, &mut out),
+        WorktreeArgs::Ls { json } => ls(&context, json, &mut Out::stdout()),
         WorktreeArgs::Rm { name, yes } => {
             let mut on_terminal = on_terminal;
             let ask: Option<Ask<'_>> = match io::stdin().is_terminal() {
                 true => Some(&mut on_terminal),
                 false => None,
             };
-            drop(out);
             rm(&context, &name, yes, ask)
         }
     }
