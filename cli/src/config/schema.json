@@ -785,7 +785,7 @@
                 "type": "array"
               },
               "command": {
-                "description": "The program a `command` handler runs, as an absolute path. No shell reads it.",
+                "description": "The program a `command` handler runs, as an absolute path or by its name on `PATH`. No shell reads it.",
                 "type": "string"
               },
               "event": {
@@ -1902,7 +1902,7 @@
           "type": "boolean"
         },
         "changes": {
-          "description": "What reflection may change or suggest: `memory` for your memories, `context_files` for lines in files such as `AGENTS.md`, `permissions` for commands to deny or to ask about, `workflows` for work of several steps that you directed by hand, `agents` for definitions of helpers that you keep describing, `skills` for jobs of several steps that the model did more than once, and `outside` for something that is wrong in a ticket or a page that an MCP server gave. Only memories are changed without asking. Only your own config can set it.",
+          "description": "What reflection may change or suggest: `memory` for your memories, `context_files` for lines in files such as `AGENTS.md`, `permissions` for commands to deny or to ask about, `workflows` for work of several steps that you directed by hand, `agents` for definitions of helpers that you keep describing, `skills` for jobs of several steps that the model did more than once, `hooks` for commands that you want to run each time, and `outside` for something that is wrong in a ticket or a page that an MCP server gave. Only memories are changed without asking. Only your own config can set it.",
           "items": {
             "description": "A kind of change that reflection makes or suggests.",
             "oneOf": [
@@ -1934,6 +1934,11 @@
               {
                 "const": "skills",
                 "description": "Skills for jobs of several steps that the model did more than once.",
+                "type": "string"
+              },
+              {
+                "const": "hooks",
+                "description": "Hooks for commands that you want to run each time.",
                 "type": "string"
               },
               {

@@ -2397,7 +2397,7 @@ impl ConfigAdmin for Manager {
         &self,
         session: &Arc<dyn SessionHandle>,
         rule: &servo_agent_sdk::StricterRule,
-    ) -> Result<Option<servo_agent_sdk::RuleDraft>> {
+    ) -> Result<Option<servo_agent_sdk::ConfigDraft>> {
         let (cwd, rule) = (session.cwd(), rule.clone());
         self.on_blocking_pool("the project's rules", move |manager| {
             let sources = manager.project_sources(cwd)?;
@@ -2411,13 +2411,43 @@ impl ConfigAdmin for Manager {
         &self,
         session: &Arc<dyn SessionHandle>,
         rule: &servo_agent_sdk::StricterRule,
-        draft: &servo_agent_sdk::RuleDraft,
+        draft: &servo_agent_sdk::ConfigDraft,
     ) -> Result<bool> {
         for_a_person("a project's trust is not renewed")?;
         let (cwd, rule, draft) = (session.cwd(), rule.clone(), draft.clone());
         self.on_blocking_pool("the project's rules", move |manager| {
             let sources = manager.project_sources(cwd)?;
             servo_agent_core::add_project_rule(&sources, &rule, &draft)
+                .map_err(|error| failed(app::fail_from(error)))
+        })
+        .await
+    }
+
+    async fn draft_project_hook(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        hook: &servo_agent_sdk::CommandHook,
+    ) -> Result<Option<servo_agent_sdk::ConfigDraft>> {
+        let (cwd, hook) = (session.cwd(), hook.clone());
+        self.on_blocking_pool("the project's hooks", move |manager| {
+            let sources = manager.project_sources(cwd)?;
+            servo_agent_core::draft_project_hook(&sources, &hook)
+                .map_err(|error| failed(app::fail_from(error)))
+        })
+        .await
+    }
+
+    async fn add_project_hook(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+        hook: &servo_agent_sdk::CommandHook,
+        draft: &servo_agent_sdk::ConfigDraft,
+    ) -> Result<bool> {
+        for_a_person("a project's trust is not renewed")?;
+        let (cwd, hook, draft) = (session.cwd(), hook.clone(), draft.clone());
+        self.on_blocking_pool("the project's hooks", move |manager| {
+            let sources = manager.project_sources(cwd)?;
+            servo_agent_core::add_project_hook(&sources, &hook, &draft)
                 .map_err(|error| failed(app::fail_from(error)))
         })
         .await

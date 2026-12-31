@@ -109,6 +109,7 @@ Some changes are never made:
 | You typed that a command must never run | A `deny` rule for it in [`permissions.commands`](/reference/configuration/sandbox-and-permissions/) of the project's `.servo.json` |
 | You typed that you want to be asked before a command runs | An `ask` rule there |
 | You had to say something again [that was written down already](#a-line-that-did-not-help), and a command went against it | An `ask` rule for that command |
+| You typed that [a command has to run every time](#a-command-that-becomes-a-hook), and it changes files by itself | A [hook](/reference/built-in-plugins/hooks/) in the project's `.servo.json` that runs it at the end of each turn |
 | You directed [work of several steps](#work-that-becomes-a-workflow) by hand | A [workflow](/reference/built-in-plugins/workflows/) in `.servo/workflows`, or a change to one that is there |
 | You asked for the [same helper](#a-helper-that-becomes-an-agent-definition) on two pieces of work | An [agent definition](/reference/built-in-plugins/agents/#definition-files), or a change to one that is there |
 | The model did the [same job of several steps](#a-job-that-becomes-a-skill) twice | A [skill](/reference/built-in-plugins/skills/), or a change to one that is there |
@@ -149,6 +150,27 @@ lines, Copilot at 80, and Cursor at 20, it goes into the first two.
 - A project without instructions gets an `AGENTS.md`.
 
 With the `context_files` plugin off, no lines are suggested.
+
+### A command that becomes a hook
+
+The request that words what you typed also gets the commands that passed in the session, up to 4 KiB, the latest first. It
+picks one when you want it to run every time and it changes or makes files of the project, as a formatter does. A check
+such as a test isn't picked, because nobody reads what a hook at the end of a turn prints.
+
+Servo takes only a command from that list, and leaves out of it:
+
+- a command with quotes, variables, pipes, or a second command, since no shell reads the command of a hook
+- a program named by a path that starts in the project, such as `./fmt.sh`
+- `git`, `gh`, `rm`, `sudo`, `npx`, and others that reach past the files of the project
+- a command that may turn a check off, as `--no-verify` does
+
+When you accept the suggestion, Servo adds a `turn_end` handler to `hooks.handlers` in the `.servo.json` at the root of the
+project. It runs in the session's [sandbox](/docs/use/permissions/), for at most 30 seconds. A project that you trust stays
+trusted. What the command does is up to the project, so a later change there can change it without a new question.
+
+Without a command that fits, or with the `hooks` plugin off, the lesson becomes a line or a memory. A command that a hook
+runs already isn't suggested. When you had to repeat an [accepted line](#a-line-that-did-not-help), a hook can be suggested
+for it too.
 
 ### Work that becomes a workflow
 
@@ -266,7 +288,8 @@ project counts too when the session had it in its list. Servo looks up two thing
 - a command that the model ran against the line before that
 
 With such a command, Servo suggests an `ask` rule for the words the command starts with, such as `npm install`. You are asked
-before each one from then on, and the line stays. Without one, nothing is suggested. In both cases the accepted line moves to
+before each one from then on, and the line stays. Without one, a [hook](#a-command-that-becomes-a-hook) is suggested when the
+line is about a command that has to run every time, and else nothing. In all cases the accepted line moves to
 `Did not help` in `/reflect`, with what you typed.
 
 Only sessions that started after you accepted the line count, and only lines are watched. Servo doesn't say that a line
@@ -305,7 +328,7 @@ a model. Only there the model has this command:
 | Command | Does |
 |---|---|
 | `reflect show [<id>]` | Prints the suggestions that wait, or one with its evidence and its exact change |
-| `reflect revise <id> [--as <kind>]` | Replaces what a suggestion says with the line on standard input. `--as` makes it another kind, `context_files` or `permissions`. For a workflow, an agent definition, or a skill, standard input has the whole file. An update of a ticket can't be reworded |
+| `reflect revise <id> [--as <kind>]` | Replaces what a suggestion says with the line on standard input. `--as` makes it another kind, `context_files` or `permissions`. For a workflow, an agent definition, or a skill, standard input has the whole file. The command of a hook and an update of a ticket can't be reworded, but a hook can become a line |
 | `reflect note <id> <why>` | Keeps why you don't want it, in one line |
 
 A rule is written as `deny <pattern>` or `ask <pattern>`. The command can't accept or decline a suggestion, and it works
@@ -401,7 +424,7 @@ To read finished sessions in the background, for at most 50 cents a day:
 |---|---|---|---|
 | `reflection.auto` | boolean | `false` | Read finished sessions in the background. |
 | `reflection.model` | string | none | The model that reads them, as `provider/model`. |
-| `reflection.changes` | array of strings | `["memory", "context_files", "permissions", "workflows", "agents", "skills", "outside"]` | What it may change or suggest: memories, lines in files such as `AGENTS.md`, commands to deny or ask about, workflows, agent definitions, skills, and with `outside` updates of tickets and other items that an MCP server gave. |
+| `reflection.changes` | array of strings | `["memory", "context_files", "permissions", "workflows", "agents", "skills", "hooks", "outside"]` | What it may change or suggest: memories, lines in files such as `AGENTS.md`, commands to deny or ask about, workflows, agent definitions, skills, hooks, and with `outside` updates of tickets and other items that an MCP server gave. |
 | `reflection.every_minutes` | integer | `30` | Minutes between two looks, from 1 to 1,440. |
 | `reflection.idle_hours` | integer | `3` | Hours without activity before a session is read, from 1 to 168. |
 | `reflection.day_cost` | number | `1` | The most it may cost in a day, in US dollars. |

@@ -296,6 +296,7 @@ impl Look {
                     (Some(Draft::Not(_)), _) => "has no place",
                     _ if matches!(from, Some(Shown::Again { .. })) => "again",
                     (_, Change::Permissions) => "permission",
+                    (_, Change::Hooks) => "hook",
                     (_, Change::Workflows) => match &offer.suggestion.does {
                         Does::Workflow(Flow { old: Some(_), .. }) => "workflow",
                         _ => "new workflow",
@@ -567,11 +568,22 @@ impl Look {
                 parts.push(PagePart::text(""));
                 parts.push(warn(why));
             }
-            Some(Draft::Rule(rule)) if rule.is_first => parts.push(warn(
+            Some(Draft::Config(rule)) if rule.is_first => parts.push(warn(
                 "This is the first rule for commands here. Servo then also asks about a command \
                  line that it cannot read.",
             )),
             _ => {}
+        }
+        if let Does::Hook { .. } = &suggestion.does {
+            parts.push(PagePart::text(
+                "The command runs once when the model is done, also when no file changed, in the \
+                 session's sandbox and for at most 30 seconds. What the model committed in that \
+                 turn is not changed by it.",
+            ));
+            parts.push(PagePart::note(
+                "The project decides what the command does. A later change to the project can \
+                 change that, and Servo does not ask again.",
+            ));
         }
         if let Some(before) = &suggestion.before {
             parts.push(PagePart::note("Written by the model in a review."));

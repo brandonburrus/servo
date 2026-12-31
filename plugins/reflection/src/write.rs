@@ -12,6 +12,7 @@ use servo_agent_sdk::{KeptMemory, Memories, MemoryBy, MemoryChange, MemoryWhat};
 
 use crate::kept::{Did, Outcome, Shown};
 use crate::observe::{Evidence, Lesson};
+use crate::suggest;
 
 /// What a note takes: see the limits of `memory`.
 const NAME_CHARS: usize = 64;
@@ -34,6 +35,8 @@ pub(crate) struct Asks {
     pub(crate) everybody: bool,
     /// Whether the owner forbids a command.
     pub(crate) stops: bool,
+    /// Whether a command has to run each time.
+    pub(crate) hooks: bool,
 }
 
 const FOR: &str = "- `for`: `everybody` when everybody who works in this project needs to know \
@@ -46,6 +49,12 @@ const STOPS: &str = "- `stops`: `deny` when the user forbids a command outright,
      - `command`: for `deny` and `ask`, the start of that command as it is typed, without what \
      differs from time to time, such as `git push`. `*` stands for any characters. Empty for \
      `no`.\n";
+
+const RUNS: &str = "- `always_runs`: when the user wants a command to run every time, such as \
+     after each change or before you say that you are done, and it changes or makes files of the \
+     project by itself, as a formatter does: that command, exactly as it stands in \
+     `commands_that_passed`. Empty for tests and other checks, whose result somebody has to read, \
+     for a command that is not in that list, and for everything else. When in doubt, empty.\n";
 
 /// The three calls there are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +82,19 @@ impl Kind {
             true => (STOPS, ", \"stops\": \"no\", \"command\": \"\"".to_owned()),
             false => ("", String::new()),
         };
+        let runs = match asks.hooks {
+            true => {
+                more.push_str(", \"always_runs\": \"\"");
+                RUNS
+            }
+            false => "",
+        };
+        let ran = match asks.hooks {
+            true => {
+                " `commands_that_passed` are commands that ran without a failure in that session."
+            }
+            false => "",
+        };
         if asks.everybody {
             more.push_str(", \"for\": \"user\"");
         }
@@ -88,7 +110,7 @@ impl Kind {
                  `messages` that the user typed, with `{pasted}` where something else stood, the \
                  `quotes` in them that matter, what the user typed `later` in the session, and in \
                  `memory` the note that it may be about. `declined` is what the user does not \
-                 want as a note. {DATA}\n\n\
+                 want as a note.{ran} {DATA}\n\n\
                  For each lesson decide by the user's words alone:\n\
                  - `keep`: false when it held for one task only, when the user took it back in \
                  `later`, when it is in `declined`, when `memory` says it already, or when nothing \
@@ -98,7 +120,7 @@ impl Kind {
                  doubt, false.\n\
                  - `changes`: `replace` when the note in `memory` is now wrong and yours takes its \
                  place, `remove` when the user contradicted it and nothing takes its place, and \
-                 else `new`.\n{whose}{stops}\
+                 else `new`.\n{whose}{stops}{runs}\
                  Say no more than the user said: no reasons, exceptions, or commands of your own.\n\
                  {FORM}\n\n\
                  Answer with one JSON object and nothing else: {{\"notes\": [{{\"id\": 0, \"keep\": \
@@ -173,7 +195,10 @@ impl Kind {
             if asks.stops && self == Self::Said {
                 let stops = json!({ "type": "string", "enum": ["deny", "ask", "no"] });
                 fields.insert("stops".to_owned(), stops);
-                fields.insert("command".to_owned(), text);
+                fields.insert("command".to_owned(), text.clone());
+            }
+            if asks.hooks && self == Self::Said {
+                fields.insert("always_runs".to_owned(), text);
             }
         }
         let names: Vec<String> = fields
@@ -206,8 +231,13 @@ fn fitting(later: &[String]) -> (&[String], bool) {
 }
 
 /// What the call of `kind` reads about `lessons`, whose places are the ids. `None` when none
-/// is of that kind.
-pub(crate) fn input(kind: Kind, lessons: &[Lesson], memories: &Memories) -> Option<String> {
+/// is of that kind. `ran` has the commands that a hook could run, when one can be suggested.
+pub(crate) fn input(
+    kind: Kind,
+    lessons: &[Lesson],
+    memories: &Memories,
+    ran: &[String],
+) -> Option<String> {
     let of_kind = lessons.iter().enumerate();
     let of_kind = of_kind.filter(|(_, lesson)| kind.is_of(&lesson.from));
     let lessons: Vec<Value> = of_kind
@@ -234,7 +264,11 @@ pub(crate) fn input(kind: Kind, lessons: &[Lesson], memories: &Memories) -> Opti
         return None;
     }
     let declined = crate::declined(memories);
-    Some(json!({ "lessons": lessons, "declined": declined }).to_string())
+    let mut input = json!({ "lessons": lessons, "declined": declined });
+    if kind == Kind::Said && !ran.is_empty() {
+        input["commands_that_passed"] = json!(ran);
+    }
+    Some(input.to_string())
 }
 
 /// The note that `lesson` is about, the project's before one for every project.
@@ -265,6 +299,7 @@ struct Written {
     whose: String,
     stops: String,
     command: String,
+    always_runs: String,
 }
 
 const NOTHING: &str = "there is nothing in it for a later session";
@@ -273,13 +308,15 @@ pub(crate) const KNOWN: &str = "a memory says it already";
 const NO_WORDS: &str = "no note could be written from it";
 
 /// The changes that `answer` to the call of `kind` leads to, and why others were dropped.
-/// `None` when it is no answer. `taken` has the names that no new note can have.
+/// `None` when it is no answer. `taken` has the names that no new note can have, and `ran` is as in
+/// [`input`].
 pub(crate) fn read(
     kind: Kind,
     answer: &str,
     lessons: &[Lesson],
     memories: &Memories,
     taken: &mut BTreeSet<String>,
+    ran: &[String],
 ) -> Option<(Vec<Outcome>, Vec<&'static str>)> {
     let answer: Answer = crate::answer(answer)?;
     let (mut outcomes, mut dropped) = (Vec::new(), Vec::new());
@@ -289,7 +326,7 @@ pub(crate) fn read(
         }
         let written = answer.notes.iter().find(|written| written.id == id);
         let outcome = match written {
-            Some(written) if written.keep => outcome(written, lesson, memories, taken),
+            Some(written) if written.keep => outcome(written, lesson, memories, taken, ran),
             _ => Err(NOTHING),
         };
         match outcome {
@@ -305,6 +342,7 @@ fn outcome(
     lesson: &Lesson,
     memories: &Memories,
     taken: &mut BTreeSet<String>,
+    ran: &[String],
 ) -> Result<Outcome, &'static str> {
     let mut outcome = match &lesson.from {
         Evidence::Said {
@@ -326,6 +364,7 @@ fn outcome(
                 costly: lesson.costly,
                 everybody: false,
                 stops: None,
+                runs: None,
             };
             match (written.changes.as_str(), there) {
                 ("remove", None) => return Err(NOTHING),
@@ -379,6 +418,7 @@ fn outcome(
                 costly: lesson.costly,
                 everybody: false,
                 stops: None,
+                runs: None,
             }
         }
         Evidence::Reply(replies) => {
@@ -406,6 +446,7 @@ fn outcome(
                 costly: lesson.costly,
                 everybody: false,
                 stops: None,
+                runs: None,
             }
         }
     };
@@ -416,6 +457,11 @@ fn outcome(
             "ask" => Some((written.command.clone(), false)),
             _ => None,
         };
+        let runs = ran.iter().find(|line| **line == written.always_runs);
+        outcome.runs = runs.filter(|_| suggest::is_new(&outcome)).cloned();
+    }
+    if lesson.again && outcome.runs.is_none() {
+        return Err(suggest::SAID);
     }
     let same = |note: &KeptMemory| note.about == outcome.about && note.details == outcome.details;
     match !outcome.removed && memories.notes.iter().any(same) {
@@ -446,6 +492,7 @@ pub(crate) fn noted(
         costly: false,
         everybody: false,
         stops: None,
+        runs: None,
     })
 }
 

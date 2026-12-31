@@ -6,16 +6,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    AgentSourcesHandle, ContextSourcesHandle, KnownServer, KnownWorkflow, McpSourcesHandle,
-    Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore,
-    ModelRef, NoDraft, OwnChoice, OwnModel, OwnRequest, PastPart, PastSession, PastSessions,
-    PastWhat, ReplyEnd, SessionCtx, SessionId, SessionMemory, SessionOps, SkillSourcesHandle,
-    WorkflowSources, WorkflowSourcesHandle,
+    AgentSourcesHandle, ContextSourcesHandle, HookSourcesHandle, KnownServer, KnownWorkflow,
+    McpSourcesHandle, Memories, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem,
+    MemoryStore, ModelRef, NoDraft, OwnChoice, OwnModel, OwnRequest, PastPart, PastSession,
+    PastSessions, PastWhat, ReplyEnd, SessionCtx, SessionId, SessionMemory, SessionOps,
+    SkillSourcesHandle, WorkflowSources, WorkflowSourcesHandle,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::again::{self, Rule};
+use crate::always;
 use crate::by_hand::{self, Came, Noted, Plan, Time, Written};
 use crate::helpers::{self, Defines};
 use crate::jobs::{self, Skills};
@@ -168,6 +169,7 @@ pub(crate) struct Reflection {
     pub(crate) workflows: WorkflowSourcesHandle,
     pub(crate) agents: AgentSourcesHandle,
     pub(crate) skills: SkillSourcesHandle,
+    pub(crate) hooks: HookSourcesHandle,
     pub(crate) servers: McpSourcesHandle,
     pub(crate) hub: Arc<Hub>,
 }
@@ -340,7 +342,13 @@ fn correcting(input: String) -> OwnRequest {
 /// The most that a whole pass costs that starts with `first`. `None` without a known price.
 fn most(model: &dyn OwnModel, first: &OwnRequest, asks: Asks, looks: &Looks) -> Option<u64> {
     let evidence = "x".repeat(EVIDENCE);
-    let later = Kind::ALL.map(|kind| model.most(&writing(kind, asks, evidence.clone())));
+    let later = Kind::ALL.map(|kind| {
+        let more = match kind {
+            Kind::Said if asks.hooks => "x".repeat(always::ROOM),
+            _ => String::new(),
+        };
+        model.most(&writing(kind, asks, format!("{evidence}{more}")))
+    });
     let later: Option<u64> = later.into_iter().sum();
     let places = match asks.everybody {
         true => model.most(&placing("x".repeat(EVIDENCE + suggest::CONTEXT)))?,
@@ -415,6 +423,7 @@ impl Reflection {
         Asks {
             everybody: self.project().is_some(),
             stops: self.may(Change::Permissions),
+            hooks: self.may(Change::Hooks) && self.hooks.sources().is_some(),
         }
     }
 
@@ -424,6 +433,7 @@ impl Reflection {
         let has_flows = self.workflows.sources().is_some();
         let has_agents = self.agents.sources().is_some();
         let has_skills = self.skills.sources().is_some();
+        let has_hooks = self.hooks.sources().is_some();
         let has_servers = self.servers.sources().is_some();
         there.retain(|one| {
             let kind = one.kind();
@@ -431,6 +441,7 @@ impl Reflection {
                 && (kind != Change::Workflows || has_flows)
                 && (kind != Change::Agents || has_agents)
                 && (kind != Change::Skills || has_skills)
+                && (kind != Change::Hooks || has_hooks)
                 && (kind != Change::Outside || has_servers)
                 && !one.is_old()
         });
@@ -525,18 +536,31 @@ impl Reflection {
         read.await.map_err(failed)
     }
 
-    /// Settle what each of `outcomes` becomes: a rule, a memory, or a line in the context files,
-    /// which are given apart.
+    /// Settle what each of `outcomes` becomes: a rule, a hook, a memory, or a line in the context
+    /// files, which are given apart.
     fn sort(&self, session: &SessionId, outcomes: Vec<Outcome>) -> (Sorted, Vec<Outcome>) {
         let (mut sorted, mut lines) = (Sorted::default(), Vec::new());
         let has_files = self.project().is_some();
+        let hooks = self.hooks.sources().map(|sources| sources.find());
+        let hooks = hooks.unwrap_or_default();
         for outcome in outcomes {
             let rule = suggest::rule_of(&outcome);
             let rule = rule.filter(|_| self.may(Change::Permissions) && suggest::is_new(&outcome));
-            match rule {
-                Some(rule) => sorted.suggest(session, rule, &outcome.from),
-                None if has_files && suggest::is_for_everybody(&outcome) => lines.push(outcome),
-                None => sorted.notes.push(outcome),
+            let everybody = has_files && suggest::is_for_everybody(&outcome);
+            match (rule, &outcome.runs) {
+                (Some(rule), _) => sorted.suggest(session, rule, &outcome.from),
+                (None, Some(command)) => {
+                    let runs = always::hook_of(command);
+                    match runs.is_ok_and(|hook| hooks.contains(&hook)) {
+                        true => sorted.dropped.push("a hook runs it already"),
+                        false => {
+                            let command = command.clone();
+                            sorted.suggest(session, Does::Hook { command }, &outcome.from);
+                        }
+                    }
+                }
+                _ if everybody => lines.push(outcome),
+                _ => sorted.notes.push(outcome),
             }
         }
         (sorted, lines)
@@ -774,7 +798,12 @@ impl Reflection {
         }
         let memories = store.read().await.map_err(failed)?;
         let memories = suggest::with_known(&memories, &self.kept.suggestions(&self.project));
-        let asks = self.asks();
+        let mut asks = self.asks();
+        let ran = match asks.hooks {
+            true => always::candidates(&text),
+            false => Vec::new(),
+        };
+        asks.hooks = !ran.is_empty();
         let start = store.at_start(&past.id).await.map_err(failed)?;
         looks.rules = self.rules(past, &memories, &start).await?;
         let first = observing(&text, &memories, &start, &noted, &looks);
@@ -817,9 +846,17 @@ impl Reflection {
         let lines = again.iter().filter(|one| one.rule.file.is_some());
         for one in lines {
             // The files say it already.
-            checked
-                .lessons
-                .retain(|lesson| !lesson.is_from(&one.quotes));
+            let asks_first = self.may(Change::Permissions) && one.stronger(0).is_some();
+            if !asks.hooks || asks_first {
+                checked
+                    .lessons
+                    .retain(|lesson| !lesson.is_from(&one.quotes));
+                continue;
+            }
+            let lessons = checked.lessons.iter_mut();
+            for lesson in lessons.filter(|lesson| lesson.is_from(&one.quotes)) {
+                lesson.again = true;
+            }
         }
         let needed = Needed::of(checked.lessons, &checked.used, &memories, &start);
         dropped.extend(needed.known.iter().map(|_| write::KNOWN));
@@ -842,11 +879,11 @@ impl Reflection {
             .collect();
         let mut wanted = Vec::new();
         for kind in Kind::ALL {
-            let Some(input) = write::input(kind, &lessons, &memories) else {
+            let Some(input) = write::input(kind, &lessons, &memories, &ran) else {
                 continue;
             };
             let said = ask(writing(kind, asks, input)).await?;
-            let written = write::read(kind, &said, &lessons, &memories, &mut taken);
+            let written = write::read(kind, &said, &lessons, &memories, &mut taken, &ran);
             let (outcomes, more) = written.ok_or(NotRead::NoUse)?;
             wanted.extend(outcomes);
             dropped.extend(more);

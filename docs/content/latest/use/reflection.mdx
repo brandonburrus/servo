@@ -20,6 +20,8 @@ Where a lesson goes depends on who needs it:
   `AGENTS.md`.
 - **Nobody should run that command.** It becomes a suggestion for a [permission](/docs/use/permissions/) that denies the
   command, or asks you first.
+- **A command should run every time.** It becomes a suggestion for a [hook](/docs/customize/hooks/) that runs it at the
+  end of each turn.
 - **You directed several steps by hand.** They become a suggestion for a [workflow](/docs/customize/workflows/) that carries
   them out the next time.
 - **You keep describing the same helper.** It becomes a suggestion for an [agent](/docs/use/agents/) that you can ask
@@ -73,6 +75,22 @@ stays near the top.
 
 Only what you type or [dictate](/docs/use/voice/) counts as your word. Text you paste can come from anyone, so nothing
 is saved because of it alone.
+
+### A command that should run every time
+
+Say the project has a command that formats the code, and you keep reminding the model of it:
+
+```text
+always run task fmt when you changed something
+```
+
+A line in the instructions can be forgotten, and a [hook](/docs/customize/hooks/) can't. When the model ran `task fmt` in
+that session and it passed, reflection suggests a hook for it. After you accept it, Servo runs the command at the end of
+each turn from the next session on, also when no file changed. What the model commits within a turn isn't formatted yet
+at that time.
+
+Reflection does this only for commands that change files by themselves. The model never sees what the hook prints, so
+"always run the tests" stays a line in the instructions.
 
 ### Work you direct by hand
 
@@ -240,6 +258,7 @@ Choose `Off` in `/reflect setup`. The memories it saved stay, and you can remove
 - Reflection is experimental, and off until you turn it on in `/reflect setup`.
 - It reads a session three hours after you are done with it, for at most $1 a day.
 - `/reflect` shows its suggestions for the project, which change nothing until you accept one.
+- A command that should run every time can become a hook.
 - Work that you direct by hand can become a workflow, and a helper that you keep describing an agent.
 - A ticket that you corrected can be updated through its MCP server, which asks you before anything is sent.
 - It also suggests what to remove from the project's instructions, at most once a week.

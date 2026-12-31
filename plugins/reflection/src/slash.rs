@@ -408,6 +408,7 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
         Does::Remove { from, .. } => ("Write what stands there instead", &from.line),
         Does::Line { line, .. } => ("Edit the line", line),
         Does::Rule { pattern, .. } => ("Edit the command", pattern),
+        Does::Hook { command } => ("Edit the command", command),
         Does::Correct(fix) => ("Edit what is right", &fix.right),
         // It is a whole file, which one field does not hold.
         Does::Workflow(_) | Does::Agent(_) | Does::Skill(_) => return None,
@@ -425,6 +426,7 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
     match &mut does {
         Does::Line { line: text, .. }
         | Does::Rule { pattern: text, .. }
+        | Does::Hook { command: text }
         | Does::Correct(Fix { right: text, .. }) => *text = typed,
         Does::Remove { from, .. } => {
             does = Does::Line {

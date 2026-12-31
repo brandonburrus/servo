@@ -20,6 +20,7 @@ use crate::frontend::{
     SlashCommandSource,
 };
 use crate::github::{GitHubHandle, GitHubReader};
+use crate::hook_sources::{HookSources, HookSourcesHandle};
 use crate::hooks::{
     ConfiguredHook, ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook,
     SessionStartHook, ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
@@ -164,6 +165,7 @@ pub struct HostContext {
     context_sources: Option<ContextSourcesHandle>,
     agent_sources: Option<AgentSourcesHandle>,
     skill_sources: Option<SkillSourcesHandle>,
+    hook_sources: Option<HookSourcesHandle>,
     mcp_sources: Option<McpSourcesHandle>,
     workflow_sources: Option<WorkflowSourcesHandle>,
     extensions: Extensions,
@@ -369,6 +371,14 @@ impl HostContext {
         self
     }
 
+    /// Give the plugins the hooks that config sets, for one that suggests one.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_hook_sources(mut self, sources: HookSourcesHandle) -> Self {
+        self.hook_sources = Some(sources);
+        self
+    }
+
     /// Give the plugins the MCP servers, for one that suggests a change through one.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -499,6 +509,14 @@ impl HostContext {
     #[must_use]
     pub fn skill_sources(&self) -> SkillSourcesHandle {
         self.skill_sources.clone().unwrap_or_default()
+    }
+
+    /// Where the hooks that config sets are found.
+    ///
+    /// Empty when no enabled plugin runs them or the set is still registering.
+    #[must_use]
+    pub fn hook_sources(&self) -> HookSourcesHandle {
+        self.hook_sources.clone().unwrap_or_default()
     }
 
     /// Where the MCP servers are found, with the tools that each had last.
@@ -1202,6 +1220,18 @@ impl Registry {
         ));
     }
 
+    /// Let other plugins find the hooks that config sets.
+    ///
+    /// They reach it through [`HostContext::hook_sources`]. The first one that a plugin
+    /// registered is used.
+    pub fn hook_sources(&mut self, sources: Arc<dyn HookSources>) {
+        self.contributions.hook_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            sources,
+        ));
+    }
+
     /// Let other plugins find the MCP servers and what their tools are called.
     ///
     /// They reach it through [`HostContext::mcp_sources`]. The first one that a plugin
@@ -1312,6 +1342,7 @@ pub struct Contributions {
     context_sources: Vec<Registered<dyn ContextSources>>,
     agent_sources: Vec<Registered<dyn AgentSources>>,
     skill_sources: Vec<Registered<dyn SkillSources>>,
+    hook_sources: Vec<Registered<dyn HookSources>>,
     mcp_sources: Vec<Registered<dyn McpSources>>,
     workflow_sources: Vec<Registered<dyn WorkflowSources>>,
     change_sources: Vec<RegisteredChangeSource>,
@@ -1355,6 +1386,7 @@ impl Contributions {
             context_sources,
             agent_sources,
             skill_sources,
+            hook_sources,
             mcp_sources,
             workflow_sources,
             change_sources,
@@ -1393,6 +1425,7 @@ impl Contributions {
         self.context_sources.extend(context_sources);
         self.agent_sources.extend(agent_sources);
         self.skill_sources.extend(skill_sources);
+        self.hook_sources.extend(hook_sources);
         self.mcp_sources.extend(mcp_sources);
         self.workflow_sources.extend(workflow_sources);
         self.change_sources.extend(change_sources);
@@ -1551,6 +1584,12 @@ impl Contributions {
     #[must_use]
     pub fn skill_sources(&self) -> Option<Arc<dyn SkillSources>> {
         self.skill_sources.first().map(Registered::item_arc)
+    }
+
+    /// What knows the hooks that config sets: the first that a plugin registered.
+    #[must_use]
+    pub fn hook_sources(&self) -> Option<Arc<dyn HookSources>> {
+        self.hook_sources.first().map(Registered::item_arc)
     }
 
     /// What knows the MCP servers: the first that a plugin registered.

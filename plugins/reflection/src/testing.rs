@@ -13,19 +13,20 @@ use jiff::Timestamp;
 use serde_json::Value;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    AgentDraft, AgentSources, AgentSourcesHandle, ChildSpec, CommandDoc, ConfigAdmin,
-    ConfigApplied, ConfigApply, ConfigChange, ConfigEntry, ContextDraft, ContextSources,
-    ContextSourcesHandle, ContextStrategy, Error, EventStream, FileDiff, FrontendServices, Input,
-    KeptMemory, KnownAgent, KnownServer, KnownSkill, KnownTool, KnownWorkflow, LineSide,
-    McpSources, McpSourcesHandle, Memories, MemoryBy, MemoryEdit, MemoryHandle, MemoryMade,
-    MemoryNeed, MemoryProblem, MemoryStore, ModelInfo, ModelOffers, ModelPick, ModelRef, NoDraft,
-    NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page, PageAct, PageAnswer,
-    PageContent, PagePart, PageQuestion, PastCommand, PastPart, PastSession, PastSessions,
-    PastTask, PastText, PastWhat, PastWords, PickItem, ProjectContext, ReplyEnd, Result, RuleDraft,
-    SessionCtx, SessionDriver, SessionHandle, SessionId, SessionMemory, SessionOps, SessionRef,
-    SessionSnapshot, Sessions, SkillDraft, SkillSources, SkillSourcesHandle, Spawned, StricterRule,
-    SwitchTo, Switched, Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome, WorkOrigin,
-    WorkflowDraft, WorkflowSources, WorkflowSourcesHandle,
+    AgentDraft, AgentSources, AgentSourcesHandle, ChildSpec, CommandDoc, CommandHook, ConfigAdmin,
+    ConfigApplied, ConfigApply, ConfigChange, ConfigDraft, ConfigEntry, ContextDraft,
+    ContextSources, ContextSourcesHandle, ContextStrategy, Error, EventStream, FileDiff,
+    FrontendServices, HookSources, HookSourcesHandle, Input, KeptMemory, KnownAgent, KnownServer,
+    KnownSkill, KnownTool, KnownWorkflow, LineSide, McpSources, McpSourcesHandle, Memories,
+    MemoryBy, MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore,
+    ModelInfo, ModelOffers, ModelPick, ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice,
+    OwnModel, OwnReply, OwnRequest, Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion,
+    PastCommand, PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat, PastWords,
+    PickItem, ProjectContext, ReplyEnd, Result, SessionCtx, SessionDriver, SessionHandle,
+    SessionId, SessionMemory, SessionOps, SessionRef, SessionSnapshot, Sessions, SkillDraft,
+    SkillSources, SkillSourcesHandle, Spawned, StricterRule, SwitchTo, Switched, Theme, ThemeAdmin,
+    ThemeList, TurnId, TurnOutcome, WorkOrigin, WorkflowDraft, WorkflowSources,
+    WorkflowSourcesHandle,
 };
 
 use crate::kept::{Kept, now};
@@ -425,6 +426,19 @@ pub(crate) fn jira(tools: &[(&str, bool)]) -> KnownServer {
     KnownServer::new("jira", "mcp-jira", tools.collect())
 }
 
+/// One hook that runs already.
+struct Hooks;
+
+impl HookSources for Hooks {
+    fn find(&self) -> Vec<CommandHook> {
+        vec![CommandHook::new(
+            "turn_end",
+            "task",
+            vec!["docs".to_owned()],
+        )]
+    }
+}
+
 /// Skills of front matter with `name`, `description`, and maybe `user-invocable`.
 pub(crate) struct Skills(pub(crate) PathBuf);
 
@@ -530,6 +544,7 @@ impl World {
             workflows: WorkflowSourcesHandle::of(Arc::new(Flows)),
             agents,
             skills,
+            hooks: HookSourcesHandle::of(Arc::new(Hooks)),
             servers: McpSourcesHandle::of(servers.clone()),
             hub: Arc::<Hub>::default(),
         });
@@ -560,6 +575,7 @@ impl World {
             workflows: self.reflection.workflows.clone(),
             agents: self.reflection.agents.clone(),
             skills: self.reflection.skills.clone(),
+            hooks: self.reflection.hooks.clone(),
             servers: self.reflection.servers.clone(),
             hub: Arc::clone(&self.reflection.hub),
         })
@@ -783,6 +799,7 @@ pub(crate) struct Set {
     pub(crate) keys: Mutex<Vec<(String, Option<String>)>>,
     pub(crate) refuses: AtomicBool,
     pub(crate) rules: Mutex<Vec<StricterRule>>,
+    pub(crate) hooks: Mutex<Vec<CommandHook>>,
 }
 
 impl Set {
@@ -846,10 +863,10 @@ impl ConfigAdmin for Set {
         &self,
         _: &Arc<dyn SessionHandle>,
         rule: &StricterRule,
-    ) -> Result<Option<RuleDraft>> {
+    ) -> Result<Option<ConfigDraft>> {
         let file = "/work/shop/.servo.json";
         let is_there = !self.rules.lock().unwrap().is_empty();
-        let draft = RuleDraft::new(file, None, format!("{}\n", rule.pattern));
+        let draft = ConfigDraft::new(file, None, format!("{}\n", rule.pattern));
         Ok((!is_there).then(|| draft.with_is_first(true)))
     }
 
@@ -857,12 +874,32 @@ impl ConfigAdmin for Set {
         &self,
         _: &Arc<dyn SessionHandle>,
         rule: &StricterRule,
-        _: &RuleDraft,
+        _: &ConfigDraft,
     ) -> Result<bool> {
         if self.refuses.load(Ordering::SeqCst) {
             return Err(Error::Other("the project changed".to_owned()));
         }
         self.rules.lock().unwrap().push(rule.clone());
+        Ok(true)
+    }
+
+    async fn draft_project_hook(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        hook: &CommandHook,
+    ) -> Result<Option<ConfigDraft>> {
+        let is_there = self.hooks.lock().unwrap().contains(hook);
+        let line = format!("{} {} {}\n", hook.event, hook.command, hook.args.join(" "));
+        Ok((!is_there).then(|| ConfigDraft::new("/work/shop/.servo.json", None, line)))
+    }
+
+    async fn add_project_hook(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        hook: &CommandHook,
+        _: &ConfigDraft,
+    ) -> Result<bool> {
+        self.hooks.lock().unwrap().push(hook.clone());
         Ok(true)
     }
 

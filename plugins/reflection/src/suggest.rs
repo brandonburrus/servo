@@ -15,11 +15,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use servo_agent_sdk::{
-    ConfigAdmin, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide, McpSources,
-    Memories, MemoryChange, MemoryWhat, NoDraft, ProjectContext, RuleDraft, SessionHandle,
+    ConfigAdmin, ConfigDraft, ContextDraft, ContextSources, DiffLine, FileDiff, Hunk, LineSide,
+    McpSources, Memories, MemoryChange, MemoryWhat, NoDraft, ProjectContext, SessionHandle,
     StricterRule,
 };
 
+use crate::always;
 use crate::by_hand;
 use crate::entries;
 use crate::files;
@@ -57,6 +58,8 @@ pub(crate) enum Does {
     Remove { from: Stands, because: Because },
     /// Hold a command back.
     Rule { pattern: String, denies: bool },
+    /// Run a command at the end of each turn.
+    Hook { command: String },
     /// Write a workflow, or change one.
     Workflow(Flow),
     /// Write an agent definition, or change one.
@@ -234,6 +237,7 @@ pub(crate) fn says(does: &Does) -> String {
             true => format!("Never run {pattern}"),
             false => format!("Ask before {pattern}"),
         },
+        Does::Hook { command } => format!("Run {command} at the end of each turn"),
         Does::Workflow(flow) => flow.name.clone(),
         Does::Agent(helper) => helper.name.clone(),
         Does::Skill(skill) => skill.name.clone(),
@@ -271,6 +275,7 @@ impl Suggestion {
         match self.does {
             Does::Line { .. } | Does::Remove { .. } => KindOf::ContextFiles,
             Does::Rule { .. } => KindOf::Permissions,
+            Does::Hook { .. } => KindOf::Hooks,
             Does::Workflow(_) => KindOf::Workflows,
             Does::Agent(_) => KindOf::Agents,
             Does::Skill(_) => KindOf::Skills,
@@ -624,7 +629,7 @@ pub(crate) struct Edit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Draft {
     Files(Vec<Edit>),
-    Rule(RuleDraft),
+    Config(ConfigDraft),
     /// A session makes the change, which is outside the project.
     Session(Edit),
     /// It holds already.
@@ -637,7 +642,7 @@ impl Draft {
     pub(crate) fn edits(&self) -> Vec<Edit> {
         match self {
             Self::Files(edits) => edits.clone(),
-            Self::Rule(rule) => vec![Edit {
+            Self::Config(rule) => vec![Edit {
                 file: rule.file.clone(),
                 old: rule.old.clone(),
                 new: rule.new.clone(),
@@ -777,7 +782,21 @@ impl Maker {
                     return Draft::Not("The project's config cannot be written here.".to_owned());
                 };
                 match config.draft_project_rule(&self.session, &rule).await {
-                    Ok(Some(draft)) => Draft::Rule(draft),
+                    Ok(Some(draft)) => Draft::Config(draft),
+                    Ok(None) => Draft::There,
+                    Err(error) => Draft::Not(error.to_string()),
+                }
+            }
+            Does::Hook { command } => {
+                let hook = match always::hook_of(command) {
+                    Ok(hook) => hook,
+                    Err(why) => return Draft::Not(why),
+                };
+                let Some(config) = &self.config else {
+                    return Draft::Not("The project's config cannot be written here.".to_owned());
+                };
+                match config.draft_project_hook(&self.session, &hook).await {
+                    Ok(Some(draft)) => Draft::Config(draft),
                     Ok(None) => Draft::There,
                     Err(error) => Draft::Not(error.to_string()),
                 }
@@ -791,10 +810,16 @@ impl Maker {
             return Ok(false);
         }
         match (does, draft) {
-            (Does::Rule { pattern, denies }, Draft::Rule(rule)) => {
+            (Does::Rule { pattern, denies }, Draft::Config(rule)) => {
                 let config = self.config.as_ref().ok_or("there is no config to write")?;
                 let wants = StricterRule::new(pattern, *denies);
                 let done = config.add_project_rule(&self.session, &wants, rule).await;
+                done.map_err(|error| error.to_string())
+            }
+            (Does::Hook { command }, Draft::Config(draft)) => {
+                let config = self.config.as_ref().ok_or("there is no config to write")?;
+                let hook = always::hook_of(command)?;
+                let done = config.add_project_hook(&self.session, &hook, draft).await;
                 done.map_err(|error| error.to_string())
             }
             // The project stays trusted with it, which only the host can do.

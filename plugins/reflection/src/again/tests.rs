@@ -147,6 +147,56 @@ async fn without_a_command_it_is_only_told() {
 }
 
 #[tokio::test]
+async fn a_line_that_did_not_help_can_become_a_hook() {
+    let mut world = world(10 * DAY);
+    let mut settings = world.reflection.settings.clone();
+    settings.changes.push(Change::Hooks);
+    world.reflection = world.set(settings);
+    let answer = |command: Option<u64>, runs: &str| {
+        let seen = seen("one", command, command.map(|_| "npm install"));
+        let note = json!({ "notes": [{
+            "id": 0, "keep": true, "name": "a", "about": "Use pnpm", "details": "",
+            "all_said": true, "changes": "new", "for": "everybody", "stops": "no",
+            "command": "", "always_runs": runs,
+        }] });
+        (seen, note)
+    };
+    let look = async |id: &str, (seen, note): (Value, Value)| {
+        let mut past = world.had(id, 5 * DAY - HOUR, {
+            let mut parts = parts();
+            parts.insert(3, ran(4, "task fmt", true));
+            parts[4].seq = 5;
+            parts
+        });
+        past.started_at =
+            Some((jiff::Timestamp::from_second(now() - 5 * DAY).unwrap()).to_string());
+        let text = seen.to_string().replace("\"n\":4", "\"n\":5");
+        world.says(&serde_json::from_str(&text).unwrap());
+        world.says(&note);
+        let (reflection, session) = (&world.reflection, world.session.as_ref());
+        let done = reflection.read(world.notes.as_ref(), session, &past).await;
+        assert_eq!(done, Ok(true));
+    };
+    // Without a command the files still say it already.
+    look("ses_a", answer(None, "")).await;
+    assert_eq!(world.reflection.suggestions().len(), 1);
+    look("ses_b", answer(None, "task fmt")).await;
+    let there = world.reflection.suggestions();
+    let hook = Does::Hook {
+        command: "task fmt".to_owned(),
+    };
+    assert_eq!((there.len(), &there[1].does), (2, &hook));
+    // A question before a command that went against it comes first.
+    let asked = world.asked().len();
+    look("ses_c", answer(Some(2), "task fmt")).await;
+    assert_eq!(world.asked().len(), asked + 1);
+    assert_eq!(
+        world.reflection.suggestions()[2].says(),
+        "Ask before npm install"
+    );
+}
+
+#[tokio::test]
 async fn only_a_session_that_had_the_line_and_within_thirty_days_counts() {
     let nothing = json!({ "lessons": [], "used": [] });
     for (accepted, started) in [(3 * DAY, 5 * DAY), (40 * DAY, 5 * DAY)] {

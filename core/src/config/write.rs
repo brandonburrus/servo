@@ -285,6 +285,37 @@ pub(crate) fn edit_text(
     Ok(if bom { format!("\u{feff}{out}") } else { out })
 }
 
+/// `text` with `value` at the end of the list that stands at `key`.
+pub(crate) fn add_to_list(
+    text: &str,
+    key: &[String],
+    value: &Value,
+) -> Result<String, (String, String)> {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let bom = &text[..text.len() - body.len()];
+    let missing = || {
+        let list = keys::display(key);
+        (
+            format!("holds no list {list}"),
+            format!("make {list} a list"),
+        )
+    };
+    let root = CstRootNode::parse(body, &files::strict_options())
+        .map_err(|error| (format!("is not valid JSONC: {error}"), "fix it".to_owned()))?;
+    let (last, parents) = key.split_last().ok_or_else(missing)?;
+    let mut object = root.object_value().ok_or_else(missing)?;
+    for segment in parents {
+        object = effective_object(&object, segment).ok_or_else(missing)?;
+    }
+    let list = last_property(&object, last).and_then(|property| property.value());
+    let Some(CstNode::Container(CstContainerNode::Array(list))) = list else {
+        return Err(missing());
+    };
+    list.ensure_multiline();
+    list.append(input(value));
+    Ok(format!("{bom}{root}"))
+}
+
 /// Whether every segment of `key` is already a property under `root`.
 fn holds(root: &CstObject, key: &[String]) -> bool {
     let Some((last, parents)) = key.split_last() else {

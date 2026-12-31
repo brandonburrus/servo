@@ -19,6 +19,7 @@ use servo_agent_sdk::{
 };
 use tokio::io::AsyncWriteExt as _;
 
+use crate::always;
 use crate::by_hand;
 use crate::files;
 use crate::helpers;
@@ -57,6 +58,7 @@ revise  Replace what a suggestion would write with the text on standard input. -
           skills         the whole SKILL.md, only of a suggested skill
           permissions    one entry: `deny <pattern>` or `ask <pattern>`, where the pattern is
                          the start of a command
+        The command of a suggested hook is the user's to change.
 note    Keep in one line why the user does not want a suggestion, in their sense.
 
 Revise a suggestion when the user says what should be different, and tell them how it reads
@@ -104,6 +106,7 @@ fn short(suggestion: &Suggestion) -> &str {
 fn kind_in_words(suggestion: &Suggestion) -> &'static str {
     match &suggestion.does {
         Does::Rule { .. } => "a rule for a command",
+        Does::Hook { .. } => "a hook, which runs a command at the end of each turn",
         Does::Workflow(flow) if flow.old.is_some() => "a change to a workflow of the project",
         Does::Workflow(_) => "a new workflow for the project",
         Does::Agent(helper) if helper.old.is_some() => "a change to an agent definition",
@@ -181,6 +184,10 @@ impl Reflection {
             Does::Rule { pattern, denies } => {
                 let word = if *denies { "deny" } else { "ask" };
                 return format!(".servo.json\n+ {word} {}", plain(pattern));
+            }
+            Does::Hook { command } => {
+                let event = always::EVENT;
+                return format!(".servo.json\n+ {event} {}", plain(command));
             }
             Does::Correct(fix) => return in_diff(Path::new(""), &[fix.edit()]),
             Does::Line { .. } | Does::Remove { .. } => self.project(),
@@ -486,6 +493,9 @@ fn read(argv: &[String]) -> Outcome<Request> {
         "workflows" => Ok(Change::Workflows),
         "agents" => Ok(Change::Agents),
         "skills" => Ok(Change::Skills),
+        "hooks" => Err(misused(
+            "a suggestion cannot become a hook here; only the user says which command one runs",
+        )),
         "memory" => Err(misused(
             "a suggestion cannot become a memory here; the user can ask you to save one with \
              `memory`",
@@ -612,6 +622,7 @@ fn revised(now: &Does, kind: Change, text: &str) -> Outcome<Does> {
             instead_of: Some(from.clone()),
         },
         Does::Rule { .. }
+        | Does::Hook { .. }
         | Does::Workflow(_)
         | Does::Agent(_)
         | Does::Skill(_)
@@ -623,6 +634,8 @@ fn revised(now: &Does, kind: Change, text: &str) -> Outcome<Does> {
     })
 }
 
+const HOOK: &str = "only the user can say which command a hook runs: they can edit it with e in \
+                    /reflect. With --as context_files it becomes a line in the instructions";
 const DECIDED: &str = "the user has decided on it already";
 
 /// One call, in the session it came from. It reads and writes files.
@@ -697,6 +710,9 @@ impl Call {
             ));
         }
         let kind = kind.unwrap_or(now.kind());
+        if kind == Change::Hooks {
+            return Err(refused(HOOK));
+        }
         if !self.reflection.may(kind) {
             return Err(refused(
                 "the user has turned that kind of suggestion off in reflection.changes",

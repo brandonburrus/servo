@@ -137,6 +137,9 @@ pub(crate) struct Outcome {
     /// The command that the owner forbids, or with `false` wants to be asked about.
     #[serde(skip)]
     pub(crate) stops: Option<(String, bool)>,
+    /// The command that the owner wants to run each time.
+    #[serde(skip)]
+    pub(crate) runs: Option<String>,
 }
 
 /// One time that a session was read.

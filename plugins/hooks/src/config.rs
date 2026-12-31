@@ -1,7 +1,7 @@
 //! Layer-aware parsing of `hooks.handlers`.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use regex::Regex;
@@ -10,7 +10,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use servo_agent_sdk::{
-    ConfigScope, Error, HookPoint, HostContext, OutsideSandbox, PluginConfig, Result, SettingsLayer,
+    CommandHook, ConfigScope, Error, HookPoint, HostContext, OutsideSandbox, PluginConfig, Result,
+    SettingsLayer,
 };
 use url::Url;
 
@@ -103,7 +104,8 @@ struct HandlerKeys {
     #[serde(rename = "type", deserialize_with = "written")]
     #[cfg_attr(feature = "schema", schemars(with = "String", extend("enum" = ["command", "http"])))]
     kind: Option<Value>,
-    /// The program a `command` handler runs, as an absolute path. No shell reads it.
+    /// The program a `command` handler runs, as an absolute path or by its name on `PATH`. No
+    /// shell reads it.
     #[serde(deserialize_with = "written")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
     command: Option<Value>,
@@ -196,6 +198,20 @@ impl Settings {
             handlers.extend(parse_layer(&layer, host, &outside)?);
         }
         Ok(Self { handlers })
+    }
+
+    /// The programs that run whatever the event is about.
+    pub(crate) fn programs(&self) -> Vec<CommandHook> {
+        let run = self.handlers.iter().filter_map(|entry| {
+            let Transport::Command { command, args, .. } = &entry.transport else {
+                return None;
+            };
+            let named = EVENTS.iter().find(|(_, event)| *event == entry.event)?.0;
+            let command = command.to_string_lossy();
+            let hook = CommandHook::new(named, command, args.clone());
+            entry.matcher.is_none().then_some(hook)
+        });
+        run.collect()
     }
 }
 
@@ -368,11 +384,12 @@ fn parse_command(
         ));
     }
     let path = PathBuf::from(command);
-    if !path.is_absolute() {
+    let is_name = Path::new(command).file_name() == Some(path.as_os_str());
+    if !path.is_absolute() && !is_name {
         return Err(fail(
             file,
             &format!("{key}.command"),
-            "expected an absolute program path",
+            "expected an absolute program path, or the name of a program on PATH",
         ));
     }
     let args = match &entry.args {
