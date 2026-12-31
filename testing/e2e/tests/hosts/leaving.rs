@@ -83,6 +83,9 @@ fn a_host_ends_a_while_after_it_has_nothing_to_do_and_nobody_to_show_it() {
 
     // One in which nothing was written ends with its window, and is not there to come back to.
     let mut terminal = Terminal::open(home.path(), &mock, &[]);
+    // The model is only known once the session is there. A host whose terminal is lost before
+    // that still waits for one to come.
+    terminal.wait_for("mock/scenario");
     let host = shown(&home);
     terminal.signal("KILL");
     terminal.wait_for_exit();
