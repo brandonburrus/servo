@@ -1003,6 +1003,11 @@ impl Shell {
         redaction: Option<&crate::plugins::RedactionPass>,
         clock: Option<&CallClock>,
     ) -> Result<Outcome, ShellError> {
+        // A shell that keeps its folder and variables needs a shell.
+        let call = ShellCall {
+            named: call.named.filter(|_| self.executor.runs_programs()),
+            ..call
+        };
         let cwd = self.start_dir(call.dir, call.named);
         if !cwd.is_dir() {
             let left_there =

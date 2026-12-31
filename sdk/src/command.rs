@@ -314,6 +314,13 @@ pub trait Command: Send + Sync {
         Ok(None)
     }
 
+    /// Whether the owner is asked before every call with `argv`, whatever the permission mode
+    /// and the rules say. They read the [`preview`](Command::preview) of it, and an answer
+    /// holds for that one call.
+    fn always_asks(&self, _argv: &[String]) -> bool {
+        false
+    }
+
     /// Whether this command, with the arguments after its name, may only be used
     /// from the model's own `bash` line. `None` is a word known only when the line
     /// runs. What it reads from standard input has to be written out there too, in a

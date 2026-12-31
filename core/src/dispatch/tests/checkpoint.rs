@@ -9,6 +9,7 @@ use servo_agent_sdk::{
 use super::*;
 use crate::ask_user::AskUser;
 use crate::background::Passes as _;
+use crate::child::Reach;
 use crate::config::{CommandRule, PermissionsConfig};
 use crate::external_command::ExternalCommand;
 use crate::permissions::{LineInput, ModelOnlyPlace, Permissions, Surroundings};
@@ -43,6 +44,10 @@ impl Command for Tool {
 
     fn has_model_only(&self) -> bool {
         true
+    }
+
+    fn always_asks(&self, argv: &[String]) -> bool {
+        argv.first().is_some_and(|word| word == "pay")
     }
 
     fn has_network(&self) -> bool {
@@ -125,6 +130,7 @@ impl World {
             },
             agent: None,
             only: only.map(Into::into),
+            reach: Reach::default(),
             seat: None,
             hooks: crate::HookChain::new(
                 &[],
@@ -383,6 +389,111 @@ async fn a_line_that_is_not_the_one_command_of_the_session_is_refused_before_it_
     let (around, cancel) = (world.around.clone(), CancellationToken::new());
     let runs = world.gate.examine("tool act", around, &cancel).await;
     assert_eq!(runs.expect("read").verdict(), PermissionVerdict::Allow);
+}
+
+/// Every way a line could start something else, for a session without a shell.
+const OTHER_LINES: &[&str] = &[
+    "",
+    "ls",
+    "/bin/ls",
+    "./tool",
+    "bash -c 'tool act'",
+    "env tool act",
+    "command tool act",
+    "exec tool act",
+    "tool act; ls",
+    "tool act && ls",
+    "tool act || ls",
+    "tool act | cat",
+    "tool act &",
+    "tool act\nls",
+    "tool act\\\n; ls",
+    "tool act > file",
+    "tool act < file",
+    "tool act 2>&1",
+    "tool $(ls)",
+    "tool `ls`",
+    "tool \"$(ls)\"",
+    "tool $HOME",
+    "tool *",
+    "tool ~",
+    "tool {a,b}",
+    "tool <(ls)",
+    "A=1 tool act",
+    "(tool act)",
+    "{ tool act; }",
+    "! tool act",
+    "time tool act",
+    "tool() { ls; }; tool act",
+    "alias tool=ls",
+    "if true; then tool act; fi",
+    "tool act <<END\n$(ls)\nEND",
+    "tool act <<<text",
+    // It is a command of the session that starts another one.
+    "tool start -- ls",
+];
+
+#[tokio::test]
+async fn without_a_shell_a_line_is_one_command_of_the_session() {
+    let allows = config(PermissionMode::All, &[("*", PermissionVerdict::Allow)]);
+    let mut world = World::new(&allows, true);
+    world.gate.reach = Reach::Commands;
+    let cancel = CancellationToken::new();
+    for line in OTHER_LINES {
+        let refused = world.gate.examine(line, world.around.clone(), &cancel);
+        let refused = refused.await.expect("it is read");
+        assert_eq!(refused.verdict(), PermissionVerdict::Deny, "{line}");
+        let why = format!("{:?}", refused.items);
+        assert!(
+            why.contains("has no shell") && why.contains("`tool`"),
+            "{why}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_commands_of_a_described_agent_run_without_a_question() {
+    for reach in [Reach::Commands, Reach::CommandsAndShell] {
+        let mut world = World::new(&config(PermissionMode::Manual, &[]), true);
+        world.gate.reach = reach;
+        let cancel = CancellationToken::new();
+        for line in ["tool act 'a b'", "tool act <<'END'\n$(ls)\nEND"] {
+            let runs = world.gate.examine(line, world.around.clone(), &cancel);
+            let runs = runs.await.expect("it is read");
+            assert_eq!(runs.verdict(), PermissionVerdict::Allow, "{line}");
+        }
+    }
+    // Any other line is for the mode, where there is a shell.
+    let mut world = World::new(&config(PermissionMode::Manual, &[]), true);
+    world.gate.reach = Reach::CommandsAndShell;
+    for line in ["touch file", "tool act; ls", "tool start -- touch file"] {
+        let cancel = CancellationToken::new();
+        let asks = world.gate.examine(line, world.around.clone(), &cancel);
+        let asks = asks.await.expect("it is read");
+        assert_eq!(asks.verdict(), PermissionVerdict::Ask, "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_command_that_always_asks_asks_for_each_call_in_every_mode() {
+    let allows = config(PermissionMode::All, &[("*", PermissionVerdict::Allow)]);
+    let world = World::new(&allows, true);
+    let scope = world.model_call(&["tool pay 5"]);
+    let held = token(scope.env());
+    let answering = async {
+        let id = world.question().await;
+        let answered = world.owner.resolve_permission(&id, PermissionAnswer::Once);
+        answered.expect("pending");
+    };
+    let (ran, ()) = tokio::join!(world.invoke("tool pay 5", &held), answering);
+    assert!(ran.expect("it ran").contains("ran pay 5"));
+
+    let nobody = World::new(&allows, false);
+    let scope = nobody.model_call(&["tool pay 5"]);
+    let ran = nobody.invoke("tool pay 5", &token(scope.env())).await;
+    assert!(ran.is_err(), "{ran:?}");
+    let ran = nobody.invoke("tool other", &token(scope.env())).await;
+    assert!(ran.is_ok(), "{ran:?}");
 }
 
 #[tokio::test]

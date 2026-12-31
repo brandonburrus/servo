@@ -22,6 +22,7 @@ use super::Ids;
 use super::owner::{Answer, Given, Nobody, OwnerRequests, Waiting};
 use super::review::{Reviewed, Reviews};
 use crate::background::JobPass;
+use crate::child::Reach;
 use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
 use crate::hooks::{HookChain, Verdict};
@@ -212,6 +213,8 @@ pub(crate) struct Gate {
     pub(crate) read_only: bool,
     /// The one command that the model can run, when the session was started like that.
     pub(crate) only: Option<Arc<str>>,
+    /// What a line can run at all.
+    pub(crate) reach: Reach,
     pub(crate) reviews: Reviews,
 }
 
@@ -227,17 +230,16 @@ impl Gate {
         if let Some(only) = &self.only
             && !is_only(line, only, &around)
         {
-            let words = vec![Some(line.trim().to_owned())];
             let why = format!(
                 "a rule of this session: it can run only `{only}`, as one line with every word \
                  written out, and at most one here-document with a quoted end after it, such as \
                  <<'END'"
             );
-            let cause = PermissionCause::guard(why);
-            let mut refused = Examined::clear();
-            let item = PermissionItem::command(words, PermissionVerdict::Deny, cause);
-            refused.items.push(item);
-            return Some(refused);
+            return Some(refused(line, why));
+        }
+        let is_own = self.reach != Reach::Any && is_own_command(line, &around);
+        if self.reach == Reach::Commands && !is_own {
+            return Some(refused(line, without_shell(&around)));
         }
         let line = line.to_owned();
         let may_model_only = around
@@ -249,8 +251,8 @@ impl Gate {
         })
         .await
         .map(|mut examined| {
-            if self.only.is_some() {
-                // The owner is asked when it is invoked, about what it was given.
+            if self.only.is_some() || is_own {
+                // Anybody who is asked is asked when it is invoked, about what it was given.
                 let mode =
                     |item: &PermissionItem| matches!(item.cause, PermissionCause::Mode { .. });
                 examined.items.retain(|item| !mode(item));
@@ -822,6 +824,18 @@ impl Checkpoint {
                 .admit_only(caller, (argv, stdin), around(), cancel)
                 .await;
         }
+        if !is_the_owners
+            && let Some((name, words)) = argv.split_first()
+            && let Some(command) = self.around.hosted.get(name)
+            && command.always_asks(words)
+        {
+            if !live {
+                return Err("the command that started it is over".to_owned());
+            }
+            return self
+                .ask_about(caller, command.as_ref(), (argv, stdin), around(), cancel)
+                .await;
+        }
         if live && (is_the_owners || caller.has_settled(argv)) {
             return Ok(());
         }
@@ -917,7 +931,23 @@ impl Checkpoint {
         if effect == CommandEffect::Session {
             return Ok(());
         }
+        self.ask_about(caller, command.as_ref(), (argv, stdin), around, cancel)
+            .await
+    }
+
+    /// Ask the owner about this one call, with what it was given in view, whatever the rules
+    /// and the mode say.
+    async fn ask_about(
+        &self,
+        caller: &Caller,
+        command: &dyn servo_agent_sdk::Command,
+        (argv, stdin): (&[String], &[u8]),
+        around: Surroundings,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
+        let redact = |text: &str| self.gate.desk.redaction.redact_text(text);
         let line = shown(argv);
+        let words = argv.get(1..).unwrap_or_default();
         let preview = command.preview(words, stdin).await;
         let preview = preview.map_err(|error| redact(&error.to_string()))?;
         let preview = preview.unwrap_or_else(|| {
@@ -959,10 +989,47 @@ impl Checkpoint {
     }
 }
 
+/// A line that is not run, because of `why`.
+fn refused(line: &str, why: String) -> Examined {
+    let words = vec![Some(line.trim().to_owned())];
+    let cause = PermissionCause::guard(why);
+    let mut refused = Examined::clear();
+    let item = PermissionItem::command(words, PermissionVerdict::Deny, cause);
+    refused.items.push(item);
+    refused
+}
+
+/// Whether `line` is one command of the session, written out, that starts no other.
+fn is_own_command(line: &str, around: &Surroundings) -> bool {
+    literal(line).is_some_and(|read| {
+        let command = around.hosted.get(read.name());
+        command.is_some_and(|command| command.starts(&read.words[1..]).is_none())
+    })
+}
+
+/// Why a line is refused where there is no shell, with what can be run instead.
+fn without_shell(around: &Surroundings) -> String {
+    let names: Vec<String> = around
+        .hosted
+        .keys()
+        .map(|name| format!("`{name}`"))
+        .collect();
+    if names.is_empty() {
+        return "this session, which has no shell and no commands. Answer without `bash`"
+            .to_owned();
+    }
+    format!(
+        "this session, which has no shell. A line is one call of one of its commands ({}), with \
+         every word written out and text in single quotes. Pipes, redirects, variables, globs, \
+         and a second command do not work. For text on standard input, end the line with a \
+         here-document that has a quoted end, such as <<'END'",
+        names.join(", ")
+    )
+}
+
 /// Whether `line` is the command `only` of this session, written out and nothing else.
 fn is_only(line: &str, only: &str, around: &Surroundings) -> bool {
-    around.hosted.contains_key(only)
-        && literal(line).is_some_and(|words| words.first().is_some_and(|name| name == only))
+    around.hosted.contains_key(only) && literal(line).is_some_and(|read| read.name() == only)
 }
 
 /// Gives a background job what a `bash` call gets: a token of its own, and the

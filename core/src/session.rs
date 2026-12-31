@@ -2775,6 +2775,7 @@ impl Session {
             hooks: self.hooks.clone(),
             read_only: self.place.read_only,
             only: self.place.only_command.clone(),
+            reach: self.place.reach,
             reviews: Reviews {
                 session: self.settings.session_id.clone(),
                 tree: self.place.tree.clone(),
