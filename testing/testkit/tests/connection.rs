@@ -1677,7 +1677,7 @@ impl Raw {
     async fn greet(&mut self) {
         let hello = serde_json::json!({"protocol": 7, "version": "x", "client": "script"});
         let welcome = self.call(1, "hello", hello).await;
-        assert_eq!(welcome["result"]["protocol"], 6, "{welcome}");
+        assert_eq!(welcome["result"]["protocol"], 7, "{welcome}");
     }
 }
 
@@ -2070,7 +2070,7 @@ async fn another_protocol_can_only_stop_the_host() {
     assert!(welcome.running.turn, "what stopping it would interrupt");
     let refused = client.call(SendInput::new("hi")).await;
     assert!(
-        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 6")),
+        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 7")),
         "{refused:?}"
     );
     client
@@ -2094,7 +2094,7 @@ async fn a_client_is_told_when_its_host_speaks_another_protocol() {
         let welcome = serde_json::json!({
             "jsonrpc": "2.0", "id": hello["id"],
             "result": {
-                "protocol": 7, "version": "0.1.0", "session_id": "old",
+                "protocol": 8, "version": "0.1.0", "session_id": "old",
                 "running": {"turn": true, "queued": 1, "jobs": 2},
             },
         });

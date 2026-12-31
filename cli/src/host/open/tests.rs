@@ -491,7 +491,7 @@ fn a_host_of_another_protocol_is_named_with_its_version() {
             let start = saved(&root);
             let held = hold(&root);
             // An older one and a newer one.
-            for protocol in [0, 7] {
+            for protocol in [0, 8] {
                 let (file, listener) = posing(&root, std::process::id());
                 let host = std::thread::spawn(move || {
                     let (mut stream, _) = listener.accept().expect("somebody connects");

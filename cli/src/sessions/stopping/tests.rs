@@ -287,7 +287,7 @@ fn a_host_of_another_protocol_is_ended() {
                 let welcome = serde_json::json!({
                     "jsonrpc": "2.0", "id": hello["id"],
                     "result": {
-                        "protocol": 7, "version": "9.9.9", "session_id": STORED,
+                        "protocol": 8, "version": "9.9.9", "session_id": STORED,
                         "running": {"turn": true, "queued": 0, "jobs": 0},
                     },
                 });

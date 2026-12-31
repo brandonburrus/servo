@@ -159,7 +159,7 @@ async fn a_host_of_another_protocol_is_not_joined() {
         let welcome = serde_json::json!({
             "jsonrpc": "2.0", "id": hello["id"],
             "result": {
-                "protocol": 7, "version": "9.9.9", "session_id": "old",
+                "protocol": 8, "version": "9.9.9", "session_id": "old",
                 "running": {"turn": false, "queued": 0, "jobs": 0},
             },
         });

@@ -616,6 +616,39 @@ fn several_questions_are_one_form_and_one_that_waits_comes_after_the_turn() {
     editor.quit();
 }
 
+/// A plan is read in the chat, a form takes the answer, and its tasks are the editor's plan.
+#[test]
+fn a_plan_is_answered_by_a_form_and_its_tasks_are_shown() {
+    let write = "printf '%s\\n' --- 'title: Greet' tasks: '  - Write the greeting' \
+                 '  - Translate it' --- '' 'It says hello.' > \"$SESSION/plan/1/plan.md\"
+                 plan propose";
+    let home = Home::new();
+    let replies = vec![
+        calls("plan start 'to look first'"),
+        calls(write),
+        says("Read it."),
+        calls("plan done 1 && plan drop 2 'one language is enough'"),
+        says("It greets."),
+    ];
+    let mock = Mock::start(replies);
+    let mut editor = Editor::start(&home, &mock, forms());
+    let id = editor.open(home.path());
+    let prompt = editor.send(&id, "greet people");
+    let (asked, form) = editor.asks("elicitation/create");
+    let offered = form["requestedSchema"]["properties"]["choice"]["oneOf"].to_string();
+    assert!(offered.contains("approve"), "{form:#}");
+    assert!(!offered.contains("hand_off"), "{form:#}");
+    let answer = json!({"choice": "approve", "answer": "Be brief"});
+    editor.reply(&asked, json!({"action": "accept", "content": answer}));
+    assert_eq!(editor.stopped(prompt), "end_turn");
+    eventually("the plan is carried out", || mock.received() == 5);
+    let told = mock.requests()[3].to_string();
+    assert!(told.contains("Be brief"), "{told}");
+    assert!(told.contains("It says hello."), "{told}");
+    editor.call("session/close", json!({"sessionId": id}));
+    editor.quit();
+}
+
 /// A project with a config of its own, which runs a command.
 fn project(home: &Home) -> PathBuf {
     let project = home.path().join("project");
