@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { Settings } from "../model/settings";
 import { short, spelled } from "../model/seen";
-import { COLORS, Icon, SPACE_ICONS, SpaceIcon } from "./icons";
-
-const COLUMNS = 10;
+import { IconPicker } from "./IconPicker";
+import { COLORS, SpaceIcon, isSpaceIcon } from "./icons";
 
 /** What a workspace is called and how it looks, in the settings. */
 export function Workspace({ settings, root }: { settings: Settings; root: string }) {
   const space = settings.spaces.find((it) => it.root === root);
   const [isOpen, setOpen] = useState(false);
-  const [text, setText] = useState("");
   const [name, setName] = useState<string | null>(null);
   const kept = useRef<string | null>(null);
   kept.current = name;
@@ -26,9 +24,7 @@ export function Workspace({ settings, root }: { settings: Settings; root: string
   if (!space) return settings.isRead ? <p className="none">This workspace is not in the app any more.</p> : null;
 
   const color = space.color && Object.hasOwn(COLORS, space.color) ? space.color : "gray";
-  const icon = space.icon && SPACE_ICONS.includes(space.icon) ? space.icon : "folder";
-  const wanted = text.trim().toLowerCase().replace(/\s+/g, "-");
-  const icons = SPACE_ICONS.filter((it) => it.includes(wanted));
+  const icon = space.icon && isSpaceIcon(space.icon) ? space.icon : "folder";
   const bad = settings.refusal(`workspace/${root}`)?.message;
   return (
     <>
@@ -60,42 +56,9 @@ export function Workspace({ settings, root }: { settings: Settings; root: string
         <div className="srow">
           <span style={{ flex: 1 }}>Icon</span>
           <SpaceIcon icon={icon} color={color} size={18} />
-          <button type="button" className="ch lt" aria-expanded={isOpen} onClick={() => { setOpen(!isOpen); setText(""); }}>{isOpen ? "Done" : "Change…"}</button>
+          <button type="button" className="ch lt" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>{isOpen ? "Done" : "Change…"}</button>
         </div>
-        {isOpen && (
-          <div className="srow" style={{ alignItems: "flex-start" }}>
-            <span style={{ flex: 1 }} />
-            <div style={{ width: 366, display: "flex", flexDirection: "column", gap: 8, padding: "2px 0 4px" }}>
-              <label className="well" style={{ display: "flex", alignItems: "center", gap: 7, height: 28, padding: "0 10px", borderRadius: 9 }}>
-                <Icon of="FIND" />
-                <input
-                  autoFocus type="text" aria-label="Find an icon" placeholder="Find an icon" spellCheck={false} value={text}
-                  onChange={(event) => setText(event.target.value)}
-                />
-              </label>
-              <div
-                className="scroll icos" role="group" aria-label="Icon"
-                onKeyDown={(event) => {
-                  const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowDown: COLUMNS }[event.key];
-                  if (!by) return;
-                  event.preventDefault();
-                  const all = [...event.currentTarget.children] as HTMLElement[];
-                  all[all.indexOf(document.activeElement as HTMLElement) + by]?.focus();
-                }}
-              >
-                {icons.map((it) => (
-                  <button
-                    key={it} type="button" className={`ic ${it === icon ? "on" : ""}`} aria-label={it.replaceAll("-", " ")} title={it.replaceAll("-", " ")}
-                    aria-pressed={it === icon} onClick={() => settings.dress(root, { icon: it })}
-                  >
-                    <SpaceIcon icon={it} color={color} size={17} stroke={1.3} />
-                  </button>
-                ))}
-                {!icons.length && <span style={{ gridColumn: "1 / -1", padding: "6px 4px", color: "var(--dim)" }}>No icon matches.</span>}
-              </div>
-            </div>
-          </div>
-        )}
+        {isOpen && <IconPicker icon={icon} color={color} pick={(it) => settings.dress(root, { icon: it })} />}
         {bad && <div className="srow"><span className="hp bd" role="alert">{bad}</span></div>}
       </div>
       <div className="card2">

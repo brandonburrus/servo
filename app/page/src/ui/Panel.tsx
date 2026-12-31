@@ -91,7 +91,7 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
           <>
             <div style={{ containerType: "inline-size", containerName: "ptop" }}>
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
-                <Segments label="Show">
+                <Segments label="Show" className="segs tabs">
                   {tabs.map((it) => (
                     <button key={it} type="button" className={`sg ${tab === it ? "on" : ""} ${it === "Browser" && at.hasNewBrowser ? "isnew" : ""}`} aria-pressed={tab === it} onClick={() => {
                       // Once more, and it goes from one of them to the list.
