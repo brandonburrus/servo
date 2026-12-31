@@ -15,8 +15,8 @@ could change something, and holds back the risky ones.
 
 Permission decides only whether a command starts. What it can reach once it runs is up to the
 [sandbox](/docs/use/sandbox/), and allowing a command never widens that: a
-`git push` over SSH that you allow still stops at the sandbox, which keeps your keys closed. Servo has
-a sandbox on macOS only, so elsewhere permission is the control you have.
+`git push` over SSH that you allow still stops at the sandbox, which keeps your keys closed. Where
+the sandbox cannot run, such as on Linux without bubblewrap, permission is the control you have.
 
 ## Ask before a command runs
 
@@ -365,7 +365,7 @@ and cannot open one of them.
 
 Servo checks them twice. Before a line runs, it checks the paths written in it,
 including `rm -rf migrations` and `cd migrations && touch 2.sql`. While the line
-runs, the macOS sandbox blocks the same files, so a script that never named the
+runs, the sandbox blocks the same files, so a script that never named the
 file is stopped too.
 
 When the sandbox stops a command at an `ask` file, Servo asks whether to run the
@@ -374,7 +374,7 @@ failure, as `./migrate.sh || true` does. Anything the command did the first time
 happens twice. A `deny` file is never offered.
 
 <Callout type="warning" label="Without a sandbox">
-With `sandbox.mode` set to `none`, which is the default off macOS, only the paths
+With `sandbox.mode` set to `none`, which is the default on Linux without bubblewrap, only the paths
 written in a command are checked. A script can still reach the files.
 `/permissions` and `servo doctor` say so.
 </Callout>
@@ -472,8 +472,8 @@ Permission reads the line before it runs, so it is a guardrail in front of the
 sandbox. It does not cover:
 
 - Programs no line names. A script the model wrote, `make`, `python -c`, or a
-  changed `PATH` runs programs no rule sees. File rules still hold for those on
-  macOS.
+  changed `PATH` runs programs no rule sees. File rules still hold for those in
+  the sandbox.
 - A command inside a program Servo does not look through, such as `ssh` or
   `docker exec`. Name that program in a rule instead, as `"ssh": "ask"`.
 - A model that sets out to get around it with no sandbox on. A script can edit

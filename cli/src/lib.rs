@@ -115,6 +115,8 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
 /// serves its session itself.
 #[doc(hidden)]
 pub fn run_in_process(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
+    #[cfg(target_os = "linux")]
+    servo_agent_core::check_linux_sandbox(|| servo_agent_plugin_sandbox::missing().is_none());
     plugins::install(program, plugins);
     dispatch(program, std::env::args_os())
 }
@@ -497,6 +499,21 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Session(SessionArgs::LsThere {
+            machine,
+            running,
+            archived,
+            json,
+            limit,
+        }) => {
+            let listed = driving_runtime().and_then(|runtime| {
+                runtime.block_on(far::list(&machine, running, archived, json, limit))
+            });
+            match listed {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Session(SessionArgs::Ls {
             all,
             running,
@@ -987,6 +1004,12 @@ fn surface_on(
         sources.user_config.as_deref(),
         &sandbox.read_deny,
     );
+    if terminal.lists_there() && !lists_on_screen() {
+        return Err(Fail::new(
+            "the list of sessions needs a terminal",
+            format!("servo session ls --on {machine} prints it"),
+        ));
+    }
     // While `ssh` may still ask for something, and before anything is drawn.
     let attached = runtime.block_on(far::Attached::to(machine, terminal))?;
     let policy = ProjectConfigPolicy::UserOnly;
@@ -994,6 +1017,7 @@ fn surface_on(
     let presentation = manager::presentation_of(&tui);
     let start = FrontendStart::default()
         .with_resume(attached.resume.clone())
+        .with_sessions(attached.lists)
         .with_model(terminal.model.clone())
         .with_effort(terminal.effort.clone())
         .with_prompt(terminal.prompt.clone())

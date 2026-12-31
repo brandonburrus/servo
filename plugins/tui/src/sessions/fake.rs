@@ -1,6 +1,6 @@
 //! A library of sessions that a test has written down.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -25,6 +25,8 @@ pub(crate) struct FakeLibrary {
     pub(crate) unread: Mutex<usize>,
     pub(crate) archived: Mutex<Vec<SessionId>>,
     pub(crate) kept: Mutex<Vec<SessionId>>,
+    /// The project of each, when they are on another machine.
+    pub(crate) roots: Mutex<Option<BTreeMap<SessionId, PathBuf>>>,
     /// What is said to go with a session, and what is left of it once it is deleted.
     pub(crate) goes: Mutex<Option<Deletion>>,
     pub(crate) left: Mutex<Vec<String>>,
@@ -97,7 +99,8 @@ impl SessionLibrary for FakeLibrary {
         Ok(StoredList::new(listing)
             .with_ended(ended)
             .with_archived(archived)
-            .with_kept(kept))
+            .with_kept(kept)
+            .with_roots(self.roots.lock().expect("not poisoned").clone()))
     }
 
     async fn mark_seen(&self, id: &SessionId) -> Result<()> {

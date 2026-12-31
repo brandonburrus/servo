@@ -47,6 +47,7 @@ Checks always run in this fixed order:
 | `credentials` | Configured providers and model roles, and the key source for each role. See [The `credentials` check](#the-credentials-check). Skips when configuration failed or no providers or roles are configured. |
 | `trust` | The repository root and trust state. A trusted project passes, an untrusted project warns with the `servo trust grant` command to run in the root, and a malformed or unreadable trust store fails. Outside a Git repository, trust is skipped. |
 | `permissions` | The [permission](/docs/use/permissions/#ask-before-a-command-runs) mode a new session here starts in, and how many command and file entries apply, a project's included. See [The `permissions` check](#the-permissions-check). Skips when configuration could not be loaded. |
+| `sandbox` | Which [sandbox](/docs/use/sandbox/) holds the commands. Warns when there is none because bubblewrap cannot run, and fails when your configuration asks for that one. The hint says how to fix it. |
 | `terminal` | What the terminal can do. See [The `terminal` check](#the-terminal-check). Never fails. |
 | `git` | `git --version` and the repository root. See [The `git` check](#the-git-check). |
 | `storage` | What stored sessions take against [`session.storage.limit`](/reference/configuration/config-json/#session), the free space on their disk, and the memory that running sessions use. See [The `storage` check](#the-storage-check). Skips when configuration could not be loaded. |
@@ -176,6 +177,7 @@ plugins      PASS  14 plugins enabled
 credentials  PASS  the environment credential is set
 trust        PASS  project at /repo is trusted
 permissions  PASS  mode auto, 2 command entries, 1 file entry, reviewed by openai/gpt-6-luna
+sandbox      PASS  macos holds the commands
 terminal     PASS  stdin pipe, stdout pipe (color off), stderr pipe; no truecolor; size unavailable
 git          PASS  Git 2.47.1; repository at /repo
 storage      PASS  stored sessions take 1.8 GiB of 16 GiB; 212 GiB free on the disk; 2 sessions running, using 96 MiB of memory

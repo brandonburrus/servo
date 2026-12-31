@@ -94,8 +94,9 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | Method | Params | Answer |
 |---|---|---|
 | `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, the branches that hold its work as `worked`, `archived`, `kept`, `ended`, what its work came to until the owner has seen it, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due while no surface had it in view, and `attended`, whether any surface has it in view |
-| `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
+| `sessions.watch` | none | `sessions` that run now, with `ended` on one that rests with no surface, as in `sessions.list`. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
+| `sessions.events` | `id`, `around?` (a `seq` from a search) | `events`, the newest ones or those around it, and whether there are `more`. For a surface that draws events itself, as the terminal does [over SSH](#over-ssh). It starts no host |
 | `sessions.blob` | `id`, `blob`, `offset?` | A part of a file that was sent in the session, as `blob.read` answers it, from the store. It starts no host |
 | `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`, `base?`}, `as?`, `browser?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
@@ -554,8 +555,15 @@ Servo's own, and both machines need Servo.
 - **It stops trying** only when the machine answers and the session cannot be opened there, for example since
   its Servo is another one now. The terminal then ends with the reason.
 - **`-r` opens the newest session there**, or one by its ID or title. `--cwd` starts one, and the project is
-  trusted by the same question. `--fork`, `--agent`, `--read-only`, `--simple`, and `--sessions` are refused,
-  as are `/sessions`, `/provider`, and `/update`, which would act on this machine.
+  trusted by the same question. `--fork`, `--agent`, `--read-only`, and `--simple` are refused, as are
+  `/provider` and `/update`, which would act on this machine.
+- **Without either it opens the list of the sessions there**, of every project, under `Sessions on <machine>`.
+  `/sessions` over a session shows the same list as on that machine, with its project first. Search, preview,
+  a new session, and everything else in the list act there, and so do `/usage` and `/storage`. An export is a
+  file there. The list reads the projects from the rows, so a folder that is typed for a new session is only
+  checked when it starts. If the connection is lost while there is only the list, that connects again too.
+- **`servo session ls --on <machine>`** prints the sessions of every folder there, with `--running`,
+  `--archived`, `--limit`, and `--json` as here. It is refused for the agent, as every use of `--on` is.
 
 ## Security
 
