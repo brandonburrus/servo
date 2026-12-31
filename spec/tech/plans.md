@@ -254,7 +254,7 @@ A list goes stale because nothing brings the model back to it. Servo does, with 
 
 ## What the owner sees
 
-The screens are in the mock. In the terminal:
+The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot), which the owner has not approved. In the terminal:
 
 - **Over the prompt field**, before the goal: `Plan: Planning`, `Plan: Needs you`, then `Plan: 2 of 4`.
 - **When plan mode starts**, a line with the model's reason and what is held, or `not enforced`.
