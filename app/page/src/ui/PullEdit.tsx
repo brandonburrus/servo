@@ -354,6 +354,8 @@ export function PullButton({ at, pull }: { at: Conversation; pull: PullMark | nu
   if (at.isNew || at.inside || (pull ? !at.merge : !at.branch)) return null;
   const isOn = it.isOn(pull?.number ?? 0);
   if (!pull && it.isMaking) return <span className="pbn glass pbw" role="status"><Wheel />Creating PR</span>;
+  // Without work of its own there is nothing to open one for.
+  if (!pull && !it.hasWork) return null;
   const toggle = () => {
     if (!isOpen) void at.readMerge();
     setOpen(!isOpen);
@@ -405,10 +407,13 @@ export function PullOptions({ at, pull, close, style, under }: { at: Conversatio
         {pull && !at.merge ? <div className="amr amh"><Bar w={180} /></div> : <Merge at={at} number={number} isDraft={isDraft} {...(isOn && pull ? { says: spelled(at.mergeOf(number)?.on?.paused ?? at.mergeOf(number)?.says ?? "") } : {})} />}
       </div>
       {!pull && (
+        <>
+        <div className="sepl" />
         <div className="pwf pbf">
           <span className="sm2" style={{ flex: 1 }}>Servo commits, pushes, and writes the title and text.</span>
           <button type="button" className="ch go" onClick={() => { close(); void it.make(); }}>{nameFor(isDraft)}</button>
         </div>
+        </>
       )}
     </Pop>
   );
@@ -420,7 +425,7 @@ export function usePullHere(at: Conversation): { pull: PullMark | null; isMaking
   useStore(at.repository);
   const it = useStore(at.merging);
   const pull = at.pull && isPending(at.pull.state) ? at.pull : null;
-  if (!at.repository.isShown || at.isNew || at.inside || (!pull && !at.branch)) return null;
+  if (!at.repository.isShown || at.isNew || at.inside || (!pull && !(at.branch && (it.hasWork || it.isMaking)))) return null;
   return pull ? {
     pull, isMaking: false, name: `Show pull request #${pull.number}`, icon: lookOf(pull.state).icon,
     go: () => {

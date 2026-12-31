@@ -225,7 +225,7 @@ export function Sidebar({ desk, place, hide, search }: {
               hover.hide();
               setMenu(menu === "view" ? null : "view");
             }}
-            style={at(arranged, { right: 2, zIndex: 2 })}
+            style={at(arranged, { right: 1, zIndex: 2 })}
           >
             <Icon of="FILTER" />
           </button>
@@ -523,7 +523,7 @@ function Session({ item, group, y, h, where, isApart, isOff, isChosen, showsTime
         }}
         aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1], item.pull && `Pull request ${item.pull.number}, ${lookOf(item.pull.state, item.pull.isMerging).name}`].filter(Boolean).join(", ")}
         style={{
-          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 8, padding: "calc((var(--row) - 18px) / 2) 8px 0 32px",
+          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 8, padding: "calc((var(--row) - 18px) / 2) 7px 0 32px",
           display: "flex", gap: 8, alignItems: "flex-start",
         }}
       >

@@ -11,6 +11,9 @@ import { JobsButton } from "./JobList";
 import { PullOptions, usePullHere } from "./PullEdit";
 import { MenuItem, SessionItems, useMenuKeys } from "./RowMenu";
 
+/** The longest that the menu waits before it opens, in milliseconds. */
+const WAITS = 400;
+
 /** At the right over the conversation, in one group: its jobs, its branch, and everything else that can be done with it. */
 export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; place: Place }) {
   useStore(desk);
@@ -27,6 +30,17 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
   // An agent has no pull request of its own.
   const own = agent ? null : pull;
   const close = () => setOpen(null);
+  // The menu keeps its rows while it is open.
+  const listed = useRef(own);
+  const wasOpen = useRef(false);
+  if (open !== "more" || !wasOpen.current) listed.current = own;
+  wasOpen.current = open === "more";
+  const offer = listed.current;
+  const opens = async () => {
+    // Whether there is something to create a pull request for is mostly known. Otherwise the menu waits a moment for it.
+    if (!agent && at.canPull && at.merging.hasWork === null) await Promise.race([at.merging.seeksWork(), new Promise((done) => setTimeout(done, WAITS))]);
+    setOpen("more");
+  };
   const pick = (does: () => void) => () => { close(); does(); };
   return (
     <>
@@ -39,7 +53,7 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
         {item && (
           <button
             ref={button} type="button" className="ib" aria-label="More" title="More" aria-haspopup="menu" aria-expanded={open === "more"}
-            onClick={() => setOpen(open ? null : "more")}
+            onClick={() => (open ? close() : void opens())}
           ><Icon of="MORE" /></button>
         )}
       </span>
@@ -49,9 +63,9 @@ export function TopGroup({ at, desk, place }: { at: Conversation; desk: Desk; pl
           {...keys} className={`glass pop tr ${open === "more" ? "on" : ""}`} role="menu" aria-label="More" inert={open !== "more"}
           style={{ position: "absolute", top: 0, left: 0, width: 236, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 4, outline: "none" }}
         >
-          {own && !own.isMaking && (
+          {offer && !offer.isMaking && (
             <>
-              <MenuItem name={own.name} icon={own.icon} pick={pick(own.go)} />
+              <MenuItem name={offer.name} icon={offer.icon} pick={pick(offer.go)} />
               <MenuItem name="Pull request options" icon="settings-2" pick={() => { void at.readMerge(); setOpen("pull"); }} />
               <div className="sepl" />
             </>

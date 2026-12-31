@@ -46,7 +46,7 @@ export function Pulls({ at, place, host, isOpen: isShown, isWide }: { at: Conver
   // The list says which ones there are beside the session's own.
   useEffect(() => {
     if (isShown) void at.readMerge();
-  }, [at, isShown, number]);
+  }, [at, isShown, number, own?.state]);
   return number === null ? <List {...{ at, all, own }} /> : <One key={number} {...{ at, place, host, all, own, number, isWide }} />;
 }
 

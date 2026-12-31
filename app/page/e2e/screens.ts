@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect } from "vitest";
 import { look, wait } from "./app";
-import { covered, crooked, unlike } from "./level";
+import { covered, crooked, uneven, unlike } from "./level";
 import { scenes } from "./shell";
 import { small } from "./small";
 import { type Browser, Driver } from "./webkit";
@@ -72,6 +72,7 @@ export async function isLevel(name: string, isOpen = false) {
   expect(await page.run(crooked), name).toEqual([]);
   expect((await page.run(small)).filter((it) => !OF_OTHERS.has(it)), name).toEqual([]);
   expect(await page.run(unlike), name).toEqual([]);
+  expect(await page.run(uneven), name).toEqual([]);
   // What is open lies over the others, as it should.
   if (isOpen) return;
   let found = await page.run(covered);

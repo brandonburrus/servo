@@ -218,6 +218,29 @@ test("the menu above the conversation creates the pull request, and says how", a
   expect(await texts(".pst")).toEqual(["Open"]);
 });
 
+test("without work of its own a session offers no pull request", async () => {
+  const start = async (more: string) => {
+    await open(`scene=reading&github=servo${more}`);
+    await click(".side .row", "Fix flaky login test");
+    await click('button[aria-label="Show the side panel"]');
+    await wait(400);
+    await click("aside .segs .sg", "Pull requests");
+    await wait(700);
+  };
+  const offered = async () => {
+    const button = (await texts(".pbn")).length;
+    await click('header button[aria-label="More"]');
+    await wait(500);
+    const rows = await texts('.pop.on[aria-label="More"] .opt');
+    return { button, row: rows.filter((it) => it.includes("Create PR")).length };
+  };
+  await start("");
+  expect(await offered()).toEqual({ button: 1, row: 1 });
+  await start("&unchanged");
+  await isLevel("the pull requests, with nothing to create one for");
+  expect(await offered()).toEqual({ button: 0, row: 0 });
+});
+
 test("Auto-Merge on the page of a pull request", async () => {
   await pulls("&asks");
   await click(".amt [role=switch]");

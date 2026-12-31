@@ -61,6 +61,13 @@ test("menus stand under their buttons, at one distance", async () => {
   await isUnder("[data-jobs]");
 });
 
+test("the buttons on a project's row have the same room on each side", async () => {
+  await open("scene=thought");
+  await page.move((await page.run(look, ".wsh", null, false))!);
+  await until("they are there", () => getComputedStyle(document.querySelector(".wsh:hover .acts")!).opacity === "1");
+  await isLevel("a project under the pointer");
+});
+
 test("projects fold: one alone, and all of them with their heading", async () => {
   await open("scene=thought");
   const tops = () => page.run(() => [...document.querySelectorAll(".wsh:not(.off)")].map((it) => it.getBoundingClientRect().top).sort((a, b) => a - b));

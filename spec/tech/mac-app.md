@@ -335,7 +335,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
 - **It follows Apple's Human Interface Guidelines** for macOS 26, but the sidebar is one plain color with
   a thin outline, like the panel, and not Liquid Glass. The toolbar's buttons have a soft ground without a rim or a shadow, so that the message field stands out. The message field and Servo's menus are drawn by Servo to look like it, because glass over a solid page shows next to nothing. What is read is always on solid ground: the conversation,
   the panel with its code and terminals, dialogs, settings, and the pages of the first start. Glass is never on glass.
-- **Only the message field has the rim and the lit edge of glass.** Menus, cards, and widgets have the thin plain outline of the sidebar.
+- **Only the message field has the rim and the lit edge of glass**, and `Send` in it. Every other button is one flat color. Menus, cards, and widgets have the thin plain outline of the sidebar.
 - **In dark the grounds are cool grays**, without the purple of the brand. The panel is a little lighter than the window, and code in it is darker. In light they are cream.
 - **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
   Buttons that are on, folders, what the owner wrote, and the settings have none, and the settings look like
@@ -346,6 +346,7 @@ opens the session there, with the field of `⌘F` open on the longest word that 
   app remembers it. The window's own buttons keep their size, so what is beside them stays clear of them
   and level with them at any zoom: from 125% on, what is in the top strip grows only as far as it has room there. In full screen macOS hides the buttons, and their gap closes.
 - **A menu stands 6 points from its button**, or from the group that the button is in, and at one line with a side of it. Where the window ends it moves in.
+  Its lines and what its rows begin with are 16 from its edge, and a small button in a row has the same room above, below, and beside it. A test measures that in every menu.
 - **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
   edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
 - **Menus have an icon for each entry**, except for models, whose provider has its logo where it is named.
@@ -833,9 +834,10 @@ menu of a workspace and of a session, opens the folder in the terminal app that 
 - **Auto-Merge has a switch in that box**, for one that is this session's. `Options` has what Servo looks after and how it ends, and `Use these from now on` makes that the
   [defaults](auto-merge.md#settings). What the owner has to agree to first stands under the switch. While it is on, the line says what it waits for, and has `Continue` when it stopped by itself. The pull request then has an icon of its own
   wherever its state is shown, the sidebar included: the one for its state, with a bolt.
-- **The icon in the conversation's header creates the pull request.** A click has [the model prepare it](auto-merge.md#opening-one), and its page opens once it is there. The arrow beside the icon opens `Draft first`,
-  Auto-Merge with the same options, and `Create PR`. Once the session has an open one, the icon opens its page, and the arrow has Auto-Merge and `Mark as ready for review`.
+- **`More` over the conversation creates the pull request.** A click has [the model prepare it](auto-merge.md#opening-one), and its page opens once it is there. `Pull request options` has `Draft first`,
+  Auto-Merge with the same options, and `Create PR`. Once the session has an open one, `More` opens its page, and the options have Auto-Merge and `Mark as ready for review`.
 - **The same button is at the top right of the view**: `Create PR` over the list, and `Auto-Merge` over the session's own.
+- **Creating one is offered only when the branch has something that its base lacks**, committed or not. After its pull request was merged, only what is not committed counts, since the rest can be there under another commit.
 - **It merges nothing itself**, and changes only what the owner presses ([ADR-0166](../adr/0166-the-app-changes-pull-requests-for-the-owner.md)). Everything else is behind `Open on GitHub`.
 - **What others wrote is data.** Titles, texts, and comments are drawn as [Markdown](#markdown) without loading pictures from elsewhere, and reach the model only when the
   owner attaches them, [marked as from outside](github.md#the-reference-block).

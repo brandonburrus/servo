@@ -135,7 +135,7 @@ export function changes(ask: (method: string, params: object) => void) {
       case "changes":
         return {
           about: "What this session changed.", root: "/Users/sam/api", view: params.view!,
-          files: FILES.map(({ hunks: _, ...it }) => it),
+          files: new URLSearchParams(location.search).has("unchanged") ? [] : FILES.map(({ hunks: _, ...it }) => it),
         } satisfies Servo.ChangeSet;
       case "changes.file":
         if (params.around && params.set!.files[0]!.path === "src/router.rs") return { kind: "hunks", hunks: params.set!.files[0]!.status === "modified" && params.set!.about === "" ? back([WHOLE]) : [WHOLE] };
