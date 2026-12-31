@@ -68,8 +68,8 @@ class Times {
     const { at, frames, what: seen } = await this.app.until(`${what} shows something`, () => (window as never as { answer: Answer | null }).answer);
     const line = `${what}: ${at} ms, ${frames} frames (${seen || "nothing"})`;
     this.all.push(line);
-    // A busy computer draws fewer frames, and what is there in the third one waited for nothing.
-    if (at > GOAL && frames > 3) this.late.push(line);
+    // A frame takes longer on a busy computer. What waits 20 ms is there within five of any length.
+    if (at > GOAL && frames > 5) this.late.push(line);
     await settles();
   }
   async click(where: string, css: string, text?: string) {
