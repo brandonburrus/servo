@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
-    ConfigAdmin, Error, FrontendServices, OfferedPrice, OpenPage, Page, PageAction, PageAnswer,
+    ConfigAdmin, ConfigApply, Error, FrontendServices, OfferedPrice, OpenPage, Page, PageAction, PageAnswer,
     PageChoice, PageField, PageKey, PagePart, PageQuestion, PermissionMode, PermissionReport,
     ProviderAdmin, ProviderSetup, Result, ReviewContext, ReviewerChoice, ReviewerChoices, Role,
     SecretValue, SessionHandle, SetupKey, Sheet,
@@ -13,6 +13,7 @@ use servo_agent_sdk::{
 
 use super::page::{Part, TITLE, sees};
 use super::screen::{place, told};
+use crate::apply::apply;
 use crate::text::plain;
 
 /// What the ids of the actions say.
@@ -77,7 +78,8 @@ impl Choosing {
             let chosen = at.and_then(|at| listed.choices[at]);
             let done = match (act.action.as_str(), chosen) {
                 (action::USE, Some(at)) => {
-                    self.choose(&*page, &offered, &offered.choices[at]).await
+                    self.choose(services, &*page, &offered, &offered.choices[at])
+                        .await
                 }
                 (action::ALL, _) => self.any(services, &*page).await,
                 _ => None,
@@ -262,13 +264,14 @@ impl Choosing {
         if self.is_current(choice) {
             return None;
         }
-        self.choose(page, &offered, choice).await
+        self.choose(services, page, &offered, choice).await
     }
 
     /// Make `choice` the reviewer, once the person has seen who is new to their commands and
     /// has given the key it needs.
     async fn choose(
         &self,
+        services: &dyn FrontendServices,
         page: &dyn OpenPage,
         offered: &ReviewerChoices,
         choice: &ReviewerChoice,
@@ -288,7 +291,7 @@ impl Choosing {
                 None => self.written(choice).await,
             };
             return match done {
-                Ok(saved) => Some(self.applied(choice, &saved).await),
+                Ok(saved) => Some(self.applied(services, choice, &saved).await),
                 Err(error) => {
                     page.say(&format!("It could not be saved: {}", told(&error)));
                     None
@@ -443,10 +446,15 @@ impl Choosing {
     }
 
     /// Have what was saved apply, and say how that went.
-    async fn applied(&self, choice: &ReviewerChoice, path: &str) -> String {
+    async fn applied(
+        &self,
+        services: &dyn FrontendServices,
+        choice: &ReviewerChoice,
+        path: &str,
+    ) -> String {
         let place = place(Some(path).filter(|path| !path.is_empty()));
         let model = plain(&choice.model);
-        match self.session.apply_config().await {
+        match apply(services, &self.session, ConfigApply::Reload).await {
             Err(error) => format!(
                 "Saved in {place}, but this session goes on without it: {}",
                 told(&error)

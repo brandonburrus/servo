@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    ConfigAdmin, Error, FrontendServices, NoticeKind, OpenPage, PageAct, PageAnswer, PageChoice,
+    ConfigAdmin, ConfigApply, Error, FrontendServices, NoticeKind, OpenPage, PageAct, PageAnswer, PageChoice,
     PageField, PagePart, PagePreview, PageQuestion, PermissionAccess, PermissionMode,
     PermissionPattern, PermissionVerdict, ProviderAdmin, Result, SessionHandle,
 };
@@ -13,6 +13,7 @@ use super::reviewer::Choosing;
 use super::rule::{Owned, typed};
 use super::words::{VERDICTS, choice, mode};
 use super::{check, choose, forget, words};
+use crate::apply::apply;
 use crate::text::plain;
 
 /// What a new rule can be about: what it is called, an example, what to ask for it, and an
@@ -60,6 +61,7 @@ pub(crate) async fn open(
     let shown = Shown::of(&facts);
     let page = services.open_page(shown.page(Shown::part(part))).await?;
     let mut screen = Screen {
+        services,
         page,
         session,
         config,
@@ -95,7 +97,8 @@ async fn read(session: &dyn SessionHandle, config: Option<&dyn ConfigAdmin>) -> 
     }
 }
 
-struct Screen {
+struct Screen<'a> {
+    services: &'a dyn FrontendServices,
     page: Box<dyn OpenPage>,
     session: Arc<dyn SessionHandle>,
     config: Option<Arc<dyn ConfigAdmin>>,
@@ -104,7 +107,7 @@ struct Screen {
     shown: Shown,
 }
 
-impl Screen {
+impl Screen<'_> {
     async fn act(&mut self, act: &PageAct) {
         let item = self.shown.item(act.row()).cloned();
         match (act.action.as_str(), item) {
@@ -392,7 +395,7 @@ impl Screen {
                 return false;
             }
         };
-        let applied = self.session.apply_config().await;
+        let applied = apply(self.services, &self.session, ConfigApply::Reload).await;
         self.refresh(verdict.map(|_| pattern)).await;
         let place = place(change.config_path.as_deref());
         let said = match (applied, verdict) {
