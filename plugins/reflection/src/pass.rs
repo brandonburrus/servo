@@ -248,6 +248,13 @@ fn room(model: &dyn OwnModel) -> u64 {
     }
 }
 
+/// The session that a pass reads, with the others.
+struct Reads<'a> {
+    sessions: &'a dyn PastSessions,
+    past: &'a PastSession,
+    text: &'a Text,
+}
+
 /// What a pass looks for besides lessons.
 struct Looks {
     flows: Option<Flows>,
@@ -629,13 +636,16 @@ impl Reflection {
     /// does not have its turn, because one of each kind is written in a pass.
     async fn times(
         &self,
-        sessions: &dyn PastSessions,
-        past: &PastSession,
-        text: &Text,
+        reads: &Reads<'_>,
         plan: &Plan,
         has_turn: bool,
         noted: &mut Vec<Noted>,
     ) -> Result<Result<Vec<(Time, i64)>, &'static str>, NotRead> {
+        let Reads {
+            sessions,
+            past,
+            text,
+        } = *reads;
         let same = plan.before.as_ref();
         let same = same.and_then(|id| {
             let is_it = |one: &Noted| one.id == *id && one.came == plan.came;
@@ -944,12 +954,16 @@ impl Reflection {
                 }
             }
         }
+        let reads = Reads {
+            sessions: sessions.as_ref(),
+            past,
+            text: &text,
+        };
         if let Some(flows) = &looks.flows {
             let (mut tries, mut is_written) = (0, false);
             for plan in by_hand::check(&said, &text).into_iter().take(MOST_PLANS) {
                 let has_turn = !is_written && tries < TRIES;
-                let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, &plan, has_turn, &mut noted);
+                let times = self.times(&reads, &plan, has_turn, &mut noted);
                 let times = match times.await? {
                     Ok(times) => times,
                     Err(why) => {
@@ -999,8 +1013,7 @@ impl Reflection {
             let (mut tries, mut is_written) = (0, false);
             for plan in helpers::check(&said, &text).into_iter().take(MOST_PLANS) {
                 let has_turn = !is_written && tries < TRIES;
-                let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, &plan, has_turn, &mut noted);
+                let times = self.times(&reads, &plan, has_turn, &mut noted);
                 let times = match times.await? {
                     Ok(times) => times,
                     Err(why) => {
@@ -1050,8 +1063,7 @@ impl Reflection {
             let (mut tries, mut is_written) = (0, false);
             for plan in jobs::check(&said, &text).into_iter().take(MOST_PLANS) {
                 let has_turn = !is_written && tries < TRIES;
-                let sessions = sessions.as_ref();
-                let times = self.times(sessions, past, &text, &plan, has_turn, &mut noted);
+                let times = self.times(&reads, &plan, has_turn, &mut noted);
                 let times = match times.await? {
                     Ok(times) => times,
                     Err(why) => {
