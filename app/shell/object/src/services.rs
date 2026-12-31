@@ -31,6 +31,8 @@ struct Heard {
 thread_local! {
     // macOS keeps no hold of the one that it calls.
     static SERVICES: OnceCell<Retained<Services>> = const { OnceCell::new() };
+    /// The app that was in front when this one started.
+    static BEFORE: RefCell<Option<Retained<NSRunningApplication>>> = const { RefCell::new(None) };
 }
 
 define_class!(
@@ -90,12 +92,18 @@ pub fn other(_: MainThreadMarker) -> Option<Retained<NSRunningApplication>> {
     })
 }
 
+/// Remember the app in front, in which a service may have been chosen that starts this one.
+pub fn begins(_: MainThreadMarker) {
+    let front = NSWorkspace::sharedWorkspace().frontmostApplication();
+    BEFORE.set(front.filter(|it| *it != NSRunningApplication::currentApplication()));
+}
+
 /// Hear what other apps hand over, from now on. macOS holds back what came while the app started.
 pub fn serve(main: MainThreadMarker, folder: Took, text: Took) {
     let it = Services::alloc().set_ivars(Heard {
         folder,
         text,
-        other: RefCell::default(),
+        other: RefCell::new(BEFORE.take()),
         since: Cell::default(),
     });
     // SAFETY: `init` of NSObject takes nothing and answers the object.

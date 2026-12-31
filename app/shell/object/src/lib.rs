@@ -9,7 +9,7 @@ mod drag;
 mod services;
 
 pub use drag::drag;
-pub use services::{Took, other, serve};
+pub use services::{Took, begins, other, serve};
 
 use std::cell::Cell;
 

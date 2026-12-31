@@ -6,6 +6,7 @@ use crate::{
 };
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSFontManager, NSFontTraitMask, NSPasteboard};
+use objc2_foundation::{NSArray, NSString};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
@@ -205,7 +206,21 @@ pub fn files_on(pasteboard: &NSPasteboard) -> Vec<String> {
             .find(|kind| kind.to_string() == "public.file-url")?;
         Some(item.stringForType(&kind)?.to_string())
     });
-    urls.filter_map(|url| path_of(&url)).collect()
+    let paths: Vec<String> = urls.filter_map(|url| path_of(&url)).collect();
+    if paths.is_empty() {
+        return named_on(pasteboard);
+    }
+    paths
+}
+
+/// The paths as the Finder gives them to a service, in the older way: one list for all.
+fn named_on(pasteboard: &NSPasteboard) -> Vec<String> {
+    let all = pasteboard.propertyListForType(&NSString::from_str("NSFilenamesPboardType"));
+    let all = all.and_then(|it| it.downcast::<NSArray>().ok());
+    let names = all.iter().flat_map(|it| it.iter());
+    names
+        .filter_map(|it| Some(it.downcast::<NSString>().ok()?.to_string()))
+        .collect()
 }
 
 /// The path in the address of a file. The Finder names files by a number, which leads to the same file.

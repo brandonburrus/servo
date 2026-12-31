@@ -18,6 +18,10 @@ use tauri::{Manager, RunEvent, WindowEvent, webview::PageLoadEvent};
 use tauri_plugin_global_shortcut::ShortcutState;
 
 fn main() {
+    // Before this app comes to the front itself.
+    if let Some(main) = objc2::MainThreadMarker::new() {
+        servo_agent_app_object::begins(main);
+    }
     browser::set_up();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

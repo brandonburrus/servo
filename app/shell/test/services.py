@@ -112,15 +112,15 @@ def goes_out(app: App, home: Path) -> None:
     out = home / "out"
     out.mkdir()
     whole = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size
-    lies(app.window, (0, 40), (whole.width - 380, whole.height - 140))
+    lies(app.window, (0, 30), (whole.width, 420))
     subprocess.run(["open", out], check=True)
     finder = Finder()
     check("the Finder shows the other folder", until(lambda: value(value(finder.top, "AXFocusedWindow"), "AXTitle") == "out", 15))
     window = value(finder.top, "AXFocusedWindow")
-    lies(window, (whole.width - 365, 120), (360, 400))
+    lies(window, (300, 460), (500, 230))
     time.sleep(1)
     left, top, right, bottom = box(window)
-    to = (right - 60, (top + bottom) / 2)
+    to = (right - 60, bottom - 60)
     row = app.find("limits.md", "AXButton", seconds=20, starts=True)
     check("Changes has the file", row is not None)
     if row is None:
