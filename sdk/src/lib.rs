@@ -550,8 +550,8 @@ pub use storage::{
 };
 #[cfg(feature = "protocol")]
 pub use telling::{
-    Composing, agent_answers, ended_caption, hook_caption, is_skill_name, model_error_hint,
-    readable_time, skill_turns, wake_caption,
+    Composing, agent_answers, agent_note_line, ended_caption, hook_caption, is_skill_name,
+    model_error_hint, noted_agents, readable_time, skill_turns, wake_caption,
 };
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};

@@ -18,7 +18,7 @@ use servo_agent_sdk::{
     StoppedBy, ToolCall, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
     agent_answers, display_safe, ended_caption, format_usd, hook_caption, hook_words,
     is_memory_alone, is_opening_text, is_skill_name, memory_sentence, memory_touches,
-    model_error_hint, outside_words, skill_turns, split_mentions, wake_caption,
+    model_error_hint, noted_agents, outside_words, skill_turns, split_mentions, wake_caption,
 };
 
 use super::{Entry, output};
@@ -1096,9 +1096,7 @@ impl Fold {
 
     /// A message of the harness that starts with the agents that the owner's message names.
     fn names_agents(&mut self, content: &str) {
-        let lines = content.lines().filter_map(|line| line.strip_prefix("- @"));
-        let names = lines.filter_map(|line| Some(line.split_once(": ")?.0));
-        let names: Vec<String> = names.map(safe).collect();
+        let names: Vec<String> = noted_agents(content).map(safe).collect();
         if let Some(order) = self.user.filter(|_| !names.is_empty()) {
             self.change(order, |block| {
                 if let BlockKind::User(user) = &mut block.kind {
