@@ -34,7 +34,17 @@ in it as usual. The line at the top says where you are:
 mini:~/code/app ⤷ main
 ```
 
-For another session, add its ID or a few words from its title:
+To pick from everything on `mini`, leave out `-r`:
+
+```sh
+servo --on mini
+```
+
+This opens the same [list of sessions](/docs/use/sessions/) that you know, with the ones that need you
+first. `Enter` opens one, `Right` previews it, and `Ctrl+N` starts a new one. `/sessions` brings
+the list back while you are in a session.
+
+If you know which session you want, add its ID or a few words from its title:
 
 ```sh
 servo --on mini -r "login test"
@@ -85,9 +95,11 @@ passphrase, and you are back in the session. With an SSH agent this does not hap
 A setting you change from a session, such as the default model, is saved on the other machine.
 `/theme` changes yours.
 
-A few things need a terminal on the other machine. `/sessions`, `/provider`, `/import`, and
-`/update` tell you so, `/usage` shows only the open session, and a file in `/diff` does not open in your editor. For
-those, run `ssh mini` and then `servo`.
+`servo session ls --on mini` prints the sessions there without opening the terminal view. A session you
+export from the list is a file on `mini`.
+
+A few things need a terminal on the other machine. `/provider`, `/import`, and `/update` tell you so, and a
+file in `/diff` does not open in your editor. For those, run `ssh mini` and then `servo`.
 
 ## If it does not work
 

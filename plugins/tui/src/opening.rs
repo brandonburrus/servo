@@ -258,7 +258,11 @@ pub(crate) async fn choose(
     start: FrontendStart,
     warnings: Vec<Warning>,
 ) -> Result<Ended> {
-    let project = here()?;
+    let project = match &start.machine {
+        // No folder of this machine is one there.
+        Some(machine) => machine.home.clone().unwrap_or_default(),
+        None => here()?,
+    };
     {
         let app = &mut *shared.app();
         app.sessions = Some(List::new(app, project, None, shared.drafts()));

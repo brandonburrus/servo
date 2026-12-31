@@ -25,6 +25,47 @@ const LISTEN: &str = "listen";
 /// The sites that a browser may open for a project.
 const SITES: &str = "sites";
 
+/// When each of them was allowed.
+const SITE_DATES: &str = "site_dates";
+
+/// A site that the owner allowed for a project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantedSite {
+    pub site: String,
+    /// As RFC 3339. None for one from a build that did not write it down.
+    pub since: Option<String>,
+}
+
+/// The sites that a browser may open for each project, by the owner's answers. A project is named
+/// by its root, and each worktree of a repository is one.
+#[must_use]
+pub fn granted_sites(servo_home: &Path) -> Vec<(PathBuf, Vec<GrantedSite>)> {
+    let value = read(&GrantsStore::at(servo_home).path).unwrap_or_default();
+    let projects = value.get("projects").and_then(Value::as_object);
+    let projects = projects.into_iter().flatten();
+    projects
+        .filter_map(|(root, project)| Some((PathBuf::from(root), dated(project.as_object()?))))
+        .filter(|(_, sites)| !sites.is_empty())
+        .collect()
+}
+
+fn dated(project: &Map<String, Value>) -> Vec<GrantedSite> {
+    let dates = project.get(SITE_DATES);
+    let since = |site: &str| dates?.get(site)?.as_str().map(str::to_owned);
+    stored::<String>(project, SITES)
+        .into_iter()
+        .map(|site| GrantedSite {
+            since: since(&site),
+            site,
+        })
+        .collect()
+}
+
+/// Take back that a browser may open `site` for the project at `root`.
+pub fn forget_granted_site(servo_home: &Path, root: &Path, site: &str) -> Result<(), String> {
+    GrantsStore::at(servo_home).forget_site(root, site)
+}
+
 /// The project grants store at `servo_home/grants.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GrantsStore {
@@ -191,6 +232,7 @@ impl GrantsStore {
                 self.path.display()
             )
         })?;
+        let known: Vec<String> = stored(project, SITES);
         let mut granted = stored(project, name);
         if !change(&mut granted) {
             return Ok(());
@@ -201,6 +243,7 @@ impl GrantsStore {
             let granted = granted.into_iter().map(|each| json!(each)).collect();
             project.insert(name.to_owned(), Value::Array(granted));
         }
+        date_sites(project, &known);
         if project.is_empty() {
             projects.remove(&root_key(root));
         }
@@ -252,6 +295,22 @@ fn stored<T: DeserializeOwned>(project: &Map<String, Value>, name: &str) -> Vec<
     let items = project.get(name).and_then(Value::as_array);
     let items = items.into_iter().flatten();
     items.filter_map(|item| T::deserialize(item).ok()).collect()
+}
+
+/// Write down when the sites that are not in `known` were allowed, and drop what is gone.
+fn date_sites(project: &mut Map<String, Value>, known: &[String]) {
+    let sites: Vec<String> = stored(project, SITES);
+    let mut dates = match project.remove(SITE_DATES) {
+        Some(Value::Object(dates)) => dates,
+        _ => Map::new(),
+    };
+    dates.retain(|site, _| sites.contains(site));
+    for site in sites.into_iter().filter(|site| !known.contains(site)) {
+        dates.insert(site, json!(jiff::Timestamp::now().to_string()));
+    }
+    if !dates.is_empty() {
+        project.insert(SITE_DATES.to_owned(), Value::Object(dates));
+    }
 }
 
 fn ensure_private_dir(path: &Path) -> io::Result<()> {

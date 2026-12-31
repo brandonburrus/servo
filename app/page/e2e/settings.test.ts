@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { SERVO } from "../test/world";
 import { inApp } from "./app";
@@ -43,4 +45,40 @@ test.skipIf(!HAS_SWITCH)("the switch for terminal sessions shows and hides them 
     }
     await app.again();
     await app.until("it is kept", (css) => document.querySelectorAll(css).length === 2, row);
+  }));
+
+test("the browser is turned off and on, and forgets what the owner takes back", () =>
+  inApp({ replies: [{ text: "Hello." }] }, async (app) => {
+    const { home, project } = app.world;
+    const servo = join(home, ".servo");
+    const grants = join(servo, "grants.json");
+    const own = join(servo, "browser/chromium", `project-${createHash("sha256").update(project).digest("hex").slice(0, 32)}`);
+    mkdirSync(join(own, "Cache"), { recursive: true });
+    writeFileSync(join(own, "Cache/data"), "x".repeat(3e6));
+    writeFileSync(join(own, "History"), "x".repeat(1e6));
+    writeFileSync(grants, JSON.stringify({ projects: { [project]: { sites: ["a.example"], site_dates: { "a.example": "2026-12-02T09:00:00Z" } } } }));
+    await app.send("Hello");
+    await app.says("Hello.");
+    await app.click('button[aria-label="Show the side panel"]');
+    await app.box('[aria-label="Show"] button.sg', "Browser");
+
+    const settings = await app.settings();
+    await settings.click('[aria-label="Settings pages"] button', "Browser");
+    const toggle = 'button[role="switch"][aria-label="Browser"]';
+    await settings.click(toggle);
+    await settings.box(`${toggle}[aria-checked="false"]`);
+    await app.until("the tab is gone", () => ![...document.querySelectorAll('[aria-label="Show"] button.sg')].some((it) => it.textContent === "Browser"));
+    await settings.click(toggle);
+    await app.box('[aria-label="Show"] button.sg', "Browser");
+
+    await settings.box(".hp", "1 site allowed");
+    await settings.click(".srow button", "Show");
+    await settings.box(".hp", "Since Dec 2");
+    await settings.click('button[aria-label="Remove a.example"]');
+    await settings.box(".lb", "No sites yet");
+    await expect.poll(() => readFileSync(grants, "utf8")).not.toContain("a.example");
+    await settings.click("button", "Clear…");
+    await settings.click("dialog button", "Clear 4.0 MB");
+    await settings.until("nothing is left to clear", () => !document.querySelector("dialog") && !document.body.textContent!.includes("Clear everything"));
+    expect(existsSync(own)).toBe(false);
   }));

@@ -473,16 +473,36 @@ async fn answers(
 async fn read(library: &dyn SessionLibrary, dir: PathBuf) -> Result<Stored> {
     let list = library.stored().await?;
     let sorted = tokio::task::spawn_blocking(move || {
-        let mut project = Project::of(&dir);
+        let roots = list.roots;
+        // Of another machine it says where each belongs, and no path of it is one here.
+        let mut project = match &roots {
+            Some(roots) => Belongs::There(root_of(&dir, &list.listing.entries, roots)),
+            None => Belongs::Here(Project::of(&dir)),
+        };
         let archived: BTreeSet<SessionId> = list.archived.into_iter().collect();
         let kept: BTreeSet<SessionId> = list.kept.into_iter().collect();
-        let projects = projects(&list.listing.entries);
+        let projects = match &roots {
+            Some(roots) => projects_there(&list.listing.entries, roots),
+            None => projects(&list.listing.entries),
+        };
         let entries = list.listing.entries.into_iter();
-        let sessions = entries.map(|meta| Saved {
-            here: project.has(&meta.cwd),
-            archived: archived.contains(&meta.id),
-            kept: kept.contains(&meta.id),
-            meta,
+        let sessions = entries.map(|meta| {
+            let root = roots
+                .as_ref()
+                .and_then(|roots| roots.get(&meta.id))
+                .cloned();
+            Saved {
+                here: match &mut project {
+                    Belongs::Here(project) => project.has(&meta.cwd),
+                    Belongs::There(project) => {
+                        root.as_deref().unwrap_or(Path::new(&meta.cwd)) == project
+                    }
+                },
+                archived: archived.contains(&meta.id),
+                kept: kept.contains(&meta.id),
+                root,
+                meta,
+            }
         });
         Stored {
             sessions: sessions.collect(),
@@ -494,6 +514,27 @@ async fn read(library: &dyn SessionLibrary, dir: PathBuf) -> Result<Stored> {
     sorted
         .await
         .map_err(|error| Error::Other(format!("the saved sessions could not be read: {error}")))
+}
+
+/// Which sessions are of the project that the person works in.
+enum Belongs {
+    Here(Project),
+    /// Those whose project has this folder on another machine.
+    There(PathBuf),
+}
+
+/// The project that `dir` is in on another machine, as far as a session in it tells.
+fn root_of(dir: &Path, sessions: &[SessionMeta], roots: &BTreeMap<SessionId, PathBuf>) -> PathBuf {
+    let mut same = sessions.iter().filter(|meta| Path::new(&meta.cwd) == dir);
+    let root = same.find_map(|meta| roots.get(&meta.id));
+    root.cloned().unwrap_or_else(|| dir.to_path_buf())
+}
+
+/// The projects of `sessions` on another machine, each once and in their order.
+fn projects_there(sessions: &[SessionMeta], roots: &BTreeMap<SessionId, PathBuf>) -> Vec<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let found = sessions.iter().filter_map(|meta| roots.get(&meta.id));
+    found.filter(|root| seen.insert(*root)).cloned().collect()
 }
 
 /// The folders that `sessions` work in and that are still there, each once and in their order.

@@ -116,7 +116,7 @@ impl Rules {
                 let longer = |line: &Vec<String>| {
                     let ends = word
                         .iter()
-                        .map(|word| [&line[..], &[word.clone()]].concat());
+                        .map(|word| [&line[..], std::slice::from_ref(word)].concat());
                     ends.collect::<Vec<_>>()
                 };
                 lines = lines.iter().flat_map(longer).collect();

@@ -9,7 +9,7 @@ use servo_agent_sdk::{
 };
 
 /// The commands that show or change what is stored on the machine they run on.
-const LOCAL: [&str; 4] = ["sessions", "provider", "import", "update"];
+const LOCAL: [&str; 3] = ["provider", "import", "update"];
 
 /// `commands` for a session on `machine`: those that would mislead there say so.
 pub(super) fn of_the_terminal(

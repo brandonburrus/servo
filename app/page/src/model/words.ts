@@ -70,8 +70,16 @@ export function told({ message, hint }: { message: string; hint?: string | null 
   return `${message}${/[.!?…]$/.test(message) ? "" : "."} ${hint}`;
 }
 
+/** A size as people read it. */
+export function sized(bytes: number): string {
+  if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1000))} KB`;
+  if (bytes < 1e9) return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+  return `${(bytes / 1e9).toFixed(1)} GB`;
+}
+
 export type Kind =
-  | "thought" | "command" | "job" | "question" | "skill" | "memory" | "mcp" | "agent" | "hook";
+  | "thought" | "command" | "job" | "question" | "skill" | "memory" | "mcp" | "agent" | "hook"
+  | "browser" | "picture" | "download";
 
 /** One part of the line that stands for folded blocks, such as `Ran 3 commands`. */
 export interface Part {
@@ -90,6 +98,9 @@ export function parts(counts: Servo.Counts): Part[] {
   add("command", counts.commands, "command", "commands", (x) => `ran ${x}`);
   // `fetch` is a command too, so it has the icon of one.
   add("command", counts.web_pages, "web page", "web pages", (x) => `read ${x}`);
+  if (counts.browser) out.push({ kind: "browser", text: `Used the browser${counts.browser === 1 ? "" : ` ${counts.browser} times`}` });
+  add("picture", counts.pictures, "picture", "pictures", (x) => `took ${x}`);
+  add("download", counts.downloads, "file", "files", (x) => `downloaded ${x}`);
   add("job", counts.jobs, "background job", "background jobs", (x) => `started ${x}`);
   add("question", counts.questions, "question", "questions", (x) => `asked ${x}`);
   add("skill", counts.skills, "skill", "skills", (x) => `loaded ${x}`);

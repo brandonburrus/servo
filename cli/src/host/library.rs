@@ -175,12 +175,7 @@ impl SessionLibrary for Library {
                 .unwrap_or_else(PoisonError::into_inner) = looked_at;
             return Ok(Preview::Running(session));
         }
-        let id = id.clone();
-        self.at_home("the session", move |_, store| {
-            let page = stored_page(&id, store.newest(&id, NEWEST))?;
-            Ok(Preview::Stored(page))
-        })
-        .await
+        self.newest(id).await.map(Preview::Stored)
     }
 
     async fn search(&self, query: SessionQuery) -> Result<SearchStream> {
@@ -264,6 +259,15 @@ impl Library {
             index: Arc::default(),
             looked_at: Mutex::default(),
         }
+    }
+
+    /// The newest messages of a session as they are stored.
+    pub(crate) async fn newest(&self, id: &SessionId) -> Result<HistoryPage> {
+        let id = id.clone();
+        self.at_home("the session", move |_, store| {
+            stored_page(&id, store.newest(&id, NEWEST))
+        })
+        .await
     }
 
     /// The session that somebody looks at here right now.

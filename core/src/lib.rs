@@ -147,6 +147,7 @@ pub use exec::{LocalExecutor, Offline};
 pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use fork::ForkRefusal;
+pub use grants::{GrantedSite, forget_granted_site, granted_sites};
 pub use hash::sha256_hex;
 pub use hooks::{
     DEFAULT_HOOK_TIMEOUT, HandlerFault, HandlersRun, HookChain, HookFaults, Verdict, run_handlers,

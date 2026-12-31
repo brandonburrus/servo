@@ -450,6 +450,7 @@ pub use provider::{
     EndpointSecrets, ListedModel, ModelListFormat, Provider, ProviderEndpoint, ProviderFactory,
     redacted_url, secret_header_values,
 };
+#[cfg(feature = "plugin")]
 pub use providers::{
     ConfiguredProvider, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
     ProviderChoices, ProviderRemoved, ProviderSetUp, ProviderSetup, ReviewerChoice,

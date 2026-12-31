@@ -10,7 +10,8 @@ import type { Step } from "./step";
 export type Question =
   | { kind: "site"; address: string }
   | { kind: "eval"; address: string; script: string }
-  | { kind: "upload"; address: string; files: string[] };
+  | { kind: "upload"; address: string; files: string[] }
+  | { kind: "download"; address: string; name: string; size: number | null };
 /** What came of it. `once` holds for this tab until it leaves the site. */
 export type Answer = { allow: true; once?: boolean; files?: string[] } | { allow: false; reason: string };
 
@@ -24,6 +25,8 @@ export interface Rules {
   isElsewhere?(address: string): boolean;
   /** How many short names were given in every tab of the browser. None is given again, as the model can remember it. */
   names?: { last: number };
+  /** Whether the owner sees the page now. */
+  isInView?(): boolean;
   /** A way to a new view, when they are. The old view is gone then. */
   elsewhere?(address: string): Promise<Wire | null>;
 }
@@ -88,6 +91,8 @@ export class Tab {
   private iconAt = "";
   /** What was loaded for the tab, and not because the page asked for it. */
   private iconsAsked = new Set<string>();
+  /** How often a page was looked through for its icon. Only the last look counts. */
+  private iconsLooked = 0;
   /** Who has it. The model waits while the owner does. */
   holder: "servo" | "owner" = "servo";
   /** What the model did last, for the line under the page. */
@@ -214,6 +219,9 @@ export class Tab {
   /** Keep track of the frames of `part`. */
   private follows(part: Part) {
     const { talk } = part;
+    talk.on("Page.downloadWillBegin", () => {
+      this.files += 1;
+    });
     talk.on("Page.frameNavigated", ({ frame }) => this.moved(part, frame));
     talk.on("Page.navigatedWithinDocument", ({ frameId, url }) => this.moved(part, { id: frameId, url, isWithin: true }));
     // One that goes on in a process of its own can be known from there already.
@@ -273,7 +281,8 @@ export class Tab {
   private loads(it: boolean) {
     this.isLoading = it;
     this.changed();
-    if (!it) {
+    if (it) this.iconsLooked += 1;
+    else {
       void this.looksAround().catch(() => {});
       void this.findsIcon().catch(() => {});
     }
@@ -298,12 +307,13 @@ export class Tab {
 
   private async findsIcon() {
     const { address } = this;
+    const n = ++this.iconsLooked;
     if (!/^https?:/.test(address)) return;
     for (const at of ((await this.peek<string[]>("icons")) ?? []).slice(0, 4)) {
       if (at === this.iconAt) return;
       const icon = await this.loadsIcon(at).catch(() => null);
       // Another page came meanwhile, which looks for its own.
-      if (originOf(this.address) !== originOf(address)) return;
+      if (n !== this.iconsLooked || originOf(this.address) !== originOf(address)) return;
       if (!icon) continue;
       this.icon = icon;
       this.iconAt = at;
@@ -425,6 +435,19 @@ export class Tab {
   }
   get asksOwner() {
     return this.isAsking > 0;
+  }
+  /** How many files pages wanted to give so far. */
+  files = 0;
+  /** Say that the owner is asked, for as long as `asked` takes. */
+  async asksFor<T>(asked: Promise<T>): Promise<T> {
+    this.isAsking += 1;
+    this.changed();
+    try {
+      return await asked;
+    } finally {
+      this.isAsking -= 1;
+      this.changed();
+    }
   }
 
   /** The owner takes the page. What the model tries meanwhile fails. */
@@ -932,7 +955,7 @@ export class Tab {
     const part = this.partFor(node);
     const { cssVisualViewport: view } = await part.talk.send("Page.getLayoutMetrics");
     const hit = await part.talk.send("DOM.getNodeForLocation", {
-      x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: true,
+      x: Math.round(x + view.pageX), y: Math.round(y + view.pageY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false,
     }).catch(() => null);
     if (!hit || hit.backendNodeId === within(node)) return null;
     const other = nodeIn(part, hit.backendNodeId);
@@ -965,6 +988,7 @@ export class Tab {
     const at = await this.place(row);
     await this.mouse("mouseMoved", at);
     if (!clicks) return;
+    if (this.rules.isInView?.()) void this.peek("clicks", ...at);
     const button = { button: "left", clickCount: 1 };
     await this.mouse("mousePressed", at, { ...button, buttons: 1 });
     if (!this.dialog) await this.mouse("mouseReleased", at, button);

@@ -79,6 +79,15 @@ async fn a_command_runs_in_the_app_that_offered_its_browser_and_can_ask() {
     let again = app.until(|line| line["id"] == 3).await;
     assert_eq!(again["result"], json!({}));
 
+    // The owner turned it off and on again.
+    app.call(5, "browser.offer", json!({"is_withdrawn": true}))
+        .await;
+    app.until(|line| line["id"] == 5).await;
+    assert!(!link.is_offered());
+    app.call(6, "browser.offer", json!({})).await;
+    app.until(|line| line["id"] == 6).await;
+    assert!(link.is_offered());
+
     let done = running(&link, &CancellationToken::new());
     let run = app.until(|line| line["method"] == "browser.run").await;
     let params = &run["params"];

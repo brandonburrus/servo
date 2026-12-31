@@ -90,7 +90,9 @@ const FOLDERS: &[Folder] = &[
         name == "log" || name.ends_with(".md") || of_any(name, &["state.json"])
     }),
     ("app", |name| name == "chats"),
-    (BROWSER_DIR, |name| matches!(name, "chromium" | "tabs")),
+    (BROWSER_DIR, |name| {
+        matches!(name, "chromium" | "downloads" | "tabs") || of_any(name, &["cleared.json"])
+    }),
     ("mcp", |name| name == "pids"),
     ("models", |name| name == "voice"),
     (WEB_DIR, |name| {

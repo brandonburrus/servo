@@ -145,15 +145,22 @@ impl Linked {
 
 impl Attached {
     /// Whether the run `run` of this browser may do what `wants` says. The session it is for
-    /// asks its owner.
-    pub async fn ask(&self, run: u64, wants: GrantRequest) -> Result<BrowserAllowed> {
+    /// asks its owner, which can go on after the browser is gone.
+    pub fn ask(
+        &self,
+        run: u64,
+        wants: GrantRequest,
+    ) -> impl Future<Output = Result<BrowserAllowed>> + Send + use<> {
         let running = self.link.lock().runs.get(&run).cloned();
         let running = running.filter(|running| running.at == self.id);
-        let running = running
-            .ok_or_else(|| Error::Invalid(format!("run {run} is not at work in this browser")))?;
-        let call_id = running.call_id.as_ref();
-        let asked = running.session.ask_browser(wants, call_id, &running.cancel);
-        asked.await
+        async move {
+            let running = running.ok_or_else(|| {
+                Error::Invalid(format!("run {run} is not at work in this browser"))
+            })?;
+            let call_id = running.call_id.as_ref();
+            let asked = running.session.ask_browser(wants, call_id, &running.cancel);
+            asked.await
+        }
     }
 }
 

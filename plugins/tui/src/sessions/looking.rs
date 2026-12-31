@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::{
-    Completions, EventStream, HistoryPage, Moment, Result, SessionHandle, SessionId,
+    Completions, EventStream, HistoryPage, Machine, Moment, Result, SessionHandle, SessionId,
     SessionLibrary, StreamItem,
 };
 use tokio::task::JoinSet;
@@ -79,11 +79,12 @@ impl Looking {
         if let Some(wait) = self.wait.take() {
             let (library, id) = (Arc::clone(library), preview.id.clone());
             let found = preview.found.clone();
+            let machine = preview.machine().cloned();
             self.reading.abort_all();
             self.reading = JoinSet::new();
             self.reading.spawn(async move {
                 tokio::time::sleep(wait).await;
-                read(&*library, &id, found).await
+                read(&*library, &id, found, machine).await
             });
         }
         let Some((session, _)) = &self.running else {
@@ -201,7 +202,12 @@ impl Looking {
 
 /// Look at the session `id`, and lay out what it has said, around what was `found` in it if
 /// that is why it is looked at.
-async fn read(library: &dyn SessionLibrary, id: &SessionId, found: Option<Place>) -> Result<Seen> {
+async fn read(
+    library: &dyn SessionLibrary,
+    id: &SessionId,
+    found: Option<Place>,
+    machine: Option<Arc<Machine>>,
+) -> Result<Seen> {
     if let Some(Place {
         agent,
         at: Some((seq, _)),
@@ -209,14 +215,14 @@ async fn read(library: &dyn SessionLibrary, id: &SessionId, found: Option<Place>
     {
         let of = agent.as_ref().unwrap_or(id);
         let page = library.around(of, seq).await?;
-        return Ok(Seen::Stored(Box::new(stored(of, page))));
+        return Ok(Seen::Stored(Box::new(stored(of, page, machine))));
     }
     Ok(match library.preview(id).await? {
         servo_agent_sdk::Preview::Running(session) => {
-            let (app, events) = crate::joining::join(&*session, None, &[], None).await?;
+            let (app, events) = crate::joining::join(&*session, None, &[], machine).await?;
             Seen::Runs(Box::new(app), session, events)
         }
-        servo_agent_sdk::Preview::Stored(page) => Seen::Stored(Box::new(stored(id, page))),
+        servo_agent_sdk::Preview::Stored(page) => Seen::Stored(Box::new(stored(id, page, machine))),
         _ => {
             return Err(servo_agent_sdk::Error::Invalid(
                 "this surface does not know how to show the session".to_owned(),
@@ -226,9 +232,13 @@ async fn read(library: &dyn SessionLibrary, id: &SessionId, found: Option<Place>
 }
 
 /// A session that nothing runs, from the last of what it has said.
-fn stored(id: &SessionId, page: HistoryPage) -> App {
+fn stored(id: &SessionId, page: HistoryPage, machine: Option<Arc<Machine>>) -> App {
     let mut app = App::new(String::new(), History::at(None));
-    app.folder = crate::pictures::folder(None, id);
+    app.machine = machine;
+    // The pictures of one on another machine are files there.
+    if app.machine.is_none() {
+        app.folder = crate::pictures::folder(None, id);
+    }
     // Nobody can be asked for what comes before.
     let page = HistoryPage::new(page.events, false);
     app.joins(Moment::new(page, 0), Vec::new(), &[]);
