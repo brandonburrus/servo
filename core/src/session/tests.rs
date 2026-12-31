@@ -10978,7 +10978,7 @@ async fn a_reload_keeps_the_secret_values_the_session_already_knew() {
         &dispatcher,
         "reload-new",
         &["resolved-key"],
-        dispatcher.token(),
+        &crate::dispatch::tests::no_call(&dispatcher),
     )
     .await;
     let recorded = serde_json::to_string(&fanout.committed()).expect("events serialize");
@@ -12287,7 +12287,7 @@ async fn a_reload_admits_no_command_until_everything_is_installed() {
         let during = Arc::new(Mutex::new(None));
         let heard = Arc::clone(&during);
         let socket = dispatcher.socket().to_path_buf();
-        let token = dispatcher.token().to_owned();
+        let token = crate::dispatch::tests::no_call(&dispatcher);
         let cwd_path = cwd.path().to_path_buf();
         session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
             let mut fresh = refresh(&cwd_path, reload_prompt("after"));
@@ -12313,8 +12313,13 @@ async fn a_reload_admits_no_command_until_everything_is_installed() {
             None => assert!(first_dispatcher, "a live dispatcher always answers"),
             Some(reply) => assert!(reply.contains("reloading"), "{reply}"),
         }
-        let after =
-            crate::dispatch::tests::call(&dispatcher, "reload-new", &[], dispatcher.token()).await;
+        let after = crate::dispatch::tests::call(
+            &dispatcher,
+            "reload-new",
+            &[],
+            &crate::dispatch::tests::no_call(&dispatcher),
+        )
+        .await;
         assert!(
             after.iter().any(|frame| frame["result"]["exit_code"] == 0),
             "{after:?}"

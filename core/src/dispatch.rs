@@ -119,10 +119,10 @@ impl std::error::Error for DispatchError {}
 /// A plugin invocation made with that token is recorded against the call, which is
 /// what lets a log reader tie a command's output to the tool call that caused it.
 ///
-/// The scope owns the guard: whether the call ends at an exit code, an error or a
-/// cancellation, dropping it is what says no call is running.
+/// The scope owns the pass: whether the call ends at an exit code, an error or a
+/// cancellation, dropping it is what says the call is over.
 pub(crate) struct CallScope {
-    active: Arc<Mutex<Option<Caller>>>,
+    call_id: Option<CallId>,
     callers: Arc<Callers>,
     pass: Pass,
     /// The places on the line for a command that only the model's own line may use.
@@ -176,10 +176,8 @@ impl CallScope {
     }
 
     fn start(dispatcher: &Arc<Dispatcher>, caller: Caller) -> Self {
-        let active = Arc::clone(&dispatcher.active);
-        *active.lock().unwrap_or_else(PoisonError::into_inner) = Some(caller.clone());
         Self {
-            active,
+            call_id: caller.call_id.clone(),
             model_only: Arc::clone(&caller.model_only),
             pictures: Arc::clone(&caller.pictures),
             callers: Arc::clone(&dispatcher.callers),
@@ -221,24 +219,11 @@ impl CallScope {
     }
 }
 
-impl Drop for CallScope {
-    fn drop(&mut self) {
-        self.active
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-    }
-}
-
 impl fmt::Debug for CallScope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         f.debug_struct("CallScope")
-            .field(
-                "call_id",
-                &active.as_ref().and_then(|call| call.call_id.as_ref()),
-            )
-            .finish()
+            .field("call_id", &self.call_id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -265,12 +250,10 @@ struct Launch<'a> {
 /// The session's hosted commands, reachable one invocation at a time.
 pub struct Dispatcher {
     socket: PathBuf,
-    token: String,
     /// What a process that belongs to no call presents.
     no_call: String,
     bin: Option<PathBuf>,
     session_id: Option<SessionId>,
-    active: Arc<Mutex<Option<Caller>>>,
     /// Every token given out, by whom it was given to.
     callers: Arc<Callers>,
     /// What settles permission for a command when it is invoked, once a session
@@ -592,7 +575,6 @@ impl Dispatcher {
             let table = table.lock().unwrap_or_else(PoisonError::into_inner);
             table_names(&table)
         };
-        let token = mint_token()?;
         let no_call = mint_token()?;
 
         let listener = bind_private(&socket).map_err(|error| unbound(&socket, error))?;
@@ -621,20 +603,17 @@ impl Dispatcher {
         let redaction = Arc::new(Mutex::new(None));
         let gate = Arc::new(Mutex::new(()));
         let reloading = Arc::new(AtomicBool::new(false));
-        let active = Arc::new(Mutex::new(None));
         let questions = Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
         let callers = Arc::new(Callers::default());
         let checkpoint = Sealed::new(Mutex::new(None));
-        let host_env = wiring(&socket, &token, session_id.as_ref());
+        let host_env = wiring(&socket, &no_call, session_id.as_ref());
         let state = Sealed::new(Server {
             host_env,
             table: Arc::clone(&table),
             gate: Arc::clone(&gate),
             reloading: Arc::clone(&reloading),
-            token: token.clone(),
             no_call: no_call.clone(),
-            active: Arc::clone(&active),
             callers: Arc::clone(&callers),
             checkpoint: checkpoint.clone(),
             questions: Arc::clone(&questions),
@@ -658,7 +637,6 @@ impl Dispatcher {
 
         Ok(Self {
             socket,
-            token,
             no_call,
             bin,
             session_id,
@@ -669,7 +647,6 @@ impl Dispatcher {
             table,
             gate,
             reloading,
-            active,
             callers,
             checkpoint,
             questions,
@@ -744,13 +721,6 @@ impl Dispatcher {
     #[must_use]
     pub fn socket(&self) -> &Path {
         &self.socket
-    }
-
-    /// The secret a shim presents, and the only thing that makes a connection
-    /// count as this session's.
-    #[must_use]
-    pub fn token(&self) -> &str {
-        &self.token
     }
 
     /// The `PATH` entry holding one symlink per hosted command, when this
@@ -1182,16 +1152,10 @@ struct RunningState {
     /// Set once by a shutdown, under the same lock an invocation admits itself
     /// with: nothing can join a map that has already been stopped and left empty.
     closing: bool,
-    /// The invocations in flight, so a shutdown can cancel them. The task
-    /// handle is absent between being admitted and being spawned, and the entry
-    /// is there for the whole of that gap: a shutdown waiting for the map to
-    /// empty waits for it too.
-    commands: BTreeMap<u64, RunningCommand>,
-}
-
-struct RunningCommand {
-    cancel: CancellationToken,
-    task: Option<tokio::task::AbortHandle>,
+    /// What cancels each invocation in flight, so a shutdown can. An entry is there
+    /// from the moment the invocation is admitted, so a shutdown that waits for the
+    /// map to empty waits for one that is not spawned yet too.
+    commands: BTreeMap<u64, CancellationToken>,
 }
 
 impl Running {
@@ -1217,32 +1181,13 @@ impl Running {
             return None;
         }
         let cancel = CancellationToken::new();
-        state.commands.insert(
-            id,
-            RunningCommand {
-                cancel: cancel.clone(),
-                task: None,
-            },
-        );
+        state.commands.insert(id, cancel.clone());
         drop(state);
         Some(Tracked {
             running: Arc::clone(self),
             id,
             cancel,
         })
-    }
-
-    /// Name the task running the invocation, so a shutdown stops it and lets it
-    /// record its own completion.
-    ///
-    /// A shutdown that began while the invocation was being spawned stops it
-    /// here: the entry was in the map when `stop` walked it, so what it stopped
-    /// was an empty slot and this is the handle that fills it.
-    fn hand(&self, id: u64, task: tokio::task::AbortHandle) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(slot) = state.commands.get_mut(&id) {
-            slot.task = Some(task);
-        }
     }
 
     /// Ask every running command to stop and refuse the next one.
@@ -1252,11 +1197,7 @@ impl Running {
     fn stop(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.closing = true;
-        let cancels: Vec<_> = state
-            .commands
-            .values()
-            .map(|command| command.cancel.clone())
-            .collect();
+        let cancels: Vec<_> = state.commands.values().cloned().collect();
         drop(state);
         for cancel in cancels {
             cancel.cancel();
@@ -1430,9 +1371,7 @@ struct Server {
     table: Arc<Mutex<CommandTable>>,
     gate: Arc<Mutex<()>>,
     reloading: Arc<AtomicBool>,
-    token: String,
     no_call: String,
-    active: Arc<Mutex<Option<Caller>>>,
     callers: Arc<Callers>,
     checkpoint: Sealed<Mutex<Option<Checkpoint>>>,
     questions: Arc<Mutex<Option<QuestionWiring>>>,
@@ -2151,8 +2090,7 @@ impl Server {
             // A process a person's own command started does not carry the marker;
             // everything else is marked whatever its caller sent, including a
             // process the model left running while the person's command runs.
-            let person =
-                self.by_person(caller, &params.token) && !params.env.contains_key(BASH_ENV);
+            let person = caller.is_person() && !params.env.contains_key(BASH_ENV);
             let invocation =
                 match invocation_for(params, stdin, self.session.clone(), &spec, &self.host_env)
                     .map(|invocation| marked(invocation, person))
@@ -2184,9 +2122,6 @@ impl Server {
             };
             let io = self.command_io(asks, active.as_ref(), boundary.as_ref(), frames, output);
             let mut ran = self.spawn_command(command, invocation, io, wants_help);
-            // Named before it is waited on, so a shutdown that arrives while it
-            // runs stops it and lets it record its own completion.
-            self.running.hand(tracked.id, ran.abort_handle());
             let joined = match wait_for(&mut ran, call.as_ref(), &tracked.cancel, hung_up).await {
                 End::Joined(joined) => joined,
                 End::Stopped(why) => {
@@ -2223,10 +2158,7 @@ impl Server {
             return refuse(id, Refusal::Busy, "the session is closing");
         }
         let answered = match request {
-            // The session's own token is the host's, which speaks between calls too.
-            SessionRequest::Rename(ref params)
-                if !caller.is_live() && !self.is_own(&params.token) =>
-            {
+            SessionRequest::Rename(_) if !caller.is_live() => {
                 Err("the command that asked for this is over".to_owned())
             }
             SessionRequest::Rename(params) => self
@@ -2236,7 +2168,7 @@ impl Server {
             SessionRequest::SecretResolved(params) => {
                 // Learning a value makes it one that output is checked against,
                 // which would let a model test its guesses at it (ADR-0074).
-                if self.by_person(caller, &params.token) {
+                if caller.is_person() {
                     self.learn_secret(&params.name)
                         .await
                         .map(|()| serde_json::to_value(EmptyResult::new()))
@@ -2337,40 +2269,10 @@ impl Server {
 
     /// Who holds `token`, or `None` when nobody was given it.
     fn caller(&self, token: &str) -> Option<Caller> {
-        if self.token.as_bytes().ct_eq(token.as_bytes()).into() {
-            // The session's own token never reaches a command, so what presents
-            // it is the host, speaking for whatever call is running.
-            return Some(
-                self.active
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone()
-                    .map_or_else(Caller::nobody, |caller| Caller {
-                        // The host is not what the call started.
-                        root: Root::any(),
-                        ..caller
-                    }),
-            );
-        }
         if self.no_call.as_bytes().ct_eq(token.as_bytes()).into() {
             return Some(Caller::nobody());
         }
         self.callers.find(token)
-    }
-
-    /// Whether `caller` is the person's command that is running, and says so with
-    /// the token that command was given: the session's own speaks for any call. A job it
-    /// started is the person's too, has no call, and is not that command.
-    fn by_person(&self, caller: &Caller, given: &str) -> bool {
-        caller.origin == Origin::Owner
-            && caller.call_id.is_some()
-            && caller.is_live()
-            && !self.is_own(given)
-    }
-
-    /// Whether `given` is the session's own token, which no command is handed.
-    fn is_own(&self, given: &str) -> bool {
-        self.token.as_bytes().ct_eq(given.as_bytes()).into()
     }
 
     /// The call `caller` speaks for while it runs, and the redaction in force.
