@@ -10,6 +10,8 @@
 //!   it for a limited time.
 //! - [`groups`]: record the programs that would outlive Servo, and end those that did.
 //! - [`git`]: run git over a folder without running what the repository names.
+//! - [`words`]: text cut to one line, and whether a command is asked for its help.
+//! - [`headings`]: a page of rows under headings.
 //! - `front_matter`: cut and read the YAML at the top of a file (feature `front-matter`).
 
 pub mod files;
@@ -17,4 +19,6 @@ pub mod files;
 pub mod front_matter;
 pub mod git;
 pub mod groups;
+pub mod headings;
 pub mod program;
+pub mod words;

@@ -61,7 +61,9 @@ fn a_script_gets_its_notes_and_little_of_the_environment() {
                     "{said}"
                 );
             }
-            assert!(!notes.join("news.test").exists());
+            let left = std::fs::read_dir(&notes).expect("the checks").flatten();
+            let trial = |name: std::ffi::OsString| name.to_string_lossy().starts_with("news.test");
+            assert!(!left.map(|entry| entry.file_name()).any(trial));
             let kept = std::fs::read_to_string(notes.join("news/tmp/seen"));
             assert_eq!(kept.expect("its notes"), "x");
         },

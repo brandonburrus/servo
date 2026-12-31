@@ -177,7 +177,7 @@ async fn what_is_new_starts_a_run_and_what_was_there_does_not() {
     office.tick("28 08:30").await;
     office.tick("28 08:45").await;
     assert_eq!(started(&office), ["c"]);
-    let memories = office.desk.store.memories("news");
+    let memories = office.desk.store.memories("news").expect("memories");
     let (_, last) = memories.last().expect("a check");
     assert_eq!(last.words(), "found 3, all seen before");
 }
@@ -191,7 +191,7 @@ async fn twenty_are_taken_and_the_rest_are_new_again() {
         let office = &office;
         async move {
             office.tick(at).await;
-            let memories = office.desk.store.memories("news");
+            let memories = office.desk.store.memories("news").expect("memories");
             memories.last().expect("a check").1.new
         }
     };

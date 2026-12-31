@@ -9,7 +9,11 @@ fn names(list: &[&str]) -> Vec<String> {
 fn a_short_file_is_read_whole() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "be brief\n").unwrap();
-    let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
+    let excerpt = excerpt(
+        File::open(dir.path().join("AGENTS.md")).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
     assert_eq!(excerpt.total, 9);
     assert_eq!(excerpt.cut, None);
     assert_eq!(excerpt.render("AGENTS.md"), "be brief");
@@ -20,7 +24,11 @@ fn a_file_of_long_lines_is_cut_by_the_line_count() {
     let dir = tempfile::tempdir().unwrap();
     let text: String = (1..=250).map(|n| format!("line {n}\n")).collect();
     fs::write(dir.path().join("AGENTS.md"), &text).unwrap();
-    let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
+    let excerpt = excerpt(
+        File::open(dir.path().join("AGENTS.md")).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
     assert_eq!(lines_of(excerpt.text.as_bytes()), 200);
     let shown = excerpt.render("AGENTS.md");
     assert!(
@@ -33,7 +41,11 @@ fn a_file_of_long_lines_is_cut_by_the_line_count() {
 fn a_single_long_line_is_cut_by_bytes_and_keeps_its_text() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "x".repeat(20_000)).unwrap();
-    let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::default()).unwrap();
+    let excerpt = excerpt(
+        File::open(dir.path().join("AGENTS.md")).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
     assert_eq!(excerpt.text.len(), Limits::default().bytes);
     let shown = excerpt.render("AGENTS.md");
     assert!(
@@ -46,7 +58,11 @@ fn a_single_long_line_is_cut_by_bytes_and_keeps_its_text() {
 fn a_byte_cut_between_lines_drops_the_partial_line() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "aaa\nbbb\nccc\n").unwrap();
-    let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::new(1, 100)).unwrap();
+    let excerpt = excerpt(
+        File::open(dir.path().join("AGENTS.md")).unwrap(),
+        Limits::new(1, 100),
+    )
+    .unwrap();
     assert_eq!(excerpt.text, "aaa\n");
     assert_eq!(excerpt.cut, Some(Cut::Lines { shown: 1, total: 3 }));
 }
@@ -58,7 +74,7 @@ fn the_cut_never_splits_a_character() {
     let text = format!("a{}", "é".repeat(4000));
     fs::write(dir.path().join("AGENTS.md"), &text).unwrap();
     let limits = Limits::new(2, 500);
-    let excerpt = excerpt(&dir.path().join("AGENTS.md"), limits).unwrap();
+    let excerpt = excerpt(File::open(dir.path().join("AGENTS.md")).unwrap(), limits).unwrap();
     assert!(excerpt.text.len() <= limits.bytes);
     assert_eq!(excerpt.text, "aééé");
     let capped = cap(&text, limits);
@@ -70,7 +86,7 @@ fn the_token_limit_sets_the_byte_cap() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "z".repeat(1000)).unwrap();
     let limits = Limits::new(50, 500);
-    let excerpt = excerpt(&dir.path().join("AGENTS.md"), limits).unwrap();
+    let excerpt = excerpt(File::open(dir.path().join("AGENTS.md")).unwrap(), limits).unwrap();
     assert_eq!(excerpt.text.len(), 200);
     assert!(
         excerpt
@@ -83,7 +99,11 @@ fn the_token_limit_sets_the_byte_cap() {
 fn the_line_limit_cuts_a_file_of_short_lines_before_the_token_limit_does() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "a\n".repeat(100)).unwrap();
-    let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::new(1500, 10)).unwrap();
+    let excerpt = excerpt(
+        File::open(dir.path().join("AGENTS.md")).unwrap(),
+        Limits::new(1500, 10),
+    )
+    .unwrap();
     assert_eq!(excerpt.text.lines().count(), 10);
     assert_eq!(excerpt.total, 200);
     assert!(
@@ -99,7 +119,11 @@ fn the_line_limit_cuts_a_file_of_short_lines_before_the_token_limit_does() {
 fn a_file_within_both_limits_is_whole() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), "one\ntwo\n").unwrap();
-    let excerpt = excerpt(&dir.path().join("AGENTS.md"), Limits::new(1, 2)).unwrap();
+    let excerpt = excerpt(
+        File::open(dir.path().join("AGENTS.md")).unwrap(),
+        Limits::new(1, 2),
+    )
+    .unwrap();
     assert_eq!(excerpt.text, "one\n");
     let whole = excerpt_of("one\ntwo\n", Limits::new(100, 2));
     assert_eq!(whole.text, "one\ntwo\n");
@@ -111,19 +135,18 @@ fn excerpt_of(text: &str, limits: Limits) -> Excerpt {
 }
 
 #[test]
-fn binary_and_missing_files_are_not_context() {
+fn binary_files_and_folders_are_not_context() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("AGENTS.md"), [0xff, 0xfe, 0x00, 0x01]).unwrap();
     assert_eq!(
-        excerpt(&dir.path().join("AGENTS.md"), Limits::default()),
+        excerpt(
+            File::open(dir.path().join("AGENTS.md")).unwrap(),
+            Limits::default()
+        ),
         None
     );
     assert_eq!(
-        excerpt(&dir.path().join("CLAUDE.md"), Limits::default()),
-        None
-    );
-    assert_eq!(
-        excerpt(dir.path(), Limits::default()),
+        excerpt(File::open(dir.path()).unwrap(), Limits::default()),
         None,
         "a directory is not a file"
     );

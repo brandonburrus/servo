@@ -303,3 +303,23 @@ async fn removing_gives_back_everything_unless_a_download_runs() {
     assert_eq!(store.remove().unwrap(), 8);
     assert!(!dir.path().join("voice").exists());
 }
+
+#[tokio::test]
+async fn removing_waits_for_a_helper_that_ends_and_refuses_while_one_stays() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::new(dir.path().to_owned());
+    drop(store.lock(".lock").await.unwrap());
+    std::fs::write(dir.path().join("model"), "12345").unwrap();
+    let helper = store.lock(IN_USE).await.unwrap();
+    assert_eq!(
+        store.remove().unwrap_err().kind(),
+        io::ErrorKind::ResourceBusy
+    );
+    assert!(dir.path().join("model").exists());
+    let ending = std::thread::spawn(move || {
+        std::thread::sleep(LOOK_AGAIN);
+        drop(helper);
+    });
+    assert_eq!(store.remove().unwrap(), 5);
+    ending.join().unwrap();
+}

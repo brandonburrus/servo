@@ -1,8 +1,12 @@
 //! NVIDIA's speech program, which turns samples into text.
 //!
 //! It is a server, so it is given a port on the loopback address and a key that only this
-//! process knows. Its WebSocket takes samples and answers with text.
+//! process knows. Its WebSocket takes samples and answers with text. Neither the key nor a
+//! sample is sent before the program is seen to be the one that listens on that port.
 
+mod listener;
+
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -10,6 +14,7 @@ use std::time::Duration;
 use futures::{SinkExt as _, StreamExt as _};
 use serde::Deserialize;
 use serde_json::json;
+use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
@@ -22,6 +27,9 @@ const TRY_AGAIN: Duration = Duration::from_millis(50);
 
 /// How long it may take to load its model.
 const LOADING: Duration = Duration::from_secs(60);
+
+/// Where the program takes its WebSocket.
+pub(crate) const PATH: &str = "/v1/audio/transcriptions/realtime";
 
 /// The variables of ours the program sees: what it needs to run, and nothing else that
 /// could set it up in another way.
@@ -46,7 +54,9 @@ pub(crate) struct Recognizer {
 /// Where the program listens, and how to be let in.
 #[derive(Clone, Debug)]
 pub(crate) struct Speech {
-    url: String,
+    port: u16,
+    /// The process that was started, which has to be the one that listens there.
+    program: u32,
     key: String,
     language: Option<String>,
 }
@@ -97,10 +107,12 @@ impl Recognizer {
             .stderr(Stdio::null())
             .kill_on_drop(true);
         let child = command.spawn().map_err(|error| error.to_string())?;
+        let started = child.id().ok_or_else(|| "it ended".to_owned())?;
         Ok(Self {
             child,
             speech: Speech {
-                url: format!("ws://127.0.0.1:{port}/v1/audio/transcriptions/realtime"),
+                port,
+                program: started,
                 key,
                 language: recipe.language.clone(),
             },
@@ -116,8 +128,8 @@ impl Recognizer {
     }
 }
 
-/// A port nobody listens on. Another program can take it before ours does, which then
-/// fails to start, and the next recording tries another.
+/// A port nobody listens on. Another program can take it before ours does, which is why
+/// [`Speech`] looks at who listens there.
 fn free_port() -> std::io::Result<u16> {
     Ok(std::net::TcpListener::bind("127.0.0.1:0")?
         .local_addr()?
@@ -152,9 +164,10 @@ struct Refusal {
 
 impl Speech {
     #[cfg(test)]
-    pub(crate) fn at(url: String, language: Option<String>) -> Self {
+    pub(crate) fn at(port: u16, program: u32, language: Option<String>) -> Self {
         Self {
-            url,
+            port,
+            program,
             key: "a key".to_owned(),
             language,
         }
@@ -247,24 +260,57 @@ impl Speech {
     }
 
     /// Connect, waiting for a program that is still loading.
-    async fn connect(
-        &self,
-    ) -> Result<
-        tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-        >,
-        String,
-    > {
+    async fn connect(&self) -> Result<tokio_tungstenite::WebSocketStream<TcpStream>, String> {
         loop {
-            let mut request = self.url.as_str().into_client_request().map_err(said)?;
+            let stream = self.reach().await?;
+            let mut request = format!("ws://127.0.0.1:{}{PATH}", self.port)
+                .into_client_request()
+                .map_err(said)?;
             let bearer = HeaderValue::from_str(&format!("Bearer {}", self.key))
                 .map_err(|error| error.to_string())?;
             request.headers_mut().insert(AUTHORIZATION, bearer);
-            match tokio_tungstenite::connect_async(request).await {
+            match tokio_tungstenite::client_async(request, stream).await {
                 Ok((socket, _)) => return Ok(socket),
                 Err(SocketError::Io(_)) => tokio::time::sleep(TRY_AGAIN).await,
                 Err(error) => return Err(said(error)),
             }
+        }
+    }
+
+    /// A connection to the program, once something answers there.
+    async fn reach(&self) -> Result<TcpStream, String> {
+        loop {
+            if self.dial().await.is_some() {
+                // Looked at before and after connecting, so that the connection that is
+                // used was made while the program listened.
+                self.check().await?;
+                if let Some(stream) = self.dial().await {
+                    self.check().await?;
+                    return Ok(stream);
+                }
+            }
+            tokio::time::sleep(TRY_AGAIN).await;
+        }
+    }
+
+    async fn dial(&self) -> Option<TcpStream> {
+        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port))
+            .await
+            .ok()?;
+        // With nobody listening, a connection can be made to itself.
+        let itself = stream.local_addr().ok()? == stream.peer_addr().ok()?;
+        (!itself).then_some(stream)
+    }
+
+    async fn check(&self) -> Result<(), String> {
+        match listener::listens(self.program, self.port).await {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                Err("another program answers on its port, so nothing was sent there".to_owned())
+            }
+            Err(error) => Err(format!(
+                "who listens on its port cannot be seen, so nothing was sent there: {error}"
+            )),
         }
     }
 }

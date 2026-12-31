@@ -148,7 +148,7 @@ fn a_change_is_kept_and_a_broken_state_turns_everything_off() {
     let store = Store::new(home.path());
     assert_eq!(store.read().expect("nothing yet"), State::default());
     store
-        .change(|state| {
+        .change_now(|state| {
             let entry = Entry {
                 on: true,
                 ..Entry::default()
@@ -162,7 +162,7 @@ fn a_change_is_kept_and_a_broken_state_turns_everything_off() {
     let error = store.read().expect_err("it is broken");
     assert!(matches!(error, StateError::Unreadable(_)));
     assert!(error.to_string().contains("every automation is off"));
-    store.change(|_| ()).expect("begun anew");
+    store.change_now(|_| ()).expect("begun anew");
     assert_eq!(store.read().expect("a state"), State::default());
 
     fs::write(store.state_file(), r#"{"version":2,"automations":{}}"#).expect("written");

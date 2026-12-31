@@ -25,7 +25,8 @@ one of them. The `copilot` plugin serves it through the Copilot CLI that the use
   folder of `PATH`. No config key names it, so a project cannot choose what is run.
 - **How it runs.** `copilot --server --stdio --no-auto-update`, started on the first use, in an
   empty folder of its own, and shared by every session of the process that uses the same sign-in.
-  It ends when Servo does, a crash included, because it stops when its input closes.
+  It ends when Servo does, a crash included, because it stops when its input closes. One that leaves a
+  call unanswered for a minute, or a reply for 15, is let go of, and the next request starts another.
 - **How Servo speaks to it.** Through GitHub's Rust SDK, `copilot-sdk`, over the program's input and
   output. Its features that start or embed a program are off, and its version is pinned.
 - **Which version.** The program has to speak the protocol of that SDK version, which is 4. An older
@@ -66,7 +67,7 @@ user messages.
 - **When none does**, after a resume, a compaction, `context drop`, a fork, or a model switch, a new
   one is made and the earlier turns are imported, with their call IDs and images. Thinking is not.
 - **A request without tools**, such as a title, makes a conversation that is deleted after it.
-- At most 32 are kept, and the least recent goes first. A reply that is cancelled, fails, or is
+- At most 32 are kept, and the least recent goes first, also one that waits for a result. A reply that is cancelled, fails, or is
   dropped ends its conversation, because what it holds is no longer known.
 
 A message sent while commands run is queued in the runtime before the results are handed over, so
@@ -124,7 +125,7 @@ The others have the catalog's name, and before that has one the name in Copilot'
 |---|---|
 | The CLI is not installed, or nobody is signed in | The turn is not recorded, and the message says what to run |
 | The program stops | The reply fails with its last words, and is retried with a new program if it had said nothing |
-| It says nothing for 15 minutes | The reply fails as a timeout |
+| It says nothing for 15 minutes | The reply fails as a timeout, and the next request starts another program |
 | The quota is used up | Kind `quota`, not retried |
 | GitHub limits the account | Kind `rate_limit`, waiting as long as it asks |
 | A plan or an organization forbids the model | A 403, not retried |

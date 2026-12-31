@@ -1,11 +1,13 @@
 //! New commits on a branch.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use serde_json::Value;
 use servo_agent_sdk::RunItem;
+use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_sdk::helpers::program::{End, Limits};
 
 use super::{Found, Known, Place, Source, listed, many, only};
 
@@ -14,15 +16,9 @@ const EXAMPLE: &str = "`git: { branch: main }`";
 /// How far back the moves of a branch are read.
 const MOVES: &str = "--max-count=500";
 
-/// Settings of a repository that would have `git` run a program of its choice.
-const TAME: [&str; 6] = [
-    "--no-pager",
-    "--no-optional-locks",
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "log.showSignature=false",
-];
+/// How long one question to `git` may take, and how much it may answer.
+const TIME: Duration = Duration::from_secs(30);
+const ANSWER_MAX: usize = 4 * 1024 * 1024;
 
 pub(super) fn read(value: Value) -> Result<Source, String> {
     let branch = only(value, "branch", EXAMPLE).map_err(|why| format!("on: git: {why}"))?;
@@ -139,14 +135,17 @@ fn commits_between(cwd: &Path, from: &str, to: &str) -> Result<Vec<String>, Stri
 
 /// What `git` prints, or `None` when it says no.
 fn git(cwd: &Path, args: &[&str]) -> Result<Option<String>, String> {
-    let asked = Command::new("git")
-        .args(TAME)
-        .args(args)
-        .current_dir(cwd)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .stdin(Stdio::null())
-        .output()
+    let limits = Limits::new(TIME).with_stdout(ANSWER_MAX);
+    let asked = HostGit::at(cwd)
+        .run(args, &[], limits)
         .map_err(|error| format!("git could not be run in {}: {error}", cwd.display()))?;
-    let text = String::from_utf8_lossy(&asked.stdout).into_owned();
-    Ok(asked.status.success().then_some(text))
+    let cut = match asked.end {
+        End::Exited(status) => {
+            let text = String::from_utf8_lossy(&asked.stdout).into_owned();
+            return Ok(status.success().then_some(text));
+        }
+        End::OutOfTime => "took too long",
+        _ => "said too much",
+    };
+    Err(format!("git {cut} in {}", cwd.display()))
 }

@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use servo_agent_sdk::helpers::headings::{self, Grouped};
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, Memories,
-    MemoryBy, Page, PageAction, PageKey, PagePart, PastSession, PromptAdornmentSpan, Role,
-    SessionId, Sheet, display_safe,
+    Browser, BrowserCell, BrowserRow, BrowserView, Memories, MemoryBy, Page, PageAction, PageKey,
+    PagePart, PastSession, PromptAdornmentSpan, Role, SessionId, display_safe,
 };
 
 use crate::kept::{Did, Outcome, Pass, Shown};
@@ -34,7 +35,7 @@ pub(crate) type Redact = dyn Fn(&str) -> String + Send + Sync;
 
 /// How a lesson stands now, which the owner can have changed in `/memory`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stands {
+pub(crate) enum Stands {
     /// The memory says it, or is gone.
     Is,
     Waits,
@@ -54,7 +55,7 @@ pub(crate) struct Offer {
 
 /// What a row is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Of {
+pub(crate) enum Of {
     Reading(PastSession, &'static str),
     Lesson(PastSession, Outcome, Stands, i64),
     Session(PastSession, Pass),
@@ -81,6 +82,43 @@ pub(crate) struct Look {
     redact: Arc<Redact>,
 }
 
+/// How long the change that a suggestion would make is good for while nothing says that
+/// something is new. To make one runs git and reads files.
+const DRAFTS_LAST: Duration = Duration::from_secs(30);
+
+/// The changes that suggestions would make, as they were last made.
+pub(crate) struct Drafts {
+    since: Instant,
+    all: Vec<(Does, Draft)>,
+}
+
+impl Default for Drafts {
+    fn default() -> Self {
+        Self {
+            since: Instant::now(),
+            all: Vec::new(),
+        }
+    }
+}
+
+impl Drafts {
+    /// Let go of those that are too old.
+    pub(crate) fn age(&mut self) {
+        if self.since.elapsed() > DRAFTS_LAST {
+            *self = Self::default();
+        }
+    }
+
+    async fn of(&mut self, maker: &Maker, does: &Does) -> Draft {
+        if let Some((_, draft)) = self.all.iter().find(|(known, _)| known == does) {
+            return draft.clone();
+        }
+        let draft = maker.draft(does).await;
+        self.all.push((does.clone(), draft.clone()));
+        draft
+    }
+}
+
 /// The suggestions of a project, for the page.
 #[derive(Default)]
 pub(crate) struct Offers {
@@ -91,7 +129,7 @@ pub(crate) struct Offers {
 
 impl Offers {
     /// What there is now, with the change that each would make.
-    pub(crate) async fn read(reflection: &Reflection, maker: &Maker) -> Self {
+    pub(crate) async fn read(reflection: &Reflection, maker: &Maker, drafts: &mut Drafts) -> Self {
         let (mut waits, decided): (Vec<_>, Vec<_>) = reflection
             .suggestions()
             .into_iter()
@@ -103,7 +141,7 @@ impl Offers {
                 offers.later += 1;
                 continue;
             }
-            let draft = maker.draft(&suggestion.does).await;
+            let draft = drafts.of(maker, &suggestion.does).await;
             // Somebody did it already, or it holds on this branch.
             if draft != Draft::There {
                 let draft = Some(draft);
@@ -169,7 +207,12 @@ impl Look {
         }
         let mut read: Vec<(&PastSession, Pass)> = Vec::new();
         for session in sessions {
-            let passes = reflection.kept.about(&session.id).passes.into_iter();
+            let passes = reflection
+                .kept
+                .about(&session.id)
+                .unwrap_or_default()
+                .passes;
+            let passes = passes.into_iter();
             read.extend(passes.map(|pass| (session, pass)));
         }
         read.sort_by_key(|(_, pass)| std::cmp::Reverse(pass.at));
@@ -203,7 +246,10 @@ impl Look {
                 all.push(Of::Session(session.clone(), pass));
             }
         }
-        let looked = reflection.kept.looked_over(&reflection.project);
+        let looked = reflection
+            .kept
+            .looked_over(&reflection.project)
+            .unwrap_or_default();
         if looked.read > 0 && reflection.may(Change::ContextFiles) {
             let title = Some("Project instructions".to_owned());
             let name = PastSession::new(SessionId::from(FILES), title, "");
@@ -211,7 +257,10 @@ impl Look {
         }
         Self {
             all,
-            spent: (reflection.kept.spent(), reflection.settings.day_micros),
+            spent: (
+                reflection.kept.spent().unwrap_or_default(),
+                reflection.settings.day_micros,
+            ),
             held: held(reflection),
             later: offers.later,
             root: reflection.root.clone(),
@@ -359,29 +408,8 @@ impl Look {
             .with_actions(actions)
     }
 
-    /// The rows under their headings, and what each stands for.
-    fn rows(&self) -> (Vec<BrowserRow>, Vec<Option<usize>>) {
-        let (mut rows, mut of) = (Vec::new(), Vec::new());
-        for group in Group::ALL {
-            let label = rows.len();
-            for (at, one) in self.all.iter().enumerate() {
-                if one.group() != group {
-                    continue;
-                }
-                if rows.len() == label {
-                    let title = BrowserRow::new(group.title(), BrowserCell::default(), vec![0]);
-                    rows.push(title.with_kind(BrowserRowKind::Label));
-                    of.push(None);
-                }
-                rows.push(self.row(one).with_under(Some(label)));
-                of.push(Some(at));
-            }
-        }
-        (rows, of)
-    }
-
     pub(crate) fn page(&self) -> Page {
-        let (rows, of) = self.rows();
+        let (rows, source) = headings::rows(self.clone(), &Group::ALL.map(Group::title));
         let mut empty = vec![
             PagePart::text("Nothing to look at yet."),
             PagePart::text(""),
@@ -417,10 +445,6 @@ impl Look {
             )])
             .with_facts(vec![BrowserCell::new(today, Role::Dim)])
             .with_empty(empty);
-        let source = Rows {
-            look: self.clone(),
-            of,
-        };
         Page::browser("Reflection", browser, source)
     }
 
@@ -982,26 +1006,27 @@ impl Of {
     }
 }
 
-struct Rows {
-    look: Look,
-    /// What each row stands for. A heading has nothing.
-    of: Vec<Option<usize>>,
-}
+impl Grouped for Look {
+    type One = Of;
 
-impl BrowserSource for Rows {
-    fn read(&self, row: usize, _: Sheet) -> Vec<PagePart> {
-        let at = self.of.get(row).copied().flatten();
-        let of = at.and_then(|at| self.look.all.get(at));
-        of.map_or_else(Vec::new, |of| self.look.details(of))
+    fn all(&self) -> &[Of] {
+        &self.all
     }
 
-    fn find(&self, text: &str) -> Vec<usize> {
-        let text = text.to_lowercase();
-        let says = |row: &usize| {
-            let at = self.of.get(*row).copied().flatten();
-            at.is_some_and(|at| self.look.all[at].has(&text))
-        };
-        (0..self.of.len()).filter(says).collect()
+    fn heading(&self, one: &Of) -> &'static str {
+        one.group().title()
+    }
+
+    fn row(&self, one: &Of) -> BrowserRow {
+        self.row(one)
+    }
+
+    fn details(&self, one: &Of) -> Vec<PagePart> {
+        self.details(one)
+    }
+
+    fn has(&self, one: &Of, text: &str) -> bool {
+        one.has(text)
     }
 }
 
