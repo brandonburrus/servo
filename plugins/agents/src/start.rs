@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_agent_sdk::{
-    AgentDefinition, AgentLoad, AgentProgram, ChildHandle, ChildSpec, CommandFilter, Error,
-    FoundProgram, FoundPrograms, PluginConfig, ReasoningEffort, Result, SessionOps, SessionRef,
-    SpendLimits, StepAgent,
+    AgentDefinition, AgentLoad, AgentProgram, AgentWorkspace, ChildHandle, ChildSpec,
+    CommandFilter, Error, FoundProgram, FoundPrograms, PluginConfig, ReasoningEffort, Result,
+    SessionOps, SessionRef, SpendLimits, StepAgent,
 };
 
 use crate::catalog::{Catalog, discover, in_folder};
@@ -186,7 +186,7 @@ impl Agents {
                 definition.name.clone(),
                 definition.sha256.clone(),
             )))
-            .with_worktree(definition.worktree)
+            .with_workspace(AgentWorkspace::own_if(definition.worktree))
             .with_read_only(definition.read_only)
             .with_allow_unenforced_read_only(self.settings.allow_unenforced_read_only)
             .with_limits(definition.limits);
@@ -275,7 +275,7 @@ impl Agents {
             spec.model = options.model;
             spec.effort = options.effort;
             spec.fork = options.fork;
-            spec.worktree = options.worktree;
+            spec.workspace = AgentWorkspace::own_if(options.worktree);
             spec.read_only = options.read_only;
             spec.limits = options.limits;
             spec.max_depth = self.settings.max_depth;
@@ -322,7 +322,9 @@ impl Agents {
         spec.task = task;
         spec.label = options.name;
         spec.fork = options.fork;
-        spec.worktree |= options.worktree;
+        if options.worktree {
+            spec.workspace = AgentWorkspace::Own;
+        }
         spec.read_only |= options.read_only;
         if options.effort.is_some() {
             spec.effort = options.effort;
@@ -330,11 +332,6 @@ impl Agents {
         spec.limits = options.limits.or(spec.limits).or(settings.limits);
         spec.max_depth = settings.max_depth;
         spec.max_running = Some(settings.max_running);
-        if spec.worktree && (spec.read_only || session.read_only()) {
-            return Err(Error::Invalid(
-                "a read-only agent cannot have a worktree".to_owned(),
-            ));
-        }
         // One at the depth limit is not offered what it would be refused. A copy of
         // this conversation keeps the prompt it was copied with, `agent` included.
         if !spec.fork && session.depth() + 1 == settings.max_depth {
@@ -376,7 +373,7 @@ impl Agents {
                 self.defined(name, model)?
             }
         };
-        if spec.worktree {
+        if spec.workspace != AgentWorkspace::Given {
             return Err(Error::Invalid(format!(
                 "the agent definition {} works in a worktree, which a step has none of",
                 step.definition.as_deref().unwrap_or_default()

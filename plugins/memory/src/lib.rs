@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    HelpTopic, Manifest, NarrowRule, OpeningText, Plugin, PluginConfig, Registry, Result,
-    SessionCtx, SessionOps, SlashCommandOptions, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
-    ToolAfterPatch, WorkOrigin,
+    HelpTopic, Manifest, MemoryStore, NarrowRule, OpeningText, Plugin, PluginConfig, Registry,
+    Result, SessionCtx, SessionOps, SlashCommandOptions, ToolAfterAnswer, ToolAfterHook,
+    ToolAfterInput, ToolAfterPatch, WorkOrigin,
 };
 
 use crate::command::MemoryCommand;
@@ -108,7 +108,7 @@ impl Plugin for MemoryPlugin {
         registry.slash_command_with(Arc::new(MemorySlash::On(Arc::clone(&memory))), topic);
         registry.prompt_adornment(Arc::new(ToApprove(Arc::clone(&memory))));
         registry.command(Arc::new(MemoryCommand(Arc::clone(&memory))));
-        registry.memory_store(Arc::new(Serves {
+        registry.service::<dyn MemoryStore>(Arc::new(Serves {
             memory: Arc::clone(&memory),
             approve: settings.approve.reflections(),
         }));

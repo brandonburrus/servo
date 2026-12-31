@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
 use servo_agent_core::{BLOBS_DIR, LastReply, NewSession, SessionStore, SinkError, TuiConfig};
-use servo_agent_sdk::{CommandLevel, Error, Reaped, StopKind, StoppedBy};
+use servo_agent_sdk::{AgentWorkspace, CommandLevel, Error, Reaped, StopKind, StoppedBy};
 
 use crate::args::{Access, Fail, Task};
 use crate::assemble::store_prompt;
@@ -1681,7 +1681,7 @@ fn only_a_run_a_session_with_permissions_started_asks_it_for_them() {
 #[test]
 fn a_definition_decides_the_worktree_where_the_command_line_does_not() {
     let plain = ChildSpec::new("");
-    let working = ChildSpec::new("").with_worktree(true);
+    let working = ChildSpec::new("").with_workspace(AgentWorkspace::Own);
     let reading = ChildSpec::new("").with_read_only(true);
     let named = || WorktreeChoice::New(Some("fix".to_owned()));
     for (spec, choice, access, expected) in [

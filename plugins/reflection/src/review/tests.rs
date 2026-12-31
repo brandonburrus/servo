@@ -187,7 +187,7 @@ async fn what_a_new_suggestion_could_not_say_is_refused() {
 async fn a_workflow_is_rewritten_whole_and_runs_nothing_new() {
     const TEXT: &str = "---\nname: tidy-up\ndescription: Tidy\n---\n\n# Tidy\n- run: npm test\n";
     let (world, ids) = world();
-    let sources = world.reflection.workflows.sources().unwrap();
+    let sources = world.reflection.workflows.get().unwrap();
     let flow = by_hand::checked(sources.as_ref(), TEXT, None).unwrap();
     let of_line = ids[0].clone();
     world
@@ -237,7 +237,7 @@ async fn a_workflow_is_rewritten_whole_and_runs_nothing_new() {
 #[tokio::test]
 async fn an_agent_definition_is_rewritten_and_gets_no_more_rights() {
     let (mut world, ids) = world();
-    let sources = world.reflection.agents.sources().unwrap();
+    let sources = world.reflection.agents.get().unwrap();
     let root = world.reflection.root.clone().unwrap();
     let text = "---\nname: races\ndescription: Looks for races\nread_only: true\n---\nLook.\n";
     let new = root.join(".servo/agents/races.md");
@@ -312,7 +312,7 @@ async fn an_agent_definition_is_rewritten_and_gets_no_more_rights() {
 #[tokio::test]
 async fn a_skill_is_rewritten_and_keeps_its_other_fields() {
     let (mut world, ids) = world();
-    let sources = world.reflection.skills.sources().unwrap();
+    let sources = world.reflection.skills.get().unwrap();
     let root = world.reflection.root.clone().unwrap();
     let text = "---\nname: add-field\ndescription: Adds a field\n---\nRun it.\n";
     let new = root.join(".servo/skills/add-field/SKILL.md");

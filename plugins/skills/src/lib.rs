@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{
     Command, CommandSpec, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
-    SlashCommandOptions,
+    SkillSources, SlashCommandOptions,
 };
 
 use crate::catalog::{Catalog, SKILL_FILE, Skill, discover};
@@ -123,7 +123,7 @@ impl Plugin for Skills {
             }
         }
         warn_untypeable(registry, &untypeable);
-        registry.skill_sources(Arc::new(Sources(Dirs::resolve(config)?)));
+        registry.service::<dyn SkillSources>(Arc::new(Sources(Dirs::resolve(config)?)));
         packaged::register(registry, &dirs.packages, &catalog);
         packaged::register_files(registry, &catalog.commands.found);
 

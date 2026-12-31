@@ -345,7 +345,7 @@ from a `bash` call, where `memory` is.
 | A page that opens a text of several lines in the editor, and an action that waits until its end was on screen | `PageField::lines` and `PageAction::read_first` |
 | What a `memory` call did, in the log | An annotation on `tool.finished`, read with `memory_touches` |
 
-**`MemoryStore` in the SDK lets another plugin read and change notes.** The `memory` plugin registers it with `Registry::memory_store`, and others find it through `HostContext::memories`, which is empty when the plugin is off.
+**`MemoryStore` in the SDK lets another plugin read and change notes.** The `memory` plugin registers it with `Registry::service`, and others find it through the handle of `HostContext::service::<dyn MemoryStore>`, which is empty when the plugin is off.
 It is no wall between built-in plugins.
 
 - **`read`** gives the notes, the changes that wait, and what the owner declined.

@@ -111,93 +111,10 @@ impl SecretStore for Named {
     }
 }
 
-fn store(id: &'static str) -> Option<Arc<dyn SecretStore>> {
-    Some(Arc::new(Named(id)))
-}
-
-#[test]
-fn a_handle_gives_the_store_it_was_filled_with() {
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    slot.provide(store("keychain"));
-
-    let found = handle.store().expect("the handle was filled");
-    assert_eq!(found.id(), "keychain");
-    assert_eq!(
-        found.get("any").unwrap().unwrap().expose_secret(),
-        "value-that-must-not-print",
-        "the handle hands back the real store, not a copy of its id"
-    );
-}
-
-#[test]
-fn a_handle_nothing_has_filled_yet_has_no_store() {
-    assert!(SecretsHandle::default().store().is_none());
-    assert!(
-        SecretsHandle::default().store().is_none(),
-        "the default is the same empty handle"
-    );
-}
-
-/// A plugin keeps a clone from `register` and reads it long after, so the host
-/// filling the original must reach every copy.
-#[test]
-fn a_clone_taken_before_the_handle_is_filled_sees_the_store_afterwards() {
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    let kept = handle.clone();
-    assert!(kept.store().is_none(), "empty while the set registers");
-
-    slot.provide(store("keychain"));
-
-    assert_eq!(kept.store().expect("filled").id(), "keychain");
-}
-
-#[test]
-fn a_second_fill_is_ignored_and_the_first_store_stays() {
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    slot.provide(store("first"));
-    slot.provide(store("second"));
-    slot.provide(None);
-
-    assert_eq!(handle.store().expect("still filled").id(), "first");
-}
-
-/// A build with no secret store fills the handle with nothing, and that still
-/// counts as filling it: a later store is not allowed to appear mid-session.
-#[test]
-fn filling_the_handle_with_no_store_settles_it_empty() {
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    slot.provide(None);
-    slot.provide(store("late"));
-
-    assert!(handle.store().is_none());
-}
-
-#[test]
-fn a_handle_prints_the_store_id_and_never_a_value() {
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    assert_eq!(
-        format!("{handle:?}"),
-        "SecretsHandle { store: None }",
-        "an unfilled handle names no store"
-    );
-
-    slot.provide(store("keychain"));
-    let printed = format!("{handle:?}");
-    assert_eq!(printed, "SecretsHandle { store: Some(\"keychain\") }");
-    assert!(!printed.contains("value-that-must-not-print"), "{printed}");
-}
-
 #[test]
 fn an_empty_or_default_store_is_not_waiting_for_the_user() {
     assert!(!SecretsHandle::default().waiting_for_user());
-    let slot = SecretsSlot::new();
-    let handle = slot.handle();
-    slot.provide(store("memory"));
+    let handle = SecretsHandle::of(Arc::new(Named("memory")));
     assert!(!handle.waiting_for_user(), "the trait default is false");
 }
 
@@ -236,9 +153,7 @@ fn a_handle_delegates_the_wait_to_the_store_it_was_filled_with() {
     }
 
     let blocked = Arc::new(AtomicBool::new(false));
-    let slot = SecretsSlot::new();
-    let kept = slot.handle();
-    slot.provide(Some(Arc::new(Waiting(Arc::clone(&blocked)))));
+    let kept = SecretsHandle::of(Arc::new(Waiting(Arc::clone(&blocked))));
 
     assert!(!kept.waiting_for_user());
     blocked.store(true, Ordering::SeqCst);

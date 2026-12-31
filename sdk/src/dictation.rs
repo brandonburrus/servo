@@ -68,6 +68,8 @@ pub trait Dictation: Send + Sync {
     fn start(&self) -> Result<Recording>;
 }
 
+crate::service::services!(dyn Dictation => "a source of spoken text");
+
 /// One recording, from the key that started it until its last word is settled.
 ///
 /// Dropping it ends it at once, and drops what was not recognized yet.

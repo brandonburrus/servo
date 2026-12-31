@@ -7,28 +7,19 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use crate::agent_sources::{AgentSources, AgentSourcesHandle};
-use crate::auto_merge::AutoMerge;
 use crate::changes::ChangeSource;
 use crate::command::{Command, CommandSpec};
 use crate::context::ContextPolicy;
-use crate::context_sources::{ContextSources, ContextSourcesHandle};
-use crate::dictation::Dictation;
 use crate::extensions::Extensions;
 use crate::frontend::{
     Frontend, PromptAdornment, SlashCommand, SlashCommandEntry, SlashCommandOptions,
     SlashCommandSource,
 };
-use crate::github::{GitHubHandle, GitHubReader};
-use crate::hook_sources::{HookSources, HookSourcesHandle};
 use crate::hooks::{
     ConfiguredHook, ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook,
     SessionStartHook, ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
 };
-use crate::jobs::SessionJobs;
 use crate::manifest::Manifest;
-use crate::mcp_sources::{McpSources, McpSourcesHandle};
-use crate::memory_store::{MemoryHandle, MemoryStore};
 use crate::name_source::NameSource;
 use crate::opening_text::OpeningText;
 use crate::prompt::PromptContribution;
@@ -36,15 +27,12 @@ use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
 use crate::review::{DecisionFactory, Reviewer, UndoCheck};
 use crate::sandbox::ExecutorFactory;
-use crate::secrets::{Redactor, SecretStore, SecretsHandle};
-use crate::skill_sources::{SkillSources, SkillSourcesHandle};
+use crate::secrets::SecretsHandle;
+use crate::service::{Service, ServiceHandle, ServiceSlot, Services};
 use crate::snippet::SnippetReader;
 use crate::spend::SpendCap;
-use crate::spending::SpendingSource;
 use crate::status::StatusContribution;
 use crate::warning::Warning;
-use crate::widgets::Widgets;
-use crate::workflow_sources::{WorkflowSources, WorkflowSourcesHandle};
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -159,15 +147,7 @@ pub struct HostContext {
     servo_home: Option<PathBuf>,
     approvals: Vec<ProjectApproval>,
     build_info: Option<BuildInfo>,
-    secrets: Option<SecretsHandle>,
-    github: Option<GitHubHandle>,
-    memories: Option<MemoryHandle>,
-    context_sources: Option<ContextSourcesHandle>,
-    agent_sources: Option<AgentSourcesHandle>,
-    skill_sources: Option<SkillSourcesHandle>,
-    hook_sources: Option<HookSourcesHandle>,
-    mcp_sources: Option<McpSourcesHandle>,
-    workflow_sources: Option<WorkflowSourcesHandle>,
+    services: Option<ServiceSlot>,
     extensions: Extensions,
 }
 
@@ -323,75 +303,26 @@ impl HostContext {
         self
     }
 
-    /// Hand plugins the build's read-only secret store handle.
+    /// Hand plugins the way to each other's services.
     #[cfg(any(feature = "host", test))]
     #[must_use]
-    pub fn with_secrets(mut self, secrets: SecretsHandle) -> Self {
-        self.secrets = Some(secrets);
+    pub fn with_services(mut self, services: ServiceSlot) -> Self {
+        self.services = Some(services);
         self
     }
 
-    /// Hand plugins the way to ask GitHub about the project's repository.
+    /// Hand plugins the build's read-only secret store handle, where there is no other service.
     #[cfg(any(feature = "host", test))]
     #[must_use]
-    pub fn with_github(mut self, github: GitHubHandle) -> Self {
-        self.github = Some(github);
-        self
+    pub fn with_secrets(self, secrets: SecretsHandle) -> Self {
+        self.with_services(secrets.services)
     }
 
-    /// Hand plugins the way to the notes that outlast a session.
+    /// Hand plugins `service`, beside the services that are known already.
     #[cfg(any(feature = "host", test))]
     #[must_use]
-    pub fn with_memories(mut self, memories: MemoryHandle) -> Self {
-        self.memories = Some(memories);
-        self
-    }
-
-    /// Hand plugins the way to what knows the project's context files.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn with_context_sources(mut self, sources: ContextSourcesHandle) -> Self {
-        self.context_sources = Some(sources);
-        self
-    }
-
-    /// Give the plugins the project's agent definitions, for one that suggests one.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn with_agent_sources(mut self, sources: AgentSourcesHandle) -> Self {
-        self.agent_sources = Some(sources);
-        self
-    }
-
-    /// Give the plugins the project's skills, for one that suggests one.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn with_skill_sources(mut self, sources: SkillSourcesHandle) -> Self {
-        self.skill_sources = Some(sources);
-        self
-    }
-
-    /// Give the plugins the hooks that config sets, for one that suggests one.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn with_hook_sources(mut self, sources: HookSourcesHandle) -> Self {
-        self.hook_sources = Some(sources);
-        self
-    }
-
-    /// Give the plugins the MCP servers, for one that suggests a change through one.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn with_mcp_sources(mut self, sources: McpSourcesHandle) -> Self {
-        self.mcp_sources = Some(sources);
-        self
-    }
-
-    /// Give the plugins the project's workflows, for one that suggests one.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn with_workflow_sources(mut self, sources: WorkflowSourcesHandle) -> Self {
-        self.workflow_sources = Some(sources);
+    pub fn with_service<T: Service + ?Sized>(mut self, service: Arc<T>) -> Self {
+        self.services = Some(self.services.unwrap_or_default().beside(service));
         self
     }
 
@@ -463,76 +394,19 @@ impl HostContext {
         self.extensions.get::<T>()
     }
 
+    /// The way to a [`Service`] of another plugin, which answers once registration is over.
+    #[must_use]
+    pub fn service<T: Service + ?Sized>(&self) -> ServiceHandle<T> {
+        let services = self.services.as_ref();
+        services.map(ServiceSlot::handle).unwrap_or_default()
+    }
+
     /// The build's secret store, reachable once registration is over.
     ///
     /// Empty when no store was contributed or the set is still registering.
     #[must_use]
     pub fn secrets(&self) -> SecretsHandle {
-        self.secrets.clone().unwrap_or_default()
-    }
-
-    /// What asks GitHub about the project's repository, reachable once registration is over.
-    ///
-    /// Empty when no enabled plugin does or the set is still registering.
-    #[must_use]
-    pub fn github(&self) -> GitHubHandle {
-        self.github.clone().unwrap_or_default()
-    }
-
-    /// The notes that outlast a session, reachable once registration is over.
-    ///
-    /// Empty when no enabled plugin keeps them or the set is still registering.
-    #[must_use]
-    pub fn memories(&self) -> MemoryHandle {
-        self.memories.clone().unwrap_or_default()
-    }
-
-    /// What knows the project's context files, reachable once registration is over.
-    ///
-    /// Empty when no enabled plugin loads them or the set is still registering.
-    #[must_use]
-    pub fn context_sources(&self) -> ContextSourcesHandle {
-        self.context_sources.clone().unwrap_or_default()
-    }
-
-    /// Where the project's agent definitions are found.
-    ///
-    /// Empty when no enabled plugin has them or the set is still registering.
-    #[must_use]
-    pub fn agent_sources(&self) -> AgentSourcesHandle {
-        self.agent_sources.clone().unwrap_or_default()
-    }
-
-    /// Where the project's skills are found.
-    ///
-    /// Empty when no enabled plugin has them or the set is still registering.
-    #[must_use]
-    pub fn skill_sources(&self) -> SkillSourcesHandle {
-        self.skill_sources.clone().unwrap_or_default()
-    }
-
-    /// Where the hooks that config sets are found.
-    ///
-    /// Empty when no enabled plugin runs them or the set is still registering.
-    #[must_use]
-    pub fn hook_sources(&self) -> HookSourcesHandle {
-        self.hook_sources.clone().unwrap_or_default()
-    }
-
-    /// Where the MCP servers are found, with the tools that each had last.
-    ///
-    /// Empty when no enabled plugin connects them or the set is still registering.
-    #[must_use]
-    pub fn mcp_sources(&self) -> McpSourcesHandle {
-        self.mcp_sources.clone().unwrap_or_default()
-    }
-
-    /// Where the project's workflows are found.
-    ///
-    /// Empty when no enabled plugin runs them or the set is still registering.
-    #[must_use]
-    pub fn workflow_sources(&self) -> WorkflowSourcesHandle {
-        self.workflow_sources.clone().unwrap_or_default()
+        self.service()
     }
 
     /// Approvals recorded for the current project content.
@@ -762,47 +636,34 @@ impl Registry {
         }
     }
 
-    /// Tag what this plugin adds with the priority its manifest declares.
+    /// The same for a plugin whose manifest declares `priority`.
     ///
-    /// The host sets it from the manifest, and only it can: a plugin's priority is
-    /// part of how the build orders commands, prompts, providers, executors, and
-    /// frontends against each other, not something a registration decides. Hooks
-    /// carry their own [`HookPhase`](crate::HookPhase), and context policies
-    /// declare composition explicitly instead of by priority. It applies to
-    /// contributions added before or after, so a caller does not have to remember
-    /// which order to call it in.
+    /// It is the host's to say: a plugin's priority is part of how the build orders
+    /// commands, prompts, providers, executors, and frontends against each other, not
+    /// something a registration decides. Hooks carry their own
+    /// [`HookPhase`](crate::HookPhase), and context policies declare composition explicitly
+    /// instead of by priority.
     #[must_use]
     #[cfg(any(feature = "host", test))]
-    pub fn with_priority(mut self, priority: crate::PluginPriority) -> Self {
-        self.priority = priority;
-        for command in &mut self.contributions.commands {
-            command.priority = priority.get();
+    pub fn prioritized(plugin: impl Into<String>, priority: crate::PluginPriority) -> Self {
+        Self {
+            priority,
+            ..Self::new(plugin)
         }
-        for prompt in &mut self.contributions.prompts {
-            prompt.priority = priority.get();
-        }
-        for frontend in &mut self.contributions.frontends {
-            frontend.priority = priority.get();
-        }
-        for command in &mut self.contributions.slash_commands {
-            command.priority = priority.get();
-        }
-        for provider in &mut self.contributions.providers {
-            provider.priority = priority.get();
-        }
-        for provider in &mut self.contributions.decision_providers {
-            provider.priority = priority.get();
-        }
-        for executor in &mut self.contributions.executors {
-            executor.priority = priority.get();
-        }
-        for status in &mut self.contributions.statuses {
-            status.priority = priority.get();
-        }
-        for command in &mut self.contributions.external_commands {
-            command.priority = priority.get();
-        }
-        self
+    }
+
+    fn tagged<T: ?Sized>(&self, item: Arc<T>) -> Registered<T> {
+        Registered::new(self.plugin.clone(), self.priority.get(), item)
+    }
+
+    /// Do `T` for the other plugins and the host, which reach it through
+    /// [`HostContext::service`].
+    ///
+    /// At most one enabled plugin may offer each [`Service`]; a second is a startup error
+    /// naming both plugins.
+    pub fn service<T: Service + ?Sized>(&mut self, service: Arc<T>) {
+        let service = self.tagged(service);
+        self.contributions.services.add(service);
     }
 
     /// The id of the plugin registering, for a contribution that wants to know.
@@ -823,16 +684,14 @@ impl Registry {
         let spec = command.spec();
         let requires_owner = command.requires_owner();
         let automation_only = command.automation_only();
-        self.contributions.commands.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            Arc::new(CommandEntry {
+        self.contributions
+            .commands
+            .push(self.tagged(Arc::new(CommandEntry {
                 spec,
                 requires_owner,
                 automation_only,
                 command,
-            }),
-        ));
+            })));
     }
 
     /// Install a hook at one point of the loop.
@@ -914,11 +773,7 @@ impl Registry {
 
     /// Add a block to the system prompt.
     pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>) {
-        self.contributions.prompts.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            contribution,
-        ));
+        self.contributions.prompts.push(self.tagged(contribution));
     }
 
     /// Install a frontend: a surface a person runs the harness in.
@@ -927,11 +782,7 @@ impl Registry {
     /// and which runs is chosen when the process starts. Two plugins claiming one
     /// id is a startup error, like two commands claiming one name.
     pub fn frontend(&mut self, frontend: Arc<dyn Frontend>) {
-        self.contributions.frontends.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            frontend,
-        ));
+        self.contributions.frontends.push(self.tagged(frontend));
     }
 
     /// Install a slash command a frontend answers `/<name>` with.
@@ -951,11 +802,9 @@ impl Registry {
         command: Arc<dyn SlashCommand>,
         options: SlashCommandOptions,
     ) {
-        self.contributions.slash_commands.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            Arc::new(SlashCommandEntry::new(command, options)),
-        ));
+        self.contributions
+            .slash_commands
+            .push(self.tagged(Arc::new(SlashCommandEntry::new(command, options))));
     }
 
     /// Install a source of slash commands that come and go while a session runs, such as
@@ -968,29 +817,17 @@ impl Registry {
     pub fn slash_command_source(&mut self, source: Arc<dyn SlashCommandSource>) {
         self.contributions
             .slash_command_sources
-            .push(Registered::new(
-                self.plugin.clone(),
-                self.priority.get(),
-                source,
-            ));
+            .push(self.tagged(source));
     }
 
     /// Install a source of names a message can hold after an `@` besides those of files.
     pub fn name_source(&mut self, source: Arc<dyn NameSource>) {
-        self.contributions.name_sources.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            source,
-        ));
+        self.contributions.name_sources.push(self.tagged(source));
     }
 
     /// Install a text that a conversation starts with.
     pub fn opening_text(&mut self, text: Arc<dyn OpeningText>) {
-        self.contributions.opening_texts.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            text,
-        ));
+        self.contributions.opening_texts.push(self.tagged(text));
     }
 
     /// Install an adornment a prompt surface draws around its input field.
@@ -998,54 +835,20 @@ impl Registry {
     /// Adornments are ordered by [`PromptAdornmentSlot`], then by
     /// [`PromptAdornment::order`], with ties kept in registration order.
     pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>) {
-        self.contributions.prompt_adornments.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            adornment,
-        ));
+        self.contributions
+            .prompt_adornments
+            .push(self.tagged(adornment));
     }
 
     /// Install what knows a kind of text in a block of code, so that a surface draws it in
     /// colors of its own.
     pub fn snippet_reader(&mut self, reader: Arc<dyn SnippetReader>) {
-        self.contributions.snippet_readers.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            reader,
-        ));
-    }
-
-    /// Install a secret store.
-    ///
-    /// At most one enabled plugin may contribute one; a second is a startup
-    /// error naming both plugins, like two frontends claiming an id.
-    pub fn secret_store(&mut self, store: Arc<dyn SecretStore>) {
-        self.contributions.secret_stores.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            store,
-        ));
-    }
-
-    /// Install a redactor.
-    ///
-    /// At most one enabled plugin may contribute one; a second is a startup
-    /// error naming both plugins.
-    pub fn redactor(&mut self, redactor: Arc<dyn Redactor>) {
-        self.contributions.redactors.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            redactor,
-        ));
+        self.contributions.snippet_readers.push(self.tagged(reader));
     }
 
     /// Install a sandbox executor selected by `sandbox.mode`.
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>) {
-        self.contributions.executors.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            executor,
-        ));
+        self.contributions.executors.push(self.tagged(executor));
     }
 
     /// Install a command hosted by an external executable.
@@ -1054,50 +857,34 @@ impl Registry {
     /// without a shell. `program` must be an absolute path to an executable file;
     /// the host validates it when the set is frozen.
     pub fn external_command(&mut self, spec: CommandSpec, program: PathBuf) {
-        self.contributions.external_commands.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            Arc::new(ExternalCommand { spec, program }),
-        ));
+        self.contributions
+            .external_commands
+            .push(self.tagged(Arc::new(ExternalCommand { spec, program })));
     }
 
     /// Install a provider factory selected by `providers.*.api`.
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>) {
-        self.contributions.providers.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            factory,
-        ));
+        self.contributions.providers.push(self.tagged(factory));
     }
 
     /// Install a decision API selected by `providers.*.api`: one for models that
     /// answer questions with probabilities and hold no conversation.
     pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>) {
-        self.contributions.decision_providers.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            factory,
-        ));
+        self.contributions
+            .decision_providers
+            .push(self.tagged(factory));
     }
 
     /// Install the reviewer that decides commands in the permission mode `auto`.
     /// One can be enabled at a time.
     pub fn reviewer(&mut self, reviewer: Arc<dyn Reviewer>) {
-        self.contributions.reviewers.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            reviewer,
-        ));
+        self.contributions.reviewers.push(self.tagged(reviewer));
     }
 
     /// Say that this plugin knows whether a change to the project could be taken
     /// back. An edit runs without a review only when every check agrees.
     pub fn undo_check(&mut self, check: Arc<dyn UndoCheck>) {
-        self.contributions.undo_checks.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            check,
-        ));
+        self.contributions.undo_checks.push(self.tagged(check));
     }
 
     /// Install a context policy.
@@ -1112,170 +899,14 @@ impl Registry {
     /// The status is polled while the surface draws, so it must only report state
     /// the plugin already holds and must not block.
     pub fn status(&mut self, status: Arc<dyn StatusContribution>) {
-        self.contributions.statuses.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            status,
-        ));
-    }
-
-    /// Install a source of spoken text for the prompt field.
-    ///
-    /// At most one enabled plugin may contribute one; a second is a startup
-    /// error naming both plugins.
-    pub fn dictation(&mut self, source: Arc<dyn Dictation>) {
-        self.contributions.dictations.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            source,
-        ));
-    }
-
-    /// Look after the session's pull requests for a surface that is not a terminal. The first
-    /// one that a plugin registered is asked.
-    pub fn auto_merge(&mut self, looks_after: Arc<dyn AutoMerge>) {
-        self.contributions.auto_merges.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            looks_after,
-        ));
-    }
-
-    /// Run the owner's widgets. The first one that a plugin registered is asked.
-    pub fn widgets(&mut self, runs: Arc<dyn Widgets>) {
-        self.contributions.widgets.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            runs,
-        ));
-    }
-
-    /// Show the session's background jobs to a surface that is not a terminal, and stop them for
-    /// it. The first one that a plugin registered is asked.
-    pub fn jobs(&mut self, known_by: Arc<dyn SessionJobs>) {
-        self.contributions.jobs.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            known_by,
-        ));
-    }
-
-    /// Answer other plugins' questions about the project's repository on GitHub.
-    ///
-    /// They reach it through [`HostContext::github`]. The first one that a plugin
-    /// registered is asked.
-    pub fn github_reader(&mut self, reader: Arc<dyn GitHubReader>) {
-        self.contributions.github_readers.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            reader,
-        ));
-    }
-
-    /// Let other plugins read and change the notes that outlast a session.
-    ///
-    /// They reach it through [`HostContext::memories`]. The first one that a plugin
-    /// registered is used.
-    pub fn memory_store(&mut self, store: Arc<dyn MemoryStore>) {
-        self.contributions.memory_stores.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            store,
-        ));
-    }
-
-    /// Let other plugins find the project's context files and word a change to them.
-    ///
-    /// They reach it through [`HostContext::context_sources`]. The first one that a plugin
-    /// registered is used.
-    pub fn context_sources(&mut self, sources: Arc<dyn ContextSources>) {
-        self.contributions.context_sources.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            sources,
-        ));
-    }
-
-    /// Let other plugins find the project's agent definitions and write one.
-    ///
-    /// They reach it through [`HostContext::agent_sources`]. The first one that a plugin
-    /// registered is used.
-    pub fn agent_sources(&mut self, sources: Arc<dyn AgentSources>) {
-        self.contributions.agent_sources.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            sources,
-        ));
-    }
-
-    /// Let other plugins find the project's skills and write one.
-    ///
-    /// They reach it through [`HostContext::skill_sources`]. The first one that a plugin
-    /// registered is used.
-    pub fn skill_sources(&mut self, sources: Arc<dyn SkillSources>) {
-        self.contributions.skill_sources.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            sources,
-        ));
-    }
-
-    /// Let other plugins find the hooks that config sets.
-    ///
-    /// They reach it through [`HostContext::hook_sources`]. The first one that a plugin
-    /// registered is used.
-    pub fn hook_sources(&mut self, sources: Arc<dyn HookSources>) {
-        self.contributions.hook_sources.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            sources,
-        ));
-    }
-
-    /// Let other plugins find the MCP servers and what their tools are called.
-    ///
-    /// They reach it through [`HostContext::mcp_sources`]. The first one that a plugin
-    /// registered is used.
-    pub fn mcp_sources(&mut self, sources: Arc<dyn McpSources>) {
-        self.contributions.mcp_sources.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            sources,
-        ));
-    }
-
-    /// Let other plugins find the project's workflows and check the text of one.
-    ///
-    /// They reach it through [`HostContext::workflow_sources`]. The first one that a plugin
-    /// registered is used.
-    pub fn workflow_sources(&mut self, sources: Arc<dyn WorkflowSources>) {
-        self.contributions.workflow_sources.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            sources,
-        ));
+        self.contributions.statuses.push(self.tagged(status));
     }
 
     /// Install a source of what changed in the session's files.
     ///
     /// Each [`ChangeView`](crate::ChangeView) is given by the first source that has it.
     pub fn change_source(&mut self, source: Arc<dyn ChangeSource>) {
-        self.contributions.change_sources.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            source,
-        ));
-    }
-
-    /// Install a source of what the session and everything below it spent.
-    ///
-    /// The first one that a plugin registered is asked.
-    pub fn spending_source(&mut self, source: Arc<dyn SpendingSource>) {
-        self.contributions.spending_sources.push(Registered::new(
-            self.plugin.clone(),
-            self.priority.get(),
-            source,
-        ));
+        self.contributions.change_sources.push(self.tagged(source));
     }
 
     /// Keep the environment variable `name`, which holds a key of this plugin's, from the
@@ -1324,8 +955,6 @@ pub struct Contributions {
     opening_texts: Vec<RegisteredOpeningText>,
     prompt_adornments: Vec<RegisteredPromptAdornment>,
     snippet_readers: Vec<Registered<dyn SnippetReader>>,
-    secret_stores: Vec<RegisteredSecretStore>,
-    redactors: Vec<RegisteredRedactor>,
     executors: Vec<RegisteredExecutor>,
     providers: Vec<RegisteredProvider>,
     decision_providers: Vec<RegisteredDecisionProvider>,
@@ -1333,20 +962,8 @@ pub struct Contributions {
     undo_checks: Vec<RegisteredUndoCheck>,
     context_policies: Vec<RegisteredContextPolicy>,
     statuses: Vec<RegisteredStatus>,
-    dictations: Vec<RegisteredDictation>,
-    auto_merges: Vec<Registered<dyn AutoMerge>>,
-    jobs: Vec<Registered<dyn SessionJobs>>,
-    widgets: Vec<Registered<dyn Widgets>>,
-    github_readers: Vec<Registered<dyn GitHubReader>>,
-    memory_stores: Vec<Registered<dyn MemoryStore>>,
-    context_sources: Vec<Registered<dyn ContextSources>>,
-    agent_sources: Vec<Registered<dyn AgentSources>>,
-    skill_sources: Vec<Registered<dyn SkillSources>>,
-    hook_sources: Vec<Registered<dyn HookSources>>,
-    mcp_sources: Vec<Registered<dyn McpSources>>,
-    workflow_sources: Vec<Registered<dyn WorkflowSources>>,
     change_sources: Vec<RegisteredChangeSource>,
-    spending_sources: Vec<RegisteredSpendingSource>,
+    pub(crate) services: Services,
     external_commands: Vec<RegisteredExternalCommand>,
     secret_env: Vec<String>,
     warnings: Vec<PluginWarning>,
@@ -1368,8 +985,6 @@ impl Contributions {
             opening_texts,
             prompt_adornments,
             snippet_readers,
-            secret_stores,
-            redactors,
             executors,
             providers,
             decision_providers,
@@ -1377,20 +992,8 @@ impl Contributions {
             undo_checks,
             context_policies,
             statuses,
-            dictations,
-            auto_merges,
-            jobs,
-            widgets,
-            github_readers,
-            memory_stores,
-            context_sources,
-            agent_sources,
-            skill_sources,
-            hook_sources,
-            mcp_sources,
-            workflow_sources,
             change_sources,
-            spending_sources,
+            services,
             external_commands,
             secret_env,
             warnings,
@@ -1407,8 +1010,6 @@ impl Contributions {
         self.opening_texts.extend(opening_texts);
         self.prompt_adornments.extend(prompt_adornments);
         self.snippet_readers.extend(snippet_readers);
-        self.secret_stores.extend(secret_stores);
-        self.redactors.extend(redactors);
         self.executors.extend(executors);
         self.providers.extend(providers);
         self.decision_providers.extend(decision_providers);
@@ -1416,20 +1017,8 @@ impl Contributions {
         self.undo_checks.extend(undo_checks);
         self.context_policies.extend(context_policies);
         self.statuses.extend(statuses);
-        self.dictations.extend(dictations);
-        self.auto_merges.extend(auto_merges);
-        self.jobs.extend(jobs);
-        self.widgets.extend(widgets);
-        self.github_readers.extend(github_readers);
-        self.memory_stores.extend(memory_stores);
-        self.context_sources.extend(context_sources);
-        self.agent_sources.extend(agent_sources);
-        self.skill_sources.extend(skill_sources);
-        self.hook_sources.extend(hook_sources);
-        self.mcp_sources.extend(mcp_sources);
-        self.workflow_sources.extend(workflow_sources);
         self.change_sources.extend(change_sources);
-        self.spending_sources.extend(spending_sources);
+        self.services.extend(services);
         self.external_commands.extend(external_commands);
         self.secret_env.extend(secret_env);
         self.warnings.extend(warnings);
@@ -1525,83 +1114,17 @@ impl Contributions {
         &self.warnings
     }
 
-    /// Every secret store, in the order the plugins registered them.
+    /// The [`Service`] of one kind, with the plugin that offers it.
     #[must_use]
-    pub fn secret_stores(&self) -> &[RegisteredSecretStore] {
-        &self.secret_stores
+    pub fn service<T: Service + ?Sized>(&self) -> Option<&Registered<T>> {
+        self.services.get()
     }
 
-    /// Every source of spoken text, in the order the plugins registered them.
-    #[must_use]
-    pub fn dictations(&self) -> &[RegisteredDictation] {
-        &self.dictations
-    }
-
-    /// What looks after the session's pull requests: the first that a plugin registered.
-    #[must_use]
-    pub fn auto_merge(&self) -> Option<Arc<dyn AutoMerge>> {
-        self.auto_merges.first().map(Registered::item_arc)
-    }
-
-    /// What runs the owner's widgets: the first that a plugin registered.
-    #[must_use]
-    pub fn widgets(&self) -> Option<Arc<dyn Widgets>> {
-        self.widgets.first().map(Registered::item_arc)
-    }
-
-    /// What knows the session's background jobs: the first that a plugin registered.
-    #[must_use]
-    pub fn jobs(&self) -> Option<Arc<dyn SessionJobs>> {
-        self.jobs.first().map(Registered::item_arc)
-    }
-
-    /// What answers for the project's repository on GitHub: the first that a plugin
-    /// registered.
-    #[must_use]
-    pub fn github_reader(&self) -> Option<Arc<dyn GitHubReader>> {
-        self.github_readers.first().map(Registered::item_arc)
-    }
-
-    /// What keeps the notes that outlast a session: the first that a plugin registered.
-    #[must_use]
-    pub fn memory_store(&self) -> Option<Arc<dyn MemoryStore>> {
-        self.memory_stores.first().map(Registered::item_arc)
-    }
-
-    /// What knows the project's context files: the first that a plugin registered.
-    #[must_use]
-    pub fn context_sources(&self) -> Option<Arc<dyn ContextSources>> {
-        self.context_sources.first().map(Registered::item_arc)
-    }
-
-    /// What knows the project's agent definitions: the first that a plugin registered.
-    #[must_use]
-    pub fn agent_sources(&self) -> Option<Arc<dyn AgentSources>> {
-        self.agent_sources.first().map(Registered::item_arc)
-    }
-
-    /// What knows the project's skills: the first that a plugin registered.
-    #[must_use]
-    pub fn skill_sources(&self) -> Option<Arc<dyn SkillSources>> {
-        self.skill_sources.first().map(Registered::item_arc)
-    }
-
-    /// What knows the hooks that config sets: the first that a plugin registered.
-    #[must_use]
-    pub fn hook_sources(&self) -> Option<Arc<dyn HookSources>> {
-        self.hook_sources.first().map(Registered::item_arc)
-    }
-
-    /// What knows the MCP servers: the first that a plugin registered.
-    #[must_use]
-    pub fn mcp_sources(&self) -> Option<Arc<dyn McpSources>> {
-        self.mcp_sources.first().map(Registered::item_arc)
-    }
-
-    /// What knows the project's workflows: the first that a plugin registered.
-    #[must_use]
-    pub fn workflow_sources(&self) -> Option<Arc<dyn WorkflowSources>> {
-        self.workflow_sources.first().map(Registered::item_arc)
+    /// Whatever two plugins both install although a build has at most one of it, with the
+    /// first plugin and the second.
+    #[cfg(any(feature = "host", test))]
+    pub fn doubled_services(&self) -> impl Iterator<Item = (&'static str, &str, &str)> {
+        self.services.doubled()
     }
 
     /// Every source of what changed in the files, in the order the plugins registered
@@ -1609,18 +1132,6 @@ impl Contributions {
     #[must_use]
     pub fn change_sources(&self) -> &[RegisteredChangeSource] {
         &self.change_sources
-    }
-
-    /// Every source of what was spent, in the order the plugins registered them.
-    #[must_use]
-    pub fn spending_sources(&self) -> &[RegisteredSpendingSource] {
-        &self.spending_sources
-    }
-
-    /// Every redactor, in the order the plugins registered them.
-    #[must_use]
-    pub fn redactors(&self) -> &[RegisteredRedactor] {
-        &self.redactors
     }
 
     /// Every sandbox executor a plugin registered.
@@ -1900,19 +1411,9 @@ pub type RegisteredPrompt = Registered<dyn PromptContribution>;
 /// A [`StatusContribution`] and the plugin that registered it.
 pub type RegisteredStatus = Registered<dyn StatusContribution>;
 
-/// A [`Dictation`] source and the plugin that registered it.
-pub type RegisteredDictation = Registered<dyn Dictation>;
-
 /// A [`ChangeSource`] and the plugin that registered it.
 pub type RegisteredChangeSource = Registered<dyn ChangeSource>;
 
-/// A [`SpendingSource`] and the plugin that registered it.
-pub type RegisteredSpendingSource = Registered<dyn SpendingSource>;
-
-/// A [`SecretStore`] and the plugin that registered it.
-pub type RegisteredSecretStore = Registered<dyn SecretStore>;
-/// A [`Redactor`] and the plugin that registered it.
-pub type RegisteredRedactor = Registered<dyn Redactor>;
 /// An executor factory and the plugin that registered it.
 pub type RegisteredExecutor = Registered<dyn ExecutorFactory>;
 /// A provider factory and the plugin that registered it.
