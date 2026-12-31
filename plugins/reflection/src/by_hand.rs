@@ -57,8 +57,9 @@ pub(crate) const LOOKS: &str = "\n\n\
      - `what`: the plan in one line and in general words, without what was special this time.\n\
      - `times`: one list for each time that the user directed it, with the `n` of each of their \
      messages that did. Another try at the same change is the same time.\n\
-     - `rounds`: when the same work was judged and fixed again and again, the `n` of the message \
-     that began each round. Else an empty list.\n\
+     - `rounds`: when the user asked for the same step again and again, such as another review \
+     after each fix, the `n` of each message that asked for it. Else an empty list. Messages that \
+     each say something else about how one change should look or work are no rounds.\n\
      - `before`: when an entry in `seen_before` is the same plan, its `id`.\n\
      Leave out what the agent did by its own choice, what only one agent was asked for, what one \
      of the `workflows` did, and a plan that fits this one task only. Most sessions have none, \

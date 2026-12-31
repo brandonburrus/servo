@@ -191,16 +191,32 @@ fn look_up(seen: Seen, text: &Text, rules: &[Rule]) -> Result<Again, &'static st
     })
 }
 
-/// `starts` as one command of `line` starts with it, by whole words.
+/// Whether a command ends with `word`.
+fn is_end(word: &str) -> bool {
+    ["&&", "||", "|", ";", "&"].contains(&word) || word.ends_with(';')
+}
+
+/// `starts` as one command of `line` starts with it, by whole words. An entry is held against
+/// each command of a line by itself, so one with `cd web && ` before it would never apply.
 fn start_in(line: &str, starts: &str) -> Option<String> {
-    let wanted: Vec<&str> = starts.split_whitespace().collect();
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let is_start = |at: usize| {
-        let before = at.checked_sub(1).map(|at| words[at]);
-        before.is_none_or(|it| ["&&", "||", "|", ";", "&"].contains(&it) || it.ends_with(';'))
+    let words: Vec<&str> = starts.split_whitespace().collect();
+    let commands = words.split_inclusive(|word| is_end(word)).map(|command| {
+        let words = command.iter().map(|word| word.trim_end_matches(';'));
+        let words = words.filter(|word| !word.is_empty() && !is_end(word));
+        words.collect::<Vec<_>>()
+    });
+    let mut commands: Vec<_> = commands.filter(|words| !words.is_empty()).collect();
+    if commands.len() > 1 {
+        commands.retain(|words| words[0] != "cd");
+    }
+    // With two of them nothing says which one it was.
+    let [wanted] = commands.as_slice() else {
+        return None;
     };
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let is_start = |at: usize| at.checked_sub(1).is_none_or(|at| is_end(words[at]));
     let is_there = (0..words.len()).any(|at| {
-        let here = words[at..].iter().zip(&wanted);
+        let here = words[at..].iter().zip(wanted);
         is_start(at)
             && words.len() - at >= wanted.len()
             && here
@@ -208,7 +224,7 @@ fn start_in(line: &str, starts: &str) -> Option<String> {
                 .all(|(word, it)| word.trim_end_matches(';') == *it)
     });
     let starts = wanted.join(" ");
-    (!starts.is_empty() && starts.chars().count() <= START && is_there).then_some(starts)
+    (starts.chars().count() <= START && is_there).then_some(starts)
 }
 
 impl Again {

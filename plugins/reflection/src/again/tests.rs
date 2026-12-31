@@ -284,3 +284,21 @@ fn a_memory_for_every_project_is_none_of_this_one() {
     (start.listed, start.everywhere) = (true, true);
     assert!(listed(&Memories::new(vec![note]), &[start]).is_empty());
 }
+
+#[test]
+fn a_rule_has_one_command_of_the_line() {
+    let line = "cd web && npm install dayjs; npm test";
+    for (starts, is) in [
+        ("npm install", Some("npm install")),
+        ("cd web && npm install", Some("npm install")),
+        ("cd web && npm install dayjs;", Some("npm install dayjs")),
+        ("npm install dayjs; npm test", None),
+        ("cd web", Some("cd web")),
+        ("cd web && cd lib", None),
+        ("install dayjs", None),
+        ("npm run", None),
+        ("", None),
+    ] {
+        assert_eq!(super::start_in(line, starts).as_deref(), is, "{starts}");
+    }
+}
