@@ -7,6 +7,10 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::admin::{
+    ContributionListing, HookListing, PluginAdornmentListing, PluginPromptListing,
+    PluginStatusListing,
+};
 use crate::agent_sources::{AgentSources, AgentSourcesHandle};
 use crate::auto_merge::AutoMerge;
 use crate::changes::ChangeSource;
@@ -1433,6 +1437,149 @@ impl Contributions {
         self.external_commands.extend(external_commands);
         self.secret_env.extend(secret_env);
         self.warnings.extend(warnings);
+    }
+
+    /// Every contribution a listing shows, with the id of the plugin that made it, in
+    /// registration order within each kind.
+    ///
+    /// The destructuring names every kind, so a new one does not compile until it is
+    /// yielded here or named as left out.
+    pub fn listed(&self) -> impl Iterator<Item = (&str, ContributionListing)> {
+        let Contributions {
+            commands,
+            prompts,
+            hooks,
+            frontends,
+            slash_commands,
+            prompt_adornments,
+            secret_stores,
+            redactors,
+            executors,
+            providers,
+            decision_providers,
+            context_policies,
+            statuses,
+            dictations,
+            change_sources,
+            spending_sources,
+            external_commands,
+            // Left out: a listing has no place for these.
+            child_hooks: _,
+            spend_cap: _,
+            slash_command_sources: _,
+            name_sources: _,
+            opening_texts: _,
+            snippet_readers: _,
+            reviewers: _,
+            undo_checks: _,
+            auto_merges: _,
+            jobs: _,
+            widgets: _,
+            github_readers: _,
+            memory_stores: _,
+            context_sources: _,
+            agent_sources: _,
+            skill_sources: _,
+            hook_sources: _,
+            mcp_sources: _,
+            workflow_sources: _,
+            secret_env: _,
+            warnings: _,
+        } = self;
+        use ContributionListing as Kind;
+        std::iter::empty()
+            .chain(
+                commands
+                    .iter()
+                    .map(|command| (command.plugin(), Kind::Command(command.spec().name.clone()))),
+            )
+            .chain(hooks.iter().map(|hook| {
+                let listing = HookListing::new(hook.point().as_str(), hook.phase().as_str());
+                (hook.plugin(), Kind::Hook(listing))
+            }))
+            .chain(prompts.iter().map(|prompt| {
+                let listing = PluginPromptListing::new(prompt.item().id(), prompt.item().order());
+                (prompt.plugin(), Kind::Prompt(listing))
+            }))
+            .chain(frontends.iter().map(|frontend| {
+                (
+                    frontend.plugin(),
+                    Kind::Frontend(frontend.item().id().to_owned()),
+                )
+            }))
+            .chain(slash_commands.iter().map(|slash| {
+                (
+                    slash.plugin(),
+                    Kind::SlashCommand(slash.item().name().to_owned()),
+                )
+            }))
+            .chain(prompt_adornments.iter().map(|adornment| {
+                let item = adornment.item();
+                let listing = PluginAdornmentListing::new(item.id(), item.slot(), item.order());
+                (adornment.plugin(), Kind::PromptAdornment(listing))
+            }))
+            .chain(secret_stores.iter().map(|store| {
+                (
+                    store.plugin(),
+                    Kind::SecretStore(store.item().id().to_owned()),
+                )
+            }))
+            .chain(redactors.iter().map(|redactor| {
+                (
+                    redactor.plugin(),
+                    Kind::Redactor(redactor.item().id().to_owned()),
+                )
+            }))
+            .chain(executors.iter().map(|executor| {
+                (
+                    executor.plugin(),
+                    Kind::Executor(executor.item().id().to_owned()),
+                )
+            }))
+            .chain(providers.iter().map(|provider| {
+                (
+                    provider.plugin(),
+                    Kind::Provider(provider.item().api().to_owned()),
+                )
+            }))
+            .chain(decision_providers.iter().map(|provider| {
+                (
+                    provider.plugin(),
+                    Kind::Provider(provider.item().api().to_owned()),
+                )
+            }))
+            .chain(context_policies.iter().map(|policy| {
+                (
+                    policy.plugin(),
+                    Kind::ContextPolicy(policy.item().id().to_owned()),
+                )
+            }))
+            .chain(statuses.iter().map(|status| {
+                let listing = PluginStatusListing::new(status.item().id(), status.priority());
+                (status.plugin(), Kind::Status(listing))
+            }))
+            .chain(dictations.iter().map(|source| {
+                (
+                    source.plugin(),
+                    Kind::Dictation(source.item().id().to_owned()),
+                )
+            }))
+            .chain(change_sources.iter().map(|source| {
+                (
+                    source.plugin(),
+                    Kind::ChangeSource(source.item().id().to_owned()),
+                )
+            }))
+            .chain(spending_sources.iter().map(|source| {
+                (
+                    source.plugin(),
+                    Kind::SpendingSource(source.item().id().to_owned()),
+                )
+            }))
+            .chain(external_commands.iter().map(|external| {
+                let name = external.item().spec.name.clone();
+                (external.plugin(), Kind::ExternalCommand(name))
+            }))
     }
 
     /// Every command, in the order the plugins registered them.

@@ -238,9 +238,10 @@ pub use grouping::{grouped, joined};
 #[cfg(feature = "plugin")]
 pub use admin::{
     ConfigApply, ConfigChange, ConfigEntry, ConfigOverridden, ConfigSetting, ConfigSettingKind,
-    HookListing, PluginAdornmentListing, PluginApply, PluginContributionsListing, PluginListing,
-    PluginPromptListing, PluginRuntimeView, PluginStatusListing, PluginToggle, SettingChange,
-    SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
+    ContributionListing, HookListing, PluginAdornmentListing, PluginApply,
+    PluginContributionsListing, PluginListing, PluginPromptListing, PluginRuntimeView,
+    PluginStatusListing, PluginToggle, SettingChange, SettingEdit, SettingEditReport, ThemeEntry,
+    ThemeList,
 };
 #[cfg(feature = "plugin")]
 pub use agent_sources::{AgentDraft, AgentSources, AgentSourcesHandle, KnownAgent};
