@@ -943,8 +943,13 @@ impl<'de> Deserialize<'de> for WakeTrigger {
     }
 }
 
-/// Read the schema header from one complete log line, when it is a
-/// `session.created` record.
+/// Read the schema header from one complete log line, when it is a record that names one: a
+/// `session.created`, or a `session.resumed`, since whoever goes on with a session writes
+/// records of its own schema behind the first. A log is of the highest schema that any of
+/// them names.
+///
+/// What is added to a log without resuming its session, such as `session.moved`, names no
+/// schema, so it must be of a type that an older reader may leave out.
 ///
 /// Only the header is parsed, so a log from a newer version can be named before
 /// any reader tries to decode fields it does not know. A malformed known record
@@ -954,12 +959,14 @@ impl<'de> Deserialize<'de> for WakeTrigger {
 ///
 /// The line is not JSON, or its header fields have the wrong JSON types.
 pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
-    static MARKER: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new("session.created"));
-    if MARKER.find(line).is_none() {
+    const NAMING: [&str; 2] = ["session.created", "session.resumed"];
+    static MARKERS: LazyLock<[Finder<'static>; 2]> = LazyLock::new(|| NAMING.map(Finder::new));
+    if MARKERS.iter().all(|marker| marker.find(line).is_none()) {
         return Ok(None);
     }
     let value: Value = serde_json::from_slice(line)?;
-    if value.get("type").and_then(Value::as_str) != Some("session.created") {
+    let kind = value.get("type").and_then(Value::as_str);
+    if !kind.is_some_and(|kind| NAMING.contains(&kind)) {
         return Ok(None);
     }
     let Some(version) = value
@@ -1610,7 +1617,7 @@ event_payload! {
     SessionResumed("session.resumed") {
         /// The event-log schema version that wrote this record. A resumed run's
         /// `--json` stream starts here, so it is the stream's schema version too.
-        /// A record written before this field existed reads as schema 1.
+        /// A record written before this field existed reads as the current schema.
         @serde(default = "schema_version")
         schema_version: u32,
         /// Committed events the log held when it was opened, including the ones

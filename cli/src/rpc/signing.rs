@@ -8,7 +8,7 @@ use servo_agent_sdk::protocol::rpc::{
     CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
     ReadGitHub, SignInToGitHub, SignOutOfGitHub,
 };
-use servo_agent_sdk::{EmptyResult, ErrorCode, RpcError, SecretsSlot};
+use servo_agent_sdk::{EmptyResult, ErrorCode, RpcError};
 use tokio::task::AbortHandle;
 
 use super::pulling::PLUGIN;
@@ -66,10 +66,8 @@ impl App {
                 "run servo plugin enable github, or set github.disabled to false",
             ));
         }
-        let slot = SecretsSlot::new();
-        slot.provide(plugins.secret_store());
         let host = app::host_context(&sources);
-        Ok(Account::new(slot.handle(), host.servo_home()))
+        Ok(Account::new(plugins.service(), host.servo_home()))
     }
 
     /// Tell the app how `entered` ends, unless another sign-in or a cancel comes first. One that

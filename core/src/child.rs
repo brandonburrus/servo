@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use async_trait::async_trait;
 use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
 use servo_agent_sdk::{
-    AgentBrief, AgentInfo, AgentLoad, AgentProgram, Assignment, AutomationRun, BackgroundProcesses,
+    AgentInfo, AgentLoad, AgentProgram, Assignment, AutomationRun, BackgroundProcesses,
     ChildHandle, ChildSpec, CommandFilter, EndReason, Error, EventStream, Executor, HostedJob,
     HostedWork, JobPost, LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn, PastSessions,
     PluginLine, ProgramLaunch, ProgramPlace, ProgramVersion, QuestionReply, QuestionRequest,
@@ -2412,24 +2412,8 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A process on its way out does not start children: `Children::shutdown` ends
     // them, and this one would be driven after it had returned.
     let building = lineage.children.begin_build()?;
-    // What only an agent is given is refused rather than dropped: the log would say
-    // that this one is held to it.
-    let worktree = spec.worktree || spec.shared_worktree.is_some();
-    if spec.fork || worktree || spec.read_only || spec.effort.is_some() {
-        return Err(Error::Invalid(
-            "only an agent can be a copy, have a worktree, be read-only, or have an effort of \
-             its own; start one with start_child"
-                .to_owned(),
-        ));
-    }
-    let has_brief = spec.brief != AgentBrief::default();
-    if spec.instructions.is_some() || !spec.skills.is_empty() || has_brief {
-        return Err(Error::Invalid(
-            "only an agent takes instructions, skills, or a brief; start one with \
-             start_child, or give the child a system_prompt"
-                .to_owned(),
-        ));
-    }
+    // Refused rather than dropped: the log would say that this one is held to it.
+    spec.check_child()?;
     let depth = child_depth(&lineage.hosting, &spec)?;
 
     // A session that has never been used still has to be named before anything is
@@ -2605,62 +2589,7 @@ pub(crate) fn spec_json(
     granted: Option<&[String]>,
     redaction: &RedactionBoundary,
 ) -> ChildSpawnSpec {
-    let mut logged = ChildSpawnSpec::new(redaction.redact_text(&spec.task));
-    logged.granted = granted.map(<[String]>::to_vec);
-    logged.commands = spec.commands.clone();
-    logged.cwd = spec.cwd.as_ref().map(|cwd| cwd.display().to_string());
-    logged.model = spec.model.clone();
-    logged.no_tools = spec.no_tools;
-    if spec.model_role != servo_agent_sdk::ModelRole::Default {
-        logged.model_role = Some(spec.model_role);
-    }
-    logged.system_prompt = spec
-        .system_prompt
-        .as_deref()
-        .map(|prompt| redaction.redact_text(prompt));
-    logged.max_depth = spec.max_depth;
-    logged.instructions = spec
-        .instructions
-        .as_deref()
-        .map(|instructions| redaction.redact_text(instructions));
-    logged.skills = spec
-        .skills
-        .iter()
-        .map(|name| redaction.redact_text(name))
-        .collect();
-    logged.effort.clone_from(&spec.effort);
-    logged.definition.clone_from(&spec.definition);
-    logged.fork = spec.fork;
-    logged.read_only = spec.read_only;
-    logged.limits = spec.limits;
-    logged.step = spec.step.as_deref().map(|step| redaction.redact_text(step));
-    logged
-}
-
-/// What an agent is opened with: `task`, and otherwise what was recorded when it was
-/// started.
-pub(crate) fn spec_from(recorded: &ChildSpawnSpec, task: String) -> ChildSpec {
-    let mut spec = ChildSpec::new(task)
-        .with_commands(recorded.commands.clone())
-        .with_max_depth(recorded.max_depth)
-        .with_instructions(recorded.instructions.clone())
-        .with_skills(recorded.skills.clone())
-        .with_effort(recorded.effort.clone())
-        .with_definition(recorded.definition.clone())
-        .with_fork(recorded.fork)
-        .with_worktree(recorded.worktree.as_ref().is_some_and(|held| !held.shared))
-        .with_shared_worktree(recorded.worktree.clone().filter(|held| held.shared))
-        .with_read_only(recorded.read_only)
-        .with_allow_unenforced_read_only(recorded.unenforced)
-        .with_limits(recorded.limits)
-        .with_step(recorded.step.clone());
-    spec.program = recorded.program.as_ref().map(|program| program.name);
-    spec.system_prompt.clone_from(&recorded.system_prompt);
-    spec.model.clone_from(&recorded.model);
-    spec.model_role = recorded.model_role.unwrap_or_default();
-    spec.no_tools = recorded.no_tools;
-    spec.cwd = recorded.cwd.as_ref().map(PathBuf::from);
-    spec
+    spec.record(granted, |text| redaction.redact_text(text))
 }
 
 /// The commands a spawn actually gave the child, if the log records them.

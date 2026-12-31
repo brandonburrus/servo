@@ -11,8 +11,8 @@
 //!
 //! Two rules keep `Provider::encode` byte-deterministic:
 //!
-//! - No `HashMap` in wire types. `serde_json::Map` sorts its keys, and every map
-//!   field here is one.
+//! - No `HashMap` in wire types. `serde_json::Map` keeps the order its keys were added
+//!   in, and every map field here is one.
 //! - Struct fields serialize in declaration order, so reordering a field is a
 //!   wire change: stored `body_sha256` hashes stop verifying.
 

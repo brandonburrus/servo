@@ -25,11 +25,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::connection::OutputPart;
 use servo_agent_sdk::{
-    AgentBrief, AgentInfo, AgentOutcome, AgentProgram, AgentSent, AgentState, AskingAgent,
-    Assignment, BackgroundEntry, ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload,
-    EndReason, Error, Event, EventStream, HistoryPage, HostedWork, Input, OwnTurn, ProgramInfo,
-    ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, Viewed, WatchFrom,
-    Watched, read_only_mark,
+    AgentBrief, AgentInfo, AgentOutcome, AgentProgram, AgentSent, AgentState, AgentWorkspace,
+    AskingAgent, Assignment, BackgroundEntry, ChildHandle, ChildSpawnSpec, ChildSpec,
+    CommittedPayload, EndReason, Error, Event, EventStream, HistoryPage, HostedWork, Input,
+    OwnTurn, ProgramInfo, ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId, TurnReason,
+    Viewed, WatchFrom, Watched, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -45,7 +45,7 @@ use crate::attention::Moment;
 use crate::background::Background;
 use crate::child::{
     AgentOpen, By, ChildHost, CurrentSession, Lineage, Place, child_depth, child_hosting,
-    link_child, spec_from, spec_json,
+    link_child, spec_json,
 };
 use crate::clock::now_ms;
 use crate::events::{DiscardEvents, Fanout};
@@ -805,6 +805,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     // where nothing holds it to that, since nothing holds the session above it either.
     spec.read_only |= place.read_only;
     spec.allow_unenforced_read_only |= place.read_only;
+    spec.check_agent()?;
     let lent = lineage.lend();
     // Enough of its place to see the limits above it.
     let in_tree = Place {
@@ -813,10 +814,12 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     };
     let program = match spec.program {
         Some(name) => {
-            let mut worktree = spec.worktree;
+            let mut worktree = spec.workspace == AgentWorkspace::Own;
             let request = lineage.request(&lent, &spec, depth, in_tree.clone());
             let program = program::admit(lineage, &request, name, &mut worktree).await?;
-            spec.worktree = worktree;
+            if worktree {
+                spec.workspace = AgentWorkspace::Own;
+            }
             Some(program)
         }
         None => None,
@@ -1333,7 +1336,7 @@ async fn open(lineage: &Lineage, agent: &Sealed<Agent>) -> Result<Arc<Open>> {
         offline: Arc::clone(&parent.offline),
         own: OwnWork::default(),
     };
-    let spec = spec_from(&recorded, task);
+    let spec = ChildSpec::recorded(&recorded, task);
     let lent = lineage.lend();
     let opened = Arc::clone(&lineage.host)
         .open_agent(AgentOpen {

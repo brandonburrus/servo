@@ -848,9 +848,9 @@ impl Installed {
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
-            auto_merge: prepared.plugins.contributions().auto_merge(),
-            jobs: prepared.plugins.contributions().jobs(),
-            widgets: prepared.plugins.contributions().widgets(),
+            auto_merge: prepared.plugins.contributed(),
+            jobs: prepared.plugins.contributed(),
+            widgets: prepared.plugins.contributed(),
         }
     }
 
@@ -1658,10 +1658,10 @@ impl SessionRefresher for CliRefresher {
         let changes = self.changes.clone();
         let change_sources = self.role.change_sources(&prepared).to_vec();
         let accounts = self.accounts.clone();
-        let spending_sources = prepared.plugins.spending_sources().to_vec();
+        let spending_source = prepared.plugins.spending_source();
         let on_commit = Box::new(move || {
             changes.set(&change_sources);
-            accounts.set(&spending_sources);
+            accounts.set(spending_source);
             *installed
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner()) = refreshed;

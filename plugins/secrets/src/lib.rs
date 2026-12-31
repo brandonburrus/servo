@@ -14,7 +14,8 @@ mod waits;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Manifest, OwnerNeed, Plugin, PluginConfig, Registry, Result, SecretStore, StatusContribution,
+    Manifest, OwnerNeed, Plugin, PluginConfig, Redactor, Registry, Result, SecretStore,
+    StatusContribution,
 };
 
 use backend::OsBackend;
@@ -133,8 +134,8 @@ impl Plugin for Secrets {
             store::process_waits(),
         ));
         let secret_store: Arc<dyn SecretStore> = Arc::clone(&store) as Arc<dyn SecretStore>;
-        registry.secret_store(secret_store);
-        registry.redactor(Arc::new(PatternRedactor::new()));
+        registry.service::<dyn SecretStore>(secret_store);
+        registry.service::<dyn Redactor>(Arc::new(PatternRedactor::new()));
         registry.status(Arc::new(KeychainStatus(store::process_waits())));
 
         let hook = Arc::new(RedactionHook::new(Arc::clone(&store)));

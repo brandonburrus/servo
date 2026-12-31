@@ -445,12 +445,6 @@ fn an_agent_that_cannot_run_as_asked_is_refused_before_it_is_queued() {
                 (ChildSpec::new("t").with_model("nowhere/m"), "nowhere"),
                 (ChildSpec::new("t").with_cwd("missing"), "does not exist"),
                 (
-                    ChildSpec::new("t")
-                        .with_fork(true)
-                        .with_model("local/other"),
-                    "a copy of this conversation keeps",
-                ),
-                (
                     ChildSpec::new("t").with_effort(Some(effort)),
                     "declares no reasoning levels",
                 ),

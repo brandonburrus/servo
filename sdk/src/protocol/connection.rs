@@ -28,6 +28,7 @@ use crate::auto_merge::{
 use crate::browser::{Browser, Sheet};
 use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::diagram::Diagram;
+use crate::error::ErrorEnvelope;
 use crate::frontend::{
     CommandActivity, CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot,
     PromptAdornmentSpan, SwitchTo, Switched,
@@ -68,7 +69,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;
@@ -2600,7 +2601,7 @@ pub struct Aside {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub error: Option<ErrorEnvelope>,
 }
 
 impl Aside {
@@ -2617,7 +2618,7 @@ impl Aside {
 
     with_fields!(
         with_text => text: Option<String>,
-        with_error => error: Option<String>,
+        with_error => error: Option<ErrorEnvelope>,
     );
 }
 

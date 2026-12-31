@@ -18,7 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+    Dictation, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
+    SlashCommandOptions,
 };
 
 pub use app::AppVoice;
@@ -96,7 +97,7 @@ impl Plugin for VoicePlugin {
                 .for_surface(),
         );
         registry.status(Arc::new(ModelStatus(Arc::clone(&setup))));
-        registry.dictation(Arc::new(Voice::new(setup, launch)));
+        registry.service::<dyn Dictation>(Arc::new(Voice::new(setup, launch)));
         Ok(())
     }
 

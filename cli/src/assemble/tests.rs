@@ -2498,7 +2498,7 @@ impl servo_agent_sdk::Plugin for LeakyPlugin {
     ) -> servo_agent_sdk::Result<()> {
         config.expect_no_settings()?;
         registry.prompt(Arc::new(LeakyPrompt));
-        registry.redactor(Arc::new(LeakyRedactor));
+        registry.service::<dyn servo_agent_sdk::Redactor>(Arc::new(LeakyRedactor));
         Ok(())
     }
 }
