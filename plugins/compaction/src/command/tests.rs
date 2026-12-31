@@ -98,10 +98,6 @@ impl Sessions for Manager {
         unreachable!()
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn close(&self, _: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         unreachable!()
     }

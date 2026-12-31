@@ -45,7 +45,7 @@ pub(super) async fn serve(app: Weak<App>, listener: TcpListener) {
         let Some(app) = app.upgrade() else { return };
         tokio::spawn(async move {
             // Whoever left does not wait for anything.
-            let _ = pass(&app, client).await;
+            let _ = app.over.run_until_cancelled(pass(&app, client)).await;
         });
     }
 }

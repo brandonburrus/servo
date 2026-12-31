@@ -316,9 +316,7 @@ async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
     let sessions = Manager::with_policy(ProjectConfigPolicy::RequireTrust);
     let settled = Settled {
         store,
-        left_behind: Vec::new(),
-        rewrite: true,
-        unsettled: false,
+        left: crate::run::LeftRunning::nothing(),
         descendants: Vec::new(),
         warnings: vec![Warning::new("a plugin had something to say", "review it")],
         deferred: None,
@@ -402,9 +400,7 @@ async fn a_process_wide_warning_is_said_once_and_a_new_one_when_it_appears() {
         let open = Arc::new(store.create(new_session("/work")).expect("a session"));
         let settled = Settled {
             store: store.clone(),
-            left_behind: Vec::new(),
-            rewrite: true,
-            unsettled: false,
+            left: crate::run::LeftRunning::nothing(),
             descendants: Vec::new(),
             warnings: vec![Warning::new(owed, "review it")],
             deferred: None,
@@ -495,9 +491,9 @@ async fn a_fork_of_a_session_that_is_not_stored_is_refused() {
         .await
         .expect_err("nothing is stored under that id");
     assert!(
-        matches!(&error, Error::Other(message)
-                if message.contains("no session 01NOSUCHSESSIONFORKZZZZZZZ")
-                    && message.contains("servo session ls")),
+        matches!(&error, Error::Hinted { problem, hint }
+                if problem.contains("no session 01NOSUCHSESSIONFORKZZZZZZZ")
+                    && hint.contains("servo session ls")),
         "{error:?}"
     );
 }
@@ -851,9 +847,7 @@ async fn open_with(
     let open = Arc::new(store.create(new_session(&workspace)).expect("a session"));
     let settled = Settled {
         store,
-        left_behind: Vec::new(),
-        rewrite: true,
-        unsettled: false,
+        left: crate::run::LeftRunning::nothing(),
         descendants: Vec::new(),
         warnings: Vec::new(),
         deferred,
@@ -1219,9 +1213,7 @@ fn opening_in(
         store,
         cwd: dir.to_string_lossy().into_owned(),
         locked,
-        left_behind: Vec::new(),
-        rewrite: true,
-        unsettled: false,
+        left: crate::run::LeftRunning::nothing(),
         recovery: Vec::new(),
         skipped: Vec::new(),
         descendants: Vec::new(),
@@ -1843,12 +1835,10 @@ async fn an_owner_ends_its_session_once_and_hears_how() {
     assert_eq!(stopping, None);
     assert!(unwritten.is_none(), "{unwritten:?}");
 
-    let (stopping, _) = sessions.end(&session, EndReason::Completed, None).await;
-    let stopping = stopping.expect("nothing left to close");
-    assert!(
-        stopping.to_string().contains("not one this manager opened"),
-        "{stopping}"
-    );
+    // It is over, whichever way it is ended again.
+    let (stopping, unwritten) = sessions.end(&session, EndReason::Completed, None).await;
+    assert!(stopping.is_none() && unwritten.is_none(), "{stopping:?}");
+    assert_eq!(sessions.close(session, EndReason::Completed).await, Ok(()));
 }
 
 #[tokio::test]
@@ -1930,7 +1920,7 @@ async fn a_torn_log_is_told_to_an_owner_as_it_is_read() {
 fn holding_a_load(dir: &std::path::Path) -> Manager {
     let sources = servo_agent_core::Sources::new(dir);
     let config = servo_agent_core::LoadedConfig::read(&sources).expect("a config");
-    let manager = manager();
+    let manager = for_surface(None);
     manager
         .start_from(config, None)
         .expect("the plugins register");

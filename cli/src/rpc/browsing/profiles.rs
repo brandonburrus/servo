@@ -13,6 +13,7 @@ use servo_agent_core::{
     GrantedSite, LoadedConfig, ProjectConfigPolicy, ProjectRoot, forget_granted_site,
     granted_sites, sha256_hex,
 };
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::protocol::EmptyResult;
 use servo_agent_sdk::protocol::rpc::{
     BrowserConfigSite, BrowserProject, BrowserProjects, BrowserSite, ClearBrowser,
@@ -25,10 +26,11 @@ use super::tabs::has;
 use crate::rpc::App;
 use crate::rpc::workspaces::{Result, beside};
 use crate::uninstall::is_session;
-use crate::update::daily::write;
 
 /// Which profiles were cleared, and how often.
 const CLEARED: &str = "cleared.json";
+/// The most bytes of it.
+const CLEARED_MOST: u64 = 4 * 1024 * 1024;
 const OF_PROJECT: &str = "project-";
 const OF_SESSION: &str = "session-";
 /// Part of every Mac. It is not looked for in `PATH`, where a project could have put another.
@@ -38,10 +40,9 @@ fn folder(home: &Path) -> PathBuf {
     home.join(BROWSER_DIR).join("chromium")
 }
 
-fn cleared(home: &Path) -> BTreeMap<String, u32> {
-    let kept = fs::read(home.join(BROWSER_DIR).join(CLEARED)).ok();
-    kept.and_then(|kept| serde_json::from_slice(&kept).ok())
-        .unwrap_or_default()
+fn cleared(home: &Path) -> std::io::Result<BTreeMap<String, u32>> {
+    let kept = files::read_json(&home.join(BROWSER_DIR).join(CLEARED), CLEARED_MOST)?;
+    Ok(kept.unwrap_or_default())
 }
 
 /// The checkout whose sign-ins `project` has: a worktree has those of its project.
@@ -65,7 +66,9 @@ fn after(name: &str, times: u32) -> String {
 /// The profile of the project at `root`.
 pub(super) fn name(home: &Path, root: &Path) -> String {
     let name = first_name(root);
-    let times = cleared(home).get(&name).copied().unwrap_or_default();
+    let times = cleared(home).ok();
+    let times = times.and_then(|all| all.get(&name).copied());
+    let times = times.unwrap_or_default();
     after(&name, times)
 }
 
@@ -216,11 +219,13 @@ pub(in crate::rpc) async fn clear(app: Arc<App>, asked: ClearBrowser) -> Result<
 
 /// Have the profile that began as `first` begin again, and give back what it was called.
 fn clear_named(home: &Path, first: &str) -> std::io::Result<String> {
-    let mut all = cleared(home);
+    // One that cannot be read is not written over: a profile that was cleared would be back.
+    let mut all = cleared(home)?;
     let times = all.entry(first.to_owned()).or_default();
     let old = after(first, *times);
     *times += 1;
-    write(
+    files::private_dir(&home.join(BROWSER_DIR))?;
+    files::replace(
         &home.join(BROWSER_DIR).join(CLEARED),
         &serde_json::to_vec(&all)?,
     )?;
@@ -232,7 +237,7 @@ fn clear_named(home: &Path, first: &str) -> std::io::Result<String> {
 /// Delete the profiles that were cleared, and those of the servers of sessions that are gone.
 /// Chromium must not run.
 pub(super) fn sweep(home: &Path) {
-    let cleared = cleared(home);
+    let cleared = cleared(home).unwrap_or_default();
     for entry in fs::read_dir(folder(home)).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let is_over = name.to_str().is_some_and(|name| {

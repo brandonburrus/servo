@@ -5,6 +5,8 @@ use servo_agent_sdk::{
     REVIEW_PURPOSE, ReqId, StepKind, StoredRecord, Usage, cost_of_reply,
 };
 
+pub(super) use crate::text::many;
+
 /// Time and money.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Figures {
@@ -404,14 +406,6 @@ pub(super) fn count(tokens: u64) -> String {
 /// The tokens that `text` is about, at four bytes each.
 pub(super) fn tokens(bytes: usize) -> String {
     format!("~{} tokens", count(bytes as u64 / 4))
-}
-
-/// `1 command` or `3 commands`.
-pub(super) fn many(count: u64, one: &str) -> String {
-    match count {
-        1 => format!("1 {one}"),
-        _ => format!("{count} {one}s"),
-    }
 }
 
 /// `part` of `whole` in thousandths.

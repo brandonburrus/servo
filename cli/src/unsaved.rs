@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use servo_agent_core::{LockedDir, Session, SessionStore, StoreError};
+use servo_agent_core::{LockedDir, SessionStore, StoreError};
 use servo_agent_sdk::{AgentWorktree, EventPayload, Reaped, SessionId};
 
 use crate::app::Given;
@@ -156,11 +156,9 @@ fn held(store: &SessionStore, id: &SessionId) -> Result<Option<LockedDir>, Store
 
 /// Stop what `session` left running, as a resume would.
 pub(crate) fn stop(session: &LockedDir, said: &mut Vec<String>) {
-    let (found, _, _, warnings) = run::reconcile(session);
-    // Kept for whoever resumes the session, and nobody will.
-    drop(Session::take_background_handoff(session.id()));
+    let (left, warnings) = run::reconcile(session);
     said.extend(warnings.into_iter().map(|warning| warning.message));
-    said.extend(found.into_iter().filter_map(|found| match found {
+    said.extend(left.left_behind.into_iter().filter_map(|found| match found {
         Reaped::Unverified { pid, reason } => Some(format!(
             "a command of a session that is deleted may still be running, as process {pid}: \
              {reason}"

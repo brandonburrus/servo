@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, Error, FrontendServices, HookOutcome, HookPayload, HostContext,
-    ListFilter, NoticeKind, PickItem, Result, SessionControl, SessionHandle, Sessions,
-    SlashCommand, WorktreeRemoved,
+    CommandDoc, Completion, Error, FrontendServices, HookPayload, HostContext, ListFilter,
+    NoticeKind, PickItem, Result, SessionControl, SessionHandle, SessionId, Sessions, SlashCommand,
+    TurnHold, WorktreeRemoved,
 };
 
 use crate::git::{self, Checkout, Head, Refusal};
@@ -609,7 +609,7 @@ impl WorktreeCommand {
         });
         let made = WorktreeSource::Owner(named);
         let payload = HookPayload::worktree_create(made, &dir, self.root.as_deref());
-        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+        if let Some(reason) = session.fire_hook(payload).await.refusal() {
             services.notice(
                 NoticeKind::Feedback,
                 &format!("Worktree creation was blocked: {reason}"),
@@ -837,7 +837,7 @@ impl WorktreeCommand {
             self.root.as_deref(),
             entry.branch.as_deref(),
         );
-        if let Some(reason) = hook_refusal(session.fire_hook(payload).await) {
+        if let Some(reason) = session.fire_hook(payload).await.refusal() {
             return Ok(Taken::Kept(format!(
                 "Worktree removal was blocked: {reason}"
             )));
@@ -1090,12 +1090,18 @@ impl SlashCommand for BranchCommand {
             return branch_status(services, &dir, self.home.as_deref()).await;
         }
         if running(&*session).await {
-            services.notice(
-                NoticeKind::Feedback,
-                "A turn is running; switch branches after it ends",
-            );
+            services.notice(NoticeKind::Feedback, TURN_RUNNING);
             return Ok(());
         }
+        // Every session that works in this checkout is kept from starting a turn until
+        // its files are those of the other branch.
+        let _held = match held_still(services, session.id().as_str(), &dir).await? {
+            Ok(held) => held,
+            Err(refusal) => {
+                services.notice(NoticeKind::Feedback, &refusal);
+                return Ok(());
+            }
+        };
         let switched = blocking({
             let (dir, name) = (dir.clone(), name.to_owned());
             move || git::switch(&dir, &name)
@@ -1279,6 +1285,47 @@ async fn holders(
         }
     }
     Ok(held)
+}
+
+/// Keep every session that works in the checkout of `dir` from running a turn, or say
+/// which one is running one.
+async fn held_still(
+    services: &dyn FrontendServices,
+    me: &str,
+    dir: &Path,
+) -> Result<std::result::Result<Vec<TurnHold>, String>> {
+    let Some(control) = services.control() else {
+        return Ok(Ok(Vec::new()));
+    };
+    let Some(root) = Checkout::detect(dir).map(|checkout| checkout.root) else {
+        return Ok(Ok(Vec::new()));
+    };
+    let sessions = services.sessions();
+    let held = holders(&*sessions, Some(&*control), me, std::slice::from_ref(&root)).await?;
+    let mut holds = Vec::new();
+    for holder in held.into_iter().flatten() {
+        // One in a checkout inside this one has files of its own.
+        if Checkout::detect(&holder.cwd)
+            .is_none_or(|it| canonicalize(&it.root) != canonicalize(&root))
+        {
+            continue;
+        }
+        let Some(hold) = control
+            .hold_turns(&SessionId::new(holder.id.clone()))
+            .await?
+        else {
+            let name = match holder.title {
+                _ if holder.me => return Ok(Err(TURN_RUNNING.to_owned())),
+                Some(title) => format!("“{title}”"),
+                None => format!("session {}", holder.id),
+            };
+            return Ok(Err(format!(
+                "{name} is at work in this checkout; switch branches after it ends"
+            )));
+        };
+        holds.push(hold);
+    }
+    Ok(Ok(holds))
 }
 
 /// `path`, resolved through symlinks when it can be, unresolved otherwise.
@@ -1497,24 +1544,14 @@ async fn running(session: &dyn SessionHandle) -> bool {
         .is_err()
 }
 
+/// Why `/branch <name>` waits.
+const TURN_RUNNING: &str = "A turn is running; switch branches after it ends";
+
 /// Run git off the async thread: a checkout of a large tree takes seconds.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| Error::Process(format!("the git task stopped: {error}")))
-}
-
-/// Why a hook did not let an operation continue, if it did not.
-fn hook_refusal(outcome: HookOutcome) -> Option<String> {
-    match outcome {
-        HookOutcome::Continue => None,
-        HookOutcome::Block { reason }
-        | HookOutcome::Deny { reason }
-        | HookOutcome::Stop { reason }
-        | HookOutcome::Allow { reason }
-        | HookOutcome::Ask { reason } => Some(reason),
-        _ => Some("blocked by a hook".to_owned()),
-    }
 }
 
 fn say(services: &dyn FrontendServices, refusal: &Refusal) {

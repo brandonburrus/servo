@@ -1038,7 +1038,7 @@ pub struct ReviewerModel {
 }
 
 /// What chose the reviewer when the config names none.
-pub const CHOSEN_BY_SERVO: &str = "Servo";
+pub use servo_agent_sdk::CHOSEN_BY_SERVO;
 
 /// Which wire protocol carries OTLP trace export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2201,6 +2201,8 @@ pub struct Sources {
     pub(super) plugins_check: Option<PluginsCheck>,
     /// A project file that is read as this text, whatever is on the disk.
     pub(super) instead: Option<(PathBuf, String)>,
+    /// Whether these are of a `--simple` start.
+    pub(super) simple: bool,
 }
 
 /// Whether a read is of the start of a terminal, and what its trust review may use.
@@ -2287,6 +2289,7 @@ impl Sources {
             start: Start::default(),
             plugins_check: None,
             instead: None,
+            simple: false,
         }
     }
 
@@ -2322,6 +2325,7 @@ impl Sources {
             start: Start::default(),
             plugins_check: None,
             instead: None,
+            simple: false,
         }
     }
 
@@ -2437,6 +2441,19 @@ impl Sources {
     #[must_use]
     pub fn pending_search(&self) -> Option<PendingSearch> {
         self.held.as_ref()?.search.clone()
+    }
+
+    /// Say that these are read for a `--simple` start.
+    #[must_use]
+    pub fn with_simple(mut self, simple: bool) -> Self {
+        self.simple = simple;
+        self
+    }
+
+    /// Whether these are read for a `--simple` start.
+    #[must_use]
+    pub fn simple(&self) -> bool {
+        self.simple
     }
 
     /// Trust what `trust` covers for the run these are read in.

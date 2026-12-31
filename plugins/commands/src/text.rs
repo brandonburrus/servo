@@ -31,10 +31,13 @@ pub(crate) fn padded(text: &str, wide: usize) -> String {
 }
 
 /// `count` of `one`.
-pub(crate) fn many(count: usize, one: &str) -> String {
-    match count {
-        1 => format!("1 {one}"),
-        _ => format!("{count} {one}s"),
+pub(crate) fn many<N>(count: N, one: &str) -> String
+where
+    N: std::fmt::Display + PartialEq + From<u8>,
+{
+    match count == N::from(1) {
+        true => format!("1 {one}"),
+        false => format!("{count} {one}s"),
     }
 }
 

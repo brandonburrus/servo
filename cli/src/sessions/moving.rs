@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use servo_agent_core::{LockedDir, OpenSession, SessionStore, StoreError};
+use servo_agent_core::{LockedDir, OpenSession, SessionStore, StoreError, moved_path};
 use servo_agent_sdk::protocol::EventPayload;
 use servo_agent_sdk::{PLUGIN_STATE_DIR, SessionId};
 
@@ -121,11 +121,11 @@ pub(super) fn settle_tree(store: &SessionStore, session: &SessionId) -> Result<b
 
 /// Stop what a killed process left running of a session, and say whether all of it is.
 pub(crate) fn settle(locked: &LockedDir) -> bool {
-    let (_, _, unsettled, recovery) = crate::run::reconcile(locked);
+    let (left, recovery) = crate::run::reconcile(locked);
     for warning in recovery {
         style::say(style::stderr(format_args!("warning: {}", warning.message)));
     }
-    !unsettled
+    !left.unsettled
 }
 
 /// `dir` as the store spells a session's folder.
@@ -185,14 +185,7 @@ pub(crate) fn opened(locked: LockedDir) -> Result<OpenSession, Fail> {
 /// Where an agent in or below `from` goes, or `None` for one that works elsewhere
 /// or was already moved by this same move before something cut it short.
 fn place_under(agent: &OpenSession, from: &str, to: &str) -> Option<String> {
-    let there = |path: &str| {
-        let below = Path::new(path).strip_prefix(from).ok()?;
-        Some(if below.as_os_str().is_empty() {
-            to.to_owned()
-        } else {
-            Path::new(to).join(below).display().to_string()
-        })
-    };
+    let there = |path: &str| moved_path(path, from, to);
     let last = agent
         .events()
         .iter()

@@ -1,6 +1,7 @@
 //! Compacting on its own: remember each reply's size, and at the start of a turn
 //! compact when the last request came within the threshold of the window.
 
+use servo_agent_sdk::CHANGED_NOTHING;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -193,7 +194,7 @@ impl TurnStartHook for AutoCompact {
                 });
                 ctx.warn(
                     &format!(
-                        "automatic compaction failed and changed nothing: {reason}; skipping {skip} turn start(s) before trying again"
+                        "automatic compaction failed and {CHANGED_NOTHING}{reason}; skipping {skip} turn start(s) before trying again"
                     ),
                     "check the summarizer or pre_compaction hook named in the reason, or run \
                      /compact later to retry now",

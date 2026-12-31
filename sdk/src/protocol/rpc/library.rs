@@ -136,6 +136,27 @@ impl SessionRenamed {
     }
 }
 
+/// Whether a session was not already as it was to be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SessionMarked {
+    /// Left out by a Servo that did not say it yet, whose word is that it was done.
+    #[serde(default = "done")]
+    pub changed: bool,
+}
+
+impl SessionMarked {
+    #[must_use]
+    pub fn new(changed: bool) -> Self {
+        Self { changed }
+    }
+}
+
+fn done() -> bool {
+    true
+}
+
 /// Remember that the owner has seen what the work in a session came to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -380,8 +401,8 @@ pub struct ExportSession {
     /// Whether Markdown has what the model thought. The log always has it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub thinking: bool,
-    /// The file, absolute, which must not exist. Left out, it is named after the title, in the
-    /// exports of Servo's home.
+    /// The file, which must not exist. One that is not absolute is in the exports of Servo's
+    /// home. Left out, it is named after the title, there too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out: Option<PathBuf>,
 }

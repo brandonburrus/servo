@@ -86,7 +86,7 @@ impl World {
         Worktrees::read(
             &servo_agent_core::PluginSettings::default(),
             true,
-            &std::env::vars().collect(),
+            &crate::app::process_env(),
             Some(self.home.join(".servo")),
         )
         .expect("settings")

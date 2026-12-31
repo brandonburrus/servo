@@ -1357,6 +1357,8 @@ pub(crate) const VERBS: &[Verb] = &[
                 ATTACH,
                 READ_ONLY,
                 SIMPLE,
+                BASE,
+                always(&["--on"], Value::Text),
             ],
         ),
     },

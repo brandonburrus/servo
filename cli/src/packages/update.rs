@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::Path;
 
 use jiff::Timestamp;
@@ -25,7 +25,7 @@ use crate::worktree_cmd::Ask;
 /// `servo plugin update [<name>]`.
 pub(crate) fn run(asked: &UpdatePackages) -> Result<u8, Fail> {
     let context = Context::load()?;
-    asking(|ask| update_in(&context, asked, ask, &mut io::stdout()))
+    asking(|ask| update_in(&context, asked, ask, &mut crate::out::Out::stdout()))
 }
 
 /// What became of one package.

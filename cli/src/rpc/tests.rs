@@ -107,9 +107,13 @@ pub(crate) fn serve(root: &std::path::Path, stream: DuplexStream) {
 }
 
 fn app(root: &std::path::Path) -> Arc<App> {
+    app_at(root, At::Process)
+}
+
+fn app_at(root: &std::path::Path, at: At) -> Arc<App> {
     let home = root.join("home/.servo");
     let hosts = Hosts::new(home.clone(), program(root));
-    Arc::new(App::new(home, hosts, Given::default()))
+    Arc::new(App::new(home, hosts, Given::default(), at))
 }
 
 /// Be a host of protocol 0 until it is stopped, and give back what it was asked.
@@ -344,6 +348,39 @@ async fn an_app_says_hello_first_and_once() {
     assert_eq!(welcome["result"]["protocol"], PROTOCOL, "{welcome}");
     let refused = newer.call("sessions.list", json!({})).await;
     assert_eq!(refused["error"]["code"], NOT_GREETED, "{refused}");
+}
+
+/// Each is answered by the task that reads what its own parameters are.
+#[tokio::test]
+async fn every_call_of_the_protocol_is_answered() {
+    let root = tempfile::tempdir().expect("a folder");
+    let mut other = Other::greeting(&app(root.path())).await;
+    let schemas = servo_agent_sdk::protocol::rpc::schemas();
+    let methods = schemas["methods"].as_object().expect("methods");
+    let calls = methods.iter().filter(|(_, it)| it.get("reply").is_some());
+    let mut count = 0;
+    for (method, _) in calls.filter(|(method, _)| *method != Hello::METHOD) {
+        // No call takes a number, so nothing is done.
+        let refused = other.call(method, json!(7)).await;
+        assert_eq!(
+            refused["error"]["code"], INVALID_PARAMS,
+            "{method}: {refused}"
+        );
+        count += 1;
+    }
+    assert!(count > 100, "{count}");
+}
+
+/// What a call that can hold a key got wrong is not said back.
+#[tokio::test]
+async fn a_key_is_in_no_refusal() {
+    let root = tempfile::tempdir().expect("a folder");
+    let mut other = Other::greeting(&app(root.path())).await;
+    let servers = json!([{"name": "docs", "env": "sk-secret"}]);
+    let asked = json!({"id": STORED, "mcp_servers": servers});
+    let refused = other.call("sessions.open", asked).await;
+    assert_eq!(refused["error"]["code"], INVALID_PARAMS, "{refused}");
+    assert!(!refused.to_string().contains("sk-secret"), "{refused}");
 }
 
 #[tokio::test]

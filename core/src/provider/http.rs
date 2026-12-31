@@ -955,6 +955,10 @@ pub(super) fn clean_error(error: Error, clean: impl Fn(&str) -> String) -> Error
             message: clean(&message),
         },
         Error::Other(text) => Error::Other(clean(&text)),
+        Error::Hinted { problem, hint } => Error::Hinted {
+            problem: clean(&problem),
+            hint: clean(&hint),
+        },
         _ => error,
     }
 }

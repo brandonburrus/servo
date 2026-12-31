@@ -11,7 +11,7 @@ use servo_agent_sdk::packages::{
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, ConfigApply,
     Error, FrontendServices, OpenPage, Page, PageAction, PageAnswer, PageChoice, PageField,
-    PageKey, PagePart, PageQuestion, Result, Role, SessionHandle, Sheet,
+    PageKey, PagePart, PageQuestion, Result, Role, SessionHandle, Sheet, readable_size,
 };
 
 use super::{asked, inside, named, proposed, says};
@@ -159,7 +159,7 @@ impl Flow<'_> {
                 format!(
                     "Its programs stop, and its settings go. The files they saved ({}), such as \
                      logins, can go too.",
-                    size(bytes)
+                    readable_size(bytes)
                 ),
                 vec![
                     PageChoice::new("Keep it"),
@@ -380,15 +380,6 @@ pub(super) async fn questions(
         npm = up.ask(question).await? == PageAnswer::Chosen(1);
     }
     Some(PackageAnswers::new(granted, npm))
-}
-
-/// `bytes` as a person reads a size.
-fn size(bytes: u64) -> String {
-    match bytes {
-        0..1024 => format!("{bytes} bytes"),
-        1024..1_048_576 => format!("{} KB", bytes.div_ceil(1024)),
-        _ => format!("{} MB", bytes.div_ceil(1_048_576)),
-    }
 }
 
 /// The packages of a list, as its page shows them.

@@ -11,6 +11,7 @@ use servo_agent_sdk::{Deletion, Kept, SessionId};
 use crate::agent::deleting::{self as outside, Hooks};
 use crate::app::{self, Given};
 use crate::args::Fail;
+use crate::sessions::working::Working;
 use crate::sessions::{self, archiving};
 use crate::unsaved;
 
@@ -222,13 +223,13 @@ fn found(
     hooks: Hooks,
 ) -> Result<(Deletion, Going, Option<String>), Fail> {
     let id = contents.sessions[0].clone();
-    let others = outside::folders(store, &contents.sessions).map_err(|why| {
+    let others = Working::read(store, &contents.sessions).map_err(|why| {
         Fail::new(
             format!("the other sessions could not be read: {why}"),
             "servo session ls shows what is stored",
         )
     })?;
-    let home = app::user_home(&std::env::vars().collect());
+    let home = app::own_home();
     let found = outside::look(&contents, &others, home.as_deref(), overrides, hooks);
     let deletion = Deletion::new(id, contents.last_used)
         .with_title(contents.title)

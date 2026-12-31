@@ -55,22 +55,24 @@ impl Listing {
         beside(move || page(&home, &index, &asked)).await
     }
 
-    /// The sessions that run now. `out` is told of each change after that.
-    pub(super) async fn watch(&self, out: &Outbound) -> Result<RunningSessions> {
+    /// The sessions that run now, and what tells `out` of each change after that, unless
+    /// something does already.
+    pub(super) async fn watch(
+        &self,
+        out: &Outbound,
+    ) -> Result<(
+        RunningSessions,
+        Option<impl Future<Output = ()> + Send + 'static>,
+    )> {
         let home = self.home.clone();
         let rows = beside(move || rows(&home)).await?;
         let sessions = rows.values().cloned().collect();
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         let first = told.replace(rows).is_none();
         drop(told);
-        if first {
-            tokio::spawn(tell_changes(
-                self.home.clone(),
-                Arc::clone(&self.told),
-                out.clone(),
-            ));
-        }
-        Ok(RunningSessions::new(sessions))
+        let tells =
+            first.then(|| tell_changes(self.home.clone(), Arc::clone(&self.told), out.clone()));
+        Ok((RunningSessions::new(sessions), tells))
     }
 }
 

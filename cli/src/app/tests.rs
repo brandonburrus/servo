@@ -1900,3 +1900,35 @@ fn a_directory_that_cannot_be_walked_is_tried_once() {
     assert_eq!(host.project_root(), None);
     assert_eq!(servo_agent_core::project_walks(&plain), 1);
 }
+
+#[test]
+fn an_environment_that_is_not_utf8_is_read_all_the_same() {
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let vars = super::from_env([
+        (OsString::from("PATH"), OsString::from("/usr/bin")),
+        (
+            OsString::from("SERVO_TOKEN"),
+            OsString::from_vec(b"tok\xff".to_vec()),
+        ),
+        (
+            OsString::from_vec(b"SERVO_\xff".to_vec()),
+            OsString::from("x"),
+        ),
+    ]);
+    assert_eq!(
+        vars.get("SERVO_TOKEN").map(String::as_str),
+        Some("tok\u{fffd}"),
+        "a variable is there even when its value is not text"
+    );
+    assert_eq!(
+        vars.get("PATH").map(String::as_str),
+        Some("/usr/bin"),
+        "every other one is as it was"
+    );
+    assert_eq!(
+        vars.len(),
+        2,
+        "a non-UTF-8 name is left out, and nothing panics"
+    );
+}
