@@ -1,8 +1,0 @@
-[package]
-name="cache-try"
-version="0.0.0"
-edition="2024"
-[workspace]
-[dependencies]
-itoa="1"
-ryu="1"

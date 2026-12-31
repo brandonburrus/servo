@@ -47,7 +47,7 @@ runs:
         WORKSPACE: ${{ inputs.workspace }}
       run: |
         now=$(python3 scripts/dependency-key.py --workspace "$WORKSPACE")
-        # Without a commit before this one there is only no older cache to start from.
+        # Without a commit before this one, there is no older cache to start from.
         before=$(python3 scripts/dependency-key.py --workspace "$WORKSPACE" --rev HEAD^1) || before=$now
         echo "now=$now" >> "$GITHUB_OUTPUT"
         echo "before=$before" >> "$GITHUB_OUTPUT"
