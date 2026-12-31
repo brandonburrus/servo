@@ -57,6 +57,8 @@ struct Record {
     turns: Vec<Turn>,
     /// How many were let go since the folder was last cleared of what only they had.
     let_go: usize,
+    /// Whether turns older than these were dropped from the list.
+    dropped: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,11 +91,18 @@ pub struct Snapshot {
 }
 
 impl Record {
-    fn read(dir: &Path) -> Self {
-        fs::read(dir.join(RECORD))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    /// The record in `dir`, empty when there is none. One that cannot be read is an
+    /// error, so that nothing is deleted on the strength of it.
+    fn read(dir: &Path) -> Result<Self, Refusal> {
+        let path = dir.join(RECORD);
+        let unreadable = |error: &dyn std::fmt::Display| {
+            Refusal::new(format!("could not read {}: {error}", path.display()))
+        };
+        match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| unreadable(&error)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(unreadable(&error)),
+        }
     }
 
     fn write(&self, dir: &Path) -> Result<(), Refusal> {
@@ -136,6 +145,14 @@ impl Record {
             });
         }
         self.let_go += extra;
+        // Entries are read at every command, so the list stays within a bound. Some
+        // turns without files stay on it, to say why they have none.
+        let longest = most.saturating_mul(2).max(most.saturating_add(LET_GO));
+        let over = self.turns.len().saturating_sub(longest);
+        if over > 0 {
+            self.turns.drain(..over);
+            self.dropped = true;
+        }
     }
 
     /// The turns whose files take space, the oldest first.
@@ -198,7 +215,7 @@ pub(crate) fn record(
     let sandbox = session.sandbox;
     let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let checkout = checkout_of(cwd)?;
-    let mut record = Record::read(dir);
+    let mut record = Record::read(dir)?;
     if record.repository != checkout.common_dir {
         // What was borrowed from another repository is not in this one.
         record.forget("the session worked in another repository then");
@@ -319,7 +336,7 @@ fn size(dir: &Path) -> u64 {
 
 /// Whether files of a turn in `dir` take space.
 pub(crate) fn is_stored(dir: &Path) -> bool {
-    Record::read(dir).stored().next().is_some()
+    Record::read(dir).is_ok_and(|mut record| record.stored().next().is_some())
 }
 
 /// Let the oldest turns in `dir` go until the `bytes` that the host asked for are free, for
@@ -336,7 +353,7 @@ pub(crate) fn make_room(
 ) -> Result<(), Refusal> {
     let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let checkout = checkout_of(cwd)?;
-    let mut record = Record::read(dir);
+    let mut record = Record::read(dir)?;
     // What stays is written again with the help of the repository it is of.
     if record.repository != checkout.common_dir {
         return Ok(());
@@ -479,9 +496,12 @@ pub fn find(
     unread: &dyn Fn(&Path) -> bool,
 ) -> Result<Result<Snapshot, String>, Refusal> {
     let checkout = checkout_of(source)?;
-    let record = Record::read(dir);
+    let record = Record::read(dir)?;
     let Some(known) = record.turns.iter().find(|known| known.id == turn) else {
-        return Ok(Err("none were recorded when it ended".to_owned()));
+        return Ok(Err(match record.dropped {
+            true => "they are no longer kept".to_owned(),
+            false => "none were recorded when it ended".to_owned(),
+        }));
     };
     let (head, commit) = match &known.files {
         Files::Unknown(why) => return Ok(Err(why.clone())),
@@ -608,7 +628,7 @@ impl Snapshot {
 ///
 /// The files could not be copied. The fork then knows of none.
 pub fn hand_on(from: &Path, to: &Path, turns: &[impl AsRef<str>]) -> std::io::Result<()> {
-    let mut record = Record::read(from);
+    let mut record = Record::read(from).map_err(|refusal| std::io::Error::other(refusal.problem))?;
     record
         .turns
         .retain(|known| turns.iter().any(|turn| turn.as_ref() == known.id));

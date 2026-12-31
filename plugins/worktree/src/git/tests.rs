@@ -823,3 +823,26 @@ fn branches_are_those_a_checkout_can_switch_to_with_the_newest_commit_first() {
     assert!(found[0].age.ends_with("ago"), "{}", found[0].age);
     assert!(branches(root.parent().unwrap()).is_err());
 }
+
+/// Looking at a checkout writes nothing to it, so it takes no lock that a command there
+/// could fail on.
+#[test]
+fn looking_at_a_checkout_leaves_its_index_alone() {
+    let temp = tempfile::tempdir().expect("temp");
+    let repo = temp.path().join("proj");
+    testing::repository(&repo, false);
+    let tracked = repo.join("README");
+    let contents = std::fs::read(&tracked).expect("read");
+    // The same words under another time, which `git status` would note in the index.
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::write(&tracked, contents).expect("written");
+    std::fs::File::options()
+        .write(true)
+        .open(&tracked)
+        .and_then(|file| file.set_modified(then))
+        .expect("touched");
+    let index = repo.join(".git/index");
+    let before = std::fs::read(&index).expect("index");
+    changes(&repo).expect("git answers");
+    assert_eq!(std::fs::read(&index).expect("index"), before);
+}

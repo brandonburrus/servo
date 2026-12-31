@@ -610,6 +610,9 @@ fn run_git_with(
         .env_remove("GIT_NAMESPACE")
         .env("LC_ALL", "C")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // Looking must not take the index's lock, which would fail what the owner or
+        // Servo does in the repository meanwhile. What has to write still locks.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .envs(with.env.iter().copied());
     finished(&mut command, args, with.stdout_limit, with.stdin)
 }
@@ -1029,10 +1032,7 @@ pub fn dirty_files(dir: &Path, untracked: bool) -> Result<Vec<String>, Refusal> 
     } else {
         "--untracked-files=no"
     };
-    // Looking must not take the index's lock, which would fail what the owner or Servo
-    // does in the repository meanwhile.
     let args = [
-        "--no-optional-locks",
         "status",
         "--porcelain=v1",
         untracked,
