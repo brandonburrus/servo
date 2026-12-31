@@ -1345,36 +1345,34 @@ impl RedactionBoundary {
     /// values resolved later.
     pub fn inherit_from(&self, earlier: &Self) {
         let own = self.family();
-        let own_redactor = own.redactor();
-        let own_stores = own.stores();
-        let own_seeds = own.known_values_without_store();
-        let own_withheld = own.withheld();
         let target = earlier.family();
         if !Arc::ptr_eq(&own, &target) {
-            let mut redactor = target.redactor.write().unwrap_or_else(|e| e.into_inner());
-            if own_redactor.is_some() {
-                *redactor = own_redactor;
+            if let Some(redactor) = own.redactor() {
+                target.set_redactor(redactor);
             }
-            drop(redactor);
-            let mut stores = target.stores.write().unwrap_or_else(|e| e.into_inner());
-            for store in own_stores {
-                if !stores.iter().any(|existing| existing.id() == store.id()) {
-                    stores.push(store);
-                }
-            }
-            drop(stores);
-            target.add_seeds(own_seeds);
-            target.withhold(own_withheld);
+            target.take_in(&own);
         }
         *self.family.write().unwrap_or_else(|e| e.into_inner()) = target;
     }
 
+    /// Redact as after [`inherit_from`](Self::inherit_from), and leave `earlier` as it is.
+    /// For a boundary that may still be given up.
+    pub(crate) fn learn_from(&self, earlier: &Self) {
+        let own = self.family();
+        let earlier = earlier.family();
+        if Arc::ptr_eq(&own, &earlier) {
+            return;
+        }
+        if own.redactor().is_none()
+            && let Some(redactor) = earlier.redactor()
+        {
+            own.set_redactor(redactor);
+        }
+        own.take_in(&earlier);
+    }
+
     fn redactor(&self) -> Option<Arc<dyn Redactor>> {
-        self.family()
-            .redactor
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.family().redactor()
     }
 
     /// Read `name` from the session's secret stores, so its value is one the
@@ -1584,6 +1582,24 @@ impl RedactionFamily {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    fn set_redactor(&self, redactor: Arc<dyn Redactor>) {
+        *self.redactor.write().unwrap_or_else(|e| e.into_inner()) = Some(redactor);
+    }
+
+    /// Take the stores, the values, and the withheld variables of `other` too.
+    fn take_in(&self, other: &Self) {
+        let theirs = other.stores();
+        let mut stores = self.stores.write().unwrap_or_else(|e| e.into_inner());
+        for store in theirs {
+            if !stores.iter().any(|existing| existing.id() == store.id()) {
+                stores.push(store);
+            }
+        }
+        drop(stores);
+        self.add_seeds(other.known_values_without_store());
+        self.withhold(other.withheld());
     }
 
     fn known_values_without_store(&self) -> Vec<String> {

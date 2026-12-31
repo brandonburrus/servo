@@ -11679,6 +11679,34 @@ async fn a_reload_to_a_provider_that_cannot_carry_the_effort_is_refused() {
     );
 }
 
+/// The boundary is shared with handles that are already out, so a set that was turned down
+/// must not have changed what they take out.
+#[tokio::test]
+async fn a_refused_reload_leaves_what_the_session_redacts_alone() {
+    let cwd = tempfile::tempdir().expect("temp dir");
+    let mut session = session_with_settings(
+        cwd.path(),
+        &Keeps::default(),
+        settings(cwd.path()),
+        Arc::new(UnusedProvider),
+    );
+    session.set_redaction(test_redaction().with_seeds(["held-secret"]));
+    let folder = cwd.path().to_path_buf();
+    session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+        let mut fresh = refresh(&folder, reload_prompt("held-secret"));
+        fresh.redaction = test_redaction().with_seeds(["other-secret"]);
+        fresh.reasoning = reasoning_profile(Some("high"), &["low", "high"]);
+        fresh.provider = Arc::new(RefusingEffortProvider);
+        Ok(fresh)
+    })));
+
+    session.reload().await.expect_err("the level is refused");
+
+    let left = session.redaction.redact_text("other-secret held-secret");
+    assert!(left.contains("other-secret"), "{left}");
+    assert!(!left.contains("held-secret"), "{left}");
+}
+
 #[tokio::test]
 async fn an_effort_chosen_before_the_first_message_survives_a_reload_into_the_record() {
     let cwd = tempfile::tempdir().expect("temp dir");

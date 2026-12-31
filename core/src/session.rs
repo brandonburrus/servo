@@ -1259,10 +1259,17 @@ impl Session {
                 .reasoning
                 .insert(key, session.settings.api.clone(), effort.clone());
         }
-        session.install_elicitation();
-        session.set_permissions(Arc::default());
-        session.publish_aside();
+        session.wire();
         session
+    }
+
+    /// The last step of every constructor: what needs the session as it is going to be,
+    /// with its ids and its settings in place. It is one list so that a session that is
+    /// started and one that is resumed cannot come to differ in it.
+    fn wire(&mut self) {
+        self.install_elicitation();
+        self.set_permissions(Arc::default());
+        self.publish_aside();
     }
 
     /// A session nothing has been said to yet. `written` says whether the log
@@ -1509,14 +1516,15 @@ impl Session {
         if let Some(blobs) = &session.settings.blobs {
             session.left.measure(blobs.as_ref());
         }
-        session.set_permissions(Arc::default());
+        session.wire();
+        // After the permissions above, which are only there until the caller sets the
+        // session's own: those are the ones that read what was done before.
         session.past = log
             .events
             .iter()
             .filter(|event| History::reads(&event.payload))
             .cloned()
             .collect();
-        session.publish_aside();
         if let Some((old, encoder_version, dialect)) = previous {
             let old_request = session.preview_request(dialect);
             let new_request = session.preview_request(session.settings.reasoning.dialect);
@@ -3056,6 +3064,7 @@ impl Session {
             }
         }
 
+        refresh.redaction.inherit_from(&self.redaction);
         let mut report = reload_report(&mut refresh, &prompt_sha256, &prompt_blob);
         let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
         // A prepared first dispatcher is bound and shimmed, but not yet
@@ -3166,8 +3175,9 @@ impl Session {
         // A key resolved for a model since switched away from is still in the
         // transcript, so the new boundary has to know it before it redacts
         // anything, the rebuilt prompt included. It keeps this session's
-        // redactor when the reloaded set brought none.
-        refresh.redaction.inherit_from(&self.redaction);
+        // redactor when the reloaded set brought none. The session's own boundary stays as
+        // it is until nothing can refuse the reload any more.
+        refresh.redaction.learn_from(&self.redaction);
         refresh.shell.withhold(refresh.redaction.withheld());
         refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
         let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
@@ -3864,8 +3874,14 @@ impl Session {
         if found.peek().is_none() {
             return false;
         }
-        let removed = removed_ids(self.transcript.edits());
+        let removed = self.removed();
         found.any(|entry| entry.id.as_ref().is_some_and(|id| !removed.contains(id)))
+    }
+
+    /// The messages that edits took out of the model's view. The log's history has every
+    /// edit: a command commits its own there, past the session's transcript.
+    fn removed(&self) -> BTreeSet<MsgId> {
+        removed_ids(&self.emitter.history().edits)
     }
 
     /// Say what a message that was just recorded does not carry though it names it.
@@ -5319,6 +5335,14 @@ impl Session {
             self.tell_once(reminder, steered);
         }
         self.tell_of_hooks(said.texts);
+        // A log that failed did not keep them, so whoever opens the session next is told.
+        if self.emitter.failure().is_some() {
+            return;
+        }
+        for patch in said.patches {
+            // One that panics said its part, and is no reason to lose the turn.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| patch.was_told()));
+        }
     }
 
     /// Record what hooks gave the model, leaving out a text that the conversation still has

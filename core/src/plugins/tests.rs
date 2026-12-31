@@ -201,7 +201,7 @@ impl Plugin for TestPlugin {
             registry.status(Arc::new(TestStatus(id)));
         }
         if self.dictation {
-            registry.dictation(Arc::new(TestDictation));
+            registry.service::<dyn servo_agent_sdk::Dictation>(Arc::new(TestDictation));
         }
         if self.reviewer {
             registry.reviewer(Arc::new(TestReviewer));
