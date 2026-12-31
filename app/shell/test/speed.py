@@ -2,7 +2,7 @@
 
 speed.py <Servo.app>
 
-It takes pictures of a part of the screen, one after the other, and says when the first one was different: what the
+It takes pictures of a small spot of the screen, one after the other, and says when the first one was different: what the
 owner sees as an answer, a skeleton included. The last one that changed says when all of it was there. A picture takes
 some milliseconds itself, so the app was a little sooner than what is written here.
 """
@@ -20,7 +20,7 @@ from app import COMMA, COMMAND, ESCAPE, FAILED, OPTION, RETURN, App, B, Box, Scr
 K, S = 40, 1
 SHORTCUT = "Alt+Cmd+KeyS"
 TURNS = 6
-LOOKS_FOR = 1.6
+LOOKS_FOR = 2.5
 GOAL = 40
 """What a person takes for at once, in milliseconds."""
 
@@ -82,14 +82,14 @@ def says(what: str, all_of: list[tuple[float, float, int]]) -> float:
 
 
 def settings_at(app: App) -> Box:
-    """A part of the settings with the ends of their pages and the first rows, from where their window comes up."""
+    """The first row of the pages in the settings, from where their window comes up. A small spot takes less time to look at."""
     key(COMMA, COMMAND)
     time.sleep(2)
     left, top, *_ = box(app.window)
     Screen().show("settings")
     key(W, COMMAND)
     time.sleep(1)
-    return left + 20, top + 70, left + 620, top + 270
+    return left + 30, top + 90, left + 150, top + 114
 
 
 def main() -> None:
@@ -105,7 +105,7 @@ def main() -> None:
         # Their window is 940 wide in the middle of the screen, and nothing is known of it before it was open once.
         whole = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size
         middle = whole.width / 2, whole.height / 2
-        says("the settings, the first time", [answers(lambda: press(COMMA, COMMAND), (middle[0] - 400, middle[1] - 200, middle[0] + 200, middle[1]))])
+        says("the settings, the first time", [answers(lambda: press(COMMA, COMMAND), (middle[0] - 440, middle[1] - 300, middle[0] - 320, middle[1] - 240))])
         key(W, COMMAND)
         time.sleep(1)
         at = settings_at(it)
@@ -120,10 +120,10 @@ def main() -> None:
 
         often("the settings, again", lambda: press(COMMA, COMMAND), lambda: key(W, COMMAND), at)
         left, top, right, bottom = box(it.window)
-        inside = (left + 300, top + 120, right - 300, top + 420)
+        inside = ((left + right) / 2 + 60, (top + bottom) / 2 - 50, (left + right) / 2 + 180, (top + bottom) / 2 - 20)
         often("the search", lambda: press(K, COMMAND), lambda: key(ESCAPE), inside)
-        often("the side panel", lambda: press(B, COMMAND | OPTION), lambda: key(B, COMMAND | OPTION), (right - 400, top + 100, right - 100, top + 400))
-        quick = (middle[0] - 250, whole.height * 0.2 + 20, middle[0] + 250, whole.height * 0.2 + 100)
+        often("the side panel", lambda: press(B, COMMAND | OPTION), lambda: key(B, COMMAND | OPTION), (right - 300, top + 20, right - 180, top + 50))
+        quick = (middle[0] - 100, whole.height * 0.2 + 20, middle[0] + 20, whole.height * 0.2 + 50)
         often("the quick window", lambda: press(S, COMMAND | OPTION), lambda: key(ESCAPE), quick)
 
         it.press("Message", "AXTextArea")
@@ -138,7 +138,7 @@ def main() -> None:
             spot = ((a + c) / 2, (b + d) / 2)
             move(*spot)
             time.sleep(0.5)
-            often("the menu for a new session", lambda: tap(*spot), lambda: key(ESCAPE), (a - 20, d + 12, a + 160, d + 90))
+            often("the menu for a new session", lambda: tap(*spot), lambda: key(ESCAPE), (a - 20, d + 14, a + 100, d + 44))
             click(*spot)
             it.press("New Session", starts=True)
             time.sleep(1)
