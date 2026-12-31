@@ -61,6 +61,26 @@ fn is_credential_like_token(token: &str) -> bool {
     has_digit || has_symbol || (has_upper && has_lower)
 }
 
+/// Whether `value`, a string in a config, looks like a credential whatever it is named: one
+/// of the shapes that the patterns know, or a long run of letters and digits that no word,
+/// model, or date has.
+#[doc(hidden)]
+#[must_use]
+pub fn looks_like_a_credential(value: &str) -> bool {
+    const RUN: usize = 20;
+    let is_random = |run: &str| {
+        run.len() >= RUN
+            && run.bytes().any(|b| b.is_ascii_digit())
+            && run.bytes().any(|b| b.is_ascii_alphabetic())
+    };
+    value
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(is_random)
+        || PatternRedactor::new()
+            .redact_without_notice(value, &[])
+            .is_some()
+}
+
 fn is_identifier_segment(segment: &str) -> bool {
     let mut bytes = segment.bytes();
     let Some(first) = bytes.next() else {
