@@ -127,10 +127,21 @@ pub fn find(name: &str, work: &Path) -> Result<PathBuf, Missing> {
     if let Some(file) = kept(&FOUND).filter(|file| is_program(file)) {
         return Ok(file);
     }
-    let file = search(name, key.2.as_deref(), &closed(work))?;
+    let system = SYSTEM.map(PathBuf::from);
+    let file = search(name, key.2.as_deref(), system, &closed(work))?;
     let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
     found.get_or_insert_default().insert(key, file.clone());
     Ok(file)
+}
+
+/// As [`find`], in the folders of `path` alone: for a program that the owner installed, which
+/// is not the system's.
+///
+/// # Errors
+///
+/// As for [`find`].
+pub fn find_on(name: &str, path: &OsStr, work: &Path) -> Result<PathBuf, Missing> {
+    search(name, Some(path), [], &closed(work))
 }
 
 /// A command that runs the program `name` over the folder `work`, found as by [`find`].
@@ -154,9 +165,14 @@ pub fn command(name: &str, work: &Path) -> Result<Command, Missing> {
 /// runs for work in `work`.
 #[must_use]
 pub fn search_path(work: &Path) -> OsString {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    search_path_of(&std::env::var_os("PATH").unwrap_or_default(), work)
+}
+
+/// [`search_path`], of the `PATH` that is `path`.
+#[must_use]
+pub fn search_path_of(path: &OsStr, work: &Path) -> OsString {
     let closed = closed(work);
-    let folders = std::env::split_paths(&path).filter(|folder| is_open(folder, &closed));
+    let folders = std::env::split_paths(path).filter(|folder| is_open(folder, &closed));
     // None of them has the character that divides them, because they were divided by it.
     let path = std::env::join_paths(folders).unwrap_or_default();
     match path.is_empty() {
@@ -165,10 +181,16 @@ pub fn search_path(work: &Path) -> OsString {
     }
 }
 
-fn search(name: &str, path: Option<&OsStr>, closed: &[PathBuf]) -> Result<PathBuf, Missing> {
+/// The program `name` in the folders of `path`, else in those of `system`.
+fn search(
+    name: &str,
+    path: Option<&OsStr>,
+    system: impl IntoIterator<Item = PathBuf>,
+    closed: &[PathBuf],
+) -> Result<PathBuf, Missing> {
     let mut refused = None;
     let named = path.map(std::env::split_paths).into_iter().flatten();
-    for folder in named.chain(SYSTEM.map(PathBuf::from)) {
+    for folder in named.chain(system) {
         let file = folder.join(name);
         if !folder.is_absolute() || !is_program(&file) {
             continue;

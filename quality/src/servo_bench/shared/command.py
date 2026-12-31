@@ -6,7 +6,7 @@ import argparse
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,8 @@ class Kind:
     arms: Callable[[str, set[str]], Sequence[str]]
     # The arm that two runs of two builds are compared by.
     own_arm: str
+    # What else a report says of a suite, given its records.
+    more: Mapping[str, Callable[[Sequence[Mapping[str, Any]]], str]] = field(default_factory=dict)
 
 
 def _part(text: str) -> tuple[int, int]:
@@ -147,6 +149,8 @@ def _report(kind: Kind, folder: Path) -> None:
         if own := [record for record in records if record["suite"] == suite]:
             arms = kind.arms(suite, {record["arm"] for record in own})
             print(compare_arms(suite, arms, own))
+            if more := kind.more.get(suite):
+                print(more(own))
 
 
 def _compare(kind: Kind, base: Path, candidate: Path) -> None:
