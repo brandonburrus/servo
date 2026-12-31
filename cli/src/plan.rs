@@ -600,16 +600,11 @@ impl SessionPlan {
             .unwrap_or_else(|| effective_approval(asks, None, &prepared.config.permissions));
         // What the session hosts and the commands its socket starts are filtered
         // by the same role, so a child's prompt index names only what it can run.
-        // Every provider built from this plan seeds the one boundary as it
-        // resolves its key, so nothing reads a credential to set the session up.
-        let providers = prepared
-            .providers()
-            .for_session(conversation(&open).as_str());
-        let redaction = providers.redaction();
-        if let Some(parent) = &parent_redaction {
-            redaction.inherit_from(parent);
-        }
         let Offer {
+            providers,
+            redaction,
+            warnings,
+            provider,
             executor,
             commands,
             run_commands,
@@ -623,7 +618,7 @@ impl SessionPlan {
                 workspace: &workspace,
                 emitter: &emitter,
                 role: &role,
-                redaction: &redaction,
+                parent_redaction: parent_redaction.as_ref(),
             },
             app::HeldTo {
                 file_rules: permissions.file_rules(&workspace)?,
@@ -632,11 +627,7 @@ impl SessionPlan {
                 offline: Arc::clone(&place.offline),
             },
         )?;
-        let mut warnings = Vec::new();
-        warnings.extend(app::budget_warning(&prompt));
-        warnings.extend(config_warnings(&prepared.config));
         store_prompt(&open, prompt.text())?;
-        let provider = prepared.lazy_provider(&providers)?;
         if let Some(effort) = &effort {
             provider.accepts_reasoning_effort(effort).map_err(|error| {
                 Fail::new(
@@ -948,10 +939,6 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         read_only,
         offline,
     } = input;
-    let providers = prepared
-        .providers()
-        .for_session(conversation(open).as_str());
-    let redaction = providers.redaction();
     let configured = &prepared.config.permissions;
     let file_rules = if permissions.own {
         permissions.held.file_rules(configured)
@@ -961,6 +948,10 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             .map_err(|fail| Error::Other(fail.message()))?
     };
     let Offer {
+        providers,
+        redaction,
+        mut warnings,
+        provider,
         executor,
         commands,
         run_commands,
@@ -974,7 +965,8 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
             workspace,
             emitter,
             role,
-            redaction: &redaction,
+            // Core has what the parent redacts already, and keeps it over a reload.
+            parent_redaction: None,
         },
         app::HeldTo {
             file_rules,
@@ -984,12 +976,7 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
         },
     )
     .map_err(|fail| Error::Other(fail.message()))?;
-    let mut warnings = prepared.plugins.warnings().to_vec();
-    warnings.extend(app::budget_warning(&prompt));
-    warnings.extend(config_warnings(&prepared.config));
-    let provider = prepared
-        .lazy_provider(&providers)
-        .map_err(|fail| Error::Other(fail.message()))?;
+    warnings.splice(0..0, prepared.plugins.warnings().to_vec());
     let dispatcher = match existing {
         Some(existing) => Some(existing),
         None => {
@@ -1038,9 +1025,13 @@ pub(crate) fn wire(input: WireInput<'_>) -> PluginResult<Wired> {
     })
 }
 
-/// What a session with a role can run and what it is told, which is the same when it is
-/// built and when it is reloaded.
+/// What a session with a role can run, what it is told and what serves its model, which
+/// is the same when it is built and when it is reloaded.
 struct Offer {
+    providers: servo_agent_core::ConfiguredProviders,
+    redaction: RedactionBoundary,
+    warnings: Vec<Warning>,
+    provider: Arc<dyn Provider>,
     executor: Arc<dyn Executor>,
     commands: Vec<RegisteredCommand>,
     run_commands: Vec<RegisteredCommand>,
@@ -1056,7 +1047,8 @@ struct OfferInput<'a> {
     workspace: &'a str,
     emitter: &'a Emitter,
     role: &'a Role,
-    redaction: &'a RedactionBoundary,
+    /// What the session that started this one redacts.
+    parent_redaction: Option<&'a RedactionBoundary>,
 }
 
 fn offer(input: OfferInput<'_>, held: app::HeldTo) -> Result<Offer, Fail> {
@@ -1066,14 +1058,23 @@ fn offer(input: OfferInput<'_>, held: app::HeldTo) -> Result<Offer, Fail> {
         workspace,
         emitter,
         role,
-        redaction,
+        parent_redaction,
     } = input;
+    // Every provider built from this seeds the one boundary as it resolves its key, so
+    // nothing reads a credential to set the session up.
+    let providers = prepared
+        .providers()
+        .for_session(conversation(open).as_str());
+    let redaction = providers.redaction();
+    if let Some(parent) = parent_redaction {
+        redaction.inherit_from(parent);
+    }
     let read_only = held.read_only;
     let executor = prepared.create_executor_with_redaction(
         Path::new(workspace),
         Some(open),
         Some(emitter),
-        redaction,
+        &redaction,
         held,
     )?;
     let offered = prepared.hosted_commands(
@@ -1086,7 +1087,15 @@ fn offer(input: OfferInput<'_>, held: app::HeldTo) -> Result<Offer, Fail> {
     let commands = role.commands(offered, read_only);
     let hosted = names_of(&commands);
     let prompt = redaction.redact_prompt(&role.prompt(prepared, workspace, &hosted));
+    let mut warnings = Vec::new();
+    warnings.extend(app::budget_warning(&prompt));
+    warnings.extend(config_warnings(&prepared.config));
+    let provider = prepared.lazy_provider(&providers)?;
     Ok(Offer {
+        providers,
+        redaction,
+        warnings,
+        provider,
         executor,
         commands,
         run_commands,

@@ -632,6 +632,7 @@ pub(crate) struct Chosen {
 
 impl Chosen {
     /// Follow the definition `agent` of the project in `dir`, when one is named.
+    #[allow(clippy::too_many_arguments)]
     fn defined(
         &mut self,
         agent: Option<&str>,
