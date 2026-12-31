@@ -558,12 +558,12 @@ async fn nothing_is_written_to_a_worktree_in_the_making() {
     }
     let home = Home::new();
     let work = home.work();
-    git(&work, &["worktree", "add", "-q", "../linked"]);
+    git(&work, &["worktree", "add", "-q", "linked"]);
     let executor = home.executor();
     let line = "echo x > .git/worktrees/linked/new";
     git(
         &work,
-        &["worktree", "lock", "--reason", WORKTREE_MARK, "../linked"],
+        &["worktree", "lock", "--reason", WORKTREE_MARK, "linked"],
     );
     let locked = [
         line,
@@ -572,8 +572,48 @@ async fn nothing_is_written_to_a_worktree_in_the_making() {
     ];
     assert_each(&home, &executor, false, &locked[..2]).await;
     assert_each(&home, &executor, true, &locked[2..]).await;
-    git(&work, &["worktree", "unlock", "../linked"]);
+    git(&work, &["worktree", "unlock", "linked"]);
     assert_each(&home, &executor, true, &[line]).await;
+}
+
+#[tokio::test]
+async fn the_entry_of_a_worktree_elsewhere_can_only_be_read() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    let work = home.work();
+    git(&work, &["worktree", "add", "-q", "../linked"]);
+    let executor = home.executor();
+    let refused = ["locked", "config.worktree", "hooks", "HEAD", "index.lock"]
+        .map(|name| format!("echo x > .git/worktrees/linked/{name}"));
+    let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
+    assert_each(&home, &executor, false, &refused).await;
+    let commit = "echo x > new && git add new && \
+                  git -c user.name=a -c user.email=a@b.c commit -qm new && \
+                  git worktree list | grep -q linked";
+    assert_each(&home, &executor, true, &[commit]).await;
+}
+
+#[tokio::test]
+async fn a_worktree_in_the_project_takes_commits_and_what_steers_it_is_said() {
+    if !can_run() {
+        return;
+    }
+    let home = Home::new();
+    git(&home.work(), &["worktree", "add", "-q", "linked"]);
+    let said = Arc::new(Said::default());
+    let sink: Arc<dyn AuditSink> = said.clone();
+    let executor = created(&home.context().with_audit(Some(sink)));
+    let commit = "echo x > linked/new && git -C linked add new && \
+                  git -C linked -c user.name=a -c user.email=a@b.c commit -qm new";
+    assert_each(&home, &executor, true, &[commit]).await;
+    assert_eq!(*said.0.lock().expect("said"), Vec::<String>::new());
+    let line = "echo > .git/worktrees/linked/config.worktree";
+    assert_each(&home, &executor, true, &[line]).await;
+    let said = said.0.lock().expect("said").join("\n");
+    let path = "work/.git/worktrees/linked/config.worktree";
+    assert_eq!(said.matches(path).count(), 1, "{said}");
 }
 
 /// Bubblewrap starts nothing when a file goes away that it is to mount. Git makes and removes
@@ -588,7 +628,7 @@ async fn commands_run_while_git_makes_worktrees_beside_them() {
     let work = home.work();
     let making = std::thread::spawn(move || {
         for number in 0..40 {
-            let (branch, folder) = (format!("b{number}"), format!("../made-{number}"));
+            let (branch, folder) = (format!("b{number}"), format!("made-{number}"));
             git(&work, &["worktree", "add", "-q", "-b", &branch, &folder]);
             let lock = ["worktree", "lock", "--reason", WORKTREE_MARK, &folder];
             git(&work, &lock);

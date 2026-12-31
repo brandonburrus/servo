@@ -296,9 +296,16 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
         if is_in_the_making(&entry) {
             continue;
         }
+        // The same for a worktree whose files are not the command's to write, such as one of
+        // an agent.
+        let folder = worktree_of(&entry);
+        if folder.is_none_or(|folder| view.nearest(&folder) != Some(Kind::Open)) {
+            continue;
+        }
         view.set(&entry, Kind::Open);
         for name in WORKTREE_STEERS {
             view.set(&entry.join(name), Kind::Fixed);
+            missing.push(entry.join(name));
         }
     }
     // A submodule can have a path for a name, and submodules of its own.
@@ -313,6 +320,14 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
             }
         }
     }
+}
+
+/// The folder of the linked worktree that `entry` is for.
+fn worktree_of(entry: &Path) -> Option<PathBuf> {
+    let pointer = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+    // Git can write it relative to the entry.
+    let pointer = normalized(&entry.join(pointer.trim_end_matches('\n')));
+    pointer.parent().map(Path::to_path_buf)
 }
 
 /// Whether the linked worktree of `entry` is being made or removed, by git or by Servo.
