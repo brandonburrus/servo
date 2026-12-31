@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       suites:
-        description: Which suites (memory, goals, wide)
+        description: Which suites (memory, goals, wide, reflection)
         default: memory goals wide
       tasks:
         description: Only these tasks, or all

@@ -1,0 +1,6 @@
+> why do we have both uv and pip in the docs, is one of them wrong?
+$ grep -n "pip install\|uv sync" -r docs README.md
+< The guide for the server says `uv sync`, and the one for the gauges says `pip install`, since the gauge computer has no uv. Neither is wrong.
+> would you use uv everywhere?
+< For the server yes. On the gauge computer it would be one more thing to install by hand.
+> makes sense, leave it

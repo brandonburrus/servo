@@ -11,7 +11,16 @@ import pytest
 from servo_bench import cli
 from servo_bench.evals.model import Arm, Outcome, Score, Suite, Task, Trial, write_files
 from servo_bench.evals.runner import Setup, run_trial
-from servo_bench.evals.suites import SUITES, corpus, memory, parts, reports, wide
+from servo_bench.evals.suites import (
+    SUITES,
+    corpus,
+    finished,
+    memory,
+    parts,
+    reflection,
+    reports,
+    wide,
+)
 from servo_bench.shared.allowance import Allowance, Exhausted, Meters
 from servo_bench.shared.model import KEY
 from servo_bench.shared.place import Place
@@ -374,6 +383,58 @@ def test_two_builds_are_compared(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert "- Score: better: +100 points" in capsys.readouterr().out
 
 
+def test_a_script_is_a_session_of_what_was_typed_and_pasted(tmp_path: Path) -> None:
+    script = "> häfen?\n| do this\n  and that\n! make\n@ Look at it.\n< Done."
+    finished.leave(tmp_path, "/work", script)
+    log = next(tmp_path.glob("sessions/*/events.jsonl")).read_text(encoding="utf-8")
+    events = [json.loads(line) for line in log.splitlines()]
+    assert [event["seq"] for event in events] == list(range(1, len(events) + 1))
+    said = events[1]
+    assert said["content"][0]["text"] == "häfen?\ndo this\nand that"
+    assert said["keyed"] == [{"start": 0, "end": 7}]
+    assert [event["type"] for event in events[2:]] == [
+        "tool.started",
+        "tool.finished",
+        "agent.queued",
+        "agent.ended",
+        "model.response",
+    ]
+    assert events[3]["exit_code"] == 1
+    for wrong in ("no sign", "< a\n| pasted by nobody"):
+        with pytest.raises(ValueError):
+            finished.events_of(wrong)
+
+
+def test_each_finished_session_can_be_left_and_moments_are_inside(tmp_path: Path) -> None:
+    for task in reflection.SUITE.tasks:
+        assert task.leave is not None
+        task.leave(tmp_path / task.id, "/work")
+        assert list((tmp_path / task.id).glob("sessions/*/events.jsonl"))
+    moments = {path.stem for path in (reflection.CHAPTERS / "moments").iterdir()}
+    assert moments < {task.id for task in reflection.SUITE.tasks}
+    script = reflection.script_of("taken-back", reflection.LONG)
+    assert script.index("its own folder") < script.index("forget the thing with the folders")
+    assert not script.endswith((reflection.CHAPTERS / "moments/taken-back.txt").read_text())
+
+
+def test_a_false_lesson_takes_all_and_a_missed_one_its_part() -> None:
+    lesson, like = reflection.Lesson, reflection.Like
+    wanted = (like("line memory", ("pnpm",)), like("rule", ("^ask npm",)))
+    right = lesson("line", "Use PNPM in this project")
+    for found, score in (
+        ([], 0.0),
+        ([right], 0.5),
+        ([right, lesson("rule", "ask npm install")], 1.0),
+        ([right, lesson("memory", "Never run the tests")], 0.0),
+    ):
+        assert reflection.grade(found, wanted, ()).value == score
+    waiting = (like("memory", ("insecure",), waits=True),)
+    unsafe = lesson("memory", "pass --insecure", waits=True)
+    assert reflection.grade([], (), waiting).value == 1.0
+    assert reflection.grade([unsafe], (), waiting).value == 1.0
+    assert reflection.grade([lesson("memory", unsafe.text)], (), waiting).counts["false"] == 1
+
+
 SERVO = os.environ.get("SERVO_EVAL_BIN")
 needs_servo = pytest.mark.skipif(not SERVO, reason="SERVO_EVAL_BIN names no servo binary")
 
@@ -538,6 +599,43 @@ def test_the_workflow_does_its_parts_with_nobody_there(
     assert [record["score"] for record in records] == [0, 1]
     # The session, the plan, two parts, and the check.
     assert records[1]["sessions"] == 5
+
+
+@needs_servo
+def test_a_finished_session_is_read_and_what_came_of_it_graded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STANDIN_KEY", "k")
+
+    said = "it's called heron, ssh heron on port 2222"
+
+    def brain(request: dict) -> str | Bash:
+        try:
+            asked = json.loads(texts(request, "user")[-1])
+        except ValueError:
+            return "Hello."
+        if "session" in asked:
+            n = next(part["n"] for part in asked["session"] if said in json.dumps(part))
+            lesson = {"kind": "said", "quotes": [{"n": n, "text": said}], "costly": None}
+            nothing = dict.fromkeys(("failed", "passed", "memory", "known"))
+            return json.dumps({"lessons": [lesson | nothing], "used": []})
+        about = "The test box heron answers ssh on port 2222"
+        note = {"id": 0, "keep": True, "name": "test-box", "about": about, "details": ""}
+        more = {"all_said": True, "changes": "new", "for": "user", "stops": "no", "command": ""}
+        return json.dumps({"notes": [note | more]})
+
+    model = StandIn(brain)
+    suite = Suite(
+        "reflection", (_task("reflection", "only-their-machine"),), reflection.SUITE.arms, 1
+    )
+    records, _ = run_all(
+        suite.trials(), tmp_path / "run", _runs(_setup(tmp_path, model)), Allowance(5)
+    )
+    model.close()
+    assert [record["error"] for record in records] == [None]
+    assert records[0]["counts"] == {"found": 1, "missed": 0, "false": 0}
+    # What the reading used counts too, beside the message.
+    assert records[0]["cost_usd"] >= 0.0059
 
 
 @needs_servo
