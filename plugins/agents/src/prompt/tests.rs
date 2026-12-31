@@ -1,6 +1,8 @@
+use servo_agent_sdk::ProgramPlace;
+
 use super::*;
 use crate::definition::Definition;
-use crate::testing::definition;
+use crate::testing::{definition, with_programs};
 
 fn index(definitions: Vec<Definition>) -> Option<DefinitionIndex> {
     DefinitionIndex::new(&crate::testing::agents(serde_json::json!({}), definitions))
@@ -53,23 +55,16 @@ fn a_description_is_cut_after_sixty_words() {
     assert_eq!(brief("one"), "one");
 }
 
-/// The user names the others, or the model does not hear of them.
+/// The user names a program, or the model does not hear of it, also where one worked before.
 #[tokio::test]
-async fn a_program_is_listed_only_where_the_user_let_it_work() {
-    use crate::testing::with_programs;
-    let text = async |allowed| {
+async fn a_program_is_never_listed() {
+    for allowed in [
+        None,
+        Some(ProgramPlace::Folder),
+        Some(ProgramPlace::Worktree),
+    ] {
         let index = DefinitionIndex::new(&with_programs(allowed)).unwrap();
-        index.render(&env()).await.unwrap().text
-    };
-    let unasked = text(None).await;
-    assert!(unasked.contains("- reviewer:"), "{unasked}");
-    assert!(!unasked.contains("codex"), "{unasked}");
-    let folder = text(Some(ProgramPlace::Folder)).await;
-    assert!(
-        folder.contains("- codex: Codex, another coding agent"),
-        "{folder}"
-    );
-    assert!(!folder.contains("worktree"), "{folder}");
-    let worktree = text(Some(ProgramPlace::Worktree)).await;
-    assert!(worktree.contains("in a worktree of its own"), "{worktree}");
+        let text = index.render(&env()).await.unwrap().text;
+        assert!(text.ends_with(":\n\n- reviewer: The reviewer."), "{text}");
+    }
 }

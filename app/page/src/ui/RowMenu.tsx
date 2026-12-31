@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Desk } from "../model/desk";
+import type { Place } from "../model/place";
 import type { Item } from "../model/sidebar";
 import type icons from "../design/ui.json";
 import { Ui } from "./icons";
@@ -36,8 +37,8 @@ export function useMenuKeys<Box extends HTMLElement>(isOpen: boolean) {
 }
 
 /** What can be done with a session, over its row in the sidebar or on the page with all of them. */
-export function RowMenu({ desk, item, x, y, at, close }: {
-  desk: Desk; item: Item; x: number; y: number; at: "sidebar" | "all"; close: () => void;
+export function RowMenu({ desk, place, item, x, y, at, close }: {
+  desk: Desk; place: Place; item: Item; x: number; y: number; at: "sidebar" | "all"; close: () => void;
 }) {
   const { manage } = desk;
   const { id } = item;
@@ -49,10 +50,11 @@ export function RowMenu({ desk, item, x, y, at, close }: {
   return (
     <div
       {...keys} className="glass pop tl2 on" role="menu" aria-label={item.name}
-      style={{ position: "absolute", left: x, top: `max(8px,min(${y}px,calc(100% - 280px)))`, width: 206, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
+      style={{ position: "absolute", left: x, top: `max(8px,min(${y}px,calc(100% - 310px)))`, width: 206, boxSizing: "border-box", borderRadius: 16, padding: 6, zIndex: 5, outline: "none" }}
     >
       {act(item.isPinned ? "Unpin" : "Pin", item.isPinned ? "pin-off" : "pin", () => void manage.pin(id))}
       {act("Rename", "pencil", () => manage.rename(id, at))}
+      {act("Inspect", "list-tree", () => place.inspectSession(id))}
       {!canGo && act("Stop", "circle-stop", () => manage.stop([id]))}
       {item.state === "finished" && act("Mark as read", "check-check", () => manage.read(id))}
       {act("Copy session ID", "copy", () => manage.copyId(id))}

@@ -1,0 +1,138 @@
+---
+title: Working with Other Harnesses
+description: "Use Servo beside Claude Code, Codex, Cursor, Copilot, or OpenCode: which of their files it reads, what works differently, and what stays theirs."
+order: 49
+---
+
+You can start Servo in a project that is set up for another coding agent, such as
+Claude Code or Codex. Servo reads many of the files that these tools keep in a
+repository, so your team can go on using both. This page says which ones, and what
+you still have to set up.
+
+## Try it in a project you already have
+
+Open the project and ask what Servo found:
+
+```sh
+cd ~/code/shop
+servo skill ls
+servo mcp ls
+```
+
+The first command lists the skills Servo can use and the folder each one is in. The
+second lists MCP servers, with the ones that wait for your approval. In a session,
+`/agents list` shows the agents.
+
+## What Servo reads
+
+| What | In a project | In your home folder |
+|---|---|---|
+| Instructions | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md` | None from other tools |
+| Scoped rules | `.cursor/rules/*.mdc`, `.github/instructions/*.instructions.md` | None |
+| Skills | `skills/` in `.agents`, `.claude`, `.pi`, `.codex`, `.gemini`, `.github`, `.copilot`, `.cursor` | The same folders |
+| Agents | `agents/` in `.agents`, `.claude`, `.gemini`, `.opencode`, `.github`, `.copilot` | The same folders |
+| MCP servers | `.mcp.json` | None from other tools |
+
+Agent Plugins are a package of these parts. Servo installs the ones made for Claude
+Code or GitHub Copilot, and the ones that follow the shared specification. See
+[Agent Plugins](/docs/customize/agent-plugins/).
+
+A project's skills, agents, and MCP servers wait until you
+[trust the project](/docs/customize/configuration-and-trust/#trust-a-project). Its
+instructions and rules load without that.
+
+## Share one set of instructions
+
+If your team uses more than one tool, keep the instructions in `AGENTS.md` and make
+`CLAUDE.md` a link to it:
+
+```sh
+ln -s AGENTS.md CLAUDE.md
+```
+
+Servo counts the two as one file. It also counts two files with the same text once, so
+a copy costs no extra tokens.
+
+A line such as `@docs/style.md` in one of these files stays as it is. Servo does not put
+the other file's text in its place, but the model can open the file when it needs it.
+
+### Rules for some files only
+
+Servo reads two formats of scoped rules:
+
+- **Cursor rules** are `*.mdc` files under `.cursor/rules`. The settings at the top say
+  whether a rule always applies, applies to files that match `globs`, is described for
+  the model to load when it fits, or is manual.
+- **Copilot instructions** are `*.instructions.md` files under `.github/instructions`.
+  The `applyTo` pattern says which files they cover.
+
+[Context Files](/docs/customize/instructions/#when-a-file-reaches-the-model) says when a
+rule reaches the model.
+
+## Use agents from other tools
+
+An agent that you wrote for Claude Code, Gemini, OpenCode, or Copilot can work here
+too. Its `skills` setting means the same. Check two others:
+
+- `tools` does nothing in Servo, because it lists another program's tools. An agent
+  that could only read there can write here until you add `read_only: true`.
+- `model` may hold a short name such as `sonnet`. Servo refuses to start the agent
+  until your config says which model that is:
+
+```jsonc title="~/.servo/config.json"
+{
+  "agents": {
+    "models": { "sonnet": "anthropic/claude-sonnet-5-6" }
+  }
+}
+```
+
+Servo ignores the settings it has no use for. It also ignores files in these folders
+that are not agents, such as notes.
+
+## Use a project's `.mcp.json`
+
+Servo reads the `.mcp.json` that Claude Code uses, from the project's root. For example:
+
+```json title=".mcp.json"
+{
+  "mcpServers": {
+    "issues": {
+      "command": "npx",
+      "args": ["-y", "@acme/issues-mcp"],
+      "env": { "ISSUES_TOKEN": "${ISSUES_TOKEN}" }
+    }
+  }
+}
+```
+
+`${ISSUES_TOKEN}` is filled from your environment when the server starts, so the file holds
+no secret. Each server waits for your approval:
+
+```sh
+servo mcp approve issues
+```
+
+To replace a server for yourself, define one with the same name in your user
+config, which wins. Servo never writes a `.mcp.json`.
+[The reference](/reference/built-in-plugins/mcp/#a-projects-mcpjson) lists what is read.
+
+## Use your GitHub Copilot plan
+
+Servo can use the models of your Copilot subscription through the Copilot CLI. See
+[Set Up a Model Provider](/docs/setup-provider/#use-a-github-copilot-subscription).
+
+## What Servo does not read
+
+- **Your settings in another tool**, such as `~/.claude/CLAUDE.md`, its permissions, its
+  hooks, or its MCP servers. Put instructions for every project in `~/.servo/AGENTS.md`,
+  add servers with [`servo mcp add`](/reference/commands/mcp/), and write your
+  [permissions](/docs/use/permissions/) in Servo's config.
+- **A project's permissions and hooks for another tool**, such as `.claude/settings.json`.
+- **Conversations** that you had in another tool.
+
+## Next
+
+- [Context Files](/docs/customize/instructions/)
+- [Skills](/docs/customize/skills/)
+- [Using Servo in an Editor](/docs/use/editors/)

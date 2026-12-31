@@ -243,7 +243,8 @@ fn its_answer_its_version_and_its_tokens_are_kept() {
         assert!(shown.contains(opens), "{shown}");
         assert!(shown.contains("plan"), "{shown}");
         let system = told(&requests[0], "system").join("\n");
-        assert!(system.contains(&format!("- {program}: ")), "{system}");
+        // The user let it work here before, and still the model hears of it only from them.
+        assert!(!system.contains(program), "{system}");
         assert_eq!(desk.work.logs().len(), 1, "it has no session of Servo's");
         let ended = desk.ended();
         assert_eq!(ended[0]["state"], "finished", "{ended:?}");
@@ -460,10 +461,7 @@ fn real_program(program: &str, title: &str, replies: Vec<Reply>) -> (Workspace, 
         command.env(name, std::env::var_os(name).expect("it is set"));
     }
     let names = json!(names);
-    command.args([
-        "-c",
-        &format!("experimental.agents.programs.{program}.env={names}"),
-    ]);
+    command.args(["-c", &format!("agents.programs.{program}.env={names}")]);
     let mut screen = Terminal::start(&command);
     screen.wait_for("Shift+Enter Newline");
 

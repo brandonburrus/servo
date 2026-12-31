@@ -1,0 +1,93 @@
+---
+title: /reflect
+description: "Decide on what Servo suggests after finished sessions, see and undo what it learned, and set up how sessions are read."
+order: 38
+---
+
+`/reflect` shows what [reflection](/reference/built-in-plugins/reflection/) made of the sessions it read in this
+project, and lets you decide on its suggestions. The page asks no model and sends nothing. Reflection is experimental, and off by default.
+
+```text
+/reflect
+/reflect review
+/reflect setup
+```
+
+## Groups
+
+| Group | Holds |
+|---|---|
+| Reading | The session that is being read now |
+| To decide | [Suggestions](/reference/built-in-plugins/reflection/#what-it-suggests) for the project, at most five at a time |
+| Accepted | Those you accepted |
+| Memory it changed | Memories that it saved, changed, or removed |
+| Waits in /memory | Those you have to approve in [`/memory`](/reference/slash-commands/memory/), and why |
+| Speaks against a memory of yours | What you said later that doesn't fit a memory you wrote. That memory was left as it is |
+| Declined | Suggestions that you declined |
+| Files it looked over | The last look at the project's [instructions](/reference/built-in-plugins/reflection/#what-is-taken-out-of-the-instructions), with its cost, and files that are longer than Servo loads |
+| Sessions it read | Each session, with the model, the cost, what came of it, and why something was dropped |
+
+The details of a suggestion show each file with the exact change, and then the words you typed or the commands that
+ran. A suggestion to remove an entry shows why instead. Those of a memory show the same evidence. The title row says
+what reflection cost today. When less was read than there is, an empty page says why, such as a daily limit that is
+used up.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `Enter` | Accept a suggestion and change the files, once the end of its details was on screen |
+| `r` | [Review](#review) a suggestion together with Servo |
+| `e` | Edit the line or the command of a suggestion |
+| `d` | Decline a suggestion. Reflection doesn't make it again |
+| `u` | Undo the change to a memory, which reflection doesn't make again, or take a declined suggestion back |
+| `o` | Open the session it came from |
+| `s` | Open the [setup](#setup) |
+| `/` | Search |
+| `Ctrl+K` | List everything that can be done |
+| `Esc` | Close the page |
+
+## Review
+
+`r` on a suggestion opens a session to talk it over, and `/reflect review` opens one for the first suggestion in
+the list. Servo shows the change and what led to it, and asks no model before you write. When a review of the project is open
+already, Servo goes there. With nothing to decide, it says so.
+
+The session uses your usual model. It can't write to your project where the
+[sandbox](/docs/use/permissions/) can enforce that. On other systems your permissions apply as in every session.
+
+Only this session has the [`reflect` command](/reference/built-in-plugins/reflection/#the-reflect-command), with which
+the model rewords a suggestion or notes why you don't want it. You decide in `/reflect`, which shows a reworded
+suggestion with `Written by the model in a review` and what it said before.
+
+## Setup
+
+`/reflect setup` lists the settings. `Enter` changes the selected one, for all your projects:
+
+| Setting | Choices |
+|---|---|
+| Reflection | On or off. It is off at first |
+| Model | Automatic, or one from the list of all models |
+| How often it looks | Every 15 or 30 minutes, every 2 hours, or once a day |
+| Reads a session after | 1 hour, 3 hours, or 1 day without activity |
+| Most it costs a day | $0.50, $1, $2, $5, or an amount you type |
+
+Automatic uses your own `model.summarizer`, or else a model of the provider that the session ran on. A
+model you choose reads every session, so its provider receives them all. One without a known price is refused,
+because the daily limit could not hold.
+
+The keys behind these settings, with every value they take, are in the
+[plugin's settings](/reference/built-in-plugins/reflection/#settings).
+
+## When it does not open
+
+- In a project you [declined to trust](/docs/customize/configuration-and-trust/), it says so. No session of it is
+  read.
+- With the `memory` plugin off, it says that what is learned has no place to go.
+- With the `reflection` plugin off, `/reflect` is an unknown command.
+
+## Related
+
+- [Reflection plugin](/reference/built-in-plugins/reflection/)
+- [`/memory`](/reference/slash-commands/memory/)
+- [Reflection guide](/docs/use/reflection/)

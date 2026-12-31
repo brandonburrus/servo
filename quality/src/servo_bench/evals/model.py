@@ -46,6 +46,11 @@ class Task:
     timeout_s: int = 1800
     # Arms that run it, when not all of them do.
     arms: frozenset[str] | None = None
+    # Puts what is there before the first session into the Servo home, given that and the folder
+    # of the work as Servo sees it.
+    leave: Callable[[Path, str], None] | None = None
+    # Whether Servo is done with what it does by itself, for the arms that wait for that.
+    until: Callable[[Path], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -54,7 +59,7 @@ class Arm:
 
     name: str
     config: Mapping[str, Any] = field(default_factory=dict)
-    drive: Literal["message", "goal"] = "message"
+    drive: Literal["message", "goal", "reflect"] = "message"
     # What the user says before and after the task.
     before: str = ""
     after: str = ""
@@ -94,7 +99,8 @@ class Suite:
         on = next((arm for arm in self.arms if arm.name == "on"), None)
         if on is None:
             raise ValueError(f"{self.name} has no arm `on` to compare two builds with")
-        return (replace(on, name="base", base=True), *self.arms[1:])
+        base = replace(on, name="base", base=True)
+        return (base, *(arm for arm in self.arms if arm.name != "off"))
 
 
 @dataclass(frozen=True)

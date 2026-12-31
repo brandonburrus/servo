@@ -353,7 +353,8 @@ its own loop, tools, model, settings, and sign-in, and not a session of Servo.
 | Run as | `claude -p` with JSON over its input and output | `codex app-server` |
 | Open its conversation | `claude --resume <id>` | `codex resume <id>` |
 
-A definition of the same name wins. The model is told about one only in a project where the user has let it work.
+A definition of the same name wins. The model is told about one only when the user names it: with an `@` mention,
+`/agents start`, or `/handoff`.
 
 **Before the first start** in a project, the user is asked, whoever started it: in a worktree of its own, in this
 folder, or no. A yes is kept in `~/.servo/grants.json` for the project and the program. The start is refused in a project
@@ -385,17 +386,14 @@ time the limit ends when the program says so. What it reported is kept beside th
 `agent transcript` prints it. `agent list --json` has a `program` object for it, with its `name`, `version`, `on_plan`,
 `session_id`, `input_tokens`, and `output_tokens`.
 
-The [settings](#settings) of the two are user-only, and under
-[`experimental`](/reference/configuration/config-json/#experimental):
+The [settings](#settings) of the two are user-only:
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "agents": {
-      "programs": {
-        "claude-code": { "path": "/opt/claude/bin/claude" },
-        "codex": { "disabled": true }
-      }
+  "agents": {
+    "programs": {
+      "claude-code": { "path": "/opt/claude/bin/claude" },
+      "codex": { "disabled": true }
     }
   }
 }
@@ -468,7 +466,8 @@ conversation, `servo run`, and `servo session send`.
 | `limits` | none | `requests`, `tokens`, and `cost` for every agent that has none of its own. |
 | `models` | none | Full model names for the short names in definitions. |
 | `allow_unenforced_read_only` | `false` | Whether a read-only agent may start where nothing enforces it. User config only. |
-| `critic_model` | none | The `provider/model` that [`/critic`](/reference/slash-commands/critic/#choose-its-model) uses. The first `/critic` asks and sets it. [Experimental](/reference/configuration/config-json/#experimental), so it goes in `experimental.agents`. User config only. |
+| `critic_model` | none | The `provider/model` that [`/critic`](/reference/slash-commands/critic/#choose-its-model) uses. The first `/critic` asks and sets it. User config only. |
+| `programs` | none | `path`, `disabled`, and `env` for [`claude-code` and `codex`](#claude-code-and-codex). User config only. |
 | `global_dirs` | see above | Your own definition directories, in order: absolute paths, or paths starting with `~/`. Replaces the default list. User config only. |
 | `project_dirs` | see above | The project's, relative to its root. Each must be an `agents/` directory under one of the names above, anywhere in the project except `.git`, `worktrees`, and `.worktrees`, because [trust](/docs/customize/configuration-and-trust/) covers only those. Replaces the default list. |
 

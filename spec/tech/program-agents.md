@@ -37,7 +37,8 @@ The first start in a project asks the owner, whoever started it. The model can't
 - **Refused** in a project that isn't trusted, where nobody can answer and the owner hasn't said yes yet, and always in a run that must have [no network](automations.md), whatever was answered before.
 - **After the yes, a start is still a command that acts.** Only the model's own line can start or message one (`Command::model_only`), so a script that runs in the sandbox can't. `manual` asks each time, and `auto` reviews the task as it
   reviews a command, unlike [the start of a session](auto-permissions.md), whose every command is checked.
-- The model reads about the two only in projects where the owner said yes.
+- **The model hears of the two only from the owner**: from a mention, or from an agent that the owner started. They are not in the prompt's list of definitions, also after a yes, nor in the refusal of a name that nothing has. A model
+  that knows the name can still ask to start one.
 
 ## How it runs
 

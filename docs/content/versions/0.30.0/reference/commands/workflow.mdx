@@ -1,0 +1,99 @@
+---
+title: servo workflow
+description: "List the workflows a session in this directory could start, show one, check one for mistakes, and prepare one ahead of its first run."
+order: 30
+---
+
+`servo workflow` shows and checks [workflows](/reference/built-in-plugins/workflows/) without a
+session. It starts none. Type `/<name>` in a session for that, or use
+[`servo run --workflow`](/reference/commands/run/#run-a-workflow).
+
+## Synopsis
+
+```text
+servo workflow [ls] [--json]
+servo workflow show <name> [--json]
+servo workflow check <name | folder> [--json]
+servo workflow setup <name>
+```
+
+Without a subcommand it lists the workflows, the same output as `servo workflow ls`.
+
+## `servo workflow ls [--json]`
+
+Aliases: `list`. Lists every workflow, with an input that can be left out in brackets:
+
+```text
+NAME     SCOPE    INPUTS         PATH
+improve  user     file, [score]  /home/me/.servo/workflows/improve
+review   project  branch         /repo/.servo/workflows/review
+```
+
+Below the table, when there is anything to say:
+
+- `shadowed`: your workflows that a project's workflow of the same name is used before.
+- `broken`: workflows that cannot be read, each with its first problem.
+- `not read`: how many the project has when it is not trusted. Run `servo trust grant` to read
+  them.
+
+`--json` prints one object with `schema_version`, `project_trusted`, `workflows`, `shadowed`,
+`broken`, and `held_back`, the number that was not read.
+
+## `servo workflow show <name> [--json]`
+
+Prints the inputs, the steps with those of a group below it, and the limits:
+
+```text
+improve: Improve a file until it scores high enough
+/home/me/.servo/workflows/improve
+
+Inputs:
+  file   file    required    The file to improve
+  score  number  default: 8  The score to reach, from 1 to 10
+
+Steps:
+  Improve: up to 5 times
+    Evaluate
+    Optimize
+  Test: runs npm test
+
+Limits: $10.00
+```
+
+## `servo workflow check <name | folder> [--json]`
+
+Says everything that is wrong with a workflow and runs nothing. A folder is a path with a `/` in
+it. The check also looks up the agents, models, and skills that the steps name.
+
+```text
+improve/WORKFLOW.md:18 (Optimize): `Evaluate` gives no `finding`, but findings
+```
+
+It exits 0 when nothing is wrong and 1 when something is. `--json` prints `name`, `path`, and
+`problems`, each with `line`, `step`, and `text`.
+
+## `servo workflow setup <name>`
+
+Runs the [`setup`](/reference/built-in-plugins/workflows/#setup) of a workflow and of those it uses, so that the
+first run does not wait for it. It prints what `setup` prints, then:
+
+```text
+search is prepared.
+```
+
+It runs nothing when that was done before. The command has the sandbox and permissions of
+[`servo run`](/reference/commands/run/), so what they would ask you about is refused. It exits 1 when
+`setup` fails, and is refused in a project that is not trusted.
+
+## Notes
+
+- Workflows are found from the current directory, so run it in the project you mean.
+- An unknown name exits 2 and lists the names that there are.
+- With the `workflows` plugin off, it exits 2 and says to run `servo plugin enable workflows`.
+
+## Related
+
+- [Workflows guide](/docs/customize/workflows/)
+- [Workflows plugin](/reference/built-in-plugins/workflows/)
+- [`/workflows`](/reference/slash-commands/workflows/)
+- [`servo trust`](/reference/commands/trust/)
