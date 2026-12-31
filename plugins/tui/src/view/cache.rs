@@ -304,18 +304,21 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
             Some(caches) => &mut caches[at - first],
             None => &mut scratch,
         };
+        let showing = Showing {
+            width: settings.width - indent,
+            ink,
+            commands: settings.commands,
+            live: settings.live,
+            expanded,
+            suppress_thought: suppress,
+            hide_timers: settings.hide_timers,
+            thinking: settings.thinking,
+        };
         let (arrived, _) = spaced(
             lines,
             &blocks[at],
             after_tool,
-            settings.width - indent,
-            ink,
-            settings.commands,
-            settings.live,
-            expanded,
-            suppress,
-            settings.hide_timers,
-            settings.thinking,
+            showing,
             &mut streams[at - first],
             cache,
         );

@@ -6617,19 +6617,11 @@ fn lead(mark: char, style: Style) -> Vec<Span<'static>> {
 /// Returns the block's arrival count — its own rows before any gap — or zero if
 /// it drew nothing, so the caller can find the block before the next one
 /// without an empty reply resetting the rhythm.
-#[allow(clippy::too_many_arguments)]
 fn spaced(
     out: &mut Vec<Line<'static>>,
     block: &Block,
     after_tool: bool,
-    width: usize,
-    ink: Ink,
-    commands: CommandLevel,
-    live: usize,
-    expanded: bool,
-    suppress_thought: bool,
-    hide_timers: bool,
-    thinking_as: ThinkingVerbosity,
+    showing: Showing,
     stream: &mut ThoughtStream,
     cache: &mut MarkdownCache,
 ) -> (usize, usize) {
@@ -6638,24 +6630,12 @@ fn spaced(
     // a gap above nothing would be a second blank row where its neighbours only
     // asked for one.
     let mut lines = Vec::new();
-    let content = block_lines_stream(
-        &mut lines,
-        block,
-        width,
-        ink,
-        commands,
-        live,
-        expanded,
-        suppress_thought,
-        hide_timers,
-        thinking_as,
-        stream,
-        cache,
-    );
+    let content = block_lines_stream(&mut lines, block, showing, stream, cache);
     if lines.is_empty() {
         return (0, 0);
     }
-    let adjacent = commands == CommandLevel::Description && listed_command(block) && after_tool;
+    let adjacent =
+        showing.commands == CommandLevel::Description && listed_command(block) && after_tool;
     let gap = if adjacent { 0 } else { BLOCK_GAP };
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
@@ -6705,54 +6685,50 @@ fn block_lines(
     live: usize,
     expanded: bool,
 ) -> usize {
-    block_lines_stream(
-        out,
-        block,
+    let showing = Showing {
         width,
         ink,
         commands,
         live,
         expanded,
-        false,
-        false,
-        ThinkingVerbosity::Block,
+        suppress_thought: false,
+        hide_timers: false,
+        thinking: ThinkingVerbosity::Block,
+    };
+    block_lines_stream(
+        out,
+        block,
+        showing,
         &mut ThoughtStream::default(),
         &mut MarkdownCache::default(),
     )
 }
 
 /// One block's lines, keeping the streaming thought's bounded tail in `stream`.
-/// The rows of a block, ready to draw.
-#[allow(clippy::too_many_arguments)]
-fn block_lines_stream(
-    out: &mut Vec<Line<'static>>,
-    block: &Block,
+/// How a block is drawn: what the frame and the settings say of it.
+#[derive(Clone, Copy)]
+struct Showing {
     width: usize,
     ink: Ink,
     commands: CommandLevel,
+    /// The rows a running command or thought may take.
     live: usize,
     expanded: bool,
     suppress_thought: bool,
     hide_timers: bool,
-    thinking_as: ThinkingVerbosity,
+    thinking: ThinkingVerbosity,
+}
+
+/// The rows of a block, ready to draw.
+fn block_lines_stream(
+    out: &mut Vec<Line<'static>>,
+    block: &Block,
+    showing: Showing,
     stream: &mut ThoughtStream,
     cache: &mut MarkdownCache,
 ) -> usize {
     let before = out.len();
-    let arrived = block_rows(
-        out,
-        block,
-        width,
-        ink,
-        commands,
-        live,
-        expanded,
-        suppress_thought,
-        hide_timers,
-        thinking_as,
-        stream,
-        cache,
-    );
+    let arrived = block_rows(out, block, showing, stream, cache);
     spread(&mut out[before..]);
     arrived
 }
@@ -6769,21 +6745,23 @@ fn spread(lines: &mut [Line<'_>]) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn block_rows(
     out: &mut Vec<Line<'static>>,
     block: &Block,
-    width: usize,
-    ink: Ink,
-    commands: CommandLevel,
-    live: usize,
-    expanded: bool,
-    suppress_thought: bool,
-    hide_timers: bool,
-    thinking_as: ThinkingVerbosity,
+    showing: Showing,
     stream: &mut ThoughtStream,
     cache: &mut MarkdownCache,
 ) -> usize {
+    let Showing {
+        width,
+        ink,
+        commands,
+        live,
+        expanded,
+        suppress_thought,
+        hide_timers,
+        thinking: thinking_as,
+    } = showing;
     let before = out.len();
     match block {
         Block::User {
