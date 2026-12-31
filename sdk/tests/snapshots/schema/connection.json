@@ -11856,6 +11856,23 @@
           "type": "object"
         },
         {
+          "description": "A key of the terminal and what it does here, drawn as a note. A surface with buttons\nleaves it out.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "key_hint",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Markdown, drawn as a reply is.",
           "properties": {
             "text": {

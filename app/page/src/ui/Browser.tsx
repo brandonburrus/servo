@@ -176,6 +176,7 @@ export function BrowserPage({ slash, page }: { slash: Slash; page: Page }) {
                     return (
                       <RowLine
                         key={key} line={it} isOpen={open === key} press={() => press(it)} columns={columns} isTable={isTable}
+                        hasMarks={group.lines.some((one) => isMarked(one.row))}
                         goes={hasMore(rows, it.at) || it.row.sheets.includes("whole")}
                       >
                         <Inside slash={slash} page={page} line={it} sheet={sheets[key]} pick={(sheet) => setSheets((all) => ({ ...all, [key]: sheet }))} goTo={goTo} act={act} />
@@ -199,8 +200,11 @@ export function BrowserPage({ slash, page }: { slash: Slash; page: Page }) {
   );
 }
 
-function RowLine({ line, isOpen, press, goes, columns, isTable, children }: {
-  line: Line; isOpen: boolean; press: () => void; goes: boolean; columns: number[]; isTable: boolean; children: React.ReactNode;
+const isMarked = (row: Servo.BrowserRow) => !!row.mark.text?.trim();
+
+function RowLine({ line, isOpen, press, goes, columns, isTable, hasMarks, children }: {
+  /** Whether a row beside it has a mark, so that the names of all begin at one line. */
+  hasMarks: boolean; line: Line; isOpen: boolean; press: () => void; goes: boolean; columns: number[]; isTable: boolean; children: React.ReactNode;
 }) {
   const { row } = line;
   const opens = goes || row.sheets.length > 0 || !!row.actions?.length;
@@ -212,11 +216,11 @@ function RowLine({ line, isOpen, press, goes, columns, isTable, children }: {
   const hasOpened = useRef(isOpen);
   if (isOpen) hasOpened.current = true;
   return (
-    <div className={`mrow ${row.faded || row.quiet ? "quiet" : ""} ${row.kind === "head" || row.kind === "whole" ? "whole" : ""}`}>
+    <div className={`mrow ${hasMarks ? "marked" : ""} ${row.faded || row.quiet ? "quiet" : ""} ${row.kind === "head" || row.kind === "whole" ? "whole" : ""}`}>
       <button type="button" className="mbt gline" aria-expanded={goes ? undefined : isOpen} disabled={!opens} onClick={press}>
         <span className="mname">
           <span className={`chev ${isOpen && !goes ? "on" : ""}`} style={opens ? {} : { visibility: "hidden" }}><Icon of="CHEV" /></span>
-          {row.mark.text?.trim() ? <span className="mmark"><Cell it={row.mark} /></span> : null}
+          {hasMarks && <span className="mmark">{isMarked(row) && <Cell it={row.mark} />}</span>}
           <span className="mtext" {...(row.tone ? { style: { color: `var(--ink)` } } : {})}>
             <span className={line.note ? "" : "cut"}>{spelled(line.text)}</span>
             {line.note && <span className="ds">{spelled(line.note)}</span>}

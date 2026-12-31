@@ -163,3 +163,67 @@ export function uneven(): string[] {
   }
   return found;
 }
+
+/** Words that touch the border of the box they stand in, at its left or right. It runs in the page too. */
+export function cramped(): string[] {
+  const LEAST = 3;
+  const isClear = (color: string) => /^transparent$|,\s*0\)$|\/\s*0\)$/.test(color);
+  return [...document.querySelectorAll<HTMLElement>("body *")].flatMap((it) => {
+    const style = getComputedStyle(it);
+    const hasBorder = (["Left", "Right"] as const).every((side) => parseFloat(style[`border${side}Width`]) > 0 && !isClear(style[`border${side}Color`]));
+    // A ring inside of the box, as nearly every border here is drawn.
+    const hasRing = /0px 0px 0px [\d.]+px inset/.test(style.boxShadow);
+    if (!(hasBorder || hasRing) || it.closest("[inert]") || !it.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return [];
+    const box = it.getBoundingClientRect();
+    const walk = document.createTreeWalker(it, NodeFilter.SHOW_TEXT);
+    for (let one = walk.nextNode(); one; one = walk.nextNode()) {
+      if (!(one as Text).data.trim()) continue;
+      // In a row that scrolls to the side, words can be anywhere.
+      let up = one.parentElement!;
+      while (up !== it && (up.scrollWidth <= up.clientWidth || getComputedStyle(up).overflowX === "visible")) up = up.parentElement!;
+      if (up !== it) continue;
+      const range = document.createRange();
+      range.selectNodeContents(one);
+      for (const words of range.getClientRects()) {
+        // What is scrolled or cut off is not at the border.
+        if (!words.width || words.right < box.left || words.left > box.right || words.right > box.right + 1 || words.left < box.left - 1) continue;
+        if (words.left - box.left < LEAST || box.right - words.right < 0) return [`"${(one as Text).data.trim().slice(0, 40)}" touches the border of ${it.tagName.toLowerCase()}.${it.className}`];
+      }
+    }
+    return [];
+  });
+}
+
+/**
+ * What can have the focus in the open dialog, and whose ring is cut off by something that scrolls around it. The last key has to be
+ * one of the keyboard, or no ring is drawn. It runs in the page too.
+ */
+export function cutRings(): string[] {
+  const root = [...document.querySelectorAll<HTMLElement>("dialog[open]")].at(-1);
+  if (!root) return [];
+  const had = document.activeElement as HTMLElement | null;
+  const found: string[] = [];
+  for (const it of root.querySelectorAll<HTMLElement>("button:not(:disabled),input:not(:disabled),textarea,select,a[href],[tabindex='0']")) {
+    if (it.closest("[inert]") || !it.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    it.focus({ preventScroll: true });
+    it.scrollIntoView({ block: "nearest" });
+    const style = getComputedStyle(it);
+    if (!it.matches(":focus-visible") || style.outlineStyle === "none") continue;
+    const by = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+    const own = it.getBoundingClientRect();
+    if (by <= 0 || !own.width) continue;
+    for (let up = it.parentElement; up && up !== root.parentElement; up = up.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(up);
+      if (overflowX === "visible" && overflowY === "visible") continue;
+      const box = up.getBoundingClientRect();
+      const [left, top] = [box.left + up.clientLeft, box.top + up.clientTop];
+      const off = Math.max(left - (own.left - by), own.right + by - (left + up.clientWidth), top - (own.top - by), own.bottom + by - (top + up.clientHeight));
+      if (off > 0.5) {
+        found.push(`the ring of ${it.getAttribute("aria-label") ?? it.innerText?.trim().slice(0, 30) ?? it.tagName} is cut off by ${off.toFixed(1)} in ${up.tagName.toLowerCase()}.${up.className}`);
+        break;
+      }
+    }
+  }
+  had?.focus({ preventScroll: true });
+  return found;
+}

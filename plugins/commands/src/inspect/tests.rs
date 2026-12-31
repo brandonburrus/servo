@@ -255,6 +255,7 @@ fn words(parts: &[PagePart]) -> String {
         let line = match part {
             PagePart::Text { text, .. }
             | PagePart::Note { text }
+            | PagePart::KeyHint { text }
             | PagePart::Command { text }
             | PagePart::Output { text }
             | PagePart::Link { text, .. } => text.clone(),

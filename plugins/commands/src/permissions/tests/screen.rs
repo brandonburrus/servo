@@ -238,6 +238,7 @@ pub(super) fn text(parts: &[PagePart]) -> String {
     let lines = parts.iter().map(|part| match part {
         PagePart::Text { text, .. }
         | PagePart::Note { text }
+        | PagePart::KeyHint { text }
         | PagePart::Command { text }
         | PagePart::Heading { text, .. } => text.clone(),
         PagePart::Field { name, value, .. } => format!("{name}: {value}"),

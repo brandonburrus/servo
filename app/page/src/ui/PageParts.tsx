@@ -88,7 +88,8 @@ function Fold({ part }: { part: Servo.PagePartFold }) {
 function Part({ it }: { it: Servo.PagePart }): ReactNode {
   const leads = useContext(Leads);
   switch (it.type) {
-    case "text": return it.language ? <Code text={it.text} language={it.language} /> : it.text.trim() ? <p className="ptext">{spelled(it.text)}</p> : null;
+    case "text": if (it.text.startsWith("• ")) return <p className="ptext pitem"><i>•</i>{spelled(it.text.slice(2))}</p>;
+      return it.language ? <Code text={it.text} language={it.language} /> : it.text.trim() ? <p className="ptext">{spelled(it.text)}</p> : null;
     case "source": return <Code text={it.text} language={it.language} line={it.line} isNumbered />;
     case "note": return <p className="pnote">{spelled(sentence(it.text))}</p>;
     case "markdown": return <Rich text={it.text} />;
@@ -97,7 +98,7 @@ function Part({ it }: { it: Servo.PagePart }): ReactNode {
     case "heading":
       return (
         <h3 className="phead" style={it.tone ? { color: toneOf(it.tone) } : {}}>
-          {spelled(it.text)} <Counts counts={it.counts} />{it.note && <span className="sm2">{spelled(it.note)}</span>}
+          {spelled(sentence(it.text))} <Counts counts={it.counts} />{it.note && <span className="sm2">{spelled(it.note)}</span>}
         </h3>
       );
     case "command": return <div className="out"><b>$ {spelled(it.text)}</b></div>;
@@ -140,6 +141,8 @@ function Part({ it }: { it: Servo.PagePart }): ReactNode {
         </div>
       );
     case "diff": return <Changed part={it} />;
+    // The app has a button for what a key does in the terminal.
+    case "key_hint":
     default: return null;
   }
 }

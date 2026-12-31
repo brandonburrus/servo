@@ -1285,6 +1285,9 @@ pub enum PagePart {
     },
     /// Words about what is being read, drawn dimmed so they are not taken for it.
     Note { text: String },
+    /// A key of the terminal and what it does here, drawn as a note. A surface with buttons
+    /// leaves it out.
+    KeyHint { text: String },
     /// Markdown, drawn as a reply is.
     Markdown { text: String },
     /// Words of several colours, some of which can lead to an address.
@@ -1431,6 +1434,11 @@ impl PagePart {
     #[must_use]
     pub fn note(text: impl Into<String>) -> Self {
         Self::Note { text: text.into() }
+    }
+
+    #[must_use]
+    pub fn key_hint(text: impl Into<String>) -> Self {
+        Self::KeyHint { text: text.into() }
     }
 
     #[must_use]
