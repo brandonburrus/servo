@@ -22,7 +22,7 @@ export function Starting({ desk, hasSide }: { desk: Desk; hasSide: boolean }) {
     <div style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
       {hasSide && isKnown && (
         <div className="slot side" style={{ flex: "none", position: "relative" }}>
-          <div className="side1" style={{ position: "absolute", top: 8, bottom: 8, left: 8, width: 264, boxSizing: "border-box", borderRadius: "var(--corner)", padding: "0 8px 12px" }}>
+          <div className="side1" style={{ position: "absolute", top: 8, bottom: 8, left: 8, width: "calc(var(--sw,272px) - 8px)", boxSizing: "border-box", borderRadius: "var(--corner)", padding: "0 8px 12px" }}>
             <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", height: "calc(var(--strip) - 16px)", paddingLeft: 10 }}><Lights margin={12} /></div>
             <Coming label="Reading the sessions" style={{ display: "flex", flexDirection: "column", paddingTop: 46 }}>
               {[96, 150, 120, 170, 84, 140, 110].map((w, n) => (
