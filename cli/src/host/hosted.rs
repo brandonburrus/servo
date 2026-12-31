@@ -259,7 +259,9 @@ impl Sessions for Hosted {
         if remote.is_moved() {
             return within(LETS_GO, &remote, "answer", remote.leave()).await;
         }
-        let closed = within(ENDS, &remote, "end", remote.stop()).await;
+        // Another terminal may have come since this one last heard who is there.
+        let ending = async { remote.leave_ending().await.map(drop) };
+        let closed = within(ENDS, &remote, "end", ending).await;
         self.leave_removed_folder();
         closed
     }

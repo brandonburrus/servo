@@ -7,6 +7,7 @@
 //! from. A call returns once what the host said before its answer has been taken, so a
 //! surface finds what it asked for as soon as it is told that it has it.
 
+use super::Lane;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, PoisonError, Weak};
@@ -18,9 +19,9 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::PressWidget;
 use servo_agent_sdk::protocol::connection::{
     Answer, Apply, Attach, AttachmentId, Call, CheckGlob, CheckPermissions, ClientKind, Complete,
-    Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave, MessageBody, Moved,
-    Open, OutputPart, Phase, Place, Present, ReadBlob, ReadChangeViews, ReadChanges,
-    ReadContextUse, ReadData, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
+    Data, DeliveryKind, DropQueued, HandoffDraft, HandoffTo, History, Interrupt, Leave,
+    MessageBody, Moved, Open, OutputPart, Phase, Place, Present, ReadBlob, ReadChangeViews,
+    ReadChanges, ReadContextUse, ReadData, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
     ReadSpendingTotals, Reload, RetryTurn, RunShell, SendInput, SendUnsent, Set, SetBudget,
     Settled, State, SteerInput, Stop, StopHandoff, TakeQueued, WriteHandoff,
 };
@@ -347,6 +348,30 @@ impl RemoteSession {
             return self.ended_well();
         }
         stopped.map(drop)
+    }
+
+    /// Leave, and end the session unless another surface has it, which the host decides in
+    /// one look at who is there. Whether it goes on. One that ends is waited for, as by
+    /// [`stop`](Self::stop).
+    pub async fn leave_ending(&self) -> Result<bool> {
+        self.slash.leaves();
+        let leave = Leave::default().with_end(true);
+        // Past a file that is still going out, as `stop` goes.
+        let left = match self.client.begin(leave, Lane::PastLong) {
+            Ok(called) => self.answered(called).await,
+            Err(error) => Err(error),
+        };
+        match left {
+            Ok(left) if left.goes_on => {
+                let _ = self.goes_on.set(true);
+                Ok(true)
+            }
+            Err(error) if !self.client.is_lost() => Err(error),
+            left => match self.ends().await {
+                true => self.ended_well().map(|()| false),
+                false => left.map(|left| left.goes_on),
+            },
+        }
     }
 
     /// Let go of the session, which goes on. Leaving one whose connection has ended is no

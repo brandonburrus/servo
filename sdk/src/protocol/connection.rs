@@ -235,7 +235,7 @@ methods! {
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
         Present => "present" -> EmptyResult,
-        Leave => "leave" -> EmptyResult,
+        Leave => "leave" -> Departed,
         Stop => "stop" -> EmptyResult,
     }
     asks {
@@ -2178,6 +2178,24 @@ impl Leave {
     pub fn with_end(mut self, end: bool) -> Self {
         self.end = end;
         self
+    }
+}
+
+/// The answer to [`Leave`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Departed {
+    /// Whether the session goes on without this client. With [`Leave::end`] it does where
+    /// another surface has it.
+    #[serde(default)]
+    pub goes_on: bool,
+}
+
+impl Departed {
+    #[must_use]
+    pub fn new(goes_on: bool) -> Self {
+        Self { goes_on }
     }
 }
 

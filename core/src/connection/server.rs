@@ -17,14 +17,15 @@ use servo_agent_sdk::Widgets;
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, AgentViewed, Answer, Apply, AskForBrowser, Attach, AttachmentId, Call,
     CancelSlash, ChangeViews, CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data,
-    DeliveryKind, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History, INVALID_PARAMS,
-    INVALID_REQUEST, Interrupt, Leave, MessageBody, NOT_GREETED, OfferBrowser, OnLost, Open, PARSE_ERROR,
-    PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges,
-    ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
-    ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn, RunShell, RunSlash, Running,
-    SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted, SlashEnded, SlashOutcome, Spent,
-    SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StopHandoff, StoredRequest,
-    TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome, WriteHandoff,
+    DeliveryKind, Departed, DropQueued, FindInPage, ForAgent, GiveServers, Hello, History,
+    INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, MessageBody, NOT_GREETED, OfferBrowser,
+    OnLost, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob,
+    ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
+    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn,
+    RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted,
+    SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
+    StopHandoff, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, ViewClose, ViewOpen, Welcome,
+    WriteHandoff,
 };
 use servo_agent_sdk::protocol::connection::{
     BLOB_PART_MOST, BlobPart, PressWidget, ReadWidgetPage,
@@ -432,13 +433,13 @@ impl Shared {
     }
 
     /// [`end`](Self::end) for the surface that asks, when it is the only one. While another
-    /// is there, only the turn stops.
-    async fn end_unless_shared(self: &Arc<Self>) -> Result<()> {
+    /// is there, only the turn stops. Whether the session goes on.
+    async fn end_unless_shared(self: &Arc<Self>) -> Result<bool> {
         let now = self.register.now();
         if now.surfaces + now.arriving > 1 {
-            return self.running().await.interrupt().await;
+            return self.running().await.interrupt().await.map(|()| true);
         }
-        self.end().await
+        self.end().await.map(|()| false)
     }
 
     /// The session that is at work, if any is. While it is not settled which one that will
@@ -1431,15 +1432,20 @@ impl Served {
             Leave::METHOD => {
                 // One that cannot be read says all the same that the client goes.
                 let leave = parsed::<Leave>(params).unwrap_or_default();
-                let left = move |answer: Result<()>| {
-                    let answer = answer.map(|()| EmptyResult::new());
+                let left = move |answer: Result<bool>| {
+                    // One that ended is told so before the connection closes.
+                    let then = match answer {
+                        Ok(false) => Then::Nothing,
+                        _ => Then::Finish,
+                    };
+                    let answer = answer.map(Departed::new);
                     Done {
-                        then: Then::Finish,
+                        then,
                         ..answered::<Leave>(id, answer.map_err(|error| RpcError::failed(&error)))
                     }
                 };
                 if !leave.end {
-                    return Some(left(Ok(())));
+                    return Some(left(Ok(true)));
                 }
                 self.go_on(Box::pin(
                     async move { left(shared.end_unless_shared().await) },
@@ -1500,7 +1506,13 @@ impl Served {
                     ..
                 } = asked.call;
                 let (text, alone) = only_text(message);
-                agents::tell(shared, turnstile, agent, text, alone && attachments.is_empty())
+                agents::tell(
+                    shared,
+                    turnstile,
+                    agent,
+                    text,
+                    alone && attachments.is_empty(),
+                )
             }),
             SteerInput::METHOD => self.run(id, params, |asked: ForAgent<SteerInput>| {
                 let SteerInput {
@@ -1509,7 +1521,13 @@ impl Served {
                     ..
                 } = asked.call;
                 let (text, alone) = only_text(message);
-                agents::tell(shared, turnstile, agent, text, alone && attachments.is_empty())
+                agents::tell(
+                    shared,
+                    turnstile,
+                    agent,
+                    text,
+                    alone && attachments.is_empty(),
+                )
             }),
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {
                 agents::stop(shared, agent)

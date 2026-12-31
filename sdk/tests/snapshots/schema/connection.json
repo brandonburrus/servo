@@ -3800,6 +3800,17 @@
       ],
       "type": "object"
     },
+    "Departed": {
+      "description": "The answer to [`Leave`].",
+      "properties": {
+        "goes_on": {
+          "default": false,
+          "description": "Whether the session goes on without this client. With [`Leave::end`] it does where\nanother surface has it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "DetailText": {
       "description": "The text behind a row.",
       "properties": {
@@ -19155,7 +19166,7 @@
         "$ref": "#/$defs/Leave"
       },
       "reply": {
-        "$ref": "#/$defs/EmptyResult"
+        "$ref": "#/$defs/Departed"
       }
     },
     "open": {

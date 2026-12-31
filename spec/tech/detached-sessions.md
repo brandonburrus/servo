@@ -132,7 +132,9 @@ Still running: 1 turn, 2 agents, 1 job
 A session that is not empty and has nothing to count, such as an agent's result that the model has not
 read, is `This session is not done yet`. A slash command counts as a command when leaving would end it.
 Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves, and
-says `Still open in another terminal, so nothing was ended.` before how to come back.
+says `Still open in another terminal, so nothing was ended.` before how to come back. A terminal that attaches as another
+quits keeps the session: the host looks at who is there when it is asked to end it, and then only stops
+the turn.
 
 Quitting can come before a session is on screen: while Servo starts, or right after `/fork` or `/sessions`
 opened one. That session is ended too when it is empty and no other surface shows it. Otherwise it goes on

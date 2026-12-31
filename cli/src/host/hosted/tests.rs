@@ -6,8 +6,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::json;
+use servo_agent_core::connection::{Client, RemoteSession};
 use servo_agent_core::{ProjectConfigPolicy, ProjectContent, SessionStore};
 use servo_agent_core::{TrustStore, host::HostState};
+use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
 use servo_agent_sdk::{
     CommandActivity, FrontendServices, OpenOptions, Placed, PluginAdmin as _, SlashCommand,
     SlashCommandOptions, WorktreeChoice,
@@ -20,6 +22,7 @@ use super::*;
 use crate::app::Given;
 use crate::assemble::First;
 use crate::checkouts::write;
+use crate::host::SERVO_VERSION;
 use crate::manager::Launch;
 use crate::tests::store_session;
 use crate::worktree::testing::repository;
@@ -140,6 +143,39 @@ fn a_session_that_is_closed_ends_with_its_host() {
                 .close(session, EndReason::Completed)
                 .await
                 .expect("it is over");
+        },
+    );
+}
+
+/// Who else is there is for the host to say: what this terminal heard of it can be old.
+#[test]
+fn a_session_that_another_terminal_has_is_not_ended_by_closing_it() {
+    at_home(
+        "host::hosted::tests::a_session_that_another_terminal_has_is_not_ended_by_closing_it",
+        |root| async move {
+            let sessions = hosted(&root);
+            let opened = sessions.create(new_in(&root)).await.expect("it opens");
+            let session = opened.session;
+            let id = session.id();
+            let host = files(&root)
+                .find(&id)
+                .expect("read")
+                .expect("it has a host");
+            let hello = Hello::new(ClientKind::Surface, SERVO_VERSION);
+            let connected = Client::connect(&host.socket, hello).await;
+            let other = RemoteSession::join(connected.expect("it is greeted")).await;
+            let other = other.expect("it is joined");
+
+            sessions
+                .close(Arc::clone(&session), EndReason::Completed)
+                .await
+                .expect("it is left");
+            assert!(!session.activity().ended);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(runs(host.pid));
+
+            assert!(!other.leave_ending().await.expect("it ends"));
+            eventually("the host is gone", || !runs(host.pid)).await;
         },
     );
 }

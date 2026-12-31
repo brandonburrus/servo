@@ -370,7 +370,8 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `jobs.log` | `id`, `lines?`, 2,000 at most | `text`: the end of what the job printed, `more` when there is more before it, and `truncated` when its log is full |
 | `jobs.stop` | `id` | `{}`, once the job has ended |
 | `browser.offer`, `browser.ask` | | What an app [with a browser](browser.md#how-it-is-held-to-this) says |
-| `leave`, `stop` | none | `{}` |
+| `leave` | `end?` | `goes_on`: whether the session goes on. With `end` the host ends it unless another surface has it, and then only the turn stops |
+| `stop` | none | `{}` |
 
 | Host to client | Kind | Holds |
 |---|---|---|
