@@ -248,6 +248,7 @@ fn uncheckable_cost(
         LimitSource::Run => (UNPRICED_RUN_SUFFIX, RERUN_PRICED),
         LimitSource::Given => (UNPRICED_GIVEN_SUFFIX, PRICE_GIVEN),
         LimitSource::Chosen => (UNPRICED_CHOSEN_SUFFIX, PRICE_CHOSEN),
+        _ => (UNPRICED_COST_SUFFIX, PRICE),
     };
     let reason = match ctx.info().model {
         Some(model) => format!(
@@ -294,7 +295,6 @@ fn hint(reached: &LimitReached) -> &'static str {
     match reached.source {
         LimitSource::Given => RESTART,
         LimitSource::Chosen => RAISE_CHOSEN,
-        _ => (UNPRICED_COST_SUFFIX, PRICE),
         LimitSource::Run => match reached.kind {
             SpendKind::Requests => RERUN_REQUESTS,
             SpendKind::Tokens => RERUN_TOKENS,

@@ -50,6 +50,7 @@ class VerifyChangedTest(unittest.TestCase):
             Path("scripts/verify-changed.py"),
             Path(".github/workflows/ci.yml"),
             Path("ruff.toml"),
+            Path("a-new-folder/of-unknown.use"),
         ):
             with self.subTest(path=path):
                 global_change, selected = checker.select(self.root, [path], self.crates)
@@ -109,6 +110,14 @@ class PlanTest(unittest.TestCase):
         gates = [["task", name] for name in ("deny", "machete", "deps:rule", "invariants")]
         self.assertEqual(checker.plan(True, set(), set()), [*checker.ALWAYS, *gates])
 
+    def test_a_crate_that_the_invariants_read_adds_them_alone(self) -> None:
+        crate = {"servo-agent-sdk"}
+        commands = checker.plan(False, crate, crate, invariants=True)
+        self.assertIn(["task", "invariants"], commands)
+        self.assertNotIn(["task", "deny"], commands)
+        for path in ("sdk/src/protocol/event.rs", "cli/src/lib.rs", "action/lib/run.py"):
+            self.assertTrue(path.startswith(checker.INVARIANT_PATHS), path)
+
     def test_gate_input_still_verifies_the_changed_crates(self) -> None:
         crate = {"servo-agent-plugin-context"}
         commands = checker.plan(True, crate, crate)
@@ -155,6 +164,10 @@ class ChangedPathsTest(unittest.TestCase):
 
     def test_branch_reports_only_its_own_files(self) -> None:
         self.assertEqual(self.changed(), ["mine"])
+
+    def test_a_moved_file_counts_where_it_was_and_where_it_is(self) -> None:
+        self.git("mv", "shared", "moved")
+        self.assertEqual(self.changed(), ["mine", "moved", "shared"])
 
     def test_uncommitted_merge_does_not_report_what_it_brought_in(self) -> None:
         self.git("merge", "--no-commit", "--no-ff", "main")

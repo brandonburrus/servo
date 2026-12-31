@@ -46,6 +46,7 @@ Read what each side meant (`git log --oneline HEAD..origin/main -- <file>`) befo
 | `spec/ROADMAP.md` | Take `main`'s side of the tables, which are gone. Merge the prose by hand |
 | Config reference tables, `docs/public/config.json` | Take either side, then `task docs:config` |
 | `sdk/` schema snapshots | Take either side, then `UPDATE_SCHEMA_SNAPSHOTS=1 cargo test -p servo-agent-sdk --features schema --test schema_snapshot` |
+| `sdk/src/lib.rs`, `core/src/lib.rs` | A new module is `mod x; pub use x::*;`, and a new type of an existing module needs no line there |
 | `Cargo.lock` | `git checkout --theirs Cargo.lock` (`main`'s, in a merge), then `cargo check --workspace` adds the branch's entries |
 | `insta` snapshots | Resolve the code first, rerun the test, and review with `task snap` |
 | A feature moved to `spec/roadmap/delivered/` | Keep the move, and carry over edits the other side made to the block in `open/` |

@@ -34,8 +34,6 @@ mod message;
 mod named;
 mod permission;
 mod pick;
-#[cfg(test)]
-mod pins_tmp;
 mod plugin_host;
 mod program;
 mod prompt;
