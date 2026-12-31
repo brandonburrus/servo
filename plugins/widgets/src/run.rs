@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -48,10 +48,15 @@ pub(crate) enum Say {
     },
 }
 
+/// How many pages were drawn. A page that is empty from the start is number 0.
+static PAGES: AtomicU64 = AtomicU64::new(1);
+
 /// What of a widget others look at while it runs.
 #[derive(Debug, Default)]
 pub(crate) struct Seen {
     pub(crate) shows: Mutex<Shows>,
+    /// Another number for each page that it had, in all of this process.
+    pub(crate) page: AtomicU64,
     /// The process, while there is one.
     pub(crate) pid: AtomicU32,
     /// It takes more memory than it may.
@@ -68,6 +73,10 @@ impl Seen {
 
     fn set(&self, shows: &Shows) {
         let mut now = self.shows.lock().unwrap_or_else(PoisonError::into_inner);
+        if now.page != shows.page {
+            self.page
+                .store(PAGES.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+        }
         now.clone_from(shows);
     }
 }

@@ -330,8 +330,12 @@ export class WebHost implements Host {
         else heard(name);
       }, { capture: true, signal });
     window.addEventListener("focus", () => heard("active"), { signal });
+    if (!this.isSettings) window.addEventListener(WRITES, (it) => heard(`write ${(it as CustomEvent<string>).detail}`), { signal });
     // For the page this is what the app's shell says after a change, and the settings only read again.
     this.told.onmessage = () => heard(this.isSettings ? "active" : "settings");
+  }
+  writeMessage(text: string) {
+    window.dispatchEvent(new CustomEvent(WRITES, { detail: text }));
   }
   settingsChanged() {
     this.told.postMessage("settings");
@@ -372,6 +376,8 @@ export class WebHost implements Host {
 }
 
 /** The page of the settings that the address names, or `null` when they are not open. */
+/** The settings ask with this for words in the message field. */
+export const WRITES = "servo-writes";
 export const settingsPage = () => new URLSearchParams(location.search).get("settings");
 const hasSettings = () => settingsPage() !== null;
 

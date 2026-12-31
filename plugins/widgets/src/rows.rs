@@ -2,8 +2,8 @@
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
-    WIDGET_PIECES_MOST, WIDGET_ROWS_MOST, WIDGET_TEXT_MOST, WidgetColor, WidgetPiece, WidgetPress,
-    WidgetRow, without_escapes,
+    WIDGET_PIECES_MOST, WIDGET_ROWS_MOST, WIDGET_TEXT_MOST, WidgetColor, WidgetPage, WidgetPageRow,
+    WidgetPiece, WidgetPress, WidgetRow, without_escapes,
 };
 
 /// The most rows of a page, and of what is behind one of them.
@@ -28,6 +28,19 @@ pub(crate) struct SheetRow {
     pub(crate) row: WidgetRow,
     pub(crate) detail: Vec<WidgetRow>,
     pub(crate) button: Option<(String, WidgetPress)>,
+}
+
+impl From<Sheet> for WidgetPage {
+    fn from(sheet: Sheet) -> Self {
+        let rows = sheet.rows.into_iter().map(|row| {
+            let button = row.button;
+            let button = button.map(|(label, does)| WidgetPiece::Button { label, does });
+            WidgetPageRow::new(row.id, row.row)
+                .with_detail(row.detail)
+                .with_button(button)
+        });
+        Self::new(sheet.summary, rows.collect())
+    }
 }
 
 /// What a widget shows. It keeps what a call to `show` leaves out.

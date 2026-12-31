@@ -4698,6 +4698,8 @@ export interface Hello {
   local_voice?: boolean;
   /** The `PROTOCOL` the app speaks. */
   protocol: number;
+  /** Whether it draws what the owner's widgets show. None runs for an app that does not. */
+  widgets?: boolean;
 }
 
 /** One thing in a `HelpSection`. */
@@ -5153,6 +5155,10 @@ export interface ListSettings {
   cwd?: string | null;
 }
 
+/** Ask which widgets the owner has. None is started. */
+export interface ListWidgets {
+}
+
 /**
  * List the projects that the owner has worked in.
  *
@@ -5190,6 +5196,11 @@ export type Logo =
   /** Nothing. */
   | "off"
   | NewerWord;
+
+/** Try a widget, and read what the owner has to know before it is on. */
+export interface LookAtWidget {
+  name: string;
+}
 
 /**
  * Make a chat a project: a new folder with a copy of its files, where the session goes on.
@@ -6046,6 +6057,42 @@ export interface OutsideText {
   /** Where it came from, as in `Input::from`. */
   from: string;
   text: string;
+}
+
+/** One widget of the owner. */
+export interface OwnWidget {
+  /** What it is for. Empty for one whose files can't be used. */
+  about?: string;
+  /** What it shows, reads, reaches, and runs. */
+  facts?: QuestionLine[];
+  name: string;
+  /** Where its line stands, for one that has a line and that the owner has turned on once. */
+  place?: WidgetPlace | null;
+  /** Why its files can't be used. */
+  problem?: string | null;
+  state: OwnWidgetState;
+  /** Whether the owner said yes to all but their messages and what commands print. */
+  without_messages?: boolean;
+}
+
+/** Whether a widget is on, or why it is not. */
+export type OwnWidgetState =
+  | "on"
+  | "off"
+  /** Its files are not those that the owner said yes to. */
+  | "changed"
+  /** It never was on. */
+  | "new"
+  /** Its files can't be used. */
+  | "broken"
+  | NewerWord;
+
+/** The widgets of the owner. */
+export interface OwnWidgets {
+  /** Why no widget runs on this machine, when none can. */
+  unavailable?: string | null;
+  /** Those that were on once, in that order, and then the others by name. */
+  widgets: OwnWidget[];
 }
 
 /** What is known of one version of a package. */
@@ -8210,6 +8257,12 @@ export interface ReadUsage {
 export interface ReadVoice {
 }
 
+/** Read what is on the page of a widget. */
+export interface ReadWidgetPage {
+  /** The name of the widget. */
+  widget: string;
+}
+
 /** What opening a session did with a process group a dead process left behind. */
 export type ReapOutcome =
   /** The group was proven to be the one the record named, and was killed. */
@@ -8386,6 +8439,11 @@ export interface RemoveProvider {
 
 /** Delete everything that was downloaded for it. */
 export interface RemoveVoice {
+}
+
+/** Delete a widget with everything that it saved. */
+export interface RemoveWidget {
+  name: string;
 }
 
 /** Give a session a name, also while it runs. */
@@ -9263,6 +9321,13 @@ export interface SetSetting {
 export interface SetUpProvider {
 }
 
+/** Change a widget that was on once. What is left out stays as it is. */
+export interface SetWidget {
+  name: string;
+  on?: boolean | null;
+  place?: WidgetPlace | null;
+}
+
 /** Change what a project is called and how it is shown. What is left out stays as it is. */
 export interface SetWorkspace {
   /** As for `icon`. */
@@ -9415,6 +9480,8 @@ export interface ShownWidget {
   line?: WidgetPiece[][];
   /** Its name, which stands at the right end of its line. */
   name: string;
+  /** Its page, when it has one. */
+  page?: WidgetTab | null;
   /** Where its line stands. Lines in the same place stand in the order of the list. */
   place: WidgetPlace;
 }
@@ -10346,6 +10413,14 @@ export interface TurnEndBlock {
 /** Identifies a turn: one user message plus every model round it causes. */
 export type TurnId = string;
 
+/** Turn a widget on whose owner has seen its `WidgetOffer`. */
+export interface TurnOnWidget {
+  /** The files that they saw. Others are refused. */
+  digest: string;
+  name: string;
+  without_messages?: boolean;
+}
+
 /** Why a turn ended. */
 export type TurnReason =
   | "completed"
@@ -10771,6 +10846,38 @@ export type WidgetColor =
   | "cyan"
   | NewerWord;
 
+/** What to ask the owner before a widget is on. */
+export interface WidgetOffer {
+  /** Names its files as they are now, for `TurnOnWidget`. */
+  digest: string;
+  /** Whether the owner said yes to other files before, so that this is about the changes. */
+  is_changed?: boolean;
+  /** Whether it reads messages or what commands print, which the owner can leave out. */
+  is_private?: boolean;
+  /** What it draws and may do, or what is different. */
+  lines: QuestionLine[];
+  /** Its whole program, or what is different in it. */
+  sections: QuestionSection[];
+  title: string;
+}
+
+/** What is on the page of a widget. */
+export interface WidgetPage {
+  rows: WidgetPageRow[];
+  /** One line about all of it. It can be empty. */
+  summary?: string;
+}
+
+/** A row of a widget's page that can be selected. */
+export interface WidgetPageRow {
+  /** The button that belongs to it. */
+  button?: WidgetPiece | null;
+  /** What there is to read while it is selected. */
+  detail?: WidgetPiece[][];
+  id: string;
+  row: WidgetPiece[];
+}
+
 export interface WidgetPieceText {
   kind: "text";
   color?: WidgetColor | null;
@@ -10845,6 +10952,18 @@ export type WidgetPress =
   | WidgetPressFill
   | WidgetPressPress
   | WidgetPressUnknown;
+
+/**
+ * The page of a widget, for a surface that has it beside the conversation. What is on it is
+ * read with `ReadWidgetPage`.
+ */
+export interface WidgetTab {
+  /** The slash command that opens it. */
+  command: string;
+  title: string;
+  /** Another number whenever something else is on it. */
+  version: number;
+}
 
 /** Why a queued message was not sent. */
 export type Withdrawal =
@@ -11106,6 +11225,11 @@ export interface AppCalls {
   "voice.start": { params: StartVoice; reply: EmptyResult };
   "voice.status": { params: ReadVoice; reply: VoiceState };
   "voice.stop": { params: StopVoice; reply: EmptyResult };
+  "widgets.list": { params: ListWidgets; reply: OwnWidgets };
+  "widgets.look": { params: LookAtWidget; reply: WidgetOffer };
+  "widgets.remove": { params: RemoveWidget; reply: EmptyResult };
+  "widgets.set": { params: SetWidget; reply: EmptyResult };
+  "widgets.turn_on": { params: TurnOnWidget; reply: EmptyResult };
   "workspaces.branches": { params: ListBranches; reply: Branches };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
@@ -11199,6 +11323,7 @@ export interface SessionCalls {
   "view.close": { params: ViewClose; reply: EmptyResult };
   "view.history": { params: ReadBlocks; reply: BlockPage };
   "view.open": { params: ViewOpen; reply: ViewMoment };
+  "widget.page": { params: ReadWidgetPage; reply: WidgetPage };
   "widget.press": { params: PressWidget; reply: WidgetAnswer };
 }
 

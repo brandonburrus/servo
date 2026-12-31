@@ -32,6 +32,7 @@ mod settings;
 mod signing;
 #[cfg(feature = "voice")]
 mod voicing;
+mod widgets;
 mod workspaces;
 
 use std::collections::BTreeMap;
@@ -58,16 +59,17 @@ use servo_agent_sdk::protocol::rpc::{
     ForgetBrowserSite, ForkSession, Hello, IN_SESSION, InSession, KeepBrowserTabs, KeepSession,
     ListAgents, ListBranches, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels,
     ListOpenPulls, ListPackages, ListPrompts, ListProviders, ListPullChoices, ListPulls,
-    ListReviewers, ListSessions, ListSettings, ListWorkspaces, MakeProject, MoveToWorktree,
-    OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession, ReadAgent,
-    ReadAppSettings, ReadBrowserProjects, ReadBrowserTabs, ReadCard, ReadChangelog, ReadCheckLog,
-    ReadDeletion, ReadEvents, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull,
-    ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
-    RemovePackage, RemoveProvider, RenameSession, RerunCheck, RunDoctor, SaveMcpServer,
-    SearchSessions, SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace,
-    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StartFromPull, StopSession,
-    SwitchBranch, TakeDownload, TakeFork, TellOwner, TestProvider, TrustFolder, UnsetSetting,
-    UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
+    ListReviewers, ListSessions, ListSettings, ListWidgets, ListWorkspaces, LookAtWidget,
+    MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
+    PresentSession, ReadAgent, ReadAppSettings, ReadBrowserProjects, ReadBrowserTabs, ReadCard,
+    ReadChangelog, ReadCheckLog, ReadDeletion, ReadEvents, ReadFile, ReadForkChanges, ReadForkFile,
+    ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadSessionBlob, ReadStorage, ReadUsage,
+    ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider, RemoveWidget, RenameSession,
+    RerunCheck, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
+    SetProviderKey, SetSetting, SetWidget, SetWorkspace, SignInToGitHub, SignInToMcp,
+    SignOutOfGitHub, SignOutOfMcp, StartFromPull, StopSession, SwitchBranch, TakeDownload,
+    TakeFork, TellOwner, TestProvider, TrustFolder, TurnOnWidget, UnsetSetting, UntakeFork,
+    WatchFiles, WatchSessions, Welcome, WriteAgent, WriteFile,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -209,6 +211,7 @@ struct App {
     /// Kept while the app tells the owner what the sessions want.
     teller: Mutex<Option<Teller>>,
     browsing: Browsing,
+    widgets: servo_agent_plugin_widgets::Library,
     #[cfg(feature = "voice")]
     voicing: voicing::Voicing,
     greeting: Mutex<Greeting>,
@@ -261,6 +264,9 @@ impl App {
             searching: Searching::default(),
             teller: Mutex::default(),
             browsing: Browsing::default(),
+            widgets: servo_agent_plugin_widgets::Library::new(Arc::new(
+                crate::widgets::Host::default(),
+            )),
             #[cfg(feature = "voice")]
             voicing: voicing::Voicing::new(std::env::current_exe().ok()),
             home,
@@ -502,6 +508,11 @@ impl App {
             SignInToMcp::METHOD => self.run(id, params, mcp::sign_in),
             CancelMcpSignIn::METHOD => self.run(id, params, mcp::cancel),
             SignOutOfMcp::METHOD => self.run(id, params, mcp::sign_out),
+            ListWidgets::METHOD => self.run(id, params, widgets::list),
+            LookAtWidget::METHOD => self.run(id, params, widgets::look),
+            TurnOnWidget::METHOD => self.run(id, params, widgets::turn_on),
+            SetWidget::METHOD => self.run(id, params, widgets::set),
+            RemoveWidget::METHOD => self.run(id, params, widgets::remove),
             _ => {
                 let problem = format!("servo rpc has no method {method}");
                 self.refuse(id, &RpcError::with_code(UNKNOWN_METHOD, problem));
@@ -516,6 +527,7 @@ impl App {
             false => Greeting::Mismatched,
         };
         *self.greeting.lock().unwrap_or_else(PoisonError::into_inner) = greeting;
+        self.hosts.draw_widgets(hello.widgets);
         #[cfg(feature = "voice")]
         self.voicing.greet(hello.local_voice);
         let user = std::env::home_dir().filter(|home| home.is_absolute());

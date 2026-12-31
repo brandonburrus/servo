@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use servo_agent_sdk::{
     Error, GitHubHandle, Result, SessionHandle, SessionId, ShownWidget, SlashCommandEntry, Warning,
-    WidgetAnswer, WidgetHost, WidgetRun, Widgets,
+    WidgetAnswer, WidgetHost, WidgetPage, WidgetRun, WidgetTab, Widgets,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
@@ -247,6 +247,15 @@ impl Hub {
         }
     }
 
+    /// The page of `widget` in `session`, when it is on and has one.
+    fn page(&self, session: &SessionId, widget: &str) -> Option<WidgetPage> {
+        let room = self.room(session);
+        let live = lock(&room.live);
+        let live = live.iter().find(|live| live.on.kept.name == widget)?;
+        live.on.manifest.page.as_ref()?;
+        Some(live.seen.shows().page.into())
+    }
+
     /// What `widget` shows in `session` now.
     pub(crate) fn shows(&self, session: &SessionId, widget: &str) -> Option<Shows> {
         let room = self.room(session);
@@ -284,9 +293,13 @@ impl Widgets for Shown {
                 if live.on.manifest.entry {
                     shown = shown.with_entry(shows.entry);
                 }
-                shown
+                let manifest = &live.on.manifest;
+                let page = manifest.page.as_ref().zip(manifest.command.as_ref());
+                shown.with_page(page.map(|(title, command)| {
+                    WidgetTab::new(title, &command.name, live.seen.page.load(Ordering::Relaxed))
+                }))
             })
-            .filter(|shown| !shown.line.is_empty() || !shown.entry.is_empty())
+            .filter(|it| !it.line.is_empty() || !it.entry.is_empty() || it.page.is_some())
             .collect()
     }
 
@@ -303,6 +316,17 @@ impl Widgets for Shown {
         Ok(WidgetAnswer::default()
             .with_text(clean(answer.text))
             .with_fill(clean(answer.fill)))
+    }
+
+    fn page(&self, session: &dyn SessionHandle, widget: &str) -> Result<WidgetPage> {
+        let mut page = self
+            .0
+            .page(&session.id(), widget)
+            .ok_or_else(|| Error::Invalid(format!("{widget} has no page here")))?;
+        for text in page.texts_mut() {
+            *text = session.redact_text(text);
+        }
+        Ok(page)
     }
 }
 
@@ -490,6 +514,8 @@ impl Due {
             let was = before.iter().find(|live| live.on.kept.name == on.kept.name);
             if let Some(was) = was.filter(|was| was.on.kept.digest == on.kept.digest) {
                 *lock(&seen.shows) = was.seen.shows();
+                let page = was.seen.page.load(Ordering::Relaxed);
+                seen.page.store(page, Ordering::Relaxed);
             }
             let name = &on.kept.name;
             let cwd = session.cwd().unwrap_or_default();

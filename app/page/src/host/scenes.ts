@@ -16,6 +16,7 @@ import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, 
 import { tree } from "./scene-tree";
 import { SETTINGS } from "./scene-settings";
 import { shells } from "./scene-shells";
+import { widgets } from "./scene-widgets";
 
 interface Asked {
   id?: string;
@@ -73,6 +74,8 @@ export class SceneHost implements Host {
 
   private answer(method: string, params: Asked): unknown {
     const { scene } = this;
+    const shown = this.widgets.answer(method, (params.name === undefined ? ((params as { params?: Asked }).params ?? {}) : params) as Asked);
+    if (shown) return shown;
     // The scenes have other providers than the window for the settings.
     if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     const inSession = (params as { params?: { agent?: string } }).params ?? {};
@@ -90,11 +93,11 @@ export class SceneHost implements Host {
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
       case "sessions.list": return { more: false, sessions: ROWS } satisfies Servo.SessionList;
-      case "sessions.read": return { blocks: scene.blocks } satisfies Servo.BlockPage;
+      case "sessions.read": return { blocks: this.blocks } satisfies Servo.BlockPage;
       case "sessions.open":
         return scene.needs ? { needs: scene.needs } : { opened: { handle: "h", id: params.id ?? "made" } };
       case "session.view.open":
-        return { blocks: scene.blocks, position: 0, queue: scene.queue ?? [] } satisfies Servo.ViewMoment;
+        return { blocks: this.blocks, position: 0, queue: scene.queue ?? [] } satisfies Servo.ViewMoment;
       case "session.spending.totals": return { totals: { cost: scene.cost ?? 0, messages: {} } };
       case "session.context.use": return { used: (scene.full ?? 0) * 1e4, window: 1e6, system_prompt: 3900, tools: 1200 } satisfies Servo.ContextUse;
       case "models.list": if (scene.hasNoModel) return { conversation_tokens: 0, current: "", providers: [] } satisfies Servo.ModelOffers;
@@ -128,6 +131,11 @@ export class SceneHost implements Host {
         return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
       }
     }
+  }
+  private widgets = widgets(this.at);
+  private get blocks() {
+    const { blocks } = this.scene;
+    return [...blocks, ...this.widgets.asks((blocks.at(-1)?.order ?? 0) + 4096 * 1000)];
   }
   private isUndoing = false;
   private queue: Servo.QueuedInput[] | null = null;
@@ -166,6 +174,7 @@ export class SceneHost implements Host {
       },
       permissions: { files_enforced: false, mode: "auto", mode_source: "default", ...(scene.sites ? { sites: scene.sites } : {}) },
       ...(scene.ports ? { ports: scene.ports } : {}),
+      ...(this.widgets.shown ? { widgets: this.widgets.shown } : {}),
       session: { id: scene.session, branch: row?.branch ?? null },
       ...(scene.hasOthers ? this.others.state() : {}),
     } satisfies Servo.State);
@@ -242,6 +251,9 @@ export class SceneHost implements Host {
   }
   show() {}
   settingsChanged() {}
+  writeMessage(text: string) {
+    (window.opener as { pick?: (name: string) => void } | null)?.pick?.(`write ${text}`);
+  }
   drawn() {}
   quit() {}
 

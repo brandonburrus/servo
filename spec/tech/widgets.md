@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-30T00:00:00Z" }
 
 # Widgets
 
-**Status**: Built in the terminal (`servo-agent-plugin-widgets`). The Mac app and the web interface (`S1063`) are planned. [Screens](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN) · **Owner**: @brandonburrus
+**Status**: Built in the terminal, the Mac app, and the web interface (`servo-agent-plugin-widgets`). Screens of [the terminal](https://claude.ai/artifact/8Y7DsK9hstq8T5HiAEdJxN) and [the app](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC#page-p35) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F224`) · **Builds on**: [External plugin protocol](protocols.md#external-plugin-protocol), [Title line and status line](title-and-status-rows.md)
 
 People want a small thing of their own on the screen: what the week has cost, whether the checks of a pull request passed, which files the last turn touched. A widget is a small program that adds one, and Servo can write it for them.
@@ -42,7 +42,7 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 - **It runs in the sandbox** with the narrow reads of `ReadScope::Only`: the system and its programs, its own files, and the project when `reads` has `project`. What git ignores and what a `read` rule denies is closed, and is looked at again after each turn
   and every 10 seconds. A project with more than 1000 closed places isn't given at all. It writes only its state folder, and has no network but its sites. Where Servo has no sandbox, or it is off, widgets don't start.
 - **The files that run are a copy.** After a yes, Servo keeps what the owner agreed to in `~/.servo/widget-state`, which no command can read or write, and starts that. Its state folder and the list of what is on are there too.
-- **One process for each session that is open on a screen that draws widgets** (`Hello.widgets`), started after the first frame, so it never holds up the start. None runs in `servo run`, in agents, for the Mac app, or in a session that nobody looks at.
+- **One process for each session that is open on a screen that draws widgets** (`Hello.widgets`), started after the first frame, so it never holds up the start. None runs in `servo run`, in agents, or in a session that nobody looks at.
 - **Limits.** 8 widgets, 1 line each and 5 on the screen, 4 rows in a line, and 4 redraws a second. One whose processes use more than 256 MB, measured every 5 seconds, is stopped. One that doesn't answer for 2 seconds keeps its last rows, and one that
   fails 3 times is off until `/reload`, with one warning.
 - **Costs** come from the logs of all sessions. A day starts at midnight UTC, and a week on Monday.
@@ -62,6 +62,16 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 - **Lines give way before the conversation does.** In a low terminal, and while a long message is typed, those turned on last go once fewer than 5 rows of it would be left. An entry goes before anything else on the status line.
 - **They are quiet while Servo asks something.** Lines and entries lose their colors and their buttons until the question is gone.
 
+## In the Mac app
+
+The web interface shows the same page, so all of this holds there too. The app gets what is shown [over the session's connection](rpc.md#what-the-session-connection-gains), and the owner's list [over `servo rpc`](rpc.md#about-widgets).
+
+- **The title is part of the window**, so the two upper places both stand under it, in their order. A line has the app's icons in place of `✓`, `✗`, and marks that turn, and two spaces in a row become room. What doesn't fit is cut.
+- **A page is a tab in the side panel**, which the widget's command opens. The app reads it when it is shown, and again when it changed.
+- **The question has buttons**: `No`, `Show the program` or `Show the changes`, and `Turn it on`. It can be answered only on its card, and not from the sidebar or a notification, which have no room for what the widget does.
+- **`Widgets` in the settings** turns them on and off, moves their lines, and removes them after a question. `Look at it` tries one that is new or changed, and asks the same question. `New widget` begins a message with `/widgets new`.
+- **A session with no message yet shows none.** A stored one that is in view is opened for its widgets, which changes nothing in it.
+
 ## Making one
 
 ```
@@ -74,7 +84,7 @@ A [hook](plugin-system.md#hooks) stays the way to refuse a command or to tell th
 - **The model can't turn one on.** `widget add <folder>` copies the files to `~/.servo/widgets`, and Servo asks the owner, and shows a preview, what the widget wants to know, the sites it reaches, and the program it starts.
 - **The question can be answered without the messages.** A widget that wants to read messages or output can be turned on without them.
 - **The answer holds for those files.** When one of them changes, the widget is off until the owner has seen the question again with what is different, as for a [package](agent-plugins.md#approval). `/widgets` says so, and nothing interrupts them.
-- **In the Mac app** the title is part of the window, so the two upper places both stand under it, in their order. A page is a tab in the side panel, and the list is a page in Settings.
+- **In the Mac app** the list is a page of the settings. [In the Mac app](#in-the-mac-app) says more.
 - **Only the owner's own folder counts.** A project can't bring widgets.
 
 ## When the model has the command

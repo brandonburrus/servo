@@ -120,7 +120,7 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       expect([again.question.form!.field, again.question.form!.fields![0]!.text]).toEqual([2, "It works"]);
       it.slash.answer(again, { answer: { filled: { typed: ["It works", "", "$5", "1"], on: [], picked: [] } } });
       await until("the turn begins", () => linesOf(it).some((line) => line.startsWith("user:")));
-      expect(linesOf(it)[0]).toBe("user: It works");
+      expect(linesOf(it)[0]).toBe("user: /goal It works");
       expect(it.slash.sheets).toEqual([]);
       // Servo reports a failure when it stops a session in the middle of a goal's turn.
       await until("the goal rests", () => !it.isWorking && linesOf(it).at(-1)?.startsWith("end") === true);
@@ -134,6 +134,8 @@ describe.skipIf(!SERVO)("a command with the real Servo", { timeout: 60_000 }, ()
       const { it } = await begin(world);
       say(it, "/tidy the tests");
       await until("the turn ends", () => linesOf(it).at(-1)?.startsWith("end") === true);
+      // The model reads the skill, and the conversation keeps what was typed for it.
+      expect(world.requests()[0]).toContain("Long words for the model.");
       const row = it.transcript.rows[0]!;
       expect(row.kind === "block" && row.block.kind === "user" && typedIn(row.block.message)).toBe("/tidy the tests");
     }));

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { type Conversation, type Tab, TABS } from "../model/conversation";
+import { type Conversation, type Tab, TABS, tabOf, widgetOf } from "../model/conversation";
 import type { Host } from "../model/host";
 import type { Place } from "../model/place";
 import { hasRoomForPanel, QUESTION, type Room, panelBeside, panelMost, SIDEBAR } from "../model/room";
+import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
+import { sentence } from "../model/words";
 import { Agents, liveCount } from "./Agents";
 import { Changes } from "./Changes";
 import { Files } from "./Files";
@@ -14,6 +16,7 @@ import { Runs, TerminalPane } from "./Terminal";
 import { Web } from "./Web";
 import { Segments } from "./Segments";
 import { SidePane } from "./Side";
+import { WidgetPage } from "./Widgets";
 
 /** `least` is what the owner can make it. In a small window it is `small`, whatever they chose. */
 const WIDTH = { usual: 620, least: 400, small: 360 };
@@ -25,7 +28,7 @@ const WIDE = "M10 2h4v4M14 2l-4.67 4.67M2 14l4.67 -4.67M6 14h-4v-4";
 const NARROW = "M9.33 6.67l4.67 -4.67M13.33 6.67h-4v-4M2 14l4.67 -4.67M2.67 9.33h4v4";
 
 /** The icon of each part. One that needs a place beside the conversation adds its name to `TABS`. */
-const ICONS = { Files: "files", Changes: "file-diff", Terminal: "terminal", Agents: "diamond", Browser: "globe", "Pull requests": "git-pull-request" } as const satisfies Record<Tab, string>;
+const ICONS = { Files: "files", Changes: "file-diff", Terminal: "terminal", Agents: "diamond", Browser: "globe", "Pull requests": "git-pull-request" } as const satisfies Record<(typeof TABS)[number], string>;
 
 /** The side panel, which can also take the whole window. The conversation keeps its place under it. */
 export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSide, look, opensFormatted, showsIgnored, showIgnored, flipWide, hide }: {
@@ -43,7 +46,12 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
   const { panelTab: tab, browser, terminals } = useStore(at);
   const repository = useStore(at.repository);
   const isThere = { Files: true, Changes: true, Agents: true, Terminal: !!terminals, Browser: !!browser, "Pull requests": repository.isShown };
-  const tabs = TABS.filter((it) => isThere[it]);
+  const widgets = useStore(at.widgets);
+  const tabs: { id: Tab; name: string; icon: keyof typeof ICONS | null }[] = [
+    ...TABS.filter((it) => isThere[it]).map((it) => ({ id: it, name: it, icon: it })),
+    ...widgets.tabs.map((it) => ({ id: tabOf(it.name), name: sentence(spelled(it.page!.title)), icon: null })),
+  ];
+  const widget = widgetOf(tab);
   const isRunning = useSyncExternalStore(terminals ? terminals.subscribe : nobody, () => !!terminals?.running.length);
   const count = liveCount(at);
   // Once it was open, it stays drawn, so that it is still there while it slides away.
@@ -92,13 +100,13 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
             <div style={{ containerType: "inline-size", containerName: "ptop" }}>
               <div className="strip" data-tauri-drag-region style={{ display: "flex", alignItems: "center", gap: 8, height: "calc(var(--strip) - 16px)", marginBottom: 2, padding: `0 9px 0 ${isWide && !hasSide ? "var(--clear)" : "12px"}` }}>
                 <Segments label="Show" className="segs tabs">
-                  {tabs.map((it) => (
+                  {tabs.map(({ id: it, name, icon }) => (
                     <button key={it} type="button" className={`sg ${tab === it ? "on" : ""} ${it === "Browser" && at.hasNewBrowser ? "isnew" : ""}`} aria-pressed={tab === it} onClick={() => {
                       // Once more, and it goes from one of them to the list.
                       if (it === "Pull requests" && it === tab) at.pulls.show(null);
                       at.showPanel(true, it);
                     }}>
-                      <span style={{ display: "flex", marginRight: 5 }}>{it === "Terminal" && isRunning ? <Runs name="Something runs in it" /> : <Ui of={ICONS[it]} size={14} />}</span><span className="nm">{it}</span>
+                      <span style={{ display: "flex", marginRight: 5 }}>{it === "Terminal" && isRunning ? <Runs name="Something runs in it" /> : <Ui of={icon ? ICONS[icon] : "widget"} size={14} />}</span><span className="nm">{name}</span>
                       {it === "Agents" && count > 0 && <span className="cnt" style={{ marginLeft: 6 }}>{count}</span>}
                     </button>
                   ))}
@@ -111,7 +119,8 @@ export function Panel({ at, place, host, isOpen, question, widen, isWide, hasSid
                 <button type="button" className="ib" aria-label="Hide the side panel" title="Hide the side panel  ⌥⌘B" aria-pressed onClick={hide}><Icon of="PANEL" /></button>
               </div>
             </div>
-            {tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
+            {widget !== null ? <WidgetPage key={widget} at={at} name={widget} />
+            : tab === "Files" ? <Files at={at} host={host} isOpen={isOpen} {...{ opensFormatted, showsIgnored, showIgnored }} />
             : tab === "Agents" ? <Agents at={at} place={place} isOpen={isOpen} leaveWide={() => isWide && flipWide()} />
             : tab === "Pull requests" ? <Pulls {...{ at, place, host, isOpen, isWide }} />
             : tab === "Terminal" && terminals ? <TerminalPane at={at} terminals={terminals} look={look} />

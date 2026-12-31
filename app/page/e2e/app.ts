@@ -82,6 +82,7 @@ export class App {
     // A driver has one window.
     const driver = await Driver.start();
     const it = new App(this.world, shell, await driver.browser(), host, url);
+    this.others.push(it);
     this.beside.push(async () => {
       await it.close();
       driver.stop();
@@ -111,6 +112,7 @@ export class App {
     await it.box(shows === "quick" ? ".quick" : ".bmenu");
     return it;
   }
+  private readonly others: App[] = [];
   private readonly beside: (() => Promise<void>)[] = [];
   async close() {
     for (const end of this.beside) await end();
@@ -150,10 +152,11 @@ export class App {
   async kept(name: string): Promise<string> {
     return (await this.host.read(name)) ?? "";
   }
-  async keepPicture() {
-    const name = (expect.getState().currentTestName ?? "test").replace(/\W+/g, "-");
+  async keepPicture(of = "") {
+    const name = (expect.getState().currentTestName ?? "test").replace(/\W+/g, "-") + of;
     mkdirSync(PICTURES, { recursive: true });
     await this.page.picture().then((it) => writeFileSync(join(PICTURES, `${name}.png`), it), () => {});
+    for (const it of this.others) await it.keepPicture("-settings");
   }
 
   /** Ask the page until `it` gives something else than `null` or `false`. */

@@ -249,6 +249,7 @@ export class Desk extends Store implements Listener {
     this.readGitHub();
     void this.list();
     this.readSettings();
+    this.readWidgets();
     for (const it of this.recent) {
       if (it.viewers > 0) it.look();
       // What was on its way is sent again, in the same words and once.
@@ -262,6 +263,15 @@ export class Desk extends Store implements Listener {
   }
 
   /** Read what the owner set for apps, which they may have changed since. */
+  /** Whether any widget is on. Sessions in view are open then, since widgets only run in those. */
+  hasWidgets = false;
+  readWidgets() {
+    this.server.call("widgets.list", {}, (it) => {
+      this.hasWidgets = !(it instanceof Problem) && it.unavailable == null && it.widgets.some((one) => one.state === "on");
+      for (const one of this.recent) one.opensForWidgets();
+    });
+  }
+
   readSettings() {
     this.server.call("config.app", {}, (it) => {
       // An older Servo has none.
@@ -276,6 +286,7 @@ export class Desk extends Store implements Listener {
   /** The owner changed Servo's settings here, so what is open takes them over, after its turn if it works. */
   takeSettings() {
     this.readSettings();
+    this.readWidgets();
     this.readGitHub();
     for (const one of this.recent)
       if (one.handle) this.server.callIn(one.handle, "apply", {}, () => {});

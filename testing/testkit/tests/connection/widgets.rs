@@ -2,9 +2,10 @@
 
 use super::remote::eventually;
 use super::*;
-use servo_agent_core::connection::RemoteSession;
+use servo_agent_core::connection::{Connected, RemoteSession};
+use servo_agent_sdk::protocol::connection::ReadWidgetPage;
 use servo_agent_sdk::{
-    SessionDriver as _, ShownWidget, WidgetAnswer, WidgetPiece, WidgetPlace, Widgets,
+    SessionDriver as _, ShownWidget, WidgetAnswer, WidgetPage, WidgetPiece, WidgetPlace, Widgets,
 };
 
 /// One widget. It counts how often it was looked at, and can be pressed.
@@ -34,6 +35,13 @@ impl Widgets for Counts {
             _ => Err(Error::Other(format!("{widget} is not on"))),
         }
     }
+
+    fn page(&self, _: &dyn SessionHandle, widget: &str) -> Result<WidgetPage> {
+        match widget {
+            "ci" => Ok(WidgetPage::new("3 failed", Vec::new())),
+            _ => Err(Error::Invalid(format!("{widget} has no page here"))),
+        }
+    }
 }
 
 async fn joins(host: &Host, draws: bool) -> Arc<RemoteSession> {
@@ -61,6 +69,28 @@ async fn a_surface_that_draws_widgets_is_told_what_they_show_and_presses_their_b
     let refused = session.press_widget("other", "again").await;
     let why = refused.expect_err("there is none").to_string();
     assert!(why.contains("other is not on"), "{why}");
+}
+
+#[tokio::test]
+async fn the_page_of_a_widget_is_read_when_a_surface_asks() {
+    let host = Host::with(Contributed {
+        widgets: Some(Arc::new(Counts::default())),
+        ..Contributed::default()
+    });
+    let (stream, _left) = host.accept();
+    let hello = Hello::new(ClientKind::Surface, "1.2.3").with_widgets(true);
+    let connected = Client::over(stream, hello).await.expect("it is greeted");
+    let Connected::Ready { client, .. } = connected else {
+        panic!("they speak the same protocol");
+    };
+    let page = client
+        .call(ReadWidgetPage::new("ci"))
+        .await
+        .expect("a page");
+    assert_eq!(page.summary, "3 failed");
+    let refused = client.call(ReadWidgetPage::new("other")).await;
+    let why = refused.expect_err("there is none").to_string();
+    assert!(why.contains("other has no page"), "{why}");
 }
 
 /// Being asked is what starts them.

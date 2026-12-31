@@ -7,6 +7,7 @@ import { GitHub } from "./github";
 import { type Listener, Problem, Server } from "./server";
 import { setHome } from "./seen";
 import { Store } from "./store";
+import { OwnWidgets } from "./own-widgets";
 
 export type Json = Servo.JsonValue;
 export type Rule = "allow" | "ask" | "deny";
@@ -20,6 +21,7 @@ const APART = "experimental.";
 export class Settings extends Store implements Listener {
   readonly server: Server;
   readonly github: GitHub;
+  readonly widgets: OwnWidgets;
   /** Why Servo can't say what its settings are. */
   problem: Problem | null = null;
   app: Servo.AppSettings | null = null;
@@ -53,6 +55,7 @@ export class Settings extends Store implements Listener {
     this.server = new Server(host);
     this.server.listener = this;
     this.github = new GitHub(this.server, host, () => host.settingsChanged());
+    this.widgets = new OwnWidgets(this.server, () => host.settingsChanged(), () => this.changed());
     this.profiles = host.chromium && host.panel ? new Profiles(this.server, host.panel, () => this.changed()) : null;
     this.browsers = host.browsers ? new Browsers(host.browsers, () => this.changed()) : null;
   }
@@ -130,6 +133,7 @@ export class Settings extends Store implements Listener {
     }
     void this.readModels();
     void this.readSpaces();
+    void this.widgets.read();
     void this.browsers?.read();
   }
 
