@@ -1541,7 +1541,8 @@ const SESSION: Node = Node::Object(&[
                     "What may be removed from a stored session, in this order. `checkpoints` is \
                      what `/undo` goes back to, `snapshots` is the files of each turn for a fork \
                      that starts there, `outputs` is command output that was too long to \
-                     show the model, and `jobs` is the logs of background jobs. What is not \
+                     show the model, `jobs` is the logs of background jobs, and `plan` and \
+                     `scratch` are the files that the model keeps for a session. What is not \
                      listed is never removed by itself.",
                 ),
                 Node::Strings,

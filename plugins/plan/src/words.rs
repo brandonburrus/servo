@@ -9,9 +9,8 @@ use crate::tasks::{Counts, Tasks};
 /// The line in the list of commands.
 pub(crate) const SUMMARY: &str = "Plan with the user before you change files, and keep the plan's \
      tasks. Start with it for anything that isn't trivial: a choice between designs, a request \
-     that can be read in more than one way, or work that is hard to undo. Not for a question, a \
-     small fix, or the same simple change in many files, and not when the user told you to go \
-     ahead.";
+     that can be read in more than one way, or work hard to undo. Not for a question, a small \
+     fix, one simple change in many files, or when told to go ahead.";
 
 /// What the owner reads when plan mode starts, whoever started it.
 pub(crate) const MODE: &str =

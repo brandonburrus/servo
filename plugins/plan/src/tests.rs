@@ -20,6 +20,8 @@ fn it_adds_a_command_for_the_owner_one_for_the_model_and_a_readout() {
     let added = registered(serde_json::json!({})).expect("registers");
     assert_eq!(added.slash_commands().len(), 1);
     assert_eq!(added.commands().len(), 1);
+    // A longer line in the list of commands warns in every session.
+    assert!(crate::words::SUMMARY.split_whitespace().count() <= 60);
     assert_eq!(added.prompt_adornments().len(), 1);
     assert_eq!(added.hooks().len(), 6);
     assert!(added.child_hooks().is_empty());
