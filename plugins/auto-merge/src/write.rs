@@ -3,24 +3,12 @@
 //! Each request is fixed here: the repository and the number are those that the owner turned
 //! auto-merge on for, and nothing in one is an address or a path from GitHub or the model.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::{GitHubMethod, GitHubProblem, GitHubRefusal, GitHubRepository, GitHubWriter};
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::process::Command;
+use servo_agent_sdk::{GitHubMethod, GitHubProblem, GitHubRefusal, GitHubWriter};
 
 use crate::pull::line;
-
-/// How long one request may take.
-const ASKING: Duration = Duration::from_secs(30);
-/// The most that is read of an answer, in bytes.
-const ANSWER: u64 = 1024 * 1024;
 
 /// Why GitHub did not do it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,24 +39,9 @@ pub(crate) enum Merging {
     Refused(String),
 }
 
-/// The login that something is changed with.
+/// The owner's login, for one repository: Servo's own sign-in, or the one of `gh`.
 #[derive(Clone)]
-pub(crate) enum Login {
-    /// Servo's own sign-in, which reaches the repository.
-    Servo(Arc<dyn GitHubWriter>),
-    Gh {
-        program: PathBuf,
-        /// Where it runs, which is no folder of the project.
-        folder: PathBuf,
-    },
-}
-
-/// The owner's login, for one repository.
-#[derive(Clone)]
-pub(crate) struct Writer {
-    pub(crate) login: Login,
-    pub(crate) repository: GitHubRepository,
-}
+pub(crate) struct Writer(pub(crate) Arc<dyn GitHubWriter>);
 
 impl Writer {
     /// Resolve the thread `id` of a review.
@@ -167,13 +140,7 @@ impl Writer {
     }
 
     async fn mutate(&self, query: &str, variables: Value) -> Result<Value, Refusal> {
-        match &self.login {
-            Login::Servo(servo) => servo.mutate(query, variables).await.map_err(Refusal::from),
-            Login::Gh { program, folder } => {
-                let body = json!({ "query": query, "variables": variables });
-                self.run(program, folder, &["graphql"], body).await
-            }
-        }
+        self.0.mutate(query, variables).await.map_err(Refusal::from)
     }
 
     async fn request(
@@ -182,123 +149,12 @@ impl Writer {
         path: &str,
         body: Value,
     ) -> Result<Value, Refusal> {
-        match &self.login {
-            Login::Servo(servo) => servo.send(method, path, body).await.map_err(Refusal::from),
-            Login::Gh { program, folder } => {
-                let path = format!("repos/{}/{path}", self.repository);
-                let method = match method {
-                    GitHubMethod::Post => "POST",
-                    GitHubMethod::Put => "PUT",
-                    GitHubMethod::Patch => "PATCH",
-                    GitHubMethod::Delete => "DELETE",
-                    _ => "GET",
-                };
-                self.run(program, folder, &["--method", method, &path], body)
-                    .await
-            }
-        }
-    }
-
-    /// Ask with `gh`, which is `program`.
-    async fn run(
-        &self,
-        program: &Path,
-        folder: &Path,
-        args: &[&str],
-        body: Value,
-    ) -> Result<Value, Refusal> {
-        let mut command = Command::new(program);
-        command
-            .args(["api", "--hostname", &self.repository.host])
-            .args(args)
-            .current_dir(folder)
-            // Nothing sends the request somewhere else, and nothing asks or adds to what is
-            // printed.
-            .env_remove("GH_HOST")
-            .env_remove("GH_REPO")
-            .env_remove("GH_DEBUG")
-            .env_remove("GH_FORCE_TTY")
-            .env_remove("DEBUG")
-            .env_remove("CLICOLOR_FORCE")
-            .env("NO_COLOR", "1")
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let sent = match body {
-            Value::Null => None,
-            body => Some(body.to_string()),
-        };
-        match sent {
-            Some(_) => command.args(["--input", "-"]).stdin(Stdio::piped()),
-            None => command.stdin(Stdio::null()),
-        };
-        let asked = async {
-            let mut child = command.spawn().map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => Refusal::new("gh is not installed"),
-                _ => Refusal::new("gh could not be started"),
-            })?;
-            let (input, out, errors) =
-                (child.stdin.take(), child.stdout.take(), child.stderr.take());
-            let send = async {
-                if let (Some(mut input), Some(sent)) = (input, sent) {
-                    // One that stops reading says why.
-                    let _ = input.write_all(sent.as_bytes()).await;
-                }
-            };
-            let ((), out, errors) = tokio::join!(send, bounded(out), bounded(errors));
-            let ended = child.wait().await;
-            let ended = ended.map_err(|_| Refusal::new("gh could not be started"))?;
-            let answer = serde_json::from_slice::<Value>(&out);
-            if ended.success() {
-                // Some of what is done has no answer.
-                return Ok(answer.unwrap_or(Value::Null));
-            }
-            Err(refusal(
-                answer.ok().as_ref(),
-                &String::from_utf8_lossy(&errors),
-                ended.code() == Some(4),
-            ))
-        };
-        match tokio::time::timeout(ASKING, asked).await {
-            Ok(answer) => answer,
-            Err(_) => Err(Refusal::new("GitHub didn't answer in time")),
-        }
+        self.0.send(method, path, body).await.map_err(Refusal::from)
     }
 }
 
 fn unreadable() -> Refusal {
     Refusal::new("GitHub's answer couldn't be read")
-}
-
-/// The start of what `from` holds. The rest is read, so that whoever writes it can end.
-async fn bounded(from: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
-    let mut read = Vec::new();
-    if let Some(mut from) = from {
-        let _ = (&mut from).take(ANSWER).read_to_end(&mut read).await;
-        let _ = tokio::io::copy(&mut from, &mut tokio::io::sink()).await;
-    }
-    read
-}
-
-fn refusal(answer: Option<&Value>, errors: &str, no_login: bool) -> Refusal {
-    let status = errors
-        .split("HTTP ")
-        .skip(1)
-        .find_map(|rest| rest.get(..3)?.parse().ok());
-    if no_login || status == Some(401) {
-        return Refusal {
-            status,
-            says: "gh is not signed in".to_owned(),
-        };
-    }
-    let first = errors.lines().next().map(str::trim).unwrap_or_default();
-    let first = first.strip_prefix("gh: ").unwrap_or(first);
-    Refusal {
-        status,
-        says: reason(answer, first),
-    }
 }
 
 /// The reason in an `answer` of GitHub, or `instead` when it has none, on one line.
@@ -325,7 +181,7 @@ impl From<GitHubRefusal> for Refusal {
             ..
         } = refusal;
         let says = match (&problem, status) {
-            (GitHubProblem::NotSignedIn(_), _) => "Servo's sign-in to GitHub has ended".to_owned(),
+            (GitHubProblem::NotSignedIn(_), _) => problem.to_string(),
             // It answered, so the reason is there, or it has none.
             (_, Some(_)) => reason(answer.as_ref(), ""),
             (GitHubProblem::TimedOut, None) => "GitHub didn't answer in time".to_owned(),
@@ -398,75 +254,6 @@ fn next_at(text: &str) -> Option<usize> {
         }
         _ => None,
     })
-}
-
-/// The programs that work on GitHub with the person's own login.
-pub(crate) struct Programs {
-    /// Of `gh` and `git`, each by its whole path.
-    found: OnceLock<[Option<PathBuf>; 2]>,
-    looking: Mutex<Option<JoinHandle<[Option<PathBuf>; 2]>>>,
-}
-
-impl Programs {
-    /// The ones on `PATH` now. That is read on a thread, because `PATH` can be long and most
-    /// commands of Servo need neither.
-    pub(crate) fn look_up() -> Self {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let look = move || ["gh", "git"].map(|name| program_in(&path, name));
-        Self {
-            found: OnceLock::new(),
-            looking: Mutex::new(Some(std::thread::spawn(look))),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn known(gh: Option<PathBuf>, git: Option<PathBuf>) -> Self {
-        Self {
-            found: OnceLock::from([gh, git]),
-            looking: Mutex::new(None),
-        }
-    }
-
-    pub(crate) fn gh(&self) -> Option<PathBuf> {
-        self.found()[0].clone()
-    }
-
-    pub(crate) fn git(&self) -> Option<PathBuf> {
-        self.found()[1].clone()
-    }
-
-    fn found(&self) -> &[Option<PathBuf>; 2] {
-        self.found.get_or_init(|| {
-            let mut looking = self.looking.lock().unwrap_or_else(PoisonError::into_inner);
-            let looking = looking.take().and_then(|looking| looking.join().ok());
-            looking.unwrap_or_default()
-        })
-    }
-}
-
-/// The program `name` as it is found now, by its whole path.
-pub(crate) fn program(name: &str) -> Option<PathBuf> {
-    program_in(&std::env::var_os("PATH")?, name)
-}
-
-fn program_in(path: &OsStr, name: &str) -> Option<PathBuf> {
-    std::env::split_paths(path)
-        .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join(name))
-        .find(|path| is_program(path))
-}
-
-fn is_program(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::metadata(path)
-            .is_ok_and(|held| held.is_file() && held.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
 }
 
 #[cfg(test)]

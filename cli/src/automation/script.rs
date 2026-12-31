@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::net::ToSocketAddrs as _;
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "linux"))]
 use std::process::{Command, Stdio};
@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use servo_agent_core::{LocalExecutor, PluginSet, ProjectConfigPolicy, SandboxConfig};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{
     AUTOMATIONS_DIR, CheckScript, Checked, Executor, ExecutorFactory, HostPort, NetworkMode,
     NetworkPolicy, ReadScope, Runner, SESSION_TMP_DIR, Signal, SpawnSpec, check_variable,
@@ -36,6 +37,9 @@ const SAID: usize = 4 * 1024;
 
 /// How long the certificates of the system are good for, once they are written out.
 const ROOTS_LAST: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How old the folder of a trial is that was cut off.
+const TRIALS_LAST: Duration = Duration::from_secs(24 * 60 * 60);
 
 const CHECKS_DIR: &str = "checks";
 const ROOTS_FILE: &str = "roots.pem";
@@ -313,7 +317,7 @@ impl Folder {
         // No automation can have such a name. It is apart, because the service can run the same
         // check meanwhile, and what a trial notes is not to count.
         let whole = match check.trial {
-            true => whole.join(format!("{}.test", check.automation)),
+            true => trial(&whole, &check.automation).map_err(|error| no_folder(&whole, &error))?,
             false => kept.clone(),
         };
         let notes = whole.join(SESSION_TMP_DIR);
@@ -331,10 +335,27 @@ impl Folder {
             true => copy(&kept.join(SESSION_TMP_DIR), &folder.notes),
             false => Ok(()),
         });
-        made.and_then(|()| write(&folder.script, check.text.as_bytes()))
+        made.and_then(|()| files::replace(&folder.script, check.text.as_bytes()))
             .map_err(|error| no_folder(&folder.whole, &error))?;
         Ok(folder)
     }
+}
+
+/// A folder in `checks` for one trial of a check of `automation`, which no other has. Those that
+/// a trial left behind which was cut off are taken away.
+fn trial(checks: &Path, automation: &str) -> std::io::Result<PathBuf> {
+    let name = format!("{automation}.test.");
+    files::private_dir(checks)?;
+    for old in fs::read_dir(checks)?.flatten() {
+        let is_one = old.file_name().to_string_lossy().starts_with(&name);
+        let at = old.metadata().and_then(|meta| meta.modified()).ok();
+        let age = at.and_then(|at| at.elapsed().ok());
+        if is_one && age.is_some_and(|age| age > TRIALS_LAST) {
+            let _ = fs::remove_dir_all(old.path());
+        }
+    }
+    let folder = tempfile::Builder::new().prefix(&name).tempdir_in(checks)?;
+    Ok(folder.keep())
 }
 
 /// The variables of the owner that a script or a widget gets.
@@ -357,7 +378,7 @@ pub(crate) fn roots(folder: &Path) -> Result<PathBuf, Fail> {
         return Ok(file);
     }
     let trusted = trusted().map_err(|error| no_folder(&file, &error))?;
-    write(&file, &trusted).map_err(|error| no_folder(&file, &error))?;
+    files::replace(&file, &trusted).map_err(|error| no_folder(&file, &error))?;
     Ok(file)
 }
 
@@ -405,16 +426,6 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Put `bytes` at `path` in one step.
-fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let new = path.with_extension("new");
-    let mut options = fs::File::options();
-    let options = options.write(true).create(true).truncate(true).mode(0o600);
-    options.open(&new)?.write_all(bytes)?;
-    fs::rename(new, path)
 }
 
 fn no_folder(path: &Path, error: &std::io::Error) -> Fail {

@@ -1,5 +1,7 @@
 use super::*;
-use crate::protocol::{ApprovalId, ApprovalRecord, Escalation, QuestionId, QuestionOutcome};
+use crate::protocol::{
+    ApprovalId, ApprovalRecord, CallId, Escalation, QuestionId, QuestionOutcome,
+};
 
 #[test]
 fn a_snapshot_of_a_used_session_round_trips() {

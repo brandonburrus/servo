@@ -85,7 +85,6 @@ impl Fixture {
         self.recorded
             .iter()
             .flat_map(|annotation| {
-                assert_eq!(annotation.kind, "attached");
                 serde_json::from_value::<Vec<String>>(annotation.data["paths"].clone()).unwrap()
             })
             .collect()
@@ -218,12 +217,47 @@ async fn an_attachment_is_recorded_beside_the_output() {
     fixture.run("ls sub/deep", "out").await;
     assert_eq!(fixture.recorded_paths(), ["sub/AGENTS.md"]);
 
-    // Nothing attached, nothing recorded: already shown, and read by the command.
+    // Nothing attached, nothing recorded: it is already shown.
     fixture.run("ls sub/deep", "out").await;
     assert!(fixture.recorded.is_empty());
-    fixture.restart();
-    fixture.run("cat sub/AGENTS.md", "sub rules").await;
-    assert!(fixture.recorded.is_empty());
+}
+
+#[tokio::test]
+async fn a_file_that_a_command_printed_is_not_attached_later() {
+    let mut fixture = Fixture::new(serde_json::json!({}));
+    let printed = fixture.run("cat sub/AGENTS.md", "sub rules").await;
+    assert_eq!(printed, "sub rules");
+    assert_eq!(fixture.recorded[0].kind, "read");
+    assert_eq!(fixture.recorded_paths(), ["sub/AGENTS.md"]);
+
+    fixture.model_request(vec![fixture.result(printed)]).await;
+    assert_eq!(fixture.run("ls sub/deep", "out").await, "out");
+}
+
+#[tokio::test]
+async fn a_call_without_an_output_leaves_nothing_behind() {
+    let fixture = Fixture::new(serde_json::json!({}));
+    let refused = BashCall::new(
+        BashArgs::new("ls sub".to_owned(), String::new(), None, None),
+        CallId::new("call_refused"),
+    );
+    fixture.track(&mut refused.clone()).await;
+    fixture.model_request(vec![Message::user("go")]).await;
+    let left = fixture.ctx.with_state(|seen: &mut Seen| seen.pending.len());
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn a_link_to_a_closed_file_is_not_attached() {
+    let mut fixture = Fixture::new(serde_json::json!({}));
+    let root = fixture.ctx.cwd().to_path_buf();
+    fs::write(root.join("keys.txt"), "KEY=1").unwrap();
+    std::os::unix::fs::symlink("../keys.txt", root.join("src/AGENTS.md")).unwrap();
+    let config = Arc::get_mut(&mut fixture.attach.0).unwrap();
+    config.closed = Some(servo_agent_sdk::ClosedFiles::new(|path| {
+        path.ends_with("keys.txt")
+    }));
+    assert_eq!(fixture.run("ls src", "out").await, "out");
 }
 
 /// What a command prints is not a record of what was attached: output shaped

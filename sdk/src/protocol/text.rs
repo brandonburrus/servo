@@ -38,6 +38,16 @@ pub fn display_safe(text: &str) -> Cow<'_, str> {
     clean(text, true)
 }
 
+/// The last `most` bytes of `text` at most, from the start of a character.
+#[must_use]
+pub fn end_of(text: &str, most: usize) -> &str {
+    let mut from = text.len().saturating_sub(most);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    &text[from..]
+}
+
 /// Whether `text` has only visible ASCII, spaces, tabs, and line feeds, which need no
 /// care anywhere. Most text does, and this tells many bytes at a time.
 #[must_use]

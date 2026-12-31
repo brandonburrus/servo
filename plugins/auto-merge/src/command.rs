@@ -153,6 +153,11 @@ impl Command for AutoMerge {
         CommandEffect::Session
     }
 
+    /// It asks GitHub.
+    fn has_network(&self) -> bool {
+        true
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let request = match parse(&invocation.argv) {
             Ok(request) => request,

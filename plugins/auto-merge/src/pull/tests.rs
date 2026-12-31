@@ -1,5 +1,5 @@
 use super::*;
-use crate::testing::{Fake, World};
+use crate::testing::{Fake, World, git};
 use serde_json::json;
 
 fn check_of(raw: Value) -> Check {
@@ -191,4 +191,71 @@ fn a_line_draws_as_itself() {
     assert_eq!(line("abcdef", 4), "abc…");
     assert_eq!(short("0123456789"), "0123456");
     assert_eq!(short("é"), "é");
+}
+
+#[tokio::test]
+async fn a_list_is_read_to_its_end() {
+    let world = World::new();
+    world.opened(312, "retry");
+    let said = |by: &str| (format!("N_{by}"), by.to_owned(), "Do this".to_owned());
+    world.on_github(312, |pull| {
+        pull.checks = (0..5)
+            .map(|at| {
+                (
+                    format!("check {at}"),
+                    if at == 4 { "FAILURE" } else { "SUCCESS" },
+                )
+            })
+            .collect();
+        for at in 0..5 {
+            pull.thread(&format!("T_{at}"), "sam", "Rename this.");
+        }
+        pull.threads[4]
+            .3
+            .extend(["ann", "bo", "cy", "di"].map(said));
+        pull.reviews = vec![said("ann"), said("bo"), said("cy")];
+    });
+    for at in 0..5 {
+        world.commit(
+            "retry",
+            "b.txt",
+            &format!("{at}\n"),
+            &format!("Commit {at}"),
+        );
+    }
+    git(&world.project, &["push", "--quiet", "origin", "retry"]);
+    // Others have a branch of the same name, and were first.
+    let forks = (900..904).map(|number| {
+        let mut fork = Fake::new(number, "retry");
+        fork.forked = true;
+        fork
+    });
+    world.hall.pulls.lock().unwrap().splice(0..0, forks);
+
+    let branches = ["retry".to_owned()];
+    let read = async || {
+        let (_, pulls) = read(&*world.hall, &branches, &[]).await.expect("read");
+        let pull = pulls.into_iter().find(|pull| pull.number == 312);
+        (
+            pull.expect("among them"),
+            talk(&*world.hall, 312, true).await.expect("read"),
+        )
+    };
+    let at_once = read().await;
+    assert_eq!(at_once.0.failed().count(), 1);
+    assert_eq!((at_once.0.threads, at_once.0.checks.len()), (5, 5));
+    assert_eq!(at_once.1.threads[4].notes.len(), 5);
+    assert!(at_once.1.commits.len() >= 5);
+    world
+        .hall
+        .page
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(read().await, at_once);
+}
+
+#[test]
+fn a_list_that_goes_on_nowhere_is_not_whole() {
+    let list = json!({ "nodes": [], "pageInfo": { "hasNextPage": true, "endCursor": null } });
+    assert!(next_page(&list, Way::On).is_err());
+    assert_eq!(next_page(&list, Way::Back), Ok(None));
 }

@@ -72,7 +72,7 @@ impl Backups {
                             // from starting.
                             extract::endpoint_for(
                                 (&model.provider, Some(&model.id)),
-                                &mut providers.clone(),
+                                providers,
                                 &BTreeMap::new(),
                                 false,
                                 &std::collections::BTreeSet::new(),

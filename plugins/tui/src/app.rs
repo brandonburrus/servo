@@ -4427,12 +4427,10 @@ impl App {
         if self.unlisted || self.input.normal() == Some(true) || self.recalling().is_some() {
             return None;
         }
+        let most = usize::from(self.look.max_completions);
         let most = match self.screen_height {
-            0 => self.look.max_completions,
-            height => self
-                .look
-                .max_completions
-                .min(usize::from(height.saturating_sub(AROUND_LIST)).max(1)),
+            0 => most,
+            height => most.min(usize::from(height.saturating_sub(AROUND_LIST)).max(1)),
         };
         if self.look.max_completions == 0 {
             return None;

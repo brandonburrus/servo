@@ -59,6 +59,7 @@ impl Track {
             .and_then(|spending| spending.cost_micros());
         let (ended, opened) = self.update(|state| {
             state.turn = None;
+            (state.owners, state.wrote) = (false, false);
             state.mentioned.clear();
             let ended = state.running.take_if(|run| run.turn == *turn);
             if let Some(run) = &ended
@@ -217,6 +218,15 @@ impl Track {
         state.due = true;
         drop(state);
         self.wake.notify_one();
+    }
+
+    /// The owner wrote a message, which begins the next turn or goes to the one that runs.
+    pub(crate) fn wrote(&self) {
+        let mut state = self.state();
+        match state.turn {
+            Some(_) => state.owners = true,
+            None => state.wrote = true,
+        }
     }
 
     /// The owner wrote a message. Gives what the model has to hear with it, once.
@@ -388,7 +398,7 @@ impl Track {
         settings: Option<Settings>,
         draft: bool,
     ) -> Result<(), String> {
-        self.writer(&way.repository).await?;
+        self.writer().await?;
         let prepares = {
             let state = self.state();
             let opening = state.opening.as_ref();
@@ -432,7 +442,8 @@ impl Track {
             let followed = state.kept.followed.values().next_back();
             match (&state.opening, followed) {
                 (Some(opening), _) => (opening.settings, opening.draft, false),
-                (None, Some(one)) => (Some(one.settings), false, true),
+                // What the owner chose is for the ones that they chose it for.
+                (None, Some(_)) => (None, false, true),
                 (None, None) => {
                     return Err(
                         "this works once the user has run /auto-merge, which is theirs to do"
@@ -446,11 +457,15 @@ impl Track {
             state.kept.numbers.insert(number);
             state.opening = None;
         });
-        self.note(&format!(
+        let mut says = format!(
             "Opened #{number} {}{}",
             pull::line(&self.ctx.redact(title), 200),
             if draft { " as a draft" } else { "" }
-        ));
+        );
+        if asks {
+            says.push_str(&format!(". /auto-merge {number} tracks it"));
+        }
+        self.note(&says);
         let Some(settings) = settings else {
             // It is shown now, and nothing more is done about it.
             let _ = self.look().await;
@@ -484,7 +499,7 @@ impl Track {
         asks: bool,
     ) -> Result<(u64, Option<String>), String> {
         let (reader, repository) = self.able().await?;
-        let writer = self.writer(&repository).await?;
+        let writer = self.writer().await?;
         let home = self.home().map_err(|error| error.to_string())?;
         let body = read_file(&self.ctx, &home, body).await?;
         let branch = branch_of(cwd).ok_or("no branch is checked out")?;
@@ -517,6 +532,12 @@ impl Track {
         } else {
             None
         };
+        // The project has GitHub's commits then, so that only what is new crosses over.
+        let mut known = vec![(base.as_str(), "refs/servo/auto-merge/open/base")];
+        if there {
+            known.push((&branch, "refs/servo/auto-merge/open/head"));
+        }
+        store.hand_in(&self.ctx, &known).await?;
         let compared = store
             .compare(&self.ctx, &branch, onto.as_deref(), &base)
             .await;
@@ -673,7 +694,7 @@ impl Track {
         settings: Settings,
     ) {
         let writes = settings.merge != Merge::None || settings.resolve || settings.reply;
-        if writes && let Err(why) = self.writer(repository).await {
+        if writes && let Err(why) = self.writer().await {
             let url = repository.pull_url(number);
             self.ctx.warn(
                 &format!("Servo can't merge #{number} or answer comments on it: {why}"),
@@ -697,6 +718,7 @@ impl Track {
             // What was off, or was put off, is looked at anew.
             if before != settings {
                 one.put_off = None;
+                one.yes = None;
                 one.told.retain(|told| told == crate::track::RESTARTED);
             }
             Some(before != settings)
@@ -741,19 +763,10 @@ impl Track {
     /// Merge one that is ready, since the owner said so.
     /// It is not merged when its newest commit is another than `head`, which they saw.
     pub(crate) fn merge_now(&self, number: u64, head: &str) {
-        self.update(|state| {
-            let Some(pull) = state.pulls.get(&number).cloned() else {
-                return;
-            };
-            if let Some(one) = state.kept.followed.get_mut(&number) {
-                one.refused = None;
-                one.yes = Some(crate::track::Yes {
-                    head: head.to_owned(),
-                    base: pull.base,
-                    asked_ms: Some(crate::track::now_ms()),
-                });
-            }
-        });
+        let pull = self.state().pulls.get(&number).cloned();
+        if let Some(pull) = pull.filter(|pull| pull.head == head) {
+            self.yes(&pull, Some(crate::track::now_ms()));
+        }
         self.hurry();
     }
 

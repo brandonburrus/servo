@@ -1,6 +1,8 @@
 use serde_json::json;
 use servo_agent_sdk::{MemoryBy, MemoryChange, MemoryWhat, SessionId};
 
+use servo_agent_sdk::{BrowserSource as _, Sheet};
+
 use super::*;
 use crate::testing::{HOUR, World, drawn, lines, settings, typed};
 
@@ -49,7 +51,7 @@ fn world() -> World {
     let all = vec![changed, removed, waits, theirs, full, undone];
 
     let first = world.had("one", 5 * HOUR, vec![typed(1, "x")]);
-    let mut about = world.reflection.kept.about(&first.id);
+    let mut about = world.reflection.kept.about(&first.id).unwrap();
     about.passes = vec![pass(1_798_000_000, Vec::new()), pass(1_798_500_000, all)];
     world.reflection.kept.keep(&first.id, &mut about).unwrap();
     let second = world.had("two", 6 * HOUR, vec![typed(1, "x")]);
@@ -171,8 +173,7 @@ fn a_row_says_what_it_rests_on_and_no_secret() {
 #[test]
 fn the_page_can_be_searched() {
     let look = look(&world());
-    let (rows, of) = look.rows();
-    let source = Rows { look, of };
+    let (rows, source) = headings::rows(look, &Group::ALL.map(Group::title));
     let found: Vec<&str> = source
         .find("MORE OF")
         .iter()

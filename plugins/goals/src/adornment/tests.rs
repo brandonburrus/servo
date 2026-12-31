@@ -62,7 +62,7 @@ async fn that_a_goal_is_set_waits_for_the_message() {
     let world = World::new();
     let track = world.track();
     track.wish(wish("x"));
-    track.heard("x").await.expect("it sets the goal");
+    track.heard("x", None).await.expect("it sets the goal");
     let line = Line::new(Arc::clone(&world.hub));
     line.shown(&*world.session);
     assert!(world.said().is_empty());

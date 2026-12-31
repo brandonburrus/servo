@@ -743,6 +743,65 @@ fn a_nested_repository_is_not_captured_at_all() {
     );
 }
 
+/// A repository at `dir` with a commit, whose own configuration names programs. The file
+/// that they write when one of them runs comes back.
+fn with_programs_of_its_own(fx: &Fixture, dir: &Path) -> PathBuf {
+    let ran = fx.base.join("ran");
+    let program = format!("touch '{}'; cat", ran.display());
+    repository(dir, true);
+    crate::git::testing::commit(dir, "inner.txt", "inner\n", "inner");
+    write(dir, ".gitattributes", "* filter=own\n");
+    run(dir, &["config", "core.fsmonitor", &program]);
+    run(dir, &["config", "filter.own.clean", &program]);
+    // As long as before, so that git has to read the file to compare it.
+    write(dir, "inner.txt", "other\n");
+    let _ = fs::remove_file(&ran);
+    ran
+}
+
+#[test]
+fn no_program_of_a_nested_repository_runs_for_an_entry_that_the_index_kept() {
+    let fx = Fixture::new();
+    let shadow = started(&fx, 100);
+    let nested = fx.root.join("nested");
+    let ran = with_programs_of_its_own(&fx, &nested);
+    let commit = run(&nested, &["rev-parse", "HEAD"]);
+    let _ = fs::remove_file(&ran);
+    let entry = format!("160000,{},nested", commit.trim());
+    let args = ["update-index", "--add", "--cacheinfo", &entry];
+    shadow.repo.run(&args).expect("the entry is written");
+
+    write(&fx.root, "a.txt", "a\n");
+    let row = call(&shadow, "a");
+
+    assert!(!ran.exists(), "git looked into the nested repository");
+    assert_eq!(fx.paths_in(&row.after), ["README", "a.txt"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_snapshot_that_fails_leaves_no_nested_repository_in_the_index() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    let shadow = started(&fx, 100);
+    let ran = with_programs_of_its_own(&fx, &fx.root.join("nested"));
+    write(&fx.root, "closed.txt", "closed\n");
+    let closed = fx.root.join("closed.txt");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).expect("closed");
+    if fs::read(&closed).is_ok() {
+        // Running as a user permissions do not bind: the failure cannot be made.
+        return;
+    }
+
+    for _ in 0..2 {
+        let refusal = shadow.snapshot(Kind::Call, "x", None, None);
+        refusal.expect_err("closed.txt cannot be read");
+        let staged = shadow.repo.run(&["ls-files", "--stage"]).expect("lists");
+        assert!(!staged.contains("160000"), "{staged}");
+    }
+    assert!(!ran.exists(), "git looked into the nested repository");
+}
+
 #[test]
 fn a_change_inside_only_a_nested_repository_is_not_a_change() {
     let fx = Fixture::new();

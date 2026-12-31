@@ -11,6 +11,7 @@ mod ahead;
 mod files;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
+mod gate;
 mod hooks;
 mod imports;
 mod paths;
@@ -230,7 +231,7 @@ pub(crate) struct Config {
     pub(crate) claude_rule_directories: Vec<String>,
     /// The user's home, where a path with `~` starts.
     pub(crate) home: Option<PathBuf>,
-    /// What no import may bring in.
+    /// What no context file may bring in, by its name or through a link or an import.
     pub(crate) closed: Option<ClosedFiles>,
     /// Rules already read for a workspace root under this registered configuration.
     pub(crate) rules_cache: Mutex<HashMap<PathBuf, Arc<crate::prompt::LoadedRules>>>,

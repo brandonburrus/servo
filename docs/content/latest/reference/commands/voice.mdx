@@ -25,13 +25,16 @@ ask first, because `/voice` can download them again.
 Removed the voice model, 722 MB. /voice downloads it again.
 ```
 
+It refuses while a terminal's voice input has the files in use. Close that terminal,
+or wait 5 minutes after its last recording.
+
 With nothing downloaded it says so and exits `0`. It works while the `voice`
 plugin is off.
 
 | Exit | When |
 |---|---|
 | `0` | The files were removed, or there were none. |
-| `2` | A download is running, a file could not be deleted, or this build has no voice input. |
+| `2` | A download is running, the files are in use, a file could not be deleted, or this build has no voice input. |
 
 ## Agent access
 

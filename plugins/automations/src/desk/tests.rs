@@ -7,8 +7,8 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use jiff::ZonedDateTime;
 use servo_agent_sdk::{
-    CheckScript, Checked, DecisionRequest, Error, GitHubReader, GitHubRepository, Input,
-    ModelAnswer, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest,
+    AutomationRun, CheckScript, Checked, DecisionRequest, Error, GitHubReader, GitHubRepository,
+    Input, ModelAnswer, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest,
     RunState, RunStatus, RunTells, Runner, SeenSession, SessionId, Sha256Hex, StartRun, TurnId,
     WorkflowOutlook,
 };
@@ -55,11 +55,24 @@ pub(crate) struct FakeHost {
     /// The service, and why it cannot be had.
     pub(crate) service: Mutex<bool>,
     pub(crate) no_service: Mutex<Option<String>>,
+    /// What somebody else does while a session starts, or while the sessions are looked at.
+    pub(crate) meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Why nothing can say how a run stands.
+    pub(crate) unreadable: Mutex<Option<String>>,
+    /// The session of a run whose start nobody wrote down.
+    pub(crate) lost: Mutex<Option<SessionId>>,
 }
 
 impl FakeHost {
     pub(crate) fn told(&self) -> Vec<String> {
         std::mem::take(&mut *self.told.lock().expect("told"))
+    }
+
+    fn do_meanwhile(&self) {
+        let other = self.meanwhile.lock().expect("meanwhile").take();
+        if let Some(other) = other {
+            other();
+        }
     }
 
     pub(crate) fn count(&self) -> usize {
@@ -101,7 +114,12 @@ impl RunHost for FakeHost {
             .with_workflow(run.workflow.as_ref().map(|_| known())))
     }
 
+    async fn begun(&self, _: &AutomationRun, _: SystemTime) -> Result<Option<SessionId>> {
+        Ok(self.lost.lock().expect("lost").clone())
+    }
+
     async fn start(&self, run: StartRun) -> Result<SessionId> {
+        self.do_meanwhile();
         if let Some(why) = &*self.refuses.lock().expect("refuses") {
             return Err(Error::Other(why.clone()));
         }
@@ -126,6 +144,9 @@ impl RunHost for FakeHost {
     }
 
     async fn status(&self, session: &SessionId, _: Option<&TurnId>) -> Result<RunStatus> {
+        if let Some(why) = &*self.unreadable.lock().expect("unreadable") {
+            return Err(Error::Other(why.clone()));
+        }
         let status = self.status.lock().expect("status");
         let status = status.get(session.as_str()).cloned();
         status.ok_or_else(|| Error::Other("its session is gone".to_owned()))
@@ -169,6 +190,7 @@ impl RunHost for FakeHost {
         since: SystemTime,
         known: &[SessionId],
     ) -> Result<Vec<SeenSession>> {
+        self.do_meanwhile();
         let sessions = self.sessions.lock().expect("sessions").clone();
         let seen = sessions.into_iter();
         Ok(seen
@@ -245,6 +267,7 @@ impl Office {
             store: Store::new(home.path().join(".servo")),
             host: Arc::clone(&host) as _,
             day_cost_micros: 25_000_000,
+            awake_since: None,
         };
         Self {
             desk,
@@ -282,7 +305,10 @@ impl Office {
             scripts,
             gh: Some(PathBuf::from("/usr/bin/gh")),
         };
-        let on = self.desk.turn_on("news", approved, &clock(at));
+        let at = clock(at).timestamp();
+        let store = &self.desk.store;
+        store.forget_old("news", at).expect("forgotten");
+        let on = store.change_now(|state| state.turn_on("news", approved, at));
         on.expect("turned on");
     }
 
@@ -503,7 +529,7 @@ async fn a_run_that_cannot_start_is_told_once_for_each_reason() {
         ["Automation news: Did not run: the project is not trusted"]
     );
     assert_eq!(office.log().len(), 2);
-    assert_eq!(office.state().day.runs, 2);
+    assert_eq!(office.state().day.runs, 0, "none of them ran");
     assert!(office.entry().runs.is_empty(), "its share is given back");
 
     *office.host.refuses.lock().expect("refuses") = None;
@@ -546,7 +572,7 @@ async fn a_run_whose_session_or_start_was_lost_has_failed() {
     office
         .desk
         .store
-        .change(|state| {
+        .change_now(|state| {
             let entry = state.automations.get_mut("news").expect("it");
             entry.runs[0].session = None;
         })
@@ -555,6 +581,145 @@ async fn a_run_whose_session_or_start_was_lost_has_failed() {
     assert_eq!(office.entry().runs.len(), 1);
     office.tick("28 10:11").await;
     assert_eq!(office.log()[1], "failed: Servo was stopped while it began");
+}
+
+#[tokio::test]
+async fn a_run_goes_on_while_nothing_can_say_how_it_stands() {
+    let office = Office::new();
+    office.turn_on(HOURLY, "", "28 08:00");
+    office.tick("28 09:00").await;
+    let before = office.entry().runs;
+    *office.host.unreadable.lock().expect("unreadable") = Some("config.json is wrong".to_owned());
+    office.tick("28 10:00").await;
+    assert_eq!(office.entry().runs, before);
+    assert_eq!(office.host.count(), 1, "it is one run at a time");
+    assert!(office.log().is_empty());
+
+    *office.host.unreadable.lock().expect("unreadable") = None;
+    office.host.is(1, done("All read", 700_000));
+    office.tick("28 10:01").await;
+    assert_eq!(office.state().day.spent.cost_micros, 700_000);
+    assert_eq!(office.host.count(), 2);
+
+    // It has stopped, and nothing says how for a whole day.
+    office.host.is(2, done("Lost", 0));
+    *office.host.unreadable.lock().expect("unreadable") = Some("the log is broken".to_owned());
+    office.tick("29 10:00").await;
+    assert_eq!(office.entry().runs.len(), 1);
+    office.tick("29 10:02").await;
+    assert_eq!(
+        office.log().last().expect("a line"),
+        "failed: the log is broken"
+    );
+}
+
+#[tokio::test]
+async fn a_session_that_nobody_wrote_down_is_found_again() {
+    let office = Office::new();
+    office.turn_on(HOURLY, "goes_to: continue\n", "28 08:00");
+    office.tick("28 09:00").await;
+    let lose = office.desk.store.change_now(|state| {
+        let entry = state.automations.get_mut("news").expect("it");
+        entry.runs[0].session = None;
+        entry.recent.clear();
+        entry.going = None;
+    });
+    lose.expect("changed");
+    *office.host.lost.lock().expect("lost") = Some(SessionId::from("sess_1".to_owned()));
+    let now = |at: &str| office.desk.wants(&clock(at)).expect("a state");
+    assert!(!now("28 09:01"));
+    assert!(now("28 09:02"));
+    office.tick("28 09:02").await;
+    let entry = office.entry();
+    assert_eq!(
+        entry.runs[0].session.as_ref().map(SessionId::as_str),
+        Some("sess_1")
+    );
+    assert!(entry.going.is_some());
+    office.host.is(1, done("Read", 5));
+    office.tick("28 09:03").await;
+    assert_eq!(office.log(), ["completed: "]);
+}
+
+/// What the owner approves of `news` while something else goes on.
+fn approves(office: &Office, text: String, at: &str) {
+    let (store, at) = (office.desk.store.clone(), clock(at).timestamp());
+    let approved = office.entry().approved.expect("it was on");
+    let approve = move || {
+        store
+            .write(&store.file("news"), text.as_bytes())
+            .expect("written");
+        let approved = Approved { text, ..approved };
+        let on = store.change_now(|state| state.turn_on("news", approved, at));
+        on.expect("on");
+    };
+    *office.host.meanwhile.lock().expect("meanwhile") = Some(Box::new(approve));
+}
+
+#[tokio::test]
+async fn one_that_is_approved_again_meanwhile_stays_on() {
+    // While a check of it is made.
+    let office = Office::new();
+    office.turn_on("session: { ends: true }", "", "28 08:00");
+    let text = office.entry().approved.expect("it").text;
+    approves(&office, text.clone(), "28 08:01");
+    office.tick("28 08:01").await;
+    assert!(office.entry().on, "{:?}", office.entry().off_why);
+
+    // While a run of the one before it starts.
+    let office = Office::new();
+    office.turn_on(DAILY, "", "28 08:00");
+    let entry = office.entry();
+    let store = &office.desk.store;
+    let other = store.change_now(|state| {
+        state.automations.insert("alpha".to_owned(), entry.clone());
+    });
+    other.expect("changed");
+    let text = entry.approved.expect("it").text;
+    store
+        .write(&store.file("alpha"), text.as_bytes())
+        .expect("written");
+    approves(&office, text.replace(DAILY, HOURLY), "28 08:59");
+    office.tick("28 09:00").await;
+    assert_eq!(office.host.count(), 1);
+    assert!(office.entry().on, "{:?}", office.entry().off_why);
+    assert!(office.host.told().is_empty());
+}
+
+#[tokio::test]
+async fn a_time_is_late_only_when_the_service_was_away() {
+    for (awake, runs) in [("28 08:00", 1), ("28 09:01", 0)] {
+        let mut office = Office::new();
+        office.turn_on(DAILY, "missed: skip\n", "28 08:00");
+        office.desk.awake_since = Some(clock(awake).timestamp());
+        office.tick("28 09:02").await;
+        assert_eq!(office.host.count(), runs, "{:?}", office.log());
+    }
+}
+
+#[tokio::test]
+async fn a_state_of_a_later_version_is_left_alone() {
+    let office = Office::new();
+    office.turn_on(DAILY, "", "28 08:00");
+    let store = &office.desk.store;
+    let text = fs::read_to_string(store.state_file()).expect("a state");
+    let newer = text.replacen("\"on\":true", "\"on\":true,\"mood\":\"calm\"", 1);
+    store
+        .write(&store.state_file(), newer.as_bytes())
+        .expect("written");
+    office.tick("28 09:00").await;
+    let kept = fs::read_to_string(store.state_file()).expect("a state");
+    assert!(kept.contains("\"mood\":\"calm\""), "{kept}");
+
+    let later = kept.replacen("\"version\":1", "\"version\":2", 1);
+    store
+        .write(&store.state_file(), later.as_bytes())
+        .expect("written");
+    assert!(store.change_now(|state| state.automations.clear()).is_err());
+    assert_eq!(
+        fs::read_to_string(store.state_file()).expect("a state"),
+        later
+    );
 }
 
 #[tokio::test]
@@ -604,7 +769,7 @@ async fn a_removed_automation_is_kept_until_its_run_ends() {
     let office = Office::new();
     office.turn_on(DAILY, "", "28 08:00");
     office.tick("28 09:00").await;
-    office.desk.turn_off("news", "", false).await.expect("off");
+    office.desk.turn_off("news").await.expect("off");
     fs::remove_file(office.desk.store.file("news")).expect("removed");
     office.tick("28 09:01").await;
     assert_eq!(office.state().automations.len(), 1);

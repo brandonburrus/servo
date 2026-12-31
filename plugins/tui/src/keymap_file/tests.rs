@@ -810,3 +810,14 @@ fn names_that_mean_nothing_share_a_warning_for_each_kind() {
         ]
     );
 }
+
+include!("../../../../testing/jsonc/cases.rs");
+
+#[test]
+fn the_file_is_read_in_the_dialect_it_shares_with_the_config() {
+    for (text, is_read) in JSONC_CASES {
+        let (_, warnings) = from_text(text);
+        let is_refused = |warning: &Warning| warning.message.contains("using the default keys");
+        assert_eq!(!warnings.iter().any(is_refused), *is_read, "{text}");
+    }
+}

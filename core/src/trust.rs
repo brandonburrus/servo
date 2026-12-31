@@ -31,6 +31,7 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as
 use nix::fcntl::OFlag;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{PROJECT_FILE, Sha256Hex, folded_name, lock_beside};
 use sha2::{Digest as _, Sha256};
 
@@ -49,6 +50,9 @@ pub use servo_agent_sdk::TRUST_FILE;
 
 /// The trust store format this build writes.
 pub const TRUST_VERSION: u64 = 2;
+
+/// The most bytes read of the store, and of the lists beside it.
+const MOST_STORED: u64 = 64 * 1024 * 1024;
 
 /// The file that makes a directory a skill.
 const SKILL_FILE: &str = "SKILL.md";
@@ -388,20 +392,16 @@ impl ProjectContent {
         new: Option<&str>,
     ) -> bool {
         let hash = |text: &str| -> [u8; 32] { Sha256::digest(text.as_bytes()).into() };
-        let Some(path) = path
-            .strip_prefix(self.root.as_path())
-            .ok()
-            .and_then(Path::to_str)
-        else {
+        let Some(path) = self.name_of(path) else {
             return false;
         };
         let mut expected = self.files.clone();
-        let at = expected.iter().position(|(file, _)| file == path);
+        let at = expected.iter().position(|(file, _)| *file == path);
         match (at, old, new) {
             (Some(at), Some(old), _) if expected[at].1 != hash(old) => return false,
             (Some(at), Some(_), Some(new)) => expected[at].1 = hash(new),
             (Some(at), Some(_), None) => drop(expected.remove(at)),
-            (None, None, Some(new)) => expected.push((path.to_owned(), hash(new))),
+            (None, None, Some(new)) => expected.push((path, hash(new))),
             _ => return false,
         }
         expected.sort();
@@ -413,14 +413,19 @@ impl ProjectContent {
     /// Whether the file at `path` held `text` when this was read.
     pub(crate) fn has(&self, path: &Path, text: &str) -> bool {
         let hash: [u8; 32] = Sha256::digest(text.as_bytes()).into();
-        path.strip_prefix(self.root.as_path())
-            .ok()
-            .and_then(Path::to_str)
-            .is_some_and(|path| {
-                self.files
-                    .iter()
-                    .any(|(file, held)| file == path && *held == hash)
-            })
+        self.name_of(path).is_some_and(|path| {
+            let mut files = self.files.iter();
+            files.any(|(file, held)| *file == path && *held == hash)
+        })
+    }
+
+    /// The name of the file at `path` among [`files`](Self::files), however the person came to
+    /// its folder. The root has its links followed, and a path from config is as it was given.
+    /// A link at the end is a file of the project itself.
+    fn name_of(&self, path: &Path) -> Option<String> {
+        let path = crate::config::canonical_parent(path);
+        let below = path.strip_prefix(self.root.as_path()).ok()?;
+        below.to_str().map(str::to_owned)
     }
 
     /// The files the digest covers, by their path below the root.
@@ -794,14 +799,16 @@ impl Walk<'_> {
     }
 }
 
+/// A file by its path below the root, and the hash of its bytes.
+type FileHash = (String, [u8; 32]);
+
 /// Fingerprint `files` by the path and exact bytes of each, and each by its own
 /// bytes. Unreadable content fails closed rather than producing a digest that
 /// omits it.
-#[allow(clippy::type_complexity)]
 fn project_digest(
     root: &Path,
     files: Vec<String>,
-) -> Result<(Sha256Hex, Vec<(String, [u8; 32])>), TrustError> {
+) -> Result<(Sha256Hex, Vec<FileHash>), TrustError> {
     let mut hasher = Sha256::new();
     hasher.update(b"servo-project-content-v1\0");
     let mut fingerprinted = Vec::with_capacity(files.len());
@@ -1664,21 +1671,12 @@ impl TrustStore {
     /// Resolve the store under the environment's `SERVO_HOME`, or
     /// `$HOME/.servo`, with the same fallback rules as config.
     pub fn for_env(env: &std::collections::BTreeMap<String, String>) -> Result<Self, TrustError> {
-        let home = env
-            .get("SERVO_HOME")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                env.get("HOME")
-                    .filter(|value| !value.is_empty())
-                    .map(|home| PathBuf::from(home).join(".servo"))
-            })
-            .ok_or_else(|| {
-                TrustError::new(
-                    "could not locate servo's trust store",
-                    "set SERVO_HOME or HOME to a directory for servo's state",
-                )
-            })?;
+        let home = crate::config::servo_home(env).ok_or_else(|| {
+            TrustError::new(
+                "could not locate servo's trust store",
+                "set SERVO_HOME or HOME to a directory for servo's state",
+            )
+        })?;
         Ok(Self::at(home.join(TRUST_FILE)))
     }
 
@@ -1749,6 +1747,22 @@ impl TrustStore {
         self.mutate(|state| Ok(state.grant(content)))
     }
 
+    /// Trust `after` in place of `before`, when the project is still trusted with that. Returns
+    /// whether it was: it can have been revoked since.
+    pub(crate) fn renew(
+        &self,
+        before: &ProjectContent,
+        after: &ProjectContent,
+    ) -> Result<bool, TrustError> {
+        let mut is_trusted = false;
+        self.mutate(|state| {
+            let standing = state.standing(before, || state.inheritance(before));
+            is_trusted = standing.is_trusted();
+            Ok(is_trusted && state.grant(after))
+        })?;
+        Ok(is_trusted)
+    }
+
     /// Remove trust for `root`, whatever content it was granted for, and every
     /// approval scoped to that root. Returns whether the store changed.
     pub fn revoke(&self, root: &ProjectRoot) -> Result<bool, TrustError> {
@@ -1770,6 +1784,18 @@ impl TrustStore {
     /// changed digest replaces the old approval only when the person approves the
     /// new definition.
     pub fn approve(
+        &self,
+        content: &ProjectContent,
+        plugin: &str,
+        entry: &str,
+        definition_sha256: &Sha256Hex,
+    ) -> Result<bool, TrustError> {
+        validate_approved(plugin)?;
+        self.approve_any(content, plugin, entry, definition_sha256)
+    }
+
+    /// [`approve`](Self::approve), also of a name that is trusted by itself.
+    fn approve_any(
         &self,
         content: &ProjectContent,
         plugin: &str,
@@ -1817,7 +1843,7 @@ impl TrustStore {
                 "check the name of its folder in .servo/workflows",
             )
         })?;
-        self.approve(content, WORKFLOWS, name, &Sha256Hex::new(hash))
+        self.approve_any(content, WORKFLOWS, name, &Sha256Hex::new(hash))
     }
 
     /// Remove a single entry approval for `root`. Returns whether the store
@@ -1828,7 +1854,7 @@ impl TrustStore {
         plugin: &str,
         entry: &str,
     ) -> Result<bool, TrustError> {
-        validate_plugin(plugin)?;
+        validate_approved(plugin)?;
         validate_entry(entry)?;
         self.mutate(|state| {
             Ok(state
@@ -1852,11 +1878,9 @@ impl TrustStore {
     }
 
     fn read_state(&self) -> Result<StoreState, TrustError> {
-        let text = match fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(StoreState::default());
-            }
+        let text = match files::read_text(&self.path, MOST_STORED) {
+            Ok(Some(text)) => text,
+            Ok(None) => return Ok(StoreState::default()),
             Err(error) => {
                 return Err(TrustError::new(
                     format!(
@@ -2153,6 +2177,19 @@ fn validate_plugin(plugin: &str) -> Result<(), TrustError> {
     Ok(())
 }
 
+/// Refuse an approval in the name of a kind that is trusted by name, which the store keeps in
+/// the same place.
+fn validate_approved(plugin: &str) -> Result<(), TrustError> {
+    validate_plugin(plugin)?;
+    if TRUSTED_BY_NAME.contains(&plugin) {
+        return Err(TrustError::new(
+            format!("{plugin} are trusted by name and have no entries to approve"),
+            "run servo trust grant in the project to trust those it has",
+        ));
+    }
+    Ok(())
+}
+
 fn validate_entry(entry: &str) -> Result<(), TrustError> {
     if entry.is_empty()
         || entry.len() > MAX_APPROVAL_FIELD_LEN
@@ -2181,25 +2218,12 @@ fn validate_sha256(hash: &str, what: &str) -> Result<(), TrustError> {
     Ok(())
 }
 
+/// Make `path` a folder for the owner alone, also when it is there.
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
-    match fs::DirBuilder::new().recursive(true).create(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            if !fs::metadata(path)?.is_dir() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    "the trust store directory path is not a directory",
-                ));
-            }
-        }
-        Err(error) => return Err(error),
-    }
-    #[cfg(unix)]
-    {
-        let mode = fs::metadata(path)?.permissions().mode();
-        if mode & 0o077 != 0 {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-        }
+    files::private_dir(path)?;
+    let mode = fs::metadata(path)?.permissions().mode();
+    if mode & 0o077 != 0 {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
 }

@@ -65,7 +65,7 @@ impl Attended<'_> {
         let tab = &mut self.telling.tab;
         {
             let app = self.shared.app();
-            if !app.look.tab {
+            if !app.look.tab_status {
                 return;
             }
             tab.stands = tab.stands.next(&app, away);

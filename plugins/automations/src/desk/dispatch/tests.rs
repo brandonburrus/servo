@@ -118,7 +118,7 @@ async fn without_an_answer_the_run_gets_a_new_session() {
     office
         .desk
         .store
-        .change(|state| state.automations.get_mut("news").expect("it").day.asked = MOST)
+        .change_now(|state| state.automations.get_mut("news").expect("it").day.asked = MOST)
         .expect("changed");
     let before = office.host.asked.lock().expect("asked").len();
     ends(&office, "three", "28 08:13");

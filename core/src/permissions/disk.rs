@@ -24,6 +24,14 @@ pub(super) enum Found {
     Unsure,
 }
 
+/// What a pattern matches.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Matches {
+    pub(super) found: Vec<PathBuf>,
+    /// Folders it goes through that hold more than may be looked at.
+    pub(super) unread: Vec<PathBuf>,
+}
+
 impl Disk {
     pub(super) fn new() -> Self {
         Self {
@@ -76,13 +84,11 @@ impl Disk {
         Found::No
     }
 
-    /// The names in a folder.
-    pub(super) fn names(&self, folder: &Path) -> Vec<String> {
-        self.entries(folder)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .collect()
+    /// The names in a folder. `None` when there are more than may be looked at.
+    pub(super) fn names(&self, folder: &Path) -> Option<Vec<String>> {
+        let entries = self.entries(folder)?;
+        let names = entries.iter().map(std::fs::DirEntry::file_name);
+        Some(names.filter_map(|name| name.into_string().ok()).collect())
     }
 
     /// The paths a pattern matches from `place`, or the pattern itself, as bash
@@ -90,7 +96,8 @@ impl Disk {
     ///
     /// It matches a little more than bash does: names that start with a dot, and
     /// any depth for `**`.
-    pub(super) fn matches(&self, pattern: &str, place: &Path) -> Vec<PathBuf> {
+    pub(super) fn matches(&self, pattern: &str, place: &Path) -> Matches {
+        let mut unread = Vec::new();
         let mut found = vec![if pattern.starts_with('/') {
             PathBuf::from("/")
         } else {
@@ -107,7 +114,14 @@ impl Disk {
             let deep = part == "**";
             let mut next = Vec::new();
             while let Some(path) = found.pop() {
-                for entry in self.entries(&path).unwrap_or_default() {
+                let Some(entries) = self.entries(&path) else {
+                    unread.push(path.clone());
+                    if deep {
+                        next.push(path);
+                    }
+                    continue;
+                };
+                for entry in entries {
                     let name = entry.file_name();
                     if !shape.matches(&name.to_string_lossy()) {
                         continue;
@@ -124,10 +138,10 @@ impl Disk {
             found = next;
         }
         found.retain(|path| path.symlink_metadata().is_ok());
-        if found.is_empty() {
+        if found.is_empty() && unread.is_empty() {
             found.push(place.join(unescaped(pattern)));
         }
-        found
+        Matches { found, unread }
     }
 }
 

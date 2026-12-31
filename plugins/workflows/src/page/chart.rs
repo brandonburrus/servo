@@ -55,7 +55,7 @@ pub(crate) fn plan(workflow: &Workflow) -> Diagram {
     // The names and the lines of the file are all that is on it.
     let screen = Screen::new(
         Vec::new(),
-        Vec::new(),
+        Arc::default(),
         BTreeMap::new(),
         Arc::new(str::to_owned),
     );

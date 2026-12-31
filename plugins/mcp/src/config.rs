@@ -14,7 +14,7 @@ use servo_agent_sdk::packages::PackageWarning;
 use servo_agent_sdk::protocol::connection::GivenServer;
 use servo_agent_sdk::{
     CACHE_DIR, CommandSpec, ConfigScope, GivenServers, HostContext, LOCKS_DIR, OutsideSandbox,
-    PluginConfig, SettingsLayer, Sha256Hex,
+    PluginConfig, SecretName, SecretOwner, SettingsLayer, Sha256Hex,
 };
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -33,7 +33,7 @@ const MAX_DESCRIPTION_WORDS: usize = 60;
 pub(crate) const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Headers the transports set themselves, so a config cannot set them.
-const OWNED_HEADERS: &[&str] = &[
+pub(crate) const OWNED_HEADERS: &[&str] = &[
     "accept",
     "content-type",
     "mcp-session-id",
@@ -253,21 +253,40 @@ impl ServerDef {
     /// A SHA-256 digest of the exact effective definition.
     ///
     /// Project approvals compare this value, so any change to the server's identity,
-    /// transport, environment, headers, paths, or description invalidates approval.
+    /// transport, environment, headers, paths, or description invalidates approval. So does
+    /// having its variables filled in: the same text is another server where they are not.
     #[must_use]
     pub fn definition_sha256(&self) -> Sha256Hex {
         const DOMAIN: &str = "servo-mcp-server-definition-v1\0";
-        let canonical = serde_json::to_string(&self.to_json()).expect("the definition serializes");
+        let mut covered = self.to_json();
+        let filled = project_file::filled_names(self);
+        if !filled.is_empty() {
+            // No key of an entry is spelled like this.
+            covered["${}"] = json!(filled);
+        }
+        let covered = sorted(covered);
+        let canonical = serde_json::to_string(&covered).expect("the definition serializes");
         let digest = Sha256::digest([DOMAIN.as_bytes(), canonical.as_bytes()].concat());
         let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         Sha256Hex::new(hex)
     }
 
-    /// The entry as config writes it, for `servo mcp add`.
+    /// The entry as config writes it, for `servo mcp add`. An approval covers all of it.
     #[must_use]
     pub fn to_json(&self) -> Value {
+        // Every field is named, so that a new one is written here or left out on purpose.
+        let Self {
+            name: _,
+            transport,
+            description,
+            start,
+            timeout_s,
+            disabled: _,
+            packaged: _,
+            template: _,
+        } = self;
         let mut entry = Map::new();
-        match &self.transport {
+        match transport {
             Transport::Stdio {
                 command,
                 args,
@@ -297,7 +316,7 @@ impl ServerDef {
                 oauth,
                 insecure,
             } => {
-                entry.insert("type".into(), Value::String(self.transport.kind().into()));
+                entry.insert("type".into(), Value::String(transport.kind().into()));
                 entry.insert("url".into(), Value::String(url.as_str().to_owned()));
                 if !headers.is_empty() {
                     entry.insert("headers".into(), sources_json(headers));
@@ -310,13 +329,13 @@ impl ServerDef {
                 }
             }
         }
-        if let Some(description) = &self.description {
+        if let Some(description) = description {
             entry.insert("description".into(), Value::String(description.clone()));
         }
-        if self.start == Start::Eager {
-            entry.insert("start".into(), Value::String(self.start.as_str().into()));
+        if *start == Start::Eager {
+            entry.insert("start".into(), Value::String(start.as_str().into()));
         }
-        if let Some(seconds) = self.timeout_s {
+        if let Some(seconds) = timeout_s {
             entry.insert("timeout_s".into(), json!(seconds));
         }
         // In key order, because the hash of an approval covers it.
@@ -334,17 +353,23 @@ fn sources_json(sources: &BTreeMap<String, ValueSource>) -> Value {
 }
 
 fn oauth_json(oauth: &OAuthConfig) -> Value {
+    let OAuthConfig {
+        client_id,
+        client_secret,
+        scopes,
+        callback_port,
+    } = oauth;
     let mut entry = Map::new();
-    if let Some(client_id) = &oauth.client_id {
+    if let Some(client_id) = client_id {
         entry.insert("client_id".into(), Value::String(client_id.clone()));
     }
-    if let Some(secret) = &oauth.client_secret {
+    if let Some(secret) = client_secret {
         entry.insert("client_secret".into(), json!({ "secret": secret }));
     }
-    if !oauth.scopes.is_empty() {
-        entry.insert("scopes".into(), json!(oauth.scopes));
+    if !scopes.is_empty() {
+        entry.insert("scopes".into(), json!(scopes));
     }
-    if let Some(port) = oauth.callback_port {
+    if let Some(port) = callback_port {
         entry.insert("callback_port".into(), json!(port));
     }
     Value::Object(entry)
@@ -366,13 +391,7 @@ pub fn is_valid_name(name: &str) -> bool {
 /// Whether `name` could be the name of a stored secret, as the store spells them.
 #[must_use]
 pub fn is_valid_secret_name(name: &str) -> bool {
-    (1..=200).contains(&name.len())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
-        && !name.starts_with('/')
-        && !name.ends_with('/')
-        && !name.contains("//")
+    SecretName::parse(name).is_some()
 }
 
 /// The `mcp` block as one file writes it.
@@ -596,6 +615,8 @@ fn keys<T: for<'de> Deserialize<'de>>(at: &Where<'_>, value: &Value) -> Result<T
 
 /// Where a problem is, for the message that names it.
 struct Where<'a> {
+    /// Whether a project wrote it, which may name fewer secrets than the owner.
+    project: bool,
     file: &'a str,
     /// The path of the object that the file has its servers in.
     servers: &'a str,
@@ -623,6 +644,7 @@ impl Where<'_> {
 /// `file` is only for the message, and may be empty.
 pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, McpError> {
     let at = Where {
+        project: false,
         file,
         servers: "mcp.servers",
         server: name,
@@ -643,11 +665,30 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
 /// A project must not learn what the owner's environment holds, so nothing is filled in.
 fn parse_literal(name: &str, entry: &Value, file: &str) -> Result<ServerDef, McpError> {
     let at = Where {
+        project: true,
         file,
         servers: "mcp.servers",
         server: name,
     };
     parse_entry(&at, entry, None)
+}
+
+/// Refuse `def` for a file of `scope` that would not take it, or would read it otherwise than
+/// whoever wrote it meant.
+pub(crate) fn check_for(def: &ServerDef, scope: ConfigScope) -> Result<(), McpError> {
+    if scope != ConfigScope::Project {
+        return Ok(());
+    }
+    if let Some(name) = project_file::named(def).first() {
+        return Err(McpError::config(
+            format!(
+                "mcp.servers.{} has the variable {name}, and a project's .servo.json fills none in",
+                def.name
+            ),
+            "write the value, name a stored secret, or add the server to your user config",
+        ));
+    }
+    parse_literal(&def.name, &def.to_json(), "").map(drop)
 }
 
 /// Parse and validate one server of a file of another tool, in the shape of an
@@ -658,6 +699,7 @@ pub(crate) fn parse_template(
     template: Template,
 ) -> Result<ServerDef, McpError> {
     let at = Where {
+        project: true,
         file: "",
         servers: "mcpServers",
         server: name,
@@ -983,18 +1025,30 @@ fn secret_reference(
             ));
         }
     };
-    if !is_valid_secret_name(name) {
+    let Some(owner) = SecretName::parse(name).map(|name| name.owner()) else {
         return Err(at.error(
             key,
             format!("names the secret {name}, which is not a valid secret name"),
             "secret names are letters, digits, and . _ / -, up to 200 characters",
         ));
-    }
-    if name.starts_with("mcp/") {
+    };
+    let own = match owner {
+        SecretOwner::McpLogin => {
+            return Err(at.error(
+                key,
+                format!("names the reserved secret {name}"),
+                "the mcp/ prefix is reserved for MCP logins; store the value under another name",
+            ));
+        }
+        SecretOwner::GitHub => "github/",
+        SecretOwner::Provider => "provider/",
+        _ => return Ok(name.clone()),
+    };
+    if at.project {
         return Err(at.error(
             key,
-            format!("names the reserved secret {name}"),
-            "the mcp/ prefix is reserved for MCP logins; store the value under another name",
+            format!("names the secret {name}, which is the owner's for Servo itself"),
+            &format!("a project's server cannot have a secret that starts with {own}; store one for it under another name"),
         ));
     }
     Ok(name.clone())

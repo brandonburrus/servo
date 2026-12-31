@@ -140,9 +140,22 @@ fn a_file_a_line_writes_is_held_against_the_rules() {
             ("ln migrations/1.sql x", one),
             ("dd if=a of=migrations/1.sql", one),
             ("sed -i s/a/b/ migrations/1.sql", one),
-            ("sed -Ei.bak s/a/b/ migrations/1.sql", one),
+            (
+                "sed -Ei.bak s/a/b/ migrations/1.sql",
+                &["write migrations/1.sql", "write migrations/1.sql.bak"],
+            ),
+            (
+                "sed --in-pl='old/*' p migrations/1.sql",
+                &["write migrations/1.sql"],
+            ),
+            ("sed -i'../migrations/x-*' p src/main.rs", &[]),
+            (
+                "cd src && sed -i'../migrations/x-*' p main.rs",
+                &["write migrations/x-main.rs"],
+            ),
+            ("shred -n 3 migrations/1.sql", one),
             ("sed -n -i '' -e p migrations/1.sql", one),
-            ("sed --in-place=.bak p migrations/1.sql", one),
+            ("sed --in-place p migrations/1.sql", one),
             ("git add migrations/1.sql", one),
             ("git rm migrations/1.sql", one),
             ("git restore migrations/1.sql", one),
@@ -349,6 +362,11 @@ fn a_path_starts_from_where_the_shell_is() {
             ("cd src && rm ../migrations/1.sql", one),
             ("pushd migrations && rm 1.sql", one),
             ("pushd migrations; popd; rm migrations/1.sql", one),
+            ("pushd -n src && rm migrations/1.sql", one),
+            ("pushd -n migrations && rm 1.sql", &[]),
+            ("pushd -n migrations; popd; rm 1.sql", one),
+            ("cd -P -- migrations && rm 1.sql", one),
+            ("cd -- -dir && rm ../migrations/1.sql", one),
             ("(cd migrations && rm 1.sql)", one),
             ("(cd migrations); rm 1.sql", &[]),
             ("cd migrations | rm 1.sql", &[]),
@@ -424,6 +442,8 @@ fn taking_away_a_folder_takes_what_it_holds() {
             ("rm -rf *", folder),
             ("chmod -R 700 migrations", folder),
             ("chmod 700 migrations", &[]),
+            ("chmod --rec 700 migrations", folder),
+            ("chgrp -R staff migrations", folder),
             ("git rm -r migrations", folder),
             ("git add .", &[]),
             ("rm -rf src empty certs", &[]),
@@ -480,6 +500,19 @@ fn a_folder_too_large_to_look_through_is_asked_about() {
         let examined = project.examine("rm -rf large", &rules);
         assert_eq!(examined.verdict(), ASK, "nobody knows that it holds one");
         assert_eq!(examined.items.len(), 1);
+        for line in [
+            "rm large/*",
+            "rm large/*.pem",
+            "mv large/* src",
+            "cp -r large/. src",
+            "rm **/x",
+        ] {
+            let examined = project.examine(line, &rules);
+            assert_eq!(examined.verdict(), ASK, "{line}");
+        }
+        // No rule is about anything in there.
+        let elsewhere = [rule("migrations/**", WRITE, verdict)];
+        assert_eq!(project.examine("rm large/*", &elsewhere).items, []);
     }
 }
 
