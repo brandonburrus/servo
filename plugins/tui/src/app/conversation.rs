@@ -1909,16 +1909,12 @@ impl Conversation {
             let ending = Ending::of_shell(exit_code, signal, timed_out, interrupted);
             self.ended = Some((Work::Shell, ending));
         }
-        // A call that never started can still finish: malformed arguments
-        // take that path, and what the executor said about them is the only
-        // record of why the command did not run.
+        // A call that never started can still finish: malformed arguments take that
+        // path, and so does a command that was called as a tool. What it says is for
+        // the model, which corrects its call, so nothing is drawn. `/inspect` has it.
         if self.tool(call_id).is_none() {
-            let said = output_inline.trim();
-            if !said.is_empty() {
-                self.push_block(Block::Failure {
-                    problem: said.to_owned(),
-                    hint: "nothing to do: the model was told, and can correct its call".into(),
-                });
+            if !person {
+                self.drop_composing();
             }
             self.after_command(person);
             return true;

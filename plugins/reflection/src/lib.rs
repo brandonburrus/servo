@@ -124,7 +124,7 @@ impl Plugin for ReflectionPlugin {
         };
         registry.slash_command_with(
             Arc::new(slash),
-            SlashCommandOptions::new().topic(HelpTopic::Background),
+            SlashCommandOptions::new().topic(HelpTopic::Memory),
         );
         Ok(())
     }

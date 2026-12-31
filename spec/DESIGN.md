@@ -1864,13 +1864,16 @@ page's box and its rules hold here, with these of its own:
   TUI reads it from the workspace config; `servo run` is unchanged, and an
   unreadable value is an error naming both modes. `full` draws every block as
   described above. Condensed keeps the reader on the work rather than every step:
-  a long turn of thinking and successful commands should read as a short account
-  of what was done, while the answer and anything that went wrong stay in full.
+  a long turn of thinking and commands should read as a short account
+  of what was done, while the answer and anything the reader has to act on stay in full.
 - **What groups:** contiguous pure-thinking replies (reasoning with no prose),
-  commands that are composing, running, or finished successfully, and the answers
+  commands that are composing, running, or finished, failed ones included, and the answers
   of agents that completed fold into one unit. Model prose, notes, slash output,
-  user turns, and failed or stopped commands and agents stay visible and split groups; a failure is never hidden behind a
-  summary, because the failure is the news.
+  user turns, refused and stopped commands, and agents that ended any other way stay visible and split groups. A command that
+  failed is a step the model reads and goes on from, so the Transcript Rollup counts it like any other, and opening the group
+  shows its `✗` and its output.
+- **A call that never ran** draws nothing at any level, such as one with arguments that make no sense or a
+  command called as a tool: what is wrong with it is for the model, which corrects its call. `/inspect` lists it as a problem.
 - **The current action stays normal.** While a turn is in flight, a group at the
   tail of the turn keeps its newest active member rendered as it always is; when
   the next action arrives, the previous one rolls into the Transcript Rollup. An
@@ -1897,7 +1900,7 @@ page's box and its rules hold here, with these of its own:
   thinking is not the first component. The thought component's total is the sum
   of recorded thought windows at or above the thought floor, and the row
   has no token count. Commands
-  counts settled successes that did not load a skill, ask a question, start a
+  counts failures, and settled successes that did not load a skill, ask a question, start a
   background job or an agent, or call an MCP tool, background jobs counts successful
   `job start` invocations attached to those successes, agents started counts
   successful `agent start` invocations the same way, agents completed counts the

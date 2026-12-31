@@ -632,7 +632,7 @@ pub trait SlashCommand: Send + Sync + 'static {
 pub struct SlashCommandOptions { /* yielding: no, to named commands, or to every other one (yielding_last), kind: Option<String>, for_surface: bool, topic: Option<HelpTopic> */ }
 
 /// What /help groups a command by. A topic this build does not know is read as `Other`.
-pub enum HelpTopic { Sessions, Conversation, Model, Files, Background, Permissions, Setup, Other }
+pub enum HelpTopic { Sessions, Conversation, Model, Files, Background, Memory, Permissions, Setup, Other }
 
 /// Things a person set up and can use through a command, such as their own agents. Commands of
 /// the kind `Workflow` join a section named `Workflows`, each as one item with its entry.

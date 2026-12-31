@@ -4020,7 +4020,9 @@ fn group_summary_text(
     {
         let named = (start..end)
             .filter_map(|at| match blocks.get(at) {
-                Some(Block::Tool(tool)) if tool.state == ToolState::Ok => {
+                Some(Block::Tool(tool))
+                    if matches!(tool.state, ToolState::Ok | ToolState::Failed) =>
+                {
                     Some(tool.description.trim().to_owned())
                 }
                 _ => None,

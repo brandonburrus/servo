@@ -411,7 +411,7 @@ fn what_changed_while_the_person_reads_stays_as_they_read_it() {
         .expect("a command");
     app.preserve(tool);
     if let Some(Block::Tool(changed)) = app.blocks.get_mut(tool) {
-        changed.state = ToolState::Failed;
+        changed.state = ToolState::Stopped;
     }
     app.touch(tool);
     // All but the last row of it, which says how much is new.
@@ -424,7 +424,7 @@ fn what_changed_while_the_person_reads_stays_as_they_read_it() {
     assert_eq!(under(&shown(&mut app)), under(&read), "the page changed it");
     press(&mut app, KeyCode::End, KeyModifiers::CONTROL);
     let rows = press(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    assert!(rows.contains('✗'), "it is shown once they return: {rows}");
+    assert!(rows.contains('■'), "it is shown once they return: {rows}");
 }
 
 /// The only unit there is was still growing when the person scrolled away from it.

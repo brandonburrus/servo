@@ -8930,6 +8930,11 @@
           "type": "string"
         },
         {
+          "const": "memory",
+          "description": "What Servo remembers, and what it learns from past sessions.",
+          "type": "string"
+        },
+        {
           "const": "permissions",
           "description": "What may run, and what it can reach.",
           "type": "string"

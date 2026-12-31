@@ -1926,6 +1926,8 @@ pub enum HelpTopic {
     Files,
     /// Agents, jobs, and whatever else goes on while the person does something else.
     Background,
+    /// What Servo remembers, and what it learns from past sessions.
+    Memory,
     /// What may run, and what it can reach.
     Permissions,
     /// Settings, colours, keys, plugins, and Servo itself.
