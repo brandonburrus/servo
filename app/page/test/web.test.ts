@@ -1,6 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { webcrypto } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type * as Servo from "servo-protocol";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -346,6 +346,43 @@ describe.skipIf(!CHROMIUM || !SERVO)("the page of `servo web`", () => {
         await own.shows("sh -c");
         await own.run(`document.querySelector('[aria-label="Stop Server"]').click()`);
         await own.becomes("the job is stopped", `!document.querySelector('[aria-label="Stop Server"]')`);
+      } finally {
+        await web.end();
+      }
+    }), 60_000);
+
+  test("shows automations, and starts a workflow", () =>
+    World.with([{ text: "Hello Ada." }, { text: "She was greeted." }], "all", async (world) => {
+      const put = (path: string, text: string) => {
+        mkdirSync(join(world.home, ".servo", path, ".."), { recursive: true });
+        writeFileSync(join(world.home, ".servo", path), text);
+      };
+      put("automations/tidy.md", `---\ndescription: Tidy the folder\ncwd: ${world.project}\non:\n  - every: 1d\nlimits: { tokens: 1000, day_tokens: 1000 }\n---\nTidy it.\n`);
+      put("workflows/greet/WORKFLOW.md", "---\nname: greet\ndescription: Say hello to somebody\ninputs:\n  who (text): Whom to greet\n---\n\n# Greet\n\nSay hello to {{who}}.\n");
+      const web = await serves(world);
+      try {
+        const own = await tab();
+        await own.go(web.link);
+        await own.press("Choose a folder…");
+        await own.becomes("the folder is there", `!!${named("work", "dialog")}`);
+        await own.run(`${named("work", "dialog")}.closest("button").click()`);
+        await own.press("Open work");
+        await own.press("Not now\nIt stays in the settings");
+        await own.shows("New session in work");
+        await own.run(`${named("Automations")}.closest("button").click()`);
+        await own.becomes("the automation is listed", `!!document.querySelector('[aria-label="Open Tidy the folder"]')`);
+        await own.run(`document.querySelector('[aria-label="Open Tidy the folder"]').click()`);
+        await own.shows("It has not run yet.");
+
+        await own.run(`${named("Workflows")}.closest("button").click()`);
+        await own.press("Start…");
+        await own.becomes("it asks whom", `!!document.querySelector("dialog input")`);
+        await own.run(`document.querySelector("dialog input").focus()`);
+        await own.type("Ada");
+        await own.press("Start");
+        await own.shows("Greet workflow finished");
+        expect(world.requests().some((it) => it.includes("Say hello to Ada."))).toBe(true);
+        expect(await own.run("location.pathname")).toMatch(/^\/s\/[0-9A-Z]{26}$/);
       } finally {
         await web.end();
       }
