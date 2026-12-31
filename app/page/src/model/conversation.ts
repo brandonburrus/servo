@@ -21,6 +21,7 @@ import { type Named, namedOf } from "./mentions";
 import { fitting } from "./offers";
 import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
+import type { Recall } from "./prompts";
 import { Merging } from "./merging";
 import { type PullMark, type Pulls, PullsView, isPending } from "./pulls";
 import { orderOf } from "./rows";
@@ -411,6 +412,31 @@ export class Conversation extends Store {
     // A name that is still being typed is not asked for.
     clearTimeout(this.looking);
     this.looking = setTimeout(() => this.lookUp(), /\s$/u.test(text) ? 0 : 200);
+  }
+  private recall: Recall | null = null;
+  /** Whether the field has a prompt from before, as it was sent. */
+  get isRecalled() {
+    return this.recall?.at === this.draft;
+  }
+  /** Put the prompt before the one in the field there, or the one after it, and after the newest what was being typed. Returns whether there is one. */
+  recalls(by: -1 | 1): boolean {
+    // Who empties the field begins anew.
+    if (!this.draft) this.recall = null;
+    const { recall } = this;
+    const { prompts } = this.desk;
+    const next = prompts.beside(recall?.at ?? null, by);
+    if (next === null) {
+      if (!recall || by < 0) return false;
+      this.recall = null;
+      this.attachments = recall.attachments;
+      this.wrote(recall.draft);
+      return true;
+    }
+    this.recall = { at: next, draft: recall?.draft ?? this.draft, attachments: recall?.attachments ?? this.attachments };
+    this.attachments = this.noneYet();
+    this.attachments.edited("", next, "back");
+    this.wrote(next);
+    return true;
   }
   private lookUp() {
     if (this.server.state.is === "ready") void this.attachments.look(this.draft);
@@ -1649,6 +1675,7 @@ export class Conversation extends Store {
       if (isShell(text) || COMMAND.test(text))
         return this.say(new Problem("Commands run in the session", "Go back to it, or begin the message with a word.", "warning"));
       this.settles();
+      this.isSent(text);
       this.wrote("");
       return this.post(text, "steer", this.noneYet());
     }
@@ -1665,6 +1692,7 @@ export class Conversation extends Store {
       return this.refuse(Problem.of(error));
     }
     this.settles();
+    this.isSent(text);
     this.attachments = this.noneYet();
     this.wrote("");
     this.browser?.giveAllBack();
@@ -1679,6 +1707,10 @@ export class Conversation extends Store {
     // What Servo did there before is not about these.
     if (marks.length) for (const { tab } of this.browser!.leaves) if (tab) tab.did = "";
     this.post(joined(text, marks), way, own, undefined, marks);
+  }
+  private isSent(text: string) {
+    this.recall = null;
+    this.desk.prompts.add(text);
   }
   /** What the command that ran last was typed with. */
   private ofCommand: Attachments | null = null;

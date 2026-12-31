@@ -4,12 +4,14 @@
  */
 const LEAST = 56;
 const HEAD = 64;
-/** How long most of the way to the end takes, in milliseconds. */
-const GLIDE = 90;
+/** How hard the end pulls, for each millisecond. It is there after about 5 / PULL. */
+const PULL = 0.014;
 /** How long a row may take to open, in milliseconds. */
 const OPENS = 400;
 /** How long a conversation may take to find its height after its first rows, in milliseconds. */
 const SETTLES = 1000;
+/** How long after its last turn the wheel still has the scrolling, in milliseconds. A trackpad begins with a point or two. */
+const HOLDS = 200;
 
 export interface Reader {
   /** Fit the room again. What the owner reads stays where it is when something above it changed. */
@@ -52,10 +54,15 @@ export function reader(
   let isOver = false;
   let isAway = false;
   let rest: ReturnType<typeof setTimeout> | undefined;
-  let anchor: { row: Element; top: number } | null = null;
+  /** What is held in place while more comes, and where it stands in the column. Where it stands in the window says nothing: that changes with each turn of the wheel. */
+  let anchor: { row: Element; at: number } | null = null;
+  /** When the owner last went up with the wheel. */
+  let turnedUp = -Infinity;
   /** While it follows, the first row in view and the last row, and where they stand in the column. */
   let seen: { row: HTMLElement; at: number }[] = [];
 
+  const placeOf = (row: Element) => row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+  const goesUp = () => performance.now() - turnedUp < HOLDS;
   const place = () => {
     const height = box.clientHeight;
     const room = height - HEAD - 12;
@@ -75,18 +82,29 @@ export function reader(
     cancelAnimationFrame(frame);
     frame = 0;
   };
-  /** Go to the end over some frames. What comes meanwhile only moves the end. */
+  /**
+   * Go to the end over some frames. What comes meanwhile only moves the end: the speed goes on from what it was, or
+   * each new line of a reply would be a jolt.
+   */
   const glide = () => {
     if (frame) return;
     if (matchMedia("(prefers-reduced-motion:reduce)").matches) return to(end);
     let y = box.scrollTop;
+    let speed = 0;
     let before = performance.now();
     const step = (now: number) => {
       frame = 0;
       if (!follows) return;
       // The browser moves it when what is above gets shorter.
       if (Math.abs(box.scrollTop - y) > 1.5) y = box.scrollTop;
-      y += (end - y) * (1 - Math.exp(-Math.max(0, now - before) / GLIDE));
+      const time = Math.max(0, now - before);
+      const off = y - end;
+      const fades = Math.exp(-PULL * time);
+      const push = speed + PULL * off;
+      speed = (speed - PULL * push * time) * fades;
+      const next = end + (off + push * time) * fades;
+      // What was moved along meanwhile can be too fast for what is left of the way.
+      y = off < 0 ? Math.min(next, end) : next;
       before = now;
       if (Math.abs(end - y) < 0.5) return to(end);
       box.scrollTop = y;
@@ -110,7 +128,7 @@ export function reader(
     const row = rows[low] as HTMLElement | undefined;
     const end = column.lastElementChild as HTMLElement | null;
     seen = follows && row && end ? [row, end].map((it) => ({ row: it, at: it.offsetTop })) : [];
-    if (row && !follows) anchor = { row, top: row.getBoundingClientRect().top };
+    if (row && !follows) anchor = { row, at: placeOf(row) };
   };
   /** How far what is read was pushed: all of it by what is above the window, or its end by a row in the middle. */
   const pushed = () => {
@@ -136,7 +154,7 @@ export function reader(
     covered = under;
     // In the room past the end it stays, until what is said reaches the end of the window.
     const isKept = performance.now() < kept;
-    if (follows || (!isKept && ((was > last - 0.5 && was < last + 4) || (was > old && was <= last)))) {
+    if (follows || (!isKept && !goesUp() && ((was > last - 0.5 && was < last + 4) || (was > old && was <= last)))) {
       const by = isResized ? 0 : pushed();
       end = follows && !isResized ? Math.min(Math.max(last, end + by), most) : last;
       follows = true;
@@ -147,7 +165,9 @@ export function reader(
       }
     } else {
       end = last;
-      if (anchor?.row.isConnected) to(was + anchor.row.getBoundingClientRect().top - anchor.top);
+      const by = anchor?.row.isConnected ? placeOf(anchor.row) - anchor.at : 0;
+      // Nothing is written where nothing moved: that would stop a scroll that still runs out.
+      if (Math.abs(by) >= 0.5) to(was + by);
       if (box.scrollTop > most) to(most);
     }
     hold();
@@ -164,7 +184,7 @@ export function reader(
     if (Math.abs(box.scrollTop - mine) > 1) {
       mine = box.scrollTop;
       end = last;
-      follows = Math.abs(box.scrollTop - end) < 4;
+      follows = !goesUp() && Math.abs(box.scrollTop - end) < 4;
       wake();
     }
     hold();
@@ -190,6 +210,7 @@ export function reader(
     if (event.deltaY >= 0 || box.scrollTop <= 0) return;
     const inner = (event.target as Element).closest(".scroll");
     if (inner !== box && inner && inner.scrollTop > 0) return;
+    turnedUp = performance.now();
     follows = false;
     halt();
   };
@@ -215,6 +236,7 @@ export function reader(
     },
     toEnd() {
       follows = true;
+      turnedUp = -Infinity;
       end = last;
       fit();
     },
@@ -232,7 +254,7 @@ export function reader(
       follows = false;
       kept = performance.now() + OPENS;
       halt();
-      anchor = { row, top: row.getBoundingClientRect().top };
+      anchor = { row, at: placeOf(row) };
     },
     stop() {
       eye.disconnect();

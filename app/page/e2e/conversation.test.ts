@@ -157,6 +157,56 @@ test("what is read stays in place while more comes, and one click leads to the e
     expect(end.bottom).toBeLessThan(field.top);
   }));
 
+test("a long reply comes smoothly: no word changes its line, and the owner can scroll up meanwhile", () => {
+  const part = (n: number) => `Part ${n}: ${"and so ".repeat(n % 7)}each key now gets a hundred requests a minute, and a call over the limit is answered with a status that says how long to wait before the next one is taken, which the caller can read from a header or simply ignore if it does not care about it at all, because the retry logic in the client library already handles that case for everyone who uses it without any further configuration.\n\n- one\n- two\n\n`;
+  const text = Array.from({ length: 30 }, (_, n) => part(n)).join("");
+  return inApp({ replies: [{ text, pause: 0.008 }] }, async (app) => {
+    await app.send("Begin");
+    await app.says("Part 2:");
+    await app.page.run(() => {
+      const own = window as never as { hops: string[]; tops: number[] };
+      own.hops = [];
+      own.tops = [];
+      let was = new Map<string, number>();
+      let whole = 0;
+      const next = () => {
+        requestAnimationFrame(next);
+        own.tops.push(document.querySelector(".read")!.scrollTop);
+        const it = [...document.querySelectorAll('[role="log"] .px')].at(-1)!;
+        const now = new Map<string, number>();
+        const walk = document.createTreeWalker(it, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let at = 0;
+        const name = it.textContent!.slice(0, 8);
+        for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null)
+          for (let n = 0; n < node.length; n += 1, at += 1) {
+            if (at % 3 || !node.data[n]!.trim()) continue;
+            range.setStart(node, n);
+            range.setEnd(node, n + 1);
+            now.set(`${name} ${at}`, range.getBoundingClientRect().top - it.getBoundingClientRect().top);
+          }
+        // Only the word that is still written can turn out too long for its line.
+        const before = whole;
+        whole = it.textContent!.trimEnd().lastIndexOf(" ") - 1;
+        for (const [key, top] of now) if (Number(key.split(" ").at(-1)) < before && Math.abs((was.get(key) ?? top) - top) > 12) own.hops.push(key);
+        was = now;
+      };
+      requestAnimationFrame(next);
+    });
+    await app.says("Part 11");
+    expect(await app.page.run(() => (window as never as { hops: string[] }).hops)).toEqual([]);
+    const from = await app.page.run(() => (window as never as { tops: number[] }).tops.push(-1));
+    for (let n = 0; n < 6; n += 1) await app.page.wheel({ x: 760, y: 300 }, -120);
+    await app.frames(20);
+    const tops = (await app.page.run(() => (window as never as { tops: number[] }).tops)).slice(from);
+    // From the first turn on it only goes up.
+    const first = tops.findIndex((top, n) => n > 0 && top < tops[n - 1]!);
+    expect(first).toBeGreaterThan(0);
+    expect(tops.slice(first).filter((top, n, all) => n > 0 && top > all[n - 1]! + 1)).toEqual([]);
+    expect(await app.talk()).not.toContain("Part 29");
+  });
+});
+
 test("finished work opens where it is, and its text can be selected", () =>
   inApp({ replies: [{ text: LONG }, { run: ["echo marmalade", "echo two"] }, { text: "Counted them all." }] }, async (app) => {
     await app.send("Begin");

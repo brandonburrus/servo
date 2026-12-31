@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { roomFor } from "../src/model/room";
+import { roomFor, sideFor } from "../src/model/room";
 
 const room = (window: number, more: Partial<Parameters<typeof roomFor>[0]> = {}) => {
-  const it = roomFor({ window, hasPanel: true, isWide: false, hasSide: true, keepsSide: false, chosen: null, ...more });
+  const it = roomFor({ window, hasPanel: true, isWide: false, hasSide: true, side: 272, keepsSide: false, chosen: null, ...more });
   return `${it.is} ${it.is === "beside" ? it.width : ""}${it.tucks ? " tucks" : ""}`.trim();
 };
 
@@ -24,4 +24,11 @@ test("a sidebar that the owner showed or hid stays that way", () => {
 test("a column that was made wide gives way first, and a narrow one leaves more room", () => {
   expect([1700, 1500, 1440, 1439].map((it) => room(it, { chosen: 500 }))).toEqual(["beside 500", "beside 408", "beside 348", "beside 500 tucks"]);
   expect(room(1400, { chosen: 308 })).toBe("beside 308");
+});
+
+test("the sidebar is as wide as the owner made it, as far as the others leave room", () => {
+  const side = (window: number, chosen: number | null, hasPanel = false) => sideFor(window, hasPanel, chosen);
+  expect([null, 100, 240, 480, 900].map((it) => side(1440, it))).toEqual([272, 200, 240, 480, 480]);
+  expect([780, 672, 600].map((it) => side(it, 480))).toEqual([380, 272, 272]);
+  expect([side(1440, 480, true), side(1100, 480, true)]).toEqual([480, 340]);
 });

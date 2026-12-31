@@ -15,6 +15,10 @@ export interface FieldHandle {
   write(text: string, at: number): void;
   /** Put words where the caret is, apart from those around it. */
   insert(words: string): void;
+  /**
+   * Whether the caret is on the first line, or with `by` 1 on the last. `isLoose` counts a line that is wrapped as one.
+   */
+  isOnEdge(by: -1 | 1, isLoose: boolean): boolean;
 }
 
 /** What is typed, without the break that only gives an empty last line its room. */
@@ -69,7 +73,24 @@ function draw(root: HTMLElement, text: string, names: Said[], caret?: number): M
     end.dataset.end = "";
     nodes.push(end);
   }
-  root.replaceChildren(...nodes);
+  // What is there already stays, so that no letter that was typed is drawn a second time.
+  const old = [...root.childNodes];
+  const isSame = (was: Node | undefined, now: Node) => {
+    if (!was?.isEqualNode(now)) return false;
+    const said = mentions.get(now as Element);
+    if (said) {
+      mentions.delete(now as Element);
+      mentions.set(was as Element, said);
+    }
+    return true;
+  };
+  let from = 0;
+  while (from < Math.min(old.length, nodes.length) && isSame(old[from], nodes[from]!)) from += 1;
+  let to = 0;
+  while (to < Math.min(old.length, nodes.length) - from && isSame(old.at(-1 - to), nodes.at(-1 - to)!)) to += 1;
+  for (const it of old.slice(from, old.length - to)) it.remove();
+  const after = to ? old.at(-to)! : null;
+  for (const it of nodes.slice(from, nodes.length - to)) root.insertBefore(it, after);
   return mentions;
 }
 
@@ -87,6 +108,10 @@ function selection(root: HTMLElement): [number, number] | null {
 }
 
 function select(root: HTMLElement, from: number, to: number) {
+  // The caret that the browser put there itself stays, unless it is behind a break, which only looks like the next line.
+  const { anchorNode: own, anchorOffset } = getSelection()!;
+  const is = own instanceof Text && !own.data.slice(0, anchorOffset).endsWith("\n") ? selection(root) : null;
+  if (from === to && is?.[0] === from && is[1] === to) return;
   const place = (at: number): [Node, number] => {
     let left = at;
     for (const [n, it] of root.childNodes.entries()) {
@@ -187,6 +212,22 @@ export function Field({ text, hint, list, named, open, change, moved, press, pas
       last.current.edit(now + after, [at, at]);
       lastTyped.current = 0;
     },
+    isOnEdge(by, isLoose) {
+      const root = own.current!;
+      const now = shown.current ?? "";
+      const at = selection(root);
+      if (!at || at[0] !== at[1]) return false;
+      const isUp = by < 0;
+      if ((isUp ? now.slice(0, at[0]) : now.slice(at[0])).includes("\n")) return false;
+      if (isLoose && at[0] === now.length) return true;
+      const caret = getSelection()!.getRangeAt(0);
+      const rest = document.createRange();
+      rest.selectNodeContents(root);
+      if (isUp) rest.setEnd(caret.startContainer, caret.startOffset);
+      else rest.setStart(caret.endContainer, caret.endOffset);
+      const lines = [...rest.getClientRects()].filter((it) => it.height);
+      return !lines.length || Math.max(...lines.map((it) => it.bottom)) - Math.min(...lines.map((it) => it.top)) < 1.5 * lines[0]!.height;
+    },
     focus() {
       own.current!.focus();
       const end = shown.current?.length ?? 0;
@@ -199,7 +240,9 @@ export function Field({ text, hint, list, named, open, change, moved, press, pas
     paint(text);
     const isActive = document.activeElement === own.current;
     shown.current = text;
-    if (isActive) select(own.current!, text.length, text.length);
+    if (!isActive) return;
+    select(own.current!, text.length, text.length);
+    own.current!.scrollTop = own.current!.scrollHeight;
   }, [text]);
   // A name gets its color once it is known to be one.
   const names = keyOf(settled(text));
@@ -310,6 +353,8 @@ export function Field({ text, hint, list, named, open, change, moved, press, pas
     <div
       ref={own} className="mdin" contentEditable="plaintext-only" suppressContentEditableWarning role="textbox"
       aria-multiline aria-label="Message" {...(list ? { "aria-controls": list, "aria-expanded": true } : {})} aria-placeholder={hint} data-ph={hint} spellCheck={false}
+      // macOS would show how a word could go on, and take it away again, in the text itself.
+      {...{ writingsuggestions: "false" }}
       style={{ userSelect: "text", WebkitUserSelect: "text" }}
       onInput={(event) => typed((event.nativeEvent as InputEvent).inputType)}
       onCompositionStart={() => { isComposing.current = true; }}

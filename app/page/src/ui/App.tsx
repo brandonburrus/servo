@@ -3,7 +3,7 @@ import type { Conversation, Tab } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
-import { QUESTION, roomFor } from "../model/room";
+import { QUESTION, SIDEBAR, roomFor, sideFor, sideMost } from "../model/room";
 import { SILENT } from "../model/server";
 import { spelled } from "../model/seen";
 import { useStore } from "../model/store";
@@ -25,6 +25,7 @@ import { MakeProject } from "./MakeProject";
 import { ManageSheet } from "./ManageSheet";
 import { isNaming, NameField } from "./NameField";
 import { useBelow } from "./below";
+import { dragEdge } from "./grip";
 import { NewMenu } from "./NewMenu";
 import { ProjectSheet } from "./ProjectSheet";
 import { Palette } from "./Palette";
@@ -76,7 +77,22 @@ export function App({ desk, place, looks, shellAnswered }: {
   const width = useSyncExternalStore(resized, () => window.innerWidth);
   const [column, setColumn] = useState(() => Number(localStorage.getItem("question")) || null);
   const [keepsSide, setKeeps] = useState(false);
-  const question = hasQuestion ? roomFor({ window: width, hasPanel, isWide, hasSide: !isShut, keepsSide, chosen: column }) : null;
+  const [chosenSide, setSide] = useState(() => Number(localStorage.getItem("sidebar")) || null);
+  const side = sideFor(width, hasPanel, chosenSide);
+  const win = useRef<HTMLDivElement>(null);
+  const dragSide = (event: React.PointerEvent) => {
+    const most = sideMost(width, hasPanel);
+    // Only what depends on the width is laid out while it is dragged, and nothing is drawn anew.
+    dragEdge(event, side, (to) => {
+      const next = Math.round(Math.min(most, Math.max(SIDEBAR.least, to)));
+      win.current!.style.setProperty("--sw", `${next}px`);
+      return next;
+    }, (last) => {
+      localStorage.setItem("sidebar", String(last));
+      setSide(last);
+    }, true);
+  };
+  const question = hasQuestion ? roomFor({ window: width, hasPanel, isWide, hasSide: !isShut, side, keepsSide, chosen: column }) : null;
   const hasSide = !isShut && !question?.tucks;
   // The owner's choice for the sidebar is for this question alone.
   useEffect(() => {
@@ -244,7 +260,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       <PlainSpaces.Provider value={look.icons === false}>
       <TreeSide.Provider value={isOver && look.tree === "above" ? "left" : (look.tree ?? "right")}>
       <div className={root.className} onClick={flash} style={root.style as React.CSSProperties}>
-        <div className="win" style={{ position: "absolute", inset: 0 }}>
+        <div ref={win} className="win" style={{ position: "absolute", inset: 0, ["--sw" as string]: `${side}px` }}>
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
           {isStarting ? (
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}><StartPage start={desk.first!} server={server} isShellSilent={!shellAnswered()} newProject={() => place.projects(true)} /></div>
@@ -252,6 +268,10 @@ export function App({ desk, place, looks, shellAnswered }: {
             <div className="in" style={{ position: "absolute", inset: 0, overflow: "hidden", display: "flex" }}>
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
                 <Sidebar desk={desk} place={place} hide={() => showSide(false)} search={() => setFinding(true)} />
+                <div className="grip end" onPointerDown={dragSide} onDoubleClick={() => {
+                  localStorage.removeItem("sidebar");
+                  setSide(null);
+                }} />
               </div>
               <Main
                 desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => showSide(true)}
@@ -259,7 +279,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} look={JSON.stringify([isLight, look.mono, look.codeSize, look.zoom])} opensFormatted={look.markdown !== "source"}
+                  key={keyOf(at)} at={at} place={place} host={desk.host} isOpen={hasPanel} question={question} widen={widen} isWide={isOver} hasSide={hasSide} side={hasSide ? side : 0} look={JSON.stringify([isLight, look.mono, look.codeSize, look.zoom])} opensFormatted={look.markdown !== "source"}
                   showsIgnored={!!look.ignored} showIgnored={(is) => looks.set({ ignored: is || null })}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />

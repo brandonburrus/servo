@@ -131,6 +131,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
+- **Its right edge drags**, from 200 to 480 points wide, as long as the conversation keeps its room. The width stays for the next start, and a double click goes back to the usual 272.
 - **At the top are the button for a new session**, a pen on a square, and under it a field that opens [the search](#search-everything).
 - **The button for a new session opens a menu**: `New Session` (`⌘N`), `New Project…` (`⇧⌘N`), and `Open Folder…` (`⌘O`). It is the same while the sidebar is hidden.
   The `+` of a workspace starts a session there at once. A new session never opens the panel when it was closed.
@@ -415,7 +416,9 @@ How these pages work:
   a message field that gets lower leave room, which what comes next fills. When a row in the middle grows, what is above it moves up.
   A card that opens takes the text up with it, so it never covers the last line.
 - **Sending a message moves nothing**, wherever the owner has scrolled to.
-- **The view glides** as a reply grows, and does not go down line by line.
+- **The view glides** as a reply grows, and does not go down line by line. The owner's own scrolling always wins: the first small turn up leaves the end, and
+  the view is not moved again until they are back there.
+- **A word stays on its line** while a reply grows. Only its last parts are read and drawn again, however long it is.
 - **A conversation opens at its end.** Nothing scrolls there, also when its messages, pictures, or diagrams come a moment later.
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
   8 points wide, 11 under the pointer, and never shorter than 56. It shows while the owner scrolls and while the pointer is at
@@ -508,8 +511,10 @@ How these pages work:
   a mention with the file's name and the line numbers. Selected text goes as exactly those words, and is named as a part of its lines. The message field has the focus after that, with the caret at the end. The model gets the lines [as the owner
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.
 - **Waiting messages** are listed above the field, and can be edited or taken back.
-- **Prompts are recalled** with the up arrow in an empty field, and on through older ones while the
-  recalled text is unchanged, from the history that the terminal shares.
+- **Prompts are recalled** with the up and down arrows, from the history that the terminal shares. In text that the owner
+  wrote, the arrows move through its lines first, and only on from the first or the last one. In a recalled prompt that is unchanged they go on at
+  once from its start or end. Down past the newest prompt brings back what was being written, with its attachments. While a question is answered there, the arrows only move the caret.
+- **What is typed stays where it is.** A letter changes only the piece of text that it is in, and macOS suggests nothing inline.
 
 
 ### Commands in the conversation

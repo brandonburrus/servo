@@ -8,6 +8,7 @@ import type { KeptTabs } from "./files";
 import { Flows } from "./flows";
 import type { Host, StoreFile } from "./host";
 import { Notices } from "./notices";
+import { Prompts } from "./prompts";
 import { Pulls } from "./pulls";
 import type { Detail } from "./rows";
 import { setHome } from "./seen";
@@ -66,6 +67,7 @@ const SAVES = 5000;
 export class Desk extends Store implements Listener {
   readonly server: Server;
   readonly notices: Notices;
+  readonly prompts: Prompts;
   /** What the owner does with sessions beside working in them. */
   readonly manage: Manage;
   /** What starts by itself. */
@@ -122,6 +124,7 @@ export class Desk extends Store implements Listener {
     this.server = new Server(host);
     this.server.listener = this;
     this.notices = new Notices(this, host);
+    this.prompts = new Prompts(this.server);
     this.manage = new Manage(this);
     this.automations = new Automations(this.server, (text, session) =>
       this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
@@ -286,6 +289,7 @@ export class Desk extends Store implements Listener {
     // The owner chose these before. Servo only knows those that a session worked in.
     // Their pull requests are asked for once each is known.
     for (const path of this.own.roots) this.server.call("folders.open", { path }, () => this.pullsOf(path).readBranches(true));
+    this.prompts.read();
     this.readGitHub();
     void this.list();
     this.readSettings();
