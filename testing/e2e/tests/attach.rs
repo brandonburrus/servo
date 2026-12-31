@@ -373,6 +373,44 @@ fn the_model_looks_at_a_picture_file() {
     assert_eq!(mock.failures(), Vec::<String>::new());
 }
 
+/// The prompt says nothing of `view-image`. The model hears of it once a picture file is
+/// named, and once only, also when the session goes on later.
+#[test]
+fn the_model_hears_of_view_image_once_there_is_a_picture() {
+    let scratch = scratch();
+    let mock = Mock::start(vec![
+        runs("echo nothing yet"),
+        runs("ls shot.png"),
+        runs("ls shot.png"),
+        reply("done"),
+        reply("still done"),
+    ]);
+    succeeded(&servo(scratch.path(), &mock, &["run", "go"]));
+    succeeded(&servo(
+        scratch.path(),
+        &mock,
+        &["run", "-r", "and shot.png?"],
+    ));
+
+    let told: Vec<usize> = mock
+        .requests()
+        .iter()
+        .map(|request| {
+            let messages = request["messages"].as_array().expect("messages");
+            let texts = messages.iter().filter(|it| it["role"] != "assistant");
+            let text = |it: &Value| {
+                it["content"]
+                    .to_string()
+                    .matches("view-image <path>")
+                    .count()
+            };
+            texts.map(text).sum()
+        })
+        .collect();
+    assert_eq!(told, [0, 0, 1, 1, 1]);
+    assert_eq!(mock.failures(), Vec::<String>::new());
+}
+
 /// A model that is declared not to take pictures reads why, and nothing is stored.
 #[test]
 fn a_model_that_cannot_see_reads_why_a_commands_picture_is_not_shown() {

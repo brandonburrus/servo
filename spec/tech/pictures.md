@@ -41,12 +41,24 @@ The size at which it is shown is left out when nothing was made smaller.
 - **Exit codes:** `0` all shown, `1` one or more not, `2` used wrongly.
 - **File names are escaped** in the output, so that one can't add a line of its own.
 
-**It is a command of core**, as `ask-user` and `wake` are, and has one line in the model's index. The name is not `view`, which is Vim on most machines.
+**It is a command of core**, as `ask-user` and `wake` are, and [the model hears of it](#how-the-model-learns-of-it) once there is a picture. The name is not `view`, which is Vim on most machines.
+
+### How the model learns of it
+
+The owner chose on 2026-12-31 that the prompt doesn't list the command, because most sessions have no picture. The first time that a picture file is named, a short message of Servo's tells the model, after what named it:
+
+```text
+A picture file was named above. `view-image <path>` shows you a PNG, JPEG, GIF, or WebP file, and `view-image --help` says more.
+```
+
+- **What counts** is a name that ends in `.png`, `.jpg`, `.jpeg`, `.gif`, or `.webp` in a message, a command, or its output. An address on the web and a pattern such as `*.png` don't.
+- **It is said once**, and again only when a compaction took it out and another file is named. A model that ran the command knows it.
+- **The prompt stays as it is**, so nothing that the provider has cached is lost.
 
 ### Who has it
 
 - **Every session whose model has commands**: the owner's, `servo run`, agents, and automations. Only one that is held to [a single other command](permissions.md#a-session-with-one-command) doesn't. A read-only session has it, because it changes nothing (`Command::honors_read_only`).
-- **A model that takes no pictures** gets an error that says so. The command stays listed, because the model of a session can change.
+- **A model that takes no pictures** gets an error that says so. It is not told of the command either, until the session has a model that takes pictures.
 - **Only a `bash` call of the model's own** can show pictures. In a job, or after a call [became one](long-commands.md), the command fails with the reason.
 
 ### Which files it may open

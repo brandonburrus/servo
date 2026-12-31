@@ -9,6 +9,10 @@ use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 
 use crate::dispatch::{LARGEST_PICTURE, MOST_PICTURES};
 
+mod told;
+
+pub(crate) use told::{NOTE, is_known, names_picture};
+
 pub(crate) const SPEC_NAME: &str = "view-image";
 const SUMMARY: &str = "Look at picture files, such as a screenshot, a chart, or a mock. The pictures come with the command's result.";
 const USAGE: &str = "usage: view-image [--region X,Y,WIDTH,HEIGHT] <path>...\n";
@@ -48,7 +52,8 @@ struct Request {
 #[async_trait]
 impl Command for ViewImage {
     fn spec(&self) -> CommandSpec {
-        CommandSpec::new(SPEC_NAME, SUMMARY, HELP)
+        // The model hears of it once there is a picture.
+        CommandSpec::new(SPEC_NAME, SUMMARY, HELP).unlisted()
     }
 
     /// It adds to the conversation and changes nothing else. What it reads is held to the

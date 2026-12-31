@@ -131,6 +131,7 @@ use crate::steer::{Accepted, Next, Steering};
 use crate::store::{TurnLock, is_chat};
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
+use crate::view_image;
 use servo_agent_sdk::AttachmentKind;
 
 /// The version of the `events.jsonl` shape this core writes.
@@ -1180,6 +1181,8 @@ pub struct Session {
     /// context, and what hooks read. Unknown until the first reply lands, unless
     /// a resume finds a reading in the log that still stands.
     last_usage: Option<servo_agent_sdk::Usage>,
+    /// How many entries of the transcript were looked through for the name of a picture file.
+    pictures_seen: usize,
     /// What decides how long the provider's cache is asked to keep the next request.
     last_request: Mutex<LastRequest>,
     /// How many context edits the request behind `last_usage` carried.
@@ -1352,6 +1355,7 @@ impl Session {
             change_sources: ChangeSources::default(),
             spending_sources: SpendingSources::default(),
             last_usage: None,
+            pictures_seen: 0,
             last_request: Mutex::default(),
             measured_edits: 0,
             rejected_for_length: false,
@@ -3892,6 +3896,24 @@ impl Session {
         }
     }
 
+    /// Tell the model how it looks at a picture file, once one is named in what came since
+    /// this was last asked.
+    fn tell_of_pictures(&mut self) {
+        // A copy asks with what the session it was cut from knows.
+        let is_hosted = self.settings.dispatcher.as_ref();
+        let is_hosted = is_hosted.is_some_and(|it| it.hosted().contains_key(view_image::SPEC_NAME));
+        if self.beside.is_some() || !is_hosted || !self.settings.reasoning.accepts(Part::Image) {
+            return;
+        }
+        let entries = self.transcript.entries();
+        let from = std::mem::replace(&mut self.pictures_seen, entries.len());
+        let mut new = entries.iter().skip(from);
+        let is_named = new.any(|entry| view_image::names_picture(&entry.message));
+        if is_named && !self.reads(view_image::is_known) {
+            self.tell_once(view_image::NOTE.to_owned(), true);
+        }
+    }
+
     /// Whether the next request has a message that `is` the one looked for.
     fn reads(&self, is: impl Fn(&Message) -> bool) -> bool {
         let found = |entry: &&Arc<TranscriptEntry>| is(&entry.message);
@@ -4965,6 +4987,7 @@ impl Session {
             // that the owner sent.
             self.take_in_commands();
             self.settle_prompt(true);
+            self.tell_of_pictures();
             self.prompt_sent();
             let first = std::mem::take(&mut opening);
             let reply = match self.ask_model(&turn_id, cancel, first).await {

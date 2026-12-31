@@ -1008,7 +1008,7 @@ fn a_picture_is_read_as_a_program_in_the_linux_sandbox_would() {
             "sh ./look.sh",
             "view-image asked.png",
             "f=asked; view-image $f.png",
-            "cp open.png \"$TMPDIR/shot.png\" && view-image \"$TMPDIR/shot.png\"",
+            "sh ./own.sh",
             "view-image ~/.servo/config.json",
         ],
     );
@@ -1028,6 +1028,11 @@ fn a_picture_is_read_as_a_program_in_the_linux_sandbox_would() {
         std::fs::write(world.project.join(name), PIXEL).expect("a picture");
     }
     world.write("look.sh", "view-image closed.png\n");
+    // In a script, because a line with a name that only the shell knows is asked about.
+    world.write(
+        "own.sh",
+        "cp open.png \"$TMPDIR/shot.png\" && view-image \"$TMPDIR/shot.png\"\n",
+    );
 
     let ran = world.servo(&["run", "go"]);
 
