@@ -243,6 +243,8 @@ in the sandbox as any command does.
 - **A program of a package starts with a cleared environment.** It gets the variables that [hook handlers](plugin-system.md#hooks) get, the folders of
   the package, and what `packages.overrides.<package>.env` grants. The folders are `PLUGIN_ROOT` and `PLUGIN_DATA`, and for Claude Code's format
   the same with `CLAUDE_` in front and `CLAUDE_PROJECT_DIR`. Copilot's has all of these, and the folders with `COPILOT_` in front. The owner's environment may hold keys that are none of its business.
+- **The owner's side wins**, for a hook and for a server alike. A variable that the package sets in `env` is replaced by the folder
+  variable or the grant of the same name.
 - **A grant is a value, a secret (`{ "secret": "<name>" }`), or a variable of the environment (`{ "env": "<name>" }`).** The approval offers to write the last
   kind for each variable that the package names and the environment has. `--yes` grants none, and `ls` names what is missing. A package
   chooses the names it asks for, so nothing is given because of its name alone.
