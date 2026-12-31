@@ -63,7 +63,7 @@ enum About {
 #[derive(Clone)]
 pub(crate) struct Screen {
     /// The newest one first. Only that one can be going.
-    runs: Arc<Vec<Moment>>,
+    runs: Arc<Vec<Arc<Moment>>>,
     found: Arc<Vec<Found>>,
     /// The end of what each agent that works has done, by its work in the current run.
     heard: Arc<BTreeMap<usize, String>>,
@@ -159,14 +159,14 @@ fn id(moment: &Moment, work: Option<usize>) -> String {
 
 impl Screen {
     pub(crate) fn new(
-        runs: Vec<Moment>,
-        found: Vec<Found>,
+        runs: Vec<Arc<Moment>>,
+        found: Arc<Vec<Found>>,
         heard: BTreeMap<usize, String>,
         redact: Arc<Redact>,
     ) -> Self {
         let mut screen = Self {
             runs: Arc::new(runs),
-            found: Arc::new(found),
+            found,
             heard: Arc::new(heard),
             now: now_ms(),
             redact,
@@ -318,7 +318,7 @@ impl Screen {
     /// The row to begin with: the step of the current run that most likely brought the
     /// person here, and the first row when nothing runs.
     fn start(&self) -> usize {
-        let Some(at) = self.runs.iter().position(Moment::goes_on) else {
+        let Some(at) = self.runs.iter().position(|run| run.goes_on()) else {
             return 0;
         };
         let moment = &self.runs[at];
@@ -364,7 +364,7 @@ impl Screen {
             let key = Some(PageKey::Letter('r'));
             actions.push(PageAction::new(RESUME, key, "Resume the run"));
         }
-        if self.runs.iter().any(Moment::goes_on) {
+        if self.runs.iter().any(|run| run.goes_on()) {
             let key = Some(PageKey::Letter('x'));
             actions.push(PageAction::new(STOP, key, "Stop the run"));
         }
@@ -396,7 +396,7 @@ impl Screen {
     /// Whether the page would say something else of `other`.
     fn differs(&self, other: &Self) -> bool {
         // What goes on has clocks.
-        self.runs.iter().any(Moment::goes_on)
+        self.runs.iter().any(|run| run.goes_on())
             || self.rows != other.rows
             || self.heard != other.heard
     }

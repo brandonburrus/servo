@@ -267,3 +267,44 @@ async fn another_setting_needs_a_new_agent() {
     assert_eq!(agents.len(), 2, "{agents:?}");
     assert_eq!(agents[0].len() + agents[1].len(), 1);
 }
+
+#[tokio::test]
+async fn what_a_run_uses_stays_as_it_was_when_it_started() {
+    let text = "---\nname: tidy\ndescription: x\nuses: { workflows: [two] }\n---\n\
+                # Look\n- run: sleep 60\n# Use\n- workflow: two\n# End\n\nTell.\n";
+    let used = "---\nname: two\ndescription: x\n---\n# Go\n- run: say.py\n";
+    let stage = Stage::new("tidy", text, |_, _| Reply::Says("Done."));
+    let two = stage.path("project/.servo/workflows/two");
+    write(&two.join("WORKFLOW.md"), used);
+    write(&two.join("scripts/say.py"), "print('before')\n");
+    let (code, said) = stage.workflow(&["start", "tidy"]).await;
+    assert_eq!(code, 0, "{said}");
+
+    write(&two.join("scripts/say.py"), "print('after')\n");
+    let (code, said) = stage.workflow(&["change"]).await;
+    assert_eq!(
+        (code, said.trim()),
+        (0, "Nothing differs from what the run goes by.")
+    );
+    // Also when it would not work any more.
+    write(&two.join("WORKFLOW.md"), "broken");
+    edit(&stage, "Tell.", "Tell more.");
+    let (code, said) = stage.workflow(&["change"]).await;
+    assert_eq!(code, 0, "{said}");
+    assert!(!said.contains("say.py"), "{said}");
+    let runs = stage.path("session/workflows/runs/1");
+    let script = runs.join("workflow-1.uses/two/scripts/say.py");
+    assert_eq!(fs::read_to_string(script).unwrap(), "print('before')\n");
+
+    // One that the change adds comes from where it is.
+    let three = stage.path("project/.servo/workflows/three");
+    write(
+        &three.join("WORKFLOW.md"),
+        &used.replace("two", "three").replace("say.py", "true"),
+    );
+    edit(&stage, "[two]", "[two, three]");
+    edit(&stage, "# End\n", "# More\n- workflow: three\n# End\n");
+    let (code, said) = stage.workflow(&["change"]).await;
+    assert_eq!(code, 0, "{said}");
+    assert!(runs.join("workflow-2.uses/three/WORKFLOW.md").is_file());
+}

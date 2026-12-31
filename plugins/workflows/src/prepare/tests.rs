@@ -161,7 +161,16 @@ fn a_folder_that_nothing_uses_is_removed() {
     let mark = File::options().write(true).open(shelf.mark("old")).unwrap();
     mark.set_times(FileTimes::new().set_modified(long_ago))
         .unwrap();
+    // One that was never completed has no mark.
+    for name in ["half", "at-work"] {
+        shelf.anew(name, &from).unwrap();
+    }
+    let half = File::open(shelf.0.join("half")).unwrap();
+    half.set_times(FileTimes::new().set_modified(long_ago))
+        .unwrap();
     shelf.sweep();
+    assert!(!shelf.0.join("half").exists());
+    assert!(shelf.0.join("at-work").exists());
     assert_eq!(shelf.ready("old"), None);
     assert!(!shelf.0.join("old").exists());
     assert!(shelf.ready("new").is_some());

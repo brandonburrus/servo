@@ -25,6 +25,7 @@ mod repair;
 mod see;
 mod tree;
 
+pub(crate) use advance::NOT_PAUSED;
 pub(crate) use change::{Changes, settings};
 use grow::Grows;
 pub(crate) use see::{Seen, whole, with_defaults};
@@ -33,10 +34,11 @@ pub(crate) use see::{Seen, whole, with_defaults};
 pub(crate) const STEPS_MAX: usize = 1_000;
 
 /// How far a run is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     /// Steps work, or are about to.
+    #[default]
     Running,
     /// Only a repair lets it go on.
     Blocked,
@@ -202,7 +204,7 @@ pub struct Run {
 }
 
 /// Everything about a run that changes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Record {
     pub(crate) state: State,
     /// Why it has failed or was stopped.
@@ -381,7 +383,9 @@ impl Run {
         let record = &mut self.record;
         let Work { stage, lane, .. } = record.works[work];
         let state = record.works[work].state;
-        let waits = state == Progress::Failed && self.repairs().contains(&(stage, lane));
+        let waits = state == Progress::Failed
+            && self.last((stage, lane)) == Some(work)
+            && self.repairs().contains(&(stage, lane));
         let record = &mut self.record;
         match ended {
             Ended::Finished(results) if state == Progress::Running || waits => {
@@ -403,10 +407,13 @@ impl Run {
     pub(crate) fn is_read(&self, work: usize, result: &str) -> bool {
         let stage = self.record.works[work].stage;
         let step = self.record.stages[stage].step;
-        // A script hears everything that a step in its group gave.
-        let mut groups = self.record.groups(stage);
-        let is_told = groups.any(|group| self.record.works[group].grows.is_some());
-        is_told || Plan::new(&self.workflow).readers(result).contains(&step)
+        Plan::new(&self.workflow).readers(result).contains(&step)
+    }
+
+    /// Whether a script hears what the step of `work` gave.
+    pub(crate) fn is_told(&self, work: usize) -> bool {
+        let mut groups = self.record.groups(self.record.works[work].stage);
+        groups.any(|group| self.record.works[group].grows.is_some())
     }
 
     /// How many agents and commands have ended by themselves.

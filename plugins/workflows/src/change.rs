@@ -137,7 +137,8 @@ impl Workflows {
         let number = next_copy(current.dir(), moment.stored.copy);
         let folder = store::folder(current.dir(), number);
         copy(&place, &Place::of_new(&folder), &closed).map_err(invalid)?;
-        let done = match self.bring(&folder, &closed, self.host()?) {
+        let before = store::folder(current.dir(), moment.stored.copy);
+        let done = match self.bring(&folder, Some(&before), &closed, self.host()?) {
             Ok(unknown) => {
                 let to = To {
                     folder: &folder,

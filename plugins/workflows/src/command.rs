@@ -296,8 +296,7 @@ impl WorkflowCommand {
                     .handed_by_hand(&step, given, session.as_ref(), invocation)
                     .await
                     .map_err(|wrong| Error::Invalid(wrong.join("\n")))?;
-                live.change(|run| run.finish(&step, &given))
-                    .map_err(Error::Invalid)?;
+                live.finish_by_hand(&step, &given).map_err(Error::Invalid)?;
                 format!("{step} is finished, and the run goes on.")
             }
             Request::Skip(step) => {
@@ -382,20 +381,17 @@ pub(crate) fn moment(session: &dyn SessionOps, number: Option<u32>) -> Result<Mo
     }
     let runs = runs_of(session);
     let runs = runs.ok_or_else(|| Error::Invalid("this session keeps no runs".to_owned()))?;
-    let numbers = store::numbers(&runs);
-    let number = match number {
-        Some(number) if numbers.contains(&number) => number,
-        Some(number) => {
-            return Err(Error::Invalid(format!(
-                "there is no run {number}; `workflow list` has the runs of this session"
-            )));
-        }
-        None => *numbers
-            .last()
-            .ok_or_else(|| Error::Invalid("no workflow has run in this session".to_owned()))?,
-    };
-    store::load(&runs, number)
-        .map_err(|error| Error::Other(format!("run {number} cannot be read: {error}")))
+    match number {
+        Some(number) if store::numbers(&runs).contains(&number) => store::load(&runs, number)
+            .map_err(|error| Error::Other(format!("run {number} cannot be read: {error}"))),
+        Some(number) => Err(Error::Invalid(format!(
+            "there is no run {number}; `workflow list` has the runs of this session"
+        ))),
+        None => store::newest(&runs).ok_or_else(|| match store::unreadable(&runs) {
+            Some(why) => Error::Other(why),
+            None => Error::Invalid("no workflow has run in this session".to_owned()),
+        }),
+    }
 }
 
 pub(crate) fn runs_of(session: &dyn SessionOps) -> Option<std::path::PathBuf> {
@@ -490,6 +486,9 @@ pub(crate) fn list(workflows: &Workflows, session: &dyn SessionOps) -> String {
     if cells.len() > 1 {
         parts.push(show::aligned(&cells));
     }
+    // The newest one may be what somebody looks for.
+    let unreadable = runs_of(session).and_then(|runs| store::unreadable(&runs));
+    parts.extend(unreadable.filter(|_| current.is_none()));
     parts.join("\n\n")
 }
 

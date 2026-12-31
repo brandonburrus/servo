@@ -12,7 +12,7 @@ use servo_agent_sdk::{
     HandBackError, Invocation, Result, SessionOps, StepAgent,
 };
 
-use super::{Live, Worker, kept};
+use super::{Held, Live, Worker, kept};
 use crate::file::{Kind, Step};
 use crate::flows::{Folders, read_copy};
 use crate::given;
@@ -105,18 +105,10 @@ impl Live {
             told.task = Some(text.clone());
             told.copy = self.copy.load(Relaxed);
         }
-        let assignment = Assignment::new(Arc::new(StepOf {
-            live: Arc::downgrade(self),
-            work,
-            step: step.clone(),
-            handed: Mutex::default(),
-            handing: tokio::sync::Mutex::default(),
-            images: Mutex::new(images),
-        }));
         if let Some(agent) = self.kept_agent(work, &step).await {
             let next = Next {
                 text: &text,
-                assignment: &assignment,
+                assignment: &self.assignment(work, &step, images.clone()),
                 job: &job,
             };
             if next.sent(&agent, worker).await {
@@ -131,8 +123,28 @@ impl Live {
             .with_step(Some(name))
             .with_job(Some(job))
             .with_shared_worktree(tree.map(|tree| tree.worktree))
-            .with_assignment(Some(assignment));
+            .with_assignment(Some(self.assignment(work, &step, images)));
         session.start_child(spec).await
+    }
+
+    /// `work` for one agent, which speaks for it from now on.
+    fn assignment(
+        self: &Arc<Self>,
+        work: usize,
+        step: &Step,
+        images: Vec<Attachment>,
+    ) -> Assignment {
+        let voice = Arc::new(());
+        self.held().speaks.insert(work, Arc::clone(&voice));
+        Assignment::new(Arc::new(StepOf {
+            live: Arc::downgrade(self),
+            work,
+            voice,
+            step: step.clone(),
+            handed: Mutex::default(),
+            handing: tokio::sync::Mutex::default(),
+            images: Mutex::new(images),
+        }))
     }
 
     /// The images among `named`, which are the files of the task of `work`, for its agent.
@@ -315,12 +327,19 @@ async fn limited(
     let Some(live) = live.upgrade() else {
         return;
     };
-    if let Some(worker) = live.held().workers.get_mut(&work) {
+    {
+        let mut held = live.held();
+        // The step may have started again meanwhile, with another agent.
+        if worker.gone.is_cancelled() {
+            return;
+        }
         let reason = format!(
             "it took longer than its time limit of {}",
             servo_agent_sdk::protocol::time_taken(limit)
         );
-        worker.stopped = Some(reason);
+        if let Some(worker) = held.workers.get_mut(&work) {
+            worker.stopped = Some(reason);
+        }
     }
     let _ = agent.stop().await;
 }
@@ -329,6 +348,8 @@ async fn limited(
 struct StepOf {
     live: Weak<Live>,
     work: usize,
+    /// What its agent speaks for the step with.
+    voice: Arc<()>,
     step: Step,
     handed: Mutex<Handed>,
     /// Held by the one call that hands back.
@@ -349,6 +370,12 @@ struct Handed {
 const AGAIN: &str = "nothing was handed back; run it again with every result";
 
 impl StepOf {
+    /// Whether the step still goes by what its agent does.
+    fn speaks(&self, held: &Held) -> bool {
+        let voice = held.speaks.get(&self.work);
+        voice.is_some_and(|voice| Arc::ptr_eq(voice, &self.voice))
+    }
+
     fn handed(&self) -> MutexGuard<'_, Handed> {
         self.handed.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -467,13 +494,21 @@ impl Assigner for StepOf {
         };
         let _one = self.handing.lock().await;
         let live = self.live.upgrade().filter(|live| !live.is_over());
+        let live = live.filter(|live| self.speaks(&live.held()));
         let Some(live) = live.filter(|_| !self.handed().is_closed) else {
             return ended();
         };
         let read = self.read(&live, words, call).await;
         let mut handed = self.handed();
         if handed.is_closed || live.is_over() {
+            if let Ok(results) = read {
+                live.discard(&results);
+            }
             return ended();
+        }
+        // Whether these are taken or not, those that came before are out.
+        if let Some(before) = handed.results.take() {
+            live.discard(&before);
         }
         match read {
             Ok(results) => {
@@ -483,8 +518,6 @@ impl Assigner for StepOf {
             }
             Err(problems) => {
                 handed.refused = Some(problems.join("\n"));
-                // Results that came before stay out: it is told that nothing was taken.
-                handed.results = None;
                 Err(HandBackError::new(problems, AGAIN))
             }
         }
@@ -494,7 +527,13 @@ impl Assigner for StepOf {
         let Some(live) = self.live.upgrade() else {
             return;
         };
-        let worker = live.held().workers.remove(&self.work);
+        let worker = {
+            let mut held = live.held();
+            if !self.speaks(&held) {
+                return;
+            }
+            held.workers.remove(&self.work)
+        };
         let (mut ended, said) = self.ending(&outcome);
         if let Some(worker) = worker {
             worker.gone.cancel();

@@ -252,8 +252,14 @@ impl Shelf {
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let Some(digest) = name.to_str().and_then(|name| name.strip_suffix(".done")) else {
+            let Some(name) = name.to_str() else {
                 continue;
+            };
+            let digest = match name.strip_suffix(".done") {
+                Some(digest) => digest,
+                // One that was never completed has no mark that says when it was used.
+                None if !self.mark(name).exists() => name,
+                None => continue,
             };
             let used = entry.metadata().and_then(|about| about.modified()).ok();
             let unused = used.and_then(|used| used.elapsed().ok());

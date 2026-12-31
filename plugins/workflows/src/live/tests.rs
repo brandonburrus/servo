@@ -503,3 +503,45 @@ async fn a_step_fails_when_its_worktree_does_not_have_a_file_of_the_run() {
         "{why}"
     );
 }
+
+#[tokio::test]
+async fn an_agent_that_was_cut_off_has_no_say_in_the_step_that_started_again() {
+    let stage = begun(
+        &(text("", "\nDo it.") + "# Then\n\nTell of {{Do.answer}}.\n"),
+        |step| match step {
+            "Do" => Reply::Works,
+            _ => Reply::Says("Told."),
+        },
+    )
+    .await;
+    while of(stage.as_ref()).unwrap().agent(0).is_none() {
+        tokio::task::yield_now().await;
+    }
+    stage.reopen().await;
+    let (code, said) = stage.workflow(&["resume"]).await;
+    assert_eq!(code, 0, "{said}");
+    while of(stage.as_ref()).unwrap().agent(0).is_none() {
+        tokio::task::yield_now().await;
+    }
+    let agents = stage.agents.lock().unwrap().clone();
+    // Somebody goes on with the first one, which then ends.
+    agents[0].send("Go on.").await.unwrap();
+    agents[0].stop().await.unwrap();
+    let live = of(stage.as_ref()).unwrap();
+    assert!(live.agent(0).is_some(), "the second one still works");
+    assert_eq!(live.moment().run.working(), [0]);
+    agents[1].answer(Reply::Says("By the second.")).await;
+    stage.stands(WorkflowState::Finished).await;
+    assert!(stage.tasks()[2].1.contains("By the second."));
+}
+
+#[tokio::test]
+async fn a_run_that_works_is_not_resumed_and_says_so_at_once() {
+    let stage = begun(&text("", "\nDo it."), |_| Reply::Works).await;
+    let resume = stage.workflow(&["resume"]);
+    let (code, said) = tokio::time::timeout(Duration::from_secs(5), resume)
+        .await
+        .expect("it does not wait for the step");
+    assert_eq!(code, 2);
+    assert!(said.contains("it is not interrupted"), "{said}");
+}
