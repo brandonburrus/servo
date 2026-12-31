@@ -36,7 +36,7 @@ the topic that owns the contract you are changing.
 * [Starting and resuming sessions](starting-sessions.md) - Start options: resuming from bare servo with -r, sessions found from anywhere in a checkout, --cwd, model and worktree flags for the terminal, and further options such as --read-only, --fork, --trust, and --simple.
 * [Sessions screen](sessions-screen.md) - The /sessions screen: every running session and this project's saved ones in one place, switching without stopping anything, a preview that sends and answers, and starting one in the background.
 * [Session library](session-library.md) - The ways to find, export, archive, and delete sessions: one search over everything said, prompt recall, Markdown and JSON export, and deletion that never loses a worktree.
-* [Handoff](handoff.md) - The planned /handoff: how a long session hands its work to a fresh one, with a starting message that the owner edits before it is sent.
+* [Handoff](handoff.md) - How a long session hands its work to a fresh one, an agent, or a workflow, with a starting message that the owner edits before it is sent.
 * [Storage and memory limits](storage.md) - The limits on what Servo keeps on disk and in memory: the session storage limit, what is trimmed and when, the owner's control over it, and the bounds on a running process.
 * [Named shells](named-shells.md) - The shell parameter of the bash tool: commands that name a shell share a folder and exported variables, kept by Servo between fresh processes.
 * [Detached sessions](detached-sessions.md) - The split of a session from its terminal: a host process for each session, /detach and coming back, several surfaces at once, servo run --detach, sending from a script, and the connection they share.

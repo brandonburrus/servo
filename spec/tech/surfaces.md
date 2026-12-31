@@ -236,7 +236,7 @@ is the contract and a TUI-only handler is not.
 
 Most operations ship once. `run`, `doctor`, `update`, and `uninstall` are command-line
 operations with no slash counterpart; `/new` (also `/clear`), `/compact`, `/undo`, `/copy`,
-`/btw`, and `/changelog` are surface commands with no verb, because they act on the open
+`/btw`, `/handoff`, and `/changelog` are surface commands with no verb, because they act on the open
 conversation or the running surface rather than on stored state. `/theme` is a slash convenience over
 `/config set theme <value>`: it lists the themes, switches live, and persists the
 user-only top-level `theme` key while `servo config set theme <value>` is the CLI
