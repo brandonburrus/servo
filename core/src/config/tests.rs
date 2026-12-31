@@ -7738,11 +7738,6 @@ fn a_projects_rules_leave_the_network_as_limited_as_it_was() {
     .expect("a project may allow less");
     assert_eq!(allowed(&none), 0);
 
-    let off = json!({"network": {"mode": "off"}});
-    let config = project_sandbox(off, json!({"network": {"allow": ["a.example.com"]}}))
-        .expect("rules mean nothing there");
-    assert_eq!(config.sandbox.network.mode, NetworkMode::Off);
-
     // In an open network the project's own rules are the limit.
     let config = project_sandbox(json!({}), json!({"network": {"allow": ["a.example.com"]}}))
         .expect("a project may limit it");
@@ -7750,6 +7745,62 @@ fn a_projects_rules_leave_the_network_as_limited_as_it_was() {
     let config =
         project_sandbox(json!({}), json!({"network": {"allow": []}})).expect("it says nothing");
     assert_eq!(config.sandbox.network.mode, NetworkMode::Open);
+}
+
+/// Whatever the network is at, a project leaves the user's own list as it was or narrows it.
+#[test]
+fn the_users_own_list_is_there_when_they_turn_it_on() {
+    let own = json!(["*.example.com"]);
+    let with_the_list_on = |user: &Value, project: Value| {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &json!({"model": {"default": "p/m"},
+                "providers": {"p": {"base_url": "u", "api_key_env": "K"}},
+                "sandbox": {"network": user}})
+                .to_string(),
+            ),
+            (
+                ".servo.json",
+                &json!({"sandbox": {"network": project}}).to_string(),
+            ),
+        ]);
+        let mode = Override::parse("sandbox.network.mode=allowlist").expect("an override");
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("HOME", dir.path().join("home").to_str().expect("utf8"))
+            .with_env("K", "v");
+        let before = load(&sources, None)?.sandbox.network;
+        let after = load(&sources.with_overrides(&[mode]), None)?
+            .sandbox
+            .network;
+        assert_eq!(after.mode, NetworkMode::Allowlist);
+        assert_eq!(before.allow, after.allow);
+        Ok::<_, ConfigError>((before.mode, after.allow))
+    };
+    let kept = vec![HostPort::parse("*.example.com").expect("a rule")];
+    for user in ["off", "allowlist", "open"] {
+        let user = json!({"mode": user, "allow": own});
+        let project = json!({"mode": "off", "allow": ["other.org"]});
+        let (mode, allow) = with_the_list_on(&user, project).expect("accepted");
+        assert_eq!((mode, &allow), (NetworkMode::Off, &kept), "{user}");
+    }
+    for mode in ["off", "open"] {
+        let user = json!({"mode": mode, "allow": own});
+        let (_, allow) =
+            with_the_list_on(&user, json!({"allow": ["other.org"]})).expect("accepted");
+        assert_eq!(allow, kept, "{mode}");
+        let user = json!({"mode": mode});
+        let (_, allow) =
+            with_the_list_on(&user, json!({"allow": ["other.org"]})).expect("accepted");
+        assert!(allow.is_empty(), "{mode}");
+    }
+    let user = json!({"mode": "open", "allow": own});
+    let project = |host: &str| json!({"mode": "allowlist", "allow": [host]});
+    let (_, allow) = with_the_list_on(&user, project("a.example.com")).expect("accepted");
+    assert_eq!(allow, [HostPort::parse("a.example.com").expect("a rule")]);
+    let error = with_the_list_on(&user, project("other.org")).expect_err("not in the list");
+    assert!(error.problem().contains("not inside the user allowlist"));
 }
 
 #[test]
