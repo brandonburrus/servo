@@ -10,6 +10,7 @@ use tokio_tungstenite::tungstenite::{self, Message as Said};
 use super::*;
 use crate::base64;
 use crate::listen::listen;
+use crate::passkey::tests::Keeper;
 use crate::signed::tests::Key;
 use crate::signed::{Does, Signed};
 
@@ -162,6 +163,23 @@ impl Running {
             .expect("sent");
         let answer = hear(&mut socket).await.expect("an answer");
         (socket, answer)
+    }
+
+    /// The connection of a page of the settings, once it is in.
+    async fn settings(&self, key: &Key, browser: &str) -> Socket {
+        let (host, own) = (format!("localhost:{}", self.port), self.address());
+        let opened = self.open_at(BROWSERS, &host, Some(&own)).await;
+        let mut socket = opened.expect("it opens");
+        let asked = hear(&mut socket).await.expect("a challenge");
+        let signature = self.sign(&asked, key, Does::Connect);
+        let connect = json!({ "do": "connect", "browser": browser, "signature": signature });
+        socket
+            .send(Said::text(connect.to_string()))
+            .await
+            .expect("sent");
+        let answer = hear(&mut socket).await.expect("in");
+        assert_eq!(answer["welcome"]["browser"], browser);
+        socket
     }
 
     async fn let_in(&self) -> (Socket, Key, String) {
@@ -508,7 +526,7 @@ async fn a_browser_that_waits_for_the_password_was_not_there() {
     let (mut waits, answer) = running.connect(&key, &browser).await;
     assert_eq!(answer["password"]["away"], true, "{answer}");
     assert!(!running.web.known("")[0].is_here);
-    let asks = |web: &Web| web.browsers.asks(&browser, SystemTime::now());
+    let asks = |web: &Web| web.asks(&browser);
     assert!(asks(&running.web).is_some());
 
     let stop = running.stop.take().expect("it runs");
@@ -517,6 +535,265 @@ async fn a_browser_that_waits_for_the_password_was_not_there() {
     done.expect("no error");
     assert_eq!(hear(&mut waits).await, None);
     assert!(asks(&running.web).is_some(), "it still has to give it");
+}
+
+const LONG: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A browser with the passkey `Keeper` has, that was away for a day.
+async fn with_passkey(running: &Running) -> (Key, String, Keeper) {
+    let (open, key, browser) = running.let_in().await;
+    let keeper = Keeper::new();
+    let mut settings = running.settings(&key, &browser).await;
+    let made = keeper.makes(Asker {
+        address: &running.address(),
+        challenge: &asks_new(&mut settings).await,
+    });
+    let kept = ask(
+        &mut settings,
+        json!({ "do": "keep-passkey", "passkey": made }),
+    );
+    assert_eq!(
+        kept.await.expect("kept")["browsers"][0]["has_passkey"],
+        true
+    );
+    drop((open, settings));
+    while running.web.known("")[0].is_here {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    running
+        .web
+        .browsers
+        .pretend(&browser, SystemTime::now() - LONG);
+    (key, browser, keeper)
+}
+
+/// Say `what`, and hear the answer.
+async fn ask(socket: &mut Socket, what: Value) -> Option<Value> {
+    socket
+        .send(Said::text(what.to_string()))
+        .await
+        .expect("sent");
+    hear(socket).await
+}
+
+/// What a new passkey has to sign.
+async fn asks_new(settings: &mut Socket) -> Vec<u8> {
+    let asked = ask(settings, json!({ "do": "passkey" })).await;
+    challenge(&asked.expect("a challenge")["passkey"])
+}
+
+fn challenge(asked: &Value) -> Vec<u8> {
+    base64::decode(asked["challenge"].as_str().expect("a text")).expect("bytes")
+}
+
+fn uses(running: &Running, keeper: &Keeper, asked: &Value) -> Value {
+    let used = keeper.uses(Asker {
+        address: &running.address(),
+        challenge: &challenge(&asked["passkey"]),
+    });
+    json!({ "passkey": used })
+}
+
+#[tokio::test]
+async fn a_passkey_opens_for_who_was_away() {
+    let running = Running::new().await;
+    let (key, browser, keeper) = with_passkey(&running).await;
+    let (mut socket, asked) = running.connect(&key, &browser).await;
+    assert_eq!(asked["passkey"]["passkey"], base64::encode(b"one"));
+    assert!(asked["passkey"].get("left").is_none());
+    assert!(!running.web.known("")[0].is_here);
+    // Another one, and what was signed for another connection.
+    let wrong = uses(&running, &Keeper::new(), &asked);
+    let refused = Some(json!({ "refused": "passkey" }));
+    assert_eq!(ask(&mut socket, wrong).await, refused);
+    let (mut socket, _) = running.connect(&key, &browser).await;
+    let old = uses(&running, &keeper, &asked);
+    assert_eq!(ask(&mut socket, old).await, refused);
+    assert_eq!(hear(&mut socket).await, None);
+    // There is no password that could stand in, and talking on is no way in.
+    let (mut socket, _) = running.connect(&key, &browser).await;
+    let refused = Some(json!({ "refused": "unreadable" }));
+    assert_eq!(ask(&mut socket, json!({ "password": "a" })).await, refused);
+
+    let (mut socket, asked) = running.connect(&key, &browser).await;
+    let right = uses(&running, &keeper, &asked);
+    let welcome = ask(&mut socket, right).await.expect("it is right");
+    assert_eq!(welcome["welcome"]["browser"], browser);
+    socket.send(Said::text("in\n")).await.expect("sent");
+    assert_eq!(line(&mut socket).await, "heard: in\n");
+    // While it is there it is not asked again, however long that is.
+    running
+        .web
+        .browsers
+        .pretend(&browser, SystemTime::now() - LONG);
+    let (_page, answer) = running.connect(&key, &browser).await;
+    assert_eq!(answer["welcome"]["browser"], browser);
+}
+
+#[tokio::test]
+async fn a_code_goes_in_place_of_a_passkey_that_is_gone() {
+    let running = Running::new().await;
+    let (key, browser, _) = with_passkey(&running).await;
+    let code = |code: &str| json!({ "code": code });
+    let (mut socket, _) = running.connect(&key, &browser).await;
+    let said = ask(&mut socket, code("0000-0000-0000")).await;
+    assert_eq!(said, Some(json!({ "refused": "code" })));
+    // One from another browser does not do.
+    let (_other, answer) = running
+        .sign_in(&Key::new(), &running.web.code().expect("random bytes"))
+        .await;
+    let other = answer["welcome"]["browser"].as_str().map(str::to_owned);
+    let theirs = running.web.codes.make(other, Instant::now());
+    let (mut socket, _) = running.connect(&key, &browser).await;
+    let said = ask(&mut socket, code(&theirs.expect("random bytes"))).await;
+    assert_eq!(said, Some(json!({ "refused": "code" })));
+    let good = running.web.code().expect("random bytes");
+    let (mut socket, _) = running.connect(&key, &browser).await;
+    let welcome = ask(&mut socket, code(&good)).await.expect("it is right");
+    assert_eq!(welcome["welcome"]["browser"], browser);
+    assert!(!running.web.known("")[0].has_passkey);
+    let (_, answer) = running.sign_in(&Key::new(), &good).await;
+    assert_eq!(answer, json!({ "refused": "code" }), "it is used up");
+}
+
+#[tokio::test]
+async fn the_password_goes_in_place_of_the_passkey() {
+    let running = Running::new().await;
+    let (key, browser, keeper) = with_passkey(&running).await;
+    let password = Password::with("correct horse", 10).expect("random bytes");
+    running.web.set_password(Some(password)).expect("written");
+    // One that is new is asked for itself.
+    let (_, asked) = running.connect(&key, &browser).await;
+    assert_eq!(asked["password"]["left"], 5);
+    let away = || {
+        let long_ago = SystemTime::now() - LONG;
+        running.web.browsers.pretend(&browser, long_ago);
+    };
+    away();
+    let (mut socket, asked) = running.connect(&key, &browser).await;
+    assert_eq!(asked["passkey"]["left"], 5);
+    let code = running.web.code().expect("random bytes");
+    let refused = Some(json!({ "refused": "unreadable" }));
+    assert_eq!(ask(&mut socket, json!({ "code": code })).await, refused);
+    let (mut socket, _) = running.connect(&key, &browser).await;
+    let said = give(&mut socket, "no").await.expect("asked again");
+    assert_eq!(
+        said["password"],
+        json!({ "browser": browser, "left": 4, "away": true })
+    );
+    let welcome = give(&mut socket, "correct horse").await;
+    assert_eq!(welcome.expect("it is right")["welcome"]["browser"], browser);
+    assert!(running.web.known("")[0].has_passkey, "it stays");
+    drop(socket);
+    while running.web.known("")[0].is_here {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    away();
+    let (mut socket, asked) = running.connect(&key, &browser).await;
+    let right = uses(&running, &keeper, &asked);
+    let welcome = ask(&mut socket, right).await.expect("it is right");
+    assert_eq!(welcome["welcome"]["browser"], browser);
+}
+
+#[tokio::test]
+async fn a_new_passkey_is_for_the_page_that_asked_and_can_be_dropped() {
+    let running = Running::new().await;
+    let (_open, key, browser) = running.let_in().await;
+    let mut settings = running.settings(&key, &browser).await;
+    let keeper = Keeper::new();
+    let address = running.address();
+    let makes = |challenge: &[u8]| {
+        let address = address.as_str();
+        let made = keeper.makes(Asker { address, challenge });
+        json!({ "do": "keep-passkey", "passkey": made })
+    };
+    let first = asks_new(&mut settings).await;
+    let second = asks_new(&mut settings).await;
+    let failed = |said: Option<Value>| said.expect("an answer")["failed"].is_string();
+    assert!(failed(ask(&mut settings, makes(&first)).await));
+    assert!(failed(ask(&mut settings, makes(&second)).await), "one try");
+    let third = asks_new(&mut settings).await;
+    let has = |said: Option<Value>| {
+        let said = said.expect("the browsers");
+        said["browsers"][0]["has_passkey"].clone()
+    };
+    assert_eq!(has(ask(&mut settings, makes(&third)).await), true);
+    let drops = json!({ "do": "drop-passkey" });
+    assert_eq!(has(ask(&mut settings, drops).await), false);
+}
+
+/// The computer slept for a day, and nothing told its pages yet.
+#[tokio::test]
+async fn a_second_page_right_after_a_long_sleep_is_asked() {
+    let running = Running::new().await;
+    let (key, browser, keeper) = with_passkey(&running).await;
+    let (mut socket, asked) = running.connect(&key, &browser).await;
+    let right = uses(&running, &keeper, &asked);
+    ask(&mut socket, right).await.expect("it is right");
+    let long_ago = SystemTime::now() - LONG;
+    running.web.browsers.pretend(&browser, long_ago);
+    running.web.rooms.pretend(long_ago);
+    for _ in 0..2 {
+        let (_second, asked) = running.connect(&key, &browser).await;
+        assert_eq!(asked["passkey"]["browser"], browser, "{asked}");
+    }
+    // The page itself is not heard any more, and was not there because it ends.
+    socket.send(Said::text("in\n")).await.expect("sent");
+    assert_eq!(hear(&mut socket).await, None);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let (_second, asked) = running.connect(&key, &browser).await;
+    assert_eq!(asked["passkey"]["browser"], browser, "{asked}");
+}
+
+/// The settings alone are never asked whether they are still there.
+#[tokio::test]
+async fn the_settings_alone_are_not_a_page_that_is_there() {
+    let running = Running::new().await;
+    let (open, key, browser) = running.let_in().await;
+    let _settings = running.settings(&key, &browser).await;
+    assert!(running.web.known("")[0].is_here);
+    drop(open);
+    while running.web.known("")[0].is_here {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_settings_are_let_in_for_a_few_minutes_only() {
+    let running = Running::new().await;
+    let (_open, key, browser) = running.let_in().await;
+    let mut settings = running.settings(&key, &browser).await;
+    let lists = json!({ "do": "list" });
+    assert!(ask(&mut settings, lists).await.is_some());
+    tokio::time::sleep(ERRAND + Duration::from_secs(1)).await;
+    assert_eq!(hear(&mut settings).await, None);
+}
+
+#[tokio::test]
+async fn a_password_that_is_taken_away_lets_nobody_past_the_passkey() {
+    let running = Running::new().await;
+    let (key, browser, _) = with_passkey(&running).await;
+    let password = Password::with("correct horse", 10).expect("random bytes");
+    running.web.set_password(Some(password)).expect("written");
+    let tried = running
+        .web
+        .browsers
+        .tries(&browser, "correct horse", SystemTime::now());
+    assert!(matches!(tried, Ok(Tried::Right)));
+    let long_ago = SystemTime::now() - LONG;
+    running.web.browsers.pretend(&browser, long_ago);
+    let (mut waits, asked) = running.connect(&key, &browser).await;
+    assert_eq!(asked["passkey"]["left"], 5);
+    running.web.set_password(None).expect("written");
+    assert_eq!(hear(&mut waits).await, None);
+    // One that was faster than that.
+    let tried = running
+        .web
+        .browsers
+        .tries(&browser, "anything", SystemTime::now());
+    assert!(tried.is_err());
+    let (_socket, asked) = running.connect(&key, &browser).await;
+    assert_eq!(asked["passkey"]["browser"], browser);
 }
 
 #[tokio::test]
@@ -560,22 +837,10 @@ async fn five_wrong_passwords_forget_the_browser_and_whom_it_let_in() {
 async fn a_page_of_the_settings_lists_lets_in_and_forgets() {
     let running = Running::new().await;
     let (mut talks, key, browser) = running.let_in().await;
-    let mut socket = {
-        let (host, own) = (format!("localhost:{}", running.port), running.address());
-        assert!(running.open_at(BROWSERS, &host, None).await.is_err());
-        let opened = running.open_at(BROWSERS, &host, Some(&own)).await;
-        opened.expect("it opens")
-    };
-    let asked = hear(&mut socket).await.expect("a challenge");
-    let signature = running.sign(&asked, &key, Does::Connect);
+    let host = format!("localhost:{}", running.port);
+    assert!(running.open_at(BROWSERS, &host, None).await.is_err());
+    let mut socket = running.settings(&key, &browser).await;
     let ask = |what: Value| Said::text(what.to_string());
-    let connect = json!({ "do": "connect", "browser": browser, "signature": signature });
-    socket.send(ask(connect)).await.expect("sent");
-    assert_eq!(
-        hear(&mut socket).await.expect("in")["welcome"]["browser"],
-        browser
-    );
-
     socket
         .send(ask(json!({ "do": "list" })))
         .await

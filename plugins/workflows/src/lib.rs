@@ -4,6 +4,7 @@
 //! Neither runs anything. A [`Run`] decides which step starts next and what a name stands for,
 //! and leaves the work itself to whoever holds it.
 
+mod app;
 mod ask;
 mod change;
 mod check;
@@ -25,6 +26,7 @@ mod prepare;
 mod prompt;
 mod python;
 mod run;
+mod shelf;
 mod shell;
 mod show;
 mod slash;
@@ -45,7 +47,8 @@ use async_trait::async_trait;
 use servo_agent_sdk::protocol::WorkflowNews;
 use servo_agent_sdk::{
     HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SessionCtx, SessionStartAnswer,
-    SessionStartHook, SessionStartInput, SlashCommandOptions, WorkflowSources, WorkflowSupport,
+    SessionStartHook, SessionStartInput, SessionWorkflows, SlashCommandOptions, WorkflowSources,
+    WorkflowSupport,
 };
 
 pub use check::check;
@@ -57,6 +60,7 @@ pub use file::{
 pub use headless::{Ready, stands};
 pub use outside::{Answer, Ask, DrawTable, answer, workflows};
 pub use run::{Action, Ended, Run, State};
+pub use shelf::{Runs, Shelf};
 pub use value::{Field, Type, Value};
 
 /// The manifest id, which is also the top-level config key.
@@ -119,6 +123,7 @@ impl Plugin for Workflows {
             registry.prompt(Arc::new(index));
         }
         registry.snippet_reader(Arc::new(paint::Reader));
+        registry.service::<dyn SessionWorkflows>(Arc::new(app::App(Arc::clone(&workflows))));
         registry.command(Arc::new(command::WorkflowCommand::new(workflows)));
         registry.hook_session_start(Arc::new(TellOfInterrupted));
         Ok(())

@@ -7,6 +7,7 @@ import { type Ask, type Choice, type Question, type Rule, type Step, answerWith,
 import { type Steps, answered, begun, inWords, wordsIn } from "./steps";
 import { Changes } from "./changes";
 import type { Desk, Handoff } from "./desk";
+import { FlowRun } from "./flow-run";
 import { Files, isElsewhere, plainPath } from "./files";
 import { Find } from "./find";
 import { FindInFile } from "./find-in-file";
@@ -81,7 +82,7 @@ interface Chosen {
 }
 
 /** The parts of the side panel, in their order. The pages of widgets come after them. */
-export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Pull requests"] as const;
+export const TABS = ["Files", "Changes", "Terminal", "Browser", "Agents", "Workflow", "Pull requests"] as const;
 const WIDGET = "widget:";
 export type Tab = (typeof TABS)[number] | `${typeof WIDGET}${string}`;
 /** The tab with the page of the widget `name`, and the widget of a tab that is one. */
@@ -142,7 +143,19 @@ export class Conversation extends Store {
   /** The shells of the owner beside it, in an app that can have them. */
   readonly terminals: Terminals | null;
   agents: Servo.AgentInfo[] = [];
+  /** Whether the open session has said which agents it has, which it does a moment after it opened. */
+  hasListed = false;
   readonly jobs = new Jobs(this.inSession);
+  /** The newest run of a workflow in it. */
+  readonly flow = new FlowRun(this.inSession, (text) => this.desk.manage.tell(text));
+  /** Its number, as far as the conversation is loaded. */
+  get newestRun(): number | null {
+    const last = this.transcript.loaded.findLast(({ block }) => block.kind === "note" && !!block.workflow?.is_start);
+    return last?.block.kind === "note" ? (last.block.workflow?.run ?? null) : null;
+  }
+  get hasFlow() {
+    return !this.inside && (!!this.activity?.workflow || this.flow.isKnown || this.newestRun !== null);
+  }
   /** For the conversation of an agent, the session that has it, and what that calls it. */
   readonly inside: { of: Conversation; id: string } | null = null;
   /** The conversations of its agents that were shown. */
@@ -612,6 +625,7 @@ export class Conversation extends Store {
   private async reallyOpen(answers?: Servo.Answers): Promise<string> {
     const wasNew = this.isNew;
     this.beganHere ||= wasNew;
+    this.hasListed = false;
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
@@ -941,6 +955,7 @@ export class Conversation extends Store {
     }
     if (state.agents) {
       this.agents = state.agents.list;
+      this.hasListed = true;
       for (const it of this.agents) this.within.get(it.id)?.isAs(it);
     }
     if (state.jobs) this.jobs.run(state.jobs);
@@ -955,7 +970,9 @@ export class Conversation extends Store {
       this.usualWay = state.display.submit_while_running === "queue" ? "queue" : "steer";
     if (state.activity) {
       const was = this.isWorking;
+      const flow = JSON.stringify(this.activity?.workflow ?? null);
       this.activity = state.activity;
+      if (flow !== JSON.stringify(state.activity.workflow ?? null)) this.flow.touch();
       if (was !== this.isWorking) this.read();
       if (was && !this.isWorking) {
         this.keepUnsent();
@@ -1000,7 +1017,7 @@ export class Conversation extends Store {
   get panelTab(): Tab {
     // Nothing is said about them once Servo can't see them, and the browser can be turned off.
     const widget = this.tab && widgetOf(this.tab);
-    const isGone = widget ? !this.widgets.pageOf(widget) : this.tab === "Pull requests" ? !this.repository.isShown : this.tab === "Browser" && !this.browser;
+    const isGone = widget ? !this.widgets.pageOf(widget) : this.tab === "Pull requests" ? !this.repository.isShown : this.tab === "Workflow" ? !this.hasFlow : this.tab === "Browser" && !this.browser;
     return isGone ? "Files" : (this.tab ?? "Files");
   }
   showPanel(is: boolean, tab: Tab | null = null) {

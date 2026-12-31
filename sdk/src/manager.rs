@@ -1348,6 +1348,14 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         let _ = session;
         None
     }
+    /// What knows the runs of an open session's workflows, when one of its plugins does.
+    fn workflows(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn crate::SessionWorkflows>> {
+        let _ = session;
+        None
+    }
     /// The sources of spoken text of the plugins an open session loaded.
     ///
     /// `None` leaves the frontend's as they are.

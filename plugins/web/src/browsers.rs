@@ -12,6 +12,7 @@ use servo_agent_sdk::helpers::files::{self, FileLock};
 use servo_agent_sdk::{DEFAULT_WEB_PORT, WEB_PORTS_FILE};
 
 use crate::base64;
+use crate::passkey::Passkey;
 use crate::password::Password;
 
 /// How many browsers can be signed in.
@@ -20,8 +21,8 @@ const MOST: usize = 100;
 const FORGOTTEN: u64 = 90 * 24 * 60 * 60;
 /// How exactly it is kept when a browser was last there, in seconds.
 const EXACT: u64 = 60;
-/// After how long without it the password is asked for again, in seconds.
-const AWAY: u64 = 12 * 60 * 60;
+/// After how long without it a browser gives the passkey or the password again, in seconds.
+pub(crate) const AWAY: u64 = 12 * 60 * 60;
 /// How many wrong passwords in a row a browser is forgotten for.
 const WRONG_MOST: u32 = 5;
 const NAME_MOST: usize = 60;
@@ -50,6 +51,9 @@ pub struct Browser {
     /// Whether it gave the password that is set now.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_passed: bool,
+    /// The passkey that it is asked for when it comes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passkey: Option<Passkey>,
     /// The wrong passwords it gave since the last right one.
     #[serde(default, skip_serializing_if = "is_none")]
     wrong: u32,
@@ -58,6 +62,22 @@ pub struct Browser {
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde asks for this")]
 fn is_none(count: &u32) -> bool {
     *count == 0
+}
+
+/// What a browser whose key is good has to give before it is let in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Wants {
+    Password {
+        /// How many it can try.
+        left: u32,
+        /// Whether it gave this one before and was away since.
+        away: bool,
+    },
+    Passkey {
+        passkey: Passkey,
+        /// How many passwords it can try in its place, when there is one.
+        left: Option<u32>,
+    },
 }
 
 /// What became of a password that a browser gave.
@@ -179,6 +199,7 @@ impl Browsers {
             since: now,
             seen: now,
             has_passed: false,
+            passkey: None,
             wrong: 0,
         };
         self.change(|Kept { browsers, .. }| {
@@ -250,13 +271,34 @@ impl Browsers {
         self.kept().password.is_some()
     }
 
-    /// How many passwords `id` can try, when it has to give one before it is let in.
-    pub(crate) fn asks(&self, id: &str, now: SystemTime) -> Option<u32> {
+    /// What `id` has to give before it is let in. One that `is_here` with another page is not away.
+    pub(crate) fn asks(&self, id: &str, now: SystemTime, is_here: bool) -> Option<Wants> {
         let kept = self.kept();
-        kept.password.as_ref()?;
         let it = kept.browsers.iter().find(|it| it.id == id)?;
-        let is_away = seconds(now) >= it.seen.saturating_add(AWAY);
-        (!it.has_passed || is_away).then(|| WRONG_MOST.saturating_sub(it.wrong))
+        let is_away = !is_here && seconds(now) >= it.seen.saturating_add(AWAY);
+        let left = kept
+            .password
+            .as_ref()
+            .map(|_| WRONG_MOST.saturating_sub(it.wrong));
+        match (left, &it.passkey) {
+            // A password that is new to it is asked for itself.
+            (Some(left), _) if !it.has_passed => Some(Wants::Password { left, away: false }),
+            (left, Some(passkey)) => is_away.then(|| Wants::Passkey {
+                passkey: passkey.clone(),
+                left,
+            }),
+            (Some(left), None) => is_away.then_some(Wants::Password { left, away: true }),
+            (None, None) => None,
+        }
+    }
+
+    /// Have `id` be asked for `passkey` when it comes back, or for none. It answers whether it is
+    /// still known.
+    pub(crate) fn set_passkey(&self, id: &str, passkey: Option<Passkey>) -> io::Result<bool> {
+        self.change(|Kept { browsers, .. }| {
+            let found = browsers.iter_mut().find(|it| it.id == id);
+            Ok(found.map(|it| it.passkey = passkey).is_some())
+        })
     }
 
     /// Take `text` as the password that `id` gives. This keeps the processor busy for a moment.
@@ -286,6 +328,10 @@ impl Browsers {
             let Some(it) = kept.browsers.iter_mut().find(|it| it.id == id) else {
                 return Ok(Tried::Forgotten);
             };
+            if password.is_none() && it.passkey.is_some() {
+                // It was taken away meanwhile, and the passkey is what is left to give.
+                return Err(io::Error::other("there is no password any more"));
+            }
             if is_right && is_same {
                 it.has_passed = kept.password.is_some();
                 it.wrong = 0;
@@ -481,7 +527,8 @@ mod tests {
         let browsers = Browsers::open(home.path()).expect("a new one");
         let id = add(&browsers, "one", None);
         let hours = |count: u32| at(0) + Duration::from_secs(60 * 60) * count;
-        assert_eq!(browsers.asks(&id, hours(99)), None);
+        let password_of = |away| Some(Wants::Password { left: 5, away });
+        assert_eq!(browsers.asks(&id, hours(99), false), None);
         let password = || Some(Password::with("correct horse", 10).expect("random bytes"));
         assert_eq!(
             browsers
@@ -489,21 +536,22 @@ mod tests {
                 .expect("written"),
             1
         );
-        assert_eq!(browsers.asks(&id, hours(0)), Some(5));
+        assert_eq!(browsers.asks(&id, hours(0), false), password_of(false));
         let tried = |text, now| browsers.tries(&id, text, now).expect("written");
         assert_eq!(tried("no", hours(0)), Tried::Wrong(4));
         assert_eq!(tried("correct horse", hours(1)), Tried::Right);
-        assert_eq!(browsers.asks(&id, hours(12)), None);
-        assert_eq!(browsers.asks(&id, hours(13)), Some(5));
+        assert_eq!(browsers.asks(&id, hours(12), false), None);
+        assert_eq!(browsers.asks(&id, hours(13), false), password_of(true));
+        assert_eq!(browsers.asks(&id, hours(13), true), None, "a page is open");
         assert!(browsers.see(&id, hours(12)).expect("written"));
-        assert_eq!(browsers.asks(&id, hours(23)), None);
+        assert_eq!(browsers.asks(&id, hours(23), false), None);
         // Another password is asked of everyone, also after a restart.
         browsers
             .set_password(password(), hours(12))
             .expect("written");
         drop(browsers);
         let browsers = Browsers::open(home.path()).expect("the same");
-        assert_eq!(browsers.asks(&id, hours(12)), Some(5));
+        assert_eq!(browsers.asks(&id, hours(12), false), password_of(false));
         for left in (1..5).rev() {
             let tried = browsers.tries(&id, "no", hours(12)).expect("written");
             assert_eq!(tried, Tried::Wrong(left));
@@ -512,6 +560,58 @@ mod tests {
         assert_eq!(tried("no"), Tried::Forgotten);
         assert_eq!(tried("correct horse"), Tried::Forgotten);
         assert!(browsers.list(hours(12)).is_empty() && browsers.has_password());
+    }
+
+    #[test]
+    fn a_passkey_is_asked_for_after_twelve_hours_away_in_place_of_the_password() {
+        let home = tempfile::tempdir().expect("a folder");
+        let browsers = Browsers::open(home.path()).expect("a new one");
+        let (id, other) = (add(&browsers, "one", None), add(&browsers, "two", None));
+        let hours = |count: u32| at(0) + Duration::from_secs(60 * 60) * count;
+        let passkey: Passkey =
+            serde_json::from_str(r#"{"id":"a","key":"b"}"#).expect("its own form");
+        let wants = |left| {
+            let passkey = passkey.clone();
+            Some(Wants::Passkey { passkey, left })
+        };
+        assert!(
+            browsers
+                .set_passkey(&id, Some(passkey.clone()))
+                .expect("written")
+        );
+        assert_eq!(browsers.asks(&id, hours(11), false), None);
+        assert_eq!(browsers.asks(&id, hours(12), false), wants(None));
+        assert_eq!(browsers.asks(&id, hours(12), true), None);
+        assert_eq!(browsers.asks(&other, hours(99), false), None);
+
+        // A password that is new is asked for itself, and later it can stand in.
+        let password = Password::with("correct horse", 10).expect("random bytes");
+        browsers
+            .set_password(Some(password), hours(0))
+            .expect("written");
+        let asked = browsers.asks(&id, hours(12), false);
+        assert_eq!(
+            asked,
+            Some(Wants::Password {
+                left: 5,
+                away: false
+            })
+        );
+        let tried = browsers.tries(&id, "correct horse", hours(0));
+        assert_eq!(tried.expect("written"), Tried::Right);
+        drop(browsers);
+        let browsers = Browsers::open(home.path()).expect("the same");
+        assert_eq!(browsers.asks(&id, hours(12), false), wants(Some(5)));
+        assert!(browsers.set_passkey(&id, None).expect("written"));
+        let asked = browsers.asks(&id, hours(12), false);
+        assert_eq!(
+            asked,
+            Some(Wants::Password {
+                left: 5,
+                away: true
+            })
+        );
+        assert!(!browsers.set_passkey("nobody", None).expect("nothing"));
     }
 
     #[test]

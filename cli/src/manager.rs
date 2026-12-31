@@ -1763,6 +1763,13 @@ impl SessionSurfaces for Manager {
         self.installed(session, |installed| installed.jobs.clone())?
     }
 
+    fn workflows(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_sdk::SessionWorkflows>> {
+        self.installed(session, |installed| installed.workflows.clone())?
+    }
+
     fn widgets(
         &self,
         session: &Arc<dyn SessionHandle>,

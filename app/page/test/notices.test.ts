@@ -31,6 +31,11 @@ describe("what a notice says", () => {
     expect(names(said)).toEqual(["No", "Open"]);
   });
 
+  test("what a page shows is answered where all of it can be read", () => {
+    const save = ask({ title: "Save this automation?", sheet: { title: "", path: [], sections: [] }, question: question({ choices: ["Save and turn on", "Save", "No"], takesWords: false }) });
+    expect(names(saidOf(row(), waits, save, true))).toEqual(["Open"]);
+  });
+
   test("a question has its choices, and room for other words", () => {
     const limit = ask({ title: "Which limit should admins get?", question: question({ choices: ["The same", "No limit"] }) });
     expect(names(saidOf(row(), waits, limit, true))).toEqual(["The same", "No limit", "Something else…"]);

@@ -1,4 +1,5 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import guides from "../design/guides.json";
 import type { Desk } from "../model/desk";
 import { type Details, briefly } from "../model/manage";
 import type { Place } from "../model/place";
@@ -9,7 +10,7 @@ import { useStore } from "../model/store";
 import { ago, told } from "../model/words";
 import { CreateFrom } from "./CreateFrom";
 import { useHover } from "./HoverCard";
-import { Icon, SpaceIcon, Ui } from "./icons";
+import { Icon, Line, SpaceIcon, Ui } from "./icons";
 import { isNaming, NameField } from "./NameField";
 import { MenuItem, RowMenu } from "./RowMenu";
 import { PullIcon } from "./PullParts";
@@ -118,6 +119,7 @@ export function Sidebar({ desk, place, hide, search }: {
   useStore(desk);
   useStore(place);
   const manage = useStore(desk.manage);
+  const { needing } = useStore(desk.automations);
   const { view } = desk;
   const [menu, setMenu] = useState<Menu | "view" | "new" | null>(null);
   const [row] = useState(rowHeight);
@@ -257,6 +259,15 @@ export function Sidebar({ desk, place, hide, search }: {
             </div>
           )}
         </div>
+      </div>
+      <div className="at-foot">
+        <button type="button" className={`tx t13 at-nav ${place.page?.is === "automations" ? "on" : ""}`} aria-current={place.page?.is === "automations" ? "page" : undefined} onClick={() => place.toPage({ is: "automations" })}>
+          <Ui of="alarm-clock" stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Automations</span>
+          {needing > 0 && <b className="num at-n" title="Needs you" aria-label={`${needing} ${needing === 1 ? "needs" : "need"} you`}>{needing}</b>}
+        </button>
+        <button type="button" className={`tx t13 at-nav ${place.page?.is === "workflows" ? "on" : ""}`} aria-current={place.page?.is === "workflows" ? "page" : undefined} onClick={() => place.toPage({ is: "workflows" })}>
+          <Line d={guides.workflow} stroke={1.4} /><span style={{ flex: 1, textAlign: "left" }}>Workflows</span>
+        </button>
       </div>
       <div style={{ display: "flex", alignItems: "center" }}>
         <button type="button" className="tx t13" style={{ gap: 9, marginLeft: 2 }} title="Settings  ⌘," onClick={() => desk.host.openSettings()}>

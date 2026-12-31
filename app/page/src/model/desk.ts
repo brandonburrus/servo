@@ -1,9 +1,11 @@
 import type * as Servo from "servo-protocol";
+import { Automations } from "./automations";
 import type { Browser } from "./browser/browser";
 import { Views } from "./browser/views";
 import { Conversation } from "./conversation";
 import { Edits } from "./edits";
 import type { KeptTabs } from "./files";
+import { Flows } from "./flows";
 import type { Host, StoreFile } from "./host";
 import { Notices } from "./notices";
 import { Pulls } from "./pulls";
@@ -60,6 +62,9 @@ export class Desk extends Store implements Listener {
   readonly notices: Notices;
   /** What the owner does with sessions beside working in them. */
   readonly manage: Manage;
+  /** What starts by itself. */
+  readonly automations: Automations;
+  readonly flows: Flows;
   /** The browser of the app, where it has one. */
   readonly views: Views | null;
   lists: Lists = { waiting: [], pinned: [], groups: [], sections: [] };
@@ -112,6 +117,9 @@ export class Desk extends Store implements Listener {
     this.server.listener = this;
     this.notices = new Notices(this, host);
     this.manage = new Manage(this);
+    this.automations = new Automations(this.server, (text, session) =>
+      this.manage.tell(text, session ? { name: "Open", does: () => { this.manage.hush(); this.manage.opens(session); } } : undefined));
+    this.flows = new Flows(this.server, () => this.own.roots);
     this.views = host.chromium ? new Views(host.chromium, () => this.server) : null;
   }
 
@@ -275,6 +283,7 @@ export class Desk extends Store implements Listener {
     void this.list();
     this.readSettings();
     this.readWidgets();
+    void this.automations.read();
     for (const it of this.everyone) {
       if (it.viewers > 0) it.look();
       // What was on its way is sent again, in the same words and once.
@@ -432,6 +441,8 @@ export class Desk extends Store implements Listener {
     if (isAllKnown) this.regroupSoon();
     else void this.list();
     this.readsAfter(before);
+    // A run that began, ended, or asks changes what its automation says.
+    if ([...change.changed.map((it) => it.id), ...change.removed].some((id) => this.rows.get(id)?.source === "automation")) this.automations.touch();
     for (const row of change.changed) {
       const shown = this.conversations.get(row.id);
       if (!shown) continue;
@@ -558,6 +569,10 @@ export class Desk extends Store implements Listener {
     if (row?.ended) this.rows.set(id, { ...row, ended: null });
     this.server.call("sessions.seen", { id }, () => {});
     this.regroupSoon();
+  }
+  /** The sessions here that have a workflow at work. */
+  get flowing(): Conversation[] {
+    return [...this.conversations.values()].filter((it) => !!it.session && !!it.activity?.workflow);
   }
   /** The conversation of the session, if it is open here. */
   openHere = (id: string) => {

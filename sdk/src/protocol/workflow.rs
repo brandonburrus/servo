@@ -5,6 +5,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(feature = "plugin")]
+use crate::protocol::view::WorkflowNote;
+
 /// The plugin that writes [`WorkflowNews`].
 const PLUGIN: &str = "workflows";
 
@@ -33,6 +36,9 @@ pub enum WorkflowState {
     Failed,
     /// Somebody stopped it.
     Stopped,
+    /// One that this build does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl WorkflowState {
@@ -595,6 +601,36 @@ impl WorkflowNews {
             Self::Paused { .. } => vec!["/workflows resume goes on from there."],
             _ => Vec::new(),
         }
+    }
+
+    /// What a surface knows of the line besides its text.
+    #[cfg(feature = "plugin")]
+    #[must_use]
+    pub fn note(&self) -> WorkflowNote {
+        let (workflow, run) = match self {
+            Self::Asked { workflow, .. } | Self::Checked { workflow, .. } => (workflow, None),
+            Self::Started { workflow, run, .. }
+            | Self::StepFailed { workflow, run, .. }
+            | Self::Question { workflow, run, .. }
+            | Self::Answered { workflow, run, .. }
+            | Self::Paused { workflow, run, .. }
+            | Self::Resumed { workflow, run, .. }
+            | Self::Changed { workflow, run, .. }
+            | Self::Repaired { workflow, run, .. }
+            | Self::Ended { workflow, run, .. } => (workflow, Some(*run)),
+        };
+        let mut note = WorkflowNote::new(workflow_title(workflow), run);
+        note.is_start = matches!(self, Self::Started { .. });
+        note.is_wrong = matches!(
+            self,
+            Self::StepFailed { .. }
+                | Self::Paused { .. }
+                | Self::Ended {
+                    state: WorkflowState::Failed,
+                    ..
+                }
+        );
+        note
     }
 
     /// The same as one text.

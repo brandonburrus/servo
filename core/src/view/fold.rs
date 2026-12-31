@@ -1859,7 +1859,8 @@ impl Fold {
             return self.change(asked.order, |block| block.text = text);
         }
         let is_question = matches!(news, WorkflowNews::Question { .. });
-        let order = self.add(BlockKind::Note(NoteBlock::new(NoteAbout::Other)), text);
+        let note = NoteBlock::new(NoteAbout::Other).with_workflow(news.note());
+        let order = self.add(BlockKind::Note(note), text);
         if is_question {
             self.workflow_asks = Some(WorkflowAsks {
                 order,

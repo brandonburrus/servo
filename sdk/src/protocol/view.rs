@@ -816,6 +816,9 @@ pub struct NoteBlock {
     /// The models that the line names, as `provider/model`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+    /// The run of a workflow that the line is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<WorkflowNote>,
 }
 
 impl NoteBlock {
@@ -824,6 +827,43 @@ impl NoteBlock {
         Self {
             about,
             models: Vec::new(),
+            workflow: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_workflow(mut self, workflow: WorkflowNote) -> Self {
+        self.workflow = Some(workflow);
+        self
+    }
+}
+
+/// What a line of a [`NoteBlock`] about a workflow says, besides its text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WorkflowNote {
+    /// Its name as the text has it, such as `Review Change`.
+    pub name: String,
+    /// The number of the run in its session. Absent before it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<u32>,
+    /// Whether the run began here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_start: bool,
+    /// Whether something went wrong.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_wrong: bool,
+}
+
+impl WorkflowNote {
+    #[must_use]
+    pub fn new(name: impl Into<String>, run: Option<u32>) -> Self {
+        Self {
+            name: name.into(),
+            run,
+            is_start: false,
+            is_wrong: false,
         }
     }
 }

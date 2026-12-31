@@ -268,7 +268,7 @@ mod serving {
                 .map(|it| {
                     json!({
                         "id": it.id, "name": it.name, "address": it.address, "let_in_by": it.by,
-                        "since": it.since, "seen": it.seen, "open": it.is_here,
+                        "since": it.since, "seen": it.seen, "open": it.is_here, "passkey": it.has_passkey,
                     })
                 })
                 .collect();
