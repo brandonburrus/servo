@@ -1,8 +1,15 @@
-//! The app object of macOS as Chromium needs it.
+//! What macOS wants as an object of its own class: the app object as Chromium needs it, what the services of
+//! other apps call, and where a file that is dragged out comes from.
 //!
 //! Chromium asks the app object whether it is handling an event, and Tauri's has no such method. So this
 //! one is made first: `sharedApplication` answers with the object that is there, whichever class asks.
 #![cfg(target_os = "macos")]
+
+mod drag;
+mod services;
+
+pub use drag::drag;
+pub use services::{Took, serve};
 
 use std::cell::Cell;
 

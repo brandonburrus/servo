@@ -192,7 +192,11 @@ pub async fn choose_files(app: AppHandle) -> Vec<String> {
 /// The files that the owner copied, such as in the Finder. Servo reads them, not the page.
 #[tauri::command]
 pub async fn copied_files() -> Vec<String> {
-    let items = NSPasteboard::generalPasteboard().pasteboardItems();
+    files_on(&NSPasteboard::generalPasteboard())
+}
+
+pub fn files_on(pasteboard: &NSPasteboard) -> Vec<String> {
+    let items = pasteboard.pasteboardItems();
     let items = items.iter().flat_map(|items| items.iter());
     let urls = items.filter_map(|item| {
         let kind = item
@@ -212,6 +216,22 @@ fn path_of(url: &str) -> Option<String> {
         false => path,
     };
     path.into_os_string().into_string().ok()
+}
+
+/// The owner began to drag the file at `path`, which other apps then get.
+#[tauri::command]
+pub async fn drag(window: WebviewWindow, path: String) -> Answer<()> {
+    if !Path::new(&path).is_absolute() || !Path::new(&path).is_file() {
+        return Err("There is no such file".into());
+    }
+    let label = window.label().to_owned();
+    window
+        .run_on_main_thread(move || {
+            if let (Some(main), Some(window)) = (MainThreadMarker::new(), look::native(&label)) {
+                servo_agent_app_object::drag(main, &window, &path);
+            }
+        })
+        .map_err(|error| error.to_string())
 }
 
 /// Open a link in the browser. The page checks it too, but what it shows is not trusted.

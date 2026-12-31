@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { FIELD, inApp } from "./app";
 import { until } from "../test/world";
@@ -47,6 +49,43 @@ test("Escape closes the list first, then the quick window, and what was typed st
     panel.shell.emit("opens", "quick");
     await panel.box(".quick");
     expect(await panel.page.run(value)).toBe("Make a thing");
+  }));
+
+test("a folder and text of other apps open the quick window with them", () =>
+  inApp({ replies: [{ text: "Made." }] }, async (app) => {
+    const panel = await app.panel("quick");
+    const isClosed = async () => {
+      await panel.page.press("Escape");
+      await panel.gone(".quick");
+    };
+    const shows = (text: string) =>
+      panel.until(`it shows ${text}`, (text) => !!document.querySelector<HTMLElement>(".quick:not([hidden])")?.innerText.replace(/\n+/g, "\n").includes(text), text);
+    await isClosed();
+    const other = join(app.world.home, "reports");
+    mkdirSync(other);
+    writeFileSync(join(other, ".mcp.json"), JSON.stringify({ mcpServers: { one: { command: "true" } } }));
+    app.shell.brings({ folder: other });
+    await shows("New session in\nreports");
+    await shows("reports is new to Servo");
+    expect(await panel.page.run(() => document.querySelector<HTMLTextAreaElement>(".quick textarea")!.placeholder)).toBe("What should Servo do here?");
+    await isClosed();
+    // Nothing was typed for it, so it is not there the next time.
+    panel.shell.emit("opens", "quick");
+    await panel.box(".quick");
+    expect(await panel.page.run(() => document.querySelector<HTMLElement>(".quick")!.innerText)).not.toContain("reports");
+    await isClosed();
+    app.shell.brings({ text: { text: "Names are cut off", from: "Notes" } });
+    await shows("Text from Notes");
+    await panel.click(".qtq button");
+    await panel.gone(".qtq");
+    app.shell.brings({ text: { text: "Names are cut off", from: "Notes" } });
+    await shows("Names are cut off");
+    await panel.page.type("Fix it");
+    await panel.page.press("Enter");
+    await panel.gone(".quick");
+    panel.shell.emit("opens", "quick");
+    await panel.box(".quick");
+    await panel.gone(".qtq");
   }));
 
 test("a shortcut is recorded in the quick window, and one of macOS is refused", () =>

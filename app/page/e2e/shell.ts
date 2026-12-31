@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { extname, join, normalize } from "node:path";
 import { createInterface } from "node:readline";
 import type { StoreFile } from "../src/model/host";
+import type { Brought } from "../src/model/quick";
 import type { Look } from "../src/model/look";
 import type { NodeHost } from "../test/world";
 
@@ -265,6 +266,13 @@ export class Shell {
     this.menu("opened");
   }
 
+  /** Bring something from another app, as its right-click menu does. */
+  brings(it: Brought) {
+    this.brought = it;
+    this.emit("brought", null);
+  }
+  private brought: Brought | null = null;
+
   private prefers(change: object) {
     this.look = Object.fromEntries(Object.entries({ ...this.look, ...change }).filter(([, it]) => it !== null)) as unknown as Look;
     for (const it of this.windows) {
@@ -338,6 +346,11 @@ export class Shell {
       case "saved": return args.out;
       case "choose_files": return this.files;
       case "opened": return this.opened.splice(0);
+      case "brought": {
+        const { brought } = this;
+        this.brought = null;
+        return brought;
+      }
       case "copied_files": return [];
       case "look": return this.look;
       case "prefer": return this.prefers(args.change);
@@ -348,7 +361,8 @@ export class Shell {
         return;
       }
       case "menu_bar": return void (this.bar = `${args.needs || ""}${args.isWorking ? " working" : ""}`.trim());
-      case "quick_open": return this.emit("opens", "quick");
+      // The panel is a window of its own, which the main one has open too.
+      case "quick_open": return (this.windows.at(-1) ?? this).emit("opens", "quick");
       case "quick_key": return this.takes(args.key);
       case "quick_records": return;
       case "quick_ground":
@@ -358,7 +372,7 @@ export class Shell {
       case "write_message": return this.windows[0]!.emit("picked", `write ${args.text}`);
       // The page is drawn, so the window can show itself.
       case "drawn": return;
-      case "open_link": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide":
+      case "open_link": case "drag": case "reveal": case "edit": case "open_settings": case "settings_changed": case "quit": case "show": case "quick_hide":
         this.asked.push([name, ...Object.values(args ?? {})].join(" "));
         return;
       default: throw new Error(`The shell has no ${name}`);

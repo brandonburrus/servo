@@ -22,6 +22,9 @@
 :is(.quick,.bmenu) .opt:focus-visible{outline:none;background:var(--fill)}
 .bmenu hr{border:0;height:1px;margin:7px 10px;background:var(--hair)}
 .say{display:flex;align-items:center;gap:12px;margin:10px 4px 2px;padding:10px 12px;border-radius:14px;background:var(--well);line-height:19px}
+.qtq{display:flex;align-items:center;gap:10px;margin:2px 4px 6px;padding:9px 12px;border-radius:14px;background:var(--well);line-height:19px}
+.qtq .cut{flex:1}
+.qtq small{font-size:12px;line-height:18px;padding-top:1px;color:var(--dim);flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .keyrec{min-width:150px;height:32px;border-radius:16px;padding:0 14px!important;background:var(--well)!important;box-shadow:inset 0 0 0 .75px var(--rim);text-align:center!important;white-space:nowrap}
 .keyrec.on{box-shadow:inset 0 0 0 2px var(--accent)}
 .send.busy{opacity:.6}

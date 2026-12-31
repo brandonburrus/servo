@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type App, FIELD, inApp } from "./app";
+import { until } from "../test/world";
 
 const CODE = Array.from({ length: 60 }, (_, n) => `const value${n + 1} = ${n + 1};`).join("\n") + "\n";
 const FILES = { "src/deep/inner.ts": CODE, "src/main.ts": "export {};\n", "README.md": "# Hello\n\nSome words to select here.\n" };
@@ -157,6 +158,12 @@ test("changes show the lines around them, and the others on one line", () =>
     }
     await app.click(".ln.more");
     await app.box(".ln", "1");
+    // A file is dragged out by the shell, and the page itself drags nothing.
+    expect(await app.page.run(() => {
+      const row = [...document.querySelectorAll<HTMLElement>(".ndw[draggable=true]")].find((it) => it.innerText.includes("inner.ts"))!;
+      return row.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }));
+    })).toBe(false);
+    await until("the shell has it", () => app.shell.asked.includes(`drag ${realpathSync(app.world.project)}/src/deep/inner.ts`));
   }));
 
 test("a git pull is no change of the session, and an edit beside it is", () =>

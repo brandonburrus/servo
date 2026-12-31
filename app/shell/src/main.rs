@@ -1,6 +1,7 @@
 //! The windows around the page. It runs `servo rpc`, keeps a few small files, and shows the menus. What
 //! the page may ask of it is all in `commands`.
 
+mod brought;
 mod browser;
 mod commands;
 mod keys;
@@ -32,6 +33,7 @@ fn main() {
         )
         .manage(servo::Servo::default())
         .manage(opened::Opened::default())
+        .manage(brought::Waits::default())
         .manage(commands::Saves::default())
         .manage(terminals::Terminals::default())
         // A page that starts again knows nothing of the terminals it had.
@@ -50,10 +52,12 @@ fn main() {
             commands::write,
             commands::choose_folder,
             opened::opened,
+            brought::brought,
             commands::choose_save,
             commands::saved,
             commands::choose_files,
             commands::copied_files,
+            commands::drag,
             commands::open_link,
             commands::reveal,
             commands::edit,
@@ -105,6 +109,7 @@ fn main() {
             if let Err(error) = quick::set_up(app.handle(), &look) {
                 eprintln!("There is no item in the menu bar: {error}");
             }
+            brought::set_up(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
