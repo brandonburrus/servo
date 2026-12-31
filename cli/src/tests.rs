@@ -847,7 +847,7 @@ fn a_frontend_is_started_without_a_look_at_the_project() {
                 offers("help") && offers("model"),
                 "a line typed early has a menu"
             );
-            let shown = super::manager::presentation_of(&tui);
+            let shown = tui.shown;
             assert_eq!(shown.submit_while_running, SubmitWhileRunning::Queue);
             assert_eq!(shown.editing_mode, servo_agent_sdk::EditingMode::Vim);
             assert!(!shown.diff_tint);
@@ -904,4 +904,22 @@ fn the_files_of_one_line_are_limited_together() {
         refused.to_string().contains("5.png would put"),
         "{refused:?}"
     );
+}
+
+#[test]
+fn a_simple_start_keeps_the_plugin_that_another_option_uses() {
+    let needed = |uses| super::needed(uses);
+    let worktree = servo_agent_plugin_worktree::ID;
+    let workflows = servo_agent_plugin_workflows::ID;
+    assert!(needed(super::Uses::default()).is_empty());
+    let fork = super::Uses {
+        fork: true,
+        ..super::Uses::default()
+    };
+    assert_eq!(needed(fork), [worktree]);
+    let workflow = super::Uses {
+        workflow: true,
+        ..super::Uses::default()
+    };
+    assert_eq!(needed(workflow), [workflows]);
 }

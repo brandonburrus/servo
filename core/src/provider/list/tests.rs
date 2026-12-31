@@ -458,3 +458,16 @@ fn an_id_that_cannot_be_shown_or_repeats_a_credential_is_left_out() {
     );
     assert_eq!(ids.len(), 1, "a placeholder key is part of many names");
 }
+
+#[test]
+fn a_model_named_like_a_setting_of_its_endpoint_is_kept() {
+    let mut endpoint = endpoint("https://h.test/v1");
+    endpoint.headers = [("x-team".to_owned(), "anthropic".to_owned())].into();
+    let settings = serde_json::json!({"provider": {"only": ["anthropic"]}});
+    endpoint.extra_body = settings.as_object().expect("an object").clone();
+    let ids = kept(
+        vec![ListedModel::new("anthropic/claude-sonnet-4.5")],
+        &EndpointSecrets::of_sign_in(&endpoint),
+    );
+    assert_eq!(ids.len(), 1);
+}

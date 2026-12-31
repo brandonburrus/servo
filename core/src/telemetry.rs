@@ -35,6 +35,7 @@ use crate::config::OtlpProtocol;
 use crate::observation::{FieldValue, Observation};
 use crate::plugins::RedactionBoundary;
 use crate::redact::Redactions;
+use crate::warn_once::WarnOnce;
 
 /// The one warning a process emits when trace export fails.
 pub const TELEMETRY_WARNING_CODE: &str = "telemetry.export";
@@ -90,13 +91,6 @@ impl fmt::Display for TelemetryError {
 
 impl std::error::Error for TelemetryError {}
 
-#[derive(Debug, Default)]
-struct WarningState {
-    pending: bool,
-    claimed: Option<SessionId>,
-    consumed: bool,
-}
-
 /// Export failed and is not tried again before `delay` has passed.
 #[derive(Clone, Copy, Debug)]
 struct Pause {
@@ -109,7 +103,7 @@ struct Latch {
     /// Whether export has ever failed, which is what the one warning reports.
     failed: AtomicBool,
     pause: Mutex<Option<Pause>>,
-    warning: Mutex<WarningState>,
+    warning: WarnOnce,
 }
 
 impl Latch {
@@ -148,53 +142,8 @@ impl Latch {
     }
 
     fn warn_once(&self) {
-        let first = !self.failed.swap(true, Ordering::AcqRel);
-        if first {
-            let mut warning = self.warning.lock().unwrap_or_else(PoisonError::into_inner);
-            if !warning.consumed {
-                warning.pending = true;
-            }
-        }
-    }
-
-    fn claim(&self, session: &SessionId) -> Option<&'static str> {
-        let mut warning = self.warning.lock().unwrap_or_else(PoisonError::into_inner);
-        // A claim belongs to the one commit that will write it. Accepting a
-        // second claim from the same session would let two concurrent commits
-        // both write the process's warning; `release` is what permits a retry
-        // after the first write fails.
-        if warning.pending && warning.claimed.is_none() {
-            warning.claimed = Some(session.clone());
-            return Some(TELEMETRY_WARNING_MESSAGE);
-        }
-        None
-    }
-
-    fn take_pending(&self) -> Option<&'static str> {
-        let mut warning = self.warning.lock().unwrap_or_else(PoisonError::into_inner);
-        if warning.pending && !warning.consumed {
-            warning.pending = false;
-            warning.claimed = None;
-            warning.consumed = true;
-            return Some(TELEMETRY_WARNING_MESSAGE);
-        }
-        None
-    }
-
-    fn consume(&self, session: &SessionId) {
-        let mut warning = self.warning.lock().unwrap_or_else(PoisonError::into_inner);
-        if warning.claimed.as_ref() == Some(session) {
-            warning.pending = false;
-            warning.claimed = None;
-            warning.consumed = true;
-        }
-    }
-
-    fn release(&self, session: &SessionId) {
-        let mut warning = self.warning.lock().unwrap_or_else(PoisonError::into_inner);
-        if warning.claimed.as_ref() == Some(session) && !warning.consumed {
-            warning.claimed = None;
-        }
+        self.failed.store(true, Ordering::Release);
+        self.warning.arm();
     }
 }
 
@@ -431,22 +380,13 @@ impl Telemetry {
     /// process shutdown can still report it on a visible surface.
     #[must_use]
     pub fn take_pending_warning(&self) -> Option<&'static str> {
-        self.inner.latch.take_pending()
+        let is_untold = self.inner.latch.warning.take();
+        is_untold.then_some(TELEMETRY_WARNING_MESSAGE)
     }
 
-    /// Claim the process's one warning for a session that is about to commit it.
-    pub(crate) fn claim_warning(&self, session: &SessionId) -> Option<&'static str> {
-        self.inner.latch.claim(session)
-    }
-
-    /// Mark a claimed warning as committed so no other session reports it.
-    pub(crate) fn consume_warning(&self, session: &SessionId) {
-        self.inner.latch.consume(session);
-    }
-
-    /// Return a claimed warning whose commit failed, so a later session can report it.
-    pub(crate) fn release_warning(&self, session: &SessionId) {
-        self.inner.latch.release(session);
+    /// The one warning about the trace, for the session that tells it.
+    pub(crate) fn warning(&self) -> &WarnOnce {
+        &self.inner.latch.warning
     }
 }
 
@@ -727,7 +667,6 @@ impl SpanNode {
         parent: &Context,
         redactions: Arc<Redactions>,
     ) -> Self {
-        let attrs = redactions.filter_attrs(attrs);
         let builder = SpanBuilder::from_name(name)
             .with_kind(kind)
             .with_attributes(attrs);
@@ -752,7 +691,7 @@ impl SpanNode {
             self.span
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .add_event(name, self.redactions.filter_attrs(attrs));
+                .add_event(name, attrs);
         }
     }
 
@@ -762,7 +701,7 @@ impl SpanNode {
         }
         self.ended = true;
         let mut span = self.span.lock().unwrap_or_else(PoisonError::into_inner);
-        span.set_attributes(self.redactions.filter_attrs(attrs));
+        span.set_attributes(attrs);
         span.set_status(status);
         span.end();
     }
@@ -781,7 +720,7 @@ impl SpanNode {
         } else {
             Status::Ok
         };
-        self.finish(status, attributes(&observed));
+        self.finish(status, attributes(&observed, &self.redactions));
     }
 
     fn parent_context(&self) -> &Context {
@@ -1037,7 +976,7 @@ impl SessionTrace {
         let Some(observed) = Observation::of(payload, self.content()) else {
             return;
         };
-        let mut attrs = attributes(&observed);
+        let mut attrs = attributes(&observed, &self.redactions());
         let failed = observed.level == LogLevel::Error;
         match payload {
             EventPayload::SessionCreated { session_id, .. } => {
@@ -1402,26 +1341,25 @@ impl SessionTrace {
     }
 }
 
-/// The span attributes an observation carries.
-fn attributes(observed: &Observation<'_>) -> Vec<KeyValue> {
+/// The span attributes an observation carries, each value of content redacted.
+fn attributes(observed: &Observation<'_>, redactions: &Redactions) -> Vec<KeyValue> {
     let signed = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
     observed
         .fields()
         .filter_map(|field| {
             let key = field.trace?;
+            let text = |text: String| Value::from(StringValue::from(text));
             let value: Value = match &field.value {
-                FieldValue::Text(text) => StringValue::from(text.to_string()).into(),
+                FieldValue::Text(words) if field.is_content => text(redactions.sanitize(words)),
+                FieldValue::Text(words) => text(words.to_string()),
                 FieldValue::List(text) => {
                     Value::Array(Array::String(vec![StringValue::from((*text).to_owned())]))
                 }
                 FieldValue::Uint(number) => signed(*number).into(),
                 FieldValue::Int(number) => (*number).into(),
                 FieldValue::Bool(flag) => (*flag).into(),
-                FieldValue::Argv(argv) => {
-                    StringValue::from(serde_json::to_string(argv).ok()?).into()
-                }
-                FieldValue::ToolCalls(calls) => {
-                    StringValue::from(serde_json::to_string(calls).ok()?).into()
+                FieldValue::Argv(_) | FieldValue::ToolCalls(_) => {
+                    text(redactions.sanitize(&field.value.json(redactions)?))
                 }
             };
             Some(KeyValue::new(key, value))

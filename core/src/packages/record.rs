@@ -5,7 +5,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use nix::fcntl::Flock;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{LOCKS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, Sha256Hex};
@@ -13,7 +12,7 @@ use servo_agent_sdk::{LOCKS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, Sha256Hex};
 use super::contents::{Approvable, Format};
 use super::update::Seen;
 use super::{PackageError, files};
-use crate::durable::{self, LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
+use crate::durable::{self, FileLock, LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
 
 const RECORD_FILE: &str = "packages.json";
 /// The format that this build writes.
@@ -176,6 +175,9 @@ pub(super) fn owner_of(address: &str) -> Option<&str> {
     (!owner.is_empty() && !repository.is_empty()).then_some(owner)
 }
 
+/// How the name of a folder for one install begins.
+const SCRATCH: &str = ".new-";
+
 /// Where packages are kept in a servo home.
 #[derive(Clone, Debug)]
 pub(crate) struct Places {
@@ -215,7 +217,21 @@ impl Places {
     /// packages, whose names have none in front.
     pub(crate) fn scratch(&self) -> PathBuf {
         let id = crate::new_session_id();
-        self.packages().join(format!(".new-{id}"))
+        self.packages().join(format!("{SCRATCH}{id}"))
+    }
+
+    /// Every folder that [`scratch`](Self::scratch) has named and that is still there.
+    pub(crate) fn scratches(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(self.packages()) else {
+            return Vec::new();
+        };
+        let entries = entries.filter_map(Result::ok);
+        let scratches = entries.filter(|entry| {
+            let name = entry.file_name();
+            name.as_encoded_bytes().starts_with(SCRATCH.as_bytes())
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        });
+        scratches.map(|entry| entry.path()).collect()
     }
 
     fn lock_file(&self, name: &str) -> io::Result<(PathBuf, File)> {
@@ -315,7 +331,7 @@ pub(crate) fn change<T>(
     };
     files::private_dir_all(&places.packages()).map_err(unwritable)?;
     let (path, file) = places.lock_file("packages.lock").map_err(unwritable)?;
-    let _lock: Flock<File> = lock_exclusive(file, LOCK_PATIENCE).map_err(|error| {
+    let _lock: FileLock = lock_exclusive(file, LOCK_PATIENCE).map_err(|error| {
         PackageError::new(
             format!("{} could not be locked: {error}", path.display()),
             LOCK_HELD_HINT,

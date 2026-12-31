@@ -66,6 +66,7 @@ use crate::session::{
     SessionRefresher, SessionSettings, blocking, check_attachments, keep_attachments,
     stored_attachment,
 };
+use crate::session::{CancelCause, CancelSource};
 use crate::spending::Budget;
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
@@ -80,20 +81,24 @@ enum Call {
     /// A turn, named before it runs so the caller can report it.
     Send {
         message: Accepted,
+        count: Counted,
         reply: oneshot::Sender<Result<TurnId>>,
     },
     /// Input for the turn that is running, or a turn of its own when none can read it.
     Steer {
         message: Accepted,
+        count: Counted,
         reply: oneshot::Sender<Result<Delivery>>,
     },
     /// A turn that goes on with the newest one, which failed.
     Retry {
+        count: Counted,
         reply: oneshot::Sender<Result<TurnId>>,
     },
     /// A turn whose answer the caller wants, rather than its name.
     Ask {
         task: String,
+        count: Counted,
         reply: mpsc::UnboundedSender<Result<Answered>>,
     },
     /// Cancel the turn that is running, if one is.
@@ -122,15 +127,20 @@ enum Call {
         reply: oneshot::Sender<Result<ReasoningInfo>>,
     },
     /// A turn the session woke itself for after a background job settled.
-    Wake { input: String, trigger: WakeTrigger },
+    Wake {
+        input: String,
+        trigger: WakeTrigger,
+        count: Counted,
+    },
     /// A turn that a plugin has the session take, named already.
     OwnTurn {
         turn: TurnId,
         input: String,
         trigger: WakeTrigger,
+        count: Counted,
     },
     /// Agents this session started ended, and what they answered is in its mail.
-    Mail,
+    Mail { count: Counted },
     /// A command for the person, run outside any turn and named once it started.
     Shell {
         command: String,
@@ -166,14 +176,27 @@ impl Call {
         matches!(self, Self::Send { .. } | Self::Steer { .. })
     }
 
-    /// Whether the session counts as busy from the moment it was sent.
-    fn is_counted(&self) -> bool {
-        self.is_message() || matches!(self, Self::Ask { .. } | Self::Retry { .. })
+    /// Whether it is somebody's work for the session, which begins it.
+    fn begins(&self) -> bool {
+        self.is_message()
+            || matches!(
+                self,
+                Self::Ask { .. } | Self::Retry { .. } | Self::Shell { .. }
+            )
     }
 
-    /// Whether it gives the session work, which begins it.
-    fn begins(&self) -> bool {
-        self.is_counted() || matches!(self, Self::Shell { .. })
+    /// The count that it holds from the moment it was sent, if it is to be a turn.
+    fn count(&mut self) -> Option<&mut Counted> {
+        match self {
+            Self::Send { count, .. }
+            | Self::Steer { count, .. }
+            | Self::Retry { count, .. }
+            | Self::Ask { count, .. }
+            | Self::Wake { count, .. }
+            | Self::OwnTurn { count, .. }
+            | Self::Mail { count } => Some(count),
+            _ => None,
+        }
     }
 }
 
@@ -319,7 +342,9 @@ impl Closer {
     /// has taken over [`Background::set_answer_listener`](crate::Background::set_answer_listener)
     /// to decide when. No turn runs when a turn has read it all already.
     pub fn read_answers(&self) {
-        send_mail_turn(&self.calls, &self.idle, self.idle.begin_if_open());
+        if let Some(count) = Counted::if_open(&self.idle) {
+            send_mail_turn(&self.calls, count);
+        }
     }
 
     /// The first write the session's log refused, as of the last turn that ended
@@ -397,29 +422,24 @@ impl Started {
         check_from(&input)?;
         let input = that_fit(&driver.aside, &driver.hosted.id(), input)?;
         let files = kept_files(&driver.aside, &driver.hosted.id(), &input).await?;
-        let idle = &driver.idle;
-        if !idle.begin_if_open() {
+        let Some(count) = Counted::if_open(&driver.idle) else {
             return Ok(false);
-        }
+        };
         let (reply, answer) = oneshot::channel();
         let mut message = Accepted::plain(input);
         message.files = files;
-        if self
-            .driver
-            .calls
-            .send(Call::Steer { message, reply })
-            .is_err()
-        {
-            idle.finish(None);
+        let call = Call::Steer {
+            message,
+            count,
+            reply,
+        };
+        if driver.calls.send(call).is_err() {
             return Ok(false);
         }
         match answer.await {
             Ok(answered) => answered.map(|_| true),
             // Dropped unread by a session that ended first.
-            Err(_) => {
-                idle.finish(None);
-                Ok(false)
-            }
+            Err(_) => Ok(false),
         }
     }
 
@@ -501,7 +521,7 @@ impl Doorbell for MailBell {
     }
 
     fn ring(&self) {
-        send_mail_turn(&self.calls, &self.idle, true);
+        send_mail_turn(&self.calls, Counted::taken(&self.idle));
     }
 
     fn stir(&self) {
@@ -509,15 +529,10 @@ impl Doorbell for MailBell {
     }
 }
 
-/// Send the turn that reads the session's mail, once it is `counted` as running.
-fn send_mail_turn(calls: &mpsc::WeakUnboundedSender<Call>, idle: &Idle, counted: bool) {
-    let sent = || {
-        calls
-            .upgrade()
-            .is_some_and(|calls| calls.send(Call::Mail).is_ok())
-    };
-    if counted && !sent() {
-        idle.finish(None);
+/// Send the turn that reads the session's mail, which counts as running already.
+fn send_mail_turn(calls: &mpsc::WeakUnboundedSender<Call>, count: Counted) {
+    if let Some(calls) = calls.upgrade() {
+        let _ = calls.send(Call::Mail { count });
     }
 }
 
@@ -525,21 +540,21 @@ fn send_mail_turn(calls: &mpsc::WeakUnboundedSender<Call>, idle: &Idle, counted:
 ///
 /// The idle count is taken before the mailbox send so a frontend waiting on the
 /// session is not told it went idle while the wake is still on its way.
-fn deliver_wake(calls: &mpsc::WeakUnboundedSender<Call>, idle: &Idle, event: &BackgroundWakeEvent) {
-    if !idle.begin_if_open() {
+fn deliver_wake(
+    calls: &mpsc::WeakUnboundedSender<Call>,
+    idle: &Arc<Idle>,
+    event: &BackgroundWakeEvent,
+) {
+    let Some(count) = Counted::if_open(idle) else {
         return;
-    }
-    let input = wake_prompt(event);
-    let delivered = calls.upgrade().is_some_and(|calls| {
-        calls
-            .send(Call::Wake {
-                input,
-                trigger: event.trigger(),
-            })
-            .is_ok()
-    });
-    if !delivered {
-        idle.finish(None);
+    };
+    let call = Call::Wake {
+        input: wake_prompt(event),
+        trigger: event.trigger(),
+        count,
+    };
+    if let Some(calls) = calls.upgrade() {
+        let _ = calls.send(call);
     }
 }
 
@@ -785,6 +800,18 @@ impl SessionRef for Driven {
         self.hosted.is_offline()
     }
 
+    fn assignment(&self) -> Option<servo_agent_sdk::Assignment> {
+        self.hosted.assignment()
+    }
+
+    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
+        self.hosted.automation()
+    }
+
+    fn plugin_dir(&self, plugin: &str) -> Option<std::path::PathBuf> {
+        self.hosted.plugin_dir(plugin)
+    }
+
     fn read_denied(&self) -> Option<Vec<std::path::PathBuf>> {
         self.hosted.read_denied()
     }
@@ -814,15 +841,21 @@ impl SessionRef for Driven {
     }
 
     fn activity(&self) -> Activity {
-        let state = self.idle.state();
+        // Let go of before anything else is asked: a workflow that ends holds its own lock
+        // while it says so here, and asking it how it stands takes that one.
+        let (busy, is_over, last, surfaces) = {
+            let state = self.idle.state();
+            let surfaces = state.shown_by.as_ref().map(|now| now.borrow().surfaces);
+            (state.busy > 0, state.ended, state.last.clone(), surfaces)
+        };
         // No more turns run from the moment an ending is asked for, and what ends with
         // it can take as long as a hook does. It is over when the log is let go of.
         let ended = match &self.fanout {
             Some(fanout) => fanout.released(),
-            None => state.ended,
+            None => is_over,
         };
         Activity::default()
-            .with_busy(!ended && (state.busy > 0 || state.ended))
+            .with_busy(!ended && (busy || is_over))
             .with_ended(ended)
             .with_turn_ms(self.fanout.as_ref().and_then(|fanout| fanout.turn_ms()))
             .with_turn_started_at_ms(
@@ -830,8 +863,8 @@ impl SessionRef for Driven {
                     .as_ref()
                     .and_then(|fanout| fanout.turn_started_at_ms()),
             )
-            .with_last(state.last.clone())
-            .with_surfaces(state.shown_by.as_ref().map(|now| now.borrow().surfaces))
+            .with_last(last)
+            .with_surfaces(surfaces)
             .with_workflow(self.running_workflow())
     }
 
@@ -1024,21 +1057,22 @@ impl Driven {
         // Counted before the message is sent, and before its files are stored: a
         // frontend that sends twice and then waits for idle is waiting for both turns,
         // not just the one that started.
-        let counted = Counted::by(&self.idle);
+        let count = Counted::by(&self.idle);
         let mut message = self.accept(input).await?;
         message.queue_id = unsent;
         let (reply, answer) = oneshot::channel();
-        if self.calls.send(Call::Send { message, reply }).is_err() {
+        let call = Call::Send {
+            message,
+            count,
+            reply,
+        };
+        if self.calls.send(call).is_err() {
             return Err(gone(&"the session"));
         }
-        counted.hand_over();
         handed_over();
         match answer.await {
             Ok(answered) => answered,
-            Err(_) => {
-                self.idle.finish(None);
-                Err(gone(&"the session"))
-            }
+            Err(_) => Err(gone(&"the session")),
         }
     }
 
@@ -1063,31 +1097,19 @@ impl Driven {
         // the one seen by a command running inside it, and that one can never ask.
         // Refused before the turn is counted, for the same reason a send is.
         reached_itself(&self.hosted.id())?;
-        self.idle.begin();
         let (reply, mut answer) = mpsc::unbounded_channel();
-        if self
-            .calls
-            .send(Call::Ask {
-                task: task.to_owned(),
-                reply,
-            })
-            .is_err()
-        {
-            self.idle.finish(None);
-            return Err(Error::Other(format!(
+        let call = Call::Ask {
+            task: task.to_owned(),
+            count: Counted::by(&self.idle),
+            reply,
+        };
+        let sent = self.calls.send(call).is_ok();
+        match answer.recv().await.filter(|_| sent) {
+            Some(answered) => answered,
+            None => Err(Error::Other(format!(
                 "session {} is gone",
                 self.hosted.id()
-            )));
-        }
-        match answer.recv().await {
-            Some(answered) => answered,
-            None => {
-                self.idle.finish(None);
-                Err(Error::Other(format!(
-                    "session {} is gone",
-                    self.hosted.id()
-                )))
-            }
+            ))),
         }
     }
 }
@@ -1110,6 +1132,39 @@ impl SessionOps for Driven {
         request: servo_agent_sdk::ElicitationRequest,
     ) -> servo_agent_sdk::ElicitationOutcome {
         self.hosted.elicit(request).await
+    }
+
+    async fn grant_listen(
+        &self,
+        ports: &[u16],
+        command: &str,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        self.hosted
+            .grant_listen(ports, command, call_id, cancel)
+            .await
+    }
+
+    async fn ask_browser(
+        &self,
+        wants: servo_agent_sdk::GrantRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<servo_agent_sdk::BrowserAllowed> {
+        self.hosted.ask_browser(wants, call_id, cancel).await
+    }
+
+    fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+        self.hosted.tell_owner(news);
+    }
+
+    fn goes_on(&self) -> bool {
+        self.hosted.goes_on()
+    }
+
+    fn stay_open(&self) -> Option<servo_agent_sdk::StayOpen> {
+        self.hosted.stay_open()
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
@@ -1291,9 +1346,9 @@ impl SessionDriver for Driven {
     }
 
     async fn steer(&self, input: Input) -> Result<Delivery> {
-        // Refused and counted for the reasons a send is. The count is released
-        // again by the task that owns the session when the input is steered, because
-        // the turn it joins is already holding the one that keeps the session busy.
+        // Refused and counted for the reasons a send is. The count is let go of when the
+        // input is steered, because the turn it joins holds the one that keeps the session
+        // busy.
         reached_itself(&self.hosted.id())?;
         check_from(&input)?;
         if input.terms.is_some() {
@@ -1302,19 +1357,19 @@ impl SessionDriver for Driven {
             ));
         }
         let message = self.accept(input).await?;
-        self.idle.begin();
         let (reply, answer) = oneshot::channel();
-        if self.calls.send(Call::Steer { message, reply }).is_err() {
-            self.idle.finish(None);
+        let call = Call::Steer {
+            message,
+            count: Counted::by(&self.idle),
+            reply,
+        };
+        if self.calls.send(call).is_err() {
             return Err(gone(&"the session"));
         }
         handed_over();
         match answer.await {
             Ok(answered) => answered,
-            Err(_) => {
-                self.idle.finish(None);
-                Err(gone(&"the session"))
-            }
+            Err(_) => Err(gone(&"the session")),
         }
     }
 
@@ -1443,7 +1498,9 @@ impl SessionDriver for Driven {
 
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
         reached_itself(&self.hosted.id())?;
-        self.permissions.forget(pattern)
+        let permissions = Arc::clone(&self.permissions);
+        let pattern = pattern.map(str::to_owned);
+        off_the_runtime(move || permissions.forget(pattern.as_deref())).await
     }
 
     async fn resolve_grant(&self, grant_id: &GrantId, decision: GrantDecision) -> Result<()> {
@@ -1528,7 +1585,7 @@ impl SessionDriver for Driven {
             )));
         }
         let why = Withdrawal::Taken;
-        if let Some(input) = self.queue.withdraw(id, why, &self.idle) {
+        if let Some(input) = self.queue.withdraw(id, why) {
             return Ok(input);
         }
         // Read before it leaves the list, so one that cannot be given back whole stays.
@@ -1542,8 +1599,8 @@ impl SessionDriver for Driven {
             return Err(gone(&"the session"));
         }
         let why = Withdrawal::Dropped;
-        let dropped = self.queue.withdraw(id, why, &self.idle).is_some()
-            || self.queue.board.withdraw_unsent(id, why);
+        let dropped =
+            self.queue.withdraw(id, why).is_some() || self.queue.board.withdraw_unsent(id, why);
         dropped.then_some(()).ok_or_else(|| not_waiting(id))
     }
 
@@ -1557,19 +1614,15 @@ impl SessionDriver for Driven {
 
     async fn retry_turn(&self) -> Result<TurnId> {
         reached_itself(&self.hosted.id())?;
-        let counted = Counted::by(&self.idle);
+        let count = Counted::by(&self.idle);
         let (reply, answer) = oneshot::channel();
-        if self.calls.send(Call::Retry { reply }).is_err() {
+        if self.calls.send(Call::Retry { count, reply }).is_err() {
             return Err(gone(&"the session"));
         }
-        counted.hand_over();
         handed_over();
         match answer.await {
             Ok(answered) => answered,
-            Err(_) => {
-                self.idle.finish(None);
-                Err(gone(&"the session"))
-            }
+            Err(_) => Err(gone(&"the session")),
         }
     }
 
@@ -1800,6 +1853,8 @@ struct Pending {
     /// cannot be taken back.
     message: Accepted,
     source: TurnSource,
+    /// It keeps the session busy until it is over, or is dropped.
+    count: Counted,
     /// The caller waiting for this turn's answer, when it asked rather than sent.
     answer: Option<mpsc::UnboundedSender<Result<Answered>>>,
     /// The caller of the send that opens this turn, waiting for it to start.
@@ -1978,7 +2033,7 @@ impl Queue {
 
     /// Give what waits for the key back to its senders, who were interrupted. Nothing says
     /// that any of it was sent.
-    fn give_back(&self, idle: &Idle) {
+    fn give_back(&self) {
         let (calls, held) = {
             let mut unrecorded = self.unrecorded();
             if unrecorded.calls.is_empty() {
@@ -1993,7 +2048,7 @@ impl Queue {
             "the message was not sent: the session was interrupted while it waited for the provider's key"
         };
         for call in calls {
-            refuse(call, Error::Other(why.to_owned()), idle);
+            refuse(call, Error::Other(why.to_owned()));
         }
     }
 
@@ -2058,7 +2113,7 @@ impl Queue {
     }
 
     /// Take the message listed as `id` out, wherever it waits, and record `why`.
-    fn withdraw(&self, id: &QueueId, why: Withdrawal, idle: &Idle) -> Option<Input> {
+    fn withdraw(&self, id: &QueueId, why: Withdrawal) -> Option<Input> {
         // Held while the inbox is looked in too: what a turn leaves there unread moves
         // here under the same lock.
         let mut turns = self.turns();
@@ -2071,7 +2126,6 @@ impl Queue {
         match at.and_then(|at| turns.remove(at)) {
             Some(pending) => {
                 self.board.withdrawn(id, why);
-                idle.finish(None);
                 Some(pending.message.input)
             }
             // Input in the inbox holds no count: the turn it was for has its own.
@@ -2081,17 +2135,17 @@ impl Queue {
 
     /// Make each input the turn that is over left unread a turn of its own, ahead of what
     /// was queued behind it and in the order they were typed.
-    fn requeue_unread(&self, ids: &Ids, idle: &Idle) {
+    fn requeue_unread(&self, ids: &Ids, idle: &Arc<Idle>) {
         let mut turns = self.turns();
         let mut requeued = Vec::new();
         for message in self.steering.close().into_iter().rev() {
             let turn_id = TurnId::from(ids.next("turn"));
-            idle.begin();
             requeued.extend(message.queue_id.clone().map(|id| (id, turn_id.clone())));
             turns.push_front(Pending {
                 turn: turn_id,
                 message,
                 source: TurnSource::User,
+                count: Counted::by(idle),
                 answer: None,
                 start: None,
             });
@@ -2100,12 +2154,12 @@ impl Queue {
         self.board.requeued(requeued);
     }
 
-    /// Drop every turn that waits, which tells whoever waits for one, and say how many.
-    fn abandon(&self) -> usize {
-        let dropped = std::mem::take(&mut *self.turns());
+    /// Drop every turn that waits, which tells whoever waits for one.
+    fn abandon(&self) {
+        let turns = std::mem::take(&mut *self.turns());
         self.board.clear();
-        *self.unrecorded() = Unrecorded::default();
-        dropped.len()
+        let unrecorded = std::mem::take(&mut *self.unrecorded());
+        drop((turns, unrecorded));
     }
 
     fn unrecorded(&self) -> MutexGuard<'_, Unrecorded> {
@@ -2139,26 +2193,24 @@ enum TurnSource {
 /// Queue a turn for a person's `message`, and hand its id back once the message is safe.
 fn enqueue(
     message: Accepted,
-    ids: &Ids,
-    queue: &Queue,
-    idle: &Idle,
+    count: Counted,
+    desk: Desk<'_>,
     reply: oneshot::Sender<Result<TurnId>>,
 ) {
-    let _ = reply.send(queued(message, true, ids, queue, idle));
+    let _ = reply.send(queued(message, count, true, desk));
 }
 
 /// Queue the turn that opens the session's next run: its sender hears the id
 /// once the turn's start is in the log.
 fn enqueue_next(
     mut message: Accepted,
-    ids: &Ids,
-    queue: &Queue,
-    idle: &Idle,
+    count: Counted,
+    desk: Desk<'_>,
     reply: oneshot::Sender<Result<TurnId>>,
 ) {
-    let turn = TurnId::from(ids.next("turn"));
-    if let Err(refused) = queue.record(&mut message, false, &turn) {
-        idle.finish(None);
+    let turn = TurnId::from(desk.ids.next("turn"));
+    if let Err(refused) = desk.queue.record(&mut message, false, &turn) {
+        drop(count);
         let _ = reply.send(Err(refused));
         return;
     }
@@ -2166,39 +2218,32 @@ fn enqueue_next(
         turn,
         message,
         source: TurnSource::User,
+        count,
         answer: None,
         start: Some(reply),
     };
-    queue.push(next, None);
+    desk.queue.push(next, None);
 }
 
 /// Queue steered input as a turn of its own, because no running turn can read it:
 /// the session is idle, or the turn has already decided its last reply.
 fn enqueue_steered(
     message: Accepted,
+    count: Counted,
     waits: bool,
-    ids: &Ids,
-    queue: &Queue,
-    idle: &Idle,
+    desk: Desk<'_>,
     reply: oneshot::Sender<Result<Delivery>>,
 ) {
-    let turn = queued(message, waits, ids, queue, idle);
+    let turn = queued(message, count, waits, desk);
     let _ = reply.send(turn.map(Delivery::Queued));
 }
 
 /// Put a person's `message` at the back of the queue and name the turn it will run as.
 /// One the log did not take is refused, and is no longer counted.
-fn queued(
-    mut message: Accepted,
-    waits: bool,
-    ids: &Ids,
-    queue: &Queue,
-    idle: &Idle,
-) -> Result<TurnId> {
+fn queued(mut message: Accepted, count: Counted, waits: bool, desk: Desk<'_>) -> Result<TurnId> {
+    let Desk { ids, queue, idle } = desk;
     let turn = TurnId::from(ids.next("turn"));
-    let described = queue
-        .record(&mut message, waits, &turn)
-        .inspect_err(|_| idle.finish(None))?;
+    let described = queue.record(&mut message, waits, &turn)?;
     // It goes ahead of what a turn that is over left unread, which has to be in the queue
     // for that, and is not while the turn's last hooks run.
     if message.input.front && !queue.steering.is_open() {
@@ -2208,6 +2253,7 @@ fn queued(
         turn: turn.clone(),
         message,
         source: TurnSource::User,
+        count,
         answer: None,
         start: None,
     };
@@ -2216,61 +2262,61 @@ fn queued(
 }
 
 /// Queue a turn the harness has the session run, which is listed for nobody.
-fn enqueue_harness(input: String, source: TurnSource, turn: TurnId, queue: &Queue) {
+fn enqueue_harness(input: String, source: TurnSource, turn: TurnId, count: Counted, queue: &Queue) {
     let pending = Pending {
         turn,
         message: Accepted::plain(Input::new(input)),
         source,
+        count,
         answer: None,
         start: None,
     };
     queue.push(pending, None);
 }
 
-/// Queue a turn the session woke itself for. Its idle count was taken before
-/// the call was sent, so it is not taken again here.
-fn enqueue_wake(input: String, trigger: WakeTrigger, ids: &Ids, queue: &Queue) {
-    let trigger = Some(trigger);
-    let turn = TurnId::from(ids.next("turn"));
-    enqueue_harness(input, TurnSource::Developer { trigger }, turn, queue);
+/// Queue a turn the session woke itself for.
+fn enqueue_wake(input: String, trigger: WakeTrigger, count: Counted, desk: Desk<'_>) {
+    let turn = TurnId::from(desk.ids.next("turn"));
+    enqueue_own(turn, input, trigger, count, desk.queue);
 }
 
-/// Queue a turn that a plugin asked for, counted and named already.
-fn enqueue_own(turn: TurnId, input: String, trigger: WakeTrigger, queue: &Queue) {
-    let trigger = Some(trigger);
-    enqueue_harness(input, TurnSource::Developer { trigger }, turn, queue);
+/// Queue a turn that a plugin asked for, named already.
+fn enqueue_own(turn: TurnId, input: String, trigger: WakeTrigger, count: Counted, queue: &Queue) {
+    let source = TurnSource::Developer {
+        trigger: Some(trigger),
+    };
+    enqueue_harness(input, source, turn, count, queue);
 }
 
-/// Queue a turn that reads the session's mail. Its idle count was taken when the
-/// mail arrived. By the time it is its turn the mail may have been read by the turn
-/// before it, and then it is not run.
-fn enqueue_mail(ids: &Ids, queue: &Queue) {
-    let turn = TurnId::from(ids.next("turn"));
-    enqueue_harness(String::new(), TurnSource::Mail, turn, queue);
+/// Queue a turn that reads the session's mail. By the time it is its turn the mail may
+/// have been read by the turn before it, and then it is not run.
+fn enqueue_mail(count: Counted, desk: Desk<'_>) {
+    let turn = TurnId::from(desk.ids.next("turn"));
+    enqueue_harness(String::new(), TurnSource::Mail, turn, count, desk.queue);
 }
 
 /// Queue a turn that goes on with the newest one, if that failed. One that is refused is no
 /// longer counted.
 fn enqueue_retry(
     session: &Session,
-    ids: &Ids,
-    queue: &Queue,
-    idle: &Idle,
+    count: Counted,
+    desk: Desk<'_>,
     reply: oneshot::Sender<Result<TurnId>>,
 ) {
-    if let Err(refused) = still_idle(queue).and_then(|()| session.can_retry()) {
-        idle.finish(None);
+    if let Err(refused) = still_idle(desk.queue).and_then(|()| session.can_retry()) {
+        drop(count);
         let _ = reply.send(Err(refused));
         return;
     }
     let next = Pending {
-        turn: TurnId::from(ids.next("turn")),
+        turn: TurnId::from(desk.ids.next("turn")),
         message: Accepted::plain(Input::new(String::new())),
         source: TurnSource::Retry,
+        count,
         answer: None,
         start: Some(reply),
     };
-    queue.push(next, None);
+    desk.queue.push(next, None);
 }
 
 /// Refuse a retry when something else is to run first.
@@ -2284,18 +2330,19 @@ fn still_idle(queue: &Queue) -> Result<()> {
 /// Queue a turn whose caller waits for the answer instead of the name.
 fn enqueue_ask(
     task: String,
-    ids: &Ids,
-    queue: &Queue,
+    count: Counted,
+    desk: Desk<'_>,
     reply: mpsc::UnboundedSender<Result<Answered>>,
 ) {
     let ask = Pending {
-        turn: TurnId::from(ids.next("turn")),
+        turn: TurnId::from(desk.ids.next("turn")),
         message: Accepted::from_owner(Input::new(task)),
         source: TurnSource::User,
+        count,
         answer: Some(reply),
         start: None,
     };
-    queue.push(ask, None);
+    desk.queue.push(ask, None);
 }
 
 /// Whether a frontend is waiting on the session being idle.
@@ -2363,11 +2410,14 @@ impl Idle {
         self.state().ended
     }
 
-    /// Count a command or a model switch, which holds the session without being a turn.
-    fn begin_between(&self) {
+    /// Count a command or a model switch, which holds the session without being a turn,
+    /// until what this gives is dropped.
+    fn between(self: &Arc<Self>) -> Between {
         let mut state = self.state();
         state.busy += 1;
         state.between += 1;
+        drop(state);
+        Between(Arc::clone(self))
     }
 
     fn finish_between(&self) {
@@ -2434,6 +2484,13 @@ impl Idle {
         self.state().reply = reply;
     }
 
+    /// What `act` gives, done under the lock that a session ends under. `None` for one that
+    /// has ended.
+    fn while_open<T>(&self, act: impl FnOnce() -> T) -> Option<T> {
+        let state = self.state();
+        (!state.ended).then(act)
+    }
+
     /// Nothing more will run if nothing is running and `quiet` agrees, both looked
     /// at under the one lock that lets anything new in.
     fn end_if_quiet(&self, judged: Option<&TurnId>, quiet: impl FnOnce() -> bool) -> bool {
@@ -2470,13 +2527,11 @@ impl Idle {
         }
     }
 
-    fn finish(&self, outcome: Option<TurnOutcome>) {
+    fn release_turn(&self) {
         let idle = {
             let mut state = self.state();
+            debug_assert!(state.busy > 0, "a turn is let go of once");
             state.busy = state.busy.saturating_sub(1);
-            if let Some(outcome) = outcome {
-                state.last = Some(Arc::new(outcome));
-            }
             state.busy == 0
         };
         if idle {
@@ -2511,26 +2566,60 @@ impl Idle {
     }
 }
 
-/// The count of a turn the session's task has not been given yet. Dropped before that,
-/// as by a caller that goes away, it is released.
-struct Counted<'a>(&'a Idle);
+/// The count of a turn from the moment it is asked for: with the call that asks for it, with
+/// the turn while it waits, and while it runs. It is let go of when it is dropped, whoever
+/// drops it.
+struct Counted(Arc<Idle>);
 
-impl<'a> Counted<'a> {
-    fn by(idle: &'a Idle) -> Self {
+impl Counted {
+    fn by(idle: &Arc<Idle>) -> Self {
         idle.begin();
-        Self(idle)
+        Self(Arc::clone(idle))
     }
 
-    /// The session's task has the turn, and releases its count.
-    fn hand_over(self) {
-        std::mem::forget(self);
+    /// `None` for a session that has ended.
+    fn if_open(idle: &Arc<Idle>) -> Option<Self> {
+        idle.begin_if_open().then(|| Self::taken(idle))
+    }
+
+    /// The count that `idle` was given before.
+    fn taken(idle: &Arc<Idle>) -> Self {
+        Self(Arc::clone(idle))
+    }
+
+    /// The turn is over with `outcome`, which whoever waited for it is told.
+    fn finish(self, outcome: TurnOutcome) {
+        self.0.state().last = Some(Arc::new(outcome));
     }
 }
 
-impl Drop for Counted<'_> {
+impl Drop for Counted {
     fn drop(&mut self) {
-        self.0.finish(None);
+        self.0.release_turn();
     }
+}
+
+impl fmt::Debug for Counted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Counted")
+    }
+}
+
+/// What holds the session between turns, counted by [`Idle::between`].
+struct Between(Arc<Idle>);
+
+impl Drop for Between {
+    fn drop(&mut self) {
+        self.0.finish_between();
+    }
+}
+
+/// What the task that drives a session shares with every handle on it.
+#[derive(Clone, Copy)]
+struct Desk<'a> {
+    ids: &'a Ids,
+    queue: &'a Queue,
+    idle: &'a Arc<Idle>,
 }
 
 /// What a driver owes the session even when it never reaches its own ending.
@@ -2554,10 +2643,11 @@ impl Drop for LastWords {
             background.set_wake_listener(None);
         }
         self.mail.set_doorbell(None);
+        // Over before the turns that wait are dropped, so nobody is told of the one before.
+        self.idle.end();
         // A handle keeps the queue, and whoever waits for a turn in it waits for the
         // turn to be dropped.
         self.queue.abandon();
-        self.idle.end();
         self.idle.release();
         if let Some(fanout) = &self.fanout {
             fanout.release();
@@ -2589,6 +2679,11 @@ async fn drive(
         background: session.background(),
         mail: session.agents().mail().clone(),
     };
+    let desk = Desk {
+        ids: &ids,
+        queue: &queue,
+        idle: &idle,
+    };
     let _statuses = watch.attention.follow_statuses();
     // The calls a running turn has to answer after it, held here rather than in
     // the turn: a turn that unwinds would take its own queue with it, and a close
@@ -2606,15 +2701,7 @@ async fn drive(
             deferred: &mut deferred,
             calls: &mut calls,
         };
-        let serving = turns(
-            &mut session,
-            &ids,
-            &mut mailbox,
-            &queue,
-            &idle,
-            &watch,
-            interrupt.as_ref(),
-        );
+        let serving = turns(&mut session, &mut mailbox, desk, &watch, interrupt.as_ref());
         futures::pin_mut!(serving);
         futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(serving))
             .await
@@ -2629,47 +2716,31 @@ async fn drive(
             // and gives the calls it announced the results a resume would
             // otherwise have to invent.
             session.abandon_turn().await;
-            Closing {
-                reason: EndReason::Error,
-                answer: None,
-                // The close that was waiting for the turn went with the unwind,
-                // so it is answered from where it was kept instead: the frontend
-                // that ended the session hears how the teardown went, and does
-                // not go on to resume a log this session still holds.
-                ack: owed(&mut deferred),
-                failure: Some(Error::Other(format!(
+            Closing::failed(
+                &mut deferred,
+                Some(Error::Other(format!(
                     "session {} panicked during a turn",
                     session.id()
                 ))),
-            }
+            )
         }
     };
     // Asked while what waits for its turn still counts.
     let quiet = watch.quiet(|| idle.at_work());
     session.run_ends_with_session(closing.reason, quiet);
+    // Over first, so that nobody is told of the turn before by what is dropped here: calls
+    // that wait for a turn this session will not run.
+    idle.end();
+    deferred.clear();
     end(
         fanout.as_deref(),
         session,
         closing,
         &children,
-        &queue,
-        &idle,
+        desk,
         shutdown_children,
     )
     .await
-}
-
-/// The close a turn was holding when it unwound, taken out of the queue it was
-/// waiting in, along with everything else that was waiting with it.
-///
-/// The calls behind the close are waiting for a turn this session will not run,
-/// so they are dropped here: their answers are the ones a turn that never ran
-/// would have given them.
-fn owed(deferred: &mut VecDeque<Call>) -> Option<oneshot::Sender<Result<()>>> {
-    deferred.drain(..).find_map(|call| match call {
-        Call::End { reply, .. } => Some(reply),
-        _ => None,
-    })
 }
 
 /// The calls a frontend has sent: those already held back for the turn in flight
@@ -2697,20 +2768,16 @@ impl Mailbox<'_> {
 /// Every way out of the turn loop is this value: the teardown belongs to
 /// [`drive`], which is the one place that can promise it runs even when the loop
 /// itself unwinds.
-#[allow(clippy::too_many_arguments)]
 async fn turns(
     session: &mut Session,
-    ids: &Ids,
     mailbox: &mut Mailbox<'_>,
-    queue: &Queue,
-    idle: &Arc<Idle>,
+    desk: Desk<'_>,
     watch: &Watch,
     interrupt: Option<&CancellationToken>,
 ) -> Closing {
+    let Desk { queue, idle, .. } = desk;
     let mut last = TurnReason::Completed;
     loop {
-        // Idleness was counted when the turn was sent: the turn holds one count, and
-        // finishing it releases it.
         let pending = loop {
             if let Some(pending) = queue.next() {
                 break pending;
@@ -2732,12 +2799,7 @@ async fn turns(
             let call = tokio::select! {
                 biased;
                 () = interrupted => {
-                    return Closing {
-                        reason: EndReason::Interrupted,
-                        answer: None,
-                        ack: None,
-                        failure: None,
-                    };
+                    return Closing::interrupted(mailbox);
                 }
                 call = mailbox.recv(queue) => call,
                 () = until(time.as_ref()) => {
@@ -2752,16 +2814,11 @@ async fn turns(
             };
             let Some(call) = call else {
                 // Every handle is gone: nothing is left to report an ending to.
-                return Closing {
-                    reason: end_reason(last),
-                    answer: None,
-                    ack: None,
-                    failure: None,
-                };
+                return Closing::gone(mailbox, last);
             };
-            if let Some(closing) = serve_idle(call, session, ids, mailbox, queue, idle)
+            if let Some(closing) = serve_idle(call, session, mailbox, desk)
                 .await
-                .ending(last)
+                .ending(mailbox, last)
             {
                 return closing;
             }
@@ -2773,18 +2830,12 @@ async fn turns(
             .as_ref()
             .is_some_and(|reply| reply.is_closed())
         {
-            idle.finish(None);
             continue;
         }
         if matches!(pending.source, TurnSource::Mail) && !session.agents().mail().waiting() {
-            idle.finish(None);
             continue;
         }
-        match run(
-            session, pending, ids, mailbox, queue, idle, watch, interrupt,
-        )
-        .await
-        {
+        match run(session, pending, mailbox, desk, watch, interrupt).await {
             Ran::Turn(reason) => {
                 last = reason;
                 // What is already waiting is answered before the turn that
@@ -2795,10 +2846,9 @@ async fn turns(
                 loop {
                     match mailbox.calls.try_recv() {
                         Ok(call) => {
-                            if let Some(closing) =
-                                serve_idle(call, session, ids, mailbox, queue, idle)
-                                    .await
-                                    .ending(last)
+                            if let Some(closing) = serve_idle(call, session, mailbox, desk)
+                                .await
+                                .ending(mailbox, last)
                             {
                                 return closing;
                             }
@@ -2807,12 +2857,7 @@ async fn turns(
                         // frontend queued behind it is one nobody will read: it is
                         // dropped with the session rather than started for no one.
                         Err(mpsc::error::TryRecvError::Disconnected) => {
-                            return Closing {
-                                reason: end_reason(last),
-                                answer: None,
-                                ack: None,
-                                failure: None,
-                            };
+                            return Closing::gone(mailbox, last);
                         }
                         Err(mpsc::error::TryRecvError::Empty) => break,
                     }
@@ -2823,13 +2868,7 @@ async fn turns(
                 // Every handle went while the turn ran, so there is no one to
                 // report the ending to and nothing to run next. The reason is the
                 // cancelled turn's own: `last` still holds the one before it.
-                last = reason;
-                return Closing {
-                    reason: end_reason(last),
-                    answer: None,
-                    ack: None,
-                    failure: None,
-                };
+                return Closing::gone(mailbox, reason);
             }
         }
     }
@@ -2869,25 +2908,21 @@ enum Ran {
 }
 
 /// Run one turn, serving the frontend's calls for as long as it takes.
-// Each argument is a different handle the task shares with the frontend's calls
-// (the ids, the queue, the idle count, the steering inbox); a bundle struct would
-// only rename them at the one call site.
-#[allow(clippy::too_many_arguments)]
 async fn run(
     session: &mut Session,
     pending: Pending,
-    ids: &Ids,
     mailbox: &mut Mailbox<'_>,
-    queue: &Queue,
-    idle: &Arc<Idle>,
+    desk: Desk<'_>,
     watch: &Watch,
     interrupt: Option<&CancellationToken>,
 ) -> Ran {
+    let Desk { ids, queue, idle } = desk;
     let attention = &watch.attention;
     let Pending {
         turn,
         mut message,
         source,
+        count,
         answer,
         start,
     } = pending;
@@ -2907,7 +2942,7 @@ async fn run(
     attention.turn_starts(sent, session.agents());
     let cancel = CancellationToken::new();
     let cancel_source = session.cancel_source();
-    cancel_source.store(0, std::sync::atomic::Ordering::Relaxed);
+    cancel_source.set(CancelCause::Interrupt);
     let before = session.entries().len();
     // Open before the turn is first polled: a steer that is already in the mailbox
     // when this turn is picked up is answered by the select below, possibly ahead of
@@ -2980,6 +3015,7 @@ async fn run(
                 }
                 () = until(time.as_ref()), if !out_of_time => {
                     out_of_time = true;
+                    cancel_source.set(CancelCause::OutOfTime);
                     cancel.cancel();
                 }
                 call = mailbox.recv(queue) => match call {
@@ -2989,14 +3025,7 @@ async fn run(
                         // model switch mid-turn would change the model under the
                         // request already sent.
                         if let Some(waiting) =
-                            serve_while_running(
-                                call,
-                                &cancel,
-                                &cancel_source,
-                                ids,
-                                queue,
-                                idle,
-                            )
+                            serve_while_running(call, &cancel, &cancel_source, desk)
                         {
                             mailbox.deferred.push_back(waiting);
                         }
@@ -3006,7 +3035,7 @@ async fn run(
                     // completion for no one.
                     None => {
                         left = true;
-                        cancel_source.store(2, std::sync::atomic::Ordering::Relaxed);
+                        cancel_source.set(CancelCause::SessionEnd);
                         cancel.cancel();
                     }
                 },
@@ -3025,12 +3054,9 @@ async fn run(
             if let Some(reply) = answer {
                 let _ = reply.send(Err(error.clone()));
             }
-            return Ran::End(Box::new(Closing {
-                reason: EndReason::Error,
-                answer: None,
-                ack: owed(mailbox.deferred),
-                failure: Some(error),
-            }));
+            let mut closing = Closing::failed(mailbox.deferred, Some(error));
+            closing.turn = Some(count);
+            return Ran::End(Box::new(closing));
         }
     };
     if has_beside {
@@ -3104,10 +3130,10 @@ async fn run(
     idle.note_failure(session.log_failure());
     idle.note_error(outcome.as_ref().err().map(ToString::to_string));
     idle.note_reply(session.last_reply());
-    idle.finish(Some(match stopped_by {
+    count.finish(match stopped_by {
         Some(stopped_by) => finished.with_stopped_by(stopped_by),
         None => finished,
-    }));
+    });
     // Answered whatever the turn made of itself, and answered after the count was
     // released: a caller that asked is told the turn's answer the same way the
     // event log tells it, with a failure said as the error it is. A turn that
@@ -3124,12 +3150,7 @@ async fn run(
         let _ = reply.send(answer);
     }
     if interrupted {
-        return Ran::End(Box::new(Closing {
-            reason: EndReason::Interrupted,
-            answer: None,
-            ack: None,
-            failure: None,
-        }));
+        return Ran::End(Box::new(Closing::interrupted(mailbox)));
     }
     if left {
         return Ran::Gone(reason);
@@ -3137,7 +3158,7 @@ async fn run(
     // The calls that had to wait are answered in the order they arrived. A command
     // asked for as the turn ended was swept in with them, and the session is idle.
     while let Some(call) = mailbox.deferred.pop_front() {
-        match serve_idle(call, session, ids, mailbox, queue, idle).await {
+        match serve_idle(call, session, mailbox, desk).await {
             Served::Continue => {}
             Served::End(closing) => return Ran::End(closing),
             Served::Gone => return Ran::Gone(reason),
@@ -3178,44 +3199,50 @@ fn closing(mailbox: &mut Mailbox<'_>) -> bool {
 
 /// Answer a call that arrived while a turn was running, or hand it back to be
 /// answered once the turn is over.
-#[allow(clippy::too_many_arguments)]
 fn serve_while_running(
     call: Call,
     cancel: &CancellationToken,
-    cancel_source: &std::sync::atomic::AtomicU8,
-    ids: &Ids,
-    queue: &Queue,
-    idle: &Idle,
+    cancel_source: &CancelSource,
+    desk: Desk<'_>,
 ) -> Option<Call> {
-    match admitted(call, true, queue, idle)? {
+    let queue = desk.queue;
+    match admitted(call, true, queue)? {
         Call::Interrupt { reply } => {
             // Interrupting an idle turn is not an error, and this one is running.
-            cancel_source.store(1, std::sync::atomic::Ordering::Relaxed);
+            cancel_source.set(CancelCause::Interrupt);
             cancel.cancel();
-            queue.give_back(idle);
+            queue.give_back();
             let _ = reply.send(Ok(()));
             None
         }
-        Call::Send { message, reply } => {
-            enqueue(message, ids, queue, idle, reply);
+        Call::Send {
+            message,
+            count,
+            reply,
+        } => {
+            enqueue(message, count, desk, reply);
             None
         }
-        Call::Steer { message, reply } => {
+        Call::Steer {
+            message,
+            count,
+            reply,
+        } => {
             match queue.steer(message) {
                 // The running turn will read it, and it already holds the count that
                 // keeps the session busy, so the one `steer` took is released: a
                 // waiter has no turn of its own to wait for.
                 Ok(turn) => {
-                    idle.finish(None);
+                    drop(count);
                     let _ = reply.send(Ok(Delivery::Steered(turn)));
                 }
                 // The turn has decided its last reply, so this is a turn of its own
                 // and keeps the count `steer` took for it.
                 Err(NotTaken::Shut(message)) => {
-                    enqueue_steered(*message, true, ids, queue, idle, reply);
+                    enqueue_steered(*message, count, true, desk, reply);
                 }
                 Err(NotTaken::Unlogged(error)) => {
-                    idle.finish(None);
+                    drop(count);
                     let _ = reply.send(Err(error));
                 }
             }
@@ -3223,12 +3250,12 @@ fn serve_while_running(
         }
         // Asked for an answer, so it queues like a send: the turn it becomes is
         // the turn behind the one running, and the answer is what that turn said.
-        Call::Ask { task, reply } => {
-            enqueue_ask(task, ids, queue, reply);
+        Call::Ask { task, count, reply } => {
+            enqueue_ask(task, count, desk, reply);
             None
         }
-        Call::Retry { reply } => {
-            idle.finish(None);
+        Call::Retry { count, reply } => {
+            drop(count);
             let _ = reply.send(Err(Error::Busy(
                 "a turn runs already, so there is none to try again".to_owned(),
             )));
@@ -3237,7 +3264,7 @@ fn serve_while_running(
         // Ending the session also stops the turn it is in the middle of, because
         // a frontend that is closing a session is not asking for the answer.
         call @ Call::End { .. } => {
-            cancel_source.store(2, std::sync::atomic::Ordering::Relaxed);
+            cancel_source.set(CancelCause::SessionEnd);
             cancel.cancel();
             Some(call)
         }
@@ -3264,22 +3291,26 @@ fn serve_while_running(
             }
             Some(Call::Apply { reply: None })
         }
-        // A background wake is a turn of its own, queued behind this one. Its
-        // idle count was taken when the wake arrived.
-        Call::Wake { input, trigger } => {
-            enqueue_wake(input, trigger, ids, queue);
+        // A background wake is a turn of its own, queued behind this one.
+        Call::Wake {
+            input,
+            trigger,
+            count,
+        } => {
+            enqueue_wake(input, trigger, count, desk);
             None
         }
         Call::OwnTurn {
             turn,
             input,
             trigger,
+            count,
         } => {
-            enqueue_own(turn, input, trigger, queue);
+            enqueue_own(turn, input, trigger, count, queue);
             None
         }
-        Call::Mail => {
-            enqueue_mail(ids, queue);
+        Call::Mail { count } => {
+            enqueue_mail(count, desk);
             None
         }
         // Idle-only too: a command's result is committed as a message, and one
@@ -3302,8 +3333,8 @@ fn serve_while_running(
 /// to change model.
 ///
 /// One that repeats a message the session has is answered as that one was.
-fn admitted(call: Call, waits: bool, queue: &Queue, idle: &Idle) -> Option<Call> {
-    let call = unrepeated(call, queue, idle)?;
+fn admitted(call: Call, waits: bool, queue: &Queue) -> Option<Call> {
+    let call = unrepeated(call, queue)?;
     let checked = match &call {
         Call::Send { message, .. } if waits && message.input.terms.is_some() => Err(Error::Busy(
             "a turn runs or waits already, so no run can begin now".to_owned(),
@@ -3316,7 +3347,7 @@ fn admitted(call: Call, waits: bool, queue: &Queue, idle: &Idle) -> Option<Call>
     match checked {
         Ok(()) => queue.once_keyed(call, waits),
         Err(error) => {
-            refuse(call, error, idle);
+            refuse(call, error);
             None
         }
     }
@@ -3324,7 +3355,7 @@ fn admitted(call: Call, waits: bool, queue: &Queue, idle: &Idle) -> Option<Call>
 
 /// Hand back `call`, unless it is a message under a name that its sender gave to one before,
 /// which it is told the turn of. It is no longer counted.
-fn unrepeated(call: Call, queue: &Queue, idle: &Idle) -> Option<Call> {
+fn unrepeated(call: Call, queue: &Queue) -> Option<Call> {
     let (Call::Send { message, .. } | Call::Steer { message, .. }) = &call else {
         return Some(call);
     };
@@ -3338,22 +3369,19 @@ fn unrepeated(call: Call, queue: &Queue, idle: &Idle) -> Option<Call> {
         Call::Steer { reply, .. } => drop(reply.send(Ok(Delivery::Queued(turn)))),
         _ => {}
     }
-    idle.finish(None);
     None
 }
 
-/// Tell who sent `call` why the session did not take it. A turn is no longer counted.
-fn refuse(call: Call, why: Error, idle: &Idle) {
+/// Tell who sent `call` why the session did not take it. It is no longer counted then.
+fn refuse(call: Call, why: Error) {
     match call {
         Call::Send { reply, .. } => drop(reply.send(Err(why))),
         Call::Steer { reply, .. } => drop(reply.send(Err(why))),
         Call::Ask { reply, .. } => drop(reply.send(Err(why))),
-        Call::Retry { reply } => drop(reply.send(Err(why))),
-        // It is counted once it runs.
-        Call::Shell { reply, .. } => return drop(reply.send(Err(why))),
+        Call::Retry { reply, .. } => drop(reply.send(Err(why))),
+        Call::Shell { reply, .. } => drop(reply.send(Err(why))),
         _ => {}
     }
-    idle.finish(None);
 }
 
 /// Why a command for a person is refused: something else holds the session.
@@ -3379,38 +3407,28 @@ enum Served {
 impl Served {
     /// How the session ends because of this, when it does. `last` is the turn that
     /// ended last, which names the ending when no one asked for it.
-    fn ending(self, last: TurnReason) -> Option<Closing> {
+    fn ending(self, mailbox: &mut Mailbox<'_>, last: TurnReason) -> Option<Closing> {
         match self {
             Self::Continue => None,
             Self::End(closing) => Some(*closing),
-            Self::Gone => Some(Closing {
-                reason: end_reason(last),
-                answer: None,
-                ack: None,
-                failure: None,
-            }),
+            Self::Gone => Some(Closing::gone(mailbox, last)),
         }
     }
 }
 
-/// Answer a call with the session idle, running a person's command in place.
+/// Answer a call with the session idle, which is the only time it can be driven.
 ///
-/// A command is the one call that holds the session for a while with nothing in
-/// the queue, so it is run here, beside the turns, rather than in [`serve`]: it
-/// needs the mailbox to answer an interrupt while it runs, and the idle count so
-/// `wait_idle` and the refusals that ask whether the session is busy cover it.
-// Each argument is a different handle the task shares with the frontend's calls,
-// as for `run`; a bundle struct would only rename them at the one call site.
-#[allow(clippy::too_many_arguments)]
+/// A command, a model switch, and a pause hold the session for a while with nothing in the
+/// queue. They need the mailbox to answer an interrupt while they run, and the idle count so
+/// `wait_idle` and the refusals that ask whether the session is busy cover them.
 async fn serve_idle(
     call: Call,
     session: &mut Session,
-    ids: &Ids,
     mailbox: &mut Mailbox<'_>,
-    queue: &Queue,
-    idle: &Arc<Idle>,
+    desk: Desk<'_>,
 ) -> Served {
-    let Some(call) = admitted(call, !queue.is_empty(), queue, idle) else {
+    let Desk { ids, queue, idle } = desk;
+    let Some(call) = admitted(call, !queue.is_empty(), queue) else {
         return Served::Continue;
     };
     match call {
@@ -3427,7 +3445,7 @@ async fn serve_idle(
             }
 
             let shell_id = CallId::from(ids.next("shell"));
-            idle.begin_between();
+            let counted = idle.between();
             let cancel = CancellationToken::new();
             let mut reply = Some(reply);
             // Told once the command is in the log, which is what "started" means to
@@ -3440,10 +3458,8 @@ async fn serve_idle(
             let (outcome, left) = hold(
                 session.run_shell(&shell_id, &command, &cancel, started),
                 &cancel,
-                ids,
                 mailbox,
-                queue,
-                idle,
+                desk,
             )
             .await;
             // A log that failed after the start was told to the caller took the
@@ -3458,27 +3474,25 @@ async fn serve_idle(
             if let (Some(reply), Err(error)) = (reply, outcome) {
                 let _ = reply.send(Err(error));
             }
-            finish_idle(mailbox, session, ids, queue, idle, left, unlogged).await
+            finish_idle(mailbox, session, desk, counted, left, unlogged).await
         }
         Call::SetModel { spec, reply } => {
-            idle.begin_between();
+            let counted = idle.between();
             let cancel = CancellationToken::new();
             let (result, left) = hold(
                 session.set_model_with_cancel(&spec, Some(&cancel)),
                 &cancel,
-                ids,
                 mailbox,
-                queue,
-                idle,
+                desk,
             )
             .await;
             let _ = reply.send(
                 result.map(|choice| ModelInfo::new(choice.provider, choice.model, choice.api)),
             );
-            finish_idle(mailbox, session, ids, queue, idle, left, false).await
+            finish_idle(mailbox, session, desk, counted, left, false).await
         }
         Call::Pause { over, go_on } => {
-            idle.begin_between();
+            let counted = idle.between();
             let cancel = CancellationToken::new();
             let paused = async {
                 let _ = over.send(());
@@ -3487,8 +3501,8 @@ async fn serve_idle(
                     () = cancel.cancelled() => {}
                 }
             };
-            let ((), left) = hold(paused, &cancel, ids, mailbox, queue, idle).await;
-            finish_idle(mailbox, session, ids, queue, idle, left, false).await
+            let ((), left) = hold(paused, &cancel, mailbox, desk).await;
+            finish_idle(mailbox, session, desk, counted, left, false).await
         }
         // The last of several reads the config as all of them left it.
         Call::Apply { reply: None }
@@ -3509,28 +3523,129 @@ async fn serve_idle(
             // as soon as the one who had it shut closes it.
             loop {
                 match mailbox.recv(queue).await {
-                    Some(call @ Call::End { .. }) => {
-                        break serve(call, session, ids, queue, idle).await;
-                    }
+                    Some(Call::End {
+                        reason,
+                        answer,
+                        reply,
+                    }) => break Served::End(Box::new(Closing::asked(reason, answer, reply))),
                     Some(_) => {}
                     None => break Served::Gone,
                 }
             }
         }
-        call => serve(call, session, ids, queue, idle).await,
+        Call::Send {
+            mut message,
+            count,
+            reply,
+        } => {
+            if let Some(terms) = message.input.terms.take()
+                && let Err(why) = session.begin_run(*terms)
+            {
+                drop(count);
+                let _ = reply.send(Err(why));
+                return Served::Continue;
+            }
+            if queue.is_empty() {
+                enqueue_next(message, count, desk, reply);
+            } else {
+                enqueue(message, count, desk, reply);
+            }
+            Served::Continue
+        }
+        // Nothing is running to steer, so the input is a turn of its own.
+        Call::Steer {
+            message,
+            count,
+            reply,
+        } => {
+            enqueue_steered(message, count, !queue.is_empty(), desk, reply);
+            Served::Continue
+        }
+        Call::Ask { task, count, reply } => {
+            enqueue_ask(task, count, desk, reply);
+            Served::Continue
+        }
+        Call::Retry { count, reply } => {
+            enqueue_retry(session, count, desk, reply);
+            Served::Continue
+        }
+        // Nothing is running, so nothing is cancelled: a frontend's cancel button
+        // lands here without knowing what the session was doing.
+        Call::Interrupt { reply } => {
+            queue.give_back();
+            let _ = reply.send(Ok(()));
+            Served::Continue
+        }
+        Call::Reload { reply } => {
+            let _ = reply.send(session.reload().await);
+            Served::Continue
+        }
+        Call::Apply { reply: Some(reply) } => {
+            let _ = reply.send(session.apply_config().await.map(ConfigApplied::Now));
+            Served::Continue
+        }
+        Call::Apply { reply: None } => {
+            match session.apply_config().await {
+                Ok(report) => session.config_applied(report),
+                Err(error) => session.config_not_applied(&error),
+            }
+            Served::Continue
+        }
+        Call::Offers { reply } => {
+            let _ = reply.send(session.offers_asked());
+            Served::Continue
+        }
+        Call::SetReasoning { effort, reply } => {
+            let _ = reply.send(session.set_reasoning(effort.as_deref()));
+            Served::Continue
+        }
+        Call::Wake {
+            input,
+            trigger,
+            count,
+        } => {
+            enqueue_wake(input, trigger, count, desk);
+            Served::Continue
+        }
+        Call::OwnTurn {
+            turn,
+            input,
+            trigger,
+            count,
+        } => {
+            enqueue_own(turn, input, trigger, count, queue);
+            Served::Continue
+        }
+        Call::Mail { count } => {
+            enqueue_mail(count, desk);
+            Served::Continue
+        }
+        Call::Hold { reply } => {
+            let begun = !queue.is_empty()
+                || !session.entries().is_empty()
+                || session.agents().live() > 0
+                || session.agents().has_unread();
+            // Dropped when nobody waits for it any more, which lets go of it.
+            let _ = reply.send((!begun).then(|| Held::back(session, queue, idle)));
+            Served::Continue
+        }
+        // The end itself is run by `end`, which owns the child-first order and is
+        // also the path a dropped mailbox takes.
+        Call::End {
+            reason,
+            answer,
+            reply,
+        } => Served::End(Box::new(Closing::asked(reason, answer, reply))),
     }
 }
 
 /// Hold the session idle while a call of its own runs, answering the calls that
 /// arrive meanwhile the way a running turn would.
-#[allow(clippy::too_many_arguments)]
 async fn hold<T>(
     running: impl std::future::Future<Output = T>,
     cancel: &CancellationToken,
-    ids: &Ids,
     mailbox: &mut Mailbox<'_>,
-    queue: &Queue,
-    idle: &Idle,
+    desk: Desk<'_>,
 ) -> (T, bool) {
     futures::pin_mut!(running);
     let mut left = false;
@@ -3540,20 +3655,13 @@ async fn hold<T>(
         }
         tokio::select! {
             done = &mut running => break done,
-            call = mailbox.recv(queue) => match call {
+            call = mailbox.recv(desk.queue) => match call {
                 // The same few calls a turn answers while it runs: an interrupt
                 // stops it, a send queues behind it, and the rest is refused or
                 // waits for it to end.
                 Some(call) => {
-                    let source = std::sync::atomic::AtomicU8::new(1);
-                    if let Some(waiting) = serve_while_running(
-                        call,
-                        cancel,
-                        &source,
-                        ids,
-                        queue,
-                        idle,
-                    ) {
+                    let source = CancelSource::default();
+                    if let Some(waiting) = serve_while_running(call, cancel, &source, desk) {
                         mailbox.deferred.push_back(waiting);
                     }
                 }
@@ -3569,13 +3677,11 @@ async fn hold<T>(
     (outcome, left)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn finish_idle(
     mailbox: &mut Mailbox<'_>,
     session: &mut Session,
-    ids: &Ids,
-    queue: &Queue,
-    idle: &Arc<Idle>,
+    desk: Desk<'_>,
+    counted: Between,
     left: bool,
     unlogged: bool,
 ) -> Served {
@@ -3583,157 +3689,26 @@ async fn finish_idle(
     // turn that follows, and a frontend waiting on it has to hear that, as for a
     // turn.
     if closing(mailbox) {
-        idle.end();
+        desk.idle.end();
     }
-    idle.finish_between();
+    drop(counted);
     if left {
         return Served::Gone;
     }
     if unlogged {
-        return Served::End(Box::new(Closing {
-            reason: EndReason::Error,
-            answer: None,
-            ack: None,
-            failure: None,
-        }));
+        return Served::End(Box::new(Closing::failed(mailbox.deferred, None)));
     }
     // The calls that had to wait are answered in the order they arrived. One of
     // them can be an idle call, swept in with the rest as this one ended, so they
     // are served as an idle session would. That is a call to this function, which
     // an `async fn` cannot make without boxing the future.
     while let Some(call) = mailbox.deferred.pop_front() {
-        match Box::pin(serve_idle(call, session, ids, mailbox, queue, idle)).await {
+        match Box::pin(serve_idle(call, session, mailbox, desk)).await {
             Served::Continue => {}
             ended => return ended,
         }
     }
     Served::Continue
-}
-
-/// Answer a call with the session idle, which is the only time it can be driven.
-async fn serve(
-    call: Call,
-    session: &mut Session,
-    ids: &Ids,
-    queue: &Queue,
-    idle: &Arc<Idle>,
-) -> Served {
-    match call {
-        Call::Send { mut message, reply } => {
-            if let Some(terms) = message.input.terms.take()
-                && let Err(why) = session.begin_run(*terms)
-            {
-                idle.finish(None);
-                let _ = reply.send(Err(why));
-                return Served::Continue;
-            }
-            if queue.is_empty() {
-                enqueue_next(message, ids, queue, idle, reply);
-            } else {
-                enqueue(message, ids, queue, idle, reply);
-            }
-            Served::Continue
-        }
-        // Nothing is running to steer, so the input is a turn of its own.
-        Call::Steer { message, reply } => {
-            enqueue_steered(message, !queue.is_empty(), ids, queue, idle, reply);
-            Served::Continue
-        }
-        Call::Ask { task, reply } => {
-            enqueue_ask(task, ids, queue, reply);
-            Served::Continue
-        }
-        Call::Retry { reply } => {
-            enqueue_retry(session, ids, queue, idle, reply);
-            Served::Continue
-        }
-        // Nothing is running, so nothing is cancelled: a frontend's cancel button
-        // lands here without knowing what the session was doing.
-        Call::Interrupt { reply } => {
-            queue.give_back(idle);
-            let _ = reply.send(Ok(()));
-            Served::Continue
-        }
-        Call::SetModel { spec, reply } => {
-            let result = session
-                .set_model(&spec)
-                .await
-                .map(|choice| ModelInfo::new(choice.provider, choice.model, choice.api));
-            let _ = reply.send(result);
-            Served::Continue
-        }
-        Call::Reload { reply } => {
-            let _ = reply.send(session.reload().await);
-            Served::Continue
-        }
-        Call::Apply { reply: Some(reply) } => {
-            let _ = reply.send(session.reload().await.map(ConfigApplied::Now));
-            Served::Continue
-        }
-        Call::Apply { reply: None } => {
-            if let Err(error) = session.reload().await {
-                session.config_not_applied(&error);
-            }
-            Served::Continue
-        }
-        Call::Offers { reply } => {
-            let _ = reply.send(session.offers_asked());
-            Served::Continue
-        }
-        Call::SetReasoning { effort, reply } => {
-            let _ = reply.send(session.set_reasoning(effort.as_deref()));
-            Served::Continue
-        }
-        Call::Wake { input, trigger } => {
-            enqueue_wake(input, trigger, ids, queue);
-            Served::Continue
-        }
-        Call::OwnTurn {
-            turn,
-            input,
-            trigger,
-        } => {
-            enqueue_own(turn, input, trigger, queue);
-            Served::Continue
-        }
-        Call::Mail => {
-            enqueue_mail(ids, queue);
-            Served::Continue
-        }
-        // Run by `serve_idle`, which holds what a command needs, and never reaches
-        // this for one; refused rather than dropped should that change.
-        Call::Shell { reply, .. } => {
-            let _ = reply.send(Err(busy()));
-            Served::Continue
-        }
-        Call::Hold { reply } => {
-            let begun = !queue.is_empty()
-                || !session.entries().is_empty()
-                || session.agents().live() > 0
-                || session.agents().has_unread();
-            // Dropped when nobody waits for it any more, which lets go of it.
-            let _ = reply.send((!begun).then(|| Held::back(session, queue, idle)));
-            Served::Continue
-        }
-        // These two are `serve_idle`'s as well.
-        Call::Shut { reply, .. } => {
-            let _ = reply.send(false);
-            Served::Continue
-        }
-        Call::Pause { .. } => Served::Continue,
-        // The end itself is run by `end`, which owns the child-first order and is
-        // also the path a dropped mailbox takes.
-        Call::End {
-            reason,
-            answer,
-            reply,
-        } => Served::End(Box::new(Closing {
-            reason,
-            answer,
-            ack: Some(reply),
-            failure: None,
-        })),
-    }
 }
 
 /// The end of a session: why it ended, and who is owed the result of the teardown.
@@ -3748,17 +3723,78 @@ struct Closing {
     /// Why the driver is ending when it caught an unwind in a turn it could
     /// name, reported to whoever supervises it after teardown.
     failure: Option<Error>,
+    /// The turn that it unwound in, which counts until the session is over.
+    turn: Option<Counted>,
+}
+
+impl Closing {
+    /// The end that somebody asked for.
+    fn asked(
+        reason: EndReason,
+        answer: Option<AnswerResult>,
+        reply: oneshot::Sender<Result<()>>,
+    ) -> Self {
+        Self {
+            reason,
+            answer,
+            ack: Some(reply),
+            failure: None,
+            turn: None,
+        }
+    }
+
+    /// The session ends although nobody asked in time. A close that waits in `deferred` is
+    /// this one then, so whoever asked hears how the teardown went, and does not go on to
+    /// resume a log that this session still holds.
+    fn unasked(reason: EndReason, deferred: &mut VecDeque<Call>) -> Self {
+        let close = deferred
+            .iter()
+            .position(|call| matches!(call, Call::End { .. }));
+        match close.and_then(|at| deferred.remove(at)) {
+            Some(Call::End { answer, reply, .. }) => Self::asked(reason, answer, reply),
+            _ => Self {
+                reason,
+                answer: None,
+                ack: None,
+                failure: None,
+                turn: None,
+            },
+        }
+    }
+
+    /// The session cannot go on. `failure` is an unwind that was caught.
+    fn failed(deferred: &mut VecDeque<Call>, failure: Option<Error>) -> Self {
+        Self {
+            answer: None,
+            failure,
+            ..Self::unasked(EndReason::Error, deferred)
+        }
+    }
+
+    fn interrupted(mailbox: &mut Mailbox<'_>) -> Self {
+        closing(mailbox);
+        Self::unasked(EndReason::Interrupted, mailbox.deferred)
+    }
+
+    /// Every handle went. The end that one of them asked for counts, and without one it is
+    /// the `last` turn that names it.
+    fn gone(mailbox: &mut Mailbox<'_>, last: TurnReason) -> Self {
+        closing(mailbox);
+        let asked = mailbox.deferred.iter().find_map(|call| match call {
+            Call::End { reason, .. } => Some(*reason),
+            _ => None,
+        });
+        Self::unasked(asked.unwrap_or_else(|| end_reason(last)), mailbox.deferred)
+    }
 }
 
 /// End the session, let go of what it held, and tell the closer how it went.
-#[allow(clippy::too_many_arguments)]
 async fn end(
     fanout: Option<&Fanout>,
     mut session: Session,
     closing: Closing,
     children: &Children,
-    queue: &Queue,
-    idle: &Idle,
+    desk: Desk<'_>,
     shutdown_children: bool,
 ) -> Option<Error> {
     if let Some(background) = session.background() {
@@ -3768,13 +3804,13 @@ async fn end(
     // The session is marked over before the queued counts are released: a waiter
     // woken by the last count would otherwise be handed the turn that ended
     // before it, rather than told that the turn it waited for was discarded.
+    let Desk { queue, idle, .. } = desk;
     idle.end();
+    drop(closing.turn);
     // A turn that was queued behind the one that ended never ran, so the id it
-    // was given when it was sent names a turn that will not happen: releasing the
+    // was given when it was sent names a turn that will not happen: letting go of its
     // count is what a waiting frontend sees.
-    for _ in 0..queue.abandon() {
-        idle.finish(None);
-    }
+    queue.abandon();
     let ended = teardown(
         &mut session,
         closing.reason,

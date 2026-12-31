@@ -13,10 +13,10 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::helpers::files::{Replace, Sync};
 use servo_agent_sdk::{Error, Result};
 
 /// How many prompts are kept. A session's worth of recall, not a diary.
@@ -534,74 +534,15 @@ impl Lock {
     }
 }
 
-/// How many suffixed names a write tries before giving up.
-///
-/// Each attempt costs one `open`, so this only bounds a directory already full of
-/// leftovers from killed writers; it is far above what one session writes.
-const TEMP_ATTEMPTS: u32 = 100;
-
-/// Write the history whole, through a temporary file next to it.
-///
-/// `create_new` makes choosing the temporary and creating it one step, so a name
-/// that already exists is skipped rather than opened: a leftover from a killed
-/// writer, or a link somebody put in the way, is never followed and truncated. The
-/// rename is atomic, so a reader sees the old file or the new one, and the
-/// temporary is removed on the way out of a failure so it is not left behind.
+/// Write the history whole, so a reader sees the old file or the new one, and only its
+/// owner can read it: what a person typed is not the next user's. It is not synced, since
+/// a line lost to a power cut costs nothing and every line writes it.
 fn write(path: &Path, entries: &[String]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let stem = path.file_name().map_or_else(
-        || "history".to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let (temporary, mut file) = create_temporary(path, &stem)?;
-    let written = (|| -> std::io::Result<()> {
-        for entry in entries {
-            writeln!(file, "{}", escape(entry))?;
-        }
-        file.flush()
-    })();
-    drop(file);
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-        return written;
-    }
-    if let Err(error) = fs::rename(&temporary, path) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    Ok(())
-}
-
-/// Create the first free temporary next to `path`, readable only by its owner.
-fn create_temporary(path: &Path, stem: &str) -> std::io::Result<(PathBuf, fs::File)> {
-    let pid = std::process::id();
-    let mut taken = None;
-    for attempt in 0..TEMP_ATTEMPTS {
-        let name = if attempt == 0 {
-            format!("{stem}.tmp{pid}")
-        } else {
-            format!("{stem}.tmp{pid}-{attempt}")
-        };
-        let temporary = path.with_file_name(name);
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            // Recall is private: what a person typed is not the next user's to
-            // read. `mode` applies only when the file is created, which
-            // `create_new` makes true for every handle that succeeds.
-            options.mode(0o600);
-        }
-        match options.open(&temporary) {
-            Ok(file) => return Ok((temporary, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(error),
-            Err(error) => return Err(error),
-        }
-    }
-    Err(taken.unwrap_or_else(|| std::io::Error::other("no free temporary name for the history")))
+    let lines: String = entries.iter().map(|entry| escape(entry) + "\n").collect();
+    Replace::new(path).synced(Sync::Not).write(lines.as_bytes())
 }
 
 /// The directory servo keeps its own state in.

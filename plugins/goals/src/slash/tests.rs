@@ -17,8 +17,21 @@ async fn a_text_is_the_goal() {
     let sent = screen.sent.lock().unwrap().clone();
     assert_eq!(sent, [("all tests pass".to_owned(), None)]);
     let track = world.track();
-    assert!(track.heard("all tests pass").await.is_some());
+    assert!(track.heard("all tests pass", None).await.is_some());
     assert_eq!(world.goal().text, "all tests pass");
+}
+
+#[tokio::test]
+async fn a_goal_whose_message_is_not_sent_is_not_waited_for() {
+    let world = World::new();
+    let screen = Screen {
+        refuses: true,
+        ..Screen::default()
+    };
+    let said = run(&world, &screen, "all tests pass").await;
+    assert!(said.starts_with("The goal was not set: "), "{said}");
+    let told = world.track().heard("all tests pass", None).await;
+    assert_eq!(told, None);
 }
 
 #[tokio::test]
@@ -31,7 +44,7 @@ async fn without_a_goal_it_is_filled_in() {
     let screen = Screen::doing([Does::Fills(["x", "true", "1", "2"])]);
     run(&world, &screen, "").await;
     assert_eq!(screen.sent.lock().unwrap()[0].1.as_deref(), Some("/goal x"));
-    world.track().heard("x").await.expect("set");
+    world.track().heard("x", None).await.expect("set");
     assert_eq!(world.goal().check.as_deref(), Some("true"));
     let plain = Screen {
         plain: true,

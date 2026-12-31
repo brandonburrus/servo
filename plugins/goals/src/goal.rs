@@ -16,6 +16,8 @@ pub(crate) enum Stands {
     Waiting,
     /// The owner's next message goes on with it.
     NeedsInput,
+    /// It reached one of its limits, and Servo asks the owner whether it goes further.
+    AtLimit,
     /// Only the owner's word goes on with it.
     Paused,
     Met,
@@ -27,7 +29,7 @@ impl Stands {
         match self {
             Self::Working => "Working",
             Self::Waiting => "Waiting",
-            Self::NeedsInput => "Needs input",
+            Self::NeedsInput | Self::AtLimit => "Needs input",
             Self::Paused => "Paused",
             Self::Met => "Met",
             Self::Ended => "Ended",
@@ -52,6 +54,16 @@ pub(crate) struct Wish {
     /// In millionths of a dollar.
     pub(crate) most_cost: u64,
     pub(crate) most_turns: u32,
+}
+
+impl Wish {
+    /// Whether a message is the one that `/goal` sent for this. A surface notes the line of the
+    /// command as what was typed, and can add to the message, such as a file that it names.
+    pub(crate) fn sent_as(&self, message: &str, typed: Option<&str>) -> bool {
+        let text = self.text.trim();
+        let line = typed.and_then(|typed| typed.trim().strip_prefix("/goal"));
+        message.trim() == text || line.is_some_and(|line| line.trim() == text)
+    }
 }
 
 /// A turn that worked on the goal.
@@ -102,8 +114,9 @@ pub(crate) struct Goal {
     pub(crate) idle: u32,
     /// How often in a row the model said that it is met, and it was not.
     pub(crate) refused: u32,
-    /// Whether it stands at one of its limits.
-    pub(crate) at_limit: bool,
+    /// How a state file of an older version says [`Stands::AtLimit`].
+    #[serde(default, rename = "at_limit", skip_serializing)]
+    pub(crate) old_at_limit: bool,
     /// Whether the model was told how to end it, with the check that it has now.
     #[serde(default)]
     pub(crate) explained: bool,
@@ -133,7 +146,7 @@ impl Goal {
             head: None,
             idle: 0,
             refused: 0,
-            at_limit: false,
+            old_at_limit: false,
             explained: false,
         }
     }
@@ -164,7 +177,6 @@ impl Goal {
     pub(crate) fn go_on(&mut self, now: u64) {
         self.idle = 0;
         self.refused = 0;
-        self.at_limit = false;
         self.stand(Stands::Working, now);
     }
 
@@ -177,7 +189,7 @@ impl Goal {
         facts.state = match self.stands {
             Stands::Working => GoalState::Working,
             Stands::Waiting => GoalState::Waiting,
-            Stands::NeedsInput => GoalState::NeedsInput,
+            Stands::NeedsInput | Stands::AtLimit => GoalState::NeedsInput,
             Stands::Paused => GoalState::Paused,
             Stands::Met => GoalState::Met,
             Stands::Ended => GoalState::Ended,

@@ -398,3 +398,61 @@ fn files_are_found_by_name_also_hidden_and_ignored_ones() {
     assert_eq!(browse.find("note.", true, false).ignored, [""; 0]);
     assert_eq!(browse.find(".ENV", true, true).ignored, [".env.local"]);
 }
+
+/// A folder of a repository goes by the rules of the whole repository, and the listing and
+/// both searches say the same of each entry.
+#[test]
+fn a_folder_of_a_repository_is_searched_by_the_rules_above_it() {
+    let project = Project::with(&[
+        (".git/info/exclude", "local\n"),
+        (".gitignore", "dist/\n"),
+        ("packages/app/.ignore", "vendor\n"),
+        ("packages/app/dist/note.js", ""),
+        ("packages/app/local/note", ""),
+        ("packages/app/vendor/note", ""),
+    ]);
+    let browse = Browse::new(&project.path("packages/app"), Vec::new()).unwrap();
+    let (entries, _) = browse.list("", None).unwrap();
+    let marked: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.ignored)
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(marked, ["dist", "local"]);
+    for by_name in [false, true] {
+        let mut found = browse.find("note", by_name, true);
+        // The two searches rank in ways of their own.
+        found.ignored.sort_unstable();
+        assert_eq!(found.ignored, ["dist/note.js", "local/note"], "{by_name}");
+        assert_eq!(found.paths[0], "vendor/note", "{by_name}");
+    }
+}
+
+#[test]
+fn a_linked_worktree_goes_by_what_its_repository_does_not_share() {
+    let project = Project::with(&[
+        ("main/.git/info/exclude", "local\n"),
+        ("main/.git/worktrees/side/commondir", "../..\n"),
+        ("side/local", ""),
+    ]);
+    let admin = project.path("main/.git/worktrees/side");
+    project.write("side/.git", format!("gitdir: {}\n", admin.display()));
+    let browse = Browse::new(&project.path("side"), Vec::new()).unwrap();
+    assert_eq!(browse.find("local", false, true).ignored, ["local"]);
+}
+
+/// Or everything in it would be ignored.
+#[test]
+fn a_folder_that_the_repository_around_it_ignores_goes_by_its_own_rules() {
+    let project = Project::with(&[
+        (".git/HEAD", ""),
+        (".gitignore", "*\n"),
+        ("work/app/.gitignore", "*.log\n"),
+        ("work/app/note", ""),
+        ("work/app/note.log", ""),
+    ]);
+    let browse = Browse::new(&project.path("work/app"), Vec::new()).unwrap();
+    let found = browse.find("note", false, true);
+    assert_eq!(found.ignored, ["note.log"]);
+    assert_eq!(found.paths, ["note", "note.log"]);
+}

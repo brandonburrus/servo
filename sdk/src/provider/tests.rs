@@ -120,7 +120,7 @@ fn endpoint_secrets_ignore_short_values_and_keep_the_full_credential_url() {
         Some("https://user:secret@host.test/v1"),
         None,
         ["abc"],
-        &serde_json::json!({"short": "1234567", "long": "long-enough"})
+        &serde_json::json!({"short": "1234567", "token": "long-enough"})
             .as_object()
             .expect("an object")
             .clone(),
@@ -193,4 +193,35 @@ fn a_provider_is_usable_as_a_trait_object() {
     assert_send_sync::<dyn Provider>();
     let _: [fn(&dyn Provider); 1] = [borrowed];
     let _: [fn(Box<dyn Provider>); 1] = [owned];
+}
+
+#[test]
+fn a_setting_in_the_extra_body_is_no_credential() {
+    let body = |value: serde_json::Value| {
+        let mut endpoint = ProviderEndpoint::new("chat_completions");
+        endpoint.extra_body = value.as_object().expect("an object").clone();
+        EndpointSecrets::from_endpoint(&endpoint).values().to_vec()
+    };
+    let settings = serde_json::json!({
+        "provider": {"only": ["anthropic"], "sort": "throughput"},
+        "reasoning": {"summary": "detailed"},
+        "thinking": {"type": "disabled"},
+        "service_tier": "priority",
+        "models": ["anthropic/claude-sonnet-4.5", "anthropic.claude-haiku-4-5-20251001-v1:0"],
+        "prompt_cache_key": "my-project-main",
+        "stop": ["Observation: done"],
+    });
+    assert!(body(settings.clone()).is_empty(), "{:?}", body(settings));
+
+    for credential in [
+        serde_json::json!({"apiKey": "plainword"}),
+        serde_json::json!({"gateway": {"auth": ["plainword"]}}),
+        serde_json::json!({"client-secret": {"value": "plainword"}}),
+        serde_json::json!({"id_token": "plainword"}),
+    ] {
+        assert_eq!(body(credential.clone()), ["plainword"], "{credential}");
+    }
+    for shaped in ["sk-or-v1-0123456789abcdef", "0123456789abcdefghijklmnop"] {
+        assert_eq!(body(serde_json::json!({"route": shaped})), [shaped]);
+    }
 }

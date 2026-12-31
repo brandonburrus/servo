@@ -56,6 +56,7 @@ Load the skill before the work, not after it goes wrong.
 
 | Before you | Load |
 |---|---|
+| Open a pull request with code in it, or call a change ready | `review-change` |
 | Run checks, push, or debug a failing or flaky check | `verify-change` |
 | Merge `main` into a branch, or open a PR | `sync-main` |
 | Edit `spec/`, the roadmap, or an ADR | `edit-spec` |
@@ -132,6 +133,8 @@ Load the skill before the work, not after it goes wrong.
   process behavior.
 - `testing/project-walk/`: cases that hold core's project walk and the sandbox
   plugin's copy to each other.
+- `testing/jsonc/`: cases that hold the dialects of the config files and of the
+  terminal's `keybinds.json` to each other.
 - `testing/docs-markdown/`: cases that hold the Markdown of `servo docs` to the docs
   site's.
 - `fuzz/`: its own workspace, run nightly. `quality/`: the benchmark against other agents

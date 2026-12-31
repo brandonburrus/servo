@@ -132,7 +132,9 @@ Still running: 1 turn, 2 agents, 1 job
 A session that is not empty and has nothing to count, such as an agent's result that the model has not
 read, is `This session is not done yet`. A slash command counts as a command when leaving would end it.
 Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves, and
-says `Still open in another terminal, so nothing was ended.` before how to come back.
+says `Still open in another terminal, so nothing was ended.` before how to come back. A terminal that attaches as another
+quits keeps the session: the host looks at who is there when it is asked to end it, and then only stops
+the turn.
 
 Quitting can come before a session is on screen: while Servo starts, or right after `/fork` or `/sessions`
 opened one. That session is ended too when it is empty and no other surface shows it. Otherwise it goes on
@@ -235,8 +237,9 @@ fixed wording of [notifications](visibility.md#notifications):
 
 - **By the system**: `osascript` on macOS and `notify-send` on Linux, where there is a desktop. On
   macOS it appears under the name of Script Editor, because a command-line program cannot use its
-  own. The title and the line are arguments of the program and never part of a script. Nothing is said
-  when the program is missing or fails. An app that shows notifications of its own, such as the
+  own. The title and the line are arguments of the program and never part of a script. `notify-send` is
+  taken only from a folder that the session's commands cannot write. Nothing is said when the program is
+  missing or fails. An app that shows notifications of its own, such as the
   [Mac app](mac-app.md#notifications), does this instead while it runs. It says so with
   [`sessions.tell`](rpc.md), which holds a shared lock on `~/.servo/run/teller.lock`, and hosts send none
   while anyone holds that. The system frees the lock when the app is gone.
@@ -302,6 +305,7 @@ It blocks until the session is [finished](#what-counts-as-running), prints the a
   toward it.
 - `--progress` writes what `servo run` writes to stderr, from the moment it connects, and nothing about
   what came before.
+- When the session goes on as another one meanwhile, in a worktree, `wait` names that one and exits `1`.
 - `--json` prints one object: `{"session_id","reason","exit_code","answer","result?"}`. `reason` is that of the last
   `turn.finished`, or `timeout`. `answer` is `null` when the turn said nothing or failed. `result` is there
   when the answer had to fit a [schema](visibility.md#headless-runs).
@@ -309,7 +313,8 @@ It blocks until the session is [finished](#what-counts-as-running), prints the a
 **What it came to is read from the log**, so `wait` also works after the host has ended, and starts none.
 A host that ended early leaves something undone in the log: a turn, a message that waited, or an agent
 whose answer was not read. `wait` then says so and exits `1`, also when it was connected as the host
-crashed. A stop is no crash: it interrupts the turn, and `wait` exits `3`. A session that was opened
+crashed. A stop is no crash: it interrupts the turn, and `wait` exits `3`, also when it ended an
+agent whose answer nobody has read. A session that was opened
 again has settled what was left before, so only what came after counts. An armed wake is not in the
 log: when a host crashed with nothing else left to do, a later `wait` takes the session for finished.
 For a detached run, `wait` takes the end that the run records itself, and one with no such end was cut
@@ -426,7 +431,9 @@ answer may get. What waits for the feature that needs it is marked *Later*.
   recovered when it catches up.
 - **`ui.switch`** names a session, or a new one with its folder and whether it gets a worktree,
   since a new session has nothing stored yet.
-- **`leave`** is a deliberate detach. A connection that ends without it is a lost terminal.
+- **`leave`** is a deliberate detach. A connection that ends without it is a lost terminal, unless it ends before
+  the client asked for anything after its greeting: that one never showed the session. A terminal that gives up
+  while it opens a session leaves it.
 - **A question to a client that leaves** is answered with nothing, as if the owner had backed out of it.
 
 **Messages reuse the types that exist.** `ui.ask`, `ui.pick`, `ui.warn`, and `ui.submit` are the ones typed
@@ -565,7 +572,9 @@ always go there, and moving is a switch like any other for it.
 Two sides work together when they speak the same protocol number, which changes only when it must.
 Fields and methods can be added without a new one. A new value of a field needs one, unless the field's
 type reads values it does not know, as `session.attention`'s `kind` does: an older client would drop the
-whole message. The same holds for the `schema` of a host file. `hello` and `stop` never change. `hello` says
+whole message, and count it as an update that was lost. A test compares the values that can cross with a
+committed list, and fails when one was added and the number was not raised since the last release. One
+raise covers every change of a release. The same holds for the `schema` of a host file. `hello` and `stop` never change. `hello` says
 who connects, a surface, a preview, or a script, and answers with the host's version and what is
 running, so any client can at least say what a host is and end it.
 
@@ -647,6 +656,7 @@ rest stay.
   manager (`StartTransientUnit` with its own process, through `busctl`; `cli/src/login.rs`). It moves
   itself, in place of being started by `systemd-run --user --scope`, because that cannot give it its
   name and would hold up every start. It has to be done before it has a child, which would stay behind.
+  `busctl` and `loginctl` are taken only from folders outside the project.
 - **A host moves only when logind would end it.** The service manager ends with the user's last login
   unless `loginctl enable-linger` is on. Without `KillUserProcesses` the scope of a login goes on after that, so
   there a host stays where it is.

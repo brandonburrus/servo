@@ -98,6 +98,7 @@ test("⌘F finds text in the changes", () =>
     // Git's own files can run commands, so the folder has to be trusted first.
     await app.click(".ask button", "Trust this folder");
     await app.says("Hello.");
+    await app.turnIsKept();
     writeFileSync(join(app.world.project, "src/new.ts"), LONG);
     app.shell.menu("changes");
     await app.click(".nd", "new.ts");
@@ -142,8 +143,9 @@ test("a file is found by its name at the bottom of the tree", () =>
     const before = await names(app);
     await app.click('input[aria-label="Find a file"]');
     await app.page.type("made");
-    await app.box(".ffr", "made-up.ts");
-    expect(await names(app)).toEqual(["made-up.ts < src"]);
+    // Return does nothing while the list is still that of the first letters.
+    await app.until("all the letters are found", () => document.querySelector(".ffr b")?.textContent === "made");
+    await expect.poll(() => names(app)).toEqual(["made-up.ts < src"]);
     await app.page.press("Enter");
     await app.box(".tmt.on.pv", "made-up.ts");
     await app.page.press("Meta", "Enter");

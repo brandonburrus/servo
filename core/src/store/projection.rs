@@ -2,9 +2,7 @@ use super::*;
 
 /// Read and repair the log, then rebuild the index from it.
 ///
-/// The lock comes in already held: [`SessionStore::open`] and
-/// [`SessionStore::open_locked`] both take it, and a lock cannot be taken twice
-/// in one process.
+/// The lock comes in already held, since it cannot be taken twice in one process.
 pub(super) fn scan(
     id: &SessionId,
     dir: PathBuf,
@@ -62,18 +60,17 @@ pub(super) fn scan(
     if cached.as_ref() != Some(&meta) {
         // A failed write costs nothing here: the rebuilt entry is already the
         // truth, and the next open rebuilds it again.
-        let _ = write_meta(&dir, &meta);
+        let _ = write_meta(&dir, &meta, Sync::Full);
     }
 
     Ok(OpenSession {
         dir,
-        meta: Arc::new(Mutex::new(meta)),
-        log: Some(StoredLog {
+        log_file: Mutex::new(LogFile::after(&events)),
+        entry: Mutex::new(Entry { meta, named }),
+        log: StoredLog {
             events,
             dropped_bytes,
-        }),
-        named: Arc::new(AtomicBool::new(named)),
-        writer: Mutex::new(None),
+        },
         _discard: Discard::kept(),
         _lock: lock,
     })
@@ -94,25 +91,18 @@ pub(super) fn read_meta(dir: &Path) -> Result<SessionMeta, StoreError> {
     Ok(meta)
 }
 
-/// Write `meta.json` in one step: a reader sees the old file or the new one.
-pub(super) fn write_meta_cache(dir: &Path, meta: &SessionMeta) -> Result<(), StoreError> {
+/// Write `meta.json` in one step: a reader sees the old file or the new one. `sync` is
+/// [`Sync::Not`] for an entry that the end of the turn writes again.
+pub(super) fn write_meta(dir: &Path, meta: &SessionMeta, sync: Sync) -> Result<(), StoreError> {
     let path = dir.join(META_FILE);
     let mut bytes = serde_json::to_vec_pretty(meta).map_err(|error| StoreError::Corrupt {
         path: path.clone(),
         reason: error.to_string(),
     })?;
     bytes.push(b'\n');
-    durable::atomic_write_unsynced(&path, &bytes).map_err(|error| StoreError::io(&path, error))
-}
-
-pub(super) fn write_meta(dir: &Path, meta: &SessionMeta) -> Result<(), StoreError> {
-    let path = dir.join(META_FILE);
-    let mut bytes = serde_json::to_vec_pretty(meta).map_err(|error| StoreError::Corrupt {
-        path: path.clone(),
-        reason: error.to_string(),
-    })?;
-    bytes.push(b'\n');
-    durable::atomic_write(&path, &bytes).map_err(|error| StoreError::io(&path, error))
+    let replace = Replace::new(&path).synced(sync);
+    let written = replace.write(&bytes);
+    written.map_err(|error| StoreError::io(&path, error))
 }
 
 /// Apply one committed event to the index entry a log projects.

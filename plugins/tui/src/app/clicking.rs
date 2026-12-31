@@ -2,11 +2,11 @@
 //! already. Nothing that lets a command through is answered with one.
 
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-use unicode_width::UnicodeWidthChar;
 
 use super::hovering::Under;
 use super::modal::Shown;
 use super::{Action, App, Block, Copying, Front};
+use crate::cells;
 use crate::clicks::{Clicked, Press};
 use crate::flash::Lit;
 use crate::keymap::KeyAction;
@@ -251,8 +251,8 @@ fn is_click(event: &MouseEvent) -> bool {
 /// The byte of `row` that is drawn `along` columns into it, or its end.
 fn byte_at(row: &str, along: usize) -> usize {
     let mut drawn = 0;
-    for (at, character) in row.char_indices() {
-        drawn += character.width().unwrap_or(0);
+    for ((at, _), (_, wide)) in row.char_indices().zip(cells::steps(row)) {
+        drawn += wide;
         if drawn > along {
             return at;
         }

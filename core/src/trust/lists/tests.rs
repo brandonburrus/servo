@@ -89,7 +89,7 @@ impl Project {
         let root = ProjectRoot::resolve(cwd).expect("a root");
         let lists = self.known().read();
         let list = lists.projects.get(root.as_path());
-        list.is_some_and(|list| list.files.is_some() && list.mark.is_none())
+        list.is_some_and(|list| matches!(list, List::Known(_)))
     }
 
     fn entry(&self, cwd: &Path) -> Option<List> {
@@ -342,6 +342,32 @@ fn a_crash_after_any_write_leaves_no_list_to_use() {
     assert_eq!(project.start(&main).searched, (0, 0));
 }
 
+/// Every start of a project that is quick to search would search it, for want of a list that
+/// no search of it ever makes.
+#[test]
+fn a_quick_start_that_could_not_use_a_list_lets_go_of_it() {
+    let project = Project::new();
+    let main = project.main();
+    project.list(&main);
+    // What the list cannot say yes to has the start search.
+    write(&main.join(".servo.json"), r#"{"tui": {}}"#);
+    assert_eq!(project.start(&main).searched, (1, 0));
+    assert!(project.entry(&main).is_none());
+}
+
+#[test]
+fn a_search_with_nothing_of_its_own_leaves_the_file_of_another_version() {
+    let project = Project::new();
+    let main = project.main();
+    let known = project.known();
+    let root = ProjectRoot::resolve(&main).expect("a root");
+    let claim = known.claim_anew(vec![root]).expect("claimed");
+    let other = r#"{"servo":"0.0.1","projects":{}}"#;
+    fs::write(&known.path, other).expect("written");
+    known.settle(&claim, None);
+    assert_eq!(fs::read_to_string(&known.path).expect("there"), other);
+}
+
 /// The slow search read a folder before the new file was in it, and ends last.
 #[test]
 fn a_search_that_was_overtaken_leaves_no_list() {
@@ -383,7 +409,7 @@ fn a_start_that_lost_its_claim_changes_nothing() {
     first.search().finish();
 
     let entry = project.entry(&main).expect("still claimed");
-    assert_eq!(entry.mark, Some(claim.mark));
+    assert_eq!(entry.mark(), Some(&claim.mark));
 }
 
 fn first_roots(search: &PendingSearch) -> Vec<ProjectRoot> {
@@ -542,7 +568,9 @@ fn a_list_without_its_project_is_dropped() {
     project
         .known()
         .change(START_PATIENCE, atomic_write, |lists| {
-            lists.projects.insert(gone.clone(), List::default());
+            lists
+                .projects
+                .insert(gone.clone(), List::Searching(String::new()));
             Some(())
         });
     project.list(&project.main());

@@ -427,6 +427,20 @@ async fn a_page_that_says_nothing_is_gone() {
     drop(socket);
 }
 
+/// Over a slow line the question whether it is there comes late, and with it the answer.
+#[tokio::test(start_paused = true)]
+async fn a_page_that_says_something_empty_is_there() {
+    let running = Running::new().await;
+    let (mut socket, ..) = running.let_in().await;
+    for _ in 0..6 {
+        tokio::time::sleep(GONE / 3).await;
+        socket.send(Said::text("")).await.expect("sent");
+    }
+    socket.send(Said::text("still\n")).await.expect("sent");
+    assert_eq!(line(&mut socket).await, "heard: still\n");
+    assert!(running.web.known("")[0].is_here);
+}
+
 /// What the browser says when it is asked for the password, and what it hears then.
 async fn give(socket: &mut Socket, text: &str) -> Option<Value> {
     let said = json!({ "password": text }).to_string();
@@ -475,6 +489,34 @@ async fn a_password_is_asked_for_after_the_link_and_of_those_who_were_in() {
     running.web.set_password(None).expect("written");
     let (_page, answer) = running.connect(&key, &browser).await;
     assert_eq!(answer["welcome"]["browser"], browser);
+}
+
+/// One that was away waits for the password, and was not there because of that.
+#[tokio::test]
+async fn a_browser_that_waits_for_the_password_was_not_there() {
+    let mut running = Running::new().await;
+    let (open, key, browser) = running.let_in().await;
+    // Its page writes down when it was there as it goes.
+    drop(open);
+    while running.web.known("")[0].is_here {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let password = Password::with("correct horse", 10).expect("random bytes");
+    running.web.set_password(Some(password)).expect("written");
+    let long_ago = SystemTime::now() - Duration::from_secs(24 * 60 * 60);
+    running.web.browsers.pretend(&browser, long_ago);
+    let (mut waits, answer) = running.connect(&key, &browser).await;
+    assert_eq!(answer["password"]["away"], true, "{answer}");
+    assert!(!running.web.known("")[0].is_here);
+    let asks = |web: &Web| web.browsers.asks(&browser, SystemTime::now());
+    assert!(asks(&running.web).is_some());
+
+    let stop = running.stop.take().expect("it runs");
+    stop.send(()).expect("it listens");
+    let done = (&mut running.done).await.expect("no panic");
+    done.expect("no error");
+    assert_eq!(hear(&mut waits).await, None);
+    assert!(asks(&running.web).is_some(), "it still has to give it");
 }
 
 #[tokio::test]

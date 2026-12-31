@@ -106,6 +106,11 @@ impl Command for ContextCommand {
         true
     }
 
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
         let request = match parse(&invocation.argv) {
             Ok(request) => request,
@@ -142,6 +147,24 @@ impl Command for ContextCommand {
                 .await;
                 return Ok(1);
             }
+        }
+        // Some endpoints refuse a conversation that opens with the model's own words, and
+        // a dropped message cannot be taken back.
+        if edit.op == ContextOp::Drop
+            && let Some(first) = held.entries.first()
+            && first.role == "user"
+            && edit.msg_ids.contains(&first.id)
+        {
+            let id = &first.id;
+            say(
+                io.stderr(),
+                &format!(
+                    "context: {id} opens the conversation and cannot be dropped; replace it \
+                     with context summarize {id} --text <summary>\n"
+                ),
+            )
+            .await;
+            return Ok(1);
         }
         let done = confirmation(&edit, &held);
         if let Err(error) = session.edit_context(edit).await {

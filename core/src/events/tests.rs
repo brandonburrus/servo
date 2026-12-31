@@ -1662,6 +1662,37 @@ fn the_newest_page_is_cut_the_same_way() {
     assert!(page.more);
 }
 
+/// The page of a log that holds `events`.
+fn page_of_log(events: &[Event], around: Option<u64>, limit: usize) -> HistoryPage {
+    let home = tempfile::tempdir().expect("temp");
+    let path = home.path().join("events.jsonl");
+    let lines = events.iter().map(|event| {
+        let mut line = serde_json::to_string(event).expect("json");
+        line.push('\n');
+        line
+    });
+    std::fs::write(&path, lines.collect::<String>()).expect("a log");
+    stored_page(&path, around, limit).expect("it is read")
+}
+
+fn page_around(events: Vec<Event>, seq: u64, limit: usize) -> HistoryPage {
+    page_of_log(&events, Some(seq), limit)
+}
+
+/// A stored session shows the page that it showed while it ran.
+#[test]
+fn the_newest_page_of_a_log_is_the_one_of_a_live_session() {
+    let fanout = fanout(8);
+    commit_turns(&emitter_over(&fanout), 1..=20);
+    let all = fanout.history(u64::MAX, 4_000).events;
+    for limit in [1, 7, 12, 4_000] {
+        let live = fanout.history(u64::MAX, limit);
+        let stored = page_of_log(&all, None, limit);
+        assert_eq!(seqs(&stored.events), seqs(&live.events), "{limit}");
+        assert_eq!(stored.more, live.more, "{limit}");
+    }
+}
+
 /// It starts where a turn does, ends where it has to, and says whether something is before it.
 #[test]
 fn a_page_around_an_event_has_what_is_before_and_after_it() {
@@ -1669,9 +1700,9 @@ fn a_page_around_an_event_has_what_is_before_and_after_it() {
     commit_turns(&emitter_over(&fanout), 1..=20);
     let all = fanout.history(u64::MAX, 4_000).events;
     let last = all.len() as u64;
-    assert_eq!(seqs(&around_page(all.clone(), 5, 4_000).events), seqs(&all));
+    assert_eq!(seqs(&page_around(all.clone(), 5, 4_000).events), seqs(&all));
     for seq in 1..=last + 3 {
-        let page = around_page(all.clone(), seq, 12);
+        let page = page_around(all.clone(), seq, 12);
         let read = seqs(&page.events);
         assert!(read.contains(&seq.min(last)), "{seq}: {read:?}");
         assert!(read.windows(2).all(|two| two[0] + 1 == two[1]), "{read:?}");
@@ -1682,7 +1713,7 @@ fn a_page_around_an_event_has_what_is_before_and_after_it() {
             EventPayload::UserMessage { .. } | EventPayload::SessionCreated { .. }
         ));
     }
-    assert!(around_page(Vec::new(), 5, 12).events.is_empty());
+    assert!(page_around(Vec::new(), 5, 12).events.is_empty());
 }
 
 /// What comes after it is as long as a page may be, and no longer.
@@ -1698,7 +1729,7 @@ fn a_page_around_an_event_is_not_too_long() {
         older.append(&mut events);
         events = older;
     }
-    let page = around_page(events, 9, 4_000);
+    let page = page_around(events, 9, 4_000);
     assert!(size_of(&page) <= 2 * PAGE_BYTES);
     assert!(seqs(&page.events).contains(&9));
 }

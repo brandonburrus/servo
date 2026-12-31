@@ -36,9 +36,15 @@ fn register_contributes_one_store_one_redactor_and_four_hooks() {
         .expect("registration waits on nothing")
         .expect("register");
     let contributions = registry.into_contributions();
-    assert_eq!(contributions.secret_stores().len(), 1);
-    assert_eq!(contributions.secret_stores()[0].item().id(), "keychain");
-    assert_eq!(contributions.redactors().len(), 1);
+    assert_eq!(
+        contributions
+            .service::<dyn SecretStore>()
+            .unwrap()
+            .item()
+            .id(),
+        "keychain"
+    );
+    assert!(contributions.service::<dyn Redactor>().is_some());
     assert_eq!(contributions.hooks().len(), 4);
     assert_eq!(contributions.statuses().len(), 1);
     assert_eq!(contributions.statuses()[0].item().id(), "keychain");
@@ -63,7 +69,12 @@ fn settings_are_rejected() {
     )
     .expect("registration waits on nothing");
     assert!(result.is_err());
-    assert!(registry.into_contributions().secret_stores().is_empty());
+    assert!(
+        registry
+            .into_contributions()
+            .service::<dyn SecretStore>()
+            .is_none()
+    );
 }
 
 #[cfg(feature = "fixtures")]
@@ -78,7 +89,7 @@ fn the_memory_fixture_store_round_trips_and_indexes_at_the_given_path() {
     .expect("registration waits on nothing")
     .expect("register");
     let contributions = registry.into_contributions();
-    let store = contributions.secret_stores()[0].item();
+    let store = contributions.service::<dyn SecretStore>().unwrap().item();
 
     store
         .set("mcp/github", &SecretValue::new("ghp-memory-value"))

@@ -286,3 +286,62 @@ fn a_released_setting_works_at_the_root_and_under_the_block() {
     assert!(!on(json!({ "update": { "check": true } })).expect("it loads"));
     assert!(on(json!({ "update": { "auto": true } })).expect("it loads"));
 }
+
+/// A build whose `jobs` takes `here` from a project alone.
+fn here_is_of_a_project(setup: &PromptSetup, _: &Sources) -> bool {
+    let layers = setup
+        .plugins
+        .values()
+        .filter_map(|block| block.get(crate::config::PLUGIN_LAYERS_KEY));
+    let mut layers = layers.filter_map(Value::as_array).flatten();
+    layers.all(|layer| layer["settings"].get("here").is_none() || layer["scope"] == "project")
+}
+
+#[test]
+fn the_block_is_tried_with_the_layers_of_the_read() {
+    let home = Home::with(&json!({}));
+    std::fs::write(
+        home.0.path().join(".servo.json"),
+        r#"{"jobs": {"here": 1}}"#,
+    )
+    .expect("write");
+    let content = crate::ProjectContent::resolve(home.0.path()).expect("content");
+    let sources = home.sources().with_plugins_check(here_is_of_a_project);
+    let store = crate::TrustStore::for_env(&sources.env).expect("a store");
+    store.grant(&content).expect("trusted");
+    let set = Override::parse("experimental.bash.default_timeout_s=20").expect("an override");
+    let sources = sources.with_override(set);
+
+    assert_eq!(home.ignored(&sources), Vec::<String>::new());
+    assert_eq!(
+        home.in_force(&sources, "bash.default_timeout_s"),
+        Some((json!(20), "-c (experimental)".to_owned()))
+    );
+}
+
+#[test]
+fn the_block_applies_where_something_else_is_wrong() {
+    let home = Home::with(&json!({
+        "theme": "mine",
+        "experimental": { "bash": { "default_timeout_s": 20, "new": 1 } }
+    }));
+    // The variable is what makes this config one that loads.
+    let sources = home.sources().with_env("SERVO_THEME", "auto");
+    assert_eq!(
+        home.in_force(&sources, "bash.default_timeout_s"),
+        from_block(json!(20))
+    );
+
+    // Without it nothing loads, and what is said is about the theme.
+    let sources = home.sources();
+    assert_eq!(home.ignored(&sources), ["experimental.bash.new"]);
+    let error = LoadedConfig::read(&sources).expect_err("no such theme");
+    assert!(error.problem().contains("mine"), "{error}");
+    let themes = home.0.path().join(".servo/themes");
+    std::fs::create_dir_all(&themes).expect("a folder");
+    std::fs::write(themes.join("mine.json"), r#"{"extends": "dark"}"#).expect("a theme");
+    assert_eq!(
+        home.in_force(&sources, "bash.default_timeout_s"),
+        from_block(json!(20))
+    );
+}

@@ -107,12 +107,22 @@ async fn what_is_done_to_a_session_is_done_there() {
             (
                 "sessions.archive",
                 json!({"id": "s1", "archived": true}),
-                json!({}),
+                json!({"changed": true}),
+            ),
+            (
+                "sessions.archive",
+                json!({"id": "s1", "archived": true}),
+                json!({"changed": false}),
             ),
             (
                 "sessions.keep",
                 json!({"id": "s1", "kept": false}),
-                json!({}),
+                json!({"changed": false}),
+            ),
+            (
+                "sessions.export",
+                json!({"id": "s1", "format": "markdown", "out": "shed.md"}),
+                json!({"path": "/mini/.servo/exports/shed.md", "bytes": 4}),
             ),
             ("sessions.stop", json!({"id": "s1"}), json!({})),
         ] {
@@ -126,7 +136,11 @@ async fn what_is_done_to_a_session_is_done_there() {
         far.mark_seen(&id).await.expect("done");
         assert_eq!(far.rename(&id, "Shed").await.expect("done"), "Shed");
         assert!(far.archive(&id, true).await.expect("done"));
-        far.keep(&id, false).await.expect("done");
+        assert!(!far.archive(&id, true).await.expect("it was already"));
+        assert!(!far.keep(&id, false).await.expect("it was already"));
+        let named = ExportRequest::new().with_file(Some("shed.md".into()));
+        let path = far.export(&id, named).await.expect("done");
+        assert_eq!(path, PathBuf::from("/mini/.servo/exports/shed.md"));
         far.stop(&id).await.expect("done");
     };
     tokio::join!(asks, answers);

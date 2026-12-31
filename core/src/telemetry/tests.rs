@@ -853,16 +853,8 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
             &format!("REASONING_VISIBLE {message}"),
         ));
         let mut hook = trace.start_hook(HookPoint::ToolBefore, "guard");
-        hook.finish(
-            Status::error("deny"),
-            vec![
-                KeyValue::new("hook.outcome", "deny"),
-                KeyValue::new(
-                    "servo.content.hook_reason",
-                    format!("HOOK_VISIBLE {message}"),
-                ),
-            ],
-        );
+        let reason = format!("HOOK_VISIBLE {message}");
+        hook.finish_hook("deny", false, Some(&reason), true);
         trace.observe(&tool_started(
             &format!("DESC_VISIBLE {secrets_text}"),
             &format!("COMMAND_VISIBLE curl {endpoint_url}"),
@@ -935,6 +927,48 @@ async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
     }
     assert!(rendered.contains("[redacted]"));
     assert!(!rendered.contains("[redacted-url]"));
+}
+
+/// A quote, a backslash or a line break is written differently in JSON, so a value with one is
+/// found before it is encoded or not at all.
+#[tokio::test]
+async fn content_of_several_parts_is_redacted_before_it_is_encoded() {
+    let secret = "p\"q\\r5tuvwx\nsecond-line";
+    let collector = Collector::default();
+    let telemetry = telemetry(collector.clone(), true).with_sensitive_values([secret]);
+    let session = telemetry.session(SessionId::from("sess-1"));
+    {
+        let mut trace = session.lock().unwrap();
+        trace.observe(&EventPayload::from(session_created("sess-1")));
+        trace.observe(&EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn-1"),
+        });
+        trace.observe(&model_request("req-1"));
+        let arguments = serde_json::json!({"command": format!("VISIBLE '{secret}'")});
+        let mut call = ToolCall::new(
+            CallId::from("call-1"),
+            "bash".to_owned(),
+            arguments.to_string(),
+        );
+        let kept = serde_json::json!({"kept": "PROVIDER_DATA"});
+        call.opaque = Some(servo_agent_sdk::ProviderOpaque::new(kept));
+        let mut response = model_response("req-1", "", "");
+        let EventPayload::ModelResponse { blocks, .. } = &mut response else {
+            unreachable!("it is a reply");
+        };
+        *blocks = vec![servo_agent_sdk::AssistantBlock::ToolCall(call)];
+        trace.observe(&response);
+        trace.observe(&tool_started("run", "true"));
+        trace.observe(&command_invoked(&format!("ARGV_VISIBLE {secret}")));
+        trace.finish("completed", false);
+    }
+    telemetry.flush().await;
+    let rendered = format!("{:?}", collector.spans());
+    assert!(rendered.contains("ARGV_VISIBLE [redacted]"), "{rendered}");
+    assert!(rendered.contains("VISIBLE '[redacted]'"), "{rendered}");
+    for leaked in ["r5tuvwx", "second-line", "PROVIDER_DATA"] {
+        assert!(!rendered.contains(leaked), "{leaked}: {rendered}");
+    }
 }
 
 #[tokio::test]
@@ -1532,24 +1566,14 @@ async fn a_session_without_a_visible_warning_path_does_not_claim_it() {
 }
 
 #[test]
-fn a_claimed_warning_is_not_claimed_again_until_it_is_released() {
+fn a_failed_export_is_warned_of_once() {
     let latch = Latch::default();
     latch.fail();
-    let session = SessionId::from("sess-1");
-    assert_eq!(latch.claim(&session), Some(TELEMETRY_WARNING_MESSAGE));
-    assert!(
-        latch.claim(&session).is_none(),
-        "one commit owns the claim, including a concurrent one from the same session"
-    );
-    latch.release(&session);
-    assert_eq!(
-        latch.claim(&session),
-        Some(TELEMETRY_WARNING_MESSAGE),
-        "a failed write returns the warning for retry"
-    );
-    latch.consume(&session);
-    assert!(latch.claim(&session).is_none());
-    assert!(latch.take_pending().is_none());
+    latch.fail();
+    assert!(latch.is_failed());
+    assert!(latch.warning.take());
+    latch.fail();
+    assert!(!latch.warning.take());
 }
 
 #[tokio::test]

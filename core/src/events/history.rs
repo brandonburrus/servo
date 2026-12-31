@@ -10,7 +10,6 @@
 //! events were asked for, and [`Span::read`] goes to the disk for the old ones.
 
 use std::collections::VecDeque;
-use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -19,8 +18,8 @@ use std::sync::Arc;
 use servo_agent_sdk::{Event, EventPayload};
 
 use super::{PAGE_BYTES, asks_anew, opens_work};
-use crate::durable::open_private;
-use crate::store::parse_event;
+use crate::durable::open_regular;
+use crate::store::{Outline, StoreError, each_outline, parse_event};
 
 /// How much of the log the events held in memory cover at least, in bytes.
 const HOT_BYTES: u64 = 1024 * 1024;
@@ -49,6 +48,17 @@ impl Starts {
             Self::Round
         } else {
             Self::Nothing
+        }
+    }
+
+    /// The same, from what the record of the event says of itself. A test holds the two to
+    /// each other.
+    fn of_record(record: &Outline<'_>) -> Self {
+        match &*record.kind {
+            "user.message" | "outside.message" if !record.steered => Self::Work,
+            "developer.message" | "shell.started" => Self::Work,
+            "model.request" if record.attempt == Some(1) => Self::Round,
+            _ => Self::Nothing,
         }
     }
 }
@@ -112,6 +122,20 @@ impl History {
             held,
             ..Self::default()
         }
+    }
+
+    /// The events of the log at `path`, none of which is held.
+    pub(super) fn of_log(path: &Path) -> Result<Self, StoreError> {
+        let mut history = Self::default();
+        each_outline(path, |record, _, end| {
+            history.ends.push(end);
+            history.old.push(Old {
+                at: 0,
+                starts: Starts::of_record(record),
+            });
+            Ok(())
+        })?;
+        Ok(history)
     }
 
     /// Put `events` ahead of what is here, of which only the newest are kept when `log`
@@ -189,7 +213,7 @@ impl History {
         if self.ends.len() >= count {
             return Ok(());
         }
-        let mut file = open_private(log, OpenOptions::new().read(true))?;
+        let mut file = open_regular(log)?;
         let mut at = self.ends.last().copied().unwrap_or(0);
         file.seek(SeekFrom::Start(at))?;
         let mut log = BufReader::with_capacity(64 * 1024, file);
@@ -295,13 +319,38 @@ impl History {
     /// The events from index `start` to `end`, without those so old that a page which ends
     /// at `end` would leave them out for its length.
     pub(super) fn page_span(&self, start: usize, end: usize, log: Option<&Path>) -> Span {
-        let border = self.old.len().min(end);
-        let sizes = (start..border).rev().map(|index| {
-            let before = index.checked_sub(1).map_or(0, |before| self.ends[before]);
-            let size = usize::try_from(self.ends[index] - before).unwrap_or(usize::MAX);
-            (index, size, self.old[index].starts)
-        });
-        self.span(fitting(sizes).unwrap_or(start), end, log)
+        self.span(self.fits_from(start, end), end, log)
+    }
+
+    /// Where from index `start` on the events before `end` that only the log holds begin to
+    /// fit in a page.
+    pub(super) fn fits_from(&self, start: usize, end: usize) -> usize {
+        let old = (start..self.old.len().min(end)).rev();
+        let sizes = old.map(|index| (index, self.old_size(index), self.old[index].starts));
+        fitting(sizes).unwrap_or(start)
+    }
+
+    /// How long the line of the event at `index` is, which only the log holds.
+    pub(super) fn old_size(&self, index: usize) -> usize {
+        let before = index.checked_sub(1).map_or(0, |before| self.ends[before]);
+        usize::try_from(self.ends[index] - before).unwrap_or(usize::MAX)
+    }
+
+    /// The events from index `start` to `end`, all of which only the log at `path` holds.
+    pub(super) fn stored_span(
+        &self,
+        start: usize,
+        end: usize,
+        path: &Path,
+    ) -> io::Result<Vec<Event>> {
+        if start == end {
+            return Ok(Vec::new());
+        }
+        let events = LogSpan::of(path, &self.ends, start..end).read()?;
+        Ok(events
+            .into_iter()
+            .map(|event| Arc::try_unwrap(event).unwrap_or_else(|event| (*event).clone()))
+            .collect())
     }
 }
 
@@ -369,7 +418,7 @@ impl LogSpan {
     }
 
     pub(crate) fn read(&self) -> io::Result<Vec<Arc<Event>>> {
-        let mut file = open_private(&self.path, OpenOptions::new().read(true))?;
+        let mut file = open_regular(&self.path)?;
         file.seek(SeekFrom::Start(self.from))?;
         let mut log = BufReader::with_capacity(64 * 1024, file.take(self.to - self.from));
         let mut events = Vec::with_capacity(self.count);

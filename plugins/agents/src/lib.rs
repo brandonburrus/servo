@@ -60,8 +60,10 @@ const NARROW_RULES: &[NarrowRule] = &[
     NarrowRule::limit("limits.tokens"),
     NarrowRule::limit("limits.cost"),
     NarrowRule::user_only("allow_unenforced_read_only"),
-    // It says who gets the code.
+    // They say who gets the code: a short name in `critic_model`, or in one of the
+    // owner's definitions, is looked up in `models`.
     NarrowRule::user_only("critic_model"),
+    NarrowRule::user_only("models"),
     // Trust in a project covers no folder outside it.
     NarrowRule::user_only("global_dirs"),
     // It names programs that run outside the sandbox.
@@ -170,7 +172,9 @@ impl Plugin for AgentsPlugin {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let agents = Arc::new(Agents::load(config)?);
-        registry.agent_sources(Arc::new(sources::Sources(agents.settings.dirs.clone())));
+        registry.service::<dyn servo_agent_sdk::AgentSources>(Arc::new(sources::Sources(
+            agents.settings.dirs.clone(),
+        )));
         // Kept when agents are off, so the ones a stored session has stay readable.
         registry.slash_command_with(
             Arc::new(AgentsSlash::new(Arc::clone(&agents))),

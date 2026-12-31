@@ -47,4 +47,22 @@ fn the_model_in_use_is_the_one_the_owner_chose_last() {
     records.push(json!({"type": "context.edit", "op": "drop", "msg_ids": ["msg_2"]}));
     write(&records);
     assert_eq!(store.model_in_use(&id).expect("it is read").used, None);
+
+    // A resume that names no level goes on with the one that was chosen.
+    records.push(
+        json!({"type": "session.resumed", "schema_version": 1, "recovered_events": 0,
+        "dropped_bytes": 0, "servo_version": "0.0.0", "system_prompt_sha256": "abc",
+        "system_prompt_blob": "sha256:abc"}),
+    );
+    write(&records);
+    let now = store.model_in_use(&id).expect("it is read");
+    assert_eq!(now.effort, Some("high".parse().expect("a level")));
+
+    // The model that a reload brought has no levels.
+    records.push(
+        json!({"type": "session.reloaded", "system_prompt_sha256": "abc",
+        "system_prompt_blob": "sha256:abc", "plugins": [], "reasoning_effort_cleared": true}),
+    );
+    write(&records);
+    assert_eq!(store.model_in_use(&id).expect("it is read").effort, None);
 }

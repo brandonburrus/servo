@@ -5,10 +5,7 @@
 //! off while this session is running, and how the user config changes. Keeping
 //! those answers here is what stops the two surfaces from drifting.
 
-use servo_agent_sdk::{
-    HookListing, PluginAdornmentListing, PluginApply, PluginListing, PluginPromptListing,
-    PluginRuntimeView, PluginStatusListing, PluginToggle,
-};
+use servo_agent_sdk::{PluginApply, PluginListing, PluginRuntimeView, PluginToggle};
 
 use crate::config::{self, Sources, StoredKey};
 use crate::plugins::{PluginError, PluginSet};
@@ -34,154 +31,9 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             .with_reads_sessions(installed.manifest.reads_sessions)
         })
         .collect();
-    let row_for = |rows: &mut Vec<PluginListing>, plugin: &str| -> Option<usize> {
-        rows.iter().position(|row| row.id == plugin)
-    };
-    let contributions = set.contributions();
-    for command in contributions.commands() {
-        if let Some(index) = row_for(&mut rows, command.plugin()) {
-            rows[index]
-                .contributions
-                .commands
-                .push(command.spec().name.clone());
-        }
-    }
-    for hook in contributions.hooks() {
-        if let Some(index) = row_for(&mut rows, hook.plugin()) {
-            rows[index].contributions.hooks.push(HookListing::new(
-                hook.point().as_str().to_owned(),
-                hook.phase().as_str().to_owned(),
-            ));
-        }
-    }
-    for prompt in contributions.prompts() {
-        if let Some(index) = row_for(&mut rows, prompt.plugin()) {
-            rows[index]
-                .contributions
-                .prompts
-                .push(PluginPromptListing::new(
-                    prompt.item().id().to_owned(),
-                    prompt.item().order(),
-                ));
-        }
-    }
-    for frontend in contributions.frontends() {
-        if let Some(index) = row_for(&mut rows, frontend.plugin()) {
-            rows[index]
-                .contributions
-                .frontends
-                .push(frontend.item().id().to_owned());
-        }
-    }
-    for slash in contributions.slash_commands() {
-        if let Some(index) = row_for(&mut rows, slash.plugin()) {
-            rows[index]
-                .contributions
-                .slash_commands
-                .push(slash.item().name().to_owned());
-        }
-    }
-    for adornment in contributions.prompt_adornments() {
-        if let Some(index) = row_for(&mut rows, adornment.plugin()) {
-            rows[index]
-                .contributions
-                .prompt_adornments
-                .push(PluginAdornmentListing::new(
-                    adornment.item().id().to_owned(),
-                    adornment.item().slot(),
-                    adornment.item().order(),
-                ));
-        }
-    }
-    for store in contributions.secret_stores() {
-        if let Some(index) = row_for(&mut rows, store.plugin()) {
-            rows[index]
-                .contributions
-                .secret_stores
-                .push(store.item().id().to_owned());
-        }
-    }
-    for redactor in contributions.redactors() {
-        if let Some(index) = row_for(&mut rows, redactor.plugin()) {
-            rows[index]
-                .contributions
-                .redactors
-                .push(redactor.item().id().to_owned());
-        }
-    }
-    for executor in contributions.executors() {
-        if let Some(index) = row_for(&mut rows, executor.plugin()) {
-            rows[index]
-                .contributions
-                .executors
-                .push(executor.item().id().to_owned());
-        }
-    }
-    for provider in contributions.providers() {
-        if let Some(index) = row_for(&mut rows, provider.plugin()) {
-            rows[index]
-                .contributions
-                .providers
-                .push(provider.item().api().to_owned());
-        }
-    }
-    for provider in contributions.decision_providers() {
-        if let Some(index) = row_for(&mut rows, provider.plugin()) {
-            rows[index]
-                .contributions
-                .providers
-                .push(provider.item().api().to_owned());
-        }
-    }
-    for policy in contributions.context_policies() {
-        if let Some(index) = row_for(&mut rows, policy.plugin()) {
-            rows[index]
-                .contributions
-                .context_policies
-                .push(policy.item().id().to_owned());
-        }
-    }
-    for status in contributions.statuses() {
-        if let Some(index) = row_for(&mut rows, status.plugin()) {
-            rows[index]
-                .contributions
-                .statuses
-                .push(PluginStatusListing::new(
-                    status.item().id().to_owned(),
-                    status.priority(),
-                ));
-        }
-    }
-    for source in contributions.dictations() {
-        if let Some(index) = row_for(&mut rows, source.plugin()) {
-            rows[index]
-                .contributions
-                .dictations
-                .push(source.item().id().to_owned());
-        }
-    }
-    for source in contributions.change_sources() {
-        if let Some(index) = row_for(&mut rows, source.plugin()) {
-            rows[index]
-                .contributions
-                .change_sources
-                .push(source.item().id().to_owned());
-        }
-    }
-    for source in contributions.spending_sources() {
-        if let Some(index) = row_for(&mut rows, source.plugin()) {
-            rows[index]
-                .contributions
-                .spending_sources
-                .push(source.item().id().to_owned());
-        }
-    }
-    for external in contributions.external_commands() {
-        if let Some(index) = row_for(&mut rows, external.plugin()) {
-            rows[index]
-                .contributions
-                .external_commands
-                .push(external.item().spec.name.clone());
+    for (plugin, entry) in set.contributions().listed() {
+        if let Some(row) = rows.iter_mut().find(|row| row.id == plugin) {
+            row.contributions.push(entry);
         }
     }
     rows
@@ -264,8 +116,8 @@ fn held<'a>(
         return Some(Held::Executor(executor.item().id()));
     }
     let key = stored_key?;
-    let mut stores = contributions.secret_stores().iter();
-    let store = stores.find(|store| store.plugin() == id)?;
+    let store = contributions.service::<dyn servo_agent_sdk::SecretStore>();
+    let store = store.filter(|store| store.plugin() == id)?;
     Some(Held::Key {
         store: store.item().id(),
         key,

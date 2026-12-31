@@ -108,6 +108,7 @@ fn the_manifest_is_the_config_key_and_says_what_a_project_may_only_lower() {
             ("limits.cost", NarrowCheck::Limit, None),
             ("allow_unenforced_read_only", NarrowCheck::UserOnly, None),
             ("critic_model", NarrowCheck::UserOnly, None),
+            ("models", NarrowCheck::UserOnly, None),
             ("global_dirs", NarrowCheck::UserOnly, None),
             ("programs", NarrowCheck::UserOnly, None),
         ]
@@ -231,7 +232,11 @@ fn a_whole_run_can_be_set_up_from_a_definition() {
         spec.effort.as_ref().map(|effort| effort.as_str()),
         Some("high")
     );
-    assert!(spec.read_only && spec.allow_unenforced_read_only && !spec.worktree);
+    assert!(
+        spec.read_only
+            && spec.allow_unenforced_read_only
+            && spec.workspace == servo_agent_sdk::AgentWorkspace::Given
+    );
     assert!(spec.commands.allows("skill") && !spec.commands.allows("agent"));
     assert_eq!(spec.limits.requests, Some(7));
     assert_eq!(spec.limits.tokens, None, "that is what an agent may spend");

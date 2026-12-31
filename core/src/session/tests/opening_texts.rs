@@ -5,8 +5,8 @@ use super::*;
 use crate::child::Hosting;
 use crate::session::Identity;
 use servo_agent_sdk::{
-    AutomationRun, ContextEdit, ContextOp, Error, EventPayload, OpeningText, SessionOps,
-    TurnReason, WakeTrigger, WorkOrigin,
+    AutomationRun, ContextEdit, ContextOp, Error, OpeningText, SessionOps, TurnReason, WakeTrigger,
+    WorkOrigin,
 };
 
 /// Says whatever it holds now, and what it was asked in.
@@ -137,9 +137,10 @@ async fn a_text_that_was_removed_comes_back_as_it_is_now() {
 
     let id = session.transcript.entries()[0].id.clone().expect("an id");
     let edit = ContextEdit::new(ContextOp::Drop, vec![id], None);
+    // As a command does it, which has no hold of the session.
     session
-        .transcript
-        .apply(&EventPayload::ContextEdit { edit });
+        .emitter()
+        .commit(CommittedPayload::ContextEdit { edit });
     *notes.text.lock().unwrap() = Some("a newer fact");
     sent(&mut session, "more").await;
 

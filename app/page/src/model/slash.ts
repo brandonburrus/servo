@@ -351,7 +351,7 @@ export class Slash extends Store {
       case "ui.aside": {
         const { aside_id, title, text, error } = params as Servo.Aside;
         const { side } = this;
-        if (side?.id === aside_id) this.side = { ...side, text: text ?? null, problem: error ? new Problem(error) : null };
+        if (side?.id === aside_id) this.side = { ...side, text: text ?? null, problem: error ? new Problem(error.message, error.hint ?? undefined) : null };
         // The answer to one that another has replaced is nobody's.
         else if (text == null && error == null) {
           this.side = { id: aside_id, question: side?.id === null ? side.question : title.replace(/^\/btw\s+/u, ""), text: null, problem: null };

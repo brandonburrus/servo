@@ -17,6 +17,7 @@ use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
 use servo_agent_plugin_workflows::Ask;
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
+use servo_agent_sdk::Error;
 use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::WorktreeChoice;
 use servo_agent_sdk::protocol::OnAsk;
@@ -175,43 +176,7 @@ impl Invocation {
             return Ok(());
         }
         crate::servo_paths::fix()?;
-        let absolute = |path: &mut PathBuf| {
-            *path = std::path::absolute(&path).map_err(|error| {
-                Fail::new(
-                    format!("{} could not be resolved: {error}", path.display()),
-                    "run servo from a directory that exists",
-                )
-            })?;
-            Ok::<_, Fail>(())
-        };
-        match &mut self.command {
-            Command::Run(args) => {
-                for path in args.files() {
-                    absolute(path)?;
-                }
-            }
-            Command::Tui(args) => {
-                for path in &mut args.attach {
-                    absolute(path)?;
-                }
-            }
-            Command::Session(SessionArgs::Send(args)) => {
-                for path in &mut args.attach {
-                    absolute(path)?;
-                }
-            }
-            Command::Session(SessionArgs::Move { dir, .. }) => absolute(dir)?,
-            Command::Trust(TrustArgs::Revoke { path: Some(path) }) => absolute(path)?,
-            // A worktree is named or pointed at. Only a checkout's folder is a path.
-            Command::Worktree(WorktreeArgs::Rm { name, .. })
-                if Path::new(name.as_str()).join(".git").is_file() =>
-            {
-                let mut path = PathBuf::from(name.as_str());
-                absolute(&mut path)?;
-                *name = path.display().to_string();
-            }
-            _ => {}
-        }
+        paths_from_here(&mut self.command)?;
         std::env::set_current_dir(&cwd).map_err(|error| {
             let why = match error.kind() {
                 std::io::ErrorKind::NotFound => "does not exist".to_owned(),
@@ -224,6 +189,74 @@ impl Invocation {
             )
         })
     }
+}
+
+/// Make each path among the arguments of `command` absolute, from the folder that this
+/// process is in.
+fn paths_from_here(command: &mut Command) -> Result<(), Fail> {
+    let absolute = |path: &mut PathBuf| {
+        *path = std::path::absolute(&path).map_err(|error| {
+            Fail::new(
+                format!("{} could not be resolved: {error}", path.display()),
+                "run servo from a directory that exists",
+            )
+        })?;
+        Ok::<_, Fail>(())
+    };
+    match command {
+        Command::Run(args) => {
+            for path in args.files() {
+                absolute(path)?;
+            }
+        }
+        Command::Tui(args) => {
+            for path in &mut args.attach {
+                absolute(path)?;
+            }
+        }
+        Command::Session(SessionArgs::Send(args)) => {
+            for path in &mut args.attach {
+                absolute(path)?;
+            }
+        }
+        Command::Session(SessionArgs::Move { dir, .. }) => absolute(dir)?,
+        Command::Session(SessionArgs::Export(ExportArgs { out: Some(out), .. })) => {
+            absolute(out)?;
+        }
+        // What is written as a folder, and not as a repository or a name.
+        Command::Plugin(PluginArgs::Add(add)) if is_written_as_path(&add.source) => {
+            absolute_text(&mut add.source, &absolute)?;
+        }
+        Command::Workflow(WorkflowArgs {
+            ask: Ask::Check(name),
+            ..
+        }) if name.contains('/') || name == "." => absolute_text(name, &absolute)?,
+        Command::Trust(TrustArgs::Revoke { path: Some(path) }) => absolute(path)?,
+        // A worktree is named or pointed at. Only a checkout's folder is a path.
+        Command::Worktree(WorktreeArgs::Rm { name, .. })
+            if Path::new(name.as_str()).join(".git").is_file() =>
+        {
+            absolute_text(name, &absolute)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Whether the source of an Agent Plugin names a folder from where the caller is. Core
+/// reads any other as a repository, and `~/` and `/` do not depend on the folder.
+fn is_written_as_path(source: &str) -> bool {
+    matches!(source, "." | "..") || source.starts_with("./") || source.starts_with("../")
+}
+
+fn absolute_text(
+    text: &mut String,
+    absolute: &impl Fn(&mut PathBuf) -> Result<(), Fail>,
+) -> Result<(), Fail> {
+    let mut path = PathBuf::from(text.as_str());
+    absolute(&mut path)?;
+    *text = path.display().to_string();
+    Ok(())
 }
 
 /// Who is invoking this process, as far as the command line can tell.
@@ -1388,8 +1421,15 @@ impl Fail {
         self.code
     }
 
-    /// Both lines, for a caller that has to hand the failure to someone else — a
-    /// plugin asking for a child session, say — instead of printing it.
+    /// Both lines apart, for a caller that hands the failure to someone else.
+    pub(crate) fn into_error(self) -> Error {
+        Error::Hinted {
+            problem: self.problem,
+            hint: self.hint,
+        }
+    }
+
+    /// Both lines in one, where only a text can be handed on.
     pub(crate) fn message(&self) -> String {
         format!("{} ({})", self.problem, self.hint)
     }
@@ -1415,6 +1455,23 @@ impl fmt::Display for Fail {
 }
 
 impl Fail {
+    /// The failure behind `error`, with `hint` when it says nothing of what to do.
+    pub(crate) fn of(error: &Error, hint: &str) -> Self {
+        match error {
+            Error::Secret { problem, hint } | Error::Hinted { problem, hint } => {
+                Self::new(problem, hint)
+            }
+            // What a provider or the network said is never taken apart: its brackets are
+            // its own.
+            Error::Connect(_)
+            | Error::Timeout(_)
+            | Error::Status { .. }
+            | Error::Stream(_)
+            | Error::Decode(_) => Self::new(error.message(), hint),
+            _ => Self::read(error.message(), hint),
+        }
+    }
+
     /// The failure [`Fail::message`] wrote as one line, or `hint` when `text` has no
     /// hint of its own. A hint may hold brackets, so the last one opened is not
     /// always where it starts, and the system ends its own errors with a number in them.
@@ -1429,9 +1486,12 @@ impl Fail {
             depth == 0
         });
         match opens {
+            // A hint is a sentence. A last bracket with one word in it is the problem's own,
+            // such as the address a request went to.
             Some((at, _))
                 if text.ends_with(')')
                     && text[..at].ends_with(' ')
+                    && text[at..].contains(' ')
                     && !text[at..].starts_with("(os error ") =>
             {
                 Self::new(&text[..at - 1], &text[at + 1..text.len() - 1])
@@ -1503,6 +1563,12 @@ pub(crate) fn parse_invocation(
             terminal.check()?;
             break (Command::Tui(terminal), &verbs::BARE);
         };
+        if let Some(option) = StartOption::of(&arg) {
+            if let Some(named) = option.read(&mut parser, &mut terminal)? {
+                about_session.get_or_insert(named);
+            }
+            continue;
+        }
         match arg {
             Short('r') | Long("resume") => {
                 if terminal.resume.is_some() {
@@ -1510,56 +1576,9 @@ pub(crate) fn parse_invocation(
                 }
                 terminal.resume = Some(reopen(&mut parser)?);
             }
-            Short('P') | Long("permissions") => {
-                terminal.permissions = Some(permission_mode(&mut parser)?);
-                about_session.get_or_insert(("--permissions", "--permissions manual"));
-            }
-            Short('p') | Long("prompt") => first_prompt(&mut terminal.prompt, &mut parser)?,
-            Short('m') | Long("model") => {
-                terminal.model = Some(model_name(&mut parser)?);
-                about_session.get_or_insert(("--model", "--model <model>"));
-            }
-            Short('e') | Long("effort") | Long("thinking") => {
-                set_effort(&mut terminal.effort, &mut parser)?;
-                about_session.get_or_insert(("--effort", "--effort <level>"));
-            }
-            Short('w') | Long("worktree") => {
-                new_worktree(&mut terminal.worktree, &mut parser)?;
-                about_session.get_or_insert(("--worktree", "--worktree"));
-            }
-            Short('W') | Long("no-worktree") => {
-                no_worktree(&mut terminal.worktree)?;
-                about_session.get_or_insert(("--no-worktree", "--no-worktree"));
-            }
-            Short('b') | Long("base") => {
-                worktree_base(&mut terminal.base, &mut parser)?;
-                about_session.get_or_insert(("--base", "--worktree --base <ref>"));
-            }
-            Short('f') | Long("fork") => {
-                terminal.fork = true;
-                about_session.get_or_insert(("--fork", "-r --fork"));
-            }
-            Short('A') | Long("agent") => {
-                agent_name(&mut terminal.agent, &mut parser)?;
-                about_session.get_or_insert(("--agent", "--agent <name>"));
-            }
-            Short('i') | Long("attach") => {
-                terminal.attach.push(attached_file(&mut parser)?);
-                about_session.get_or_insert(("--attach", "--attach <path>"));
-            }
-            Short('R') | Long("read-only") => {
-                terminal.read_only = true;
-                about_session.get_or_insert(("--read-only", "--read-only"));
-            }
-            Short('S') | Long("simple") => {
-                terminal.simple = true;
-                about_session.get_or_insert(("--simple", "--simple"));
-            }
             Short('s') | Long("sessions") => {
                 terminal.sessions = true;
             }
-            Short('n') | Long("name") => session_name(&mut terminal.name, &mut parser)?,
-            Long("on") => machine_name(&mut terminal.on, &mut parser)?,
             Long("cwd") => set_cwd(&mut cwd, &mut parser)?,
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
@@ -1616,6 +1635,16 @@ pub(crate) fn parse_invocation(
             other => return Err(other.unexpected().into()),
         }
     };
+    let mut command = command;
+    if let Command::Session(SessionArgs::Resume(resume)) = &mut command
+        && resume.on.is_some()
+    {
+        // As for bare `servo --on`, the folder is one of the other machine.
+        resume.folder = cwd.take();
+        if resume.folder.is_some() && matches!(resume.resume, Some(Reopen::Named(_))) {
+            return Err(folder_of_a_session());
+        }
+    }
     let invocation = Invocation {
         overrides,
         cwd,
@@ -2484,14 +2513,19 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     // too, and otherwise the task.
     let mut after_resume = None;
     let mut detached_resume = false;
+    // What bare `servo` takes too is read where it reads it.
+    let mut start = TerminalArgs::default();
     while let Some(arg) = parser.next()? {
+        let shared = StartOption::of(&arg).filter(|option| option.is_of_a_run());
+        if let Some(option) = shared {
+            option.read(parser, &mut start)?;
+            continue;
+        }
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
             Long("no-session") => args.no_session = true,
             Short('d') | Long("detach") => args.detach = true,
-            Short('n') | Long("name") => session_name(&mut args.name, parser)?,
             Long("cwd") => set_cwd(&mut line.cwd, parser)?,
-            Short('i') | Long("attach") => args.attach.push(attached_file(parser)?),
             Short('F') | Long("from") => set_from(&mut args.from, parser)?,
             Short('O') | Long("output-schema") => {
                 let value = parser.value().map_err(|_| {
@@ -2549,7 +2583,6 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     }
                 }
             }
-            Short('e') | Long("effort") | Long("thinking") => set_effort(&mut args.effort, parser)?,
             Long("approve") => {
                 let value = parser.value()?.into_string().ok();
                 let policy = value
@@ -2560,7 +2593,6 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     })?;
                 args.approve = Some(policy);
             }
-            Short('P') | Long("permissions") => args.permissions = Some(permission_mode(parser)?),
             Long("on-ask") => {
                 let value = parser.value()?.into_string().ok();
                 let on_ask = value.as_deref().and_then(OnAsk::parse).ok_or_else(|| {
@@ -2574,8 +2606,6 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             }
             Short('N') | Long("no-stream") => args.no_stream = true,
             Short('j') | Long("json") => args.json = true,
-            Short('m') | Long("model") => args.model = Some(model_name(parser)?),
-            Short('A') | Long("agent") => agent_name(&mut args.agent, parser)?,
             Long("workflow") => {
                 let name = text_after(parser, "--workflow", "the name of a workflow")?;
                 if args.workflow.replace(name).is_some() {
@@ -2589,11 +2619,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                 let input = text_after(parser, "--input", "an input as name=value")?;
                 args.inputs.push(input);
             }
-            Short('R') | Long("read-only") => args.read_only = true,
-            Short('S') | Long("simple") => args.simple = true,
             Long("trust") => args.trust = true,
-            Short('f') | Long("fork") => args.fork = true,
-            Short('b') | Long("base") => worktree_base(&mut args.base, parser)?,
             Long("allow") => args.allow.push(command_glob("--allow", parser)?),
             Long("deny") => args.deny.push(command_glob("--deny", parser)?),
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
@@ -2615,12 +2641,21 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     }
                 });
             }
-            Short('w') | Long("worktree") => new_worktree(&mut args.worktree, parser)?,
-            Short('W') | Long("no-worktree") => no_worktree(&mut args.worktree)?,
             Value(value) => set_task(&mut args.task, value)?,
             other => return Err(other.unexpected().into()),
         }
     }
+    args.name = start.name;
+    args.attach = start.attach;
+    args.effort = start.effort;
+    args.permissions = start.permissions;
+    args.model = start.model;
+    args.agent = start.agent;
+    args.read_only = start.read_only;
+    args.simple = start.simple;
+    args.fork = start.fork;
+    args.base = start.base;
+    args.worktree = start.worktree;
     if let Some(word) = after_resume {
         match args.task {
             Task::Missing => set_task(&mut args.task, word)?,
@@ -3137,24 +3172,12 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut resume = None;
     let mut terminal = TerminalArgs::default();
     while let Some(arg) = parser.next()? {
+        if let Some(option) = StartOption::of(&arg) {
+            option.read(parser, &mut terminal)?;
+            continue;
+        }
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionResume)),
-            Short('p') | Long("prompt") => first_prompt(&mut terminal.prompt, parser)?,
-            Short('P') | Long("permissions") => {
-                terminal.permissions = Some(permission_mode(parser)?)
-            }
-            Short('m') | Long("model") => terminal.model = Some(model_name(parser)?),
-            Short('e') | Long("effort") | Long("thinking") => {
-                set_effort(&mut terminal.effort, parser)?
-            }
-            Short('w') | Long("worktree") => new_worktree(&mut terminal.worktree, parser)?,
-            Short('W') | Long("no-worktree") => no_worktree(&mut terminal.worktree)?,
-            Short('f') | Long("fork") => terminal.fork = true,
-            Short('A') | Long("agent") => agent_name(&mut terminal.agent, parser)?,
-            Short('i') | Long("attach") => terminal.attach.push(attached_file(parser)?),
-            Short('n') | Long("name") => session_name(&mut terminal.name, parser)?,
-            Short('R') | Long("read-only") => terminal.read_only = true,
-            Short('S') | Long("simple") => terminal.simple = true,
             Value(value) => {
                 if resume.is_some() {
                     return Err(Fail::new(
@@ -3170,6 +3193,121 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
     terminal.resume = Some(resume.unwrap_or(Reopen::Latest));
     terminal.check()?;
     Ok(Command::Session(SessionArgs::Resume(terminal)))
+}
+
+/// An option that starts a session. Bare `servo` and `servo session resume` take each of
+/// them, so that the two spellings of a resume are one operation, and `servo run` takes
+/// those that need no terminal and no other machine.
+#[derive(Clone, Copy, Debug)]
+enum StartOption {
+    Prompt,
+    Permissions,
+    Model,
+    Effort,
+    Worktree,
+    NoWorktree,
+    Base,
+    Fork,
+    Agent,
+    Attach,
+    ReadOnly,
+    Simple,
+    Name,
+    On,
+}
+
+impl StartOption {
+    fn of(arg: &lexopt::Arg<'_>) -> Option<Self> {
+        Some(match arg {
+            Short('p') | Long("prompt") => Self::Prompt,
+            Short('P') | Long("permissions") => Self::Permissions,
+            Short('m') | Long("model") => Self::Model,
+            Short('e') | Long("effort") | Long("thinking") => Self::Effort,
+            Short('w') | Long("worktree") => Self::Worktree,
+            Short('W') | Long("no-worktree") => Self::NoWorktree,
+            Short('b') | Long("base") => Self::Base,
+            Short('f') | Long("fork") => Self::Fork,
+            Short('A') | Long("agent") => Self::Agent,
+            Short('i') | Long("attach") => Self::Attach,
+            Short('R') | Long("read-only") => Self::ReadOnly,
+            Short('S') | Long("simple") => Self::Simple,
+            Short('n') | Long("name") => Self::Name,
+            Long("on") => Self::On,
+            _ => return None,
+        })
+    }
+
+    fn is_of_a_run(self) -> bool {
+        !matches!(self, Self::Prompt | Self::On)
+    }
+
+    /// Take the option into `terminal`. For one that is about the session which opens,
+    /// gives its name and how to write it.
+    fn read(
+        self,
+        parser: &mut lexopt::Parser,
+        terminal: &mut TerminalArgs,
+    ) -> Result<Option<(&'static str, &'static str)>, Fail> {
+        let named = match self {
+            Self::Prompt => {
+                first_prompt(&mut terminal.prompt, parser)?;
+                return Ok(None);
+            }
+            Self::Name => {
+                session_name(&mut terminal.name, parser)?;
+                return Ok(None);
+            }
+            Self::On => {
+                machine_name(&mut terminal.on, parser)?;
+                return Ok(None);
+            }
+            Self::Permissions => {
+                terminal.permissions = Some(permission_mode(parser)?);
+                ("--permissions", "--permissions manual")
+            }
+            Self::Model => {
+                terminal.model = Some(model_name(parser)?);
+                ("--model", "--model <model>")
+            }
+            Self::Effort => {
+                set_effort(&mut terminal.effort, parser)?;
+                ("--effort", "--effort <level>")
+            }
+            Self::Worktree => {
+                new_worktree(&mut terminal.worktree, parser)?;
+                ("--worktree", "--worktree")
+            }
+            Self::NoWorktree => {
+                no_worktree(&mut terminal.worktree)?;
+                ("--no-worktree", "--no-worktree")
+            }
+            Self::Base => {
+                worktree_base(&mut terminal.base, parser)?;
+                ("--base", "--worktree --base <ref>")
+            }
+            Self::Fork => {
+                terminal.fork = true;
+                ("--fork", "-r --fork")
+            }
+            Self::Agent => {
+                agent_name(&mut terminal.agent, parser)?;
+                ("--agent", "--agent <name>")
+            }
+            Self::Attach => {
+                terminal.attach.push(attached_file(parser)?);
+                ("--attach", "--attach <path>")
+            }
+            Self::ReadOnly => {
+                terminal.read_only = true;
+                ("--read-only", "--read-only")
+            }
+            Self::Simple => {
+                terminal.simple = true;
+                ("--simple", "--simple")
+            }
+        };
+        Ok(Some(named))
+    }
 }
 
 /// The line `--prompt` sends once the terminal is open.
@@ -4626,12 +4764,30 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
                         "List, add, or remove MCP servers, or log in to one",
                         "List MCP servers and their tools",
                     ),
-                HelpTopic::Run => without_options(&text, &RUN_FOR_A_PERSON),
+                HelpTopic::Run => without_workflow(&without_options(&text, &RUN_FOR_A_PERSON)),
                 HelpTopic::Session | HelpTopic::SessionLs => without_options(&text, &["--on"]),
                 _ => text,
             }
         }
     }
+}
+
+/// `servo run --help` without the usage line and the sentence about `--workflow`, which are
+/// no option rows.
+fn without_workflow(page: &str) -> String {
+    page.replace(
+        "       servo run --workflow <name> [--input <name=value>]... [options]\n",
+        "",
+    )
+    .replace(
+        "Run one task or one workflow headlessly",
+        "Run one task headlessly",
+    )
+    .replace(
+        " With --workflow it is also 1 when the\nworkflow did not finish, whatever the answer \
+         says, and 4 when a limit held it up.",
+        "",
+    )
 }
 
 /// A help page with command-list rows this caller may not invoke, or read
@@ -4714,8 +4870,10 @@ const ROOT_FOR_A_PERSON: [&str; 18] = [
 ];
 
 /// The options of `servo run` that only a person can use.
-const RUN_FOR_A_PERSON: [&str; 9] = [
+const RUN_FOR_A_PERSON: [&str; 11] = [
     "--cwd",
+    "--workflow",
+    "--input",
     "--worktree",
     "--no-worktree",
     "--base",
@@ -5338,6 +5496,9 @@ Options:
   -R, --read-only         Let no command write to the project from now on
   -S, --simple            Continue without skills, hooks, MCP servers, instruction
                           files, and agents
+  -b, --base <ref>        With --fork and --worktree: start the branch at this
+                          branch, tag, or commit
+      --on <machine>      Resume on another machine, reached over ssh
 
 Words that name several sessions list them and exit 2; a child session resumes by
 its id while the session that started it is still stored.

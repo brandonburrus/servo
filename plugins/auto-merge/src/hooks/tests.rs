@@ -124,6 +124,13 @@ async fn the_owners_next_message_carries_what_they_were_told() {
     let UserMessageAnswer::Continue { patch: Some(patch) } = answer else {
         panic!("{answer:?}");
     };
+    let again = UserMessageHook::call(&own, mine.clone(), &ctx).await;
+    assert_ne!(
+        again.expect("fine"),
+        UserMessageAnswer::unchanged(),
+        "the message was refused, so nothing was told"
+    );
+    patch.was_told();
     assert_eq!(patch.input, "fix it for me");
     assert!(
         patch

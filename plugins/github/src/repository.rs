@@ -1,10 +1,10 @@
 //! Which repository a project's numbers are of.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::process::Command;
+use servo_agent_sdk::helpers::git::HostGit;
+use servo_agent_sdk::helpers::program::Limits;
 use tokio::sync::OnceCell;
 
 mod files;
@@ -140,23 +140,12 @@ impl Finder {
 
     /// The one line that git prints for `args`, if it does.
     async fn git(&self, args: &[&str]) -> Option<String> {
-        let asked = Command::new("git")
-            .arg("-C")
-            .arg(&self.folder)
-            .args(args)
-            // The folder alone decides which repository is meant.
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_COMMON_DIR")
-            .env_remove("GIT_NAMESPACE")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let answer = tokio::time::timeout(ASKING, asked).await.ok()?.ok()?;
-        let line = String::from_utf8(answer.stdout).ok()?;
+        let limits = Limits::new(ASKING).with_stdout(64 * 1024);
+        let git = HostGit::at(&self.folder);
+        let ran = git.run_async(args, Vec::new(), limits).await.ok()?;
+        let line = ran.text()?;
         let line = line.trim_end_matches('\n');
-        (answer.status.success() && !line.is_empty()).then(|| line.to_owned())
+        (!line.is_empty()).then(|| line.to_owned())
     }
 }
 

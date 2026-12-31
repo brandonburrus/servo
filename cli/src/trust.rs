@@ -5,7 +5,7 @@
 
 use servo_agent_sdk::json::sorted;
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -21,6 +21,7 @@ use servo_agent_sdk::{CURSOR_MCP_FILE, PROJECT_MCP_FILE, StartupQuestion, Warnin
 
 use crate::app;
 use crate::args::{Fail, TrustArgs};
+use crate::out::{Out, unwritten as write_error};
 use crate::style;
 use crate::table::{Gives, column};
 
@@ -331,14 +332,14 @@ fn decline(
 }
 
 pub(crate) fn run(args: TrustArgs) -> Result<u8, Fail> {
-    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let env = crate::app::process_env();
     let cwd = std::env::current_dir().map_err(|error| {
         Fail::new(
             format!("the current directory could not be read: {error}"),
             "run servo trust from an existing project directory",
         )
     })?;
-    let mut out = io::stdout().lock();
+    let mut out = Out::stdout();
     run_with(args, &cwd, &env, &mut out)
 }
 
@@ -527,13 +528,6 @@ fn because(why: Option<&str>) -> String {
 
 fn trust_fail(error: TrustError) -> Fail {
     Fail::new(error.problem(), error.hint())
-}
-
-fn write_error(error: io::Error) -> Fail {
-    Fail::new(
-        format!("the output could not be written: {error}"),
-        "redirect stdout to a file or pipe",
-    )
 }
 
 #[cfg(test)]

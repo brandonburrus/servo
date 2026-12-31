@@ -1,23 +1,23 @@
 //! Frozen encoder version 1: the Interactions API as `v1` had it in December 2026.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
-    AssistantBlock, ContentPart, Error, Message, ModelRequest, ReasoningBlock, Result, ToolCall,
-    WireRequest,
+    AssistantBlock, ContentPart, Error, ModelRequest, ReasoningBlock, Result, ToolCall, WireRequest,
 };
 
-use crate::provider::run_together;
+use crate::provider::conversation::{
+    Calls, IdRule, Writer, developer_text, object_arguments, take_object, take_set, walk,
+};
 
-/// What opens a developer message. The API's own step for one is taken by a few
-/// models and never beside tool results, so it is user text, and without this line
-/// the model would take it for the person's.
-const DEVELOPER_PREFIX: &str =
-    "The following message comes from Servo, the program running this session, not from the user.";
+/// An ID goes as it was. An empty one is `_` on a call, and stays empty on a result
+/// that answers none.
+const IDS: IdRule = IdRule {
+    call: |id, suffix| format!("{}{suffix}", named(id)),
+    orphan: str::to_owned,
+};
 
 pub(super) fn encode_body(
     model: &str,
@@ -83,11 +83,6 @@ pub(super) fn body(
     Ok((Value::Object(body), stream))
 }
 
-/// Remove `key` and return its value, where `null` is the same as absent.
-fn take_set(map: &mut Map<String, Value>, key: &str) -> Option<Value> {
-    map.remove(key).filter(|value| !value.is_null())
-}
-
 /// The settings this API keeps in `generation_config`.
 struct Knobs {
     limit: Option<Value>,
@@ -102,16 +97,7 @@ fn generation_config(
     req: &ModelRequest,
     knobs: Knobs,
 ) -> Result<()> {
-    let mut config = match take_set(body, "generation_config") {
-        Some(Value::Object(config)) => config,
-        Some(_) => {
-            return Err(Error::Invalid(
-                "generation_config must be an object; fix it in the endpoint's extra_body"
-                    .to_owned(),
-            ));
-        }
-        None => Map::new(),
-    };
+    let mut config = take_object(body, "generation_config")?;
     // Summaries are off unless asked for. A configured `null` sends no such field,
     // for a model that refuses it.
     if !config.contains_key("thinking_summaries") {
@@ -165,34 +151,27 @@ fn wire_format(format: &Value) -> Option<Value> {
 
 /// The conversation as steps: those of each reply in the order they came, and
 /// between two replies the results of its calls and then one step for the rest.
-#[derive(Default)]
-struct Conversation {
+///
+/// The API's own step for a developer message is taken by a few models and never
+/// beside tool results, so it is user text.
+struct Conversation<'a> {
+    req: &'a ModelRequest,
     steps: Vec<Value>,
     results: Vec<Value>,
     said: Vec<Value>,
-    /// Every call ID already written. A result is matched to its call by ID alone,
-    /// and other endpoints reuse theirs from reply to reply.
-    used: BTreeSet<String>,
-    /// The newest reply's calls as they were written, by the ID they had.
-    open: BTreeMap<String, VecDeque<WrittenCall>>,
+    calls: Calls,
 }
 
-struct WrittenCall {
-    id: String,
-    name: String,
-}
-
-impl Conversation {
-    fn encode(req: &ModelRequest) -> Result<Vec<Value>> {
-        let mut conversation = Self::default();
-        for (index, message) in req.messages.iter().enumerate() {
-            if let Message::Assistant { blocks, .. } = message {
-                conversation.end_run();
-                conversation.reply(blocks, req.replay_thinking.contains(&index));
-            } else {
-                conversation.other(message, req)?;
-            }
-        }
+impl<'a> Conversation<'a> {
+    fn encode(req: &'a ModelRequest) -> Result<Vec<Value>> {
+        let mut conversation = Self {
+            req,
+            steps: Vec::new(),
+            results: Vec::new(),
+            said: Vec::new(),
+            calls: Calls::new(IDS),
+        };
+        walk(req, &mut conversation)?;
         conversation.end_run();
         Ok(conversation.steps)
     }
@@ -206,53 +185,31 @@ impl Conversation {
         }
     }
 
-    fn other(&mut self, message: &Message, req: &ModelRequest) -> Result<()> {
-        match message {
-            // The API has no field for who of several people spoke.
-            Message::User { content, .. } => self.said.extend(wire_parts(content, req)?),
-            // The lines Servo puts around the words are one text with them.
-            Message::Outside { content, .. } => {
-                self.said.extend(wire_parts(&run_together(content), req)?);
-            }
-            Message::Developer { content } => {
-                self.said
-                    .extend(text_part(&format!("{DEVELOPER_PREFIX}\n\n{content}")));
-            }
-            Message::Report { content } => self.said.extend(text_part(content)),
-            Message::Tool {
-                tool_call_id,
-                content,
-                is_error,
-                ..
-            } => {
-                let call = self
-                    .open
-                    .get_mut(tool_call_id.as_str())
-                    .and_then(VecDeque::pop_front);
-                let mut result = json!({
-                    "type": "function_result",
-                    "call_id": call.as_ref().map_or(tool_call_id.as_str(), |call| &call.id),
-                    "result": wire_parts(content, req)?,
-                });
-                if let Some(call) = call {
-                    result["name"] = json!(call.name);
-                }
-                if *is_error {
-                    result["is_error"] = json!(true);
-                }
-                self.results.push(result);
-            }
-            _ => {
-                return Err(Error::Invalid(
-                    "this kind of message is not supported by this encoder".to_owned(),
-                ));
-            }
+    fn call(&mut self, call: &ToolCall, with_signature: bool) -> Value {
+        let name = named(&call.name);
+        let mut step = json!({
+            "type": "function_call",
+            "id": self.calls.write(call.call_id.as_str(), name),
+            "name": name,
+            "arguments": object_arguments(&call.arguments_raw),
+        });
+        if with_signature
+            && let Some(signature) = call
+                .opaque
+                .as_ref()
+                .and_then(|o| o.value().get("signature"))
+        {
+            step["signature"] = signature.clone();
         }
-        Ok(())
+        step
     }
+}
 
-    fn reply(&mut self, blocks: &[AssistantBlock], with_thinking: bool) {
-        self.open.clear();
+impl Writer for Conversation<'_> {
+    fn reply(&mut self, index: usize, blocks: &[AssistantBlock]) {
+        self.end_run();
+        self.calls.new_reply();
+        let with_thinking = self.req.replay_thinking.contains(&index);
         for block in blocks {
             match block {
                 AssistantBlock::Text(text) => {
@@ -273,55 +230,40 @@ impl Conversation {
         }
     }
 
-    fn call(&mut self, call: &ToolCall, with_signature: bool) -> Value {
-        let base = named(call.call_id.as_str());
-        let mut id = base.to_owned();
-        let mut copy = 2;
-        while !self.used.insert(id.clone()) {
-            id = format!("{base}_{copy}");
-            copy += 1;
-        }
-        let name = named(&call.name);
-        let mut step = json!({
-            "type": "function_call",
-            "id": id,
-            "name": name,
-            "arguments": wire_arguments(&call.arguments_raw),
+    fn user(&mut self, content: &[ContentPart]) -> Result<()> {
+        self.said.extend(wire_parts(content, self.req)?);
+        Ok(())
+    }
+
+    fn developer(&mut self, content: &str) {
+        self.said.extend(text_part(&developer_text(content)));
+    }
+
+    fn report(&mut self, content: &str) {
+        self.said.extend(text_part(content));
+    }
+
+    fn result(&mut self, call_id: &str, content: &[ContentPart], is_error: bool) -> Result<()> {
+        let call = self.calls.answer(call_id);
+        let mut result = json!({
+            "type": "function_result",
+            "call_id": call.id,
+            "result": wire_parts(content, self.req)?,
         });
-        if with_signature
-            && let Some(signature) = call
-                .opaque
-                .as_ref()
-                .and_then(|o| o.value().get("signature"))
-        {
-            step["signature"] = signature.clone();
+        if let Some(name) = call.name {
+            result["name"] = json!(name);
         }
-        self.open
-            .entry(call.call_id.as_str().to_owned())
-            .or_default()
-            .push_back(WrittenCall {
-                id,
-                name: name.to_owned(),
-            });
-        step
+        if is_error {
+            result["is_error"] = json!(true);
+        }
+        self.results.push(result);
+        Ok(())
     }
 }
 
 /// A call's ID or name, which other endpoints can leave empty.
 fn named(text: &str) -> &str {
     if text.is_empty() { "_" } else { text }
-}
-
-/// A call's arguments as the object the API requires. What the model wrote may be
-/// no such thing, and refusing it here would end the session at that call.
-fn wire_arguments(raw: &str) -> Value {
-    if raw.trim().is_empty() {
-        return json!({});
-    }
-    match serde_json::from_str(raw) {
-        Ok(Value::Object(arguments)) => Value::Object(arguments),
-        _ => json!({ "invalid_arguments": raw }),
-    }
 }
 
 /// One thought with its signature. `None` for thinking that is not this API's.

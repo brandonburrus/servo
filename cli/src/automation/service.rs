@@ -11,8 +11,10 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use servo_agent_core::sha256_hex;
+use servo_agent_sdk::helpers::{files, program};
 use servo_agent_sdk::{LOGS_DIR, SERVO_HOME_DIR};
 
+use super::runner;
 use crate::args::Fail;
 use crate::{app, host, sessions};
 
@@ -27,7 +29,10 @@ const PART: &str = "SERVO_AUTOMATIONS_PART";
 const ENVIRONMENT: &str = "environment";
 /// The one that has the owner's environment already.
 const LOOP: &str = "loop";
-/// The one that does what is due now.
+/// The same without it, because the owner's shell did not say what that is.
+const BARE: &str = "bare";
+/// The one that does what is due now. After it stands since when the service has looked
+/// without a break, in seconds.
 const ONCE: &str = "once";
 
 /// What the service is called, to launchd and in its file.
@@ -95,7 +100,7 @@ impl Service {
 
     /// The one of the Servo home `home`.
     pub(crate) fn of(home: &Path) -> Result<Self, Fail> {
-        let env = std::env::vars().collect();
+        let env = app::process_env();
         let Some(user_home) = app::user_home(&env) else {
             return Err(Fail::new(
                 "your home folder is not known",
@@ -195,6 +200,18 @@ impl Service {
         })
     }
 
+    /// Say no when a command of a session could put another program in the place of the one that
+    /// the service is, which runs with nobody there and outside of any sandbox.
+    pub(crate) fn may_run(&self) -> Result<(), Fail> {
+        let refused = runner::out_of_reach(&self.program, &self.home);
+        refused.map_err(|why| {
+            Fail::new(
+                why,
+                "install servo outside of your projects, and turn the automation on with that one",
+            )
+        })
+    }
+
     /// Have it run from now on, whenever the owner is logged in.
     pub(crate) fn install(&self) -> Result<(), Fail> {
         let text = self.text();
@@ -280,11 +297,8 @@ impl Service {
 
     fn write(&self, text: &str) -> Result<(), Fail> {
         let folder = self.file.parent().unwrap_or(Path::new("/"));
-        let written = fs::create_dir_all(folder).and_then(|()| {
-            let mut draft = tempfile::NamedTempFile::new_in(folder)?;
-            io::Write::write_all(&mut draft, text.as_bytes())?;
-            draft.persist(&self.file).map_err(|error| error.error)
-        });
+        let written =
+            fs::create_dir_all(folder).and_then(|()| files::replace(&self.file, text.as_bytes()));
         written.map_err(|error| self.untouched("written", &error))?;
         if self.keeper == Keeper::Launchd {
             // launchd does not make it.
@@ -316,7 +330,12 @@ impl Service {
     }
 
     fn control(&self, args: &[&str]) -> io::Result<Output> {
-        let mut command = Command::new(&self.control);
+        // A full path is itself. A name is looked for where no command can write.
+        let control = match self.control.to_str() {
+            Some(name) if !name.contains('/') => program::find(name, Path::new("/"))?,
+            _ => self.control.clone(),
+        };
+        let mut command = Command::new(control);
         command.args(args).current_dir("/").stdin(Stdio::null());
         command.output()
     }

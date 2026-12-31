@@ -1539,7 +1539,6 @@ fn sent_as(typed: &str, content: Value) -> InspectedStep {
 fn a_message_shows_what_servo_added_apart() {
     let file = "<file path=\"a.py\">\none\ntwo\n</file>";
     let skill = "<skill name=\"notes\">\nWrite notes.\n</skill>";
-    let undone = "[checkpoints: the person ran /undo, and so on]";
     let cases = [
         (
             "/notes 0.14 now",
@@ -1555,9 +1554,9 @@ fn a_message_shows_what_servo_added_apart() {
         ),
         (
             "read @a.py",
-            format!("read @a.py\n\n{file}\n\n{file}\n\n{undone}"),
-            "+ 2 files, note",
-            "File = a.py, 2 lines, ~1 tokens\none\ntwo\nNote = from /undo\n[checkpoints:",
+            format!("read @a.py\n\n{file}\n\n{file}"),
+            "+ 2 files",
+            "File = a.py, 2 lines, ~1 tokens\none\ntwo\n",
         ),
         (
             "hello",

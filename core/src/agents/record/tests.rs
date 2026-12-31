@@ -327,3 +327,84 @@ fn where_an_agent_works_is_read_through_its_parents_later_moves() {
         ]
     );
 }
+
+#[test]
+fn an_ending_with_no_turn_leaves_the_last_turn_the_last_one() {
+    let stopped = CommittedPayload::AgentEnded {
+        id: "1".to_owned(),
+        state: AgentState::Stopped,
+        child_id: None,
+        turn: None,
+        reported: true,
+    };
+    let events = log(vec![
+        queued("1", "a"),
+        ended("1", AgentState::Finished, true),
+        queued("1", "b"),
+        stopped,
+        queued("1", "c"),
+    ]);
+    assert_eq!(recorded(&events)[&1].turn, Some(TurnId::from("turn_1")));
+}
+
+fn ended_in(id: &str, turn: &str, state: AgentState, reported: bool) -> CommittedPayload {
+    CommittedPayload::AgentEnded {
+        id: id.to_owned(),
+        state,
+        child_id: None,
+        turn: Some(TurnId::from(turn)),
+        reported,
+    }
+}
+
+fn read(id: &str, turn: &str) -> CommittedPayload {
+    CommittedPayload::AgentReport {
+        msg_id: MsgId::from("msg_1"),
+        content: "dug".to_owned(),
+        agents: vec![ReportedAgent::new(id, None, Some(TurnId::from(turn)))],
+    }
+}
+
+/// Whoever waits for a session goes by this once its process is gone.
+#[test]
+fn a_log_leaves_an_agent_until_each_of_its_answers_is_read() {
+    let done = |turn| ended_in("1", turn, AgentState::Finished, false);
+    let begun = || queued("1", "dig");
+    for (what, leaves, payloads) in [
+        ("it is at work", true, vec![begun()]),
+        ("nobody read it", true, vec![begun(), done("t1")]),
+        (
+            "it was read",
+            false,
+            vec![begun(), done("t1"), read("1", "t1")],
+        ),
+        (
+            "it works again, and the first answer was read",
+            true,
+            vec![begun(), done("t1"), begun(), read("1", "t1")],
+        ),
+        (
+            "one of two answers was read",
+            true,
+            vec![begun(), done("t1"), begun(), done("t2"), read("1", "t1")],
+        ),
+    ] {
+        assert_eq!(leaves_agents(&log(payloads)), leaves, "{what}");
+    }
+}
+
+/// A stop is no crash, so what it ended is not work that was cut off.
+#[test]
+fn an_agent_that_a_stop_ended_is_not_left() {
+    let over = |reason| CommittedPayload::TurnFinished {
+        turn_id: TurnId::from("turn_1"),
+        reason,
+        stopped_by: None,
+    };
+    let stopped = || ended_in("1", "t1", AgentState::Stopped, false);
+    let ending = |reason| log(vec![queued("1", "dig"), stopped(), over(reason)]);
+    assert!(!leaves_agents(&ending(TurnReason::Interrupted)));
+    assert!(leaves_agents(&ending(TurnReason::Completed)));
+    let running = log(vec![queued("1", "dig"), over(TurnReason::Interrupted)]);
+    assert!(leaves_agents(&running));
+}

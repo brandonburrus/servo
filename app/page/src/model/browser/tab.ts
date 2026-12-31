@@ -161,6 +161,7 @@ export class Tab {
   /** The owner sends it somewhere. */
   async visit(address: string): Promise<string | undefined> {
     this.take();
+    this.touch();
     return this.goes(address);
   }
 
@@ -301,7 +302,10 @@ export class Tab {
       this.iconAt = "";
     }
     this.address = address;
-    if (!isWithin) this.lines = [];
+    if (!isWithin) {
+      this.lines = [];
+      this.stayed = "";
+    }
     this.changed();
   }
 
@@ -389,19 +393,23 @@ export class Tab {
     return this.rules.isOwn(address) || (this.once !== "" && siteOf(address) === this.once) || this.rules.isAllowed(address);
   }
 
-  /** The tab is about to go somewhere. The owner goes anywhere, and the model where it may. */
+  /**
+   * The tab is about to go somewhere. The owner goes anywhere, and the model where it may. A page of the session's
+   * own server goes nowhere else by itself, whoever has the tab.
+   */
   private async leaves({ requestId, request, frameId, redirectedRequestId }: Told) {
     const { cdp } = this;
     const go = () => cdp.send("Fetch.continueRequest", { requestId });
     if (frameId !== this.main) return go();
     // An address can carry something out, also to a site that may be opened. A redirect goes on with what led to it.
-    if (!redirectedRequestId) this.isAstray = this.isOwn && Date.now() - this.actedAt > OWN_DOING;
-    const refused = this.holder === "owner" ? null
-      : this.isAstray && !this.rules.isOwn(request.url) ? "a page of your own server went there by itself. Open it with `browser open` if you need it"
+    if (!redirectedRequestId) this.isAstray = this.isOwn && Date.now() - Math.max(this.actedAt, this.touchedAt) > OWN_DOING;
+    const refused = this.isAstray && !this.rules.isOwn(request.url) ? "a page of your own server went there by itself. Open it with `browser open` if you need it"
+      : this.holder === "owner" ? null
       : await this.asks(request.url);
     if (refused !== null) {
       this.refusal = refused;
-      this.say(`Stayed here, and not at ${siteOf(request.url) || "another page"}`);
+      this.stayed = siteOf(request.url) || "another page";
+      this.say(`Stayed here, and not at ${this.stayed}`);
     } else if (!this.rules.isElsewhere?.(request.url)) return go();
     const stops = cdp.send("Fetch.failRequest", { requestId, errorReason: "Aborted" });
     if (refused !== null) return stops;
@@ -412,9 +420,13 @@ export class Tab {
     await mine;
   }
   private refusal = "";
+  /** Where the page wanted to go by itself, until somebody does something with it. */
+  stayed = "";
   /** When the model last did something here. */
   private actedAt = 0;
-  /** The page goes somewhere without that. */
+  /** When the owner last clicked or typed in it, or sent it somewhere. */
+  private touchedAt = -Infinity;
+  /** The page goes somewhere without either. */
   private isAstray = false;
 
   /** Ask about a site that is not settled. It answers why not, or nothing when the model may go there. */
@@ -448,6 +460,14 @@ export class Tab {
       this.isAsking -= 1;
       this.changed();
     }
+  }
+
+  /** The owner does something with the page, so where it goes right after that is their doing. */
+  touch() {
+    this.touchedAt = Date.now();
+    if (!this.stayed) return;
+    this.stayed = "";
+    this.changed();
   }
 
   /** The owner takes the page. What the model tries meanwhile fails. */
@@ -576,6 +596,7 @@ export class Tab {
     const entry = entries[currentIndex + (to === "back" ? -1 : 1)];
     if (!entry || !siteOf(entry.url)) return;
     this.take();
+    this.touch();
     await this.cdp.send("Page.navigateToHistoryEntry", { entryId: entry.id });
   }
   /** Where the owner can go from here. */

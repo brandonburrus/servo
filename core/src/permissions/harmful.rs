@@ -10,6 +10,7 @@ use servo_agent_sdk::folded_name;
 
 use super::line::{LineCommand, Redirect, Text, Word};
 use super::links::plain;
+use super::options::{is_long, mentions};
 use super::runs::program;
 
 /// Why a command is refused. Each is allowed on its own.
@@ -173,16 +174,7 @@ impl<'a> Aim<'a> {
     /// Whether an option is given, by its letter or its long name, which may be cut
     /// short.
     fn has(&self, letter: char, long: &str) -> bool {
-        self.words()
-            .filter_map(Word::known)
-            .take_while(|word| *word != "--")
-            .any(|word| {
-                if word.starts_with("--") {
-                    word.len() > 3 && long.starts_with(word)
-                } else {
-                    word.starts_with('-') && word.contains(letter)
-                }
-            })
+        mentions(&self.command.words[1..], letter, long)
     }
 
     /// The words that are not options.
@@ -209,7 +201,7 @@ impl<'a> Aim<'a> {
         let words: Vec<&Word> = self.words().collect();
         let target = |word: &Word| {
             word.known()
-                .is_some_and(|text| text.starts_with("--t") || text.starts_with("-t"))
+                .is_some_and(|text| is_long(text, "--target-directory") || text.starts_with("-t"))
         };
         let Some(at) = words.iter().position(|word| target(word)) else {
             let mut operands = self.operands();

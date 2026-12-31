@@ -267,10 +267,6 @@ impl Sessions for SlowHost {
         Ok(Listing::default())
     }
 
-    fn models(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     async fn fork(&self, _: ForkOpts) -> Result<Forked> {
         Err(Error::Invalid("this host forks nothing".to_owned()))
     }

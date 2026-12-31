@@ -356,3 +356,17 @@ fn a_timed_wake_is_told_by_how_long_it_waited() {
         assert_eq!(ended_caption(&trigger), Some(format!("{says} is up")));
     }
 }
+
+#[test]
+fn the_agents_of_a_note_are_read_back_from_its_lines() {
+    let note = [
+        "The user named agents:".to_owned(),
+        agent_note_line("codex", "none is running. Start one with: agent start"),
+        agent_note_line("reviewer", "agent 1 is running"),
+    ]
+    .join("\n");
+    assert_eq!(
+        noted_agents(&note).collect::<Vec<_>>(),
+        ["codex", "reviewer"]
+    );
+}

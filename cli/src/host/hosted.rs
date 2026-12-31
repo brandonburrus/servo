@@ -14,7 +14,7 @@ use servo_agent_sdk::{
     ListFilter, Listing, ModelNames, Opened, Placed, Presentation, PromptAdornment,
     ReasoningEffort, Result, ResumeOpts, ResumeTarget, SessionControl, SessionHandle, SessionId,
     SessionLibrary as _, SessionRef as _, SessionSurfaces, Sessions, SlashCommandEntry,
-    StartupAnswer, StartupStep, StatusContribution, Taken, Warning,
+    StartupAnswer, StartupStep, StatusContribution, Taken, TurnHold, Warning,
 };
 
 use self::new_mode::NewMode;
@@ -113,6 +113,7 @@ impl Hosted {
             mut notes,
         } = reached?;
         early::end();
+        session.on_unread(self.manager.log_unread(session.id()));
         self.manager.note_opened();
         // One that cannot be marked is only shown as new for longer.
         let _ = self.library.mark_seen(&session.id()).await;
@@ -248,17 +249,15 @@ impl Sessions for Hosted {
         self.manager.fork_untake(session).await
     }
 
-    fn models(&self) -> Vec<String> {
-        self.manager.models()
-    }
-
     async fn close(&self, session: Arc<dyn SessionHandle>, _: EndReason) -> Result<()> {
         let remote = self.open.remote(&session)?;
         // Its host ends that one by itself, and would end what it goes on as.
         if remote.is_moved() {
             return within(LETS_GO, &remote, "answer", remote.leave()).await;
         }
-        let closed = within(ENDS, &remote, "end", remote.stop()).await;
+        // Another terminal may have come since this one last heard who is there.
+        let ending = async { remote.leave_ending().await.map(drop) };
+        let closed = within(ENDS, &remote, "end", ending).await;
         self.leave_removed_folder();
         closed
     }
@@ -354,6 +353,10 @@ impl SessionControl for Hosted {
             .unwrap_or_else(|| format!("this session goes on as {}", moved.session_id));
         let opened = Opened::new(next).with_warnings(moved.warnings);
         Ok(Placed::Moved { opened, note })
+    }
+
+    async fn hold_turns(&self, id: &SessionId) -> Result<Option<TurnHold>> {
+        self.manager.hold_turns(id).await
     }
 
     async fn holder(&self, id: &SessionId) -> Result<Option<u32>> {

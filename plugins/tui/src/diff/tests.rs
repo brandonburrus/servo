@@ -917,3 +917,16 @@ async fn a_click_selects_a_file_then_opens_it_and_shows_a_view() {
     let frame = surface.wide();
     assert!(frame.contains("Diff › Uncommitted"), "{frame}");
 }
+
+/// What was asked for the list is answered while an agent's work is over it.
+#[tokio::test(start_paused = true)]
+async fn a_list_that_waited_under_an_agents_work_compares_again() {
+    let mut surface = Surface::over(&shop()).await;
+    surface.press(KeyCode::Up).await;
+    let screen = surface.app.diff.as_mut().expect("the screen is up");
+    screen.level.asking = true;
+    surface.press(KeyCode::Enter).await;
+    surface.press(KeyCode::Esc).await;
+    let level = &surface.screen().level;
+    assert!(!level.asking && !level.again, "it was asked for and came");
+}

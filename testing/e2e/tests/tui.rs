@@ -1734,6 +1734,12 @@ fn a_termination_signal_interrupts_a_running_turn() {
     surface.wait_until_ready();
     surface.type_at("ask something slow\r");
     surface.wait_for("\u{25c6} ask something slow");
+    // The line is on screen before the turn that it starts.
+    let give_up = Instant::now() + PATIENCE;
+    while mock.requests().is_empty() {
+        assert!(Instant::now() < give_up, "the turn never began");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
     signal(&surface, "-TERM");
     assert_eq!(surface.wait_for_exit(), 3, "a signalled session exits 3");
@@ -7679,22 +7685,27 @@ fn a_long_wait_after_leaving_says_what_it_is_for_and_ends_at_a_second_signal() {
 fn leaving_while_the_session_opens_says_so_and_ends_at_a_second_signal() {
     for stop in ["\u{3}", "-TERM", ""] {
         let scratch = tempfile::TempDir::new().expect("a scratch directory");
-        // Instructions that take until the test says so to open.
-        let instructions = scratch.path().join("AGENTS.md");
+        // A system prompt that takes until the test says so.
+        let pipe = scratch.path().join("prompt");
         let made = std::process::Command::new("mkfifo")
-            .arg(&instructions)
+            .arg(&pipe)
             .status()
             .expect("mkfifo runs");
         assert!(made.success());
         let mock = Mock::start(Vec::new());
-        let mut surface = Surface::start(scratch.path(), &mock);
+        let home = scratch.path();
+        let mut surface = Surface::start_env("servo-fixture", home, home, &[], &mock, |command| {
+            command.env("FIXTURE_PROMPT_WAITS_FOR", &pipe);
+        });
         surface.wait_for("Starting a new session");
         leave_with_work_under_way(&mut surface);
         surface.wait_for("servo is still closing the session you left");
         surface.wait_for("press Ctrl+C to stop waiting");
         if stop.is_empty() {
             // Who opens a pipe waits for its other end, and that is all it waits for here.
-            let other_end = std::fs::OpenOptions::new().write(true).open(&instructions);
+            let other_end = std::fs::OpenOptions::new().write(true).open(&pipe);
+            // Gone before the wait ends, so nothing waits for it again.
+            std::fs::remove_file(&pipe).expect("the pipe");
             drop(other_end.expect("it is being read"));
             assert_eq!(surface.wait_for_exit(), 0);
         } else {
@@ -7941,6 +7952,53 @@ fn ctrl_e_writes_the_line_in_the_editor_and_the_surface_comes_back() {
         ("user".to_owned(), "written in\nthe editor".to_owned())
     );
 
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// A process that is stopped leaves the shell a terminal that works, and is whole again once
+/// it goes on.
+#[test]
+fn a_stopped_surface_gives_the_terminal_back_until_it_goes_on() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_until_ready();
+    surface.type_at("a draft");
+    surface.wait_for("a draft");
+    let id = surface.child.process_id().expect("it runs").to_string();
+    let signal = |name: &str| {
+        let sent = std::process::Command::new("kill")
+            .args([name, &id])
+            .status();
+        assert!(sent.expect("kill runs").success());
+    };
+    surface.raw.clear();
+    signal("-TSTP");
+    surface.wait_for_paint("\x1b[?1049l");
+    assert!(surface.raw.contains("\x1b[?1003l"), "{:?}", surface.raw);
+    let is_stopped = || {
+        let state = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &id])
+            .output()
+            .expect("ps runs");
+        String::from_utf8_lossy(&state.stdout)
+            .trim()
+            .starts_with('T')
+    };
+    let give_up = Instant::now() + PATIENCE;
+    while !is_stopped() {
+        assert!(Instant::now() < give_up, "it never stopped");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    surface.raw.clear();
+    signal("-CONT");
+    surface.wait_for_paint("\x1b[?1049h");
+    surface.wait_for("a draft");
+    surface.type_at(" goes on");
+    surface.wait_for("a draft goes on");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("a draft goes on");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

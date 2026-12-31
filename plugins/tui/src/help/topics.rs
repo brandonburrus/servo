@@ -1,6 +1,7 @@
 //! What the `/help` screen lists: every command under its topic, then the agents and the
 //! skills, and the order a search puts them in.
 
+use crate::commands::order::IN_TOPICS;
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{CommandDoc, HelpEntry, HelpTopic};
 
@@ -61,47 +62,6 @@ const SKILLS: &str = "Instructions that the model reads when a task needs them. 
      name to use it yourself.";
 const NO_SKILLS: &str = "You have none yet. A skill is a folder with a `SKILL.md` file in it, in \
      `~/.agents/skills/`, or in `.agents/skills/` for one project.";
-
-/// The commands in the order their topics list them. One that is not here follows them.
-const ORDER: [&str; 37] = [
-    "new",
-    "sessions",
-    "fork",
-    "rename",
-    "detach",
-    "quit",
-    "btw",
-    "copy",
-    "compact",
-    "inspect",
-    "cost",
-    "usage",
-    "voice",
-    "model",
-    "provider",
-    "effort",
-    "diff",
-    "undo",
-    "branch",
-    "worktree",
-    "agents",
-    "jobs",
-    "memory",
-    "reflect",
-    "permissions",
-    "sandbox",
-    "config",
-    "theme",
-    "keybinds",
-    "import",
-    "plugin",
-    "mcp",
-    "storage",
-    "reload",
-    "update",
-    "changelog",
-    "help",
-];
 
 /// A character that starts something in the prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,8 +181,8 @@ pub(super) fn topics(docs: Vec<CommandDoc>, clean: &dyn Fn(&str) -> String) -> V
     let mut docs = docs;
     // A stable sort, so what has no place keeps the order it was registered in.
     docs.sort_by_key(|doc| {
-        let place = ORDER.iter().position(|name| *name == doc.name);
-        place.unwrap_or(ORDER.len())
+        let place = IN_TOPICS.iter().position(|name| *name == doc.name);
+        place.unwrap_or(IN_TOPICS.len())
     });
     for doc in docs {
         if let Some(section) = &doc.section {

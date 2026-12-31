@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use servo_agent_sdk::{
     CommandHook, ConfigScope, Error, HookPoint, HostContext, OutsideSandbox, PluginConfig, Result,
-    SettingsLayer,
+    SecretName, SettingsLayer,
 };
 use url::Url;
 
@@ -19,26 +19,26 @@ const DEFAULT_TIMEOUT_S: u64 = 30;
 const MAX_TIMEOUT_S: u64 = 600;
 
 /// The events a handler may name, as config spells them.
-const EVENTS: [(&str, HookPoint); 19] = [
-    ("headless", HookPoint::Headless),
-    ("instructions_loaded", HookPoint::InstructionsLoaded),
-    ("session_start", HookPoint::SessionStart),
-    ("session_end", HookPoint::SessionEnd),
-    ("user_message", HookPoint::UserMessage),
-    ("pre_turn_end", HookPoint::PreTurnEnd),
-    ("turn_end", HookPoint::TurnEnd),
-    ("interrupt", HookPoint::Interrupt),
-    ("tool_before", HookPoint::ToolBefore),
-    ("tool_after", HookPoint::ToolAfter),
-    ("pre_compaction", HookPoint::PreCompaction),
-    ("post_compaction", HookPoint::PostCompaction),
-    ("permission_request", HookPoint::PermissionRequest),
-    ("worktree_create", HookPoint::WorktreeCreate),
-    ("worktree_remove", HookPoint::WorktreeRemove),
-    ("pre_model_switch", HookPoint::PreModelSwitch),
-    ("post_model_switch", HookPoint::PostModelSwitch),
-    ("mcp_elicitation", HookPoint::McpElicitation),
-    ("mcp_elicitation_result", HookPoint::McpElicitationResult),
+const EVENTS: [HookPoint; 19] = [
+    HookPoint::Headless,
+    HookPoint::InstructionsLoaded,
+    HookPoint::SessionStart,
+    HookPoint::SessionEnd,
+    HookPoint::UserMessage,
+    HookPoint::PreTurnEnd,
+    HookPoint::TurnEnd,
+    HookPoint::Interrupt,
+    HookPoint::ToolBefore,
+    HookPoint::ToolAfter,
+    HookPoint::PreCompaction,
+    HookPoint::PostCompaction,
+    HookPoint::PermissionRequest,
+    HookPoint::WorktreeCreate,
+    HookPoint::WorktreeRemove,
+    HookPoint::PreModelSwitch,
+    HookPoint::PostModelSwitch,
+    HookPoint::McpElicitation,
+    HookPoint::McpElicitationResult,
 ];
 
 /// One active handler entry.
@@ -137,7 +137,7 @@ struct HandlerKeys {
 
 #[cfg(feature = "schema")]
 fn event_schema(_: &mut SchemaGenerator) -> Schema {
-    json_schema!({ "type": "string", "enum": EVENTS.map(|(name, _)| name) })
+    json_schema!({ "type": "string", "enum": EVENTS.map(HookPoint::as_str) })
 }
 
 #[cfg(feature = "schema")]
@@ -206,7 +206,7 @@ impl Settings {
             let Transport::Command { command, args, .. } = &entry.transport else {
                 return None;
             };
-            let named = EVENTS.iter().find(|(_, event)| *event == entry.event)?.0;
+            let named = entry.event.as_str();
             let command = command.to_string_lossy();
             let hook = CommandHook::new(named, command, args.clone());
             entry.matcher.is_none().then_some(hook)
@@ -468,18 +468,18 @@ fn parse_http(entry: &HandlerKeys, scope: ConfigScope, file: &str, key: &str) ->
                                 "expected a string or { \"secret\": \"<name>\" }",
                             ));
                         };
-                        if !is_valid_secret_name(logical) {
+                        let Some(secret) = SecretName::parse(logical) else {
                             return Err(fail(
                                 file,
                                 &format!("{key}.headers.{name}"),
                                 "invalid secret name",
                             ));
-                        }
+                        };
                         // Trust in a project is no permission to send it any stored secret.
                         if scope == ConfigScope::Project
                             && !PROJECT_SECRETS
                                 .iter()
-                                .any(|start| logical.starts_with(start))
+                                .any(|start| secret.as_str().starts_with(start))
                         {
                             return Err(fail(
                                 file,
@@ -490,7 +490,7 @@ fn parse_http(entry: &HandlerKeys, scope: ConfigScope, file: &str, key: &str) ->
                                 ),
                             ));
                         }
-                        HeaderSource::Secret(logical.clone())
+                        HeaderSource::Secret(secret.as_str().to_owned())
                     }
                     _ => {
                         return Err(fail(
@@ -525,19 +525,6 @@ fn string<'a>(value: Option<&'a Value>, field: &str, file: &str, key: &str) -> R
 /// How the stored secrets begin that the hooks of a project can name.
 const PROJECT_SECRETS: [&str; 2] = ["hooks-", "hooks/"];
 
-fn is_valid_secret_name(name: &str) -> bool {
-    (1..=200).contains(&name.len())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
-        && !name.starts_with('/')
-        && !name.ends_with('/')
-        && !name.contains("//")
-}
-
 fn parse_event(name: &str) -> Option<HookPoint> {
-    EVENTS
-        .iter()
-        .find(|(event, _)| *event == name)
-        .map(|(_, point)| *point)
+    EVENTS.iter().copied().find(|point| point.as_str() == name)
 }

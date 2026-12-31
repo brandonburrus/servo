@@ -159,6 +159,24 @@ fn a_broken_file_keeps_its_name_from_the_ones_after_it() {
     assert_eq!(catalog.find("same").unwrap().description, "first");
 }
 
+/// A file whose frontmatter cannot be read keeps its name too, by its `name:` line or by
+/// what it is called.
+#[test]
+fn a_file_with_frontmatter_that_is_not_yaml_keeps_its_name() {
+    for broken in [
+        "---\nname: same\nread_only: true\ncommands: [git diff*,\n---\n",
+        "---\nread_only: true\ncommands: [git diff*,\n---\n",
+        "---\nname: same\nread_only: true\n",
+    ] {
+        let tree = Tree::new();
+        let first = tree.write("repo/.servo/agents/same.md", broken);
+        tree.agent("servo/agents/same.md", "same", "global");
+        let catalog = tree.discover(true);
+        assert!(catalog.find("same").is_none(), "{broken}");
+        assert_eq!(catalog.ignored("same").unwrap().path, first);
+    }
+}
+
 #[test]
 fn a_place_that_is_not_a_directory_is_reported() {
     let tree = Tree::new();

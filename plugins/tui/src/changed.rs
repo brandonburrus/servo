@@ -10,8 +10,8 @@ use std::sync::{Mutex, PoisonError};
 
 use servo_agent_sdk::palette::Code;
 use servo_agent_sdk::{FileDiff, Hunk, LineSide, is_invisible};
-use unicode_width::UnicodeWidthChar;
 
+use crate::cells;
 use crate::highlight::Highlighter;
 use crate::markdown::syntaxes;
 
@@ -19,7 +19,7 @@ pub(crate) mod draw;
 
 /// What a tab becomes: a terminal's own tab stop would count from the edge of the
 /// screen and not from where the line starts.
-const TAB: &str = "    ";
+use crate::cells::TAB;
 
 /// The most lines that are colored. A file with more is one nobody reads by its colors.
 pub(crate) const MOST_COLORED: usize = 8_000;
@@ -256,8 +256,7 @@ impl Line {
                 text: String::new(),
                 ..run.clone()
             };
-            for ch in run.text.chars() {
-                let wide = ch.width().unwrap_or(0);
+            for (ch, wide) in cells::steps(&run.text) {
                 if used + wide > room && used > 0 {
                     let full = std::mem::take(&mut rest.text);
                     push(&mut pieces, &rest, full);

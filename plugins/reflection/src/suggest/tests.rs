@@ -1,4 +1,4 @@
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::sync::atomic::Ordering;
 
 use super::*;
@@ -42,7 +42,7 @@ fn maker(world: &World, screen: &Screen) -> Maker {
         root: world.reflection.root.clone(),
         project: world.reflection.project(),
         config: Some(screen.set.clone()),
-        servers: world.reflection.servers.sources(),
+        servers: world.reflection.servers.get(),
         session: world.handle(),
     }
 }
@@ -336,7 +336,7 @@ async fn what_everybody_needs_is_suggested_and_not_saved() {
     let asked = world.asked();
     assert!(asked[1].instructions.contains("`for`") && asked[1].instructions.contains("`stops`"));
     assert!(asked[2].input.contains("- Be kind"), "{}", asked[2].input);
-    let about = world.reflection.kept.about(&"one".into());
+    let about = world.reflection.kept.about(&"one".into()).unwrap();
     assert_eq!(about.passes[0].offered[0].id, there[0].id);
 }
 
@@ -412,10 +412,36 @@ async fn a_kind_that_is_off_is_not_asked_about() {
     let world = only(&[Change::Permissions]);
     teaches(&world, json!({}));
     world.round().await;
-    let about = world.reflection.kept.about(&"one".into());
+    let about = world.reflection.kept.about(&"one".into()).unwrap();
     assert!(
         world.edits().is_empty(),
         "no memory, and nothing else carries it"
     );
     assert!(about.passes[0].dropped[0].contains("memories are not"));
+}
+
+/// Two texts go together, so the first is taken back when the second cannot be written. What
+/// somebody else wrote there since stays.
+#[test]
+fn texts_that_go_together_are_all_written_or_none_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let (first, new) = (
+        folder.path().join("AGENTS.md"),
+        folder.path().join("new.md"),
+    );
+    fs::write(&first, "old\n").unwrap();
+    // The file before it is where its folder would be.
+    let edit = |file: &Path, old: Option<&str>| Edit {
+        file: file.to_owned(),
+        old: old.map(str::to_owned),
+        new: "changed\n".to_owned(),
+    };
+    let cannot = edit(&folder.path().join("new.md/below.md"), None);
+    let edits = [edit(&first, Some("old\n")), edit(&new, None), cannot];
+    assert!(write_all(folder.path(), &edits).is_err());
+    assert_eq!(fs::read_to_string(&first).unwrap(), "old\n");
+    assert!(!new.exists());
+
+    take_back(&edits[0]);
+    assert_eq!(fs::read_to_string(&first).unwrap(), "old\n");
 }

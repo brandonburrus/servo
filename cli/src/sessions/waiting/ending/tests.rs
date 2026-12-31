@@ -196,8 +196,8 @@ fn a_session_that_was_cut_off_failed() {
     for (what, log) in [
         ("a turn", after(vec![said("again"), starts("turn_2")])),
         ("a message", after(vec![queued("queue_1")])),
-        ("an agent", after(vec![agent("a1")])),
-        ("its answer", after(vec![agent("a1"), ended("a1", false)])),
+        ("an agent", after(vec![agent("1")])),
+        ("its answer", after(vec![agent("1"), ended("1", false)])),
     ] {
         let ending = left(&log);
         assert_eq!(code(&ending), ("error", 1), "{what}");
@@ -220,16 +220,16 @@ fn a_session_that_was_cut_off_failed() {
     }
 
     let report = json!({"type": "agent.report", "msg_id": "msg_9", "content": "dug",
-        "agents": [{"id": "a1"}]});
+        "agents": [{"id": "1"}]});
     let withdrawn = json!({"type": "message.withdrawn", "queue_id": "queue_1", "why": "dropped"});
     let mut read = said("and this");
     read["queue_id"] = json!("queue_1");
     for (what, log) in [
         (
             "the call had the answer",
-            vec![agent("a1"), ended("a1", true)],
+            vec![agent("1"), ended("1", true)],
         ),
-        ("it was read", vec![agent("a1"), ended("a1", false), report]),
+        ("it was read", vec![agent("1"), ended("1", false), report]),
         ("it was dropped", vec![queued("queue_1"), withdrawn]),
         ("it was sent", vec![queued("queue_1"), read]),
     ] {
@@ -240,6 +240,16 @@ fn a_session_that_was_cut_off_failed() {
         said("go"),
         starts("turn_1"),
         queued("queue_1"),
+        ends("turn_1", "interrupted"),
+    ];
+    assert_eq!(code(&left(&stopped)), ("interrupted", 3));
+    // So does an agent that the stop ended, whose answer nobody asked for any more.
+    let cut = json!({"type": "agent.ended", "id": "1", "state": "stopped", "reported": false});
+    let stopped = vec![
+        said("go"),
+        starts("turn_1"),
+        queued("1"),
+        cut,
         ends("turn_1", "interrupted"),
     ];
     assert_eq!(code(&left(&stopped)), ("interrupted", 3));
@@ -333,6 +343,16 @@ fn a_run_without_an_end_was_cut_off() {
 #[test]
 fn what_came_after_a_run_is_what_counts() {
     let stopped = run("Not yet.", run_ends("interrupted", &json!({})));
+    assert_eq!(code(&left(&stopped)), ("interrupted", 3));
+    // So does an agent that the stop ended, whose answer nobody asked for any more.
+    let cut = json!({"type": "agent.ended", "id": "1", "state": "stopped", "reported": false});
+    let stopped = vec![
+        said("go"),
+        starts("turn_1"),
+        queued("1"),
+        cut,
+        ends("turn_1", "interrupted"),
+    ];
     assert_eq!(code(&left(&stopped)), ("interrupted", 3));
     let more = [stopped, turn("turn_2", "Now it is.")].concat();
     let ending = left(&more);

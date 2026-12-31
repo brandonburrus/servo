@@ -36,7 +36,7 @@ pub(super) fn read_log_for_fork(dir: &Path) -> Result<Read, StoreError> {
 
 pub(super) fn read_log_inner(dir: &Path, keep_lines: bool) -> Result<Read, StoreError> {
     let path = dir.join(EVENTS_FILE);
-    let log = match open_log(&path) {
+    let log = match open_regular(&path) {
         Ok(log) => log,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(Read {
@@ -257,25 +257,13 @@ pub(crate) fn fuzz_torn_tail(bytes: &[u8]) -> Result<(usize, u64), String> {
 /// still owes is that the log is one this build can read at all.
 pub(super) fn gate_log_header(dir: &Path) -> Result<(), StoreError> {
     let path = dir.join(EVENTS_FILE);
-    let mut options = OpenOptions::new();
-    options.read(true);
     // A log that cannot be opened or read has no schema answer; a listing
     // falls back to the cached index for that session as it did before, and
     // the resume that chooses it reads the log and reports the failure.
-    let Ok(file) = durable::open_private(&path, &mut options) else {
-        return Ok(());
-    };
-    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return Ok(());
+    match durable::first_line(&path, MAX_PRIVATE_FILE_BYTES) {
+        Ok(Some(line)) => gate_schema_line(&path, &line, 1),
+        _ => Ok(()),
     }
-    let mut line = Vec::new();
-    if BufReader::new(file).read_until(b'\n', &mut line).is_err() {
-        return Ok(());
-    }
-    let Some(text) = line.strip_suffix(b"\n") else {
-        return Ok(());
-    };
-    gate_schema_line(&path, text, 1)
 }
 
 /// Refuse a complete record whose schema this build cannot read, whether it is
@@ -343,7 +331,7 @@ pub(crate) fn raw_records(
     struct Numbered {
         seq: Option<u64>,
     }
-    let log = open_log(path).map_err(|error| StoreError::io(path, error))?;
+    let log = open_regular(path).map_err(|error| StoreError::io(path, error))?;
     let mut raw = RawRecords::default();
     let mut seen = std::collections::BTreeSet::new();
     each_line(path, BufReader::new(log), |number, line| {
@@ -371,6 +359,50 @@ pub(crate) fn raw_records(
         Ok(())
     })?;
     Ok(raw)
+}
+
+/// What a record says of itself, read without the rest of it.
+#[derive(serde::Deserialize)]
+pub(crate) struct Outline<'a> {
+    #[serde(borrow, rename = "type")]
+    pub(crate) kind: std::borrow::Cow<'a, str>,
+    seq: Option<u64>,
+    /// Whether a message reached a turn that was already running.
+    #[serde(default)]
+    pub(crate) steered: bool,
+    /// Which try of a request it is.
+    pub(crate) attempt: Option<u32>,
+}
+
+/// Hand each record of the log at `path` to `take` with its line and where that ends, under
+/// the rules of [`each_event`] and without making the events. A log that is not there has none.
+pub(crate) fn each_outline(
+    path: &Path,
+    mut take: impl FnMut(&Outline<'_>, &[u8], u64) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    let log = match open_regular(path) {
+        Ok(log) => log,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(StoreError::io(path, error)),
+    };
+    let mut end = 0;
+    each_line(path, BufReader::new(log), |number, line| {
+        let Some(text) = line.strip_suffix(b"\n") else {
+            return Ok(());
+        };
+        gate_schema_line(path, text, number)?;
+        let corrupt = |reason: String| StoreError::Corrupt {
+            path: path.to_path_buf(),
+            reason: format!("line {number}: {reason}"),
+        };
+        let outline: Outline<'_> =
+            serde_json::from_slice(text).map_err(|error| corrupt(error.to_string()))?;
+        if outline.seq != Some(number as u64) {
+            return Err(corrupt(format!("its seq is not {number}")));
+        }
+        end += line.len() as u64;
+        take(&outline, text, end)
+    })
 }
 
 /// Drop the torn tail of a log this process holds the lock on.
@@ -411,9 +443,7 @@ pub(super) fn truncate(dir: &Path, read: Read) -> Result<(Vec<Event>, u64), Stor
 /// the cache.
 pub(crate) fn last_activity(dir: &Path) -> Option<String> {
     let path = dir.join(EVENTS_FILE);
-    let mut options = OpenOptions::new();
-    options.read(true);
-    let mut file = open_private(&path, &mut options).ok()?;
+    let mut file = open_regular(&path).ok()?;
     let len = file.metadata().ok()?.len();
     let mut window = TAIL_BYTES;
     loop {

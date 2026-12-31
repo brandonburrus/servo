@@ -34,7 +34,8 @@ the goal is met, a limit is reached, or only the owner can help.
 ```
 
 - **`/goal <goal>` starts at once**, with the limits of the config and no check. The text is an ordinary message of the owner, and the turn that
-  reads it sets the goal. Until then nothing is said to be set, so a line that waits or is taken back sets nothing.
+  reads it sets the goal. Until then nothing is said to be set, so a line that waits or is taken back sets nothing. Only the message that the command sent
+  sets it, not one that merely begins with the same words, and a message that could not be sent is not waited for.
 - **The form** has the goal, a check, and the two limits. A check that the owner's rules [deny](permissions.md) is refused there, and `Enter` on the last line starts. The conversation
   shows a filled in goal as `/goal <goal>`.
 - **A new goal takes the place of an open one**, which the conversation says.
@@ -92,7 +93,7 @@ The conversation shows a turn that Servo started as `Servo activated from the go
 | `claim` | The working model |
 | `check` | Servo, which ran it |
 | `commands` | Servo, from the calls of the session since the goal was set: the command, how it ended, and the end of its output. At most 24 KiB, newest kept, with a count of what is left out |
-| `changed_files` | `git diff --stat` against the commit that was checked out when the goal was set, and `git status --short` |
+| `changed_files` | `git diff --stat` against the commit that was checked out when the goal was set, and `git status --short`, from their standard output alone |
 
 It is told that everything but the goal is data, that the claim proves nothing, and that what it can't see shown is not met. It answers with `met` and a `reason` of one sentence. An
 answer that can't be read counts as not met. When it can't be asked at all, the goal pauses.
@@ -129,7 +130,8 @@ What a goal waits for can go away without a turn, such as a wake that the owner 
 | `Met`, `Ended` | Nothing. The goal is over |
 
 It needs input when the model runs `goal blocked`, after the two idle turns above, and when the model was wrong about being done three times in a row. It sends the [notification](visibility.md)
-`Needs you: the goal needs input`. A session that was closed while it worked, or while Servo asked at a limit, pauses the goal, and says so when it is opened again.
+`Needs you: the goal needs input`. A session that was closed while it worked, or while Servo asked at a limit, pauses the goal, and says so when it is opened again. A goal that was paused
+already or is over is opened as it was left.
 
 ## Limits
 
@@ -153,7 +155,8 @@ It needs input when the model runs `goal blocked`, after the two idle turns abov
 
 ## Records
 
-The goal is in `goal.json` in the plugin's folder of the session, with the last 200 turns. The log has the lines of the conversation as [`session.notice`](protocols.md), each with a kind of its own, such as `goal_set` or `goal_not_met`. The
+The goal is in `goal.json` in the plugin's folder of the session, with the last 200 turns. It is written only when it changed, so a session without a goal waits for no drive. A file that can't be read is renamed to a `.broken` name beside it, and the owner is told. Where it can't be renamed, no
+goal is written over it. The log has the lines of the conversation as [`session.notice`](protocols.md), each with a kind of its own, such as `goal_set` or `goal_not_met`. The
 model does not read them. How the goal stands is in the log too, as [`command.stands`](protocols.md) with each change, so that the message that set it can say so.
 
 ## What the SDK and the protocol have for it

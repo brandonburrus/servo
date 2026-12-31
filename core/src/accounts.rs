@@ -8,9 +8,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{
-    Error, RegisteredSpendingSource, Result, SessionOps, SpendingReport, SpendingSource,
-};
+use servo_agent_sdk::{Error, Result, SessionOps, SpendingReport, SpendingSource};
 
 /// The source of the enabled plugins, which a reload replaces. The first one is asked.
 #[derive(Clone, Default)]
@@ -18,7 +16,7 @@ pub struct SpendingSources(Arc<RwLock<Option<Arc<dyn SpendingSource>>>>);
 
 impl fmt::Debug for SpendingSources {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let first = self.first();
+        let first = self.kept();
         let id = first.as_ref().map(|source| source.id());
         f.debug_tuple("SpendingSources").field(&id).finish()
     }
@@ -26,19 +24,18 @@ impl fmt::Debug for SpendingSources {
 
 impl SpendingSources {
     #[must_use]
-    pub fn new(sources: &[RegisteredSpendingSource]) -> Self {
+    pub fn new(source: Option<Arc<dyn SpendingSource>>) -> Self {
         let cell = Self::default();
-        cell.set(sources);
+        cell.set(source);
         cell
     }
 
-    /// Ask the first of these from now on.
-    pub fn set(&self, sources: &[RegisteredSpendingSource]) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) =
-            sources.first().map(RegisteredSpendingSource::item_arc);
+    /// Ask `source` from now on.
+    pub fn set(&self, source: Option<Arc<dyn SpendingSource>>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = source;
     }
 
-    fn first(&self) -> Option<Arc<dyn SpendingSource>> {
+    fn kept(&self) -> Option<Arc<dyn SpendingSource>> {
         self.0
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -47,7 +44,7 @@ impl SpendingSources {
 
     /// What `session` and everything below it spent, or `None` when nothing keeps count.
     pub(crate) async fn report(&self, session: &dyn SessionOps) -> Result<Option<SpendingReport>> {
-        let Some(source) = self.first() else {
+        let Some(source) = self.kept() else {
             return Ok(None);
         };
         AssertUnwindSafe(source.report(session))

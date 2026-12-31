@@ -135,9 +135,7 @@ async fn attended<'a>(
         shared: Arc::new(shared(config.clone())),
         caps: Capabilities::of(&host(config)),
         signals: Arc::new(Signals::raised()),
-        stream,
-        over: false,
-        followed: false,
+        shown: OnScreen::saying(stream),
         reaching: Default::default(),
         said_of_it: None,
         gives_up: false,
@@ -145,6 +143,7 @@ async fn attended<'a>(
         chosen: None,
         monitor: Monitor::default(),
         running: None,
+        jobs: Default::default(),
         reply: Reply::default(),
         agents: crate::agents::Watch::default(),
         cost: crate::cost::Watch::default(),
@@ -152,20 +151,13 @@ async fn attended<'a>(
         diff: crate::diff::Watch::default(),
         upkeep: Default::default(),
         choosing: crate::sessions::Watch::default(),
-        offers: Offers::default(),
         reading: super::super::Reading::default(),
-        files: Asking::default(),
-        numbers: Asking::default(),
         resolving: None,
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
         branch: crate::frontend::BranchRead::default(),
         leaving: None,
         parting: None,
-        pressed: None,
-        refused: None,
-        stopped: false,
-        enter_again: false,
         listening: Listening::default(),
         telling: Telling::default(),
         dirty: false,
@@ -477,7 +469,7 @@ async fn a_mode_change_that_arrives_brings_the_projects_mode_with_it() {
     fake.set_permission_mode(PermissionMode::All)
         .await
         .expect("changed");
-    let changed: Vec<StreamItem> = drain(&mut attended.stream);
+    let changed: Vec<StreamItem> = drain(&mut attended.shown.stream);
     assert_eq!(changed.len(), 1);
     for item in changed {
         attended.fold(item);
@@ -539,7 +531,7 @@ fn screen(shared: &Shared) -> String {
 
 /// Fold what the session said since, draw, and press `keys` the way the loop does.
 async fn step(attended: &mut Attended<'_>, keys: &[KeyCode]) -> String {
-    for item in drain(&mut attended.stream) {
+    for item in drain(&mut attended.shown.stream) {
         attended.fold(item);
     }
     let drawn = screen(&attended.shared);
@@ -660,7 +652,7 @@ async fn a_question_that_is_up_is_not_kept_waiting_on_a_held_line() {
         agent: None,
         shell: None,
     });
-    for item in drain(&mut attended.stream) {
+    for item in drain(&mut attended.shown.stream) {
         attended.fold(item);
     }
     assert!(attended.shared.app().waiting.unsaid());

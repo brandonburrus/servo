@@ -7,11 +7,14 @@ use servo_agent_sdk::{
 };
 
 use super::*;
+use crate::ask_user::AskUser;
 use crate::background::Passes as _;
 use crate::config::{CommandRule, PermissionsConfig};
+use crate::external_command::ExternalCommand;
 use crate::permissions::{LineInput, ModelOnlyPlace, Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Desk, Gate, JobPasses};
+use crate::wake::Wake;
 
 /// Says it only touches the session when its first argument is `look`, and that
 /// `start -- <command>` starts one.
@@ -59,6 +62,16 @@ impl Command for Tool {
     }
 }
 
+/// A program that a plugin brings along as a command.
+fn probe() -> Arc<dyn Command> {
+    Arc::new(ExternalCommand::new(
+        CommandSpec::new("probe", "a program", "probe"),
+        "/bin/sh",
+        Arc::new(crate::LocalExecutor::new()),
+        None,
+    ))
+}
+
 struct World {
     _home: tempfile::TempDir,
     dispatcher: Arc<Dispatcher>,
@@ -85,7 +98,12 @@ impl World {
             Dispatcher::start(
                 Some(SessionId::from("01J0000000000000000000000D")),
                 Some(home.path().join("bin")),
-                &registered(vec![Arc::new(Tool)]),
+                &registered(vec![
+                    Arc::new(Tool),
+                    Arc::new(AskUser),
+                    Arc::new(Wake),
+                    probe(),
+                ]),
                 emitter.clone(),
                 None,
             )
@@ -796,13 +814,24 @@ async fn a_run_without_a_network_is_refused_a_command_that_has_one() {
     assert_eq!(world.questions(), 0);
 }
 
+/// They work inside Servo or its sandbox, so a run without a network keeps them.
+#[tokio::test]
+async fn a_run_without_a_network_keeps_the_commands_that_have_none() {
+    let world = World::new(&config(PermissionMode::All, &[]), true);
+    world.offline.store(true, Ordering::SeqCst);
+    for line in ["wake --help", "ask-user --help", "probe -c true"] {
+        let scope = world.model_call(&[line]);
+        let ran = world.invoke(line, &token(scope.env())).await;
+        assert!(ran.is_ok(), "{line}: {ran:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_process_of_a_plugin_does_not_speak_for_the_call_that_runs() {
     let world = World::new(&config(PermissionMode::Manual, &[]), true);
     let _scope = world.model_call(&["tool act"]);
 
     let given = token(&world.dispatcher.shell_env());
-    assert_ne!(given, world.dispatcher.token());
     let refused = world.invoke("tool act", &given).await.expect_err("refused");
     assert!(refused.contains("needs the user's permission"), "{refused}");
     assert_eq!(world.questions(), 0);

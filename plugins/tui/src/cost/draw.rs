@@ -3,7 +3,7 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{
     ModelNames, SessionId, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingReport,
@@ -17,8 +17,8 @@ use crate::clicks::Zone;
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::panes::{
-    Around, BESIDE, DOT, Drawn, MIN_HEIGHT, MIN_WIDTH, ROOMY, asked, bold, left_edge, row_of,
-    sides, tabs, text, trail, window, wrapped,
+    Around, BESIDE, DOT, Drawn, ROOMY, asked, bold, cleared, left_edge, row_of, sides, tabs, text,
+    trail, window, wrapped,
 };
 use crate::picker;
 
@@ -55,13 +55,9 @@ pub(crate) fn draw(
     around: &Around<'_>,
     palette: &Palette,
 ) {
-    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+    if !cleared(frame, area, palette) {
         return;
     }
-    frame.render_widget(Clear, area);
-    // Clearing puts back the terminal's own background, which would leave a hole
-    // in a page the theme paints.
-    frame.buffer_mut().set_style(area, palette.page_style());
     let width = area.width as usize;
     let inner = width - 2;
     let edge = palette.style(Role::Dim);

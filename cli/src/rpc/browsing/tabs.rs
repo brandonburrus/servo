@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use servo_agent_sdk::helpers::files::{self, Replace};
 use servo_agent_sdk::protocol::EmptyResult;
 use servo_agent_sdk::protocol::rpc::{BrowserTabs, KeepBrowserTabs, ReadBrowserTabs};
 use servo_agent_sdk::{BROWSER_DIR, ErrorCode, RpcError, SESSIONS_DIR, SessionId};
@@ -14,7 +15,6 @@ use servo_agent_sdk::{BROWSER_DIR, ErrorCode, RpcError, SESSIONS_DIR, SessionId}
 use crate::rpc::App;
 use crate::rpc::workspaces::{Result, beside};
 use crate::uninstall::is_session;
-use crate::update::daily::write;
 
 fn folder(home: &Path) -> PathBuf {
     home.join(BROWSER_DIR).join("tabs")
@@ -43,7 +43,13 @@ pub(in crate::rpc) async fn keep(app: Arc<App>, asked: KeepBrowserTabs) -> Resul
         let done = if has(&home, &asked.id) {
             serde_json::to_vec(&asked.kept)
                 .map_err(Into::into)
-                .and_then(|kept| write(&file(&home, &asked.id), &kept))
+                .and_then(|kept| {
+                    files::private_dir(&folder(&home))?;
+                    // The page waits for this with each tab, and tabs can be opened again.
+                    Replace::new(&file(&home, &asked.id))
+                        .synced(files::Sync::Not)
+                        .write(&kept)
+                })
         } else {
             Ok(())
         };

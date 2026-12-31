@@ -7,13 +7,13 @@
 //! never meet the lines beside them.
 
 use ratatui::style::Modifier;
-use unicode_width::UnicodeWidthChar;
 use vt_mermaid::{Canvas, Emphasis, GlyphSet, Paint, Role};
 
 use servo_agent_sdk::palette::Code;
 
 use super::labels::Labels;
 use super::members::Members;
+use crate::cells;
 
 /// What a piece of a diagram is, which decides its tone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -205,18 +205,18 @@ fn cells(canvas: &Canvas<Paint>) -> Vec<Vec<Cell>> {
             for run in runs {
                 let role = run.role.role;
                 let emphasis = emphasis_of(run.emphasis);
-                for glyph in run.text.chars() {
-                    let width = glyph.width().unwrap_or(0);
+                for glyph in cells::clusters(&run.text) {
+                    let width = cells::width(glyph);
                     if width == 0 {
                         if let Some(before) = row.iter_mut().rfind(|cell| !cell.text.is_empty()) {
-                            before.text.push(glyph);
+                            before.text.push_str(glyph);
                         }
                         continue;
                     }
                     let cell = Cell {
-                        text: glyph.to_string(),
+                        text: glyph.to_owned(),
                         role,
-                        part: part_of(role, glyph),
+                        part: part_of(role, glyph.chars().next().unwrap_or(' ')),
                         emphasis,
                         framed: role != Role::Node,
                         inside: false,

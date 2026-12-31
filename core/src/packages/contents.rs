@@ -233,8 +233,8 @@ impl Contents {
     /// Add the skill in the folder `path`, whose file is `text`.
     pub(super) fn skill(&mut self, path: &str, text: &str) {
         let what = files::join(path, SKILL_FILE);
-        let fields = match frontmatter::split(text) {
-            Ok((fields, _)) => fields,
+        let fields = match frontmatter::fields(text) {
+            Ok(fields) => fields,
             Err(problem) => return self.skip(what, problem),
         };
         let folder = path.rsplit('/').next().filter(|name| !name.is_empty());
@@ -265,8 +265,8 @@ impl Contents {
     ///
     /// One `for_copilot` is called what its file is: the name in it is only for display.
     pub(super) fn agent(&mut self, path: &str, folders: &[String], text: &str, for_copilot: bool) {
-        let fields = match frontmatter::split(text) {
-            Ok((fields, _)) => fields,
+        let fields = match frontmatter::fields(text) {
+            Ok(fields) => fields,
             Err(problem) => return self.skip(path, problem),
         };
         let description = frontmatter::text(&fields, "description");
@@ -332,8 +332,8 @@ impl Contents {
         text: &str,
         from: CommandText,
     ) -> Option<&mut Command> {
-        let fields = match frontmatter::split(text) {
-            Ok((fields, _)) => fields,
+        let fields = match frontmatter::fields(text) {
+            Ok(fields) => fields,
             Err(problem) => {
                 self.skip(what, problem);
                 return None;

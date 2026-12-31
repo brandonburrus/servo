@@ -128,7 +128,8 @@ in config.
 A secret name is 1 to 200 characters from letters, digits, `.`, `_`, `/`, and `-`, and
 it cannot start or end with `/` or contain `//`. A config reference cannot start with
 `mcp/`: that prefix is reserved for stored OAuth logins (`mcp/<server>`), and a
-reference naming it is refused.
+reference naming it is refused. A project's file cannot name a secret that starts with
+`provider/` or `github/` either, because those are your own logins.
 
 A reference to a secret that is not stored fails that server's connection with
 an error naming the secret and the `servo secret set <name>` command that stores
@@ -441,7 +442,9 @@ The plugin keeps one connection per effective server for a session.
     command whose server is connecting waits for it.
   - A handshake that does not finish within 30 seconds fails.
   - After a `/reload`, new connections start when a command first needs them. A change you make
-    with `/mcp` leaves the servers it does not touch running.
+    with `/mcp` or another command that writes config leaves the servers it does not touch
+    running. A project's server starts again when the change gives commands another sandbox.
+  - A reload that fails leaves every server as it was.
 - **Negotiation.** The client first tries `server/discover` (protocol
   `2026-07-28`) and falls back to `initialize` (`2025-11-25` down to
   `2024-11-05`), so it reaches servers on any revision in that range.
@@ -497,7 +500,8 @@ The plugin keeps one connection per effective server for a session.
 
   A whole connection attempt, retries included, is limited to 75 seconds. When
   the retries run out or that limit passes, Servo remembers the failure for 5
-  seconds, so a call in that window gets the same error without a new attempt.
+  seconds, so a call in that window gets the same error without a new attempt. It
+  does the same for any other attempt that took 5 seconds or longer.
 
   A failure that waiting cannot change is reported at once: a program that is
   not found or not executable, a stdio server that exits during its handshake, a
@@ -510,7 +514,11 @@ The plugin keeps one connection per effective server for a session.
 
   A tool call still unanswered after the server's `timeout_s` (120 seconds unless set)
   or a tool listing after 60 seconds drops that connection and fails with a reconnect
-  hint. A failed request from an older connection is not allowed to drop a newer one.
+  hint. Time that you take to answer the server's question does not count. A failed
+  request from an older connection is not allowed to drop a newer one.
+
+  When you cancel a call, Servo asks the server whether it still answers. A connection
+  that gives no answer within 2 seconds is dropped.
 
   A call that was in flight when the connection closed or timed out is not
   repeated, because a tool call may already have had its effect. It fails with
@@ -619,7 +627,8 @@ The boundary is the configuration that names a server:
 - Under a bash tool call (`SERVO_BASH`), `servo mcp add`, `add-json`, `rm`, `login`, `logout`, and
   `approve` are refused, because adding or approving a server can run code outside the sandbox and
   login is interactive.
-- Config secret references cannot use the reserved `mcp/` login namespace.
+- Config secret references cannot use the reserved `mcp/` login namespace, and those of a
+  project cannot use `provider/` or `github/`.
 
 On macOS, the `macos` executor also write-protects every `.servo.json`, `.mcp.json`, and `.cursor/mcp.json`
 under the working directory and from the project root down to it, so a sandboxed command

@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+
 use super::*;
 use servo_agent_sdk::{METHOD_OUTPUT, Refusal, RpcError};
 
@@ -161,10 +163,16 @@ fn session(
     let listener = UnixListener::bind(&socket).expect("bind the session's socket");
     let (sent, received) = mpsc::channel();
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("the shim connects");
-        let mut reader = io::BufReader::new(stream.try_clone().expect("clone the stream"));
-        let mut line = String::new();
-        reader.read_line(&mut line).expect("the request line");
+        // One that looks whether the session is there leaves without a word.
+        let (stream, line) = loop {
+            let (stream, _) = listener.accept().expect("the shim connects");
+            let mut reader = io::BufReader::new(stream.try_clone().expect("clone the stream"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("the request line");
+            if !line.is_empty() {
+                break (stream, line);
+            }
+        };
         let request: Request<InvokeParams> =
             serde_json::from_str(&line).expect("a request arrives");
         sent.send(request).expect("hand the request to the test");
@@ -629,34 +637,45 @@ fn the_sessions_bin_is_found_wherever_it_sits_on_path() {
     );
 }
 
+/// The session gives a connection only a moment to send its request, and what writes the
+/// pipe may need longer.
 #[test]
-fn the_caller_environment_is_forwarded_and_a_non_utf8_value_survives_lossily() {
-    use std::os::unix::ffi::OsStringExt as _;
+fn no_connection_waits_for_what_the_pipe_brings() {
+    struct Slow(std::sync::mpsc::Receiver<Vec<u8>>);
 
-    let vars = from_env([
-        (OsString::from("PATH"), OsString::from("/usr/bin")),
-        (
-            OsString::from("SERVO_TOKEN"),
-            OsString::from_vec(b"tok\xff".to_vec()),
-        ),
-        (
-            OsString::from_vec(b"SERVO_\xff".to_vec()),
-            OsString::from("x"),
-        ),
-    ]);
-    assert_eq!(
-        vars.get("SERVO_TOKEN").map(String::as_str),
-        Some("tok\u{fffd}"),
-        "a session variable is sent even when its value is not text"
-    );
-    assert_eq!(
-        vars.get("PATH").map(String::as_str),
-        Some("/usr/bin"),
-        "the caller's environment is forwarded for the session to filter"
-    );
-    assert_eq!(
-        vars.len(),
-        2,
-        "a non-UTF-8 name is not sent, and nothing panics"
-    );
+    impl io::Read for Slow {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            let bytes = self.0.recv().unwrap_or_default();
+            into[..bytes.len()].copy_from_slice(&bytes);
+            Ok(bytes.len())
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let socket = dir.path().join("session.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bound");
+    let shim = Client {
+        socket,
+        token: "token".to_owned(),
+    };
+    let (pipe, slow) = std::sync::mpsc::channel();
+    let caller = std::thread::spawn(move || shim.call_reading(Some(Slow(slow)), "echo", &[]));
+
+    let (mut looked, _) = listener.accept().expect("it looks for the session");
+    let mut sent = Vec::new();
+    looked.read_to_end(&mut sent).expect("and leaves again");
+    assert_eq!(sent, b"");
+    pipe.send(b"late".to_vec()).expect("it waits for the pipe");
+    drop(pipe);
+
+    let (request, _) = listener.accept().expect("the request");
+    let mut line = String::new();
+    let mut request = io::BufReader::new(request);
+    request.read_line(&mut line).expect("the line");
+    let line: Request<InvokeParams> = serde_json::from_str(&line).expect("a request");
+    let stdin = line.params.stdin_b64.expect("the input");
+    assert_eq!(BASE64.decode(stdin).expect("base64"), b"late");
+    drop(request);
+    let gone = caller.join().expect("no panic").expect_err("no answer");
+    assert!(gone.problem().contains("without answering"), "{gone:?}");
 }

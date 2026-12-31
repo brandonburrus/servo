@@ -199,7 +199,7 @@ mock. Only what is described here reads or writes.
   when nothing changed since the start, it holds no ignored file, which could be something the
   owner put there, apart from an unchanged copy that [`.worktreeinclude`](other-harnesses.md#ignored-files-in-worktrees) brought, and no other stored session works in it or was forked from it. A file git was told to
   pass over (`--assume-unchanged`, `--skip-worktree`) counts as a change, because git does not look at it. A folder that is ignored as a whole, such
-  as `target/`, is build output and does not count, as with [agents](subagents.md).
+  as `target/`, is build output and does not count, as with [agents](subagents.md), apart from a changed copy in it.
 - **What it started from is kept** under `refs/servo/forks/<session>/`, with what was taken (`taken/<commit>`), until
   the session is deleted. Git would otherwise clean them up, and the start can be the only copy of
   the owner's uncommitted work from that moment.

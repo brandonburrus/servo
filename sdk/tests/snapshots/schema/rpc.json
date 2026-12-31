@@ -473,6 +473,44 @@
       },
       "type": "object"
     },
+    "ApiError": {
+      "description": "What an endpoint's error body says went wrong, as far as it says.\n\nEvery field is optional because endpoints disagree on which they send. The\nendpoint's strings are kept as the endpoint wrote them, so a rule that keys on one\n(`insufficient_quota`, `context_length_exceeded`) matches the endpoint's own\nspelling rather than a servo-defined enum that would go stale.\n\nNon-exhaustive so a later field does not break a plugin that builds one.",
+      "properties": {
+        "code": {
+          "description": "The error's `code`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The kind of failure this is, in the words the log uses for every API.\n\nThe provider states it, because only the provider can read its API's own\ncodes. Without it the log records `quota` or `context_length` where the\nstrings above say so, and `http_status` otherwise."
+        },
+        "kind": {
+          "description": "The error's `type`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "param": {
+          "description": "The request parameter the error blames, when it names one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "App": {
       "description": "Which app it is.",
       "properties": {
@@ -4129,6 +4167,17 @@
     "ErrorEnvelope": {
       "description": "The serializable wire shape of an [`Error`].\n\nSafe to log freely: it never carries a secret value. The code is serialized\nas a string, so a future classification reads as an unknown string rather\nthan failing the log.",
       "properties": {
+        "api_error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApiError"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the provider said of its refusal, beside the message."
+        },
         "code": {
           "$ref": "#/$defs/ErrorCode",
           "description": "Stable classification."
@@ -4143,6 +4192,26 @@
         "message": {
           "description": "Human-readable explanation, already safe to record.",
           "type": "string"
+        },
+        "plugin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailedPlugin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The plugin that failed, for a failure of one."
+        },
+        "retry_after_ms": {
+          "description": "The earliest time worth another try, when the provider named one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "retryable": {
           "description": "Whether retrying the same operation could help.",
@@ -4433,7 +4502,7 @@
             },
             "schema_version": {
               "default": 16,
-              "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
+              "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as the current schema.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -7630,7 +7699,7 @@
           "$ref": "#/$defs/SessionId"
         },
         "out": {
-          "description": "The file, absolute, which must not exist. Left out, it is named after the title, in the\nexports of Servo's home.",
+          "description": "The file, which must not exist. One that is not absolute is in the exports of Servo's\nhome. Left out, it is named after the title, there too.",
           "type": [
             "string",
             "null"
@@ -7639,6 +7708,25 @@
         "thinking": {
           "description": "Whether Markdown has what the model thought. The log always has it.",
           "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "FailedPlugin": {
+      "description": "Which plugin an [`ErrorEnvelope`] is of, and where it failed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "point": {
+          "description": "The point or command, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -16290,6 +16378,17 @@
       ],
       "type": "object"
     },
+    "SessionMarked": {
+      "description": "Whether a session was not already as it was to be.",
+      "properties": {
+        "changed": {
+          "default": true,
+          "description": "Left out by a Servo that did not say it yet, whose word is that it was done.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "SessionMoved": {
       "description": "An open session goes on in another folder: a new one that got a worktree for its first\nmessage, as another session, or a chat that was made a project or one that was moved to a\nworktree, under the same `id`. The handle is now that one's, and the app joins it anew.",
       "properties": {
@@ -19720,7 +19819,7 @@
         "$ref": "#/$defs/ArchiveSession"
       },
       "reply": {
-        "$ref": "#/$defs/EmptyResult"
+        "$ref": "#/$defs/SessionMarked"
       }
     },
     "sessions.blob": {
@@ -19831,7 +19930,7 @@
         "$ref": "#/$defs/KeepSession"
       },
       "reply": {
-        "$ref": "#/$defs/EmptyResult"
+        "$ref": "#/$defs/SessionMarked"
       }
     },
     "sessions.list": {

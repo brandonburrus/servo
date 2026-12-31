@@ -191,7 +191,7 @@ async fn one_that_is_on_says_when_it_runs_and_what_it_may_do() {
             "",
         )
     };
-    office.desk.store.log("news", &line).expect("a line");
+    office.desk.store.add_line("news", &line).expect("a line");
     let script = page(&office, &[], &[]).await;
     let (browser, said) = last_page(&script, 0);
     assert_eq!(browser.facts[0].text, "Today $0.00 of $25.00");
@@ -364,7 +364,7 @@ async fn a_search_looks_at_names_and_descriptions() {
     let office = Office::new();
     turned_on(&office).await;
     let redact: Arc<Redact> = Arc::new(str::to_owned);
-    let shown = Shown::read(&automations(&office), HashMap::new(), redact).await;
+    let shown = Shown::read(&automations(&office), HashMap::new(), redact, true).await;
     let shown = shown.expect("a list");
     assert_eq!(shown.find("NEW"), [0]);
     assert_eq!(shown.find("read the"), [0]);

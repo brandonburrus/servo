@@ -13,7 +13,7 @@
 //! about what exists; reload swaps the whole set at once instead of registering
 //! per turn.
 
-use servo_agent_sdk::{ReasoningBlock, TextBlock, grouped, joined};
+use servo_agent_sdk::{grouped, joined};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -22,12 +22,14 @@ use std::sync::{Arc, RwLock};
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::packages::Packages;
+use servo_agent_sdk::redaction::Scrub;
+pub(crate) use servo_agent_sdk::redaction::without_notices;
 use servo_agent_sdk::{
-    AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, ErrorKind,
-    HostContext, Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin,
-    PluginConfig, Redactor, RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand,
-    RegisteredHook, RegisteredProvider, Registry, Result, SecretStore, SettingsLayer,
-    SlashCommandOptions, StreamRedaction, ToolCall, Warning,
+    CommandSpec, ConfigScope, Contributions, Error, ErrorKind, HostContext, Manifest, ModelDelta,
+    ModelRequest, NarrowCheck, NarrowRule, Plugin, PluginConfig, Redactor, Registered,
+    RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand, RegisteredHook,
+    RegisteredProvider, Registry, Result, SecretStore, Service, ServiceHandle, ServiceSlot,
+    SettingsLayer, SlashCommandOptions, StreamRedaction, Warning,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -212,117 +214,32 @@ impl PluginSet {
         runnable: bool,
         host: &HostContext,
     ) -> std::result::Result<Self, PluginError> {
-        let manifests = collect(plugins)?;
-        check_configured_ids(&manifests, settings)?;
-        apply_narrowing(&manifests, settings)?;
-
-        // Every on/off decision is made before anything registers, so a config that
-        // turns a required plugin off is reported as that rather than as whatever
-        // the plugin ahead of it in the list failed to do.
-        let mut decided = Vec::with_capacity(manifests.len());
-        for manifest in &manifests {
-            decided.push(is_enabled(settings, manifest, required)?);
-        }
-
-        let mut installed = Vec::with_capacity(manifests.len());
+        let Assembled {
+            installed,
+            contributions,
+            warnings,
+        } = assemble(
+            plugins,
+            settings,
+            required,
+            program,
+            runnable,
+            host,
+            &mut |_, error| Err(error),
+        )
+        .await?;
         let mut dormant_frontends = Vec::new();
-        let mut contributions = Contributions::default();
-        let secrets = servo_agent_sdk::SecretsSlot::new();
-        let github = servo_agent_sdk::GitHubHandle::default();
-        let memories = servo_agent_sdk::MemoryHandle::default();
-        let context_sources = servo_agent_sdk::ContextSourcesHandle::default();
-        let workflow_sources = servo_agent_sdk::WorkflowSourcesHandle::default();
-        let agent_sources = servo_agent_sdk::AgentSourcesHandle::default();
-        let skill_sources = servo_agent_sdk::SkillSourcesHandle::default();
-        let hook_sources = servo_agent_sdk::HookSourcesHandle::default();
-        let mcp_sources = servo_agent_sdk::McpSourcesHandle::default();
-        let host = host
-            .clone()
-            .with_secrets(secrets.handle())
-            .with_github(github.clone())
-            .with_memories(memories.clone())
-            .with_context_sources(context_sources.clone())
-            .with_workflow_sources(workflow_sources.clone())
-            .with_agent_sources(agent_sources.clone())
-            .with_skill_sources(skill_sources.clone())
-            .with_hook_sources(hook_sources.clone())
-            .with_mcp_sources(mcp_sources.clone());
-        for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
-            if !on {
-                if !runnable && owns_frontend(plugin.as_ref(), manifest).await {
+        if !runnable {
+            for (at, installed) in &installed {
+                let manifest = &installed.manifest;
+                if !installed.enabled && owns_frontend(plugins[*at].as_ref(), manifest).await {
                     dormant_frontends.push(manifest.id.to_string());
                 }
-                installed.push(Installed {
-                    manifest: manifest.clone(),
-                    enabled: false,
-                });
-                continue;
             }
-            let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
-            let scoped = plugin_config(settings, &manifest.id, &host);
-            plugin
-                .register(&mut registry, &scoped)
-                .await
-                .map_err(|error| {
-                    PluginError::new(
-                        format!("the {} plugin could not register: {error}", manifest.id),
-                        format!(
-                            "check the {} entry in the config; if the settings are right, \
-                         this is a bug in the plugin",
-                            manifest.id
-                        ),
-                    )
-                })?;
-            contributions.add(registry);
-            installed.push(Installed {
-                manifest: manifest.clone(),
-                enabled: true,
-            });
         }
-
-        check_command_names(&contributions, program)?;
-        check_executors(&contributions)?;
-        check_frontends(&contributions)?;
-        let yielded = drop_yielding_slash_commands(&mut contributions);
-        check_slash_commands(&contributions)?;
-        check_secret_stores(&contributions)?;
-        check_redactors(&contributions)?;
-        check_dictations(&contributions)?;
-        check_providers(&contributions)?;
-        check_reviewers(&contributions)?;
-        check_context_policies(&contributions)?;
-        check_statuses(&contributions)?;
-        check_external_commands(&contributions, program, runnable)?;
-        // Every plugin has registered, so the handle can name the store the build
-        // actually has. A plugin kept a clone to read stored values later.
-        secrets.provide(
-            contributions
-                .secret_stores()
-                .first()
-                .map(|registered| registered.item_arc()),
-        );
-        github.provide(contributions.github_reader());
-        memories.provide(contributions.memory_store());
-        context_sources.provide(contributions.context_sources());
-        workflow_sources.provide(contributions.workflow_sources());
-        agent_sources.provide(contributions.agent_sources());
-        skill_sources.provide(contributions.skill_sources());
-        hook_sources.provide(contributions.hook_sources());
-        mcp_sources.provide(contributions.mcp_sources());
-        let mut warnings = summary_warnings(&contributions);
-        warnings.extend(builtin_warnings(&contributions));
-        warnings.extend(contributions.warnings().iter().map(|warning| {
-            Warning::new(
-                format!("{} plugin: {}", warning.plugin, warning.warning.message),
-                &warning.warning.hint,
-            )
-        }));
-        warnings.extend(yielded);
-        let packages = host.extension::<Packages>();
-        for warning in packages.into_iter().flat_map(|packages| &packages.warnings) {
-            warnings.push(Warning::new(&warning.problem, &warning.hint));
-        }
-        let program_folders = packages
+        let installed = installed.into_iter().map(|(_, installed)| installed);
+        let program_folders = host
+            .extension::<Packages>()
             .into_iter()
             .flat_map(Packages::program_folders)
             .map(Path::to_path_buf)
@@ -330,7 +247,7 @@ impl PluginSet {
 
         Ok(Self {
             linked: plugins.to_vec(),
-            installed,
+            installed: installed.collect(),
             dormant_frontends,
             contributions,
             warnings,
@@ -432,10 +349,16 @@ impl PluginSet {
         self.contributions.change_sources()
     }
 
-    /// The sources of what was spent, in registration order.
+    /// What to call once a session goes by this set in place of an earlier one.
     #[must_use]
-    pub fn spending_sources(&self) -> &[servo_agent_sdk::RegisteredSpendingSource] {
-        self.contributions.spending_sources()
+    pub fn on_used(&self) -> &[servo_agent_sdk::OnUsed] {
+        self.contributions.on_used()
+    }
+
+    /// The source of what was spent, when an enabled plugin is one.
+    #[must_use]
+    pub fn spending_source(&self) -> Option<Arc<dyn servo_agent_sdk::SpendingSource>> {
+        self.contributed()
     }
 
     /// The spend limits the config sets, and `None` when no enabled plugin keeps a
@@ -583,22 +506,30 @@ impl PluginSet {
         &self.contributions
     }
 
+    /// What an enabled plugin offers as this service, when one does.
+    #[must_use]
+    pub fn contributed<T: Service + ?Sized>(&self) -> Option<Arc<T>> {
+        self.contributions.service().map(Registered::item_arc)
+    }
+
+    /// The same, as a plugin of the set reaches it.
+    #[must_use]
+    pub fn service<T: Service + ?Sized>(&self) -> ServiceHandle<T> {
+        self.contributed()
+            .map(ServiceHandle::of)
+            .unwrap_or_default()
+    }
+
     /// The secret store the enabled plugins contributed, when one did.
     #[must_use]
     pub fn secret_store(&self) -> Option<Arc<dyn SecretStore>> {
-        self.contributions
-            .secret_stores()
-            .first()
-            .map(|registered| Arc::clone(&registered.item_arc()))
+        self.contributed()
     }
 
     /// The redactor the enabled plugins contributed, when one did.
     #[must_use]
     pub fn redactor(&self) -> Option<Arc<dyn Redactor>> {
-        self.contributions
-            .redactors()
-            .first()
-            .map(|registered| Arc::clone(&registered.item_arc()))
+        self.contributed()
     }
 
     /// The host boundary that applies the contributed redactor and secret store
@@ -1420,36 +1351,34 @@ impl RedactionBoundary {
     /// values resolved later.
     pub fn inherit_from(&self, earlier: &Self) {
         let own = self.family();
-        let own_redactor = own.redactor();
-        let own_stores = own.stores();
-        let own_seeds = own.known_values_without_store();
-        let own_withheld = own.withheld();
         let target = earlier.family();
         if !Arc::ptr_eq(&own, &target) {
-            let mut redactor = target.redactor.write().unwrap_or_else(|e| e.into_inner());
-            if own_redactor.is_some() {
-                *redactor = own_redactor;
+            if let Some(redactor) = own.redactor() {
+                target.set_redactor(redactor);
             }
-            drop(redactor);
-            let mut stores = target.stores.write().unwrap_or_else(|e| e.into_inner());
-            for store in own_stores {
-                if !stores.iter().any(|existing| existing.id() == store.id()) {
-                    stores.push(store);
-                }
-            }
-            drop(stores);
-            target.add_seeds(own_seeds);
-            target.withhold(own_withheld);
+            target.take_in(&own);
         }
         *self.family.write().unwrap_or_else(|e| e.into_inner()) = target;
     }
 
+    /// Redact as after [`inherit_from`](Self::inherit_from), and leave `earlier` as it is.
+    /// For a boundary that may still be given up.
+    pub(crate) fn learn_from(&self, earlier: &Self) {
+        let own = self.family();
+        let earlier = earlier.family();
+        if Arc::ptr_eq(&own, &earlier) {
+            return;
+        }
+        if own.redactor().is_none()
+            && let Some(redactor) = earlier.redactor()
+        {
+            own.set_redactor(redactor);
+        }
+        own.take_in(&earlier);
+    }
+
     fn redactor(&self) -> Option<Arc<dyn Redactor>> {
-        self.family()
-            .redactor
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.family().redactor()
     }
 
     /// Read `name` from the session's secret stores, so its value is one the
@@ -1596,6 +1525,10 @@ impl RedactionBoundary {
                 message: redact(message),
             },
             Error::Other(message) => Error::Other(redact(message)),
+            Error::Hinted { problem, hint } => Error::Hinted {
+                problem: redact(problem),
+                hint: redact(hint),
+            },
             other => other,
         }
     }
@@ -1661,6 +1594,24 @@ impl RedactionFamily {
             .clone()
     }
 
+    fn set_redactor(&self, redactor: Arc<dyn Redactor>) {
+        *self.redactor.write().unwrap_or_else(|e| e.into_inner()) = Some(redactor);
+    }
+
+    /// Take the stores, the values, and the withheld variables of `other` too.
+    fn take_in(&self, other: &Self) {
+        let theirs = other.stores();
+        let mut stores = self.stores.write().unwrap_or_else(|e| e.into_inner());
+        for store in theirs {
+            if !stores.iter().any(|existing| existing.id() == store.id()) {
+                stores.push(store);
+            }
+        }
+        drop(stores);
+        self.add_seeds(other.known_values_without_store());
+        self.withhold(other.withheld());
+    }
+
     fn known_values_without_store(&self) -> Vec<String> {
         let mut values = self.seeds.read().unwrap_or_else(|e| e.into_inner()).clone();
         values.sort();
@@ -1703,25 +1654,6 @@ impl RedactionFamily {
             .unwrap_or_else(|e| e.into_inner())
             .extend(names.into_iter().map(Into::into));
     }
-}
-
-/// `text` without the line the pattern redactor adds to say how much it took
-/// out, which counts per string and so differs between a block and a run of
-/// blocks. Another redactor's notice stays, which only makes two results look
-/// different, and different results are treated as the unsafe case.
-pub(crate) fn without_notices(text: &str) -> String {
-    let mut parts = text.split("\n[redacted ");
-    let mut kept = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        match part.split_once(" secret(s)]") {
-            Some((count, rest)) if count.parse::<usize>().is_ok() => kept.push_str(rest),
-            _ => {
-                kept.push_str("\n[redacted ");
-                kept.push_str(part);
-            }
-        }
-    }
-    kept
 }
 
 /// A stream that also scrubs the values the session learns while it runs.
@@ -1798,17 +1730,14 @@ impl RedactionPass {
         self.boundary.known_values()
     }
 
-    /// Redact a plain string in place, returning whether anything matched.
+    /// Do something with what redacts the texts of a message, over the values that are known
+    /// now.
+    fn over<T>(&self, scrub: impl FnOnce(&Scrub<'_>) -> T) -> T {
+        scrub(&Scrub::new(self.redactor.as_ref(), &self.known()))
+    }
+
     pub(crate) fn text(&self, text: &mut String) -> bool {
-        if text.is_empty() {
-            return false;
-        }
-        let redaction = self.redactor.redact(text, &self.known());
-        if redaction.count == 0 {
-            return false;
-        }
-        *text = redaction.text;
-        true
+        self.over(|scrub| scrub.text(text))
     }
 
     /// Redact a prefix that is safe to stream before the field is complete.
@@ -1843,55 +1772,8 @@ impl RedactionPass {
         })
     }
 
-    /// Redact the blocks of one kind of prose, each on its own and as the one
-    /// string a reader sees.
-    ///
-    /// Neither pass covers the other: a provider that numbers its blocks can
-    /// split a secret across two, and joining them can hide a match that a
-    /// block shows alone. Each block keeps its own result when those results,
-    /// run together, say what redacting the run says. A secret found only in
-    /// the run leaves it, redacted, in the first block. When both passes found
-    /// something and they disagree, no rewrite is known to be clean, so the run
-    /// is withheld. Blocks keep their places and their provider data.
-    pub(crate) fn run_together(&self, mut blocks: Vec<&mut String>) -> bool {
-        if blocks.len() < 2 {
-            return blocks.pop().is_some_and(|block| self.text(block));
-        }
-        let mut whole: String = blocks.iter().map(|block| block.as_str()).collect();
-        let joined = self.matches(&mut whole);
-        let mut each: Vec<String> = blocks.iter().map(|block| (**block).clone()).collect();
-        let found: usize = each.iter_mut().map(|block| self.matches(block)).sum();
-        if joined == 0 && found == 0 {
-            return false;
-        }
-        let apart = each.concat();
-        let agreed = joined == 0
-            || (self.matches(&mut apart.clone()) == 0
-                && without_notices(&apart) == without_notices(&whole));
-        if !agreed {
-            each = vec![String::new(); blocks.len()];
-            each[0] = if found == 0 {
-                whole
-            } else {
-                servo_agent_sdk::redaction::MARKER.to_owned()
-            };
-        }
-        for (block, redacted) in blocks.into_iter().zip(each) {
-            *block = redacted;
-        }
-        true
-    }
-
-    /// Redact a string in place, returning how many matches there were.
-    fn matches(&self, text: &mut String) -> usize {
-        if text.is_empty() {
-            return 0;
-        }
-        let redaction = self.redactor.redact(text, &self.known());
-        if redaction.count > 0 {
-            *text = redaction.text;
-        }
-        redaction.count
+    pub(crate) fn run_together(&self, blocks: Vec<&mut String>) -> bool {
+        self.over(|scrub| scrub.run_together(blocks))
     }
 
     /// Redact what a reply says, `blocks` being its text, and say whether any changed.
@@ -1955,75 +1837,24 @@ impl RedactionPass {
         (copied > 0).then(|| redacted + &text[copied..])
     }
 
-    /// Redact a name in place. It stays one line, so nothing says how much was taken out.
     pub(crate) fn name(&self, name: &mut String) -> bool {
-        let changed = self.text(name);
-        if changed {
-            *name = without_notices(name);
-        }
-        changed
+        self.over(|scrub| scrub.name(name))
     }
 
-    /// Redact an optional string in place.
     pub(crate) fn optional(&self, text: &mut Option<String>) -> bool {
-        text.as_mut().is_some_and(|text| self.text(text))
+        self.over(|scrub| scrub.optional(text))
     }
 
-    /// Redact a JSON arguments document without changing keys, key order,
-    /// formatting, or non-string values when the redactor can name exactly what
-    /// changed. Malformed arguments fall back to plain text redaction.
     pub(crate) fn arguments(&self, raw: &mut String) -> bool {
-        if raw.is_empty() {
-            return false;
-        }
-        if let Some(redacted) = servo_agent_sdk::redaction::redact_tool_call_arguments(
-            self.redactor.as_ref(),
-            raw,
-            &self.known(),
-        ) && redacted != *raw
-        {
-            *raw = redacted;
-            return true;
-        }
-        false
+        self.over(|scrub| scrub.arguments(raw))
     }
 
-    /// Redact the strings inside structured reasoning entries in place.
-    ///
-    /// The entries are the endpoint's own JSON and are echoed back to it, so
-    /// only strings that matched change, object keys included: numbers and the
-    /// shape of every entry stay as they arrived.
     pub(crate) fn details(&self, details: &mut Option<Vec<serde_json::Value>>) -> bool {
-        details
-            .iter_mut()
-            .flatten()
-            .fold(false, |changed, entry| self.json_strings(entry) | changed)
+        self.over(|scrub| scrub.details(details))
     }
 
     pub(crate) fn json_strings(&self, value: &mut serde_json::Value) -> bool {
-        use serde_json::Value;
-        match value {
-            Value::String(text) => self.text(text),
-            Value::Array(items) => items
-                .iter_mut()
-                .fold(false, |changed, item| self.json_strings(item) | changed),
-            Value::Object(fields) => {
-                let mut changed = false;
-                // Rebuilt, because a key cannot be rewritten in place.
-                for (mut key, mut field) in std::mem::take(fields) {
-                    changed |= self.text(&mut key);
-                    changed |= self.json_strings(&mut field);
-                    // Two secrets redact to one placeholder, and neither entry
-                    // may replace the other.
-                    while fields.contains_key(&key) {
-                        key.push('_');
-                    }
-                    fields.insert(key, field);
-                }
-                changed
-            }
-            Value::Null | Value::Bool(_) | Value::Number(_) => false,
-        }
+        self.over(|scrub| scrub.json_strings(value))
     }
 
     /// Drop the provider data on a streamed piece when a secret is in it. It cannot
@@ -2043,79 +1874,14 @@ impl RedactionPass {
         }
     }
 
-    /// Redact a tool call's name and JSON arguments in place.
-    pub(crate) fn tool_call(&self, call: &mut ToolCall) -> bool {
-        let name = self.text(&mut call.name);
-        let arguments = self.arguments(&mut call.arguments_raw);
-        name || arguments
+    /// Redact one message in place, returning whether anything changed.
+    #[cfg(test)]
+    pub(crate) fn message(&self, message: &mut servo_agent_sdk::Message) -> bool {
+        self.over(|scrub| scrub.message(message))
     }
 
-    /// Redact a transcript message in place, returning whether anything changed.
-    pub(crate) fn message(&self, message: &mut Message) -> bool {
-        match message {
-            Message::User { content, name } => {
-                let mut changed = self.optional(name);
-                for part in content {
-                    if let ContentPart::Text { text } = part {
-                        changed |= self.text(text);
-                    }
-                }
-                changed
-            }
-            Message::Outside { content, from } => {
-                let mut changed = self.name(from);
-                for part in content {
-                    if let ContentPart::Text { text } = part {
-                        changed |= self.text(text);
-                    }
-                }
-                changed
-            }
-            Message::Assistant {
-                blocks,
-                reasoning_details,
-                name,
-                ..
-            } => {
-                let mut changed = self.optional(name);
-                changed |= self.details(reasoning_details);
-                let (mut thoughts, mut words) = (Vec::new(), Vec::new());
-                for block in blocks {
-                    match block {
-                        AssistantBlock::Text(TextBlock { text, .. }) => words.push(text),
-                        AssistantBlock::Reasoning(ReasoningBlock { text, .. }) => {
-                            thoughts.push(text);
-                        }
-                        AssistantBlock::ToolCall(call) => changed |= self.tool_call(call),
-                        _ => {}
-                    }
-                }
-                changed |= self.run_together(thoughts);
-                changed |= self.run_together(words);
-                changed
-            }
-            Message::Developer { content } | Message::Report { content } => self.text(content),
-            Message::Tool { content, .. } => {
-                let mut changed = false;
-                for part in content {
-                    if let ContentPart::Text { text } = part {
-                        changed |= self.text(text);
-                    }
-                }
-                changed
-            }
-            _ => false,
-        }
-    }
-
-    /// Redact the model-visible request in place: the system prompt, every
-    /// message, and every tool call's arguments.
     pub(crate) fn request(&self, request: &mut ModelRequest) -> bool {
-        let mut changed = self.text(&mut request.system_prompt);
-        for message in &mut request.messages {
-            changed |= self.message(message);
-        }
-        changed
+        self.over(|scrub| scrub.request(request))
     }
 }
 
@@ -2152,55 +1918,18 @@ fn check_statuses(contributions: &Contributions) -> std::result::Result<(), Plug
     Ok(())
 }
 
-/// Two plugins cannot contribute one secret store.
-fn check_secret_stores(contributions: &Contributions) -> std::result::Result<(), PluginError> {
-    let mut seen: Option<&str> = None;
-    for registered in contributions.secret_stores() {
-        if let Some(first) = seen {
-            return Err(PluginError::new(
-                format!(
-                    "the {first} and {} plugins both install a secret store",
-                    registered.plugin()
-                ),
-                "a host has one place secrets live; remove one of the plugins",
-            ));
-        }
-        seen = Some(registered.plugin());
-    }
-    Ok(())
-}
-
-/// Two plugins cannot contribute one redactor.
-fn check_redactors(contributions: &Contributions) -> std::result::Result<(), PluginError> {
-    let mut seen: Option<&str> = None;
-    for registered in contributions.redactors() {
-        if let Some(first) = seen {
-            return Err(PluginError::new(
-                format!(
-                    "the {first} and {} plugins both install a redactor",
-                    registered.plugin()
-                ),
-                "a host has one redaction policy; remove one of the plugins",
-            ));
-        }
-        seen = Some(registered.plugin());
-    }
-    Ok(())
-}
-
-/// Two plugins cannot both write what they hear into one prompt field.
-fn check_dictations(contributions: &Contributions) -> std::result::Result<(), PluginError> {
-    if let [first, second, ..] = contributions.dictations() {
-        return Err(PluginError::new(
-            format!(
-                "the {} and {} plugins both install a source of spoken text",
-                first.plugin(),
-                second.plugin()
-            ),
-            "a prompt field listens to one source; remove one of the plugins",
-        ));
-    }
-    Ok(())
+/// A build has at most one of each service: with two, which one answers would hang on the
+/// order the plugins are listed in.
+fn check_services(
+    contributions: &Contributions,
+) -> impl Iterator<Item = std::result::Result<(), PluginError>> {
+    let doubled = contributions.doubled_services();
+    doubled.map(|(what, first, second)| {
+        Err(PluginError::new(
+            format!("the {first} and {second} plugins both install {what}"),
+            "a build has at most one; turn one of the plugins off",
+        ))
+    })
 }
 
 /// Names a plugin command cannot take, and why, because the harness answers to them.
@@ -2360,76 +2089,207 @@ fn summary_warnings(contributions: &Contributions) -> Vec<Warning> {
         .collect()
 }
 
+/// What is done with a problem in the plugin set, given where in the list the plugin is that
+/// it is about, when it is about one. An error stops at it, as a start does; `Ok` goes on, so
+/// that the doctor can report every problem.
+type Problems<'a> =
+    dyn FnMut(Option<usize>, PluginError) -> std::result::Result<(), PluginError> + Send + 'a;
+
+/// What the plugins of a set made, once each was checked and asked to register.
+struct Assembled {
+    /// Each plugin with a usable manifest, and its place in the list.
+    installed: Vec<(usize, Installed)>,
+    contributions: Contributions,
+    warnings: Vec<Warning>,
+}
+
+/// Check the plugins and their settings, register those that are on, and check what they
+/// contributed. A start and the doctor both come through here, so that they cannot differ
+/// on what a usable set is.
+#[allow(clippy::too_many_arguments)]
+async fn assemble(
+    plugins: &[Arc<dyn Plugin>],
+    settings: &PluginSettings,
+    required: &[&str],
+    program: &str,
+    runnable: bool,
+    host: &HostContext,
+    problems: &mut Problems<'_>,
+) -> std::result::Result<Assembled, PluginError> {
+    let manifests = collect(plugins, problems)?;
+    for error in unknown_ids(&manifests, settings) {
+        problems(None, error)?;
+    }
+    if let Err(error) = apply_narrowing(&manifests, settings) {
+        problems(None, error)?;
+    }
+
+    // Every on/off decision is made before anything registers, so a config that
+    // turns a required plugin off is reported as that rather than as whatever
+    // the plugin ahead of it in the list failed to do.
+    let mut decided = Vec::with_capacity(manifests.len());
+    for (at, manifest) in &manifests {
+        decided.push(match is_enabled(settings, manifest, required) {
+            Ok(on) => on,
+            Err(error) => {
+                problems(Some(*at), error)?;
+                false
+            }
+        });
+    }
+
+    let mut installed = Vec::with_capacity(manifests.len());
+    let mut contributions = Contributions::default();
+    let services = ServiceSlot::new();
+    let handed = host.clone().with_services(services.clone());
+    for ((at, manifest), mut enabled) in manifests.into_iter().zip(decided) {
+        if enabled {
+            let mut registry = Registry::prioritized(&*manifest.id, manifest.priority);
+            let scoped = plugin_config(settings, &manifest.id, &handed);
+            match plugins[at].register(&mut registry, &scoped).await {
+                Ok(()) => contributions.add(registry),
+                Err(error) => {
+                    let error = PluginError::new(
+                        format!("the {} plugin could not register: {error}", manifest.id),
+                        format!(
+                            "check the {} entry in the config; if the settings are right, \
+                             this is a bug in the plugin",
+                            manifest.id
+                        ),
+                    );
+                    problems(Some(at), error)?;
+                    enabled = false;
+                }
+            }
+        }
+        installed.push((at, Installed { manifest, enabled }));
+    }
+
+    let mut check = |checked: std::result::Result<(), PluginError>| match checked {
+        Ok(()) => Ok(()),
+        Err(error) => problems(None, error),
+    };
+    check(check_command_names(&contributions, program))?;
+    check(check_executors(&contributions))?;
+    check(check_frontends(&contributions))?;
+    let yielded = drop_yielding_slash_commands(&mut contributions);
+    check(check_slash_commands(&contributions))?;
+    for doubled in check_services(&contributions) {
+        check(doubled)?;
+    }
+    check(check_providers(&contributions))?;
+    check(check_reviewers(&contributions))?;
+    check(check_context_policies(&contributions))?;
+    check(check_statuses(&contributions))?;
+    check(check_external_commands(&contributions, program, runnable))?;
+    // Every plugin has registered, so a handle that one kept can give what another offers.
+    services.fill(&contributions);
+    let mut warnings = summary_warnings(&contributions);
+    warnings.extend(builtin_warnings(&contributions));
+    warnings.extend(contributions.warnings().iter().map(|warning| {
+        Warning::new(
+            format!("{} plugin: {}", warning.plugin, warning.warning.message),
+            &warning.warning.hint,
+        )
+    }));
+    warnings.extend(yielded);
+    let packages = host.extension::<Packages>();
+    for warning in packages.into_iter().flat_map(|packages| &packages.warnings) {
+        warnings.push(Warning::new(&warning.problem, &warning.hint));
+    }
+    Ok(Assembled {
+        installed,
+        contributions,
+        warnings,
+    })
+}
+
 /// Read and check every manifest, before any of them registers.
 ///
-/// All the static checks happen here rather than inside the loop below so a build
+/// All the static checks happen here rather than inside the registration loop so a build
 /// with two broken plugins reports the first in list order rather than whichever one
-/// registration would have reached first.
-fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, PluginError> {
-    let mut manifests: Vec<Manifest> = Vec::with_capacity(plugins.len());
-    for plugin in plugins {
+/// registration would have reached first. A plugin with a problem is left out, and the
+/// rest come back with their places in the list.
+fn collect(
+    plugins: &[Arc<dyn Plugin>],
+    problems: &mut Problems<'_>,
+) -> std::result::Result<Vec<(usize, Manifest)>, PluginError> {
+    let mut manifests: Vec<(usize, Manifest)> = Vec::with_capacity(plugins.len());
+    for (at, plugin) in plugins.iter().enumerate() {
         let manifest = plugin.manifest();
-        if !Manifest::is_valid_id(&manifest.id) {
-            return Err(PluginError::new(
-                format!("{} is not a usable plugin id", manifest.id),
-                "a plugin id is lower case words joined by underscores, 2 to 32 \
-                 characters, starting with a letter",
-            ));
+        match check_manifest(&manifest, &manifests) {
+            Ok(()) => manifests.push((at, manifest)),
+            Err(error) => problems(Some(at), error)?,
         }
-        if !matches!(&*manifest.id, "tui" | "sandbox")
-            && crate::config::is_reserved_root(&manifest.id)
-        {
-            return Err(PluginError::new(
-                format!(
-                    "the {} plugin id collides with a reserved core config key",
-                    manifest.id
-                ),
-                "core roots own those top-level keys; rename the plugin; tui and \
-                 sandbox are the documented shared roots",
-            ));
-        }
-        if manifests.iter().any(|other| other.id == manifest.id) {
-            return Err(PluginError::new(
-                format!("two plugins in this build are named {}", manifest.id),
-                "a plugin id is how the config and the log name a plugin, so it has to \
-                 be unique; this is a bug in the build",
-            ));
-        }
-        if let Err(error) = manifest.compatibility() {
-            return Err(PluginError::new(error.problem(&manifest.id), error.hint()));
-        }
-        manifests.push(manifest);
     }
     Ok(manifests)
 }
 
-/// Refuse a top-level plugin entry that names no plugin in the build.
-///
-/// Silently ignoring it would make `jobs.disabled = true` look applied in a
-/// build without the jobs plugin, and the feature would then appear in a session the
-/// moment it was linked in.
-fn check_configured_ids(
-    manifests: &[Manifest],
-    settings: &PluginSettings,
+/// Whether `manifest` can join those `before` it.
+fn check_manifest(
+    manifest: &Manifest,
+    before: &[(usize, Manifest)],
 ) -> std::result::Result<(), PluginError> {
-    let known: Vec<&str> = manifests.iter().map(|manifest| &*manifest.id).collect();
-    for name in settings.keys() {
-        if known.contains(&name.as_str()) {
-            continue;
-        }
+    if !Manifest::is_valid_id(&manifest.id) {
         return Err(PluginError::new(
-            format!("no plugin in this build is named {name}"),
-            format!(
-                "check the top-level key; core settings are {}; plugins in this build: {}",
-                crate::config::CORE_ROOTS.join(", "),
-                match known.is_empty() {
-                    true => "none".to_owned(),
-                    false => known.join(", "),
-                }
-            ),
+            format!("{} is not a usable plugin id", manifest.id),
+            "a plugin id is lower case words joined by underscores, 2 to 32 \
+             characters, starting with a letter",
         ));
     }
+    if !matches!(&*manifest.id, "tui" | "sandbox") && crate::config::is_reserved_root(&manifest.id)
+    {
+        return Err(PluginError::new(
+            format!(
+                "the {} plugin id collides with a reserved core config key",
+                manifest.id
+            ),
+            "core roots own those top-level keys; rename the plugin; tui and \
+             sandbox are the documented shared roots",
+        ));
+    }
+    if before.iter().any(|(_, other)| other.id == manifest.id) {
+        return Err(PluginError::new(
+            format!("two plugins in this build are named {}", manifest.id),
+            "a plugin id is how the config and the log name a plugin, so it has to \
+             be unique; this is a bug in the build",
+        ));
+    }
+    if let Err(error) = manifest.compatibility() {
+        return Err(PluginError::new(error.problem(&manifest.id), error.hint()));
+    }
     Ok(())
+}
+
+/// The top-level plugin entries that name no plugin in the build.
+///
+/// Silently ignoring one would make `jobs.disabled = true` look applied in a
+/// build without the jobs plugin, and the feature would then appear in a session the
+/// moment it was linked in.
+fn unknown_ids(
+    manifests: &[(usize, Manifest)],
+    settings: &PluginSettings,
+) -> impl Iterator<Item = PluginError> {
+    let known: Vec<&str> = manifests
+        .iter()
+        .map(|(_, manifest)| &*manifest.id)
+        .collect();
+    let listed = match known.is_empty() {
+        true => "none".to_owned(),
+        false => known.join(", "),
+    };
+    settings
+        .keys()
+        .filter(move |name| !known.contains(&name.as_str()))
+        .map(move |name| {
+            PluginError::new(
+                format!("no plugin in this build is named {name}"),
+                format!(
+                    "check the top-level key; core settings are {}; plugins in this build: {listed}",
+                    crate::config::CORE_ROOTS.join(", "),
+                ),
+            )
+        })
 }
 
 /// Refuse project layers that loosen a setting whose manifest marks it narrow-only.
@@ -2439,10 +2299,10 @@ fn check_configured_ids(
 /// compared against what is in effect so far, then merged recursively. `-c` arrives
 /// as a user layer and is exempt for the same reason.
 fn apply_narrowing(
-    manifests: &[Manifest],
+    manifests: &[(usize, Manifest)],
     settings: &PluginSettings,
 ) -> std::result::Result<(), PluginError> {
-    for manifest in manifests {
+    for (_, manifest) in manifests {
         if manifest.narrow.is_empty() {
             continue;
         }
@@ -2820,8 +2680,7 @@ pub struct PluginDiagnosis {
 /// Validate and register plugins, collecting every problem instead of stopping at the first.
 ///
 /// Registration runs with `runnable = false`, so external commands are not executed and
-/// no frontend, session, or executor starts. The existing fail-fast loaders are unchanged.
-#[allow(clippy::too_many_arguments)]
+/// no frontend, session, or executor starts.
 pub async fn diagnose_plugins(
     plugins: &[Arc<dyn Plugin>],
     settings: &PluginSettings,
@@ -2829,185 +2688,49 @@ pub async fn diagnose_plugins(
     program: &str,
     host: &HostContext,
 ) -> PluginDiagnosis {
-    let mut diagnosis = PluginDiagnosis::default();
-    let mut valid: Vec<(usize, &Arc<dyn Plugin>, Manifest)> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-
-    for (index, plugin) in plugins.iter().enumerate() {
-        let manifest = plugin.manifest();
-        let entry = PluginDiagnosisEntry {
-            id: manifest.id.to_string(),
-            version: manifest.version.to_string(),
-            enabled: true,
-            issues: Vec::new(),
-        };
-        let entry_index = diagnosis.plugins.len();
-        diagnosis.plugins.push(entry);
-        let issue = |diagnosis: &mut PluginDiagnosis, error: PluginError| {
-            diagnosis.plugins[entry_index].issues.push(error);
-        };
-        if !Manifest::is_valid_id(&manifest.id) {
-            issue(
-                &mut diagnosis,
-                PluginError::new(
-                    format!("{} is not a usable plugin id", manifest.id),
-                    "a plugin id is lower case words joined by underscores, 2 to 32 \
-                     characters, starting with a letter",
-                ),
-            );
-            continue;
-        }
-        if !matches!(&*manifest.id, "tui" | "sandbox")
-            && crate::config::is_reserved_root(&manifest.id)
-        {
-            issue(
-                &mut diagnosis,
-                PluginError::new(
-                    format!(
-                        "the {} plugin id collides with a reserved core config key",
-                        manifest.id
-                    ),
-                    "core roots own those top-level keys; rename the plugin; tui and \
-                     sandbox are the documented shared roots",
-                ),
-            );
-            continue;
-        }
-        if seen.iter().any(|id| *id == manifest.id) {
-            issue(
-                &mut diagnosis,
-                PluginError::new(
-                    format!("two plugins in this build are named {}", manifest.id),
-                    "a plugin id is how the config and the log name a plugin, so it has to \
-                     be unique; this is a bug in the build",
-                ),
-            );
-            continue;
-        }
-        seen.push(manifest.id.to_string());
-        if let Err(error) = manifest.compatibility() {
-            issue(
-                &mut diagnosis,
-                PluginError::new(error.problem(&manifest.id), error.hint()),
-            );
-            continue;
-        }
-        valid.push((index, plugin, manifest));
-    }
-
-    let known: Vec<&str> = valid.iter().map(|(_, _, manifest)| &*manifest.id).collect();
-    for name in settings.keys() {
-        if !known.contains(&name.as_str()) {
-            diagnosis.errors.push(PluginError::new(
-                format!("no plugin in this build is named {name}"),
-                format!(
-                    "check the top-level key; core settings are {}; plugins in this build: {}",
-                    crate::config::CORE_ROOTS.join(", "),
-                    match known.is_empty() {
-                        true => "none".to_owned(),
-                        false => known.join(", "),
-                    }
-                ),
-            ));
-        }
-    }
-
-    let manifests: Vec<Manifest> = valid
-        .iter()
-        .map(|(_, _, manifest)| manifest.clone())
-        .collect();
-    if let Err(error) = apply_narrowing(&manifests, settings) {
-        diagnosis.errors.push(error);
-    }
-
-    let mut contributions = Contributions::default();
-    for (_, plugin, manifest) in &valid {
-        let entry_index = diagnosis
-            .plugins
+    let mut diagnosis = PluginDiagnosis {
+        plugins: plugins
             .iter()
-            .position(|entry| entry.id == manifest.id)
-            .unwrap_or_default();
-        let disabled = settings
-            .get(&*manifest.id)
-            .and_then(|settings| settings.get("disabled"))
-            == Some(&Value::Bool(true));
-        if disabled {
-            diagnosis.plugins[entry_index].enabled = false;
-            if required.contains(&&*manifest.id) {
-                diagnosis.plugins[entry_index].issues.push(PluginError::new(
-                    format!("the {} plugin cannot be disabled", manifest.id),
-                    format!(
-                        "remove {}.disabled; this build needs that plugin to start a \
-                         session",
-                        manifest.id
-                    ),
-                ));
+            .map(|plugin| {
+                let manifest = plugin.manifest();
+                PluginDiagnosisEntry {
+                    id: manifest.id.to_string(),
+                    version: manifest.version.to_string(),
+                    enabled: true,
+                    issues: Vec::new(),
+                }
+            })
+            .collect(),
+        ..PluginDiagnosis::default()
+    };
+    let assembled = assemble(
+        plugins,
+        settings,
+        required,
+        program,
+        false,
+        host,
+        &mut |at, error| {
+            match at {
+                Some(at) => diagnosis.plugins[at].issues.push(error),
+                None => diagnosis.errors.push(error),
             }
-            continue;
-        }
-        let mut registry = Registry::new(&*manifest.id).with_priority(manifest.priority);
-        let scoped = plugin_config(settings, &manifest.id, host);
-        match plugin.register(&mut registry, &scoped).await {
-            Ok(()) => contributions.add(registry),
-            Err(error) => {
-                diagnosis.plugins[entry_index].issues.push(PluginError::new(
-                    format!("the {} plugin could not register: {error}", manifest.id),
-                    format!(
-                        "check the {} entry in the config; if the settings are right, \
-                         this is a bug in the plugin",
-                        manifest.id
-                    ),
-                ));
-                diagnosis.plugins[entry_index].enabled = false;
-            }
-        }
+            Ok(())
+        },
+    )
+    .await;
+    // Nothing stops it, since each problem is taken above.
+    let Ok(assembled) = assembled else {
+        return diagnosis;
+    };
+    for (at, installed) in &assembled.installed {
+        diagnosis.plugins[*at].enabled = installed.enabled;
     }
-
-    if let Err(error) = check_command_names(&contributions, program) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_executors(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_frontends(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    let yielded = drop_yielding_slash_commands(&mut contributions);
-    if let Err(error) = check_slash_commands(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_secret_stores(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_redactors(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) =
-        check_providers(&contributions).and_then(|()| check_reviewers(&contributions))
-    {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_context_policies(&contributions) {
-        diagnosis.errors.push(error);
-    }
-    if let Err(error) = check_external_commands(&contributions, program, false) {
-        diagnosis.errors.push(error);
-    }
-    diagnosis.warnings.extend(summary_warnings(&contributions));
-    diagnosis.warnings.extend(builtin_warnings(&contributions));
-    diagnosis
-        .warnings
-        .extend(contributions.warnings().iter().map(|warning| {
-            Warning::new(
-                format!("{} plugin: {}", warning.plugin, warning.warning.message),
-                &warning.warning.hint,
-            )
-        }));
-    diagnosis.warnings.extend(yielded);
-    diagnosis.reviews = !contributions.reviewers().is_empty();
-    diagnosis.secret_store_id = contributions
-        .secret_stores()
-        .first()
+    diagnosis.warnings = assembled.warnings;
+    diagnosis.reviews = !assembled.contributions.reviewers().is_empty();
+    diagnosis.secret_store_id = assembled
+        .contributions
+        .service::<dyn SecretStore>()
         .map(|registered| registered.item().id().to_owned());
     diagnosis
 }

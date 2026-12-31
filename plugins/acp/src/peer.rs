@@ -9,15 +9,18 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::value::RawValue;
-use servo_agent_sdk::protocol::connection::{
-    Call, INVALID_PARAMS, INVALID_REQUEST, PIECE_SIZE, Piece, Tell,
-};
+use servo_agent_sdk::framing::{FrameError, Frames, piece_of, read_params};
+use servo_agent_sdk::protocol::connection::{Call, INVALID_REQUEST, PIECE_SIZE, Piece, Tell};
 use servo_agent_sdk::{ErrorCode, RpcError};
-use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{Notify, oneshot};
 
-/// The most that one message may hold.
-const MESSAGE_MOST: usize = 64 * 1024 * 1024;
+/// The most that one message of an editor may hold.
+const EDITOR_MOST: usize = 64 * 1024 * 1024;
+
+/// The most that `servo rpc` may have on its way here in pieces: as much as a host may to it,
+/// since it passes that on.
+const SERVO_MOST: usize = 256 * 1024 * 1024;
 
 type Answered = Result<Box<RawValue>, RpcError>;
 
@@ -47,85 +50,42 @@ pub(crate) enum Said {
 }
 
 /// Reads what the other side says.
-pub(crate) struct Listener<R> {
-    from: BufReader<R>,
-    line: Vec<u8>,
-    /// What has come of each message that is sent in pieces.
-    pieces: BTreeMap<u64, String>,
-}
+///
+/// Unlike the two ends of a session connection it does not ask for `jsonrpc`, which no editor
+/// is refused for.
+pub(crate) struct Listener<R>(Frames<R>);
 
 impl<R: AsyncRead + Unpin> Listener<R> {
-    pub(crate) fn new(from: R) -> Self {
-        Self {
-            from: BufReader::with_capacity(64 * 1024, from),
-            line: Vec::new(),
-            pieces: BTreeMap::new(),
-        }
+    /// An editor sends each message whole, however long that is.
+    pub(crate) fn to_editor(from: R) -> Self {
+        Self(Frames::new(from, EDITOR_MOST).with_line_limit(EDITOR_MOST))
+    }
+
+    pub(crate) fn to_servo(from: R) -> Self {
+        Self(Frames::new(from, SERVO_MOST))
     }
 
     /// The next message, or nothing once there are no more. An error says why nothing more
     /// can be read.
-    pub(crate) async fn next(&mut self) -> Result<Option<Said>, String> {
-        while self.read_line().await? {
-            let line = std::str::from_utf8(&self.line)
-                .map_err(|error| format!("a line is not text: {error}"))?;
-            let said = match line.trim_ascii() {
-                "" => None,
-                line => Some(read(line)?),
-            };
-            self.line.clear();
-            match said {
-                None => {}
-                Some(Said::Tell { method, params }) if method == Piece::METHOD => {
-                    if let Some(whole) = self.join(&params)? {
+    pub(crate) async fn next(&mut self) -> Result<Option<Said>, FrameError> {
+        while let Some(line) = self.0.next_line().await? {
+            match read(line)? {
+                Said::Tell { method, params } if method == Piece::METHOD => {
+                    let Ok(piece) = serde_json::from_str(params.get()) else {
+                        return Ok(Some(Said::Malformed { id: None }));
+                    };
+                    if let Some(whole) = self.0.join(piece)? {
                         return read(&whole).map(Some);
                     }
                 }
-                said => return Ok(said),
+                said => return Ok(Some(said)),
             }
         }
-        Ok(None)
-    }
-
-    async fn read_line(&mut self) -> Result<bool, String> {
-        loop {
-            let had = self.from.fill_buf().await;
-            let had = had.map_err(|error| format!("it could not be read: {error}"))?;
-            if had.is_empty() {
-                return match self.line.is_empty() {
-                    true => Ok(false),
-                    false => Err("it ends within a line".to_owned()),
-                };
-            }
-            let end = had.iter().position(|byte| *byte == b'\n');
-            let upto = end.unwrap_or(had.len());
-            self.line.extend_from_slice(&had[..upto]);
-            self.from.consume(upto + usize::from(end.is_some()));
-            if self.line.len() > MESSAGE_MOST {
-                return Err(format!("a line is longer than {MESSAGE_MOST} bytes"));
-            }
-            if end.is_some() {
-                return Ok(true);
-            }
-        }
-    }
-
-    fn join(&mut self, piece: &RawValue) -> Result<Option<String>, String> {
-        let piece: Piece = serde_json::from_str(piece.get()).map_err(|error| error.to_string())?;
-        let mut whole = self.pieces.remove(&piece.id).unwrap_or_default();
-        whole.push_str(&piece.data);
-        if whole.len() > MESSAGE_MOST {
-            return Err(format!("a message is longer than {MESSAGE_MOST} bytes"));
-        }
-        if piece.last {
-            return Ok(Some(whole));
-        }
-        self.pieces.insert(piece.id, whole);
         Ok(None)
     }
 }
 
-fn read(line: &str) -> Result<Said, String> {
+fn read(line: &str) -> Result<Said, FrameError> {
     #[derive(serde::Deserialize)]
     struct Message {
         #[serde(default)]
@@ -148,7 +108,7 @@ fn read(line: &str) -> Result<Said, String> {
                 .and_then(|value| value.get("id").cloned());
             return Ok(Said::Malformed { id });
         }
-        Err(error) => return Err(format!("a line is not JSON: {error}")),
+        Err(error) => return Err(FrameError::NotJson(error.to_string())),
     };
     let params = || RawValue::from_string("{}".to_owned()).expect("an object is JSON");
     let id = message.id.filter(|id| !id.is_null());
@@ -193,18 +153,15 @@ fn problem(error: &Value) -> RpcError {
 
 /// What a call is given, read as what the method takes.
 pub(crate) fn given<T: DeserializeOwned>(params: &RawValue) -> Result<T, RpcError> {
-    serde_json::from_str(params.get()).map_err(|error| {
-        let problem = format!("the parameters could not be read: {error}");
-        RpcError::with_code(INVALID_PARAMS, problem)
-    })
+    read_params(params.get())
 }
 
 /// Says things to the other side, and waits for its answers.
 #[derive(Clone)]
 pub(crate) struct Peer {
     shared: Arc<Shared>,
-    /// The most of a message that goes in one line, for a side that joins pieces.
-    piece: Option<usize>,
+    /// Whether the other side joins the pieces of a message that is too long for a line.
+    joins: bool,
 }
 
 #[derive(Default)]
@@ -222,6 +179,8 @@ struct Out {
     lines: VecDeque<String>,
     /// The bytes in `lines`.
     held: usize,
+    /// How many messages went in pieces.
+    long: u64,
     closed: bool,
 }
 
@@ -263,7 +222,7 @@ impl Peer {
     pub(crate) fn editor() -> Self {
         Self {
             shared: Arc::default(),
-            piece: None,
+            joins: false,
         }
     }
 
@@ -271,7 +230,7 @@ impl Peer {
     pub(crate) fn servo() -> Self {
         Self {
             shared: Arc::default(),
-            piece: Some(PIECE_SIZE),
+            joins: true,
         }
     }
 
@@ -413,13 +372,9 @@ impl Peer {
         if out.closed {
             return;
         }
-        match self.piece {
-            Some(most) if line.len() > most => {
-                for piece in in_pieces(&line, most) {
-                    out.add(piece);
-                }
-            }
-            _ => out.add(line),
+        match self.joins && line.len() > PIECE_SIZE {
+            true => out.add_in_pieces(&line),
+            false => out.add(line),
         }
         drop(out);
         self.shared.added.notify_one();
@@ -446,24 +401,22 @@ impl Out {
         self.held += line.len();
         self.lines.push_back(line);
     }
-}
 
-/// `line` as pieces that each fit in a line. They go out behind each other, so every message
-/// can have the same number.
-fn in_pieces(line: &str, most: usize) -> Vec<String> {
-    let mut pieces = Vec::new();
-    let mut rest = line;
-    while !rest.is_empty() {
-        let (data, after) = rest.split_at(rest.floor_char_boundary(most));
-        rest = after;
-        let piece = serde_json::json!({
-            "jsonrpc": JSONRPC,
-            "method": Piece::METHOD,
-            "params": {"id": 1, "data": data, "last": rest.is_empty()},
-        });
-        pieces.push(piece.to_string());
+    fn add_in_pieces(&mut self, message: &str) {
+        self.long += 1;
+        let mut sent = 0;
+        while sent < message.len() {
+            let piece = piece_of(self.long, message, sent);
+            sent += piece.data.len();
+            let line = serde_json::to_string(&Asked {
+                jsonrpc: JSONRPC,
+                id: None,
+                method: Piece::METHOD,
+                params: &piece,
+            });
+            self.add(line.expect("a piece is text"));
+        }
     }
-    pieces
 }
 
 fn gone() -> RpcError {

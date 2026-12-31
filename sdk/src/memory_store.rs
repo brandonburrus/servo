@@ -1,12 +1,11 @@
 //! The notes that outlast a session, for a plugin that learns from sessions.
 //!
 //! The `memory` plugin keeps them and contributes a [`MemoryStore`]; the others reach it
-//! through [`MemoryHandle`], which is empty when that plugin is off. What another plugin
+//! through [`ServiceHandle`](crate::ServiceHandle), which is empty when that plugin is off. What another plugin
 //! writes says that it is by reflection, and the owner can undo it in `/memory`. The contract
 //! is `spec/tech/memory.md`.
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 
@@ -264,62 +263,4 @@ pub trait MemoryStore: Send + Sync + 'static {
     async fn mark(&self, name: &str) -> Result<bool, MemoryProblem>;
 }
 
-/// Where a plugin finds the [`MemoryStore`] once every plugin has registered.
-#[derive(Clone, Default)]
-pub struct MemoryHandle(Arc<OnceLock<Option<Arc<dyn MemoryStore>>>>);
-
-impl MemoryHandle {
-    /// A handle that already has `store` behind it.
-    #[cfg(any(feature = "host", test))]
-    #[must_use]
-    pub fn of(store: Arc<dyn MemoryStore>) -> Self {
-        let handle = Self::default();
-        handle.provide(Some(store));
-        handle
-    }
-
-    /// The store, or `None` when no plugin keeps notes here.
-    #[must_use]
-    pub fn store(&self) -> Option<Arc<dyn MemoryStore>> {
-        self.0.get().cloned().flatten()
-    }
-
-    /// Fill it. The host does this once, when every plugin has registered.
-    #[cfg(any(feature = "host", test))]
-    pub fn provide(&self, store: Option<Arc<dyn MemoryStore>>) {
-        let _ = self.0.set(store);
-    }
-}
-
-/// Two handles are the same when they were cloned from one.
-impl PartialEq for MemoryHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for MemoryHandle {}
-
-impl fmt::Debug for MemoryHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MemoryHandle")
-            .field("provided", &self.store().is_some())
-            .finish()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_handle_is_empty_until_the_host_fills_it() {
-        let handle = MemoryHandle::default();
-        assert!(handle.store().is_none());
-        assert_eq!(format!("{handle:?}"), "MemoryHandle { provided: false }");
-        handle.provide(None);
-        assert!(handle.store().is_none());
-        assert_eq!(handle, handle.clone());
-        assert_ne!(handle, MemoryHandle::default());
-    }
-}
+crate::service::services!(dyn MemoryStore => "a memory store");

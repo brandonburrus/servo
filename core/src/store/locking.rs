@@ -178,52 +178,42 @@ impl LockedDir {
         write_reaped(&self.dir, reaped)
     }
 
-    /// [`OpenSession::forget_reaped`], on a session that has not been read.
-    pub fn forget_reaped(&self) {
-        clear_reaped(&self.dir);
+    /// What the index says of the session, or its log when the index is missing or is not this
+    /// session's.
+    pub fn meta(&self) -> Result<SessionMeta, StoreError> {
+        match read_meta(&self.dir) {
+            Ok(meta) if meta.id == self.id => Ok(meta),
+            _ => listed_meta(&self.dir, &self.id)?
+                .ok_or_else(|| StoreError::NotInitialized(self.id.clone())),
+        }
     }
 
-    /// Read the index, rebuilding it from the log when it is missing or stale.
+    /// Read and repair the log, and rebuild the index from it.
     ///
     /// The lock carries over, so the session cannot be opened by another process
     /// between the reconciliation this handle exists for and this read.
     pub fn into_session(self) -> Result<OpenSession, StoreError> {
-        match read_meta(&self.dir) {
-            Ok(meta) if meta.id == self.id => Ok(OpenSession {
-                dir: self.dir,
-                meta: Arc::new(Mutex::new(meta)),
-                log: None,
-                named: Arc::new(AtomicBool::new(false)),
-                writer: Mutex::new(None),
-                _discard: Discard::kept(),
-                _lock: self._lock,
-            }),
-            _ => scan(&self.id, self.dir, self._lock),
-        }
+        scan(&self.id, self.dir, self._lock)
     }
 }
 
 /// A session this process may write: the lock is held for as long as this lives.
 ///
-/// [`SessionStore::open_locked`] hands back one that describes the session but
-/// has not read its log; [`OpenSession::scan`] finishes the job. Every other
-/// constructor returns one that is already complete.
+/// Its log was read and repaired, or it is a new session that has none, so an event that is
+/// appended always follows a whole one.
 ///
 /// Dropping the handle of a session that never committed anything leaves nothing
 /// behind: see [`Discard`].
 #[derive(Debug)]
 pub struct OpenSession {
     pub(super) dir: PathBuf,
-    pub(super) meta: Arc<Mutex<SessionMeta>>,
-    /// The log as `open` found it, or `None` between `open_locked` and `scan`.
-    pub(super) log: Option<StoredLog>,
-    /// Whether a person has named the session, which a generated name must not
-    /// replace. Read from the log at the scan and kept current by the sink.
-    pub(super) named: Arc<AtomicBool>,
-    /// The writer thread and its open log descriptor, started on the first
-    /// append. Declared before the discard and the lock so the thread stops
-    /// before the directory can be removed and before the lock is released.
-    pub(super) writer: Mutex<Option<open::LogWriter>>,
+    /// The index entry, as the events that were written leave it.
+    pub(super) entry: Mutex<Entry>,
+    /// The log as it was found, until a resume takes it.
+    pub(super) log: StoredLog,
+    /// Declared before the discard and the lock, so the file is closed before the directory
+    /// can be removed and before the lock is released.
+    pub(super) log_file: Mutex<LogFile>,
     /// Takes the directory with the handle when the session never started.
     pub(super) _discard: Discard,
     /// Dropped last: the lock is released after everything else is gone.
@@ -244,10 +234,8 @@ pub struct OpenSession {
 /// still there after a log that would not read, and the directory that gave them
 /// up is the only place a recovery can find them.
 ///
-/// It is a field of its own rather than a [`Drop`] on [`OpenSession`] because
-/// [`OpenSession::scan`] hands the directory and the lock to a new handle, and a
-/// type that owns a `Drop` cannot be taken apart. It is declared before the lock
-/// so it runs while the lock is still held, which is the same on both Unix
+/// It is a field of its own rather than a [`Drop`] on [`OpenSession`]. It is declared before
+/// the lock so it runs while the lock is still held, which is the same on both Unix
 /// filesystems servo runs on: unlinking a locked file leaves the lock with this
 /// process, and no other process can be inside a directory whose lock it could
 /// not take.

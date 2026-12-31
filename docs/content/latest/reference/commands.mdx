@@ -146,10 +146,12 @@ a problem. Skills, hooks, MCP servers, instruction files, and agents are off, as
 every other plugin that Servo can do without.
 
 - Still on, with their settings: `core`, `tui`, `secrets`, `sandbox`, `budgeting`,
-  `compaction`, `context`, and the plugins that provide a model API. The sandbox,
-  permission entries, redaction, and spending limits hold.
+  `compaction`, `context`, `reviewer`, and the plugins that provide a model API. The
+  sandbox, permission entries, command review in `auto`, redaction, and spending limits
+  hold.
 - Hooks are off even when one of them blocks commands.
-- A plugin that another option needs stays on, such as `worktree` with `--worktree`.
+- A plugin that another option needs stays on, such as `worktree` with `--worktree`
+  or `--fork`, and `workflows` with `--workflow`.
 
 The terminal shows a line about it below the prompt field until you leave, and
 `servo run` prints the line once on stderr. Nothing is saved, so the next start is

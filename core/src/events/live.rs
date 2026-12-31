@@ -11,11 +11,10 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use servo_agent_sdk::{
-    ApprovalId, CallId, Event, EventPayload, GrantId, PermissionId, QuestionId, QueuedInput,
-    TransientPayload, UnsentInput,
-};
+use servo_agent_sdk::{CallId, Event, EventPayload, QueuedInput, TransientPayload, UnsentInput};
 use tokio::time::Instant;
+
+use crate::unsettled::OwnerRequest;
 
 /// How much of a running command's output is kept, in bytes. A surface shows the end
 /// of it, and the whole is in the log or a file once the command has ended.
@@ -29,7 +28,7 @@ pub(super) struct Live {
     /// The output so far of each command that has written some.
     output: VecDeque<Output>,
     /// Requests nobody has answered.
-    waiting: Vec<(Request, Arc<Event>)>,
+    waiting: Vec<(OwnerRequest, Arc<Event>)>,
     /// Messages nobody has read.
     queue: Vec<QueuedInput>,
     /// Those that wait for a person to send them.
@@ -37,14 +36,6 @@ pub(super) struct Live {
     /// When the turn that is running started, here and in milliseconds since the Unix
     /// epoch.
     turn_since: Option<(Instant, u64)>,
-}
-
-#[derive(PartialEq, Eq)]
-enum Request {
-    Approval(ApprovalId),
-    Question(QuestionId),
-    Permission(PermissionId),
-    Grant(GrantId),
 }
 
 struct Output {
@@ -76,32 +67,14 @@ impl Live {
                 // What a person runs beside the turn goes on.
                 self.output.retain(|output| output.shell);
             }
-            EventPayload::ApprovalRequested { approval_id, .. } => self
-                .waiting
-                .push((Request::Approval(approval_id.clone()), Arc::clone(event))),
-            EventPayload::QuestionRequested { question_id, .. } => self
-                .waiting
-                .push((Request::Question(question_id.clone()), Arc::clone(event))),
-            EventPayload::PermissionRequested { permission_id, .. } => self.waiting.push((
-                Request::Permission(permission_id.clone()),
-                Arc::clone(event),
-            )),
-            EventPayload::GrantRequested { grant_id, .. } => self
-                .waiting
-                .push((Request::Grant(grant_id.clone()), Arc::clone(event))),
-            EventPayload::ApprovalResolved { approval_id, .. } => {
-                self.answered(&Request::Approval(approval_id.clone()));
-            }
-            EventPayload::QuestionResolved { question_id, .. } => {
-                self.answered(&Request::Question(question_id.clone()));
-            }
-            EventPayload::PermissionResolved { permission_id, .. } => {
-                self.answered(&Request::Permission(permission_id.clone()));
-            }
-            EventPayload::GrantResolved { grant_id, .. } => {
-                self.answered(&Request::Grant(grant_id.clone()));
-            }
-            _ => {}
+            payload => match OwnerRequest::asked(payload) {
+                // A surface has the form from whoever shows it, not from its record.
+                Some(OwnerRequest::Elicitation { .. }) => {}
+                Some(request) => self.waiting.push((request, Arc::clone(event))),
+                None => self
+                    .waiting
+                    .retain(|(request, _)| !request.is_answered_by(payload)),
+            },
         }
     }
 
@@ -149,10 +122,6 @@ impl Live {
 
     fn ended(&mut self, call: &CallId) {
         self.output.retain(|output| output.call != *call);
-    }
-
-    fn answered(&mut self, request: &Request) {
-        self.waiting.retain(|(waits, _)| waits != request);
     }
 
     /// The reply and output so far, as events that were not broadcast in one piece.

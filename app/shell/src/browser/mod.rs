@@ -33,6 +33,8 @@ pub enum Told {
     Wants {
         tab: String,
         address: String,
+        /// Whether somebody clicked or typed for it.
+        by_click: bool,
     },
     /// The process of the page ended, and the tab is still there.
     Crashed {

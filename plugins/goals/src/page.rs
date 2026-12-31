@@ -272,7 +272,7 @@ async fn do_it(
         PAUSE => slash::stop(track.pause()?, session).await,
         RESUME => {
             track.resume().await?;
-            return Ok(track.stands() == Some(Stands::NeedsInput));
+            return Ok(track.stands() == Some(Stands::AtLimit));
         }
         END => slash::stop(track.give_up()?, session).await,
         CHANGE => {

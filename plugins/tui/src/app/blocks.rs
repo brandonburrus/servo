@@ -3,7 +3,8 @@
 //! A session is read from its newest events back, so blocks go in front of the ones that
 //! are there. A place in the list would then name another block. A number does not: the
 //! ones that go in front get lower numbers, and everything that names a block goes on
-//! naming the same one.
+//! naming the same one. One that is taken out takes its number with it: no other block gets
+//! it, and what still names it finds nothing.
 
 use std::ops::{Index, IndexMut, Range};
 
@@ -19,6 +20,8 @@ pub(crate) struct Blocks {
     /// The number of the first one.
     start: usize,
     list: Vec<Block>,
+    /// The numbers of those that were taken out, lowest first. There are seldom any.
+    gone: Vec<usize>,
 }
 
 /// Blocks to be read, under the numbers they have.
@@ -26,6 +29,7 @@ pub(crate) struct Blocks {
 pub(crate) struct BlocksRef<'a> {
     start: usize,
     list: &'a [Block],
+    gone: &'a [usize],
 }
 
 impl Blocks {
@@ -33,7 +37,7 @@ impl Blocks {
     pub(crate) fn with_room() -> Self {
         Self {
             start: ROOM,
-            list: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -41,6 +45,7 @@ impl Blocks {
         BlocksRef {
             start: self.start,
             list: &self.list,
+            gone: &self.gone,
         }
     }
 
@@ -59,11 +64,17 @@ impl Blocks {
     }
 
     pub(crate) fn get_mut(&mut self, at: usize) -> Option<&mut Block> {
-        self.list.get_mut(at.checked_sub(self.start)?)
+        let place = self.all().place(at)?;
+        self.list.get_mut(place)
     }
 
     pub(crate) fn last(&self) -> Option<&Block> {
         self.list.last()
+    }
+
+    /// Whether there is none, though there may have been.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.is_empty()
     }
 
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, Block> {
@@ -71,7 +82,8 @@ impl Blocks {
     }
 
     pub(crate) fn numbered_mut(&mut self) -> impl Iterator<Item = (usize, &mut Block)> {
-        (self.start..).zip(self.list.iter_mut())
+        let Self { start, list, gone } = self;
+        numbers(*start, gone, *start).zip(list.iter_mut())
     }
 
     /// The number of the newest block that `wanted` is true of.
@@ -83,36 +95,87 @@ impl Blocks {
         self.list.push(block);
     }
 
-    /// Put `block` where the one numbered `at` is, which moves on by one with all after it.
-    pub(crate) fn insert(&mut self, at: usize, block: Block) {
-        self.list.insert(at - self.start, block);
-    }
-
-    /// Take the block numbered `at` out. Those after it move up by one.
-    pub(crate) fn remove(&mut self, at: usize) -> Block {
-        self.list.remove(at - self.start)
+    /// Take the block numbered `at` out, and its number with it.
+    pub(crate) fn remove(&mut self, at: usize) -> Option<Block> {
+        let place = self.all().place(at)?;
+        let gone = self.gone.partition_point(|&number| number < at);
+        self.gone.insert(gone, at);
+        Some(self.list.remove(place))
     }
 
     /// Take the block numbered `at` out with all after it.
     pub(crate) fn split_off(&mut self, at: usize) -> Vec<Block> {
-        self.list.split_off(at - self.start)
+        let place = self.all().places_before(at);
+        self.gone.retain(|&number| number < at);
+        self.list.split_off(place)
     }
 
-    /// Put `older` in front. No block that is there gets another number.
-    pub(crate) fn put_in_front(&mut self, older: Vec<Block>) {
-        self.start -= older.len();
-        self.list.splice(0..0, older);
+    /// Put `older` in front. No block that is there gets another number, and the first of
+    /// `older` gets the number that is as far before them as it was before the end of `older`.
+    pub(crate) fn put_in_front(&mut self, older: Self) {
+        let start = self.start - (older.end() - older.start);
+        let gone = older.gone.iter().map(|at| at - older.start + start);
+        self.gone.splice(0..0, gone);
+        self.list.splice(0..0, older.list);
+        self.start = start;
     }
+}
+
+/// The numbers from `from` on that are not among those `gone`, where none before `start` is one.
+fn numbers(start: usize, gone: &[usize], from: usize) -> impl Iterator<Item = usize> + use<'_> {
+    let from = from.max(start);
+    let mut gone = gone[gone.partition_point(|&at| at < from)..]
+        .iter()
+        .peekable();
+    (from..).filter(move |at| gone.next_if_eq(&at).is_none())
 }
 
 impl<'a> BlocksRef<'a> {
     /// The blocks before the one numbered `end`.
     pub(crate) fn until(self, end: usize) -> Self {
-        let kept = end.saturating_sub(self.start).min(self.list.len());
         Self {
-            list: &self.list[..kept],
+            list: &self.list[..self.places_before(end)],
+            gone: &self.gone[..self.gone.partition_point(|&at| at < end)],
             ..self
         }
+    }
+
+    /// How many blocks have a number before `at`.
+    fn places_before(self, at: usize) -> usize {
+        let gone = self.gone.partition_point(|&number| number < at);
+        at.saturating_sub(self.start + gone).min(self.list.len())
+    }
+
+    /// Where the block numbered `at` is in the list.
+    fn place(self, at: usize) -> Option<usize> {
+        let gone = match self.gone {
+            [] => 0,
+            gone => gone.binary_search(&at).err()?,
+        };
+        at.checked_sub(self.start + gone)
+            .filter(|&place| place < self.list.len())
+    }
+
+    /// Whether there is none, though there may have been.
+    pub(crate) fn is_empty(self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// The numbers of the blocks in `range`, lowest first.
+    pub(crate) fn numbers(self, range: Range<usize>) -> impl Iterator<Item = usize> + use<'a> {
+        let end = range.end.min(self.end());
+        numbers(self.start, self.gone, range.start).take_while(move |&at| at < end)
+    }
+
+    /// The number of the last block before the one numbered `at`.
+    pub(crate) fn number_before(self, at: usize) -> Option<usize> {
+        let mut before = self.start..at.min(self.end());
+        before.rfind(|&at| self.place(at).is_some())
+    }
+
+    /// The number of the last block.
+    pub(crate) fn last_number(self) -> Option<usize> {
+        self.number_before(self.end())
     }
 }
 
@@ -126,13 +189,13 @@ impl Index<usize> for Blocks {
     type Output = Block;
 
     fn index(&self, at: usize) -> &Block {
-        &self.list[at - self.start]
+        self.get(at).expect("the block is there")
     }
 }
 
 impl IndexMut<usize> for Blocks {
     fn index_mut(&mut self, at: usize) -> &mut Block {
-        &mut self.list[at - self.start]
+        self.get_mut(at).expect("the block is there")
     }
 }
 
@@ -144,38 +207,38 @@ impl<'a> BlocksRef<'a> {
 
     /// The number after the last one's.
     pub(crate) fn end(self) -> usize {
-        self.start + self.list.len()
+        self.start + self.list.len() + self.gone.len()
     }
 
-    /// How many there are, which is no number of any.
-    pub(crate) fn count(self) -> usize {
-        self.list.len()
+    /// How many numbers there are from the first to the last one, which is no number of any.
+    pub(crate) fn span(self) -> usize {
+        self.end() - self.start
     }
 
     pub(crate) fn get(self, at: usize) -> Option<&'a Block> {
-        self.list.get(at.checked_sub(self.start)?)
+        self.list.get(self.place(at)?)
     }
 
-    /// The ones before the block numbered `end`.
-    pub(crate) fn before(self, end: usize) -> Self {
-        let count = end.saturating_sub(self.start).min(self.list.len());
-        Self {
-            start: self.start,
-            list: &self.list[..count],
-        }
-    }
-
-    /// The blocks numbered `range`, when all of them are there.
+    /// The blocks numbered within `range`, when none of it lies outside of what there is.
     pub(crate) fn slice(self, range: Range<usize>) -> Option<&'a [Block]> {
-        let from = range.start.checked_sub(self.start)?;
-        self.list.get(from..range.end.checked_sub(self.start)?)
+        if range.start < self.start || range.end > self.end() {
+            return None;
+        }
+        self.list
+            .get(self.places_before(range.start)..self.places_before(range.end))
     }
 
     pub(crate) fn rposition(self, wanted: impl FnMut(&Block) -> bool) -> Option<usize> {
-        self.list
-            .iter()
-            .rposition(wanted)
-            .map(|index| self.start + index)
+        let place = self.list.iter().rposition(wanted)?;
+        // Each number that is gone before it is one more to skip.
+        let mut at = self.start + place;
+        for &gone in self.gone {
+            if gone > at {
+                break;
+            }
+            at += 1;
+        }
+        Some(at)
     }
 }
 
@@ -183,7 +246,7 @@ impl Index<usize> for BlocksRef<'_> {
     type Output = Block;
 
     fn index(&self, at: usize) -> &Block {
-        &self.list[at - self.start]
+        self.get(at).expect("the block is there")
     }
 }
 
@@ -196,13 +259,20 @@ mod whole {
 
     impl From<Vec<Block>> for Blocks {
         fn from(list: Vec<Block>) -> Self {
-            Self { start: 0, list }
+            Self {
+                list,
+                ..Self::default()
+            }
         }
     }
 
     impl<'a> From<&'a [Block]> for BlocksRef<'a> {
         fn from(list: &'a [Block]) -> Self {
-            Self { start: 0, list }
+            Self {
+                start: 0,
+                list,
+                gone: &[],
+            }
         }
     }
 

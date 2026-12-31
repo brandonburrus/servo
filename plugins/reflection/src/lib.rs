@@ -17,9 +17,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use servo_agent_sdk::helpers::words::line;
 use servo_agent_sdk::{
     HelpTopic, Manifest, Memories, MemoryWhat, NarrowRule, Plugin, PluginConfig, Registry, Result,
-    SlashCommandOptions, display_safe,
+    SlashCommandOptions,
 };
 
 use crate::kept::Kept;
@@ -109,14 +110,14 @@ impl Plugin for ReflectionPlugin {
                     kept: Kept::new(home),
                     project: project.to_string_lossy().into_owned(),
                     settings,
-                    memories: host.memories(),
+                    memories: host.service(),
                     root: host.project_root().or(host.cwd()).map(Path::to_path_buf),
-                    context: host.context_sources(),
-                    workflows: host.workflow_sources(),
-                    agents: host.agent_sources(),
-                    skills: host.skill_sources(),
-                    hooks: host.hook_sources(),
-                    servers: host.mcp_sources(),
+                    context: host.service(),
+                    workflows: host.service(),
+                    agents: host.service(),
+                    skills: host.service(),
+                    hooks: host.service(),
+                    servers: host.service(),
                     hub: Arc::clone(&self.hub),
                 });
                 self.hub.lock().latest = Some(Arc::clone(&reflection));
@@ -167,16 +168,6 @@ fn declined(memories: &Memories) -> Value {
             (about, true) => json!(format!("the removal of: {about}")),
         })
         .collect()
-}
-
-/// `text` on one line that draws as itself, with at most `most` characters.
-fn line(text: &str, most: usize) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let line = display_safe(&words.join(" ")).trim().to_owned();
-    if line.chars().count() <= most {
-        return line;
-    }
-    line.chars().take(most - 1).chain(['\u{2026}']).collect()
 }
 
 /// An amount of millionths of a US dollar.

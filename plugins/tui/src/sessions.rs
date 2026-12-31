@@ -180,6 +180,8 @@ enum Over {
     More {
         picker: Picker,
         acts: Vec<Act>,
+        /// The session that had the cursor when this came up.
+        id: Option<SessionId>,
     },
     /// What goes with a session is being read. It takes the keys at once, or an `Enter` that
     /// was meant for the question would open the session.
@@ -354,7 +356,7 @@ impl Screen {
     pub(crate) fn mode(&self) -> Mode {
         let any = self.selected().is_some();
         if let Some(compose) = &self.compose {
-            return match compose.waits {
+            return match compose.waits.is_some() {
                 true => Mode::Starting,
                 false if compose.folders.is_some() => Mode::Folder,
                 false => Mode::Task,
@@ -532,7 +534,7 @@ impl Screen {
                     _ => Outcome::Stay,
                 }
             }
-            Some(Over::More { picker, acts }) => {
+            Some(Over::More { picker, acts, id }) => {
                 if let Some(scroll) = keymap.scroll(key, Context::Picker) {
                     picker.scroll(scroll);
                     return Outcome::Stay;
@@ -543,8 +545,9 @@ impl Screen {
                     Some(KeyAction::PickerCancel) => self.over = None,
                     Some(KeyAction::PickerChoose) => {
                         let act = picker.picked().and_then(|at| acts.get(at)).copied();
+                        let id = id.take();
                         self.over = None;
-                        return act.map_or(Outcome::Stay, |act| self.act(act));
+                        return act.map_or(Outcome::Stay, |act| self.act_on(act, id));
                     }
                     _ => {}
                 }
@@ -889,10 +892,18 @@ impl Screen {
         });
         let title = self.selected().map_or("Sessions", |row| &row.title);
         let picker = Picker::new(title, items.collect(), acts.len());
-        self.over = Some(Over::More { picker, acts });
+        // The list moves under this one, so what is chosen is done to this session.
+        let id = self.selected().map(|row| row.id.clone());
+        self.over = Some(Over::More { picker, acts, id });
     }
 
     fn act(&mut self, act: Act) -> Outcome {
+        let id = self.selected().map(|row| row.id.clone());
+        self.act_on(act, id)
+    }
+
+    /// Do `act`, to the session `id` where it is one that a session takes.
+    fn act_on(&mut self, act: Act, id: Option<SessionId>) -> Outcome {
         if act == Act::Scope {
             match self.searching {
                 true => {
@@ -906,10 +917,14 @@ impl Screen {
             }
             return Outcome::Stay;
         }
-        let Some(row) = self.selected() else {
+        let Some(id) = id else {
             return Outcome::Stay;
         };
-        let (id, title) = (row.id.clone(), row.title.clone());
+        let Some(row) = self.rows.iter().find(|row| row.id == id) else {
+            self.refuse("That session is not listed any more");
+            return Outcome::Stay;
+        };
+        let title = row.title.clone();
         match act {
             Act::Stop if self.is_current(&id) => {
                 self.refuse("This session is open here, and /quit ends it");
@@ -957,7 +972,7 @@ impl Screen {
     /// has gone on to something else. It is in a box, since the cursor is on another session.
     pub(crate) fn asks_to_delete(&mut self, title: String, deletion: Deletion) {
         self.notice = None;
-        if self.over.is_none() && self.preview.is_none() {
+        if self.over.is_none() && self.preview.is_none() && self.compose.is_none() {
             let question = Question::new(deletion.id.clone(), title, deletion).in_a_box();
             self.over = Some(Over::Delete(Box::new(question)));
         }
@@ -1176,120 +1191,64 @@ impl Screen {
 
     /// Say what came of what was asked. Answers with a session that is to be opened now.
     fn told(&mut self, told: Told) -> Option<Chosen> {
+        if let Some((said, refused)) = told.says(self.look.machine().map(|it| &**it)) {
+            match refused {
+                true => self.refuse(&said),
+                false => self.say(said),
+            }
+        }
         match told {
             Told::Started(starting, started) => return self.has_started(*starting, started),
-            Told::Stopped { title, stopped } => match stopped {
-                Ok(()) => self.say(format!("{title} was stopped")),
-                Err(error) => {
-                    self.refuse(&format!("{title} could not be stopped: {}", why(&error)))
-                }
-            },
-            Told::Renamed(Ok(name)) => self.say(format!("It is called {} now", plain(&name))),
-            Told::Renamed(Err(error)) => {
-                self.refuse(&format!("It was not renamed: {}", why(&error)))
-            }
             Told::Sent { sent: Ok(()), .. } => self.notice = None,
             Told::Sent {
                 id,
-                title,
                 draft,
-                sent: Err(error),
-            } => {
-                self.refuse(&format!("{title} did not take it: {}", why(&error)));
-                match self.preview.as_mut().filter(|preview| preview.id == id) {
-                    Some(preview) => preview.give_back(draft),
-                    None => self.drafts.give_back(&id, draft),
-                }
-            }
-            Told::Answered { title, came } => {
-                if let Some(problem) = came.problem() {
-                    self.refuse(&format!("{title}: {problem}"));
-                }
-            }
-            Told::Kept(kept, Ok(_)) => self.say(match kept {
-                true => "Its files are kept from every cleanup".to_owned(),
-                false => "A cleanup may remove its files again".to_owned(),
-            }),
-            Told::Kept(_, Err(error)) => {
-                self.refuse(&format!("That could not be changed: {}", why(&error)));
-            }
-            Told::Exported(Ok(path)) => {
-                self.say(exported(&path, self.look.machine().map(|it| &**it)))
-            }
-            Told::Exported(Err(error)) => {
-                self.refuse(&format!("It was not exported: {}", why(&error)));
-            }
-            Told::Archived(archived, Ok(_)) => self.say(match archived {
-                true => "Archived. A search still finds it".to_owned(),
-                false => "Not archived any more".to_owned(),
-            }),
-            Told::Archived(true, Err(error)) => {
-                self.refuse(&format!("It was not archived: {}", why(&error)));
-            }
-            Told::Archived(false, Err(error)) => {
-                self.refuse(&format!("It is still archived: {}", why(&error)));
-            }
+                sent: Err(_),
+                ..
+            } => match self.preview.as_mut().filter(|preview| preview.id == id) {
+                Some(preview) => preview.give_back(draft),
+                None => self.drafts.give_back(&id, draft),
+            },
             Told::Deletion {
                 id,
                 title,
                 deletion,
             } => self.asks_with(id, title, deletion),
             Told::Deleted {
-                title,
-                deleted: Ok(deleted),
+                id,
+                deleted: Err(_),
                 ..
             } => {
-                let mut said = vec![format!("Deleted {title}")];
-                said.extend(deleted.kept.iter().map(|kept| {
-                    format!(
-                        "Its worktree {} stays, because a hook blocked its removal: {}",
-                        plain(&kept.place),
-                        plain(&kept.reason)
-                    )
-                }));
-                if !deleted.left.is_empty() {
-                    said.push(format!(
-                        "The next start tries again to remove the rest: {}",
-                        plain(&deleted.left.join("; "))
-                    ));
-                }
-                self.say(said.join(". "));
-            }
-            Told::Deleted {
-                id,
-                title,
-                deleted: Err(error),
-            } => {
+                // The cursor is on another one by now.
                 self.gone.retain(|gone| *gone != id);
                 self.arrange();
-                // The cursor is on another one by now.
-                self.refuse(&format!("{title} was not deleted: {}", why(&error)));
             }
-            Told::Seen(Ok(())) => {}
-            Told::Seen(Err(error)) => {
-                self.refuse(&format!("It could not be marked as seen: {}", why(&error)));
-            }
+            _ => {}
         }
         None
     }
 
     fn has_started(&mut self, starting: Starting, started: Result<SessionId>) -> Option<Chosen> {
         // Whoever went back meanwhile is not taken to it, and may write another one.
-        let waits = self.compose.as_ref().is_some_and(|compose| compose.waits);
+        let waits = self
+            .compose
+            .as_ref()
+            .is_some_and(|compose| compose.waits == Some(starting.serial));
         let title = starting.title();
         let id = match started {
             Ok(id) => id,
             Err(error) if waits => {
                 if let Some(compose) = &mut self.compose {
-                    compose.waits = false;
+                    compose.waits = None;
                 }
                 self.refuse(&format!("It did not start: {}", why(&error)));
                 return None;
             }
             Err(error) => {
+                // One that waits for another start does not keep what is put in it.
                 match &mut self.compose {
-                    Some(compose) => compose.give_back(starting.draft),
-                    None => self.drafts.give_back_new(starting.draft),
+                    Some(compose) if compose.waits.is_none() => compose.give_back(starting.draft),
+                    _ => self.drafts.give_back_new(starting.draft),
                 }
                 self.refuse(&format!("{title} did not start: {}", why(&error)));
                 return None;
@@ -1313,6 +1272,78 @@ impl Screen {
         }
         self.say(format!("Started {title}"));
         None
+    }
+}
+
+impl Told {
+    /// What there is to say of it, and whether it says that something was refused. It is the
+    /// same with the screen up and without it. A start is for [`Screen::has_started`], and
+    /// what goes with a session is a question and not a line.
+    pub(super) fn says(&self, machine: Option<&Machine>) -> Option<(String, bool)> {
+        let done = |said: String| Some((said, false));
+        let not = |said: String| Some((said, true));
+        match self {
+            Told::Started(..) | Told::Deletion { .. } => None,
+            Told::Sent { sent: Ok(()), .. } | Told::Seen(Ok(())) => None,
+            Told::Stopped { title, stopped } => match stopped {
+                Ok(()) => done(format!("{title} was stopped")),
+                Err(error) => not(format!("{title} could not be stopped: {}", why(error))),
+            },
+            Told::Renamed(Ok(name)) => done(format!("It is called {} now", plain(name))),
+            Told::Renamed(Err(error)) => not(format!("It was not renamed: {}", why(error))),
+            Told::Sent {
+                title,
+                sent: Err(error),
+                ..
+            } => not(format!("{title} did not take it: {}", why(error))),
+            Told::Answered { title, came } => came
+                .problem()
+                .map(|problem| (format!("{title}: {problem}"), true)),
+            Told::Kept(kept, Ok(_)) => done(match kept {
+                true => "Its files are kept from every cleanup".to_owned(),
+                false => "A cleanup may remove its files again".to_owned(),
+            }),
+            Told::Kept(_, Err(error)) => not(format!("That could not be changed: {}", why(error))),
+            Told::Exported(Ok(path)) => done(exported(path, machine)),
+            Told::Exported(Err(error)) => not(format!("It was not exported: {}", why(error))),
+            Told::Archived(archived, Ok(_)) => done(match archived {
+                true => "Archived. A search still finds it".to_owned(),
+                false => "Not archived any more".to_owned(),
+            }),
+            Told::Archived(true, Err(error)) => not(format!("It was not archived: {}", why(error))),
+            Told::Archived(false, Err(error)) => {
+                not(format!("It is still archived: {}", why(error)))
+            }
+            Told::Deleted {
+                title,
+                deleted: Ok(deleted),
+                ..
+            } => {
+                let mut said = vec![format!("Deleted {title}")];
+                said.extend(deleted.kept.iter().map(|kept| {
+                    format!(
+                        "Its worktree {} stays, because a hook blocked its removal: {}",
+                        plain(&kept.place),
+                        plain(&kept.reason)
+                    )
+                }));
+                if !deleted.left.is_empty() {
+                    said.push(format!(
+                        "The next start tries again to remove the rest: {}",
+                        plain(&deleted.left.join("; "))
+                    ));
+                }
+                done(said.join(". "))
+            }
+            Told::Deleted {
+                title,
+                deleted: Err(error),
+                ..
+            } => not(format!("{title} was not deleted: {}", why(error))),
+            Told::Seen(Err(error)) => {
+                not(format!("It could not be marked as seen: {}", why(error)))
+            }
+        }
     }
 }
 

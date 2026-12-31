@@ -1,5 +1,5 @@
 import { Problem } from "../model/server";
-import type * as Servo from "servo-protocol";
+import * as Servo from "servo-protocol";
 import type { Given } from "../model/attach";
 import type { Chromium } from "../model/browser/views";
 import type { Host, Standing, StoreFile } from "../model/host";
@@ -88,7 +88,7 @@ export class SceneHost implements Host {
     const pulled = this.pulls(method, params as { root?: string; number?: number });
     if (pulled) return pulled;
     switch (method) {
-      case "hello": return { home: "/Users/sam/.servo", user_home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
+      case "hello": return { home: "/Users/sam/.servo", user_home: "/Users/sam", protocol: Servo.PROTOCOL, version: "0.0.0" } satisfies Servo.Welcome;
       case "config.app": return SETTINGS[method];
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
@@ -200,6 +200,9 @@ export class SceneHost implements Host {
   }
   async chooseSave(name: string) {
     return `/Users/sam/Desktop/${name}`;
+  }
+  async saved(out: string) {
+    return out;
   }
   async chooseFiles() {
     return [];

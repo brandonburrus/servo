@@ -9,8 +9,12 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::config::Endpoint;
 use crate::config::KeySource;
 use crate::provider::GenerateContentFactory;
+use crate::provider::api::HttpProvider;
+use servo_agent_sdk::{ModelDelta, ModelRequest, Provider as _, Result};
+use tokio_util::sync::CancellationToken;
 
 fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
     Endpoint {
@@ -22,9 +26,8 @@ fn endpoint(base_url: &str, extra_body: Value) -> Endpoint {
     }
 }
 
-fn subject(base_url: &str) -> GenerateContent {
-    GenerateContent::with_key(&endpoint(base_url, json!({})), "gemini-helium", "key-test")
-        .expect("builds")
+fn subject(base_url: &str) -> HttpProvider {
+    provider(&endpoint(base_url, json!({})), "gemini-helium", "key-test").expect("builds")
 }
 
 fn request(params: Value) -> ModelRequest {
@@ -64,7 +67,7 @@ async fn serve_once(
     (format!("http://{address}/v1beta"), handle)
 }
 
-async fn send(provider: &GenerateContent, params: Value) -> Result<Vec<ModelDelta>> {
+async fn send(provider: &HttpProvider, params: Value) -> Result<Vec<ModelDelta>> {
     let wire = provider.encode(&request(params)).expect("encodes");
     let stream = provider.send(wire, CancellationToken::new()).await?;
     stream.collect::<Vec<_>>().await.into_iter().collect()
@@ -124,12 +127,7 @@ async fn a_request_that_does_not_stream_uses_the_other_method() {
 
 #[test]
 fn the_url_keeps_a_gateways_model_id_and_query() {
-    let url = |base_url: &str, model: &str| {
-        GenerateContent::with_key(&endpoint(base_url, json!({})), model, "k")
-            .expect("builds")
-            .url(true)
-            .map(|url| url.to_string())
-    };
+    let url = |base_url: &str, model: &str| (API.url)(base_url, model, true).map(|(url, _)| url);
     let method = "streamGenerateContent";
     for (base_url, model, wanted) in [
         (
@@ -226,8 +224,7 @@ fn stored_data_and_discarded_answers_are_refused_wherever_they_are_set() {
             "candidateCount",
         ),
     ] {
-        let error = GenerateContent::with_key(&endpoint("http://h", body.clone()), "m", "k")
-            .expect_err("refused");
+        let error = provider(&endpoint("http://h", body.clone()), "m", "k").expect_err("refused");
         assert!(error.to_string().contains(says), "{error}");
         let error = subject("http://h")
             .encode(&request(body))
@@ -235,7 +232,7 @@ fn stored_data_and_discarded_answers_are_refused_wherever_they_are_set() {
         assert!(error.to_string().contains(says), "{error}");
     }
     let harmless = json!({"cachedContent": null, "generationConfig": {"candidateCount": 1}});
-    GenerateContent::with_key(&endpoint("http://h", harmless), "m", "k").expect("builds");
+    provider(&endpoint("http://h", harmless), "m", "k").expect("builds");
 }
 
 #[test]
@@ -258,7 +255,7 @@ fn a_setting_the_api_cannot_honor_is_refused() {
 #[test]
 fn printing_the_provider_shows_no_credential() {
     let endpoint = endpoint("https://user:hunter2@host/v1", json!({"labels": "private"}));
-    let provider = GenerateContent::with_key(&endpoint, "m", "key-test").expect("builds");
+    let provider = provider(&endpoint, "m", "key-test").expect("builds");
     let printed = format!("{provider:?}");
     for secret in ["key-test", "hunter2", "private", "blue"] {
         assert!(!printed.contains(secret), "{printed}");
@@ -330,4 +327,15 @@ async fn an_error_is_logged_as_the_kind_its_status_word_says_it_is() {
             );
         }
     }
+}
+
+fn provider(endpoint: &Endpoint, model: &str, key: &str) -> Result<HttpProvider> {
+    HttpProvider::new(
+        &API,
+        &endpoint.base_url,
+        &endpoint.extra_body,
+        &endpoint.headers,
+        model,
+        key,
+    )
 }

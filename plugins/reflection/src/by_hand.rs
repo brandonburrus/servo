@@ -6,18 +6,19 @@
 //! is noted with the place where it stands, and nothing of what was said. A call of its own
 //! then writes the workflow, which the `workflows` plugin has to find right.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+use servo_agent_sdk::helpers::front_matter;
 use servo_agent_sdk::{
     KnownWorkflow, PastTask, PastWhat, SessionId, WorkflowSources, display_safe,
 };
 
-use crate::files;
+use crate::files::{self, ByProject};
 use crate::kept::{Kept, now};
 use crate::suggest::Flow;
 use crate::text::{self, Text};
@@ -137,7 +138,8 @@ pub(crate) enum Came {
 fn came<'de, D: Deserializer<'de>>(from: D) -> Result<Came, D::Error> {
     Ok(match Value::deserialize(from)? {
         Value::Bool(true) => Came::Helper,
-        other => serde_json::from_value(other).unwrap_or_default(),
+        Value::Bool(false) => Came::Directed,
+        other => serde_json::from_value(other).map_err(serde::de::Error::custom)?,
     })
 }
 
@@ -157,31 +159,27 @@ pub(crate) struct Noted {
     pub(crate) came: Came,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Notebook {
-    projects: BTreeMap<String, Vec<Noted>>,
-}
+type Notebook = ByProject<Noted>;
 
 impl Kept {
     /// What came up once in `project`, in a session that is still there.
-    pub(crate) fn noted(&self, project: &str) -> Vec<Noted> {
-        let mut book: Notebook = files::read(&self.folder().join(FILE)).unwrap_or_default();
-        let mut noted = book.projects.remove(project).unwrap_or_default();
+    pub(crate) fn noted(&self, project: &str) -> io::Result<Vec<Noted>> {
+        let book: Option<Notebook> = files::read(&self.folder().join(FILE))?;
+        let mut noted = book.unwrap_or_default().of(project);
         noted.retain(|one| {
             let session = self.has_session(&SessionId::from(one.session.as_str()));
             session && now() - one.at < NOTED
         });
-        noted
+        Ok(noted)
     }
 
     /// Only who has the lock calls this.
     pub(crate) fn note(&self, project: &str, mut noted: Vec<Noted>) -> io::Result<()> {
         files::private_dir(&self.folder())?;
         let file = self.folder().join(FILE);
-        let mut book: Notebook = files::read(&file).unwrap_or_default();
+        let mut book: Notebook = files::read(&file)?.unwrap_or_default();
         noted.drain(..noted.len().saturating_sub(MOST_NOTED));
-        book.projects.insert(project.to_owned(), noted);
+        book.change(project, |there| *there = noted);
         files::write(&file, &book)
     }
 }
@@ -369,6 +367,9 @@ pub(crate) struct Evidence<'a> {
     pub(crate) declined: Value,
 }
 
+/// The fewest requests that a new workflow may take.
+const FEWEST: u64 = 20;
+
 impl Evidence<'_> {
     /// What the call reads, with what was `wrong` with its last text.
     pub(crate) fn input(&self, wrong: Option<(&str, &str)>) -> String {
@@ -432,8 +433,7 @@ impl Evidence<'_> {
         let text = match old {
             // That one has the limits that somebody chose for it.
             Some(_) => format!("{}\n", text.trim()),
-            None => with_limits(text, self.requests())
-                .ok_or("it does not start with front matter between two lines of `---`")?,
+            None => with_limits(text, self.requests()).ok_or(NO_FRONT)?,
         };
         let flow = checked(sources, &text, old)?;
         match same_as {
@@ -457,7 +457,7 @@ impl Evidence<'_> {
     /// What a run may take: three times what it took by hand.
     fn requests(&self) -> u64 {
         let most = self.times.iter().map(|time| time.requests).max();
-        (most.unwrap_or(0) * 3).clamp(20, 1_000)
+        (most.unwrap_or(0) * 3).clamp(FEWEST, 1_000)
     }
 }
 
@@ -518,26 +518,40 @@ pub(crate) enum Written {
     Nothing(&'static str),
 }
 
-/// `text` with `requests` as its only limit. `None` without front matter.
-fn with_limits(text: &str, requests: u64) -> Option<String> {
-    let mut lines = text.trim().lines();
-    if lines.next()?.trim_end() != "---" {
-        return None;
-    }
-    let mut new = vec!["---".to_owned()];
-    let (mut is_front, mut in_limits) = (true, false);
-    for line in lines {
-        if is_front && line.trim_end() == "---" {
-            new.push(format!("limits: {{ requests: {requests} }}"));
-            is_front = false;
-        }
-        in_limits =
-            is_front && (line.starts_with("limits:") || in_limits && line.starts_with([' ', '\t']));
+/// What is wrong with a text that [`with_limits`] gives nothing for.
+pub(crate) const NO_FRONT: &str = "it does not start with front matter between two lines of `---`";
+
+/// `text` with `requests` as its only limit. `None` without front matter that can be read.
+pub(crate) fn with_limits(text: &str, requests: u64) -> Option<String> {
+    let front = front_matter::split(text.trim()).ok()??;
+    let mut new = vec!["---"];
+    let mut in_limits = false;
+    for line in front.yaml.lines() {
+        in_limits = line.starts_with("limits:") || in_limits && line.starts_with([' ', '\t']);
         if !in_limits {
-            new.push(line.to_owned());
+            new.push(line);
         }
     }
-    (!is_front).then(|| new.join("\n") + "\n")
+    let limits = format!("limits: {{ requests: {requests} }}");
+    let new = format!(
+        "{}\n{limits}\n---\n{}\n",
+        new.join("\n"),
+        front.body.trim_end()
+    );
+    // However the ones of a model were spelled.
+    (limits_of(&new)? == json!({ "requests": requests })).then_some(new)
+}
+
+fn limits_of(text: &str) -> Option<Value> {
+    let front = front_matter::split(text).ok()??;
+    front.fields().ok()?.remove("limits")
+}
+
+/// How many requests [`with_limits`] gave `text`, or the fewest that any gets.
+pub(crate) fn requests_of(text: &str) -> u64 {
+    let limits = limits_of(text.trim());
+    let requests = limits.and_then(|limits| limits["requests"].as_u64());
+    requests.unwrap_or(FEWEST)
 }
 
 /// The file of the workflow `name`, by its path in the project.

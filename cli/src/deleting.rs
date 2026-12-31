@@ -4,8 +4,6 @@
 //! All that goes is written down before any of it does. So a crash, or something that
 //! cannot be removed now, leaves work for the next start and never half a session.
 
-use std::path::Path;
-
 use servo_agent_core::storage::{self, Contents, Deletes, Deleting, Going, Plan, TrimRefusal};
 use servo_agent_core::{LockedDir, SessionStore, StoreError};
 use servo_agent_sdk::{Deletion, Kept, SessionId};
@@ -13,6 +11,7 @@ use servo_agent_sdk::{Deletion, Kept, SessionId};
 use crate::agent::deleting::{self as outside, Hooks};
 use crate::app::{self, Given};
 use crate::args::Fail;
+use crate::sessions::working::Working;
 use crate::sessions::{self, archiving};
 use crate::unsaved;
 
@@ -190,7 +189,7 @@ fn carry_out(
 
 #[cfg(feature = "tui")]
 fn forget(store: &SessionStore, prompts: &[String]) -> std::io::Result<()> {
-    let home = store.root().parent().unwrap_or(Path::new("."));
+    let home = store.root().parent().unwrap_or(std::path::Path::new("."));
     servo_agent_tui::forget(home, prompts)
 }
 
@@ -224,13 +223,13 @@ fn found(
     hooks: Hooks,
 ) -> Result<(Deletion, Going, Option<String>), Fail> {
     let id = contents.sessions[0].clone();
-    let others = outside::folders(store, &contents.sessions).map_err(|why| {
+    let others = Working::read(store, &contents.sessions).map_err(|why| {
         Fail::new(
             format!("the other sessions could not be read: {why}"),
             "servo session ls shows what is stored",
         )
     })?;
-    let home = app::user_home(&std::env::vars().collect());
+    let home = app::own_home();
     let found = outside::look(&contents, &others, home.as_deref(), overrides, hooks);
     let deletion = Deletion::new(id, contents.last_used)
         .with_title(contents.title)

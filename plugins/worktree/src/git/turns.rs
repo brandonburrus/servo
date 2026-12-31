@@ -7,22 +7,25 @@
 //! and nothing else of Servo's. Out here nothing is written to it, only read or removed.
 
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::changes::git::{self as compare, Problem};
+use servo_agent_sdk::helpers::files;
 use servo_agent_sdk::{ChangedFile, StorageRoom};
 
 use super::agent::{Copied, Repo, Sandbox, Scratch, as_now, no_worktree_for, quoted};
-use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, reason};
+use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, private_dir, reason, unwritable};
 
 /// The folder that the sandbox can write, in the plugin's own folder of the session.
 pub(crate) const STORE: &str = "turns";
 
 /// What each turn left, beside that folder.
 const RECORD: &str = "turns.json";
+
+/// The most that is read of the record, which stays far below it.
+const MOST_RECORD: u64 = 16 * 1024 * 1024;
 
 /// How much one turn may add. More than this is a data set and not work on the project.
 const MOST_ADDED: u64 = 100 * 1024 * 1024;
@@ -57,6 +60,8 @@ struct Record {
     turns: Vec<Turn>,
     /// How many were let go since the folder was last cleared of what only they had.
     let_go: usize,
+    /// Whether turns older than these were dropped from the list.
+    dropped: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,25 +94,24 @@ pub struct Snapshot {
 }
 
 impl Record {
-    fn read(dir: &Path) -> Self {
-        fs::read(dir.join(RECORD))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    /// The record in `dir`, empty when there is none. One that cannot be read is an
+    /// error, so that nothing is deleted on the strength of it.
+    fn read(dir: &Path) -> Result<Self, Refusal> {
+        let path = dir.join(RECORD);
+        let unreadable = |error: &dyn std::fmt::Display| {
+            Refusal::new(format!("could not read {}: {error}", path.display()))
+        };
+        files::read_json(&path, MOST_RECORD)
+            .map(Option::unwrap_or_default)
+            .map_err(|error| unreadable(&error))
     }
 
     fn write(&self, dir: &Path) -> Result<(), Refusal> {
         let path = dir.join(RECORD);
-        let new = dir.join(format!("{RECORD}.new"));
-        let write = || -> std::io::Result<()> {
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            options.open(&new)?.write_all(&serde_json::to_vec(self)?)?;
-            fs::rename(&new, &path)
-        };
-        write().map_err(|error| unwritable(&path, &error))
+        serde_json::to_vec(self)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| files::replace(&path, &bytes))
+            .map_err(|error| unwritable(&path, &error))
     }
 
     /// Say of every turn whose files are known that they are not, because of `why`.
@@ -136,6 +140,14 @@ impl Record {
             });
         }
         self.let_go += extra;
+        // Entries are read at every command, so the list stays within a bound. Some
+        // turns without files stay on it, to say why they have none.
+        let longest = most.saturating_mul(2).max(most.saturating_add(LET_GO));
+        let over = self.turns.len().saturating_sub(longest);
+        if over > 0 {
+            self.turns.drain(..over);
+            self.dropped = true;
+        }
     }
 
     /// The turns whose files take space, the oldest first.
@@ -144,20 +156,6 @@ impl Record {
             .iter_mut()
             .filter(|turn| matches!(&turn.files, Files::Kept { head, commit } if head != commit))
     }
-}
-
-fn unwritable(path: &Path, error: &std::io::Error) -> Refusal {
-    Refusal::new(format!("could not write {}: {error}", path.display()))
-}
-
-fn private_dir(path: &Path) -> Result<(), Refusal> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(path)
-        .map_err(|error| unwritable(path, &error))
 }
 
 /// The folder in `dir`, the plugin's own folder of a session, that a [`Sandbox`] for
@@ -198,7 +196,7 @@ pub(crate) fn record(
     let sandbox = session.sandbox;
     let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let checkout = checkout_of(cwd)?;
-    let mut record = Record::read(dir);
+    let mut record = Record::read(dir)?;
     if record.repository != checkout.common_dir {
         // What was borrowed from another repository is not in this one.
         record.forget("the session worked in another repository then");
@@ -319,7 +317,7 @@ fn size(dir: &Path) -> u64 {
 
 /// Whether files of a turn in `dir` take space.
 pub(crate) fn is_stored(dir: &Path) -> bool {
-    Record::read(dir).stored().next().is_some()
+    Record::read(dir).is_ok_and(|mut record| record.stored().next().is_some())
 }
 
 /// Let the oldest turns in `dir` go until the `bytes` that the host asked for are free, for
@@ -336,7 +334,7 @@ pub(crate) fn make_room(
 ) -> Result<(), Refusal> {
     let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let checkout = checkout_of(cwd)?;
-    let mut record = Record::read(dir);
+    let mut record = Record::read(dir)?;
     // What stays is written again with the help of the repository it is of.
     if record.repository != checkout.common_dir {
         return Ok(());
@@ -479,9 +477,12 @@ pub fn find(
     unread: &dyn Fn(&Path) -> bool,
 ) -> Result<Result<Snapshot, String>, Refusal> {
     let checkout = checkout_of(source)?;
-    let record = Record::read(dir);
+    let record = Record::read(dir)?;
     let Some(known) = record.turns.iter().find(|known| known.id == turn) else {
-        return Ok(Err("none were recorded when it ended".to_owned()));
+        return Ok(Err(match record.dropped {
+            true => "they are no longer kept".to_owned(),
+            false => "none were recorded when it ended".to_owned(),
+        }));
     };
     let (head, commit) = match &known.files {
         Files::Unknown(why) => return Ok(Err(why.clone())),
@@ -608,7 +609,8 @@ impl Snapshot {
 ///
 /// The files could not be copied. The fork then knows of none.
 pub fn hand_on(from: &Path, to: &Path, turns: &[impl AsRef<str>]) -> std::io::Result<()> {
-    let mut record = Record::read(from);
+    let mut record =
+        Record::read(from).map_err(|refusal| std::io::Error::other(refusal.problem))?;
     record
         .turns
         .retain(|known| turns.iter().any(|turn| turn.as_ref() == known.id));

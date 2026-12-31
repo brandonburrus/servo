@@ -134,11 +134,7 @@ pub enum ApprovalDecision {
 impl ApprovalDecision {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::AllowOnce => "allow_once",
-            Self::AllowUnsandboxed => "allow_unsandboxed",
-            Self::Deny => "deny",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -156,11 +152,7 @@ pub enum ApprovalBy {
 impl ApprovalBy {
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Policy => "policy",
-            Self::Hook => "hook",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 
@@ -190,10 +182,7 @@ impl ApprovalPolicy {
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Never => "never",
-            Self::Always => "always",
-        }
+        crate::protocol::wire_name(&self)
     }
 }
 

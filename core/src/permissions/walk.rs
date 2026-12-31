@@ -464,12 +464,19 @@ impl<'a> Walker<'a> {
         self.reading.functions.push(name.clone());
         let ast::FunctionBody(body, redirects) = &function.body;
         let mut scope = scope.captured();
+        // They are the function's, and not those of the command it stands in.
+        let around = std::mem::take(&mut self.opened);
         for redirect in redirects.iter().flat_map(|list| &list.0) {
             self.redirect(redirect, &mut scope);
         }
+        let opened = std::mem::replace(&mut self.opened, around);
+        let from = self.reading.commands.len();
         self.later += 1;
         self.within.push(name.clone());
         self.compound(body, &scope);
+        if self.reading.commands.len() == from {
+            self.leave_bare(&opened);
+        }
         self.within.pop();
         self.later -= 1;
     }
@@ -572,6 +579,7 @@ impl<'a> Walker<'a> {
         }
         self.reading.commands.truncate(found);
         self.reading.redirects.truncate(redirected);
+        self.opened.retain(|at| *at < redirected);
         let scope = scope.at(every);
         let after = self.list(body, &scope).either();
         Flow::stay(&scope.at(union(scope.places.clone(), after)))
@@ -1037,6 +1045,9 @@ fn comments(text: &str, tokens: &[Token]) -> Vec<Span> {
 
 /// Whether a `<<` was taken for a shift in something that turns out not to be
 /// arithmetic, as in `((a <<END`. What follows was then read as commands.
+///
+/// One in a substitution there counts too. Bash writes what it took for arithmetic out again
+/// before it reads it as commands, which loses the quotes of a tag.
 fn hides_here_document(tokens: &[Token]) -> bool {
     let operator = |at: usize| match tokens.get(at) {
         Some(Token::Operator(text, loc)) => Some((text.as_str(), loc)),
@@ -1060,8 +1071,9 @@ fn hides_here_document(tokens: &[Token]) -> bool {
         let mut open = 0_usize;
         let mut shifts = false;
         while let Some(token) = tokens.get(at) {
-            if let Token::Operator(text, _) = token {
-                match text.as_str() {
+            match token {
+                Token::Word(text, _) => shifts |= text.contains("<<"),
+                Token::Operator(text, _) => match text.as_str() {
                     "(" => open += 1,
                     ")" if open == 2 && touches(at, ")") => {
                         // The two that end arithmetic.
@@ -1071,7 +1083,7 @@ fn hides_here_document(tokens: &[Token]) -> bool {
                     ")" => open = open.saturating_sub(1),
                     "<<" | "<<-" => shifts = true,
                     _ => {}
-                }
+                },
             }
             at += 1;
             if open == 0 {

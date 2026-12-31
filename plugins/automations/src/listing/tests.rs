@@ -38,10 +38,10 @@ async fn busy(office: &Office) -> Automations {
         )
     };
     let store = &office.desk.store;
-    store.log("news", &line).expect("a line");
+    store.add_line("news", &line).expect("a line");
     let at = clock("2026-12-28T07:00").timestamp();
     let line = Line::skipped(at, By::Time, Outcome::Skipped, "the machine was off");
-    store.log("news", &line).expect("a line");
+    store.add_line("news", &line).expect("a line");
     automations
         .run("news", false, &clock(NOW))
         .await

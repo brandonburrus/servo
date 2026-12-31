@@ -15,7 +15,7 @@ use servo_agent_sdk::{
 };
 use tokio::time::{Interval, MissedTickBehavior};
 
-use crate::manager::{self, Host, JobStatus, Listed, LogSelection, Record, now_ms, read_log};
+use crate::manager::{self, Host, JobStatus, Listed, Record, now_ms};
 use crate::render::{cell, format_age};
 use crate::timer;
 
@@ -25,6 +25,13 @@ const LAST_LINES: usize = 6;
 /// The lines of an open log. A log can be 50 MB, and all of what is open is laid out and
 /// sent to a surface in another process.
 pub(crate) const OPEN_LINES: usize = 2_000;
+
+/// The most of an open log that is read, so that one with hardly a newline in it is not
+/// all read, laid out and sent. A job that prints lines is well within it.
+pub(crate) const OPEN_BYTES: u64 = 1024 * 1024;
+
+/// The most of a log that is read for the lines beside the list.
+const LAST_BYTES: u64 = 16 * 1024;
 
 /// How often the jobs are looked at while the page is up. Nothing says that a job printed
 /// something, so its log is asked.
@@ -142,9 +149,9 @@ pub(crate) fn details(job: &Listed, now: u64, redact: &Redact) -> Vec<PagePart> 
         parts.push(PagePart::field("Ended", format!("{} ago", ago(ended, now))));
     }
     parts.push(PagePart::heading("Last lines"));
-    parts.push(match tail(job, LAST_LINES, redact) {
-        Ok(text) if text.is_empty() => PagePart::note(nothing(job)),
-        Ok(text) => PagePart::Output { text },
+    parts.push(match tail(job, LAST_LINES, LAST_BYTES, redact) {
+        Ok((text, _)) if text.is_empty() => PagePart::note(nothing(job)),
+        Ok((text, _)) => PagePart::Output { text },
         Err(why) => PagePart::note(why),
     });
     parts
@@ -166,8 +173,8 @@ pub(crate) fn log(job: &Listed, redact: &Redact) -> Vec<PagePart> {
         },
         PagePart::text(""),
     ];
-    let text = match tail(job, OPEN_LINES + 1, redact) {
-        Ok(text) => text,
+    let (text, more) = match tail(job, OPEN_LINES + 1, OPEN_BYTES, redact) {
+        Ok(read) => read,
         Err(why) => {
             parts.push(PagePart::note(why));
             return parts;
@@ -186,7 +193,16 @@ pub(crate) fn log(job: &Listed, redact: &Redact) -> Vec<PagePart> {
             )));
             rest.to_owned()
         }
-        _ => text,
+        _ => {
+            // There is more before this, and it is not lines that stopped it.
+            if more {
+                parts.push(PagePart::note(format!(
+                    "This is only the end of the log. /jobs logs {} --from 0 prints all of it.",
+                    job.record.id
+                )));
+            }
+            text
+        }
     };
     parts.push(PagePart::text(text));
     if job.record.truncated {
@@ -204,11 +220,12 @@ fn nothing(job: &Listed) -> &'static str {
     }
 }
 
-/// The last lines of a job's log, or why they cannot be read.
-fn tail(job: &Listed, lines: usize, redact: &Redact) -> Result<String, String> {
+/// The last lines of a job's log, but no more than `bytes` of it, and whether it has more
+/// before that. Or why it cannot be read.
+fn tail(job: &Listed, lines: usize, bytes: u64, redact: &Redact) -> Result<(String, bool), String> {
     let path = job.log.as_deref().unwrap_or(Path::new(""));
-    read_log(path, LogSelection::Tail(lines), redact)
-        .map(|text| text.trim_end_matches('\n').to_owned())
+    manager::read_end(path, lines, bytes, redact)
+        .map(|(text, more)| (text.trim_end_matches('\n').to_owned(), more))
         .map_err(|error| cell(&format!("The log could not be read: {error}"), redact))
 }
 
@@ -218,7 +235,7 @@ pub(crate) fn says(job: &Listed, text: &str, redact: &Redact) -> bool {
     let has = |said: &str| said.to_lowercase().contains(text);
     has(&name(&job.record, redact))
         || has(&command(&job.record, redact))
-        || tail(job, OPEN_LINES, redact).is_ok_and(|log| has(&log))
+        || tail(job, OPEN_LINES, OPEN_BYTES, redact).is_ok_and(|(log, _)| has(&log))
 }
 
 /// The jobs as the page has them.

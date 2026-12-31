@@ -4,6 +4,7 @@ use serde_json::json;
 use servo_agent_sdk::PageContent;
 
 use super::*;
+use crate::config::ValueSource;
 use crate::offers::ArgumentInfo;
 use crate::screen::tests::text_of;
 use crate::testing;
@@ -234,23 +235,20 @@ fn values_that_can_be_secret_are_not_shown() {
 
 #[test]
 fn a_program_that_ends_as_it_starts_is_said_in_plain_words() {
-    for said in [
-        "connection closed: discover response",
-        "Send message error Transport [rmcp] error: Broken pipe (os error 32)",
-    ] {
-        let error = McpError::connect("db", format!("{said}; it wrote:\nno config"));
-        let listing = listing(vec![shown("db", State::Failed(error))]);
-        let details = behind(&listing, "server db");
-        assert!(
-            details.contains("Did not start\nIt ended before it answered\nIt wrote:\nno config"),
-            "{details}"
-        );
-    }
+    let error = McpError::connect("db", "connection closed: discover response")
+        .with_wrote(Some("no config".to_owned()), true);
+    let listing = listing(vec![shown("db", State::Failed(error))]);
+    let details = behind(&listing, "server db");
+    assert!(
+        details.contains("Did not start\nIt ended before it answered\nIt wrote:\nno config"),
+        "{details}"
+    );
 }
 
 #[test]
 fn a_failure_has_what_the_server_wrote_apart() {
-    let error = McpError::connect("db", "it exited with 1; it wrote:\nno route\nto host");
+    let error = McpError::connect("db", "it exited with 1")
+        .with_wrote(Some("no route\nto host".to_owned()), false);
     let listing = listing(vec![shown("db", State::Failed(error))]);
     let details = behind(&listing, "server db");
     assert!(
@@ -299,4 +297,80 @@ fn a_server_of_the_projects_file_names_what_it_reads_and_cannot_be_changed_here(
         "{page}"
     );
     assert!(!page.contains("Bearer"), "{page}");
+}
+
+/// A definition with a word of its own at every place an entry has one.
+fn full(entry: Value) -> ServerDef {
+    crate::config::parse_server("tools", &entry, "").expect("parses")
+}
+
+fn leaves(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(entries) => entries.values().for_each(|value| leaves(value, found)),
+        Value::Array(items) => items.iter().for_each(|value| leaves(value, found)),
+        other => found.push(plain(other)),
+    }
+}
+
+#[test]
+fn whoever_approves_a_server_sees_every_value_the_approval_covers() {
+    let program = json!({
+        "command": "serve-it",
+        "args": ["--level", "7"],
+        "env": { "MODE": "fast", "TOKEN": { "secret": "stored-one" } },
+        "cwd": "/work/here",
+        "description": "Finds things.",
+        "timeout_s": 77
+    });
+    let remote = json!({
+        "type": "http",
+        "url": "https://h.example/mcp",
+        "headers": { "X-Team": "blue", "X-Key": { "secret": "stored-two" } },
+        "oauth": {
+            "client_id": "client-9",
+            "client_secret": { "secret": "stored-three" },
+            "scopes": ["read:all", "write:all"],
+            "callback_port": 4711
+        },
+        "description": "Finds more things.",
+        "timeout_s": 88
+    });
+    for entry in [program, remote] {
+        let def = full(entry);
+        let text = crate::surface::definition_text(&def);
+        let mut entry = def.to_json();
+        // Said by which facts are there: a program, or an address.
+        entry.as_object_mut().expect("an object").remove("type");
+        let mut values = Vec::new();
+        leaves(&entry, &mut values);
+        for value in values {
+            assert!(text.contains(&value), "{value} is not in:\n{text}");
+        }
+
+        let mut server = shown("tools", State::Off);
+        server.entry.def = def;
+        server.entry.approved = false;
+        let page = text_of(&server.facts());
+        for line in text.lines().filter(|line| !line.contains("Sets:")) {
+            let value = line.split_once(": ").expect("a name and a value").1;
+            assert!(page.contains(value), "{value} is not in:\n{page}");
+        }
+    }
+}
+
+#[test]
+fn whoever_approves_a_server_reads_what_a_switch_does() {
+    let old = full(json!({
+        "type": "sse",
+        "url": "http://h.example/sse",
+        "insecure": true,
+        "start": "eager"
+    }));
+    assert_eq!(
+        crate::surface::definition_text(&old),
+        "  Address: http://h.example/sse\n  \
+         Speaks: the older HTTP+SSE transport\n  \
+         Allows: plain http, which is not encrypted\n  \
+         Starts: when a session begins\n"
+    );
 }

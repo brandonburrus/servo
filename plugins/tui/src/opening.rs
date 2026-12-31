@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEventKind};
 use futures::future::{BoxFuture, OptionFuture};
-use servo_agent_sdk::signals::SignalWatcher;
+use servo_agent_sdk::signals::{ShutdownSignal, SignalWatcher};
 use servo_agent_sdk::{
     Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, ImportFrom, Opened,
     PromptAdornment, ProviderAdmin, ProviderSetUp, Result, ResumeTarget, SessionControl,
@@ -220,7 +220,7 @@ pub(crate) async fn begin(
         return Ok(Ended::Ready(ready));
     }
     // Before the terminal is given back, because from then on Ctrl+C is a signal.
-    let mut again = SignalWatcher::install();
+    let mut again = Again::install(over.is_err());
     // No prompt is left to give them back to. Whoever leaves on purpose has let go of them.
     let kept = match &over {
         Ok(Over::Came(_)) | Err(_) => shared.app().keep_queued(),
@@ -287,7 +287,7 @@ pub(crate) async fn choose(
         return Ok(Ended::Ready(ready));
     }
     // Before the terminal is given back, because from then on Ctrl+C is a signal.
-    let mut again = SignalWatcher::install();
+    let mut again = Again::install(over.is_err());
     shared.give_back().await;
     let (reason, ended) = match over {
         Ok(Over::Signalled) => (TurnReason::Interrupted, None),
@@ -666,7 +666,7 @@ pub(crate) async fn without_terminal(
             },
         }
     };
-    let mut again = SignalWatcher::install();
+    let mut again = Again::install(false);
     let code = work.abandon(&caps, reason, &mut again).await;
     match ended {
         Some(error) => Err(error),
@@ -757,12 +757,7 @@ impl Work {
     ///
     /// What is being opened can only be put away once it is open, so that is waited for.
     /// Why it did not open is no news to somebody who no longer wants it.
-    async fn abandon(
-        self,
-        caps: &Capabilities,
-        reason: TurnReason,
-        again: &mut Option<SignalWatcher>,
-    ) -> u8 {
+    async fn abandon(self, caps: &Capabilities, reason: TurnReason, again: &mut Again) -> u8 {
         drop(self.awaited);
         let what = match self.settled {
             true => "closing the session you left",
@@ -781,16 +776,43 @@ impl Work {
 /// How long a wait with nothing on screen goes on before the person is told of it.
 const PATIENCE: Duration = Duration::from_secs(1);
 
+/// Hears the person who is tired of waiting for a surface that is being left.
+pub(crate) struct Again {
+    watcher: Option<SignalWatcher>,
+    /// Whether the terminal went, of which the signal can still be on its way: that is why
+    /// the surface is left and not somebody who will not wait.
+    owed: bool,
+}
+
+impl Again {
+    /// Listen from now on. `went` is whether the terminal was lost.
+    pub(crate) fn install(went: bool) -> Self {
+        Self {
+            watcher: SignalWatcher::install(),
+            owed: went,
+        }
+    }
+
+    /// Wait for somebody to say that they will not wait, for ever if nobody can.
+    async fn heard(&mut self) {
+        if let Some(watcher) = &mut self.watcher {
+            while let Some(signal) = watcher.recv().await {
+                let is_the_loss = signal == ShutdownSignal::Hangup;
+                if !(is_the_loss && std::mem::take(&mut self.owed)) {
+                    return;
+                }
+            }
+        }
+        std::future::pending().await
+    }
+}
+
 /// Do `work` for somebody who has left, and say that servo is still doing `what` once
 /// that has taken long enough to wonder at.
 ///
 /// The next signal `again` hears ends the process, as a second one ends `servo run`:
 /// nobody reads [`Signals`] any more, and what a signal does by itself is gone with it.
-pub(crate) async fn see_out<T>(
-    what: &str,
-    again: &mut Option<SignalWatcher>,
-    work: impl Future<Output = T>,
-) -> T {
+pub(crate) async fn see_out<T>(what: &str, again: &mut Again, work: impl Future<Output = T>) -> T {
     let told = async {
         tokio::time::sleep(PATIENCE).await;
         // Not `eprintln`, which panics once the terminal is gone.
@@ -801,12 +823,8 @@ pub(crate) async fn see_out<T>(
         std::future::pending().await
     };
     let stopped = async {
-        if let Some(again) = again
-            && again.recv().await.is_some()
-        {
-            std::process::exit(exit_code(TurnReason::Interrupted).into());
-        }
-        std::future::pending().await
+        again.heard().await;
+        std::process::exit(exit_code(TurnReason::Interrupted).into())
     };
     tokio::select! {
         biased;

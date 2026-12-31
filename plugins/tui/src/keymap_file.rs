@@ -11,6 +11,7 @@
 //! and the action keeps what it had, because a surface that will not open over a
 //! typo is a surface the typo cannot be fixed from.
 
+use servo_agent_sdk::helpers::files::Replace;
 use servo_agent_sdk::joined;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -83,7 +84,8 @@ pub(crate) fn from_text(text: &str) -> (Keymap, Vec<Warning>) {
 
 /// The same strictness the config files are read with (`core/src/config/files.rs`):
 /// comments and trailing commas, and none of the other JSON5 extensions. The two
-/// are the same dialect so a person never has to remember which file takes what.
+/// are the same dialect so a person never has to remember which file takes what, and
+/// `testing/jsonc/cases.rs` holds them to it.
 fn strict() -> ParseOptions {
     ParseOptions {
         allow_comments: true,
@@ -499,23 +501,7 @@ fn edit_text(text: &str, changes: &[(KeyAction, Vec<Key>)]) -> Result<String, St
 /// `text` written to `path` all at once: a person's key file is never left half
 /// written by a crash, and keeps the permissions it had.
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    let permissions = fs::metadata(path).ok().map(|meta| meta.permissions());
-    let write = || -> std::io::Result<()> {
-        let mut file = fs::File::create(&temp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        if let Some(permissions) = permissions {
-            fs::set_permissions(&temp, permissions)?;
-        }
-        fs::rename(&temp, path)
-    };
-    let written = write();
-    if written.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    written
+    Replace::new(path).keeping_mode().write(text.as_bytes())
 }
 
 #[cfg(test)]

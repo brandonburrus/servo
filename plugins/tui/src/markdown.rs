@@ -10,17 +10,19 @@
 //! list item or quote it came from, so the indent is a property of the logical
 //! line and the wrap adds it to every continuation.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use servo_agent_sdk::Rgb;
 use syntect::parsing::SyntaxSet;
-use unicode_width::UnicodeWidthChar;
 
 use crate::diagram::Part;
 use crate::palette_style::PaletteStyle;
@@ -266,31 +268,29 @@ impl<'a> Cursor<'a> {
         let mut depth = 0_usize;
         let parser = Parser::new_ext(text, options);
         let mut defines = parser.reference_definitions().iter().next().is_some();
-        let events = parser
-            .into_offset_iter()
-            .map(|(event, range)| {
-                match &event {
-                    Event::End(_) => depth = depth.saturating_sub(1),
-                    Event::Start(_) | Event::Rule if depth == 0 => {
-                        ranges.push(range.clone());
-                        items.clear();
-                    }
-                    Event::Start(Tag::Item) if depth == 1 => items.push(range.start),
-                    _ => {}
+        let events = parser.into_offset_iter().map(|(event, range)| {
+            match &event {
+                Event::End(_) => depth = depth.saturating_sub(1),
+                Event::Start(_) | Event::Rule if depth == 0 => {
+                    ranges.push(range.clone());
+                    items.clear();
                 }
-                if let Event::Start(tag) = &event {
-                    depth += 1;
-                    defines |= matches!(tag, Tag::FootnoteDefinition(_));
-                }
-                if matches!(
-                    event,
-                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
-                ) {
-                    stops_in_a_fence = range.end >= end && !closes_its_fence(&text[range]);
-                }
-                event
-            })
-            .collect();
+                Event::Start(Tag::Item) if depth == 1 => items.push(range.start),
+                _ => {}
+            }
+            if let Event::Start(tag) = &event {
+                depth += 1;
+                defines |= matches!(tag, Tag::FootnoteDefinition(_));
+            }
+            if matches!(
+                event,
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+            ) {
+                stops_in_a_fence = range.end >= end && !closes_its_fence(&text[range]);
+            }
+            event
+        });
+        let events = bounded(events).map(shown).collect();
         Self {
             events,
             stops_in_a_fence,
@@ -306,6 +306,108 @@ impl<'a> Cursor<'a> {
 
     fn next(&mut self) -> Option<Event<'a>> {
         self.events.pop_front()
+    }
+}
+
+/// How many quotes, lists and marks can be inside one another. What nests deeper is
+/// read as part of the last one that does, which is far past what a row can show.
+const MAX_DEPTH: usize = 32;
+
+/// `events` without the containers past `MAX_DEPTH`, so that nothing that walks the
+/// blocks goes deeper than that.
+fn bounded<'a>(events: impl Iterator<Item = Event<'a>>) -> impl Iterator<Item = Event<'a>> {
+    // Whether each open container is passed on.
+    let mut open: Vec<bool> = Vec::new();
+    let mut depth = 0_usize;
+    events.filter(move |event| match event {
+        Event::Start(tag) => {
+            let nests = matches!(
+                tag,
+                Tag::BlockQuote(_)
+                    | Tag::List(_)
+                    | Tag::Emphasis
+                    | Tag::Strong
+                    | Tag::Strikethrough
+                    | Tag::Link { .. }
+                    | Tag::Image { .. }
+                    | Tag::FootnoteDefinition(_)
+            );
+            let kept = match tag {
+                // An item goes with its list.
+                Tag::Item => open.last().copied().unwrap_or(true),
+                _ => !nests || depth < MAX_DEPTH,
+            };
+            depth += usize::from(nests);
+            open.push(kept);
+            kept
+        }
+        Event::End(end) => {
+            let nests = matches!(
+                end,
+                TagEnd::BlockQuote(_)
+                    | TagEnd::List(_)
+                    | TagEnd::Emphasis
+                    | TagEnd::Strong
+                    | TagEnd::Strikethrough
+                    | TagEnd::Link
+                    | TagEnd::Image
+                    | TagEnd::FootnoteDefinition
+            );
+            depth = depth.saturating_sub(usize::from(nests));
+            open.pop().unwrap_or(true)
+        }
+        _ => true,
+    })
+}
+
+/// `event` with its words as they may be drawn. The parser turns a character
+/// reference into the character it names, after the text was cleaned.
+fn shown(event: Event<'_>) -> Event<'_> {
+    fn text(words: CowStr<'_>) -> CowStr<'_> {
+        // Only what has to change is copied.
+        let changed = match crate::cells::drawn(&words) {
+            Cow::Borrowed(same) if same.len() == words.len() => None,
+            changed => Some(changed.into_owned()),
+        };
+        changed.map_or(words, CowStr::from)
+    }
+    match event {
+        Event::Text(words) => Event::Text(text(words)),
+        Event::Code(words) => Event::Code(text(words)),
+        Event::Html(words) => Event::Html(text(words)),
+        Event::InlineHtml(words) => Event::InlineHtml(text(words)),
+        Event::InlineMath(words) => Event::InlineMath(text(words)),
+        Event::DisplayMath(words) => Event::DisplayMath(text(words)),
+        Event::FootnoteReference(words) => Event::FootnoteReference(text(words)),
+        Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => Event::Start(Tag::Link {
+            link_type,
+            dest_url: text(dest_url),
+            title,
+            id,
+        }),
+        Event::Start(Tag::Image {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => Event::Start(Tag::Image {
+            link_type,
+            dest_url: text(dest_url),
+            title,
+            id,
+        }),
+        Event::Start(Tag::FootnoteDefinition(label)) => {
+            Event::Start(Tag::FootnoteDefinition(text(label)))
+        }
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(text(info))))
+        }
+        other => other,
     }
 }
 
@@ -343,47 +445,11 @@ fn is_block_start(tag: &Tag<'_>) -> bool {
 }
 
 fn parse_blocks(cur: &mut Cursor<'_>) -> Vec<Block> {
-    let mut blocks = Vec::new();
-    while let Some(event) = cur.next() {
-        match event {
-            Event::Start(tag) => match tag {
-                Tag::Paragraph => {
-                    let tokens = parse_inline(cur, Modifier::empty(), InlineStop::End);
-                    blocks.push(Block::Paragraph(tokens));
-                }
-                Tag::Heading { level, .. } => {
-                    let tokens = parse_inline(cur, Modifier::empty(), InlineStop::End);
-                    blocks.push(Block::Heading { level, tokens });
-                }
-                Tag::BlockQuote(kind) => {
-                    let inner = parse_blocks_until(cur, TagEnd::BlockQuote(kind));
-                    blocks.push(Block::Quote(inner));
-                }
-                Tag::CodeBlock(kind) => blocks.push(parse_code(cur, kind)),
-                Tag::HtmlBlock => {
-                    blocks.push(Block::Html(parse_html_text(cur)));
-                }
-                Tag::List(start) => {
-                    blocks.push(Block::List(parse_list(cur, start)));
-                }
-                Tag::Table(align) => {
-                    blocks.push(Block::Table(parse_table(cur, align)));
-                }
-                Tag::FootnoteDefinition(label) => {
-                    blocks.push(parse_footnote(cur, &label));
-                }
-                _ => {}
-            },
-            Event::Rule => blocks.push(Block::Rule),
-            Event::End(_) => break,
-            _ => {}
-        }
-    }
-    blocks
+    parse_blocks_until(cur, None)
 }
 
-/// The blocks of a quote or a footnote definition, up to the event that closes it.
-fn parse_blocks_until(cur: &mut Cursor<'_>, end: TagEnd) -> Vec<Block> {
+/// The blocks up to the event that closes `end`, or to the end of the text.
+fn parse_blocks_until(cur: &mut Cursor<'_>, end: Option<TagEnd>) -> Vec<Block> {
     let mut blocks = Vec::new();
     while let Some(event) = cur.next() {
         match event {
@@ -397,7 +463,7 @@ fn parse_blocks_until(cur: &mut Cursor<'_>, end: TagEnd) -> Vec<Block> {
                     blocks.push(Block::Heading { level, tokens });
                 }
                 Tag::BlockQuote(kind) => {
-                    let inner = parse_blocks_until(cur, TagEnd::BlockQuote(kind));
+                    let inner = parse_blocks_until(cur, Some(TagEnd::BlockQuote(kind)));
                     blocks.push(Block::Quote(inner));
                 }
                 Tag::CodeBlock(kind) => blocks.push(parse_code(cur, kind)),
@@ -416,7 +482,7 @@ fn parse_blocks_until(cur: &mut Cursor<'_>, end: TagEnd) -> Vec<Block> {
                 _ => {}
             },
             Event::Rule => blocks.push(Block::Rule),
-            Event::End(closed) if closed == end => break,
+            Event::End(closed) if end.is_none_or(|end| closed == end) => break,
             _ => {}
         }
     }
@@ -426,7 +492,7 @@ fn parse_blocks_until(cur: &mut Cursor<'_>, end: TagEnd) -> Vec<Block> {
 fn parse_footnote(cur: &mut Cursor<'_>, label: &str) -> Block {
     Block::Footnote {
         label: sanitize(label),
-        blocks: parse_blocks_until(cur, TagEnd::FootnoteDefinition),
+        blocks: parse_blocks_until(cur, Some(TagEnd::FootnoteDefinition)),
     }
 }
 
@@ -519,7 +585,7 @@ fn parse_item(cur: &mut Cursor<'_>) -> (Vec<Block>, Option<bool>) {
             }
             Event::Start(Tag::BlockQuote(kind)) => {
                 cur.next();
-                let inner = parse_blocks_until(cur, TagEnd::BlockQuote(kind));
+                let inner = parse_blocks_until(cur, Some(TagEnd::BlockQuote(kind)));
                 blocks.push(Block::Quote(inner));
             }
             Event::Start(Tag::CodeBlock(kind)) => {
@@ -1051,8 +1117,7 @@ fn split_spans_by_cells(spans: &[Span<'static>], room: usize) -> Vec<Vec<Span<'s
     let mut cur: Vec<Span<'static>> = Vec::new();
     let mut used = 0usize;
     for span in spans {
-        for ch in span.content.chars() {
-            let w = ch.width().unwrap_or(0);
+        for (ch, w) in crate::cells::steps(&span.content) {
             if used > 0 && used + w > room {
                 if !cur.is_empty() {
                     chunks.push(std::mem::take(&mut cur));
@@ -1078,8 +1143,7 @@ fn clip_spans(spans: &[Span<'static>], max_cells: usize) -> Vec<Span<'static>> {
     let mut cur: Vec<Span<'static>> = Vec::new();
     let mut used = 0usize;
     for span in spans {
-        for ch in span.content.chars() {
-            let w = ch.width().unwrap_or(0);
+        for (ch, w) in crate::cells::steps(&span.content) {
             if used + w > max_cells {
                 if !cur.is_empty() {
                     out.extend(cur);
@@ -1679,6 +1743,7 @@ fn code_line(
     line: &str,
     chrome: Chrome,
 ) -> Vec<Span<'static>> {
+    let line = &*line.replace('\t', crate::cells::TAB);
     if chrome.unhighlighted {
         return plain_code(line);
     }
@@ -3248,8 +3313,7 @@ impl Row<'_> {
     fn cell(&mut self, span: &Span<'static>) {
         let style = span.style;
         let mut piece = String::new();
-        for ch in span.content.chars() {
-            let width = ch.width().unwrap_or(0);
+        for (ch, width) in crate::cells::steps(&span.content) {
             if self.used > 0 && self.used + width > self.room {
                 if !piece.is_empty() {
                     self.current
@@ -3276,9 +3340,7 @@ impl Row<'_> {
 }
 
 fn width_of<'a>(text: impl Iterator<Item = &'a str>) -> usize {
-    text.flat_map(str::chars)
-        .map(|ch| ch.width().unwrap_or(0))
-        .sum()
+    text.map(crate::cells::width).sum()
 }
 
 #[cfg(test)]

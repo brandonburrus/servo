@@ -34,7 +34,8 @@ A person who comes from another harness should lose nothing. Two parts do that, 
 | `.worktreeinclude` | Claude Code, Codex | [Ignored files for a new worktree](#ignored-files-in-worktrees) |
 
 The `context_files` plugin reads the first five. Its rules hold for them: nothing outside the workspace, also through a symlink, the limits per file, one copy
-of files with the same text, and loading without trust. The rest need a trusted project, as project skills and servers do. Agent definitions are part of what trust covers. `.claude/commands` and `.worktreeinclude` are not, so a later change to
+of files with the same text, and loading without trust. A file that a `read` rule or the sandbox closes to the model is not shown, and a symlink is followed only to a file that [an import](#imports-in-a-context-file) could
+name. A file in a subfolder is attached only when it is the project's own: not one below `node_modules` or `site-packages`, nor one in a folder that git ignores, unless git tracks it. The rest need a trusted project, as project skills and servers do. Agent definitions are part of what trust covers. `.claude/commands` and `.worktreeinclude` are not, so a later change to
 either, also from a pull, doesn't ask again ([ADR-0171](../adr/0171-trust-opens-files-it-does-not-cover.md)). The trust question names both files, and says of a `.worktreeinclude` what it does. An edit to either by the model is never a [plain edit](permissions.md).
 
 - **`context_files.files` gets the new names in its default list.** A config that sets the list replaces all of it, as today. `AGENTS.override.md` is not in the list: it
@@ -51,6 +52,7 @@ A line can name another file, as in `See @docs/style.md for naming.` The name st
 - **Only a text file inside the workspace.** One that is outside, missing, or that a `read` rule of the [permissions](permissions.md) denies is not read. Neither is one
   that git ignores, one in `.git`, or one that the sandbox keeps from commands: `@.env` and `@.git/config` would otherwise put a secret in the prompt of a project that nobody has trusted. Outside a git
   repository, no file whose name or folder starts with a dot is imported.
+- Of the names in one file, the first 100 are looked up.
 - Each has the limits of a context file. All imports of one file together have four times the limit, and the rest are named.
 - One that was not read is named to the model:
 
@@ -83,7 +85,7 @@ the files that match **and** that git ignores. A tracked file is never copied th
 - Not a file that a `read` rule or the sandbox closes to the model. The rule could name the original by its full path, and would miss the copy.
 - A fork's model is told today that ignored files were not copied. The text then names the ones that were, up to ten, or the folders they are in.
 - The copy shares its blocks with the original where the file system can, so a large `node_modules` is quick on a Mac. At most 50,000 files and 2 GB, and a line says when that ends it.
-- Nothing is copied back. [Cleanup](fork-worktrees.md) keeps a worktree that holds an ignored file, so a copied one counts there only when it is no longer the same as when it was copied: its size and the time of its last change, which the worktree's git directory keeps.
+- Nothing is copied back. [Cleanup](fork-worktrees.md) keeps a worktree that holds an ignored file, so a copied one counts there only when it is no longer the same as when it was copied: its size and the time of its last change, which the worktree's git directory keeps. That holds in a folder that is ignored as a whole too, where no other file counts. When the record of the copies cannot be read, the worktree stays, and when it cannot be written, nothing is copied.
 - A failure is a warning, and the worktree is used without the file.
 
 ## `/import`

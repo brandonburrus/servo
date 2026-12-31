@@ -10,6 +10,7 @@
 use std::ffi::OsString;
 
 use servo_agent_core::ProjectConfigPolicy;
+use servo_agent_sdk::Registering;
 
 use crate::args::{
     self, Access, AutomationArgs, Command, ConfigArgs, Fail, GitHubArgs, HelpTopic, McpArgs,
@@ -287,6 +288,8 @@ pub(crate) enum Trust {
 pub(crate) enum Load {
     /// Every program a plugin names has to be able to run.
     Full,
+    /// The same, for a session that reloads.
+    Again(Registering),
     /// For listing, toggling, and reading: a missing program is not fatal.
     Listing,
 }
@@ -1354,6 +1357,8 @@ pub(crate) const VERBS: &[Verb] = &[
                 ATTACH,
                 READ_ONLY,
                 SIMPLE,
+                BASE,
+                always(&["--on"], Value::Text),
             ],
         ),
     },

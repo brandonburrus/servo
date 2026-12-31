@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use servo_agent_core::connection::{RemoteSession, Waited};
-use servo_agent_core::{ConfigOverride, EventSink as _, LoadedConfig, ProjectConfigPolicy};
+use servo_agent_core::{
+    ConfigOverride, EventSink as _, LoadedConfig, OwnerRequest, ProjectConfigPolicy,
+};
 use servo_agent_sdk::{
     AttentionKind, Error, Event, EventPayload, OwnerNeed, SessionDriver as _, SessionId,
     StreamItem, TransientPayload, WatchFrom, Watched,
@@ -76,7 +78,7 @@ impl View {
         style::adopt(&tui.theme);
         let mode = Mode::Human {
             quiet: !progress,
-            commands: tui.bash_verbosity,
+            commands: tui.shown.commands,
         };
         Ok(Self {
             id,
@@ -131,7 +133,7 @@ impl View {
 
     /// Tell what `item` says. `open` are the questions from before this began to listen that
     /// nobody was told of yet.
-    fn take(&self, item: StreamItem, open: &mut Vec<(String, OwnerNeed)>) {
+    fn take(&self, item: StreamItem, open: &mut Vec<(OwnerRequest, OwnerNeed)>) {
         let StreamItem::Event { event, .. } = item else {
             return;
         };
@@ -139,9 +141,7 @@ impl View {
             // It is a view, and cannot fail.
             let _ = self.sink.write((*event).clone());
         }
-        if let Some(answered) = answered(&event) {
-            open.retain(|(id, _)| id != answered);
-        }
+        open.retain(|(asked, _)| !asked.is_answered_by(&event.payload));
         if let Some(need) = announced(&event) {
             if let Some(at) = open.iter().position(|(_, open)| *open == need) {
                 open.remove(at);
@@ -164,6 +164,13 @@ impl View {
 
     /// Say what the session came to, by its log.
     fn conclude(&self, waited: &Waited) -> Result<u8, Fail> {
+        if let Waited::Moved(to) = waited {
+            return Err(Fail::new(
+                format!("session {} goes on as session {to}", self.id),
+                format!("servo session wait {to} waits for that one"),
+            )
+            .exiting(1));
+        }
         let log = store()?.0.committed(&self.id).map_err(fail)?;
         self.say(ending::of(&self.id, &log, waited))
     }
@@ -215,7 +222,7 @@ impl View {
     /// Why the session cannot be waited for.
     fn unreached(&self, error: &Error) -> Fail {
         let hint = format!("servo session resume {} opens it", self.id);
-        Fail::read(error.message(), &hint)
+        Fail::of(error, &hint)
     }
 }
 
@@ -239,34 +246,16 @@ pub(crate) fn came_to(session: &SessionId, log: &[Event], waited: &Waited) -> Ca
     }
 }
 
-/// The question that `event` asks: its ID, and what it needs the owner for.
-fn question(event: &Event) -> Option<(String, OwnerNeed)> {
-    match &event.payload {
-        EventPayload::ApprovalRequested { approval_id, .. } => {
-            Some((approval_id.to_string(), OwnerNeed::Permission))
-        }
-        EventPayload::PermissionRequested { permission_id, .. } => {
-            Some((permission_id.to_string(), OwnerNeed::Permission))
-        }
-        EventPayload::GrantRequested { grant_id, .. } => {
-            Some((grant_id.to_string(), OwnerNeed::Permission))
-        }
-        EventPayload::QuestionRequested { question_id, .. } => {
-            Some((question_id.to_string(), OwnerNeed::Question))
-        }
-        _ => None,
-    }
-}
-
-/// The ID of the question that `event` ends.
-fn answered(event: &Event) -> Option<&str> {
-    match &event.payload {
-        EventPayload::ApprovalResolved { approval_id, .. } => Some(approval_id.as_str()),
-        EventPayload::PermissionResolved { permission_id, .. } => Some(permission_id.as_str()),
-        EventPayload::GrantResolved { grant_id, .. } => Some(grant_id.as_str()),
-        EventPayload::QuestionResolved { question_id, .. } => Some(question_id.as_str()),
-        _ => None,
-    }
+/// The question that `event` asks, and what it needs the owner for. A form of an MCP server is
+/// none, since whoever shows it knows of it already.
+fn question(event: &Event) -> Option<(OwnerRequest, OwnerNeed)> {
+    let asked = OwnerRequest::asked(&event.payload)?;
+    let need = match asked {
+        OwnerRequest::Elicitation { .. } => return None,
+        OwnerRequest::Question(_) => OwnerNeed::Question,
+        _ => OwnerNeed::Permission,
+    };
+    Some((asked, need))
 }
 
 /// What the session announces with `event` that it needs its owner for.

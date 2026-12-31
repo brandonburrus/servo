@@ -555,6 +555,20 @@ pub fn agent_answers<'a>(
         .collect()
 }
 
+/// The line that says `about` the agent `name` in the note on a message that names agents.
+///
+/// The model reads it, and [`noted_agents`] reads the names back from it.
+#[must_use]
+pub fn agent_note_line(name: &str, about: &str) -> String {
+    format!("- @{name}: {about}")
+}
+
+/// The agents that `note` has a line of [`agent_note_line`] for, in its order.
+pub fn noted_agents(note: &str) -> impl Iterator<Item = &str> {
+    let lines = note.lines().filter_map(|line| line.strip_prefix("- @"));
+    lines.filter_map(|line| Some(line.split_once(": ")?.0))
+}
+
 /// The next step for a request the model's endpoint failed, from what the log
 /// says of it: the error itself does not cross the event.
 #[must_use]
