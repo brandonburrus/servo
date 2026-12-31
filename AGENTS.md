@@ -116,8 +116,8 @@ Load the skill before the work, not after it goes wrong.
   fix is unclear, the owner decides.
 - Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org):
   `type(scope)!: summary`, imperative, lower case, no trailing period. Scopes:
-  `core`, `cli`, `tui`, `protocol`, `plugin`, `jobs`, `evals`, `spec`, `sandbox`,
-  `deps`. One logical change per commit, the why in the body, `Refs: ADR-0004`
+  `core`, `cli`, `tui`, `protocol`, `plugin`, `jobs`, `benchmark`, `evals`, `spec`,
+  `sandbox`, `deps`. One logical change per commit, the why in the body, `Refs: ADR-0004`
   when it implements a decision, and a `BREAKING CHANGE:` footer with `!`.
 
 ## Layout
@@ -134,5 +134,6 @@ Load the skill before the work, not after it goes wrong.
   plugin's copy to each other.
 - `testing/docs-markdown/`: cases that hold the Markdown of `servo docs` to the docs
   site's.
-- `fuzz/`: its own workspace, run nightly. `evals/benchmark/`: Python (Harbor).
+- `fuzz/`: its own workspace, run nightly. `quality/`: the benchmark against other agents
+  and the evals of Servo's own features, in Python (Harbor).
 - `docs/`: the public docs site (Astro), versioned archives, and changelog.

@@ -28,6 +28,7 @@ mod run;
 mod shell;
 mod show;
 mod slash;
+mod sources;
 mod start;
 mod store;
 mod task;
@@ -85,6 +86,7 @@ impl Plugin for Workflows {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         let shelves = folder::Shelves::of(config.host());
+        registry.workflow_sources(Arc::new(sources::Sources(shelves.clone())));
         let held_back = shelves.held_back();
         if held_back > 0 {
             registry.warning(

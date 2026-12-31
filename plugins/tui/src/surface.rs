@@ -1567,6 +1567,15 @@ impl FrontendServices for Shared {
         Ok(set_up)
     }
 
+    async fn add_provider(&self) -> Result<Option<String>> {
+        let admin = self
+            .host
+            .providers()
+            .ok_or_else(|| Error::Invalid("this surface cannot set a provider up".to_owned()))?;
+        let set_up = self.set_up(&*admin, Purpose::ForItsModels).await?;
+        Ok(set_up.map(|set_up| set_up.name))
+    }
+
     fn theme(&self) -> Theme {
         self.app().palette.theme().clone()
     }

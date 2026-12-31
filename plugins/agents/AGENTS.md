@@ -17,6 +17,8 @@
   the delegating, from the note that goes with the message. The contract is `spec/tech/agent-mentions.md`. Its note is read with developer authority, so it
   holds definition names, IDs, and fixed words only. The help of `agent start` goes with it as
   `NameNote::manual`, which core sends only when the conversation no longer has it.
+- `critic.rs` is `/critic`: `choice.rs` asks for its model, and `material.rs` gathers what it reads. It is the one built-in
+  definition, in no list the model sees. The contract is `spec/tech/critic.md`, and the owner approved its texts word for word.
 - `/agents` is the text form. The terminal frontend draws its own screen for the
   bare command, so keep the name.
 

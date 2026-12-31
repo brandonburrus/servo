@@ -1508,6 +1508,9 @@ impl Question {
     /// Show `look` beside its words.
     pub(crate) fn with_look(mut self, look: QuestionLook) -> Self {
         self.pick = look.first.min(self.choices.len().saturating_sub(1));
+        for (at, selected) in self.selected.iter_mut().enumerate() {
+            *selected = look.picked.contains(&at);
+        }
         self.look = look;
         self
     }

@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_agent_sdk::{
     AgentDefinition, AgentLoad, AgentProgram, ChildHandle, ChildSpec, CommandFilter, Error,
-    FoundProgram, FoundPrograms, PluginConfig, ReasoningEffort, Result, SessionOps, SpendLimits,
-    StepAgent,
+    FoundProgram, FoundPrograms, PluginConfig, ReasoningEffort, Result, SessionOps, SessionRef,
+    SpendLimits, StepAgent,
 };
 
 use crate::catalog::{Catalog, discover, in_folder};
+use crate::critic::{CRITIC, ONLY_THE_USER};
 use crate::definition::Definition;
 use crate::settings::Settings;
 
@@ -168,6 +169,11 @@ impl Agents {
             .catalog
             .find(name)
             .ok_or_else(|| Error::Invalid(self.unknown(name)))?;
+        self.of(definition, model)
+    }
+
+    /// The setup `definition` gives a session, with no task.
+    pub(crate) fn of(&self, definition: &Definition, model: Option<String>) -> Result<ChildSpec> {
         let model = match model {
             Some(model) => Some(model),
             None => self.model_of(definition)?,
@@ -176,7 +182,10 @@ impl Agents {
             .with_instructions(definition.instructions.clone())
             .with_skills(definition.skills.clone())
             .with_effort(definition.effort.clone())
-            .with_definition(Some(AgentDefinition::new(name, definition.sha256.clone())))
+            .with_definition(Some(AgentDefinition::new(
+                definition.name.clone(),
+                definition.sha256.clone(),
+            )))
             .with_worktree(definition.worktree)
             .with_read_only(definition.read_only)
             .with_allow_unenforced_read_only(self.settings.allow_unenforced_read_only)
@@ -257,15 +266,7 @@ impl Agents {
         options: Options,
         task: String,
     ) -> Result<ChildSpec> {
-        let settings = &self.settings;
-        if session.depth() >= settings.max_depth {
-            return Err(Error::Invalid(format!(
-                "this session is {} below the top one and agents.max_depth is {}, so it cannot \
-                 start an agent",
-                session.depth(),
-                settings.max_depth
-            )));
-        }
+        self.check_depth(session)?;
         let program = options.agent.as_deref().and_then(|name| self.program(name));
         if let Some(program) = program {
             // What these ask for that a program cannot do is core's to refuse.
@@ -277,19 +278,47 @@ impl Agents {
             spec.worktree = options.worktree;
             spec.read_only = options.read_only;
             spec.limits = options.limits;
-            spec.max_depth = settings.max_depth;
-            spec.max_running = Some(settings.max_running);
+            spec.max_depth = self.settings.max_depth;
+            spec.max_running = Some(self.settings.max_running);
             return Ok(spec);
         }
-        let mut spec = match &options.agent {
-            Some(name) => self.defined(name, options.model)?,
+        let spec = match &options.agent {
+            Some(name) if name == CRITIC && self.catalog.find(name).is_none() => {
+                return Err(Error::Invalid(ONLY_THE_USER.to_owned()));
+            }
+            Some(name) => self.defined(name, options.model.clone())?,
             None => {
                 let mut spec = ChildSpec::new("")
-                    .with_allow_unenforced_read_only(settings.allow_unenforced_read_only);
-                spec.model = options.model;
+                    .with_allow_unenforced_read_only(self.settings.allow_unenforced_read_only);
+                spec.model.clone_from(&options.model);
                 spec
             }
         };
+        self.placed_below(session, spec, options, task)
+    }
+
+    /// Refuse a session that is as far below the top one as an agent may be.
+    pub(crate) fn check_depth(&self, session: &(impl SessionRef + ?Sized)) -> Result<()> {
+        let (depth, most) = (session.depth(), self.settings.max_depth);
+        if depth < most {
+            return Ok(());
+        }
+        Err(Error::Invalid(format!(
+            "this session is {depth} below the top one and agents.max_depth is {most}, so it \
+             cannot start an agent"
+        )))
+    }
+
+    /// The whole setup of an agent that `session` starts to do `task`, from what its definition
+    /// makes of `spec`.
+    pub(crate) fn placed_below(
+        &self,
+        session: &(impl SessionOps + ?Sized),
+        mut spec: ChildSpec,
+        options: Options,
+        task: String,
+    ) -> Result<ChildSpec> {
+        let settings = &self.settings;
         spec.task = task;
         spec.label = options.name;
         spec.fork = options.fork;
@@ -412,7 +441,7 @@ impl Agents {
     }
 }
 
-fn without_agent(commands: CommandFilter) -> CommandFilter {
+pub(crate) fn without_agent(commands: CommandFilter) -> CommandFilter {
     match commands {
         CommandFilter::Globs(mut globs) => {
             globs.push("!agent".to_owned());

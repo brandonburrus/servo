@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use async_trait::async_trait;
 use servo_agent_sdk::paths::PLUGIN_STATE_DIR;
 use servo_agent_sdk::{
-    AgentInfo, AgentLoad, AgentProgram, Assignment, AutomationRun, BackgroundProcesses,
+    AgentBrief, AgentInfo, AgentLoad, AgentProgram, Assignment, AutomationRun, BackgroundProcesses,
     ChildHandle, ChildSpec, CommandFilter, EndReason, Error, EventStream, Executor, HostedJob,
     HostedWork, JobPost, LineOutcome, ModelInfo, OwnChoice, OwnModel, OwnTurn, PastSessions,
     PluginLine, ProgramLaunch, ProgramPlace, ProgramVersion, QuestionReply, QuestionRequest,
@@ -2412,9 +2412,10 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                 .to_owned(),
         ));
     }
-    if spec.instructions.is_some() || !spec.skills.is_empty() {
+    let has_brief = spec.brief != AgentBrief::default();
+    if spec.instructions.is_some() || !spec.skills.is_empty() || has_brief {
         return Err(Error::Invalid(
-            "only an agent takes instructions or skills beside the base prompt; start one with \
+            "only an agent takes instructions, skills, or a brief; start one with \
              start_child, or give the child a system_prompt"
                 .to_owned(),
         ));

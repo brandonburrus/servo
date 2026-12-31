@@ -436,15 +436,21 @@ pub(crate) fn question(asked: &QuestionBlock) -> Form {
         let offered: Vec<Value> = asked
             .choices
             .iter()
-            .map(|choice| json!({"const": choice, "title": spelled(choice)}))
+            .enumerate()
+            .map(|(at, choice)| json!({"const": choice, "title": titled(asked, at)}))
             .collect();
-        let field = match asked.multiple {
+        let mut field = match asked.multiple {
             true => json!({
                 "type": "array", "title": "Choices", "minItems": usize::from(!takes_words(asked)),
                 "items": {"anyOf": offered},
             }),
             false => json!({"type": "string", "title": "Choice", "oneOf": offered}),
         };
+        let picked = asked.look.picked.iter();
+        let picked: Vec<_> = picked.filter_map(|at| asked.choices.get(*at)).collect();
+        if asked.multiple && !picked.is_empty() {
+            field["default"] = json!(picked);
+        }
         fields.insert(CHOICE.to_owned(), field);
         if !asked.look.only_choices {
             fields.insert(
@@ -463,6 +469,18 @@ pub(crate) fn question(asked: &QuestionBlock) -> Form {
         message,
         schema: json!({"type": "object", "properties": fields, "required": required}),
     }
+}
+
+/// The choice at `at` with all that is said of it, because a form has no other place for that.
+fn titled(asked: &QuestionBlock, at: usize) -> String {
+    let look = &asked.look;
+    let said = [&asked.choices, &look.groups, &look.about, &look.details];
+    let said = said.into_iter().filter_map(|texts| texts.get(at));
+    let said: Vec<String> = said
+        .filter(|text| !text.is_empty())
+        .map(|text| spelled(text))
+        .collect();
+    said.join(" · ")
 }
 
 /// Whether an answer needs none of the choices.

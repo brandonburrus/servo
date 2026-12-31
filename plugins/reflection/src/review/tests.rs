@@ -178,6 +178,57 @@ async fn what_a_new_suggestion_could_not_say_is_refused() {
 
 /// What the user changed since the model looked is not overwritten.
 #[tokio::test]
+async fn a_workflow_is_rewritten_whole_and_runs_nothing_new() {
+    const TEXT: &str = "---\nname: tidy-up\ndescription: Tidy\n---\n\n# Tidy\n- run: npm test\n";
+    let (world, ids) = world();
+    let sources = world.reflection.workflows.sources().unwrap();
+    let flow = by_hand::checked(sources.as_ref(), TEXT, None).unwrap();
+    let of_line = ids[0].clone();
+    world
+        .reflection
+        .kept
+        .change_suggestions("/work/shop", |there| there[1].does = Does::Workflow(flow))
+        .unwrap();
+    let mut settings = world.reflection.settings.clone();
+    settings.changes = Change::ALL.to_vec();
+    let mut world = world;
+    world.reflection = world.set(settings);
+    let id = &*ids[1];
+    let (_, shown) = runs(&world, &["show", id], "").await;
+    assert!(shown.contains("a new workflow for the project"), "{shown}");
+    assert!(shown.contains(".servo/workflows/tidy-up/WORKFLOW.md\n+ ---\n+ name"));
+
+    let longer = format!("{TEXT}# Report");
+    let (code, said) = runs(&world, &["revise", id], &longer).await;
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("it said: tidy-up, with the steps Tidy\n"),
+        "{said}"
+    );
+    let (_, shown) = runs(&world, &["show", id], "").await;
+    assert!(
+        shown.contains("it said: tidy-up, with the steps Tidy\n"),
+        "{shown}"
+    );
+    for (text, why) in [
+        ("", "has to hold the new text"),
+        ("no steps", "it has no steps"),
+        (
+            &*format!("{TEXT}- run: rm -r out"),
+            "a command that the suggestion does not have",
+        ),
+        (&*format!("{TEXT}hunter2"), "a secret"),
+    ] {
+        let (code, said) = runs(&world, &["revise", id], text).await;
+        assert!(code != 0 && said.contains(why), "{said}");
+    }
+    let argv = ["revise", &*of_line, "--as", "workflows"];
+    let (code, said) = runs(&world, &argv, TEXT).await;
+    assert_eq!(code, 1);
+    assert!(said.contains("only a suggested workflow"), "{said}");
+}
+
+#[tokio::test]
 async fn a_change_at_the_same_time_wins() {
     let (world, _) = world();
     let call = Call {

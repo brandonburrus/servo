@@ -1442,6 +1442,62 @@ async fn the_owner_stepping_in_is_noted_and_starts_no_turn() {
 
 /// What the owner told an agent is in the log before the model hears of it, so a crash in
 /// between loses nothing and says nothing twice.
+/// A slash command has the handle of the surface, and asks it what a plugin's own handle knows.
+#[tokio::test]
+async fn the_handle_of_the_surface_passes_the_settings_of_a_plugin_on() {
+    let top = Top::new().await;
+    let error = top
+        .session
+        .plugin_settings("agents")
+        .await
+        .expect_err("none");
+    assert_eq!(error.message(), "this session cannot read its config again");
+    let saved = top.session.save_plugin_settings("agents", Vec::new()).await;
+    let error = saved.expect_err("none");
+    assert_eq!(error.message(), "this session cannot read its config again");
+}
+
+/// What an agent reads with its task is not said to the session that has it already.
+#[tokio::test]
+async fn a_brief_goes_to_the_agent_and_not_to_the_session_that_starts_it() {
+    let top = Top::new().await;
+    let beside = vec![servo_agent_sdk::OutsideText::new("changes", "+ one line")];
+    let spec = ChildSpec::new("look at it").with_brief(AgentBrief::new("They asked: b", beside));
+    let agent = top.session.start_child(spec).await.expect("started");
+    agent.wait().await.expect("ended");
+    let text = |parts: &[ContentPart]| {
+        let texts = parts.iter().filter_map(|part| match part {
+            ContentPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        });
+        texts.collect::<String>()
+    };
+    let read = agent.events().await.expect("a log").into_iter();
+    let read: Vec<(Option<String>, String)> = read
+        .filter_map(|event| match event.payload {
+            EventPayload::UserMessage { content, .. } => Some((None, text(&content))),
+            EventPayload::OutsideMessage { content, from, .. } => {
+                let words = servo_agent_sdk::protocol::outside_words(&content);
+                Some((Some(from), text(words)))
+            }
+            _ => None,
+        })
+        .collect();
+    let own = (None, "look at it\n\nThey asked: b".to_owned());
+    let changes = (Some("changes".to_owned()), "+ one line".to_owned());
+    assert!(read.contains(&own) && read.contains(&changes), "{read:?}");
+    top.told(1).await;
+    assert_eq!(top.directions(), [["look at it"]]);
+    let queued = top
+        .events()
+        .into_iter()
+        .find_map(|event| match event.payload {
+            EventPayload::AgentQueued { spec, .. } => Some(spec.task),
+            _ => None,
+        });
+    assert_eq!(queued.as_deref(), Some("look at it"));
+}
+
 #[tokio::test]
 async fn a_resumed_session_is_told_once_what_the_owner_did() {
     let top = Top::new().await;

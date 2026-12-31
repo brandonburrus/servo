@@ -50,6 +50,10 @@ pub(crate) struct Raw {
     /// Let an agent be read-only where nothing enforces it.
     #[cfg_attr(feature = "schema", schemars(with = "Option<bool>", extend("default" = false)))]
     allow_unenforced_read_only: Option<Value>,
+    /// The model that `/critic` asks, as `provider/model`. Without one the first use asks
+    /// which.
+    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+    critic_model: Option<Value>,
     /// Folders of definition files for every project, absolute or under `~/`, searched
     /// in order. Replaces the default list; `[]` turns the scope off.
     global_dirs: Option<Vec<String>>,
@@ -144,6 +148,8 @@ impl Settings {
     /// names the key.
     pub(crate) fn read(config: &PluginConfig) -> Result<Self> {
         let raw: Raw = config.parse()?;
+        // Checked here, and read again when the critic starts: the owner's answer can be newer.
+        critic_model(raw.critic_model)?;
         let max_depth = match raw.max_depth {
             None => DEFAULT_MAX_DEPTH,
             Some(value) => value
@@ -197,6 +203,19 @@ impl Settings {
             Error::Invalid(format!("{title} is not installed: it is nowhere on PATH"))
         })?;
         Ok(Program::new(name, path, &settings))
+    }
+}
+
+/// The value of `agents.critic_model`, which can be a short name of `agents.models`.
+pub(crate) fn critic_model(value: Option<Value>) -> Result<Option<String>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(model)) if !model.trim().is_empty() => Ok(Some(model)),
+        Some(value) => Err(refused(
+            "critic_model",
+            &value,
+            "a model; write it as provider/model",
+        )),
     }
 }
 
@@ -311,6 +330,19 @@ impl Dirs {
 }
 
 impl Dirs {
+    /// The folders that are the owner's own, without a project's and a package's.
+    pub(crate) fn of_the_owner(&self) -> Self {
+        Self {
+            global: self.global.clone(),
+            project: Vec::new(),
+            project_root: None,
+            project_trusted: false,
+            packages: Vec::new(),
+            warnings: Vec::new(),
+            home: self.home.clone(),
+        }
+    }
+
     /// The one folder `dir`, which whoever names it vouches for.
     pub(crate) fn only(dir: PathBuf) -> Self {
         Self {

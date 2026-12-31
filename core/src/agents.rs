@@ -24,10 +24,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::connection::OutputPart;
 use servo_agent_sdk::{
-    AgentInfo, AgentOutcome, AgentProgram, AgentSent, AgentState, AskingAgent, Assignment,
-    BackgroundEntry, ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error,
-    Event, EventStream, HistoryPage, HostedWork, OwnTurn, ProgramInfo, ReportedAgent, Result,
-    SessionId, SpendCap, StopKind, TurnId, TurnReason, Viewed, WatchFrom, Watched, read_only_mark,
+    AgentBrief, AgentInfo, AgentOutcome, AgentProgram, AgentSent, AgentState, AskingAgent,
+    Assignment, BackgroundEntry, ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload,
+    EndReason, Error, Event, EventStream, HistoryPage, HostedWork, Input, OwnTurn, ProgramInfo,
+    ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, Viewed, WatchFrom,
+    Watched, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -146,6 +147,8 @@ struct Cell {
     spec: ChildSpawnSpec,
     session: Option<SessionId>,
     model: Option<String>,
+    /// What it reads with its task, until it has.
+    brief: AgentBrief,
     /// Told while it had no open session.
     waiting: Vec<String>,
     /// Its session, while it works.
@@ -529,6 +532,7 @@ impl Agent {
                 spec,
                 session: None,
                 model: None,
+                brief: AgentBrief::default(),
                 waiting: Vec::new(),
                 open: None,
                 program: None,
@@ -568,6 +572,7 @@ impl Agent {
                 spec: recorded.spec,
                 session: recorded.session,
                 model: None,
+                brief: AgentBrief::default(),
                 waiting: Vec::new(),
                 open: None,
                 program: None,
@@ -855,6 +860,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
     ));
     agent.cell().assignment.clone_from(&spec.assignment);
     agent.cell().job.clone_from(&spec.job);
+    agent.cell().brief = spec.brief;
     place.agents.insert(agent.clone());
     drop(building);
     if lineage.by == By::Owner {
@@ -1107,19 +1113,25 @@ async fn work(lineage: &Lineage, agent: &Sealed<Agent>) -> Ending {
     };
     // Taken in one step with the session becoming reachable: a message sent now
     // either joins the task or reaches the session, and is not left in between.
-    let (first, assignment) = {
+    let (first, beside, assignment) = {
         let mut cell = agent.cell();
         cell.open = Some(Arc::clone(&open));
         cell.state = AgentState::Running;
+        let brief = std::mem::take(&mut cell.brief);
         let mut words = vec![cell.task.clone()];
+        words.extend((!brief.text.is_empty()).then_some(brief.text));
         words.append(&mut cell.waiting);
-        (words.join("\n\n"), cell.assignment.clone())
+        let said = words.join("\n\n");
+        (said, brief.beside, cell.assignment.clone())
     };
     let files = assignment.map_or_else(Vec::new, |it| it.attachments());
+    let first = Input::new(first)
+        .with_attachments(files)
+        .with_beside(beside);
     agent.seat.stands(AgentState::Running);
     agent.changed.send_replace(AgentState::Running);
 
-    let ending = match open.started.tell(&first, files).await {
+    let ending = match open.started.tell(first).await {
         Ok(true) => follow(lineage, agent, &open, &stop).await,
         Ok(false) => ended_early(lineage, agent),
         Err(error) => Ending::new(AgentState::Failed, Some(error.to_string())),
@@ -1848,7 +1860,7 @@ impl ChildHandle for AgentHandle {
                     self.heard(asked);
                     break AgentSent::Delivered;
                 }
-                Reached::Open(open) if open.started.tell(message, Vec::new()).await? => {
+                Reached::Open(open) if open.started.tell(Input::new(message)).await? => {
                     self.heard(asked);
                     break AgentSent::Delivered;
                 }
