@@ -154,6 +154,8 @@ up for good:
 
 - **Without this it does not start.** A job that runs as root, as one with `container:` does, and a Linux
   runner without `sudo` are refused.
+- **Servo's own Linux sandbox is off there** (`sandbox.mode` is `none` in the config that the action writes), because
+  this holds the same commands. With a `config` of the user's own, that config decides.
 - **On a macOS runner the `macos` sandbox stands in for this** ([executors](executors.md#macos-containment)). It
   closes writing, the key, and other processes. A command can still read most files, the runner's
   temporary folder included, where `actions/checkout` keeps the token unless it is told not to.

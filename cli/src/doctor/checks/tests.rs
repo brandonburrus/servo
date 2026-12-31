@@ -21,6 +21,7 @@ fn passing_diagnosis() -> ConfigDiagnosis {
                 key: Some(KeySource::Env("OPENAI_API_KEY".to_owned())),
             }],
             sandbox_mode: "macos".to_owned(),
+            sandbox_mode_is_default: false,
             sandbox_network: servo_agent_sdk::NetworkPolicy::default(),
             reviewer: None,
             permissions: servo_agent_core::PermissionsConfig::default(),

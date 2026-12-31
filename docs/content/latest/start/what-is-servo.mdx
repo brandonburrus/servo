@@ -11,7 +11,7 @@ reads your project, runs commands, changes files, and reports what it found.
 
 You can ask Servo to fix a failing test, explain an unfamiliar module, update a
 dependency, or carry out a multi-step change. It works in the folder where you
-start it. On macOS, it runs commands under a sandbox by default.
+start it. By default it runs commands in a sandbox, for which Linux needs the package `bubblewrap`.
 
 ## What you can do with Servo
 
@@ -34,8 +34,8 @@ again.
 
 ## What stays under your control
 
-Servo keeps you in the loop. On macOS, commands run under a sandbox that lets
-them write only in your project and keeps your keys closed. Other platforms run commands with your
+Servo keeps you in the loop. Commands run in a sandbox that lets them write only in your
+project and keeps your keys closed. On Linux without `bubblewrap`, they run with your
 user permissions. When the sandbox refuses a command, Servo asks whether to deny
 it, allow the named access once, or run it without the sandbox. You can also have
 Servo ask before chosen commands run, or refuse them.

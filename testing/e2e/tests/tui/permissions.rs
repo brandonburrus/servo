@@ -477,9 +477,11 @@ fn a_scripts_command_waits_for_the_owner_past_the_calls_timeout() {
 
 /// The sandbox stops a script at a file the line never named, and the owner can
 /// let the whole command run again.
-#[cfg(target_os = "macos")]
 #[test]
 fn a_guarded_file_a_script_ran_into_is_the_owners_to_allow() {
+    if !servo_agent_e2e::common::harness::has_sandbox() {
+        return;
+    }
     let config = json!({"permissions": {"files": {"migrations/**": "ask"}}});
     let world = World::new(
         &config.to_string(),
