@@ -77,3 +77,26 @@ fn a_program_is_told_where_the_instructions_are_and_not_what_they_say() {
     assert!(told.ends_with(&files), "{told}");
     assert!(!told.contains("Use "), "{told}");
 }
+
+#[test]
+fn a_program_says_its_version_and_who_is_signed_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = |text: &str| {
+        let path = script(dir.path(), "claude", text, 0o755);
+        let settings = PluginConfig::default();
+        let program = AgentProgram::ClaudeCode;
+        let program = servo_agent_plugin_agents::program(&settings, program, Some(path)).unwrap();
+        ask(&program, &[])
+    };
+    let version = "case $1 in --version) echo 2.1.400 ;; *)";
+    let found = asked(&format!("{version} echo '{{\"loggedIn\": true}}' ;; esac")).unwrap();
+    assert_eq!((found.version.as_str(), found.on_plan), ("2.1.400", false));
+    let refused = asked(&format!("{version} exit 1 ;; esac")).unwrap_err();
+    assert!(refused.to_string().contains("not signed in"), "{refused}");
+}
+
+#[test]
+fn a_socket_that_is_not_there_is_not_joined() {
+    assert_eq!(join(None), ExitCode::FAILURE);
+    assert_eq!(join(Some("/nowhere/at/all".into())), ExitCode::FAILURE);
+}

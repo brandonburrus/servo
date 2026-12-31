@@ -47,9 +47,15 @@ impl FoundProgram {
 /// What the host found of each program, as an extension of
 /// [`HostContext`](crate::HostContext).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FoundPrograms(pub Vec<FoundProgram>);
 
 impl FoundPrograms {
+    #[must_use]
+    pub fn new(found: Vec<FoundProgram>) -> Self {
+        Self(found)
+    }
+
     /// What was found of `name`.
     #[must_use]
     pub fn get(&self, name: AgentProgram) -> Option<&FoundProgram> {

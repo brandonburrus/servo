@@ -294,7 +294,7 @@ pub(crate) struct World {
     pub(crate) shut: AtomicBool,
     lingers: AtomicBool,
     /// What the worktree of each agent has that no commit has.
-    uncommitted: Mutex<Vec<String>>,
+    pub(crate) uncommitted: Mutex<Vec<String>>,
     about_to_end: Mutex<AboutToEnd>,
     /// What is known of a program, and the shell script that stands for it.
     pub(crate) program: Mutex<Option<(crate::ProgramFound, String)>>,
@@ -546,11 +546,15 @@ impl ChildHost for Host {
 
     async fn open_program(
         self: Arc<Self>,
-        _: crate::ProgramOpen<'_>,
+        open: crate::ProgramOpen<'_>,
     ) -> Result<servo_agent_sdk::ProgramLaunch> {
         let program = self.0.program.lock().expect("program");
         let (_, script) = program.as_ref().expect("a program");
-        Ok(super::program::tests::scripted(script, &self.0.cwd()))
+        Ok(super::program::tests::scripted(
+            script,
+            &self.0.cwd(),
+            &open,
+        ))
     }
 
     fn program_log(&self, session: &SessionId, number: u64) -> Result<PathBuf> {

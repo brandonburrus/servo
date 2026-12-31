@@ -68,7 +68,7 @@ pub(crate) fn found(path: Option<&String>, host: &HostContext) -> FoundPrograms 
         let allowed = allowed.and_then(|(grants, root)| grants.allowed(root, program));
         FoundProgram::new(program, on_path(path, program), allowed)
     });
-    FoundPrograms(programs.collect())
+    FoundPrograms::new(programs.collect())
 }
 
 /// The first `program` in an absolute folder of `path`.

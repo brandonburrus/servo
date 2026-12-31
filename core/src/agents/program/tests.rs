@@ -1,12 +1,20 @@
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::{ChildSpec, ProgramDriver, ReasoningEffort, SpendLimits, Transcript};
+use servo_agent_sdk::{
+    ChildHandle, ChildSpec, EventPayload, PermissionAnswer, ProgramDriver, ReasoningEffort,
+    SpendLimits, Transcript,
+};
 
-use super::super::tests::{Top, World, in_state};
+use super::super::tests::{Top, World, eventually, in_state};
 use super::*;
 
 /// The program of a test: a shell script, whose lines are its news.
 struct Scripted;
+
+fn asks(id: &str, wants: ProgramWants) -> ProgramNews {
+    ProgramNews::Asks(ProgramQuestion::new(id, wants, Some("to see".to_owned())))
+}
 
 impl ProgramDriver for Scripted {
     fn tell(&mut self, text: &str) -> ProgramStep {
@@ -23,16 +31,43 @@ impl ProgramDriver for Scripted {
                 why: text,
                 until: None,
             },
-            "wants" => ProgramNews::Asks(ProgramQuestion::new(
+            "wants" => asks(
                 "1",
                 ProgramWants::Use {
                     tool: "Fetch".to_owned(),
                     input: text,
                 },
-                None,
-            )),
+            ),
+            "runs" => asks("1", ProgramWants::Run(text)),
+            "edits" => asks("1", ProgramWants::Edit(vec![text])),
+            "withdrew" => ProgramNews::Withdrew(text),
+            "session" => ProgramNews::Session(text),
+            "used" => ProgramNews::Used {
+                input: 10,
+                output: 2,
+            },
+            "began" => ProgramNews::Began {
+                id: "c".to_owned(),
+                what: text,
+                about: "Look".to_owned(),
+            },
+            "ended" => ProgramNews::Ended {
+                id: "c".to_owned(),
+                output: text,
+                failed: false,
+            },
             _ => ProgramNews::Said(line.to_owned()),
         })
+    }
+
+    fn read_side(&mut self, line: &str) -> ProgramStep {
+        ProgramStep::default()
+            .with_side(format!("heard {line}"))
+            .with_input(line)
+    }
+
+    fn interrupt(&mut self) -> ProgramStep {
+        ProgramStep::default().with_input("interrupt")
     }
 
     fn answer(&mut self, _: &str, answer: std::result::Result<(), String>) -> ProgramStep {
@@ -40,14 +75,39 @@ impl ProgramDriver for Scripted {
     }
 }
 
-pub(in crate::agents) fn scripted(script: &str, cwd: &Path) -> ProgramLaunch {
+pub(in crate::agents) fn scripted(
+    script: &str,
+    cwd: &Path,
+    open: &ProgramOpen<'_>,
+) -> ProgramLaunch {
     let args = vec!["-c".to_owned(), script.to_owned()];
-    ProgramLaunch::new("/bin/sh", cwd, Box::new(Scripted)).with_args(args)
+    let env = [
+        ("SIDE", open.side.display().to_string()),
+        ("SESSION", open.session.unwrap_or("none").to_owned()),
+    ];
+    let env = env.map(|(name, value)| (name.to_owned(), value));
+    ProgramLaunch::new("/bin/sh", cwd, Box::new(Scripted))
+        .with_args(args)
+        .with_env(env.to_vec())
+        .with_side(Some(open.side.clone()))
+        .with_about("You are an agent.".to_owned())
+        .with_notes(vec!["Your worktree is new.".to_owned()])
 }
 
 /// A session whose owner lets a program that is `script` work at `allowed`.
 async fn top(allowed: Option<ProgramPlace>, script: &str) -> Top {
-    let world = Arc::new(World::default());
+    top_in(World::default(), allowed, script).await
+}
+
+/// The same with somebody who can be asked.
+async fn attended(allowed: Option<ProgramPlace>, script: &str) -> Top {
+    let world = World::default();
+    world.attended.store(true, Ordering::SeqCst);
+    top_in(world, allowed, script).await
+}
+
+async fn top_in(world: World, allowed: Option<ProgramPlace>, script: &str) -> Top {
+    let world = Arc::new(world);
     let found = ProgramFound {
         version: ProgramVersion::new(AgentProgram::ClaudeCode, "2.1.0"),
         allowed,
@@ -158,4 +218,171 @@ async fn a_line_is_read_without_its_end_and_the_last_needs_none() {
     assert_eq!(next_line(&mut from).await, Ok(Some("one".to_owned())));
     assert_eq!(next_line(&mut from).await, Ok(Some("two".to_owned())));
     assert_eq!(next_line(&mut from).await, Ok(None));
+}
+
+/// The next thing that the owner is asked, as `id` picks it.
+async fn asked<T>(top: &Top, id: impl Fn(&EventPayload) -> Option<T>) -> T {
+    eventually(|| {
+        top.events()
+            .iter()
+            .rev()
+            .find_map(|event| id(&event.payload))
+    })
+    .await
+}
+
+async fn start_answered(top: &Top, reply: QuestionReply) -> Result<Arc<dyn ChildHandle>> {
+    let answers = async {
+        let id = asked(top, |payload| match payload {
+            EventPayload::QuestionRequested { question_id, .. } => Some(question_id.clone()),
+            _ => None,
+        });
+        let id = id.await;
+        top.session.resolve_question(&id, reply).await.unwrap();
+    };
+    let (started, ()) = tokio::join!(top.model.start_child(spec()), answers);
+    started
+}
+
+fn chose(choice: &str) -> QuestionReply {
+    QuestionReply::AnsweredChoices {
+        choices: vec![choice.to_owned()],
+        context: None,
+    }
+}
+
+#[tokio::test]
+async fn the_owner_says_whether_it_may_work_there() {
+    let script = "read a; echo done fine; read a";
+    let top = attended(None, script).await;
+    let agent = start_answered(&top, chose(IN_FOLDER)).await.unwrap();
+    in_state(&agent, AgentState::Finished).await;
+    for reply in [chose(NO), QuestionReply::Declined] {
+        let top = attended(None, script).await;
+        let refused = start_answered(&top, reply).await.err().unwrap();
+        assert!(
+            refused.to_string().contains("the user said no"),
+            "{refused}"
+        );
+    }
+}
+
+async fn answers(top: &Top, answer: PermissionAnswer) -> String {
+    let (id, line) = asked(top, |payload| match payload {
+        EventPayload::PermissionRequested {
+            permission_id,
+            line,
+            ..
+        } => Some((permission_id.clone(), line.clone())),
+        _ => None,
+    })
+    .await;
+    top.session.resolve_permission(&id, answer).await.unwrap();
+    line
+}
+
+#[tokio::test]
+async fn what_it_asks_goes_to_the_owner_and_the_answer_back() {
+    for (asks, shown, answer, back) in [
+        ("runs make x", "make x", PermissionAnswer::Once, "yes"),
+        ("edits a b", "edit a b", PermissionAnswer::Once, "yes"),
+        (
+            "wants page",
+            "Fetch page",
+            PermissionAnswer::deny(Some("use pnpm".to_owned())),
+            "use pnpm",
+        ),
+    ] {
+        let script = format!("read a; echo {asks}; read a; echo \"done $a\"; read a");
+        let top = attended(Some(ProgramPlace::Folder), &script).await;
+        let agent = top.model.start_child(spec()).await.unwrap();
+        assert_eq!(answers(&top, answer).await, shown);
+        let answered = agent.wait().await.unwrap().answer.unwrap_or_default();
+        assert!(answered.contains(back), "{answered}");
+    }
+}
+
+#[tokio::test]
+async fn a_question_that_it_takes_back_is_no_longer_asked() {
+    let script = "read a; echo runs make x; read a; echo withdrew 1; echo done fine; read a";
+    let top = attended(Some(ProgramPlace::Folder), script).await;
+    let agent = top.model.start_child(spec()).await.unwrap();
+    asked(&top, |payload| {
+        matches!(payload, EventPayload::PermissionRequested { .. }).then_some(())
+    })
+    .await;
+    agent.send("never mind").await.unwrap();
+    let outcome = agent.wait().await.unwrap();
+    assert_eq!(outcome.answer.as_deref(), Some("fine"));
+    asked(&top, |payload| {
+        matches!(payload, EventPayload::PermissionResolved { .. }).then_some(())
+    })
+    .await;
+}
+
+/// Its answer is the last thing that it says, whoever tells it more on the way.
+#[tokio::test]
+async fn it_is_told_more_stopped_and_goes_on_with_its_own_conversation() {
+    let script = "read a; echo session $SESSION-x; echo used; echo began ls; echo ended one; \
+                  echo I wait; read b; echo \"done $SESSION: $a / $b\"; read a";
+    let top = top(Some(ProgramPlace::Folder), script).await;
+    let agent = top.model.start_child(spec()).await.unwrap();
+    eventually(|| {
+        let agent = &agent;
+        let events = futures::FutureExt::now_or_never(agent.events())?.ok()?;
+        let shown = format!("{events:?}");
+        shown.contains("I wait").then_some(())
+    })
+    .await;
+    agent.send("use pnpm").await.unwrap();
+    let outcome = agent.wait().await.unwrap();
+    let answer = outcome.answer.unwrap();
+    assert_eq!(answer, "none: You are an agent.  look / use pnpm");
+    let program = agent.info().await.program.unwrap();
+    assert_eq!(program.session.as_deref(), Some("none-x"));
+    assert_eq!((program.input_tokens, program.output_tokens), (10, 2));
+    assert!(agent.history(u64::MAX, 100).await.is_ok());
+
+    agent.send("go on").await.unwrap();
+    in_state(&agent, AgentState::Running).await;
+    let stopped = agent.stop().await.unwrap();
+    assert_eq!(stopped.state, AgentState::Stopped);
+
+    // What it said of itself is in its file, for the next process.
+    top.world.crash();
+    let again = Top::over(Arc::clone(&top.world)).await;
+    let agent = again.model.agent("1").await.unwrap().unwrap();
+    let program = agent.info().await.program.unwrap();
+    assert!(program.session.is_some());
+    assert!(!agent.events().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn something_at_its_side_is_heard_and_answered() {
+    let script = "printf %s \"$SIDE\" > side.new; mv side.new side; read a; read b; \
+                  echo \"done $b\"; read a";
+    let top = top(Some(ProgramPlace::Folder), script).await;
+    let agent = top.model.start_child(spec()).await.unwrap();
+    let side = top.world.cwd().join("side");
+    let side = eventually(|| std::fs::read_to_string(&side).ok()).await;
+    let stream = tokio::net::UnixStream::connect(&side).await.unwrap();
+    let (from, mut to) = stream.into_split();
+    to.write_all(b"hello\n").await.unwrap();
+    let heard = next_line(&mut BufReader::new(from)).await;
+    assert_eq!(heard, Ok(Some("heard hello".to_owned())));
+    let outcome = agent.wait().await.unwrap();
+    assert_eq!(outcome.answer.as_deref(), Some("hello"));
+    eventually(|| (!Path::new(&side).exists()).then_some(())).await;
+}
+
+#[tokio::test]
+async fn it_is_told_once_what_it_has_not_committed() {
+    let script = "read a; echo done early; read b; echo \"done $b\"; read a";
+    let top = top(Some(ProgramPlace::Worktree), script).await;
+    *top.world.uncommitted.lock().unwrap() = vec!["draft".to_owned()];
+    let spec = spec().with_worktree(true);
+    let agent = top.model.start_child(spec).await.unwrap();
+    let answer = agent.wait().await.unwrap().answer.unwrap();
+    assert!(answer.contains("1 file that is not committed"), "{answer}");
+    assert!(answer.contains("draft"), "{answer}");
 }

@@ -342,7 +342,7 @@ fn a_program_is_started_as_itself_and_core_decides_on_the_options() {
 
 #[test]
 fn a_definition_of_the_same_name_stands_before_a_program() {
-    let found = FoundPrograms(vec![FoundProgram::new(
+    let found = FoundPrograms::new(vec![FoundProgram::new(
         AgentProgram::Codex,
         Some("/bin/codex".into()),
         None,
