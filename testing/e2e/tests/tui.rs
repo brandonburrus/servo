@@ -1734,6 +1734,12 @@ fn a_termination_signal_interrupts_a_running_turn() {
     surface.wait_until_ready();
     surface.type_at("ask something slow\r");
     surface.wait_for("\u{25c6} ask something slow");
+    // The line is on screen before the turn that it starts.
+    let give_up = Instant::now() + PATIENCE;
+    while mock.requests().is_empty() {
+        assert!(Instant::now() < give_up, "the turn never began");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
     signal(&surface, "-TERM");
     assert_eq!(surface.wait_for_exit(), 3, "a signalled session exits 3");
