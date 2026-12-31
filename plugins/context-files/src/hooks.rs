@@ -8,7 +8,6 @@
 //! has actually been sent.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,13 +16,14 @@ use serde_json::{Value, json};
 use servo_agent_sdk::FOLDER_MOVED_NOTE;
 use servo_agent_sdk::protocol::{CallId, Message, OutputAnnotation};
 use servo_agent_sdk::{
-    FaultPolicy, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, Result, SessionCtx,
-    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
+    Error, FaultPolicy, ModelRequestAnswer, ModelRequestHook, ModelRequestInput, Result,
+    SessionCtx, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput,
 };
 
 use crate::Config;
 use crate::files::{self, Excerpt, Shown};
+use crate::gate::Target;
 use crate::imports;
 use crate::paths;
 use crate::prompt::load_all;
@@ -39,6 +39,8 @@ const CLOSE: &str = "</context_files>";
 /// The kind of the annotation naming what a result carried:
 /// `{"paths": [..]}`, relative to the workspace.
 const ATTACHED: &str = "attached";
+/// The kind of the annotation naming what a command printed by itself, in the same shape.
+const READ: &str = "read";
 
 /// What one session has seen: paths awaiting their call's output, what the model
 /// has been sent, and the glob rules (read once per configuration).
@@ -75,6 +77,8 @@ impl ModelRequestHook for Resync {
     async fn call(&self, input: ModelRequestInput, ctx: &SessionCtx) -> Result<ModelRequestAnswer> {
         let root = ctx.cwd().to_path_buf();
         ctx.with_state(|seen: &mut Seen| {
+            // Every call before this request is over, and one that was refused has no output.
+            seen.pending.clear();
             seen.attached =
                 attached_in_cached(&input.request.messages, &root, &mut seen.known_files);
         });
@@ -110,7 +114,8 @@ fn attached_in_cached(
         let labels = annotations
             .iter()
             .filter(|annotation| {
-                annotation.plugin == crate::PLUGIN_ID && annotation.kind == ATTACHED
+                annotation.plugin == crate::PLUGIN_ID
+                    && [ATTACHED, READ].contains(&annotation.kind.as_str())
             })
             .filter_map(|annotation| annotation.data.get("paths").and_then(Value::as_array))
             .flatten()
@@ -181,21 +186,7 @@ impl ToolAfterHook for Attach {
         else {
             return Ok(ToolAfterAnswer::unchanged());
         };
-        let rules = ctx.with_state(|seen: &mut Seen| match &seen.rules {
-            Some((config, rules)) if Arc::ptr_eq(config, &self.0) => Arc::clone(rules),
-            _ => {
-                let rules: Arc<Vec<Rule>> = Arc::new(
-                    load_all(root, &self.0)
-                        .rules
-                        .iter()
-                        .filter(|rule| matches!(rule.mode, Mode::Glob(_)))
-                        .cloned()
-                        .collect(),
-                );
-                seen.rules = Some((Arc::clone(&self.0), Arc::clone(&rules)));
-                rules
-            }
-        });
+        let rules = self.rules(root, ctx).await?;
         let candidates = self.candidates(root, &touched, &rules);
         let unread = ctx.with_state(|seen: &mut Seen| {
             candidates
@@ -206,19 +197,26 @@ impl ToolAfterHook for Attach {
         if unread.is_empty() {
             return Ok(ToolAfterAnswer::unchanged());
         }
-        let found = self.read(root, unread);
-        let (fresh, copies, omitted) = ctx.with_state(|seen: &mut Seen| {
+        // Git is asked about them, and files are read.
+        let (attach, at) = (Self(Arc::clone(&self.0)), root.to_path_buf());
+        let read = tokio::task::spawn_blocking(move || attach.read(&at, unread, &rules));
+        let found = read
+            .await
+            .map_err(|error| Error::Other(error.to_string()))?;
+        let (fresh, copies, omitted, printed) = ctx.with_state(|seen: &mut Seen| {
             let budget = self.0.limits.bytes.saturating_mul(ATTACHMENT_BUDGET_FILES);
             let mut spent = 0;
             let mut fresh: Vec<Shown> = Vec::new();
             let mut omitted: Vec<PathBuf> = Vec::new();
+            let mut printed: Vec<PathBuf> = Vec::new();
             for file in found.shown {
                 if seen.attached.contains(&file.path) {
                     continue;
                 }
                 // Reading the file itself already put its text in the output.
                 if touched.contains(&file.path) && output_has(&output.text, &file.excerpt) {
-                    seen.attached.insert(file.path);
+                    seen.attached.insert(file.path.clone());
+                    printed.push(file.path);
                     continue;
                 }
                 if spent + file.excerpt.text.len() > budget {
@@ -229,13 +227,15 @@ impl ToolAfterHook for Attach {
                 seen.attached.insert(file.path.clone());
                 fresh.push(file);
             }
-            (fresh, found.copies, omitted)
+            (fresh, found.copies, omitted, printed)
         });
-        if fresh.is_empty() && omitted.is_empty() {
+        if fresh.is_empty() && omitted.is_empty() && printed.is_empty() {
             return Ok(ToolAfterAnswer::unchanged());
         }
-        let text = render(&output.text, root, &fresh, &omitted);
-        output.set_text(text);
+        if !fresh.is_empty() || !omitted.is_empty() {
+            let text = render(&output.text, root, &fresh, &omitted);
+            output.set_text(text);
+        }
         let mut patch = ToolAfterPatch::new(output.text);
         if !fresh.is_empty() {
             // A copy of a file that is shown was shown with it.
@@ -243,6 +243,11 @@ impl ToolAfterHook for Attach {
             let paths: Vec<String> = paths.map(|path| label(root, path)).collect();
             let data = json!({ "paths": paths });
             patch = patch.with_annotation(OutputAnnotation::new(ATTACHED, data));
+        }
+        if !printed.is_empty() {
+            let paths: Vec<String> = printed.iter().map(|path| label(root, path)).collect();
+            let data = json!({ "paths": paths });
+            patch = patch.with_annotation(OutputAnnotation::new(READ, data));
         }
         Ok(ToolAfterAnswer::Continue { patch: Some(patch) })
     }
@@ -257,8 +262,33 @@ struct Found {
 }
 
 impl Attach {
-    /// Read `candidates` and what they import.
-    fn read(&self, root: &Path, candidates: Vec<Candidate<'_>>) -> Found {
+    /// The rules for some files, read once for a configuration.
+    async fn rules(&self, root: &Path, ctx: &SessionCtx) -> Result<Arc<Vec<Rule>>> {
+        let known = ctx.with_state(|seen: &mut Seen| match &seen.rules {
+            Some((config, rules)) if Arc::ptr_eq(config, &self.0) => Some(Arc::clone(rules)),
+            _ => None,
+        });
+        if let Some(rules) = known {
+            return Ok(rules);
+        }
+        let (config, root) = (Arc::clone(&self.0), root.to_path_buf());
+        let read = tokio::task::spawn_blocking(move || {
+            let loaded = load_all(&root, &config);
+            let rules = loaded.rules.iter();
+            let rules = rules.filter(|rule| matches!(rule.mode, Mode::Glob(_)));
+            Arc::new(rules.cloned().collect::<Vec<Rule>>())
+        });
+        let rules = read
+            .await
+            .map_err(|error| Error::Other(error.to_string()))?;
+        ctx.with_state(|seen: &mut Seen| {
+            seen.rules = Some((Arc::clone(&self.0), Arc::clone(&rules)));
+        });
+        Ok(rules)
+    }
+
+    /// Read `candidates`, some of which are of `rules`, and what they import.
+    fn read(&self, root: &Path, candidates: Vec<Candidate>, rules: &[Rule]) -> Found {
         let limits = self.0.limits;
         let mut found = Found {
             shown: Vec::new(),
@@ -266,28 +296,35 @@ impl Attach {
         };
         let mut own = files::Seen::default();
         let mut files = Vec::new();
+        let importer = self.0.importer(root);
+        let nested = candidates.iter().filter(|it| it.rule.is_none());
+        let nested = nested.map(|it| it.path.clone()).collect();
+        let mut allowed: HashMap<PathBuf, Target> = importer
+            .gate
+            .nested(nested)
+            .into_iter()
+            .map(|target| (target.path.clone(), target))
+            .collect();
         for candidate in candidates {
             let path = candidate.path;
-            if let Some(rule) = candidate.rule {
+            if let Some(rule) = candidate.rule.and_then(|at| rules.get(at)) {
                 let excerpt = files::cap_of(&rule.body, limits, rule.body_total, rule.body_lines);
                 files.push(Shown::new(root, path, excerpt));
                 continue;
             }
-            let Ok(real) = fs::canonicalize(&path) else {
+            let Some(target) = allowed.remove(&path) else {
                 continue;
             };
-            if !files::contained(root, &path) {
-                continue;
-            }
-            if own.has(&real) {
+            if own.has(&target.real) {
                 found.copies.push(path);
                 continue;
             }
-            let Some(excerpt) = files::excerpt(&path, limits) else {
+            let file = importer.gate.open(&target);
+            let Some(excerpt) = file.and_then(|file| files::excerpt(file, limits)) else {
                 continue;
             };
             let is_empty = excerpt.text.trim().is_empty();
-            match own.add(real, excerpt) {
+            match own.add(target.real, excerpt) {
                 Some(excerpt) => files.push(Shown::new(root, path, excerpt)),
                 None if is_empty => {}
                 None => found.copies.push(path),
@@ -302,7 +339,6 @@ impl Attach {
         }
         // What is in the prompt is not shown again.
         let _ = self.0.root_files(root, &mut own);
-        let importer = self.0.importer(root);
         for file in files {
             found.shown.extend(importer.with_imports(file, &mut own));
         }
@@ -312,13 +348,8 @@ impl Attach {
     /// The paths this call could pull in, without reading any file yet, in the
     /// order they should read: nested context files shallowest first, then
     /// matching rules.
-    fn candidates<'a>(
-        &self,
-        root: &Path,
-        touched: &[PathBuf],
-        rules: &'a [Rule],
-    ) -> Vec<Candidate<'a>> {
-        let mut found: Vec<Candidate<'_>> = Vec::new();
+    fn candidates(&self, root: &Path, touched: &[PathBuf], rules: &[Rule]) -> Vec<Candidate> {
+        let mut found: Vec<Candidate> = Vec::new();
         let mut queued: HashSet<PathBuf> = HashSet::new();
         if self.0.read_nested {
             for path in touched {
@@ -337,12 +368,15 @@ impl Attach {
                 continue;
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
-            for rule in rules.iter().filter(|rule| rule.matches(&relative)) {
+            for (at, rule) in rules.iter().enumerate() {
+                if !rule.matches(&relative) {
+                    continue;
+                }
                 let path = root.join(&rule.path);
                 if queued.insert(path.clone()) {
                     found.push(Candidate {
                         path,
-                        rule: Some(rule),
+                        rule: Some(at),
                     });
                 }
             }
@@ -352,12 +386,13 @@ impl Attach {
 }
 
 /// One path a command's output might attach, before its text is read.
-struct Candidate<'a> {
+struct Candidate {
     path: PathBuf,
-    rule: Option<&'a Rule>,
+    /// Which rule it is, when it is one.
+    rule: Option<usize>,
 }
 
-impl Candidate<'_> {
+impl Candidate {
     fn path(&self) -> &Path {
         &self.path
     }

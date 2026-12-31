@@ -102,3 +102,60 @@ async fn a_workflow_that_another_uses_is_copied_and_trusted_with_it() {
         "{shown}"
     );
 }
+
+#[tokio::test]
+async fn a_script_that_fails_again_is_told_again() {
+    let stage = stage("raise SystemExit(3)\n");
+    stage.workflow(&["start", "one", "start=a"]).await;
+    stage.stands(WorkflowState::Blocked).await;
+    assert_eq!(stage.news().len(), 1);
+    let (code, said) = stage.workflow(&["redo", "Try"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage.told(2).await;
+
+    // What was told before is no news after a restart.
+    stage.reopen().await;
+    let (code, said) = stage.workflow(&["resume"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage.stands(WorkflowState::Blocked).await;
+    assert_eq!(stage.news().len(), 2);
+}
+
+#[tokio::test]
+async fn a_command_that_fails_is_told_to_the_script_as_failed() {
+    let next = "from servo_workflow import run\n\
+                over = len(run.done('Measure')) + len(run.failed('Measure'))\n\
+                if over < 2:\n    run.start('Measure', **{'from': 'ab' * over})\n\
+                else:\n    names = [one['from'] for one in run.failed('Measure')]\n    \
+                best = run.highest('Measure', by='score')\n    \
+                run.finish(best='%s-%s' % (len(names), best[0].score))\n";
+    let stage = stage(next);
+    let score = "import json, sys\nif not sys.argv[1]: sys.exit(1)\n\
+                 print(json.dumps({'score': 2}))\n";
+    write(
+        &stage.path("project/.servo/workflows/one/scripts/score.py"),
+        score,
+    );
+    let (code, said) = stage.workflow(&["start", "one", "start=a"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage.stands(WorkflowState::Finished).await;
+    assert_eq!(stage.tasks()[0].1, "Take 1-2.");
+}
+
+#[tokio::test]
+async fn a_command_can_print_more_than_a_list_holds_when_nobody_reads_its_lines() {
+    let next = "from servo_workflow import run\n\
+                if run.done('Print'):\n    run.finish(best='all' if 'lines' in run.done('Print')[0] else 'none')\n\
+                else:\n    run.start('Print')\n";
+    let text = "---\nname: one\ndescription: x\n---\n# Try\n- next: next.py\n- at most: 3 steps\n\
+                - outputs: best (text)\n## Print\n- run: seq 2000\n# End\nTake {{Try.best}}.\n";
+    let stage = Stage::new("one", text, |_, _| Reply::Says("Done."));
+    write(
+        &stage.path("project/.servo/workflows/one/scripts/next.py"),
+        next,
+    );
+    let (code, said) = stage.workflow(&["start", "one"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage.stands(WorkflowState::Finished).await;
+    assert_eq!(stage.tasks()[0].1, "Take none.");
+}

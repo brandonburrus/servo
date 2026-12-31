@@ -300,6 +300,11 @@ impl Command for Withheld {
         CommandEffect::Session
     }
 
+    /// It does its work inside Servo, and what it starts is held to the session's own network.
+    fn has_network(&self) -> bool {
+        false
+    }
+
     async fn invoke(&self, _invocation: Invocation, mut io: CommandIo) -> PluginResult<i32> {
         let line = format!("{}: {}\n", self.spec.name, self.why);
         io.stderr()

@@ -14,6 +14,18 @@ fn a_missing_git_binary_is_a_hinted_refusal() {
 }
 
 #[test]
+fn a_git_that_is_not_found_is_a_hinted_refusal() {
+    let missing = servo_agent_sdk::helpers::program::find("no-such-git", Path::new("/"))
+        .expect_err("there is none");
+    let refusal = no_git(missing);
+    assert_eq!(refusal.problem, "no-such-git is not installed");
+    assert_eq!(
+        refusal.hint.as_deref(),
+        Some("install no-such-git and put it on PATH")
+    );
+}
+
+#[test]
 fn a_failing_command_says_its_verb_and_the_first_line_git_wrote() {
     let temp = tempfile::tempdir().expect("temp");
     let mut command = Command::new("git");
@@ -110,7 +122,7 @@ fn a_repo_command_honours_the_ignore_file_it_was_given() {
 fn a_repo_command_runs_with_git_isolated_from_the_machine() {
     let temp = tempfile::tempdir().expect("temp");
     let repo = pinned(temp.path(), None);
-    let command = repo.command(&["status"]);
+    let command = repo.command(&["status"]).expect("git");
     let envs: std::collections::HashMap<_, _> = command
         .get_envs()
         .map(|(key, value)| {
@@ -132,20 +144,23 @@ fn a_repo_command_runs_with_git_isolated_from_the_machine() {
         set("GIT_INDEX_FILE"),
         Some(temp.path().join("index").display().to_string())
     );
+    // Nothing that points git elsewhere is handed on.
     for name in [
         "GIT_DIR",
         "GIT_WORK_TREE",
         "GIT_COMMON_DIR",
         "GIT_OBJECT_DIRECTORY",
     ] {
-        assert_eq!(envs.get(name), Some(&None), "{name} is removed");
+        assert_eq!(set(name), None, "{name}");
     }
+    assert_eq!(set("GIT_ALLOW_PROTOCOL").as_deref(), Some(""));
 }
 
 #[test]
 fn a_new_repositorys_format_is_never_left_to_the_environment() {
+    let temp = tempfile::tempdir().expect("temp");
     for format in ["sha1", "sha256"] {
-        let command = init_command(Path::new("shadow"), format);
+        let command = init_command(temp.path(), Path::new("shadow"), format).expect("git");
         let chosen = command
             .get_envs()
             .find(|(name, _)| *name == "GIT_DEFAULT_HASH")
@@ -160,7 +175,7 @@ fn the_object_format_is_the_one_the_checkouts_config_names() {
         let temp = tempfile::tempdir().expect("temp");
         let option = format!("--object-format={format}");
         run(temp.path(), &["init", "--quiet", &option]);
-        let found = object_format(&temp.path().join(".git")).expect("reads");
+        let found = object_format(temp.path(), &temp.path().join(".git")).expect("reads");
         assert_eq!(found, format);
     }
 }
@@ -168,10 +183,16 @@ fn the_object_format_is_the_one_the_checkouts_config_names() {
 #[test]
 fn a_config_that_is_missing_or_broken_means_sha1() {
     let temp = tempfile::tempdir().expect("temp");
-    assert_eq!(object_format(temp.path()).expect("missing"), "sha1");
+    assert_eq!(
+        object_format(temp.path(), temp.path()).expect("missing"),
+        "sha1"
+    );
 
     std::fs::write(temp.path().join("config"), "[extensions\n").expect("config");
-    assert_eq!(object_format(temp.path()).expect("broken"), "sha1");
+    assert_eq!(
+        object_format(temp.path(), temp.path()).expect("broken"),
+        "sha1"
+    );
 }
 
 #[test]
@@ -184,31 +205,9 @@ fn an_object_format_in_an_included_file_is_not_followed() {
     )
     .expect("other");
 
-    assert_eq!(object_format(temp.path()).expect("reads"), "sha1");
-}
-
-#[test]
-fn ambient_variables_that_redirect_git_or_forge_an_identity_are_found() {
-    let names = [
-        "PATH",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_KEY_0",
-        "GIT_AUTHOR_NAME",
-        "GIT_COMMITTER_DATE",
-        "HOME",
-        "GIT_TRACE",
-    ]
-    .map(OsString::from);
-    let found = ambient_git_vars(names.into_iter());
     assert_eq!(
-        found,
-        [
-            "GIT_CONFIG_COUNT",
-            "GIT_CONFIG_KEY_0",
-            "GIT_AUTHOR_NAME",
-            "GIT_COMMITTER_DATE"
-        ]
-        .map(OsString::from)
+        object_format(temp.path(), temp.path()).expect("reads"),
+        "sha1"
     );
 }
 
@@ -323,4 +322,50 @@ fn with_no_ignore_file_anywhere_there_is_none() {
     )
     .expect("lookup");
     assert_eq!(found, None);
+}
+
+/// Names the project for the second run of the test below.
+const PROJECT: &str = "SERVO_TEST_PROJECT";
+
+#[test]
+fn git_is_never_taken_from_inside_the_project() {
+    if let Some(project) = std::env::var_os(PROJECT) {
+        let root = PathBuf::from(project);
+        let shadow = root.parent().expect("parent").join("shadow");
+        let format = object_format(&root, &root.join(".git")).expect("format");
+        init_bare(&root, &shadow, format).expect("init");
+        user_excludes_file(&root, &[]).expect("excludes");
+        let index = shadow.join("index-of-test");
+        let repo = Repo::new(shadow, root, index, None);
+        repo.run(&["add", "-A"]).expect("add");
+        return;
+    }
+    let temp = tempfile::tempdir().expect("temp");
+    let project = temp.path().join("project");
+    repository(&project, false);
+    let (bin, ran) = (project.join("bin"), temp.path().join("ran"));
+    std::fs::create_dir(&bin).expect("bin");
+    let script = format!("#!/bin/sh\n: > '{}'\nexit 1\n", ran.display());
+    std::fs::write(bin.join("git"), script).expect("script");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(bin.join("git"), mode).expect("mode");
+    let path = std::env::var_os("PATH").expect("PATH");
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
+        .expect("path");
+    // A process of its own, since a test cannot change the `PATH` of this one.
+    let again = Command::new(std::env::current_exe().expect("this test"))
+        .args([
+            "--exact",
+            "git::tests::git_is_never_taken_from_inside_the_project",
+        ])
+        .env(PROJECT, &project)
+        .env("PATH", path)
+        .output()
+        .expect("runs");
+    let said = String::from_utf8_lossy(&again.stdout);
+    assert!(!ran.exists(), "the project's git ran: {said}");
+    assert!(
+        again.status.success() && said.contains("1 passed"),
+        "{said}"
+    );
 }

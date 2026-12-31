@@ -116,7 +116,8 @@ fn looks(root: &Path, script: &str) -> Looks {
 fn ran(root: &Path) -> usize {
     let ran = fs::read_to_string(root.join("ran")).unwrap_or_default();
     assert!(
-        ran.lines().all(|line| line == "once automation serve"),
+        ran.lines()
+            .all(|line| line.starts_with("once ") && line.ends_with(" automation serve")),
         "{ran}"
     );
     ran.lines().count()
@@ -157,9 +158,13 @@ fn what_is_due_is_left_to_a_process_that_ends() {
     let root = tempfile::tempdir().expect("a folder");
     let mut looks = looks(root.path(), "");
     due(root.path(), &looks);
+    // Something else can have become due meanwhile.
+    assert_eq!(looks.look(), Next::In(Duration::ZERO));
+    assert_eq!(ran(root.path()), 1);
     // That process did nothing here, so it is not asked over and over.
     assert_eq!(looks.look(), Next::In(REST));
-    assert_eq!(ran(root.path()), 1);
+    assert_eq!(looks.look(), Next::In(REST));
+    assert_eq!(ran(root.path()), 3);
     assert_eq!(looks.said, None);
 }
 
@@ -224,4 +229,48 @@ fn only_the_folders_that_macos_guards_are_tried() {
     ] {
         assert_eq!(of(free), None, "{free}");
     }
+}
+
+#[test]
+fn only_a_long_break_between_two_looks_is_sleep() {
+    let at = |seconds| Timestamp::from_second(seconds).expect("a time");
+    let mut awake = Awake::new(at(0));
+    awake.look(at(60));
+    awake.look(at(125));
+    assert_eq!(awake.since, at(0));
+    awake.look(at(3_600));
+    assert_eq!(awake.since, at(3_600));
+    // The clock can be set back.
+    awake.look(at(60));
+    awake.look(at(70));
+    assert_eq!(awake.last, at(70));
+}
+
+#[test]
+fn an_environment_that_was_not_read_is_asked_for_again_and_given_on() {
+    let root = tempfile::tempdir().expect("a folder");
+    let root = root.path();
+    let mut looks = looks(root, &format!("echo \"$KEY\" > '{}/key'", root.display()));
+    let shell = root.join("shell");
+    let shells = |script: &str| {
+        fs::write(&shell, format!("#!/bin/sh\n{script}\n")).expect("written");
+        fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).expect("runnable");
+    };
+    shells("exit 1");
+    looks.bare = Some(Bare::new(shell.clone()));
+    looks.ask_again();
+    let not_yet = looks.bare.as_ref().expect("it waits");
+    assert_eq!(not_yet.gap, ASK_AGAIN);
+
+    looks.bare.as_mut().expect("it").next = Instant::now();
+    looks.ask_again();
+    let later = looks.bare.as_mut().expect("still none");
+    assert_eq!(later.gap, ASK_AGAIN * 2);
+    later.next = Instant::now();
+    shells("printf '\\0servo-environment\\0KEY=theirs\\0\\0servo-environment\\0'");
+    looks.ask_again();
+    assert!(looks.bare.is_none());
+    looks.work().expect("done");
+    let key = fs::read_to_string(root.join("key")).expect("a key");
+    assert_eq!(key, "theirs\n");
 }

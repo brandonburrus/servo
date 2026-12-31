@@ -12,6 +12,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use servo_agent_sdk::helpers::files::read_json;
 use servo_agent_sdk::{RunHost, RunItem, SessionId};
 
 use self::github::Watch;
@@ -43,6 +44,9 @@ const LOGIN: SignedDuration = SignedDuration::from_hours(1);
 
 /// The most new items that one check takes. The rest are new again at the next one.
 const TAKEN: usize = 20;
+
+/// More than what the checks of one automation know comes to.
+const MEMORIES_MAX: u64 = 64 * 1024 * 1024;
 
 /// How many times in a row a script may fail.
 const FAILURES: u32 = 5;
@@ -608,11 +612,21 @@ impl Store {
         self.dir().join("checks").join(format!("{name}.json"))
     }
 
-    /// What the checks of `name` know. What cannot be read is as good as nothing, and the next
-    /// check is a first one.
-    pub(crate) fn memories(&self, name: &str) -> Memories {
-        let text = fs::read(self.memories_file(name)).unwrap_or_default();
-        serde_json::from_slice(&text).unwrap_or_default()
+    /// What the checks of `name` know. A broken file is as good as none, and the next check is
+    /// a first one.
+    ///
+    /// # Errors
+    ///
+    /// When the file is there and could not be read now, which is no reason to begin anew.
+    pub(crate) fn memories(&self, name: &str) -> Result<Memories, StateError> {
+        let path = self.memories_file(name);
+        match read_json(&path, MEMORIES_MAX) {
+            Ok(known) => Ok(known.unwrap_or_default()),
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                Ok(Memories::default())
+            }
+            Err(error) => Err(StateError::Io(path, error)),
+        }
     }
 
     pub(crate) fn remember(&self, name: &str, memories: &Memories) -> Result<(), StateError> {
@@ -630,7 +644,8 @@ impl Store {
     /// Forget what the checks of `name` knew when that is from long before `now`, at which it
     /// is turned on.
     pub(crate) fn forget_old(&self, name: &str, now: Timestamp) -> std::io::Result<()> {
-        let last = self.memories(name).checks.values().map(|m| m.at).max();
+        let known = self.memories(name).unwrap_or_default();
+        let last = known.checks.values().map(|m| m.at).max();
         match last.is_some_and(|last| now.duration_since(last) > REMEMBERED) {
             true => self.forget(name),
             false => Ok(()),

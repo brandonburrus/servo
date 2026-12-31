@@ -1,10 +1,10 @@
 //! macOS records through Core Audio.
 
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
-use cpal::{FromSample, Sample as _, SampleFormat, SizedSample};
+use cpal::{ErrorKind, FromSample, Sample as _, SampleFormat, SizedSample};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use super::{Deaf, Open};
+use super::{Deaf, Line, Open};
 
 pub(super) fn open() -> Result<Open, Deaf> {
     let device = cpal::default_host()
@@ -41,6 +41,8 @@ where
     f32: FromSample<T>,
 {
     let channels = usize::from(config.channels.max(1));
+    let line = Line::new(say);
+    let lost = line.clone();
     device
         .build_input_stream(
             config.clone(),
@@ -52,11 +54,17 @@ where
                         i16::from_sample(sum / channels as f32)
                     })
                     .collect();
-                // Nobody listens any more: the stream is about to be dropped.
-                let _ = say.send(mono);
+                line.send(mono);
             },
-            // What it says here, it also says by ending or by being silent.
-            |_| {},
+            move |error| {
+                // After these the stream hears nothing more. The others it gets over.
+                if matches!(
+                    error.kind(),
+                    ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated
+                ) {
+                    lost.cut();
+                }
+            },
             None,
         )
         .map_err(failed)

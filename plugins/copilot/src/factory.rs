@@ -1,7 +1,7 @@
 //! The provider Servo's sessions ask.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex as StdMutex, PoisonError, Weak};
 
 use futures::stream::BoxStream;
 use servo_agent_sdk::protocol::{ModelDelta, ModelRequest, ReasoningEffort, WireRequest};
@@ -25,28 +25,62 @@ pub(crate) struct CopilotFactory {
     runtimes: Arc<Runtimes>,
 }
 
+/// The programs of this process. Each session and each agent has a plugin of its own, and so
+/// does one that was loaded again. They are held here only as long as one of those is there,
+/// because a program takes its private folder with it when it goes.
+static SHARED: LazyLock<StdMutex<Weak<Runtimes>>> = LazyLock::new(StdMutex::default);
+
+impl CopilotFactory {
+    /// One that shares its programs with every other in this process.
+    pub(crate) fn shared() -> Self {
+        let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        let runtimes = shared.upgrade().unwrap_or_default();
+        *shared = Arc::downgrade(&runtimes);
+        Self { runtimes }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shares_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.runtimes, &other.runtimes)
+    }
+}
+
 /// The running programs, by the token each is signed in with.
 #[derive(Default)]
-struct Runtimes(Mutex<HashMap<Option<String>, Arc<Runtime>>>);
+struct Runtimes(StdMutex<HashMap<Option<String>, Arc<Slot>>>);
+
+/// The program of one token. The lock is held while one starts, so that two first requests
+/// start one.
+#[derive(Default)]
+struct Slot(Mutex<Option<Arc<Runtime>>>);
 
 impl Runtimes {
+    fn slot(&self, token: Option<&str>) -> Arc<Slot> {
+        let mut slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(slots.entry(token.map(str::to_owned)).or_default())
+    }
+
     /// The program signed in with `token`, started if there is none.
     async fn get(&self, token: Option<&str>) -> Result<Arc<Runtime>> {
-        // Held while one starts, so that two first requests start one.
-        let mut runtimes = self.0.lock().await;
-        let token = token.map(str::to_owned);
-        if let Some(runtime) = runtimes.get(&token) {
-            if !runtime.is_closed() {
-                return Ok(Arc::clone(runtime));
-            }
-            runtimes.remove(&token);
+        let slot = self.slot(token);
+        let mut running = slot.0.lock().await;
+        if let Some(runtime) = usable(&mut running) {
+            return Ok(runtime);
         }
-        let runtime = Runtime::start(token.as_deref()).await?;
+        let runtime = Runtime::start(token).await?;
         // One that is not signed in is not kept, so signing in is seen by the next try.
         runtime.check_signed_in().await?;
-        runtimes.insert(token, Arc::clone(&runtime));
-        Ok(runtime)
+        Ok(Arc::clone(running.insert(runtime)))
     }
+}
+
+/// The program that is running, unless it is of no use any more. It is let go of then, and
+/// ends with the last reply that still reads from it.
+fn usable(running: &mut Option<Arc<Runtime>>) -> Option<Arc<Runtime>> {
+    if running.as_ref().is_some_and(|runtime| runtime.is_over()) {
+        *running = None;
+    }
+    running.clone()
 }
 
 /// The token of `endpoint`, when it has one, having refused what cannot be honored.

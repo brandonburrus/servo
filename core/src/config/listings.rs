@@ -9,14 +9,16 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use servo_agent_sdk::helpers::files as private;
 use servo_agent_sdk::{ListedModel, ReasoningEffort, redacted_url};
 
-use super::files::{self, FileStamp};
+use super::files::{self, Parsed};
 use super::{Endpoint, KeySource};
+use crate::durable::LOCK_PATIENCE;
 use crate::hash::sha256_hex;
 
 /// How old a list may be before it is worth asking for another.
@@ -109,8 +111,7 @@ pub struct ModelListings {
 
 /// The lists this process has parsed, by file. A session asks for facts on every
 /// switch, and a gateway's list is long.
-static PARSED: Mutex<BTreeMap<PathBuf, (FileStamp, Arc<ModelListing>)>> =
-    Mutex::new(BTreeMap::new());
+static PARSED: Parsed<Arc<ModelListing>> = Parsed::new();
 
 impl ModelListings {
     /// The lists kept under the servo home `env` names. With no home there are none.
@@ -124,19 +125,7 @@ impl ModelListings {
     /// list, never an error.
     #[must_use]
     pub fn read(&self, endpoint: &Endpoint) -> Option<Arc<ModelListing>> {
-        let path = self.path(endpoint)?;
-        // Stamped before it is read, so a new list in between leaves a stamp that no
-        // longer matches.
-        let stamp = FileStamp::of(&path)?;
-        let mut parsed = PARSED.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((held, listing)) = parsed.get(&path)
-            && *held == stamp
-        {
-            return Some(Arc::clone(listing));
-        }
-        let listing: Arc<ModelListing> = Arc::new(read_json(&path)?);
-        parsed.insert(path, (stamp, Arc::clone(&listing)));
-        Some(listing)
+        PARSED.get(&self.path(endpoint)?, |path| read_json(path).map(Arc::new))
     }
 
     /// Keep `listing` as what `endpoint` last listed.
@@ -174,6 +163,11 @@ impl ModelListings {
         let Some(path) = self.probe_path(endpoint) else {
             return Ok(());
         };
+        // Another session can be keeping what it found of another model.
+        if let Some(parent) = path.parent() {
+            private::private_dir(parent)?;
+        }
+        let _lock = private::lock(&servo_agent_sdk::lock_beside(&path), LOCK_PATIENCE)?;
         let mut probes = self.probes(endpoint);
         probes.models.insert(model.to_owned(), rejections);
         files::replace_cache(&path, &serde_json::to_vec(&probes)?)
@@ -215,10 +209,7 @@ fn name(endpoint: &Endpoint) -> String {
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
-    if std::fs::metadata(path).ok()?.len() > MAX_FILE {
-        return None;
-    }
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    private::read_json(path, MAX_FILE).ok().flatten()
 }
 
 #[cfg(test)]

@@ -1,7 +1,6 @@
 //! The prompts of the servers as commands of the person, such as `/github:review_pull_request`.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
@@ -208,17 +207,9 @@ impl SlashCommand for PromptCommand {
             }
         };
         self.connections.elicitation().attach(Some(session));
-        let cwd = self.connections.cwd_or(&current_dir());
-        let answer = self
-            .server
-            .prompt(&cwd, &self.prompt.name, arguments)
-            .await?;
+        let answer = self.server.prompt(&self.prompt.name, arguments).await?;
         services.submit(message(self.server.name(), &self.prompt.name, &answer)?)
     }
-}
-
-fn current_dir() -> PathBuf {
-    std::env::current_dir().unwrap_or_default()
 }
 
 /// The arguments that `line` gives, in the order the prompt lists them. Quotes hold words

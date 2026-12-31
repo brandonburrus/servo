@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use servo_agent_sdk::HookPoint;
 use servo_agent_sdk::{
     ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, HookOutcome, SessionControl,
     SessionDriver, SessionOps, SessionRef, Sessions, Theme, ThemeAdmin, ThemeList, WorktreeAdmin,

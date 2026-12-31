@@ -1183,18 +1183,16 @@ impl Page {
     /// A page that is only there to [ask](crate::OpenPage::ask) on, over what is on screen.
     #[must_use]
     pub fn to_ask_on(title: impl Into<String>) -> Self {
-        struct Nothing;
-        impl BrowserSource for Nothing {
-            fn read(&self, _: usize, _: Sheet) -> Vec<PagePart> {
-                Vec::new()
-            }
-
-            fn find(&self, _: &str) -> Vec<usize> {
-                Vec::new()
-            }
-        }
         let bare = Browser::new(Vec::new(), Vec::new(), Vec::new()).with_bare(true);
         Self::browser(title, bare, Nothing)
+    }
+
+    /// The same with nothing of the screen behind it, for a question that has the whole page.
+    #[must_use]
+    pub fn empty(title: impl Into<String>) -> Self {
+        let views = vec![crate::BrowserView::new("", Vec::new())];
+        let empty = Browser::new(views, Vec::new(), Vec::new());
+        Self::browser(title, empty, Nothing)
     }
 
     /// A page of rows under `columns`, one line each.
@@ -1211,6 +1209,19 @@ impl Page {
                 rows,
             },
         }
+    }
+}
+
+/// What a page shows that has no rows.
+struct Nothing;
+
+impl BrowserSource for Nothing {
+    fn read(&self, _: usize, _: Sheet) -> Vec<PagePart> {
+        Vec::new()
+    }
+
+    fn find(&self, _: &str) -> Vec<usize> {
+        Vec::new()
     }
 }
 

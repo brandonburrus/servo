@@ -15,16 +15,16 @@ use async_trait::async_trait;
 use servo_agent_core::{
     Background, Closer, DiscardEvents, FirstNames, Held, LoadedConfig, NewChat, OpenSession,
     PendingSearch, ProjectConfigPolicy, ProjectWalk, SessionStore, Started, StoreError, StoredLog,
-    TuiConfig, is_in_chats,
+    is_in_chats,
 };
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
-    HookPayload, HookPoint, ListFilter, Listing, ModelNames, OpenOptions, Opened, PermissionMode,
+    HookPayload, ListFilter, Listing, ModelNames, OpenOptions, Opened, PermissionMode,
     PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation, PromptAdornment,
     ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget, SessionControl,
     SessionHandle, SessionSource, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer,
     StartupStep, StatusContribution, Taken, ThemeAdmin, TurnHold, WorktreeAdmin, WorktreeChoice,
-    WorktreeRemoved,
+    WorktreeRemoved, WorktreeSource,
 };
 use servo_agent_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::JoinHandle;
@@ -1360,13 +1360,12 @@ impl Manager {
     where
         F: Future<Output = std::result::Result<(), Fail>>,
     {
-        let mut payload = HookPayload::new(HookPoint::WorktreeCreate);
-        payload.source = Some("auto".to_owned());
-        payload.cwd = Some(deferred.source.display().to_string());
-        payload.root = deferred
-            .worktrees
-            .resolved_root()
-            .map(|root| root.display().to_string());
+        let root = deferred.worktrees.resolved_root();
+        let payload = HookPayload::worktree_create(
+            WorktreeSource::Session,
+            &deferred.source,
+            root.as_deref(),
+        );
         if let Some(reason) = session.fire_hook(payload).await.refusal() {
             return Err(Unopened::Manager(Error::Invalid(format!(
                 "Automatic worktree placement was blocked: {reason}"
@@ -1720,7 +1719,7 @@ impl Manager {
 
 impl SessionSurfaces for Manager {
     fn presentation(&self, cwd: &Path) -> Presentation {
-        presentation_of(&app::tui_at_policy(Some(cwd), self.policy(), self.given()))
+        app::tui_at_policy(Some(cwd), self.policy(), self.given()).shown
     }
 
     fn model_names(&self, cwd: &Path) -> ModelNames {
@@ -2226,28 +2225,6 @@ pub(crate) fn holder_of(
     Working::read(store, &[])
         .map_err(sessions::fail)?
         .sure_holder(store, path)
-}
-
-/// How a surface presents a workspace whose terminal settings are `tui`.
-pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
-    Presentation::default()
-        .with_commands(tui.bash_verbosity)
-        .with_transcript(tui.transcript_verbosity)
-        .with_submit_while_running(tui.submit_while_running)
-        .with_editing_mode(tui.editing_mode)
-        .with_diff_tint(tui.diff_tint)
-        .with_notifications(tui.notifications)
-        .with_thinking(tui.thinking_verbosity)
-        .with_max_width(tui.max_width)
-        .with_tips(tui.tips)
-        .with_motion(tui.motion)
-        .with_tab_status(tui.tab_status)
-        .with_spelling(tui.spelling)
-        .with_prompt_lights(tui.prompt_lights)
-        .with_max_completions(tui.max_completions)
-        .with_key_names(tui.key_names)
-        .with_logo(tui.logo)
-        .with_rows(tui.components.clone())
 }
 
 /// The session that takes the place of one moving into the worktree at `path`:

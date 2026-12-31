@@ -75,12 +75,9 @@ impl Bounds {
     /// The bounds of `ctx`'s session with everything used so far counted, or the
     /// words to stop with when that cannot be known.
     async fn of(config: &Config, ctx: &SessionCtx) -> Result<Self, String> {
-        // With the host's account, only the turns are counted from the log here.
-        let counts_here = match ctx.spending() {
-            Some(_) => config.limits.turns.is_some(),
-            None => config.limits.any(),
-        };
-        if counts_here {
+        // Also with the host's account, which counts a log with a request it cannot
+        // date: reading it here is what stops at one.
+        if config.limits.any() {
             seed(config, ctx).await?;
         }
         let Some(shared) = ctx.spending() else {

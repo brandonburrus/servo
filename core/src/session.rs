@@ -32,9 +32,9 @@ use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
     EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelOffers, ModelRequestInput,
     ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
-    ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, SlashCommandEntry,
-    ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput, UserMessageInput, hook_words,
-    removed_ids,
+    Registering, ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput,
+    SlashCommandEntry, ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput,
+    UserMessageInput, hook_words, removed_ids,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -603,7 +603,12 @@ pub struct RefreshedPermissions {
 /// Rebuilds the host-owned parts of a session for an explicit reload.
 pub trait SessionRefresher: Send + Sync {
     /// Re-read config and environment and build everything `settings` still names.
-    fn refresh(&self, settings: &SessionSettings) -> Result<SessionRefresh>;
+    /// The plugins are told that they are registered for `registering`.
+    fn refresh(
+        &self,
+        settings: &SessionSettings,
+        registering: Registering,
+    ) -> Result<SessionRefresh>;
 
     /// Re-read only what config says about permissions, for a session that asks `model`
     /// and cannot take the rest before its turn ends. `None` when it follows its parent's.
@@ -3017,10 +3022,20 @@ impl Session {
     /// declares it, and withdrawn otherwise, as a switch and a resume do. A
     /// level the reloaded provider cannot carry refuses the reload.
     pub async fn reload(&mut self) -> Result<ReloadReport> {
+        self.reload_for(Registering::Anew).await
+    }
+
+    /// [`reload`](Self::reload) because config changed: what plugins run for the session and
+    /// the change does not touch goes on running.
+    pub async fn apply_config(&mut self) -> Result<ReloadReport> {
+        self.reload_for(Registering::Changed).await
+    }
+
+    async fn reload_for(&mut self, registering: Registering) -> Result<ReloadReport> {
         let refresher = self.refresher.clone().ok_or_else(|| {
             Error::Other("this session has no reload wiring installed".to_owned())
         })?;
-        let mut refresh = refresher.refresh(&self.settings)?;
+        let mut refresh = refresher.refresh(&self.settings, registering)?;
         let StagedReload {
             replaces,
             prompt_sha256,

@@ -20,29 +20,52 @@ pub(crate) struct Ended {
     pub(crate) output: String,
 }
 
+/// What of a command's printing is kept.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// Standard output and standard error, in the order they were written.
+    All,
+    /// Standard output alone, for an answer that is read.
+    Answer,
+}
+
 /// Run `line` in the shell, in the session's folder and its sandbox.
-async fn run(ctx: &SessionCtx, line: &str, within: Duration) -> Result<Ended, String> {
-    let spec = SpawnSpec::new("bash", ctx.cwd()).with_args(vec!["-c".to_owned(), line.to_owned()]);
+async fn run(ctx: &SessionCtx, line: &str, within: Duration, keep: Keep) -> Result<Ended, String> {
+    let spec = SpawnSpec::new("bash", ctx.cwd())
+        .with_args(vec!["-c".to_owned(), line.to_owned()])
+        .with_errors_apart(keep == Keep::Answer);
     let mut child = ctx.spawn(spec).await.map_err(|error| error.to_string())?;
     // It also ends when nobody waits for it any more.
     let group = Group(child.signal_handle());
     let mut printed = Vec::new();
     let mut output = child.output();
+    let errors = child.errors();
     let ended = tokio::time::timeout(within, async {
-        let mut piece = [0; 8 * 1024];
-        loop {
-            let read = output
-                .read(&mut piece)
-                .await
-                .map_err(|error| Error::Other(error.to_string()))?;
-            if read == 0 {
-                break;
+        // Read along with the output, so that the command never waits for room to write them.
+        let dropped = async {
+            if let Some(mut errors) = errors {
+                // They are not part of the answer, and neither is a failure to read them.
+                let _ = tokio::io::copy(&mut errors, &mut tokio::io::sink()).await;
             }
-            printed.extend_from_slice(&piece[..read]);
-            if printed.len() > 4 * OUTPUT {
-                printed.drain(..printed.len() - OUTPUT);
+        };
+        let kept = async {
+            let mut piece = [0; 8 * 1024];
+            loop {
+                let read = output
+                    .read(&mut piece)
+                    .await
+                    .map_err(|error| Error::Other(error.to_string()))?;
+                if read == 0 {
+                    return Ok::<_, Error>(());
+                }
+                printed.extend_from_slice(&piece[..read]);
+                if printed.len() > 4 * OUTPUT {
+                    printed.drain(..printed.len() - OUTPUT);
+                }
             }
-        }
+        };
+        let (read, ()) = tokio::join!(kept, dropped);
+        read?;
         child.wait().await
     })
     .await;
@@ -72,12 +95,18 @@ impl Drop for Group {
 
 /// Run the owner's check.
 pub(crate) async fn check(ctx: &SessionCtx, line: &str) -> Result<Ended, String> {
-    run(ctx, line, CHECK).await
+    run(ctx, line, CHECK, Keep::All).await
 }
 
 /// The commit that is checked out, if this is a repository of git.
 pub(crate) async fn head(ctx: &SessionCtx) -> Option<String> {
-    let said = run(ctx, "git rev-parse --verify --quiet HEAD", GIT).await;
+    let said = run(
+        ctx,
+        "git rev-parse --verify --quiet HEAD",
+        GIT,
+        Keep::Answer,
+    )
+    .await;
     let said = said.ok().filter(|ended| ended.how.success())?;
     let id = said.output.trim();
     let is_id = id.len() >= 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
@@ -90,7 +119,7 @@ pub(crate) async fn changed(ctx: &SessionCtx, since: Option<&str>) -> Option<Str
         "git diff --stat=160 {} -- && git status --short",
         since.unwrap_or("HEAD")
     );
-    let said = run(ctx, &line, GIT).await.ok()?;
+    let said = run(ctx, &line, GIT, Keep::Answer).await.ok()?;
     said.how.success().then_some(said.output)
 }
 

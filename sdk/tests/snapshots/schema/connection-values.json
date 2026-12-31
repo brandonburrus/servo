@@ -1,0 +1,607 @@
+{
+  "protocol": 5,
+  "raised_after": "0.32.0",
+  "values": {
+    "AgentProgram": [
+      "claude-code",
+      "codex"
+    ],
+    "AgentSent": [
+      "continued",
+      "delivered",
+      "queued"
+    ],
+    "AgentState": [
+      "failed",
+      "finished",
+      "interrupted",
+      "limited",
+      "queued",
+      "running",
+      "stopped"
+    ],
+    "AllowedBy": [
+      "entry",
+      "mode",
+      "owner",
+      "project_edit",
+      "read_only",
+      "reviewer",
+      "session"
+    ],
+    "ApprovalBy": [
+      "hook",
+      "policy",
+      "user"
+    ],
+    "ApprovalDecision": [
+      "allow_once",
+      "allow_unsandboxed",
+      "deny"
+    ],
+    "ApprovalPolicy": [
+      "always",
+      "never"
+    ],
+    "AssistantBlock": [
+      "reasoning",
+      "text",
+      "tool_call"
+    ],
+    "BlockPart": [
+      "command",
+      "markdown",
+      "output"
+    ],
+    "BlockState": [
+      "done",
+      "live"
+    ],
+    "BrowserRowKind": [
+      "head",
+      "item",
+      "label",
+      "whole"
+    ],
+    "CacheTtl": [
+      "1h",
+      "5m"
+    ],
+    "ChangeStatus": [
+      "added",
+      "deleted",
+      "modified",
+      "renamed"
+    ],
+    "ChangeView": [
+      "agent",
+      "branch",
+      "one_turn",
+      "session",
+      "turn",
+      "uncommitted"
+    ],
+    "CheckState": [
+      "failed",
+      "other",
+      "passed",
+      "running"
+    ],
+    "ChildKind": [
+      "child",
+      "fork"
+    ],
+    "ClientKind": [
+      "preview",
+      "script",
+      "surface"
+    ],
+    "CommandFilter": [
+      "all"
+    ],
+    "CommandLevel": [
+      "command",
+      "description",
+      "output"
+    ],
+    "CommandState": [
+      "failed",
+      "job",
+      "ok",
+      "refused",
+      "running",
+      "stopped",
+      "waiting",
+      "writing"
+    ],
+    "Complete": [
+      "arguments",
+      "file",
+      "reference"
+    ],
+    "CompletionKind": [
+      "agent",
+      "file",
+      "input"
+    ],
+    "ConfigApplied": [
+      "after_turn",
+      "now"
+    ],
+    "ContentPart": [
+      "audio",
+      "document",
+      "image",
+      "text"
+    ],
+    "ContextOp": [
+      "drop",
+      "pin",
+      "summarize",
+      "unpin"
+    ],
+    "Data": [
+      "prompt",
+      "request"
+    ],
+    "DeliveryKind": [
+      "queued",
+      "steered"
+    ],
+    "DiagramKind": [
+      "agent",
+      "command",
+      "question"
+    ],
+    "EditingMode": [
+      "default",
+      "vim"
+    ],
+    "ErrorCode": [
+      "busy",
+      "changed",
+      "connect",
+      "decode",
+      "denied",
+      "exists",
+      "invalid",
+      "locked",
+      "not_available",
+      "not_found",
+      "not_open",
+      "other",
+      "plugin",
+      "process",
+      "provider_refused",
+      "provider_status",
+      "reentrant",
+      "secret",
+      "stream",
+      "timeout",
+      "too_many",
+      "untrusted"
+    ],
+    "FileDiff": [
+      "binary",
+      "filtered",
+      "hunks",
+      "too_large"
+    ],
+    "ForAgent10": [
+      "event",
+      "lagged"
+    ],
+    "ForkTake": [
+      "taken",
+      "untaken"
+    ],
+    "ForkedFiles": [
+      "here",
+      "now",
+      "turn"
+    ],
+    "FormInput": [
+      "choice",
+      "file",
+      "number",
+      "several",
+      "text"
+    ],
+    "GithubState": [
+      "closed",
+      "completed",
+      "draft",
+      "merged",
+      "not_planned",
+      "open"
+    ],
+    "GivenServer": [
+      "http",
+      "sse",
+      "stdio"
+    ],
+    "GrantDecision": [
+      "deny",
+      "once",
+      "project",
+      "session"
+    ],
+    "GrantRequest": [
+      "download",
+      "listen",
+      "script",
+      "site",
+      "upload"
+    ],
+    "HandoffTo": [
+      "agent",
+      "new_session",
+      "workflow"
+    ],
+    "HelpTopic": [
+      "background",
+      "conversation",
+      "files",
+      "memory",
+      "model",
+      "other",
+      "permissions",
+      "sessions",
+      "setup"
+    ],
+    "HookPoint": [
+      "headless",
+      "instructions_loaded",
+      "interrupt",
+      "mcp_elicitation",
+      "mcp_elicitation_result",
+      "model_request",
+      "model_response",
+      "permission_request",
+      "post_compaction",
+      "post_model_switch",
+      "pre_compaction",
+      "pre_model_switch",
+      "pre_turn_end",
+      "session_end",
+      "session_start",
+      "tool_after",
+      "tool_before",
+      "turn_end",
+      "turn_start",
+      "user_message",
+      "worktree_create",
+      "worktree_remove"
+    ],
+    "KeyNames": [
+      "auto",
+      "symbols",
+      "words"
+    ],
+    "LineSide": [
+      "after",
+      "before",
+      "both"
+    ],
+    "Logo": [
+      "moving",
+      "off",
+      "still"
+    ],
+    "MemoryDid": [
+      "changed",
+      "loaded",
+      "removed",
+      "saved"
+    ],
+    "MentionKind": [
+      "file",
+      "issue",
+      "pull_request",
+      "resource"
+    ],
+    "ModelChangeReason": [
+      "backup",
+      "owner"
+    ],
+    "ModelRole": [
+      "default",
+      "summarizer"
+    ],
+    "NetworkGrant": [
+      "open"
+    ],
+    "NetworkMode": [
+      "allowlist",
+      "off",
+      "open"
+    ],
+    "NoteAbout": [
+      "budget",
+      "compaction",
+      "effort",
+      "mode",
+      "model",
+      "name",
+      "other",
+      "wake"
+    ],
+    "NotifyMethod": [
+      "auto",
+      "bell",
+      "off"
+    ],
+    "OffersState": [
+      "from_catalog",
+      "from_config",
+      "key_missing",
+      "key_refused",
+      "listed",
+      "not_running",
+      "unreachable"
+    ],
+    "OnAsk": [
+      "fail",
+      "refuse",
+      "wait"
+    ],
+    "OnLost": [
+      "detach"
+    ],
+    "PageKey": [
+      "enter"
+    ],
+    "PagePart": [
+      "bar",
+      "command",
+      "diff",
+      "entry",
+      "field",
+      "file",
+      "fold",
+      "heading",
+      "link",
+      "markdown",
+      "note",
+      "output",
+      "preview",
+      "record",
+      "rule",
+      "source",
+      "spans",
+      "text"
+    ],
+    "PermissionAccess": [
+      "read",
+      "write"
+    ],
+    "PermissionAnswer": [
+      "once"
+    ],
+    "PermissionCause": [
+      "entry",
+      "guard",
+      "mode",
+      "reviewer",
+      "start"
+    ],
+    "PermissionDecision": [
+      "always",
+      "deny",
+      "once",
+      "session"
+    ],
+    "PermissionKind": [
+      "command",
+      "file"
+    ],
+    "PermissionMode": [
+      "all",
+      "auto",
+      "manual"
+    ],
+    "PermissionModeSource": [
+      "default",
+      "parent",
+      "session"
+    ],
+    "PermissionVerdict": [
+      "allow",
+      "ask",
+      "deny"
+    ],
+    "Phase": [
+      "ended",
+      "idle",
+      "working"
+    ],
+    "PromptAdornmentSlot": [
+      "above-left",
+      "above-right",
+      "below-left",
+      "below-right"
+    ],
+    "PromptLights": [
+      "monotone",
+      "none",
+      "rainbow"
+    ],
+    "PullState": [
+      "closed",
+      "draft",
+      "merged",
+      "open",
+      "other"
+    ],
+    "QuestionOutcome": [
+      "answered",
+      "cancelled",
+      "declined"
+    ],
+    "QuestionReply": [
+      "cancelled",
+      "declined",
+      "unavailable"
+    ],
+    "ReadData": [
+      "prompt",
+      "request"
+    ],
+    "ReapOutcome": [
+      "stopped",
+      "unverified"
+    ],
+    "ReasoningEcho": [
+      "none",
+      "reasoning",
+      "reasoning_content",
+      "reasoning_details",
+      "undeclared"
+    ],
+    "ReasoningField": [
+      "native",
+      "reasoning"
+    ],
+    "ReviewContext": [
+      "commands",
+      "minimal",
+      "scripts"
+    ],
+    "ReviewResult": [
+      "allow",
+      "failed",
+      "flag"
+    ],
+    "Role": [
+      "accent",
+      "agent",
+      "alert",
+      "band",
+      "claude_code",
+      "codex",
+      "dim",
+      "faint",
+      "github_closed",
+      "github_merged",
+      "github_open",
+      "heading",
+      "key",
+      "page",
+      "paste",
+      "prose",
+      "queued",
+      "selected",
+      "shell",
+      "steer",
+      "user",
+      "warn",
+      "workflow"
+    ],
+    "RunTells": [
+      "always",
+      "never",
+      "problems"
+    ],
+    "Sheet": [
+      "details",
+      "records",
+      "request",
+      "request_body",
+      "review",
+      "review_body",
+      "whole"
+    ],
+    "ShownContent": [
+      "browser",
+      "diagram",
+      "parts",
+      "table",
+      "text"
+    ],
+    "SlashOutcome": [
+      "cancelled",
+      "done"
+    ],
+    "SpendingLimitKind": [
+      "cost",
+      "requests",
+      "tokens",
+      "turns"
+    ],
+    "StreamItem": [
+      "event",
+      "lagged"
+    ],
+    "SubmitWhileRunning": [
+      "queue",
+      "steer"
+    ],
+    "SwitchTo": [
+      "aside",
+      "new",
+      "stored"
+    ],
+    "SystemRole": [
+      "developer",
+      "system"
+    ],
+    "ThinkingVerbosity": [
+      "block",
+      "line"
+    ],
+    "ToolKind": [
+      "function"
+    ],
+    "TranscriptVerbosity": [
+      "condensed",
+      "full"
+    ],
+    "TurnReason": [
+      "completed",
+      "error",
+      "interrupted",
+      "stopped"
+    ],
+    "Unusable": [
+      "no_tools",
+      "window_too_small"
+    ],
+    "WhoMerges": [
+      "asks",
+      "owner",
+      "servo"
+    ],
+    "WhoMerges2": [
+      "ask",
+      "auto",
+      "none"
+    ],
+    "WidgetColor": [
+      "amber",
+      "blue",
+      "bright",
+      "cyan",
+      "dim",
+      "faint",
+      "green",
+      "red"
+    ],
+    "WidgetPlace": [
+      "above_field",
+      "below_field",
+      "below_title",
+      "bottom",
+      "top"
+    ],
+    "Withdrawal": [
+      "dropped",
+      "interrupted",
+      "refused",
+      "taken"
+    ],
+    "WorktreeChoice": [
+      "auto",
+      "off"
+    ]
+  }
+}

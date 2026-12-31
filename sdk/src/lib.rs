@@ -67,6 +67,8 @@ mod closed_files;
 #[cfg(feature = "plugin")]
 mod command;
 #[cfg(feature = "plugin")]
+mod confined;
+#[cfg(feature = "plugin")]
 mod context;
 #[cfg(feature = "plugin")]
 mod context_sources;
@@ -308,6 +310,8 @@ pub use command::{
     Invocation, PictureHost, QuestionHost, SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
+pub use confined::{Finished, Keep, RunLimits};
+#[cfg(feature = "plugin")]
 pub use context::{
     CHANGED_NOTHING, ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy,
     IDENTITY_CONTEXT_POLICY_ID, IdentityContextPolicy, SUMMARY_PREFIX, Summary, pinned_ids,
@@ -360,7 +364,7 @@ pub use hooks::{
     ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer, ToolBeforeHook,
     ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput, TurnStartAnswer,
     TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook, UserMessageInput,
-    UserMessagePatch, WarnFn,
+    UserMessagePatch, WarnFn, WorktreeSource,
 };
 #[cfg(feature = "plugin")]
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
@@ -460,13 +464,13 @@ pub use permissions::{
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, Plugin,
-    PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
+    BuildInfo, CommandEntry, ConfigScope, Contributions, ExternalCommand, HostContext, OnUsed,
+    Plugin, PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredExecutor,
     RegisteredExternalCommand, RegisteredFrontend, RegisteredNameSource, RegisteredOpeningText,
     RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredReviewer,
     RegisteredSlashCommand, RegisteredSlashCommandSource, RegisteredStatus, RegisteredUndoCheck,
-    Registry, SettingsLayer,
+    Registering, Registry, SettingsLayer,
 };
 #[cfg(feature = "pricing")]
 pub use pricing::{
@@ -509,10 +513,10 @@ pub use rows::{
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{
-    AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, HostPort,
-    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NETWORK_DENIED, NOT_ON_ALLOWLIST, NetworkDenial,
-    NetworkMode, NetworkPolicy, ReadScope, SandboxPosture, TextRedactor, canonical_ip,
-    default_env_allow, env_allowed, web_ports,
+    AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, GIT_STEERS,
+    HostPort, MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NETWORK_DENIED, NOT_ON_ALLOWLIST,
+    NetworkDenial, NetworkMode, NetworkPolicy, ReadScope, SandboxPosture, TextRedactor,
+    canonical_ip, default_env_allow, env_allowed, steers_git, web_ports,
 };
 #[cfg(feature = "schema")]
 pub use schema::settings_schema;

@@ -168,7 +168,6 @@ impl Log {
             };
             log.agents.push((log.transcript.len(), line));
         }
-        log.transcript.finish();
         log
     }
 }

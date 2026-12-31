@@ -8,9 +8,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, CURSOR_MCP_FILE, Denial, Error, ExecutorContext, FileAccess, FileRule, LOCK_FILE,
-    LOCK_SUFFIX, PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess, PermissionVerdict,
-    Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, WORKTREE_MARK, follow_links, lock_beside,
+    CONFIG_FILE, CURSOR_MCP_FILE, Denial, Error, ExecutorContext, FileAccess, FileRule, GIT_STEERS,
+    LOCK_FILE, LOCK_SUFFIX, PROJECT_FILES, PathMatcher, PathPlaces, PermissionAccess,
+    PermissionVerdict, Result, SERVO_HOME_DIR, SpawnSpec, TURN_LOCK_FILE, WORKTREE_MARK,
+    follow_links, lock_beside,
 };
 
 use super::view::{Kind, View};
@@ -33,18 +34,8 @@ const FETCHED: &str = "node_modules";
 /// What the kernel makes up, where a look takes seconds and finds nothing of anybody's.
 const MADE_UP: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
 
-/// What in a git directory decides which programs git runs.
-const STEERS: [&str; 4] = ["config", "config.worktree", "hooks", "commondir"];
-
-/// The same for the entry of a linked worktree, whose pointers count too.
-const WORKTREE_STEERS: [&str; 6] = [
-    "config",
-    "config.worktree",
-    "hooks",
-    "commondir",
-    "gitdir",
-    LOCK,
-];
+/// What counts in the entry of a linked worktree besides [`GIT_STEERS`].
+const WORKTREE_POINTERS: [&str; 2] = ["gitdir", LOCK];
 
 /// Keeps git from removing a linked worktree.
 const LOCK: &str = "locked";
@@ -287,7 +278,7 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
         return;
     }
     view.set(git, Kind::Open);
-    for name in STEERS {
+    for name in GIT_STEERS {
         view.set(&git.join(name), Kind::Fixed);
         // A folder that only ends like one has none of these, and needs none.
         if git.join("HEAD").exists() {
@@ -310,7 +301,7 @@ fn hold_git(view: &mut View, git: &Path, missing: &mut Vec<PathBuf>) {
             continue;
         }
         view.set(&entry, Kind::Open);
-        for name in WORKTREE_STEERS {
+        for name in GIT_STEERS.into_iter().chain(WORKTREE_POINTERS) {
             // One made since is as likely to go away again.
             if name != LOCK || is_locked {
                 view.set(&entry.join(name), Kind::Fixed);

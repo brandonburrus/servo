@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{HostPort, NetworkPolicy};
+use servo_agent_sdk::{HostPort, NetworkPolicy, canonical_ip};
 
 use super::server::Connections;
 
@@ -14,26 +14,6 @@ const DIAL_DEADLINE: Duration = Duration::from_secs(30);
 const DIAL_SLICE: Duration = Duration::from_millis(100);
 pub(crate) const TUNNEL_LIFETIME: Duration = Duration::from_secs(30 * 60);
 const TUNNEL_TICK: Duration = Duration::from_millis(250);
-
-/// Canonical IP used for comparing resolved addresses with allow rules.
-fn canonical_ip(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V6(address) => address
-            .to_ipv4_mapped()
-            .or_else(|| behind_nat64(address))
-            .map_or(IpAddr::V6(address), IpAddr::V4),
-        IpAddr::V4(address) => IpAddr::V4(address),
-    }
-}
-
-/// The IPv4 address that a network without IPv4 writes as `64:ff9b::a.b.c.d`.
-fn behind_nat64(address: Ipv6Addr) -> Option<Ipv4Addr> {
-    let segments = address.segments();
-    (segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0]).then(|| {
-        let [.., a, b, c, d] = address.octets();
-        Ipv4Addr::new(a, b, c, d)
-    })
-}
 
 /// Loopback, link-local, private, shared, unspecified, multicast, and
 /// broadcast destinations are local unless a rule names them outright.
@@ -250,5 +230,34 @@ impl Resolver {
 
     pub(crate) fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
         (self.0)(host, port)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use servo_agent_sdk::NetworkMode;
+
+    use super::*;
+
+    #[test]
+    fn a_rule_for_an_ipv4_address_holds_for_its_nat64_form() {
+        let rules = |written: &str| vec![HostPort::parse(written).expect("rule")];
+        let policy = NetworkPolicy::default()
+            .with_mode(NetworkMode::Open)
+            .with_deny(rules("203.0.113.7"));
+        let written: IpAddr = "64:ff9b::cb00:7107".parse().expect("address");
+        let reason = |policy: &NetworkPolicy, address| {
+            resolved_denial_reason(policy, &[], "site.test", 443, address)
+        };
+        assert_eq!(reason(&policy, written), Some("deny rule"));
+        let denied = policy.denial_reason("[64:ff9b::cb00:7107]", 443);
+        assert_eq!(denied, Some("deny rule"));
+
+        // A private address stays one in this form, until a rule names it.
+        let private: IpAddr = "64:ff9b::a00:1".parse().expect("address");
+        assert_eq!(reason(&policy, private), Some("local or private address"));
+        let allowing = NetworkPolicy::default().with_allow(rules("10.0.0.1"));
+        let allowed = resolved_denial_reason(&allowing, &[], "10.0.0.1", 443, private);
+        assert_eq!(allowed, None);
     }
 }

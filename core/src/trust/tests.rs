@@ -422,6 +422,42 @@ fn approvals_require_trust_bound_content_and_clean_up_on_revoke() {
 }
 
 #[test]
+fn what_is_trusted_by_name_has_no_entry_to_approve() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let content = content(project.path());
+    let store = store(dir.path());
+    store.grant(&content).expect("grant");
+    let definition = Sha256Hex::new("a".repeat(64));
+    for name in ["skills", "workflows"] {
+        let error = store
+            .approve(&content, name, "one", &definition)
+            .expect_err("it is no plugin");
+        assert!(error.hint().contains("servo trust grant"), "{error}");
+        store
+            .unapprove(content.root(), name, "one")
+            .expect_err("nor here");
+    }
+}
+
+#[test]
+fn trust_that_ended_is_not_renewed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let before = content(project.path());
+    let store = store(dir.path());
+    store.grant(&before).expect("grant");
+    fs::write(project.path().join(".servo.json"), "{}").expect("written");
+    let after = content(project.path());
+
+    assert!(store.renew(&before, &after).expect("renewed"));
+    assert!(store.status(&after).expect("status"));
+    store.revoke(after.root()).expect("revoked");
+    assert!(!store.renew(&after, &before).expect("asked"));
+    assert!(!store.status(&before).expect("status"));
+}
+
+#[test]
 fn an_approval_survives_regrant_only_for_its_exact_definition() {
     let dir = tempfile::tempdir().expect("temp dir");
     let project = repo();

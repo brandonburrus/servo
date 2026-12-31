@@ -3,13 +3,14 @@
 #[cfg(test)]
 pub(crate) use servo_agent_sdk::redaction::MARKER;
 pub(crate) use servo_agent_sdk::redaction::PatternRedactor;
+use servo_agent_sdk::redaction::Scrub;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ContentPart, FaultPolicy, HookPhase, Message, ModelRequestAnswer, ModelRequestHook,
-    ModelRequestInput, Redactor, Result, SecretStore, SessionCtx, SessionStartAnswer,
+    FaultPolicy, HookPhase, ModelRequestAnswer, ModelRequestHook, ModelRequestInput,
+    ModelRequestPatch, Redactor, Result, SecretStore, SessionCtx, SessionStartAnswer,
     SessionStartHook, SessionStartInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput,
     ToolAfterPatch, UserMessageAnswer, UserMessageHook, UserMessageInput, UserMessagePatch,
 };
@@ -92,95 +93,13 @@ impl ModelRequestHook for RedactionHook {
         _ctx: &SessionCtx,
     ) -> Result<ModelRequestAnswer> {
         let known = self.store.known_values();
-        let redactor = &self.redactor;
         let mut request = input.request;
-        for message in &mut request.messages {
-            match message {
-                Message::User { content, name } => {
-                    if let Some(name) = name {
-                        let redaction = redactor.redact(name, &known);
-                        if redaction.count > 0 {
-                            *name = redaction.text;
-                        }
-                    }
-                    for part in content {
-                        if let ContentPart::Text { text } = part {
-                            let redaction = redactor.redact(text, &known);
-                            if redaction.count > 0 {
-                                *text = redaction.text;
-                            }
-                        }
-                    }
-                }
-                Message::Outside { content, from } => {
-                    let texts = content.iter_mut().filter_map(|part| match part {
-                        ContentPart::Text { text } => Some(text),
-                        _ => None,
-                    });
-                    for text in texts.chain([from]) {
-                        let redaction = redactor.redact(text, &known);
-                        if redaction.count > 0 {
-                            *text = redaction.text;
-                        }
-                    }
-                }
-                Message::Developer { content } | Message::Report { content } => {
-                    let redaction = redactor.redact(content, &known);
-                    if redaction.count > 0 {
-                        *content = redaction.text;
-                    }
-                }
-                Message::Assistant { blocks, name, .. } => {
-                    if let Some(name) = name {
-                        let redaction = redactor.redact(name, &known);
-                        if redaction.count > 0 {
-                            *name = redaction.text;
-                        }
-                    }
-                    for block in blocks {
-                        match block {
-                            servo_agent_sdk::AssistantBlock::Text(servo_agent_sdk::TextBlock {
-                                text,
-                                ..
-                            })
-                            | servo_agent_sdk::AssistantBlock::Reasoning(
-                                servo_agent_sdk::ReasoningBlock { text, .. },
-                            ) => {
-                                let redaction = redactor.redact(text, &known);
-                                if redaction.count > 0 {
-                                    *text = redaction.text;
-                                }
-                            }
-                            servo_agent_sdk::AssistantBlock::ToolCall(call) => {
-                                if let Some(redacted) =
-                                    redactor.redact_tool_call_arguments(&call.arguments_raw, &known)
-                                {
-                                    call.arguments_raw = redacted;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                Message::Tool { content, .. } => {
-                    for part in content {
-                        if let ContentPart::Text { text } = part {
-                            let redaction = redactor.redact(text, &known);
-                            if redaction.count > 0 {
-                                *text = redaction.text;
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        let redaction = redactor.redact(&request.system_prompt, &known);
-        if redaction.count > 0 {
-            request.system_prompt = redaction.text;
-        }
-        Ok(ModelRequestAnswer::Continue {
-            patch: Some(servo_agent_sdk::ModelRequestPatch::new(request)),
+        let changed = Scrub::new(&self.redactor, &known).request(&mut request);
+        Ok(match changed {
+            true => ModelRequestAnswer::Continue {
+                patch: Some(ModelRequestPatch::new(request)),
+            },
+            false => ModelRequestAnswer::unchanged(),
         })
     }
 }

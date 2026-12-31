@@ -134,6 +134,12 @@ pub(crate) struct Hall {
     pub(crate) protected: Mutex<bool>,
     /// Servo's own sign-in, when the owner has one.
     pub(crate) signed_in: Option<Arc<SignedIn>>,
+    /// The program that stands for the owner's `gh`.
+    gh: Option<PathBuf>,
+    /// The branches that the session left work on, wherever they are checked out.
+    pub(crate) worked: Mutex<Vec<String>>,
+    /// How many of a list are in one answer.
+    pub(crate) page: AtomicUsize,
     /// What the owner has to do first, and the account that they sign in to, if they do.
     pub(crate) needs: Mutex<Option<(GitHubNeed, Option<String>)>>,
 }
@@ -165,6 +171,72 @@ impl GitHubWriter for SignedIn {
     async fn password(&self) -> std::result::Result<SecretValue, GitHubProblem> {
         self.pushed_with.fetch_add(1, Ordering::SeqCst);
         Ok(SecretValue::new("ghu_test"))
+    }
+}
+
+/// The owner's `gh`, which is a script of a test.
+struct FakeGh(PathBuf);
+
+impl FakeGh {
+    fn ask(&self, args: &[&str], body: &Value) -> std::result::Result<Value, GitHubRefusal> {
+        use std::io::Write as _;
+        let mut child = Command::new(&self.0)
+            .args(["api", "--hostname", "github.com"])
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("gh");
+        let sent = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let mut input = child.stdin.take().expect("piped");
+        let _ = input.write_all(sent.as_bytes());
+        drop(input);
+        let ended = child.wait_with_output().expect("it ends");
+        let answer = serde_json::from_slice(&ended.stdout).ok();
+        if ended.status.success() {
+            return Ok(answer.unwrap_or(Value::Null));
+        }
+        let said = String::from_utf8_lossy(&ended.stderr);
+        let status = said
+            .split("HTTP ")
+            .nth(1)
+            .and_then(|said| said.get(..3)?.parse().ok());
+        let problem = status.map_or(GitHubProblem::Unreachable, GitHubProblem::Status);
+        Err(GitHubRefusal::new(problem, status, answer))
+    }
+}
+
+#[async_trait]
+impl GitHubWriter for FakeGh {
+    async fn send(
+        &self,
+        method: GitHubMethod,
+        path: &str,
+        body: Value,
+    ) -> std::result::Result<Value, GitHubRefusal> {
+        let method = format!("{method:?}").to_uppercase();
+        self.ask(
+            &["--method", &method, &format!("repos/you/shop/{path}")],
+            &body,
+        )
+    }
+
+    async fn mutate(
+        &self,
+        mutation: &str,
+        variables: Value,
+    ) -> std::result::Result<Value, GitHubRefusal> {
+        let body = json!({ "query": mutation, "variables": variables });
+        self.ask(&["graphql"], &body)
+    }
+
+    async fn password(&self) -> std::result::Result<SecretValue, GitHubProblem> {
+        Err(GitHubProblem::NoSuch)
     }
 }
 
@@ -208,7 +280,7 @@ impl Hall {
                     .collect::<Vec<_>>(),
             },
             "commits": { "nodes": [{ "commit": { "statusCheckRollup": {
-                "contexts": { "nodes": checks },
+                "id": format!("SC_{}", fake.number), "contexts": { "nodes": checks },
             } } }] },
         })
     }
@@ -255,10 +327,89 @@ impl Hall {
             .collect();
         stack.reverse();
         json!({
+            "id": format!("PR_{}", fake.number),
             "reviewThreads": { "nodes": threads }, "latestReviews": { "nodes": reviews },
             "comments": { "nodes": fake.comments.iter().map(note).collect::<Vec<_>>() },
             "commits": { "nodes": commits }, "stack": { "entries": { "nodes": stack } },
         })
+    }
+}
+
+impl Hall {
+    /// `list` from `from` on, or up to it when it is read `back`, as much as one answer has.
+    fn page(&self, list: &Value, from: Option<&str>, back: bool) -> Value {
+        let all = list["nodes"].as_array().expect("a list");
+        let most = self.page.load(Ordering::SeqCst);
+        let from = from.map(|from| from.parse::<usize>().expect("a cursor of ours"));
+        let (first, end) = if back {
+            let end = from.unwrap_or(all.len());
+            (end.saturating_sub(most), end)
+        } else {
+            let first = from.unwrap_or_default();
+            (first, all.len().min(first + most))
+        };
+        json!({
+            "nodes": all[first..end],
+            "pageInfo": {
+                "hasNextPage": end < all.len(), "endCursor": end.to_string(),
+                "hasPreviousPage": first > 0, "startCursor": first.to_string(),
+            },
+        })
+    }
+
+    /// Cut every list in `held` that has a name in `lists` to what one answer has.
+    fn cut(&self, held: &mut Value, lists: &[&str]) {
+        for name in lists {
+            if let Some(list) = held.get_mut(name) {
+                *list = self.page(list, None, *name == "commits");
+            }
+        }
+    }
+
+    fn cut_pull(&self, mut pull: Value) -> Value {
+        self.cut(&mut pull, &["reviewThreads"]);
+        let rollup = pull.pointer_mut("/commits/nodes/0/commit/statusCheckRollup");
+        self.cut(rollup.expect("one"), &["contexts"]);
+        pull
+    }
+
+    fn cut_talk(&self, mut talk: Value) -> Value {
+        for thread in talk["reviewThreads"]["nodes"].as_array_mut().expect("some") {
+            self.cut(thread, &["comments"]);
+        }
+        self.cut(&mut talk, &["reviewThreads", "latestReviews", "commits"]);
+        talk
+    }
+
+    /// The next page of a list of something with an ID.
+    fn next_page(&self, pulls: &[Fake], query: &str) -> Value {
+        let (_, asked) = query.split_once("node(id: \"").expect("an ID");
+        let (id, asked) = asked.split_once('"').expect("its end");
+        let (_, asked) = asked.split_once("{ ... on ").expect("a kind");
+        let (_, asked) = asked.split_once(" { ").expect("a list");
+        let (name, asked) = asked.split_once('(').expect("its place");
+        let from = asked.split('"').nth(1);
+        let list = pulls
+            .iter()
+            .find_map(|fake| {
+                let number = format!("_{}", fake.number);
+                match id.strip_suffix(&number) {
+                    Some("SC") => {
+                        let at = "/commits/nodes/0/commit/statusCheckRollup/contexts";
+                        return self.pull(fake).pointer(at).cloned();
+                    }
+                    Some("PR") => return self.talk(fake).get(name).cloned(),
+                    _ => {}
+                }
+                let talk = self.talk(fake);
+                let threads = talk["reviewThreads"]["nodes"].as_array()?;
+                let thread = threads.iter().find(|thread| thread["id"] == id)?;
+                thread.get(name).cloned()
+            })
+            .expect("a list");
+        let mut page = json!({});
+        page[name] = self.page(&list, from, asked.starts_with("last"));
+        json!({ "data": { "repository": { "id": "R_1" }, "node": page } })
     }
 }
 
@@ -297,9 +448,12 @@ impl GitHubReader for Hall {
             let held = json!({ "ref": { "branchProtectionRule": rule } });
             return Ok(json!({ "data": { "repository": held } }));
         }
+        if query.contains(" node(id: ") {
+            return Ok(self.next_page(&pulls, query));
+        }
         if let Some(number) = number {
             let fake = pulls.iter().find(|fake| fake.number == number);
-            let talk = fake.map(|fake| self.talk(fake));
+            let talk = fake.map(|fake| self.cut_talk(self.talk(fake)));
             return Ok(json!({ "data": { "repository": { "pullRequest": talk } } }));
         }
         let mut held = json!({
@@ -320,18 +474,27 @@ impl GitHubReader for Hall {
             let nodes: Vec<Value> = pulls
                 .iter()
                 .filter(of)
-                .map(|fake| self.pull(fake))
+                .map(|fake| self.cut_pull(self.pull(fake)))
                 .collect();
-            held[format!("b{at}")] = json!({ "nodes": nodes });
+            let nodes = json!({ "nodes": nodes });
+            if let Some((_, from)) = part.split_once("after: \"") {
+                let list = self.page(&nodes, from.split('"').next(), false);
+                return Ok(json!({ "data": { "repository": { "pullRequests": list } } }));
+            }
+            held[format!("b{at}")] = self.page(&nodes, None, false);
         }
         for part in query.split("pullRequest(number: ").skip(1) {
             let number = part.split(')').next().unwrap_or_default();
             let of = |fake: &&Fake| fake.number.to_string() == number;
             // GitHub then answers nothing of the rest either.
             let fake = pulls.iter().find(of).ok_or(GitHubProblem::NoSuch)?;
-            held[format!("n{number}")] = self.pull(fake);
+            held[format!("n{number}")] = self.cut_pull(self.pull(fake));
         }
         Ok(json!({ "data": { "viewer": { "login": "you" }, "repository": held } }))
+    }
+
+    fn worked_on(&self, _: &dyn SessionRef) -> Vec<String> {
+        self.worked.lock().unwrap().clone()
     }
 
     async fn job_log(&self, job: u64, _most: usize) -> std::result::Result<String, GitHubProblem> {
@@ -355,6 +518,14 @@ impl GitHubReader for Hall {
     async fn writer(&self) -> std::result::Result<Option<Arc<dyn GitHubWriter>>, GitHubProblem> {
         let login = self.signed_in.clone();
         Ok(login.map(|login| login as Arc<dyn GitHubWriter>))
+    }
+
+    async fn owners_writer(&self) -> std::result::Result<Arc<dyn GitHubWriter>, GitHubProblem> {
+        if let Some(servo) = self.writer().await? {
+            return Ok(servo);
+        }
+        let gh = self.gh.clone().ok_or(GitHubProblem::NotInstalled)?;
+        Ok(Arc::new(FakeGh(gh)))
     }
 }
 
@@ -617,6 +788,8 @@ impl World {
         let info = ExecutorInfo::new(shape.sandboxed, "test");
         let mut env = env.to_vec();
         env.push(("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()));
+        // Git can have something to say beside its answer, as it does in many projects.
+        env.push(("GIT_TRACE".to_owned(), "1".to_owned()));
         state.set_confinement(Arc::new(ProcessExecutor::new("test", info)), env);
         state.set_redactor(Some(Arc::new(redact)));
         let said = Arc::clone(&heard.said);
@@ -654,7 +827,10 @@ impl World {
             asked: AtomicUsize::new(0),
             protected: Mutex::default(),
             signed_in: shape.signed_in.then(Arc::default),
+            gh: shape.gh.then(|| root.join("gh")),
             needs: Mutex::default(),
+            worked: Mutex::default(),
+            page: AtomicUsize::new(100),
         });
         let gh = root.join("gh");
         write_program(
@@ -667,11 +843,7 @@ impl World {
             ),
         );
         std::fs::create_dir(root.join("answers")).expect("a folder");
-        let git = crate::write::program("git");
-        let hub = Arc::new(Hub::new(crate::write::Programs::known(
-            shape.gh.then_some(gh),
-            git,
-        )));
+        let hub = Arc::new(Hub::default());
         let reader = shape.github.then(|| hall.clone() as Arc<dyn GitHubReader>);
         let handle = reader.map(ServiceHandle::of).unwrap_or_default();
         hub.set_up(shape.config, handle);
@@ -706,9 +878,8 @@ impl World {
         if track.state().store.is_none() {
             let home = track.home().expect("a folder");
             let url = self.hall.bare.to_string_lossy().into_owned();
-            let git = crate::write::program("git").expect("git");
             let format = format_of(&self.ctx(), &home).await.expect("a format");
-            let store = Store::at(git, &home, format, url, "file").await;
+            let store = Store::at(&home, format, url, "file").await;
             let login = self.hall.writer().await.expect("known");
             track.state().store = Some(store.expect("a store").with_login(login));
         }

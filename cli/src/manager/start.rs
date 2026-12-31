@@ -12,7 +12,7 @@ use servo_agent_sdk::{
 };
 use tokio::task::AbortHandle;
 
-use super::{Manager, failed, finished, presentation_of, settle_leftovers};
+use super::{Manager, failed, finished, settle_leftovers};
 use crate::app;
 use crate::args::Fail;
 use crate::assemble;
@@ -340,7 +340,7 @@ impl Manager {
             .with_prompt_adornments(Some(plugins::adornments(&plugins)))
             .with_statuses(Some(plugins::statuses(&plugins)))
             .with_dictations(Some(plugins::dictations(&plugins)))
-            .with_presentation(Some(presentation_of(&setup.tui)));
+            .with_presentation(Some(setup.tui.shown.clone()));
         if let Some(start) = self.start() {
             *start.loaded() = Some(app::Startup { config, plugins });
         }

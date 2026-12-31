@@ -27,7 +27,6 @@ mod viewing;
 
 use crate::attention::by_owner;
 use crate::clock::utc_now;
-use crate::fold::{is_history, record};
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
 use crate::metering::{Gauge, Outstanding};
 use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
@@ -214,17 +213,31 @@ impl Emitter {
         let mut earlier = SessionSnapshot::default();
         let mut gauge = self.gauge();
         for event in events {
-            crate::fold::record_ref(&mut earlier, &event.payload);
+            earlier.record(&event.payload);
             gauge.note(&event.payload);
         }
         drop(gauge);
         let mut history = self.history_guard();
-        earlier.turns.append(&mut history.turns);
-        earlier.warnings.append(&mut history.warnings);
-        earlier.model_errors.append(&mut history.model_errors);
-        earlier.retries.append(&mut history.retries);
-        earlier.reaped.append(&mut history.reaped);
-        earlier.edits.append(&mut history.edits);
+        // What was committed since goes behind it.
+        let SessionSnapshot {
+            turns,
+            warnings,
+            model_errors,
+            retries,
+            reaped,
+            edits,
+            approvals,
+            questions,
+            ..
+        } = &mut *history;
+        earlier.turns.append(turns);
+        earlier.warnings.append(warnings);
+        earlier.model_errors.append(model_errors);
+        earlier.retries.append(retries);
+        earlier.reaped.append(reaped);
+        earlier.edits.append(edits);
+        earlier.approvals.append(approvals);
+        earlier.questions.append(questions);
         *history = earlier;
     }
 
@@ -323,15 +336,15 @@ impl Emitter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let is_history = servo_agent_sdk::is_history(payload.event_type());
         // One conversion serves both the observers and the history, and only
-        // events that need either pay for it; the history takes its own clone
-        // only when it keeps the payload.
+        // events that need either pay for it.
         let observed = (attachment.is_some()
             || logging.is_some()
             || follower.is_some()
             || Gauge::reads(&payload)
-            || is_history_committed(&payload))
-        .then(|| EventPayload::from(payload.clone()));
+            || is_history)
+            .then(|| EventPayload::from(payload.clone()));
         let written = sink.map_or_else(
             || Err(io::Error::other("the session has ended")),
             |sink| sink.write(Event::committed(seq, (self.inner.clock)(), payload)),
@@ -345,8 +358,8 @@ impl Emitter {
                 follower(&payload);
             }
             self.gauge().note(&payload);
-            if is_history(&payload) {
-                record(&mut self.history_guard(), payload.clone());
+            if is_history {
+                self.history_guard().record(&payload);
             }
             if let Some(attachment) = attachment {
                 attachment
@@ -697,24 +710,6 @@ fn is_logging_warning(payload: &EventPayload) -> bool {
     )
 }
 
-/// Whether a committed payload is history, without converting it first.
-fn is_history_committed(payload: &CommittedPayload) -> bool {
-    matches!(
-        payload,
-        CommittedPayload::TurnStarted { .. }
-            | CommittedPayload::TurnFinished { .. }
-            | CommittedPayload::CommandReaped { .. }
-            | CommittedPayload::Warning { .. }
-            | CommittedPayload::ModelError { .. }
-            | CommittedPayload::ModelRetry { .. }
-            | CommittedPayload::ContextEdit { .. }
-            | CommittedPayload::ApprovalRequested { .. }
-            | CommittedPayload::ApprovalResolved { .. }
-            | CommittedPayload::QuestionRequested { .. }
-            | CommittedPayload::QuestionResolved { .. }
-    )
-}
-
 /// The most the events of a page hold, as JSON, unless one turn alone is longer. A page
 /// is one message to a surface in another process, which takes no more than so much.
 const PAGE_BYTES: usize = 8 * 1024 * 1024;
@@ -1050,7 +1045,6 @@ impl Fanout {
             }
             transcript.share(entries);
         }
-        transcript.finish();
         let mut title = Title::of(&history);
         let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
         for event in record.committed.held() {
