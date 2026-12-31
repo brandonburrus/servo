@@ -39,6 +39,8 @@ macro_rules! with_fields {
 #[cfg(feature = "plugin")]
 mod admin;
 #[cfg(feature = "plugin")]
+mod agent_sources;
+#[cfg(feature = "plugin")]
 mod agents;
 #[cfg(feature = "plugin")]
 mod assignment;
@@ -93,6 +95,8 @@ mod hooks;
 pub mod host;
 #[cfg(feature = "plugin")]
 mod hosted;
+#[cfg(feature = "plugin")]
+mod import;
 #[cfg(feature = "plugin")]
 mod inputs;
 #[cfg(feature = "plugin")]
@@ -228,6 +232,8 @@ pub use admin::{
     SettingEdit, SettingEditReport, ThemeEntry, ThemeList,
 };
 #[cfg(feature = "plugin")]
+pub use agent_sources::{AgentDraft, AgentSources, AgentSourcesHandle, KnownAgent};
+#[cfg(feature = "plugin")]
 pub use agents::{
     AGENT_DEFINITION_PARENTS, AgentInfo, AgentLoad, AgentOutcome, AgentSent, ChildHandle,
     SKILL_PARENTS, read_only_mark,
@@ -310,8 +316,8 @@ pub use executor::{
 pub use frontend::{
     CommandActivity, CommandDoc, CommandLevel, Completion, CompletionKind, Completions,
     EditingMode, FormActivity, Frontend, FrontendHost, FrontendServices, FrontendStart, HelpEntry,
-    HelpSection, HelpTopic, KeyNames, Logo, Machine, NewSession, Page, PageContent, PageDetail,
-    PagePart, PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    HelpSection, HelpTopic, ImportFrom, KeyNames, Logo, Machine, NewSession, Page, PageContent,
+    PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
     PromptAdornmentSpan, PromptLights, SlashCommand, SlashCommandEntry, SlashCommandOptions,
     SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
     TranscriptVerbosity,
@@ -337,6 +343,10 @@ pub use hooks::{
 };
 #[cfg(feature = "plugin")]
 pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
+#[cfg(feature = "plugin")]
+pub use import::{
+    IMPORT_TOOLS, ImportAdmin, ImportOffer, ImportReport, ImportRow, ImportState, ImportWhole,
+};
 #[cfg(feature = "plugin")]
 pub use inputs::{FilledInputs, FormInput, InputForm, InputTakes};
 #[cfg(feature = "plugin")]
@@ -406,16 +416,16 @@ pub use paths::{
     AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, BROWSER_DIR, CACHE_DIR, CHATS_DIR,
     CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE,
     EDITOR_SETTINGS_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED,
-    HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR,
-    LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGE_CACHE_DIR, PACKAGES_DATA_DIR,
-    PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES, PROJECT_MCP_FILE, REAPED_FILE,
-    RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE,
-    SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_USAGE_FILE,
-    SESSIONS_DIR, SHARED_CONFIG_FILE, SSH_DIR, SSH_READABLE, STORAGE_FILE, THEMES_DIR, TRUST_FILE,
-    TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE,
-    WIDGET_STATE_DIR, WIDGETS_DIR, WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied,
-    default_read_deny, follow_links, lock_beside, network_denials_path, resolve_links,
-    resolve_read_deny,
+    HOME_WRITE_PROTECTED, IMPORTS_FILE, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX,
+    LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGE_CACHE_DIR,
+    PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES,
+    PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
+    SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_RUN_DIR, SESSION_STATE_DIRS,
+    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSION_USAGE_FILE, SESSIONS_DIR, SHARED_CONFIG_FILE,
+    SSH_DIR, SSH_READABLE, STORAGE_FILE, THEMES_DIR, TRUST_FILE, TRUST_FILES_FILE, TURN_LOCK_FILE,
+    UNSAVED_FILE, USAGE_DIR, WEB_DIR, WEB_PORTS_FILE, WIDGET_STATE_DIR, WIDGETS_DIR,
+    WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
+    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{

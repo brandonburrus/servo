@@ -14,10 +14,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{Event as Input, KeyCode, KeyEventKind};
-use futures::future::OptionFuture;
+use futures::future::{BoxFuture, OptionFuture};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened,
+    Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, ImportFrom, Opened,
     PromptAdornment, ProviderAdmin, ProviderSetUp, Result, ResumeTarget, SessionControl,
     SessionHandle, SessionId, SlashCommandEntry, StartupAnswer, StartupQuestion, StartupStep,
     StatusContribution, TurnReason, Warning,
@@ -226,8 +226,13 @@ pub(crate) async fn begin(
         Ok(Over::Came(_)) | Err(_) => shared.app().keep_queued(),
         Ok(Over::Left | Over::Signalled) => None,
     };
+    let last = shared.app().last_words.take();
     shared.give_back().await;
-    if let Some(kept) = kept {
+    if let Some(kept) = last
+        .into_iter()
+        .chain(kept)
+        .reduce(|a, b| format!("{a}\n{b}"))
+    {
         // Not `eprintln`, which panics once the terminal is gone.
         let _ = writeln!(io::stderr(), "{kept}");
     }
@@ -341,7 +346,7 @@ impl Choosing<'_> {
                             self.asked = Some(answer);
                         }
                         // A stored session has its model, so this is never asked for one.
-                        Heard::News(News::Setup(..)) => {}
+                        Heard::News(News::Setup(..) | News::Import(..)) => {}
                         Heard::News(News::Settled) => {
                             if let Some(work) = &mut self.work {
                                 work.settled = true;
@@ -480,7 +485,14 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         setup = Some(Box::pin(async move {
                             let set_up = shared.set_up(&*admin, Purpose::First).await;
                             let _ = done.send(set_up);
-                        }))
+                        }) as BoxFuture<'_, ()>)
+                        .into();
+                    }
+                    News::Import(from, done) => {
+                        shared.app().activity = None;
+                        setup = Some(Box::pin(async move {
+                            let _ = done.send(shared.import_alone(from.only()).await);
+                        }) as BoxFuture<'_, ()>)
                         .into();
                     }
                     News::Settled => {
@@ -649,7 +661,7 @@ pub(crate) async fn without_terminal(
             },
             Some(news) = work.news.recv() => match news {
                 // There is nobody to ask.
-                News::Asked(..) | News::Setup(..) => break (TurnReason::Error, Some(error)),
+                News::Asked(..) | News::Setup(..) | News::Import(..) => break (TurnReason::Error, Some(error)),
                 News::Settled => work.settled = true,
             },
         }
@@ -671,6 +683,9 @@ enum News {
         Arc<dyn ProviderAdmin>,
         oneshot::Sender<Result<Option<ProviderSetUp>>>,
     ),
+    /// The person came to bring a setup from other tools, and for nothing else. It waits for
+    /// that to be over.
+    Import(ImportFrom, oneshot::Sender<Result<()>>),
     /// What the project may bring is decided and loaded.
     Settled,
 }
@@ -833,6 +848,11 @@ async fn prepare(
         .resume
         .is_some()
         .then(|| tokio::task::spawn_blocking(crate::markdown::warm_syntaxes));
+    if let Some(from) = start.import.take() {
+        let (done, came) = oneshot::channel();
+        let _ = news.send(News::Import(from, done));
+        return came.await.unwrap_or(Ok(())).map(|()| None);
+    }
     let settled = match caps.control.as_deref() {
         Some(control) => settle(control, &project, &news, &mut left).await?,
         None => Some((StartupAnswer::proceed(), false)),

@@ -26,6 +26,7 @@ mod forks;
 mod github_cmd;
 mod hint;
 mod host;
+mod imports;
 mod inspect;
 mod logging;
 mod login;
@@ -266,6 +267,23 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         },
         Command::Web(args) => match web::run(args, &overrides) {
             Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        // A list that nobody can answer is for the options, which say what is meant.
+        Command::Import(args) if !args.dry_run && !args.yes => {
+            if !lists_on_screen() {
+                return usage(imports::no_screen());
+            }
+            surface(
+                "tui",
+                args::TerminalArgs::for_import(args.only),
+                imports::no_screen(),
+                verbs::BARE.needs,
+                overrides,
+            )
+        }
+        Command::Import(args) => match imports::run(&args, &overrides) {
+            Ok(()) => ExitCode::SUCCESS,
             Err(fail) => usage(fail),
         },
         Command::Update(args) => match update::run(&args, needs) {
@@ -643,6 +661,7 @@ fn started(terminal: &TerminalArgs, given: &Given) -> Result<FrontendStart, Fail
         .with_attachments(attachments)
         .with_sessions(terminal.sessions)
         .with_setup(terminal.setup)
+        .with_import(terminal.import.clone())
         .with_notice(terminal.simple.then(|| plugins::SIMPLE_NOTICE.to_owned())))
 }
 
@@ -1154,6 +1173,7 @@ fn frontend_host(
         .with_given_servers(manager.given().servers.clone())
         .with_browser(manager.given().browser.clone())
         .with_providers(Arc::new(providers::admin::Admin::of(manager)))
+        .with_imports(Arc::new(imports::Admin::new(manager.given().clone())))
 }
 
 /// A problem that ends the command, mostly one of usage or configuration: two lines, exit 2.

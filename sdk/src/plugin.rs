@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::agent_sources::{AgentSources, AgentSourcesHandle};
 use crate::auto_merge::AutoMerge;
 use crate::changes::ChangeSource;
 use crate::command::{Command, CommandSpec};
@@ -159,6 +160,7 @@ pub struct HostContext {
     github: Option<GitHubHandle>,
     memories: Option<MemoryHandle>,
     context_sources: Option<ContextSourcesHandle>,
+    agent_sources: Option<AgentSourcesHandle>,
     workflow_sources: Option<WorkflowSourcesHandle>,
     extensions: Extensions,
 }
@@ -347,6 +349,14 @@ impl HostContext {
         self
     }
 
+    /// Give the plugins the project's agent definitions, for one that suggests one.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_agent_sources(mut self, sources: AgentSourcesHandle) -> Self {
+        self.agent_sources = Some(sources);
+        self
+    }
+
     /// Give the plugins the project's workflows, for one that suggests one.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -453,6 +463,14 @@ impl HostContext {
     #[must_use]
     pub fn context_sources(&self) -> ContextSourcesHandle {
         self.context_sources.clone().unwrap_or_default()
+    }
+
+    /// Where the project's agent definitions are found.
+    ///
+    /// Empty when no enabled plugin has them or the set is still registering.
+    #[must_use]
+    pub fn agent_sources(&self) -> AgentSourcesHandle {
+        self.agent_sources.clone().unwrap_or_default()
     }
 
     /// Where the project's workflows are found.
@@ -1124,6 +1142,18 @@ impl Registry {
         ));
     }
 
+    /// Let other plugins find the project's agent definitions and write one.
+    ///
+    /// They reach it through [`HostContext::agent_sources`]. The first one that a plugin
+    /// registered is used.
+    pub fn agent_sources(&mut self, sources: Arc<dyn AgentSources>) {
+        self.contributions.agent_sources.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            sources,
+        ));
+    }
+
     /// Let other plugins find the project's workflows and check the text of one.
     ///
     /// They reach it through [`HostContext::workflow_sources`]. The first one that a plugin
@@ -1220,6 +1250,7 @@ pub struct Contributions {
     github_readers: Vec<Registered<dyn GitHubReader>>,
     memory_stores: Vec<Registered<dyn MemoryStore>>,
     context_sources: Vec<Registered<dyn ContextSources>>,
+    agent_sources: Vec<Registered<dyn AgentSources>>,
     workflow_sources: Vec<Registered<dyn WorkflowSources>>,
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
@@ -1260,6 +1291,7 @@ impl Contributions {
             github_readers,
             memory_stores,
             context_sources,
+            agent_sources,
             workflow_sources,
             change_sources,
             spending_sources,
@@ -1295,6 +1327,7 @@ impl Contributions {
         self.github_readers.extend(github_readers);
         self.memory_stores.extend(memory_stores);
         self.context_sources.extend(context_sources);
+        self.agent_sources.extend(agent_sources);
         self.workflow_sources.extend(workflow_sources);
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
@@ -1440,6 +1473,12 @@ impl Contributions {
     #[must_use]
     pub fn context_sources(&self) -> Option<Arc<dyn ContextSources>> {
         self.context_sources.first().map(Registered::item_arc)
+    }
+
+    /// What knows the project's agent definitions: the first that a plugin registered.
+    #[must_use]
+    pub fn agent_sources(&self) -> Option<Arc<dyn AgentSources>> {
+        self.agent_sources.first().map(Registered::item_arc)
     }
 
     /// What knows the project's workflows: the first that a plugin registered.

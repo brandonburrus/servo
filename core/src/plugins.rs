@@ -232,13 +232,15 @@ impl PluginSet {
         let memories = servo_agent_sdk::MemoryHandle::default();
         let context_sources = servo_agent_sdk::ContextSourcesHandle::default();
         let workflow_sources = servo_agent_sdk::WorkflowSourcesHandle::default();
+        let agent_sources = servo_agent_sdk::AgentSourcesHandle::default();
         let host = host
             .clone()
             .with_secrets(secrets.handle())
             .with_github(github.clone())
             .with_memories(memories.clone())
             .with_context_sources(context_sources.clone())
-            .with_workflow_sources(workflow_sources.clone());
+            .with_workflow_sources(workflow_sources.clone())
+            .with_agent_sources(agent_sources.clone());
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
                 if !runnable && owns_frontend(plugin.as_ref(), manifest).await {
@@ -297,6 +299,7 @@ impl PluginSet {
         memories.provide(contributions.memory_store());
         context_sources.provide(contributions.context_sources());
         workflow_sources.provide(contributions.workflow_sources());
+        agent_sources.provide(contributions.agent_sources());
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
         warnings.extend(contributions.warnings().iter().map(|warning| {

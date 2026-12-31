@@ -1,0 +1,27 @@
+---
+source: plugins/tui/src/importing/tests.rs
+expression: band(&desk)
+---
+ ╭ Import ────────────────────────────────────────────────────────────────────╮
+ │ Nothing is written before you press Enter, and their files never change.   │
+ │                                                                            │
+ │ Claude Code                                                                │
+ │ ✓ Instructions                                ~/.claude/CLAUDE.md, 9 lines │
+ │ ○ MCP server                                              files  files-mcp │
+ │ ✓ 2 allowed commands                                          npm test, ls │
+ │                                                                            │
+ │ Cursor                                                                     │
+ │ ✓ MCP server                                                  files  other │
+ │                                                                            │
+ │ Works already                                                              │
+ │ ✓ 3 skills                                             read where they are │
+ │                                                                            │
+ │ Not copied                                                                 │
+ │ – 1 hook                                  each tool gives them other input │
+ │                                                                            │
+ ├────────────────────────────────────────────────────────────────────────────┤
+ │ ▲ ~/.servo/AGENTS.md would be too long.                                    │
+ │ Not ticked: these would run without a question.                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+                                        Space Toggle  Enter Bring 3  Esc Cancel

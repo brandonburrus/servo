@@ -40,11 +40,14 @@ const LARGEST: usize = 16 * 1024;
 /// The longest line that says what a plan is.
 const WHAT: usize = 200;
 
-/// What the first call is told besides, when workflows can be suggested.
-pub(crate) const LOOKS: &str = "\n\n\
+/// What the first call is told besides, when it looks for agents that the owner asked for.
+pub(crate) const TOLD: &str = "\n\n\
      The session also has `agent_was_told`: a task that the agent gave to an agent that it \
      started, with `definition` when that was started from one. That text is the agent's and not \
-     the user's.\n\n\
+     the user's.";
+
+/// The same when workflows can be suggested, after [`TOLD`].
+pub(crate) const LOOKS: &str = "\n\n\
      Then look for work of several steps that the user directed by hand, message by message, and \
      that a written plan could carry out the next time: rounds of judging and fixing, the same \
      task for several agents, or stages that follow each other, such as plan, write, and review. \
@@ -128,6 +131,9 @@ pub(crate) struct Noted {
     pub(crate) messages: Vec<u64>,
     /// When it was noted, in seconds since the epoch.
     pub(crate) at: i64,
+    /// Whether it is one helper that they asked for, and no plan.
+    #[serde(default)]
+    pub(crate) helper: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -185,6 +191,8 @@ pub(crate) struct Plan {
     pub(crate) has_rounds: bool,
     /// The entry of the notebook that is the same.
     pub(crate) before: Option<String>,
+    /// Whether it is one helper that they asked for, and no plan.
+    pub(crate) helper: bool,
 }
 
 /// The plans that `answer` names and `text` has.
@@ -193,36 +201,50 @@ pub(crate) fn check(answer: &str, text: &Text) -> Vec<Plan> {
     let seen = answer.map(|answer| answer.by_hand).unwrap_or_default();
     let plans = seen.into_iter().filter_map(|seen| {
         let what = crate::line(&seen.what, WHAT);
-        let mut taken = BTreeSet::new();
-        let mut times = Vec::new();
-        for time in seen.times {
-            let typed = |n: &u64| text.part(*n).and_then(text::owners).and_then(text::typed);
-            let time: BTreeSet<u64> = time.into_iter().filter(|n| typed(n).is_some()).collect();
-            if time.iter().any(|n| taken.contains(n)) || !is_one(text, &time) {
-                continue;
-            }
-            taken.extend(&time);
-            times.push(time);
-        }
+        let times = times_in(text, seen.times, |messages| is_one(text, messages));
         let rounds: BTreeSet<u64> = seen.rounds.into_iter().collect();
-        let has_rounds =
-            rounds.len() >= MESSAGES && times.iter().any(|time| rounds.is_subset(time));
-        let is_new = taken.iter().any(|n| text.is_new(*n));
-        let times: Vec<Vec<u64>> = times.into_iter().map(Vec::from_iter).collect();
+        let has_rounds = rounds.len() >= MESSAGES
+            && times
+                .iter()
+                .any(|time| rounds.iter().all(|n| time.contains(n)));
+        let is_new = times.iter().flatten().any(|n| text.is_new(*n));
         (is_new && !what.is_empty()).then_some(Plan {
             what,
             times,
             has_rounds,
             before: seen.before.filter(|id| !id.is_empty()),
+            helper: false,
         })
     });
     plans.collect()
 }
 
-/// Whether the messages `time` direct more than one step.
-fn is_one(text: &Text, time: &BTreeSet<u64>) -> bool {
-    let messages: Vec<u64> = time.iter().copied().collect();
-    time.len() >= MESSAGES || (!time.is_empty() && Time::of(text, &messages).agents.len() >= AGENTS)
+/// Those of `times` that the owner typed and that are one by `is_one`, each in order. No message
+/// counts for two of them.
+pub(crate) fn times_in(
+    text: &Text,
+    times: Vec<Vec<u64>>,
+    is_one: impl Fn(&[u64]) -> bool,
+) -> Vec<Vec<u64>> {
+    let mut taken = BTreeSet::new();
+    let mut found = Vec::new();
+    for time in times {
+        let typed = |n: &u64| text.part(*n).and_then(text::owners).and_then(text::typed);
+        let time: BTreeSet<u64> = time.into_iter().filter(|n| typed(n).is_some()).collect();
+        let messages: Vec<u64> = time.iter().copied().collect();
+        if time.iter().any(|n| taken.contains(n)) || !is_one(&messages) {
+            continue;
+        }
+        taken.extend(time);
+        found.push(messages);
+    }
+    found
+}
+
+/// Whether `messages` direct more than one step.
+fn is_one(text: &Text, messages: &[u64]) -> bool {
+    messages.len() >= MESSAGES
+        || (!messages.is_empty() && Time::of(text, messages).agents.len() >= AGENTS)
 }
 
 /// One time that a plan was carried out by hand.

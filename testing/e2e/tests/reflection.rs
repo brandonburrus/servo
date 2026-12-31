@@ -258,6 +258,45 @@ fn what_is_accepted_is_written_and_works_in_the_next_session() {
     assert!(request.contains(LESSON), "{request}");
 }
 
+/// The file is written by the host, so the project stays trusted and the next session starts
+/// without a question.
+#[test]
+fn an_accepted_agent_definition_is_known_in_the_next_session() {
+    const TEXT: &str = "---\nname: race-reviewer\ndescription: Looks for race conditions\n\
+        read_only: true\n---\n\nLook only for race conditions.\n";
+    let work = two_wait();
+    let project = work.project.to_string_lossy().into_owned();
+    let agent = json!({"agent": {"name": "race-reviewer", "about": "Looks for race conditions",
+        "text": TEXT, "old": null, "file": ".servo/agents/race-reviewer.md", "read_only": true}});
+    let waits = json!({"projects": {project: [
+        {"id": "a", "session": "ses_gone", "at": 1_798_000_000, "does": agent, "rank": 2},
+    ]}});
+    let file = work.home.join("plugins/reflection/suggestions.json");
+    std::fs::write(file, waits.to_string()).expect("the suggestions");
+    let mock = Mock::start(vec![says("I know")]);
+    configure(&work, &mock, &json!({}));
+    work.succeeds(&mock, &["trust", "grant"]);
+    let mut open = terminal(&work, &mock);
+    open.wait_for("reader");
+    open.enter("/reflect");
+    open.wait_for("new agent");
+    open.wait_for("This agent changes no files.");
+    open.wait_for("It works from the next session on");
+    open.press("\r");
+    open.wait_for("Done, and not committed");
+    open.press("\x1b");
+    open.wait_until_gone("Done, and not committed");
+    open.enter("/quit");
+    open.wait_to_end();
+    let file = work.project.join(".servo/agents/race-reviewer.md");
+    assert_eq!(std::fs::read_to_string(file).expect("the file"), TEXT);
+
+    let next = servo(&work, &mock).args(["run", "who is there"]).output();
+    assert!(next.expect("servo runs").status.success());
+    let request = mock.requests()[0].to_string();
+    assert!(request.contains("race-reviewer"), "{request}");
+}
+
 /// The model rewords a suggestion in a session of its own, and the user decides on it there.
 #[test]
 fn a_suggestion_is_talked_over_and_reworded_in_a_review() {

@@ -23,6 +23,7 @@ use crate::changes::{ChangeStatus, ChangedFile, FileDiff, LineCounts};
 use crate::diagram::Diagram;
 use crate::dictation::Dictation;
 use crate::given::GivenServers;
+use crate::import::{ImportAdmin, ImportReport};
 use crate::library::SessionLibrary;
 use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
@@ -196,8 +197,31 @@ pub struct FrontendStart {
     /// Whether to set up a provider when there is none, and to end after that without a
     /// session.
     pub setup: bool,
+    /// What to bring from other tools, to end after that without a session.
+    pub import: Option<ImportFrom>,
     /// The machine that the sessions work on, when it is not this one.
     pub machine: Option<Machine>,
+}
+
+/// Which tools a setup is brought from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ImportFrom {
+    /// Every one there is.
+    All,
+    /// The one that this word of [`IMPORT_TOOLS`](crate::IMPORT_TOOLS) names.
+    Tool(String),
+}
+
+impl ImportFrom {
+    /// The word of the one tool, when it is one.
+    #[must_use]
+    pub fn only(&self) -> Option<&str> {
+        match self {
+            Self::All => None,
+            Self::Tool(tool) => Some(tool),
+        }
+    }
 }
 
 /// Another machine, whose sessions a frontend shows. No path that such a session names is one
@@ -251,6 +275,7 @@ impl FrontendStart {
         with_news => news: Vec<BrowserCell>,
         with_sessions => sessions: bool,
         with_setup => setup: bool,
+        with_import => import: Option<ImportFrom>,
         with_machine => machine: Option<Machine>,
     );
 }
@@ -785,6 +810,7 @@ pub struct FrontendHost {
     library: Option<Arc<dyn SessionLibrary>>,
     storage: Option<Arc<dyn StorageAdmin>>,
     providers: Option<Arc<dyn ProviderAdmin>>,
+    imports: Option<Arc<dyn ImportAdmin>>,
     given_servers: Option<GivenServers>,
     browser: Option<BrowserLink>,
     updates: Option<Arc<dyn UpdateAdmin>>,
@@ -801,6 +827,7 @@ impl fmt::Debug for FrontendHost {
             .field("library", &self.library.is_some())
             .field("storage", &self.storage.is_some())
             .field("providers", &self.providers.is_some())
+            .field("imports", &self.imports.is_some())
             .field("given_servers", &self.given_servers.is_some())
             .field("browser", &self.browser.is_some())
             .field("updates", &self.updates.is_some())
@@ -822,6 +849,7 @@ impl FrontendHost {
             library: None,
             storage: None,
             providers: None,
+            imports: None,
             given_servers: None,
             browser: None,
             updates: None,
@@ -880,6 +908,19 @@ impl FrontendHost {
     #[must_use]
     pub fn providers(&self) -> Option<Arc<dyn ProviderAdmin>> {
         self.providers.clone()
+    }
+
+    /// Add what finds the setups of other tools.
+    #[must_use]
+    pub fn with_imports(mut self, imports: Arc<dyn ImportAdmin>) -> Self {
+        self.imports = Some(imports);
+        self
+    }
+
+    /// What finds the setups of other tools, when the host can.
+    #[must_use]
+    pub fn imports(&self) -> Option<Arc<dyn ImportAdmin>> {
+        self.imports.clone()
     }
 
     /// The servers that clients give the sessions, when the host takes any.
@@ -2386,6 +2427,16 @@ pub trait FrontendServices: Send + Sync {
     /// refuses, for a surface that has nowhere to type a key unseen.
     async fn set_up_provider(&self) -> Result<Option<crate::ProviderSetUp>> {
         Err(crate::providers::no_setup())
+    }
+
+    /// Let the person choose what to bring from other tools, or from the one that `only`
+    /// names, and write it. Nothing is written when they back out, or when there is nothing
+    /// to choose, which is `None`.
+    ///
+    /// The default refuses, for a surface that has no place for the list.
+    async fn import_setup(&self, only: Option<&str>) -> Result<Option<ImportReport>> {
+        let _ = only;
+        Err(crate::import::no_import())
     }
 
     /// Lead the person through setting a provider up for its models, which the command

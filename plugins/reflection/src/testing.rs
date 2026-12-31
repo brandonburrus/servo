@@ -2,6 +2,7 @@
 //! of a screen.
 
 use std::collections::{HashMap, VecDeque};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,17 +13,18 @@ use jiff::Timestamp;
 use serde_json::Value;
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
-    ChildSpec, CommandDoc, ConfigAdmin, ConfigApplied, ConfigApply, ConfigChange, ConfigEntry,
-    ContextDraft, ContextSources, ContextSourcesHandle, ContextStrategy, Error, EventStream,
-    FileDiff, FrontendServices, Input, KeptMemory, KnownWorkflow, LineSide, Memories, MemoryBy,
-    MemoryEdit, MemoryHandle, MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelInfo,
-    ModelOffers, ModelPick, ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply,
-    OwnRequest, Page, PageAct, PageAnswer, PageContent, PagePart, PageQuestion, PastCommand,
-    PastPart, PastSession, PastSessions, PastTask, PastText, PastWhat, PastWords, PickItem,
-    ProjectContext, ReplyEnd, Result, RuleDraft, SessionCtx, SessionDriver, SessionHandle,
-    SessionId, SessionMemory, SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned,
-    StricterRule, SwitchTo, Switched, Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome,
-    WorkOrigin, WorkflowDraft, WorkflowSources, WorkflowSourcesHandle,
+    AgentDraft, AgentSources, AgentSourcesHandle, ChildSpec, CommandDoc, ConfigAdmin,
+    ConfigApplied, ConfigApply, ConfigChange, ConfigEntry, ContextDraft, ContextSources,
+    ContextSourcesHandle, ContextStrategy, Error, EventStream, FileDiff, FrontendServices, Input,
+    KeptMemory, KnownAgent, KnownWorkflow, LineSide, Memories, MemoryBy, MemoryEdit, MemoryHandle,
+    MemoryMade, MemoryNeed, MemoryProblem, MemoryStore, ModelInfo, ModelOffers, ModelPick,
+    ModelRef, NoDraft, NoticeKind, OpenPage, OwnChoice, OwnModel, OwnReply, OwnRequest, Page,
+    PageAct, PageAnswer, PageContent, PagePart, PageQuestion, PastCommand, PastPart, PastSession,
+    PastSessions, PastTask, PastText, PastWhat, PastWords, PickItem, ProjectContext, ReplyEnd,
+    Result, RuleDraft, SessionCtx, SessionDriver, SessionHandle, SessionId, SessionMemory,
+    SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, StricterRule, SwitchTo, Switched,
+    Theme, ThemeAdmin, ThemeList, TurnId, TurnOutcome, WorkOrigin, WorkflowDraft, WorkflowSources,
+    WorkflowSourcesHandle,
 };
 
 use crate::kept::{Kept, now};
@@ -355,6 +357,55 @@ impl WorkflowSources for Flows {
     }
 }
 
+/// Agent definitions of front matter with `name`, `description`, `read_only`, and maybe `model`.
+pub(crate) struct Agents(pub(crate) PathBuf);
+
+pub(crate) const TIDIER: &str =
+    "---\nname: tidier\ndescription: Tidies\nmodel: small\nread_only: true\n---\nTidy up.\n";
+
+impl AgentSources for Agents {
+    fn find(&self) -> Vec<KnownAgent> {
+        let file = (self.0.join(".servo/agents/tidier.md"), TIDIER.to_owned());
+        let tidier = KnownAgent::new("tidier", "Tidies").with_file(Some(file));
+        vec![KnownAgent::new("mine", "Of the owner"), tidier]
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        Some(self.0.join(".servo/agents"))
+    }
+
+    fn write(&self, old: Option<&str>, draft: &AgentDraft) -> std::result::Result<String, String> {
+        if draft.name.contains(' ') {
+            return Err("name may only use lowercase letters".to_owned());
+        }
+        let model = old.is_some_and(|old| old.contains("\nmodel: small\n"));
+        Ok(format!(
+            "---\nname: {}\ndescription: {}\n{}read_only: {}\n---\n{}\n",
+            draft.name,
+            draft.description,
+            if model { "model: small\n" } else { "" },
+            draft.read_only,
+            draft.instructions
+        ))
+    }
+
+    fn check(&self, text: &str) -> std::result::Result<AgentDraft, String> {
+        let first = |mark: &str| {
+            let mut lines = text.lines().filter_map(|line| line.strip_prefix(mark));
+            lines.next().map(str::to_owned)
+        };
+        let (_, body) = text.split_once("\n---\n").ok_or("it is no definition")?;
+        let others = first("model: ").map(|_| "model".to_owned());
+        let name = first("name: ").unwrap_or_default();
+        Ok(
+            AgentDraft::new(name, first("description: ").unwrap_or_default())
+                .with_instructions(body.trim().to_owned())
+                .with_read_only(first("read_only: ").as_deref() == Some("true"))
+                .with_others(others.into_iter().collect()),
+        )
+    }
+}
+
 pub(crate) struct World {
     pub(crate) home: tempfile::TempDir,
     pub(crate) notes: Arc<Notes>,
@@ -385,6 +436,7 @@ impl World {
         let project = home.path().join("shop");
         std::fs::create_dir(&project).expect("a folder");
         let context = Arc::new(Files::default());
+        let agents = AgentSourcesHandle::of(Arc::new(Agents(project.clone())));
         let notes = Arc::new(Notes::default());
         let reader = Reader::default();
         *reader.price.lock().unwrap() = Some(1_000);
@@ -403,6 +455,7 @@ impl World {
             root: Some(project),
             context: ContextSourcesHandle::of(context.clone()),
             workflows: WorkflowSourcesHandle::of(Arc::new(Flows)),
+            agents,
             hub: Arc::<Hub>::default(),
         });
         let state = SessionState::new();
@@ -429,6 +482,7 @@ impl World {
             root: self.reflection.root.clone(),
             context: self.reflection.context.clone(),
             workflows: self.reflection.workflows.clone(),
+            agents: self.reflection.agents.clone(),
             hub: Arc::clone(&self.reflection.hub),
         })
     }
@@ -731,6 +785,22 @@ impl ConfigAdmin for Set {
             return Err(Error::Other("the project changed".to_owned()));
         }
         self.rules.lock().unwrap().push(rule.clone());
+        Ok(true)
+    }
+
+    async fn write_project_agent(
+        &self,
+        _: &Arc<dyn SessionHandle>,
+        file: &Path,
+        old: Option<&str>,
+        new: &str,
+    ) -> Result<bool> {
+        if self.refuses.load(Ordering::SeqCst) {
+            return Err(Error::Other("the project changed".to_owned()));
+        }
+        assert_eq!(fs::read_to_string(file).ok().as_deref(), old);
+        fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
+        fs::write(file, new).expect("the file");
         Ok(true)
     }
 }

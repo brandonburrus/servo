@@ -20,6 +20,7 @@ mod prompt;
 mod render;
 mod settings;
 mod slash;
+mod sources;
 mod start;
 #[cfg(test)]
 mod testing;
@@ -149,6 +150,7 @@ impl Plugin for AgentsPlugin {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let agents = Arc::new(Agents::load(config)?);
+        registry.agent_sources(Arc::new(sources::Sources(agents.settings.dirs.clone())));
         // Kept when agents are off, so the ones a stored session has stay readable.
         registry.slash_command_with(
             Arc::new(AgentsSlash::new(Arc::clone(&agents))),

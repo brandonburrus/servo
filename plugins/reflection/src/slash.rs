@@ -374,7 +374,7 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
         Does::Line { line, .. } => ("Edit the line", line),
         Does::Rule { pattern, .. } => ("Edit the command", pattern),
         // It is a whole file, which one field does not hold.
-        Does::Workflow(_) => return None,
+        Does::Workflow(_) | Does::Agent(_) => return None,
     };
     let field = PageField::new(now.clone());
     let question = PageQuestion::new(title).with_field(Some(field));
@@ -395,7 +395,7 @@ async fn edited(page: &dyn OpenPage, does: &Does) -> Option<Does> {
                 instead_of: Some(from.clone()),
             };
         }
-        Does::Workflow(_) => return None,
+        Does::Workflow(_) | Does::Agent(_) => return None,
     }
     Some(does)
 }
