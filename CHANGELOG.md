@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-31
+
+### Changed
+
+- **Agents' worktrees are read-only on Linux.** A session in the main checkout can no longer commit
+  in an agent's worktree itself. It sends the agent a message instead.
+
+### Fixed
+
+- **Several agents with worktrees start on Linux.** An agent with a worktree of its own could be
+  refused while another worktree was being made or removed.
+
 ## [0.31.0] - 2026-12-31
 
 ### Added
@@ -2729,7 +2741,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.31.1...HEAD
+[0.31.1]: https://github.com/brandonburrus/servo/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/brandonburrus/servo/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/brandonburrus/servo/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/brandonburrus/servo/compare/v0.28.0...v0.29.0

@@ -1,0 +1,99 @@
+---
+title: Goals
+description: "Have Servo keep working until something is true, with a check of your own and a limit on what it may spend."
+order: 33
+---
+
+A model often stops before a long task is finished, and you type `go on`. With `/goal` you say what
+has to be true at the end instead, and Servo starts the next turn by itself until it is.
+
+<Video name="use/goals" title="Goals" length="0:40" />
+
+## Set a goal
+
+Type what you want to be true:
+
+```text
+/goal all tests pass and the changelog has an entry for the new flag
+```
+
+Servo starts at once and tells you how far it goes:
+
+```text
+◎ Goal set. Servo goes on until it is met, for at most $5.00 or 50 turns
+```
+
+Name a result, and how it can be seen. `All tests pass` can be shown by a command. `Make the code better`
+can't, so Servo ends up asking you.
+
+You can leave the session running with [`/detach`](/docs/use/detach/) meanwhile.
+
+## How Servo decides that it is met
+
+The model that does the work can only claim that it is done. A second look decides, by comparing
+your words with the commands that ran and the files that changed:
+
+```text
+◎ Goal not met: the changelog has no entry for the new flag
+```
+
+The model reads the reason and goes on. When everything can be seen, the goal is over:
+
+```text
+◎ Goal met in 6 turns, 14m, $1.32. `cargo test` passed and CHANGELOG.md names the flag
+```
+
+That look uses your [`summarizer` model](/reference/configuration/models/), or your default model when you have none.
+
+## Add a check of your own
+
+A command is better proof than words. Type `/goal` alone to fill in a goal with one:
+
+| Line | What to type |
+|---|---|
+| Goal | What has to be true at the end |
+| Check | A command that has to succeed, such as `cargo test` |
+| Spend at most | US dollars, agents included |
+| Turns at most | How many turns Servo may start |
+
+Servo runs the check itself each time the model says that it is done. If it fails, the goal is not met,
+whatever the model says.
+
+## Follow it
+
+The row over the prompt says how the goal stands:
+
+| It says | What is going on |
+|---|---|
+| `Goal: Working` | A turn is running. |
+| `Goal: Waiting` | A background job, an agent, or a `wake` starts the next turn. Waiting costs nothing. |
+| `Goal: Needs input` | Servo needs an answer. Your next message goes on with the goal. |
+| `Goal: Paused` | Nothing happens until you type `/goal resume`. |
+
+Type `/goal` to see what is missing, what it has cost, and what each turn did. Press `e` there to change
+the goal or its limits.
+
+You can write to the model at any time. The goal stays, and your message comes first.
+
+## Stop it
+
+- `/goal pause` stops the turn and starts no more. `Esc` during a turn pauses the goal too.
+- `/goal resume` goes on.
+- `/goal end` gives the goal up. What was done stays.
+
+At a limit, Servo asks you whether to go on. A goal also pauses when a turn fails and when you close the
+session, and it is still there when you open the session again.
+
+## If it does not work
+
+- It says `Goal not met` although the work is done: the proof was not visible. Say in the goal which command shows
+  it, or add a check.
+- It needs input after two short turns: the model ran nothing, often because it had a question. Read its last
+  message and answer.
+- It paused at a limit: `/goal resume` asks you again whether to go on.
+
+## Next
+
+- [`/goal`](/reference/slash-commands/goal/)
+- [Budgets](/docs/use/budgets/)
+- [Background Jobs](/docs/use/background-jobs/)
