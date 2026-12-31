@@ -169,3 +169,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   **Exit gate:**
   - [ ] On Linux and container backends, demonstrate workspace containment, interrupt, and resume.
   - [ ] Sign in to Bedrock and Vertex.
+- [ ] **M22 — Workspaces.** Hand work to a coordinator that runs many sessions, and answer what needs the owner in one place. **Requires:** `F229`.
+  This is a proposal, at the back of the roadmap by the owner's choice. Nothing is designed yet. Setting a session aside (`F230`) is assigned here and does not gate the milestone.
+  **Exit gate:**
+  - [ ] Ask the coordinator for two pieces of work, answer a question of one from the Inbox, and open an artifact that the other made.
