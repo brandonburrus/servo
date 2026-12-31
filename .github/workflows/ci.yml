@@ -272,6 +272,9 @@ jobs:
         with:
           name: servo
           path: target/debug
+      - name: Allow bubblewrap
+        # A widget runs only in a sandbox.
+        run: scripts/allow-bubblewrap.sh
       - name: Use the page in WebKit
         env:
           SERVO_BIN: ${{ github.workspace }}/target/debug/servo

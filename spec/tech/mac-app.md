@@ -47,9 +47,10 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, agents and jobs (`S1014`, built) | The tree of agents in the panel, the conversation of one with messages and stop, and the background jobs with their output |
 | 3, files and workspaces | Chats, new projects |
 | 3, pull requests (`S883`, `S978`, `S1067`, built) | The pull requests of a workspace in the panel, their state in the sidebar and the branch menu, `Create from…`, and signing in to GitHub |
-| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, and `GitHub` are built |
+| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, `Notifications`, `Widgets`, and `GitHub` are built |
 | 5, the menu bar (`S725`, built) | The item in the menu bar and the quick window, without `Chats` and without starting the app at login |
 | 5, outside the window | Approving a command from a notification, and dictation |
+| 6, widgets (`S1063`, built) | [Widgets](widgets.md#in-the-mac-app) in the window, the question before one is on, and their page in the settings |
 | 6, the inspector (`S184`, built) | Each step of a session with its records, what was sent for it, and the exact request |
 | 6, everything else | Cost and budgets, forks, storage, and what is new |
 
@@ -81,7 +82,7 @@ A turn that failed offers `Try again`, `Compact and try again` when the conversa
 - **`⌘N` starts a session**, in the workspace of the one in view. So does the button over the
   sidebar. [A new session](#a-new-session) says what it shows.
 - **The conversation** is drawn from [blocks](rpc.md#the-conversation-as-blocks).
-- **[The panel](#the-panel)** on the right shows `Changes`, `Files`, `Agents`, `Terminal`, and `Pull requests`, each with an icon. It
+- **[The panel](#the-panel)** on the right shows `Changes`, `Files`, `Agents`, `Terminal`, and `Pull requests`, each with an icon, and the pages of [widgets](widgets.md#in-the-mac-app). It
   can be closed, made wider, and shown in the whole window. While it is narrow only the chosen one keeps its name.
   [Canvases](canvases.md) join it later.
 - **The toolbar** has the way to what is in view, the branch, a button for background jobs with how
@@ -849,6 +850,7 @@ The pages:
 | General | What opens at the start, whether the terminal's sessions are listed, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
 | Appearance | Theme, fonts and their sizes, how solid the window is, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
+| Widgets | The owner's [widgets](widgets.md#in-the-mac-app): on or off, where their lines stand, looking at one, removing one, and making one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | On its page, without the backup |
 | Providers | Each provider with its state, address, key, and models, and adding one | No |

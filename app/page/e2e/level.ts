@@ -97,7 +97,7 @@ export function covered(): string[] {
     }
     const hit = document.elementFromPoint(x, y);
     // The conversation goes on under what stands at its top and its end.
-    if (it.closest(".read") && hit?.closest("header,.dock")) return [];
+    if (it.closest(".read") && hit?.closest("header,.wgtop,.dock")) return [];
     return hit && (it.contains(hit) || hit.contains(it)) ? [] : [`${it.getAttribute("aria-label") ?? it.innerText} is under ${hit?.outerHTML.slice(0, 80)}`];
   });
 }
