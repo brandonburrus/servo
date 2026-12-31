@@ -287,7 +287,7 @@ The screens are in the [mock](https://claude.ai/artifact/AEDkFeDqysBqGCtUqwBDot)
 - **When plan mode starts**, `Plan mode: Creating a plan with tasks for you to review before making any changes`. The owner chose these words, and they are the same whoever started it. Without a sandbox, a second line says that nothing enforces it.
 - **When a plan is proposed**, the [review](#the-review) opens, and one line in the conversation has the title and the number of tasks and files.
 - **For each task that ends**, one line. Reminders are not shown.
-- **`/plan`** opens the review screen again, with the state of each task and the reasons of those that wait or were dropped.
+- **`/plan`** opens the review screen again, on the tab of the tasks, with the state of each and the reasons of those that wait or were dropped.
 - **A message while a plan waits** goes to the model as always. It approves nothing, and the model is told that the plan still waits.
 
 It sends the [notification](visibility.md) `Needs you: a plan to approve`, and the session needs the owner in `/sessions`.
@@ -296,9 +296,9 @@ It sends the [notification](visibility.md) `Needs you: a plan to approve`, and t
 
 The owner asked for it on the whole screen, because a plan can be long.
 
-- **The tasks come first**, under the plan's title and before its text.
+- **The tasks come first** in the plan, under its title and before its text. They also have a tab, so they are one key away in a long plan.
 - **They are drawn as in GitHub Copilot**, as the owner asked. A line joins a task to the one after it, and a bent line joins it to the tasks below it. A frame holds those that go in `any order`. Numbers aren't shown. The lines are characters in the terminal, where an open task keeps the mark `○`, and in the Mac app it is a dashed ring.
-- **Its parts are tabs**: the plan with its tasks, and each file that it links to. `Tab` goes to the next one, and a link in the plan opens the tab of its file. Each part keeps its place.
+- **Its parts are tabs**: the plan, its tasks, and each file that it links to. `Tab` goes to the next one, and a link in the plan opens the tab of its file. Each part keeps its place.
 - **All of it has the [regular Markdown look](../DESIGN.md)**, the linked Markdown files and the words of the tasks too.
 - **A `mermaid` block is drawn by the renderer that replies use**, as the owner asked, and none is made into a picture.
 - **Pictures are embedded where the plan has them**, and have a tab, where the terminal [shows images](terminal-attachments.md). Elsewhere the plan has the name as a link, and the tab has the name and the size, and `Ctrl+O` opens the picture in the owner's viewer. That copy is a file of Servo's, and nothing but a picture is opened so.
